@@ -20,7 +20,7 @@ from pathlib import Path
 from fixture_root import fixture_root
 
 ODD = ("", " ", "*", "/", "nowhere")
-# How the output starts, after "current_answer: " if the command refuses the value, or why the answer is unknown.
+# How the last line starts, after "current_answer: ", if the command refuses the value, or why the answer is unknown.
 NO_MATCH, NO_NAME = "Why: nothing matches", "Why: no readable note has this name"
 NO_VAULT, NOT_ONE = "Why: this caller can read no such vault", "give the name of one vault, and no pattern"
 EMPTY, SPACE = "the name of the project or vault is empty", "the server cannot be asked for a project with space around its name"
@@ -57,7 +57,7 @@ def main():
                 del values["--vault"]
             values.update({"--project": "Launch"} if beside else {}, **{name: value})
             query = values.pop("query")
-            path = {"PATH": empty} if name == "--binary" else {}   # else a program with such a name could be found
+            path = {"PATH": "."} if name == "--binary" else {}   # the empty directory: else a program could have such a name
             done = subprocess.run([sys.executable, command, *("%s=%s" % pair for pair in values.items()), "--", query],
                                   cwd=empty, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", env={**os.environ, **path})
             if done.returncode:

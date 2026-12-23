@@ -28,8 +28,10 @@ line would hold, not a sentence.
 | `current` | One line holds on that day. |
 | `disputed` | More than one line holds: one contradicts another, they match and neither replaces the other, or an objection to an earlier line was never settled. All are shown, and the client picks none. |
 | `previous` | Nothing holds on that day, but something did. A change withdrawn before its first day is listed as `withdrawn`. |
-| `unknown` | The record does not settle it. `reason` says why: nothing matches, only an inference holds or replaced the stated line, the line starts later, the line that holds is tied to the match only by an objection, an inference or a planned change, a line has no date, several projects share the name, or not everything could be read and checked. |
+| `unknown` | The record does not settle it. `reason` says why: nothing matches, no line that was stated or endorsed by a human holds, a line that counts was replaced only by one that is neither, a line starts later, the line that holds does not match and is tied to a match by too little (such as an objection, an inference, a planned change or an endorsement that is over), a line has no date, several projects share the name, or not everything could be read and checked. |
 
+An endorsement is no answer, so these states do not speak of it. One that confirms a
+line is named with that line.
 An `unknown` answer can still list lines it found, so read `state` first. Each line comes
 with its exact text, vault, file, line number, note checksum, author and dates. A line
 written more than once in a note is listed once, with every line number, and the exact text
@@ -54,8 +56,8 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    a title holds. A `words` search also returns lines holding only one of the words when the
    note holds them all. Those become leads.
 3. Read each line exactly. Follow its pointers both ways, from line to line, until nothing
-   new turns up. Two things do not tie the lines they name to each other: a change
-   of several lines that is still to come, and one endorsement of several lines.
+   new turns up. These do not tie the lines they name to each other: a change or an
+   objection that is still to come, an objection without a date, and an endorsement.
 4. Sort by date. A line stops holding on the day a replacement starts, not the day the
    replacement was written. A stated line counts. An inference counts once a human has
    endorsed it: a person, or an author whose `kind` the root gives as `human`. Until then it

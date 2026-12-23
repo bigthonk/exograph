@@ -19,10 +19,14 @@ class Session:
             [binary, "serve", "--root", root] + list(who),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.last_id = 0
-        self._request("initialize", {
-            "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "current-answer-example", "version": "1"}})
-        self._send({"method": "notifications/initialized"})
+        try:
+            self._request("initialize", {
+                "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": {"name": "current-answer-example", "version": "1"}})
+            self._send({"method": "notifications/initialized"})
+        except BaseException:   # then nobody has the session, to close it
+            self.close()
+            raise
 
     def _send(self, message):
         try:
@@ -32,8 +36,7 @@ class Session:
             raise self._ended() from None
 
     def _ended(self):
-        with contextlib.suppress(BrokenPipeError):   # what was not sent yet
-            self.proc.stdin.close()
+        self._hang_up()
         return RuntimeError("exograph serve ended (exit code %s)" % self.proc.wait())
 
     def _request(self, method, params):
@@ -53,8 +56,12 @@ class Session:
         result = self._request("tools/call", {"name": tool, "arguments": args})
         return not result.get("isError", False), result["structuredContent"]
 
+    def _hang_up(self):
+        with contextlib.suppress(BrokenPipeError):   # what was not sent yet
+            self.proc.stdin.close()
+
     def close(self):
-        self.proc.stdin.close()
+        self._hang_up()
         try:
             self.proc.wait(timeout=30)
         except subprocess.TimeoutExpired:

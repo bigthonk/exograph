@@ -634,8 +634,29 @@ class Properties(unittest.TestCase):
                 with self.subTest(category=category, start=start):
                     self.assertEqual((once["state"], once["reason"], [x["category"] for x in once["current"]]),
                                      (twice["state"], twice["reason"], [x["category"] for x in twice["current"]]))
+                    twice_over = Line(category, "pear", "stated", "human", start, None, [line, line])
+                    self.assertEqual(line in Truth([line, twice_over]).may_answer("pear"), category == "supersedes" or start < ON)
             if category == "supersedes":
                 self.assertEqual(twice["state"], "current")   # what the plan is to replace holds until then
+
+    def test_two_names_of_a_line_that_are_resolved_are_one(self):
+        """The server takes a file name, or `./` before a path, for a note in a pointer and not in a read."""
+        class Named(Model):
+            def observation(self, at, line):
+                out = super().observation(at, line)
+                if len(out["pointers"]) == 2:
+                    for pointer, name in zip(out["pointers"], ("North", self.name)):
+                        pointer.update(target=name, resolved=self.found or name == "North")
+                return out
+        old = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [], note="dir/n.md")
+        plan = Line("supersedes", "pear", "stated", "ai", "2026-12-20", None, [old, old], note="m.md")
+        north = {"dir/n.md": "North", "m.md": "m"}
+        for Named.name, Named.found, Named.titles, state in (
+                ("n", True, north, "current"), ("./dir/n", True, north, "current"),
+                ("n", False, north, "unknown"),                         # it can be another line that is meant
+                ("n", True, {**north, "n.md": "South"}, "unknown")):    # or that of the note that a read finds
+            with self.subTest(name=Named.name, found=Named.found, titles=Named.titles):
+                self.assertEqual(ca.current_answer(Named([old, plan]), "pear", ON, waits=(), settle=0)["state"], state)
 
     def test_a_plan_that_never_began_is_no_previous_answer(self):
         """An inferred line replaced it and is over by now, but nobody confirmed that one."""

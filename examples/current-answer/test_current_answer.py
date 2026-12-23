@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import unittest
+import unittest.mock
 
 import baseline
 import current_answer as ca
@@ -696,6 +697,19 @@ class Trust(unittest.TestCase):
                     session.proc.wait()
                 with session, self.assertRaisesRegex(RuntimeError, r"exograph serve ended \(exit code 3\)"):
                     session.call("read", {"note": "x"})
+
+    def test_a_session_that_does_not_begin_leaves_nothing_open(self):
+        made, real = [], subprocess.Popen
+
+        def popen(command, **pipes):
+            made.append(real([sys.executable, "-c", command[0]], **pipes))
+            return made[-1]
+        refusal = json.dumps({"id": 1, "error": "no"})
+        for program, why in (("raise SystemExit(3)", "ended"), ("input(); print(%r, flush=True); input()" % refusal, "initialize: no")):
+            with self.subTest(why), unittest.mock.patch("subprocess.Popen", popen), self.assertRaisesRegex(RuntimeError, why):
+                Session(program, "root", [])
+            self.assertTrue(made[-1].stdin.closed and made[-1].stdout.closed)
+            self.assertIsNotNone(made[-1].returncode)
 
     def test_recorded_responses_take_no_identity(self):
         real = sys.argv, sys.stderr

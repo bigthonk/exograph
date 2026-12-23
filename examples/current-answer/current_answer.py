@@ -36,7 +36,7 @@ SETTLE = 7   # seconds; the server looks for edited files 5 at most after it fin
 STATES = {
     "current": "One recorded line holds.",
     "disputed": "More than one line holds. Each is shown; none is chosen.",
-    "previous": "Nothing holds on this date. Earlier lines are below.",
+    "previous": "Nothing holds on this date but for endorsements. Earlier lines are below.",
     "unknown": "No answer can be given from the record.",
 }
 REASONS = {
@@ -46,11 +46,12 @@ REASONS = {
     "no_evidence": "nothing matches",
     "no_vault": "this caller can read no such vault; check --as and --vault",
     "leads_only": "what matches is no answer by itself; it is listed as leads",
-    "unconfirmed": "no line that was stated, or endorsed by a human, holds on that day",
-    "unconfirmed_replacement": "a line that counts was replaced only by one nobody stated or endorsed",
-    "indirect": "the one line that holds is tied to the match only by an objection, an inference or a planned change",
+    "unconfirmed": "but for endorsements, no line that was stated, or endorsed by a human, holds on that day",
+    "unconfirmed_replacement": "a line that counts was replaced only by one that was not stated, or endorsed by a human",
+    "indirect": "the one line that holds does not match, and what ties it to a match is too little to answer by, "
+                "such as an objection, an inference, a planned change or an endorsement that is over",
     "undated": "a line that bears on the answer does not say when it holds",
-    "not_yet": "no line that was found holds on that day, and at least one starts later",
+    "not_yet": "but for endorsements, no line that was found holds on that day, and at least one starts later",
     "same_name": "several notes have this name; choose one with --vault or its path",
     "no_such_project": "no readable note has this name",
     "incomplete": "not everything could be read and checked; a narrower question may do",
@@ -611,7 +612,7 @@ class Reader:
             for pointer in line.obs["pointers"]:   # two notes can hold the same line
                 same_id = [x for x in ends if x["line_id"] == pointer["line_id"]]
                 names = {p["target"] for p in line.obs["pointers"] if p["line_id"] == pointer["line_id"]}
-                if same_id and len(names) > len(same_id) and not self.named(pointer["target"], same_id):
+                if same_id and len(names) > len(same_id) and not self.named(pointer["target"], same_id, pointer["resolved"]):
                     self.full = True
         self.lines[key] = line
         return line
@@ -809,15 +810,17 @@ class Reader:
         """Whether a pointer at a line of this note can mean it by `name`, as the note is now."""
         return self.has_name(loc, name) is not False
 
-    def named(self, name, locs):
+    def named(self, name, locs, resolved=False):
         """The one of the notes `locs` that a link means by `name`, or None if that is not sure.
         Which of path, title and file name goes first is not the same for a citation, a pointer
         and a `read`. So only a name that just one of the notes has, and that `read` finds it
-        by, is sure."""
+        by, is sure. A pointer that is `resolved` can have a name that `read` finds nothing by,
+        such as `./n` or the file name of a note in a directory."""
         if odd(name):   # the server may not trim it as this does
             return None
         having = [loc for loc in locs if self.has_name(loc, name) is not False]
-        if len(having) == 1 and note_of(having[0]) in self.knows(locs[0]["vault"], name, locs):
+        known = self.knows(locs[0]["vault"], name, locs) if len(having) == 1 else set()
+        if len(having) == 1 and (note_of(having[0]) in known or resolved and not known):
             # a title that is not settled could have bytes that are not UTF-8
             return having[0] if self.has_name(having[0], name) or self.whole(having[0]) else None
         return None
