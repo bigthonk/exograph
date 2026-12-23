@@ -349,11 +349,11 @@ pub fn sync_vault(root_dir: &Path, config: &Config) -> Result<VaultSync> {
     let mut engine = crate::drift::DriftEngine::new(root_dir, config, &mut views, &mut cache);
     out.drifted = crate::drift::drifted(&mut engine, &targets);
     let bytes = exo_notes::codec::encode(index);
-    // The stamp goes away first and comes back last, so a stamp never sits beside
-    // another run's index.
+    // The stamp goes away first and comes back last, and names the index it is for: a
+    // process that lost the lease with `index/` may still be writing the same two files.
     let _ = std::fs::remove_file(store::vault_stamp_path(root_dir));
     store::write_replacing(&store::vault_index_path(root_dir), &bytes)?;
-    store::write_replacing(&store::vault_stamp_path(root_dir), stamp.as_bytes())?;
+    store::write_replacing(&store::vault_stamp_path(root_dir), crate::notes::stored_stamp(&stamp, &bytes).as_bytes())?;
     Ok(out)
 }
 
