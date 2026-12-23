@@ -11,6 +11,8 @@
 # has to be static, so that it runs on any distribution.
 
 set -eu
+# With it, cd can print the directory it goes to.
+unset CDPATH
 
 [ $# -eq 3 ] || { echo "usage: $0 <target> <name> <out>" >&2; exit 2; }
 target=$1
@@ -64,5 +66,6 @@ case "$target" in
 esac
 
 # COPYFILE_DISABLE stops macOS tar from adding ._ metadata files.
-COPYFILE_DISABLE=1 tar -C "$tmp" -czf "$out/$stem.tar.gz" "$stem"
+COPYFILE_DISABLE=1 tar -C "$tmp" -czf "$tmp/$stem.tar.gz" "$stem"
+mv -f "$tmp/$stem.tar.gz" "$out/"
 tar -tzvf "$out/$stem.tar.gz"

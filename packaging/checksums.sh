@@ -11,6 +11,8 @@
 # `shasum -a 256 -c SHA256SUMS`.
 
 set -eu
+# With it, cd can print the directory it goes to.
+unset CDPATH
 
 [ $# -eq 2 ] || { echo "usage: $0 <name> <dir>" >&2; exit 2; }
 name=$1
@@ -33,6 +35,13 @@ for archive in *.tar.gz; do
         "exograph-$name-aarch64-unknown-linux-musl.tar.gz" | "exograph-$name-x86_64-unknown-linux-musl.tar.gz") ;;
         *) echo "$0: $dir should have only archives exograph-$name-<target>.tar.gz, not $archive" >&2; exit 1 ;;
     esac
+    tar -tzf "$archive" "${archive%.tar.gz}/exograph" >/dev/null || {
+        echo "$0: $archive does not hold ${archive%.tar.gz}/exograph" >&2
+        exit 1
+    }
+done
+for file in install.sh SHA256SUMS; do
+    [ ! -d "$file" ] || { echo "$0: $dir/$file is a directory" >&2; exit 1; }
 done
 
 # The name replaces the script's placeholder, which must be there once.

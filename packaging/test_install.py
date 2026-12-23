@@ -178,6 +178,11 @@ def upgrade(base, old, new):
     m.must_find("larkspur_total", "code", "lib.rs")
     check([p.read_bytes() for p in kept] == before, "the new version changed the original's files")
 
+    # And back: the original still has its index, and finds what it found, with no sync.
+    m.install(old)
+    m.must_find("teal", "notes", "harbour.md")
+    m.must_find("larkspur_total", "code", "lib.rs")
+
 
 def original_release(base, directory):
     old = Release(base, ORIGINAL, ORIGINAL[1:])

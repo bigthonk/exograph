@@ -11,6 +11,8 @@
 #                                 v<version>-dev.<12 digits of a commit>
 
 set -eu
+# With it, cd can print the directory it goes to.
+unset CDPATH
 
 manifest="$(dirname "$0")/../rattle/rust/Cargo.toml"
 version=$(awk '

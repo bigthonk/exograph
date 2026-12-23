@@ -10,6 +10,8 @@
 # taken off again. It refuses to run where Homebrew already has an exograph.
 
 set -eu
+# With it, cd can print the directory it goes to.
+unset CDPATH
 
 [ $# -eq 2 ] || { echo "usage: $0 <name> <dir>" >&2; exit 2; }
 name=$1

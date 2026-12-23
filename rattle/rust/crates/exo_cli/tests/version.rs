@@ -21,7 +21,7 @@ fn every_copy_of_the_version_is_the_workspaces() {
     for (file, before, after) in [
         ("rust/Cargo.toml", "[workspace.package]\nversion = \"", "\"\n"),
         ("rust/crates/exo_cli/BUILD.bazel", "\n    crate_env = {\"CARGO_PKG_VERSION\": \"", "\"},\n"),
-        ("rt/crates/exo_cli/src/status_plan.rt", "pub const VERSION: &str = \"", "\";\n"),
+        ("rt/crates/exo_cli/src/status_plan.rt", "\npub const VERSION: &str = \"", "\";\n"),
     ] {
         assert_eq!(between(file, before, after), version, "{file} should have the version of rust/Cargo.toml");
     }
