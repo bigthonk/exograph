@@ -1106,3 +1106,88 @@ fn the_identity_questions_of_the_eval_hold_over_stdio() {
     );
     any.close();
 }
+
+/// Issue #329: `exograph.toml` changes under several running servers. The lease holder
+/// indexes a repository that was added, every process lists it and finds its code, and a
+/// repository that was removed is gone from all of them. No process is restarted.
+#[test]
+fn running_servers_follow_the_repositories_of_the_config() {
+    let f = fixture();
+    let config_path = f.root_dir.join("exograph.toml");
+    let before = std::fs::read_to_string(&config_path).unwrap();
+    let mut servers: Vec<Server> = (0..3)
+        .map(|_| Server::start(&f.root_dir, Some("claude-code")))
+        .collect();
+    for server in &mut servers {
+        server.handshake();
+        server.status_until(json!({}), "the first sync", |s| s["totals"]["behind"] == 0);
+    }
+    let roles = |servers: &mut Vec<Server>| -> Vec<Value> {
+        servers
+            .iter_mut()
+            .map(|s| s.call("status", json!({}))["structuredContent"]["server"]["role"].clone())
+            .collect()
+    };
+    let started_as = roles(&mut servers);
+    assert_eq!(started_as.iter().filter(|r| **r == "indexer").count(), 1);
+
+    let web_id = "example.test/acme/web";
+    let mut web = TestRepo::init(f.repo.path().parent().unwrap().join("web"));
+    web.write("src/page.rs", "fn render_quokka() {}\n");
+    web.commit("Add the page");
+    let table = format!("\n[[repo]]\nurl = {:?}\nid = {web_id:?}\n", web.url());
+    std::fs::write(&config_path, format!("{before}{table}")).unwrap();
+
+    for server in &mut servers {
+        // Listed by the next call, indexed or not yet.
+        let status = server.call("status", json!({"repo": [web_id]}));
+        assert_eq!(status["isError"], false, "{status}");
+        assert_eq!(status["structuredContent"]["totals"]["repos"], 2);
+        server.status_until(json!({"repo": [web_id]}), "indexing the new repo", |s| {
+            s["repos"][0]["repo"] == web_id && s["repos"][0]["indexed"].is_string()
+        });
+        let found = server.call("search", json!({"query": "render_quokka"}));
+        assert_eq!(found["isError"], false, "{found}");
+        assert!(
+            found["structuredContent"]["hits"]
+                .to_string()
+                .contains("src/page.rs"),
+            "{found}"
+        );
+    }
+
+    // A file that does not parse changes nothing, and every process says so.
+    std::fs::write(&config_path, format!("{before}{table}\n[[repo]\n")).unwrap();
+    for server in &mut servers {
+        let status = server.call("status", json!({"repo": [web_id]}));
+        let answer = &status["structuredContent"];
+        let why = answer["server"]["config_error"].as_str().unwrap();
+        assert!(why.contains("exograph.toml: TOML parse error"), "{why}");
+        assert!(!why.contains('\n') && !why.contains('|'), "{why}");
+        assert_eq!(answer["totals"]["repos"], 2);
+        let found = server.call("search", json!({"query": "render_quokka"}));
+        assert_eq!(found["isError"], false, "{found}");
+    }
+
+    // The table is taken out again.
+    std::fs::write(&config_path, &before).unwrap();
+    for server in &mut servers {
+        let status = server.call("status", json!({}));
+        let answer = &status["structuredContent"];
+        assert_eq!(answer["totals"]["repos"], 1);
+        assert!(answer["server"].get("config_error").is_none(), "{answer}");
+        let gone = server.call("status", json!({"repo": [web_id]}));
+        assert_eq!(error_of(&gone)["code"], "not_found");
+    }
+    let shard = Root::open(&f.root_dir).unwrap().shard_path(web_id);
+    let started = Instant::now();
+    while shard.exists() {
+        assert!(started.elapsed() < FOLLOW, "the shard was not removed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(roles(&mut servers), started_as, "no process was replaced");
+    for server in servers {
+        let (status, _, _) = server.close();
+        assert!(status.success());
+    }
+}

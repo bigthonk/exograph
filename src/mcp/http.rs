@@ -253,8 +253,7 @@ pub(crate) fn run_call(
         ctx.commits = access.as_ref().map(|a| a.pending.clone());
         match access {
             Some(access) => {
-                ctx.root.config.people = access.config.people.clone();
-                ctx.root.config.agents = access.config.agents.clone();
+                ctx.root.use_request_config(&access.config);
                 ctx.caller = Some(access.caller);
             }
             None => ctx.caller = None,
@@ -305,8 +304,7 @@ pub(crate) fn run_prepared(
         ctx.commits = access.as_ref().map(|a| a.pending.clone());
         match access {
             Some(access) => {
-                ctx.root.config.people = access.config.people.clone();
-                ctx.root.config.agents = access.config.agents.clone();
+                ctx.root.use_request_config(&access.config);
                 ctx.caller = Some(access.caller);
             }
             None => ctx.caller = None,

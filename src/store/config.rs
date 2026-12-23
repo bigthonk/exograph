@@ -204,10 +204,13 @@ fn team_list(table: &str, teams: &[String]) -> Result<()> {
 impl Config {
     /// Reads and validates `<root>/exograph.toml`.
     pub fn load(root_dir: &Path) -> Result<Config> {
+        Config::parse(&Config::read(root_dir)?)
+    }
+
+    /// The text of `<root>/exograph.toml`.
+    pub(crate) fn read(root_dir: &Path) -> Result<String> {
         let path = root_dir.join("exograph.toml");
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| Error::io(format!("read {}", path.display()), e))?;
-        Config::parse(&text)
+        std::fs::read_to_string(&path).map_err(|e| Error::io(format!("read {}", path.display()), e))
     }
 
     /// Parses and validates the text of an `exograph.toml`. Unknown keys are errors, so

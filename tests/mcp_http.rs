@@ -1933,3 +1933,47 @@ fn a_write_waiting_its_turn_at_a_signal_is_made_and_committed_before_the_exit() 
     let log = git(&vault, &["log", "--format=%B"]);
     assert_eq!(log.matches("Exograph-Write: ").count(), 2, "{log}");
 }
+
+/// Issue #329: a session that was open before `exograph.toml` changed serves the new
+/// `[[repo]]` list, as one opened later does.
+#[test]
+fn an_open_session_follows_the_repositories_of_the_config() {
+    use exograph::git::testkit::TestRepo;
+    let (tmp, root) = root();
+    let config_path = root.join("exograph.toml");
+    let config = format!("{ORG}\n[fetch]\npoll_seconds = 1\n");
+    std::fs::write(&config_path, &config).unwrap();
+    let token = issue(&root, &["--as", "person:alice"])["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let server = Server::start(&root);
+    let mut client = Client::new(&server, &token);
+    assert_eq!(client.initialize(), 200);
+    let status = client.call("status", json!({})).unwrap();
+    assert_eq!(status["structuredContent"]["totals"]["repos"], 0);
+
+    let mut web = TestRepo::init(tmp.path().join("web"));
+    web.write("src/page.rs", "fn render_quokka() {}\n");
+    web.commit("Add the page");
+    let id = "example.test/acme/web";
+    std::fs::write(
+        &config_path,
+        format!("{config}\n[[repo]]\nurl = {:?}\nid = {id:?}\n", web.url()),
+    )
+    .unwrap();
+    let deadline = Instant::now() + ANSWER;
+    loop {
+        let status = client.call("status", json!({"repo": [id]})).unwrap();
+        assert_eq!(status["isError"], false, "{status}");
+        if status["structuredContent"]["repos"][0]["indexed"].is_string() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "not indexed: {status}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let found = client
+        .call("search", json!({"query": "render_quokka"}))
+        .unwrap();
+    assert!(found.to_string().contains("src/page.rs"), "{found}");
+}

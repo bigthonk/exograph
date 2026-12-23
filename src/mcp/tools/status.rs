@@ -12,7 +12,8 @@
 //!   the caller the process was started with: the actor's name under `agent`, the
 //!   `chain` and its `identity_trust` (contract 7.6); `vaults`, the vaults the caller
 //!   reads, and `write_vaults`, those it may write to, the default of `note_append`
-//!   first.
+//!   first. `config_error` says why the `exograph.toml` on disk is not in force, when
+//!   the server goes on with the last good one.
 //! - `totals`: over every configured repository, whatever `repo` selects: how many there
 //!   are, how many are behind, and the largest known lag.
 //! - `repos`: one [`RepoStatus`] per repository and tracked ref, by repository id and
@@ -397,6 +398,7 @@ pub fn status(
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
+            config_error: root.config_refused().map(str::to_string),
         },
         totals,
         repos,

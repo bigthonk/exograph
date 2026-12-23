@@ -40,14 +40,47 @@ pub(crate) fn is_plain_dir(path: &Path) -> bool {
 #[derive(Clone, Debug)]
 pub struct Root {
     dir: PathBuf,
-    /// The parsed `exograph.toml`, read once when the root was opened.
+    /// The parsed `exograph.toml`, as it was when the root was opened. Its `[[repo]]`
+    /// list follows the file from then on ([`Root::refresh_repos`]); the other tables
+    /// stay as they were.
     pub config: Config,
+    /// The text of the `exograph.toml` whose `[[repo]]` list is in force.
+    config_text: Arc<str>,
+    /// Why the `exograph.toml` on disk now is not in force, when it is not.
+    config_refused: Option<RefusedConfig>,
     /// Set by [`Root::for_vault`]: the vault the single-vault paths name instead of
     /// the default one.
     vault: Option<(VaultId, PathBuf)>,
     /// Whether this opening of the root still starts writes; shared by every clone.
     writes: Arc<WriteGate>,
 }
+
+/// An `exograph.toml` that was read after the root was opened and is not used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RefusedConfig {
+    /// What the file held; `None` when it could not be read.
+    text: Option<String>,
+    /// What is wrong with it, on one line.
+    why: String,
+}
+
+/// What [`Root::refresh_repos`] found in an `exograph.toml` that changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConfigChange {
+    /// The file parses, and its `[[repo]]` list is in force now.
+    Repos {
+        /// Ids listed now that were not before, and ids whose URL or refs changed.
+        changed: Vec<String>,
+        /// Ids no longer listed.
+        removed: Vec<String>,
+    },
+    /// The file cannot be read or does not parse: the last good one stays in force.
+    Refused(String),
+}
+
+/// How long [`Root::refresh_repos`] waits before it reads a changed file once more, to
+/// see that nobody is in the middle of writing it.
+const CONFIG_SETTLE: Duration = Duration::from_millis(50);
 
 /// Whether the writes of one opened [`Root`] (and its clones) may still start, and how
 /// many are under way. A closing server closes it once it stops waiting for its tool
@@ -126,13 +159,96 @@ impl Root {
         let dir = dir.as_ref();
         let dir = std::path::absolute(dir)
             .map_err(|e| Error::io(format!("resolve {}", dir.display()), e))?;
-        let config = Config::load(&dir)?;
+        let text = Config::read(&dir)?;
+        let config = Config::parse(&text)?;
         Ok(Root {
             dir,
             config,
+            config_text: text.into(),
+            config_refused: None,
             vault: None,
             writes: Arc::default(),
         })
+    }
+
+    /// Reads `exograph.toml` again and, when it changed and parses, puts its `[[repo]]`
+    /// list in force. Every other setting stays as it was when the root was opened:
+    /// a session's identity is fixed at start, and the poller's pace and the index's
+    /// limits belong to the running process. `None` when there is nothing new to say.
+    ///
+    /// A file that cannot be read or does not parse changes nothing: the list in force
+    /// stays, and [`Root::config_refused`] says why until the file is good again.
+    ///
+    /// The file is read whole and compared, so a change that keeps its size and time is
+    /// seen. An editor may empty a file before it writes it, and half a config can
+    /// parse with repositories missing; so a changed file counts only when a second
+    /// read, a moment later, finds the same.
+    pub fn refresh_repos(&mut self) -> Option<ConfigChange> {
+        let read = Config::read(&self.dir);
+        if let Ok(text) = &read {
+            if **text == *self.config_text {
+                // The file in force: as it was, or put back after a bad edit.
+                return self.config_refused.take().map(|_| ConfigChange::Repos {
+                    changed: Vec::new(),
+                    removed: Vec::new(),
+                });
+            }
+            let known = self.config_refused.as_ref().and_then(|r| r.text.as_ref());
+            if known == Some(text) {
+                return None;
+            }
+            std::thread::sleep(CONFIG_SETTLE);
+            if Config::read(&self.dir).ok().as_ref() != Some(text) {
+                return None;
+            }
+        }
+        let text = read.as_ref().ok().cloned();
+        match read.and_then(|text| Ok((Config::parse(&text)?, text))) {
+            Ok((config, text)) => {
+                let before = std::mem::replace(&mut self.config.repos, config.repos);
+                self.config_text = text.into();
+                self.config_refused = None;
+                let now = &self.config.repos;
+                Some(ConfigChange::Repos {
+                    changed: now
+                        .iter()
+                        .filter(|repo| !before.contains(repo))
+                        .map(|repo| repo.id.clone())
+                        .collect(),
+                    removed: before
+                        .iter()
+                        .filter(|old| now.iter().all(|repo| repo.id != old.id))
+                        .map(|old| old.id.clone())
+                        .collect(),
+                })
+            }
+            Err(e) => {
+                let refused = RefusedConfig {
+                    text,
+                    why: one_line(&crate::mcp::without_root_paths(self, e).to_string()),
+                };
+                if self.config_refused.as_ref() == Some(&refused) {
+                    return None;
+                }
+                let why = refused.why.clone();
+                self.config_refused = Some(refused);
+                Some(ConfigChange::Refused(why))
+            }
+        }
+    }
+
+    /// Why the `exograph.toml` on disk is not in force, as the last
+    /// [`Root::refresh_repos`] found it. `None` when it is.
+    pub fn config_refused(&self) -> Option<&str> {
+        self.config_refused.as_ref().map(|r| r.why.as_str())
+    }
+
+    /// Takes the people, agents and repositories of `config`, which was read from this
+    /// root's `exograph.toml` for the request at hand (contract 7.4).
+    pub fn use_request_config(&mut self, config: &Config) {
+        self.config.people = config.people.clone();
+        self.config.agents = config.agents.clone();
+        self.config.repos = config.repos.clone();
     }
 
     /// Whether writes through this root, and its clones, may still start.
@@ -177,6 +293,8 @@ impl Root {
         Some(Root {
             dir: self.dir.clone(),
             config: self.config.clone(),
+            config_text: self.config_text.clone(),
+            config_refused: self.config_refused.clone(),
             vault: Some((vault.clone(), dir)),
             writes: self.writes.clone(),
         })
@@ -373,6 +491,23 @@ impl Root {
     pub fn write_lock_path(&self) -> PathBuf {
         self.dir.join(".lock")
     }
+}
+
+/// A config error on one line, for `status`: without the lines of the file that the
+/// TOML parser quotes, and at most 500 characters.
+fn one_line(message: &str) -> String {
+    let said: Vec<&str> = message
+        .lines()
+        .filter(|line| {
+            let quoted = line
+                .trim_start()
+                .trim_start_matches(|c: char| c.is_ascii_digit());
+            !quoted.trim_start().starts_with('|')
+        })
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    said.join(": ").chars().take(500).collect()
 }
 
 /// The indexer lease: an exclusive lock on `index/lease.lock`.
@@ -620,6 +755,80 @@ mod tests {
         let found: Vec<String> = found.iter().map(|(id, _)| id.to_string()).collect();
         assert_eq!(found, ["agent/juno", "person/bea", "team/platform"]);
         assert_eq!(skipped, 2, "person/alex and person/carl");
+    }
+
+    fn repo_table(id: &str, refs: &str) -> String {
+        format!("[[repo]]\nurl = \"/srv/{id}\"\nid = \"{id}\"\nrefs = {refs}\n")
+    }
+
+    #[test]
+    fn refresh_repos_follows_the_repositories_and_nothing_else() {
+        let a = repo_table("a", "[\"HEAD\"]");
+        let b = repo_table("b", "[\"HEAD\"]");
+        let (tmp, mut root) = root_with(&format!("{MINIMAL}{a}{b}"));
+        let path = tmp.path().join("exograph.toml");
+        let write = |text: String| std::fs::write(&path, text).unwrap();
+        assert_eq!(root.refresh_repos(), None, "nothing changed");
+
+        // `a` tracks another ref, `b` is gone, `c` is new, and the pace changes too.
+        let a2 = repo_table("a", "[\"HEAD\", \"dev\"]");
+        let c = repo_table("c", "[\"HEAD\"]");
+        let edited = format!("{MINIMAL}[fetch]\npoll_seconds = 7\n{a2}{c}[people.bea]\n");
+        write(edited.clone());
+        assert_eq!(
+            root.refresh_repos(),
+            Some(ConfigChange::Repos {
+                changed: vec!["a".into(), "c".into()],
+                removed: vec!["b".into()],
+            })
+        );
+        assert_eq!(root.config.repo("a").unwrap().refs, ["HEAD", "dev"]);
+        assert!(root.config.repo("b").is_none());
+        assert_eq!(root.config.poll_seconds, config::DEFAULT_POLL_SECONDS);
+        assert!(root.config.people.is_empty(), "identities are the start's");
+        assert_eq!(root.refresh_repos(), None, "said once");
+
+        // A bad file is said once, stays out of force, and shows in a clone.
+        write(format!("{edited}{c}"));
+        let Some(ConfigChange::Refused(why)) = root.refresh_repos() else {
+            panic!("a repository listed twice was taken");
+        };
+        assert!(why.contains("configured twice"), "{why}");
+        assert_eq!(root.refresh_repos(), None);
+        assert_eq!(root.clone().config_refused(), Some(why.as_str()));
+        assert_eq!(root.config.repos.len(), 2);
+
+        // So is one that is not there. Its place on the machine is not told.
+        std::fs::remove_file(&path).unwrap();
+        let Some(ConfigChange::Refused(why)) = root.refresh_repos() else {
+            panic!("a missing file was taken");
+        };
+        assert!(why.starts_with("read <root>/exograph.toml: "), "{why}");
+        assert_eq!(root.refresh_repos(), None);
+
+        // The file in force is put back.
+        write(edited);
+        assert_eq!(
+            root.refresh_repos(),
+            Some(ConfigChange::Repos {
+                changed: vec![],
+                removed: vec![],
+            })
+        );
+        assert_eq!(root.config_refused(), None);
+    }
+
+    #[test]
+    fn a_config_error_is_told_on_one_line_without_the_file_s_text() {
+        let e = Config::parse("schema = 2\norganisation = \"a|b\"\nsecret = = 1\n").unwrap_err();
+        assert!(e.to_string().contains("secret"), "{e}");
+        let line = one_line(&e.to_string());
+        assert!(
+            line.starts_with("config: exograph.toml: TOML parse error at line 3, column"),
+            "{line}"
+        );
+        assert!(!line.contains('\n') && !line.contains("secret"), "{line}");
+        assert_eq!(one_line(&"x".repeat(900)).len(), 500);
     }
 
     #[test]

@@ -186,8 +186,9 @@ agent acting for you. Restart the client and ask it to remember something: the l
 stamped with the client's agent and with you.
 
 To index code as well, run `exograph init --repo .` in a repository, or give clone URLs
-with `--repo`. Later, add a `[[repo]]` table to `~/exograph/exograph.toml`. A running
-server clones and indexes in the background. Every command uses `~/exograph` unless
+with `--repo`. Later, add a `[[repo]]` table to `~/exograph/exograph.toml`. Running
+servers read the file again within seconds, without a restart, and clone and index in the
+background. Every command uses `~/exograph` unless
 `--root` or `EXOGRAPH_ROOT` names another root, and running `init` again only registers
 clients: it never rewrites `exograph.toml`. `exograph init --help` lists the options.
 

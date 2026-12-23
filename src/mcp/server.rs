@@ -12,7 +12,10 @@
 //! │                         number of calls of all sessions at once (CallSlots)
 //! │   └── ping
 //! └── the indexer thread
+//!     ├── every tick:       read exograph.toml again; a changed [[repo]] list is in force
 //!     ├── with the lease:   sync everything once, then every tick
+//!     │   ├── the [[repo]] list changed            -> sync_repo for each repository added
+//!     │   │                                           or changed, sync_catalog
 //!     │   ├── the vault's files changed            -> sync_vault
 //!     │   └── [fetch] poll_seconds have passed     -> poll_remotes, sync_repo for each
 //!     │                                               repository that is behind, sync_catalog
@@ -40,7 +43,7 @@
 //! not answered, and a client that stops reading standard output when it closes
 //! standard input can get a cut answer. A client keeps reading until the process exits.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -64,8 +67,8 @@ use super::{schema::tool_defs, served};
 use crate::access::Caller;
 use crate::error::{Error, Result};
 use crate::store::{
-    Lease, Polled, RepoConfig, RepoSync, Root, poll_remotes_except, sync_catalog, sync_repo,
-    sync_vault,
+    ConfigChange, Lease, Polled, RepoConfig, RepoSync, Root, poll_remotes_except, sync_catalog,
+    sync_repo, sync_vault,
 };
 
 /// How often the indexer looks at the vault's files, at most. A shorter
@@ -786,6 +789,9 @@ impl Handler {
                     &arguments,
                 ),
                 None => run_tool_prepared(&shared, &tool, &arguments, |ctx| {
+                    // Over HTTP the config is read for each request; here for each call.
+                    // The indexer thread logs what changed.
+                    let _ = ctx.root.refresh_repos();
                     if let Some(client) = &client {
                         ctx.set_client(client);
                     }
@@ -1114,6 +1120,11 @@ struct Indexer {
     /// The failing repository that is being tried again right now, on a thread of its
     /// own, and where its result will arrive.
     retrying: Option<(String, std::sync::mpsc::Receiver<RepoSync>)>,
+    /// Repositories `exograph.toml` added or changed since the last pass over them.
+    changed: BTreeSet<String>,
+    /// True when `exograph.toml` stopped listing a repository whose rows and shard may
+    /// still be in the index.
+    unlisted: bool,
 }
 
 /// The longest a repository that keeps failing waits for its next try.
@@ -1189,6 +1200,7 @@ impl Indexer {
             self.synced = false;
             self.last_poll = None;
         }
+        self.follow_config();
         if self.signal.take_damage()
             && let Some(lease) = self.lease.clone()
         {
@@ -1225,11 +1237,72 @@ impl Indexer {
             return;
         }
         self.collect_retry(&lease);
+        self.sync_changed(&lease);
         if self.poll_due() {
             self.poll(&lease);
         }
         self.start_retry(&lease);
         self.check_vault(&lease);
+    }
+
+    /// Reads `exograph.toml` again ([`Root::refresh_repos`]) and notes what the passes of
+    /// this tick have to catch up with. A process without the lease does it too: its
+    /// list is current when it takes the lease over.
+    fn follow_config(&mut self) {
+        match self.root.refresh_repos() {
+            None => {}
+            Some(ConfigChange::Refused(why)) => log(format!(
+                "exograph.toml changed and cannot be used, so the last good one stays in force: {why}"
+            )),
+            Some(ConfigChange::Repos { changed, removed }) => {
+                log(format!(
+                    "exograph.toml read again: {} repositories, {} added or changed, {} removed",
+                    self.root.config.repos.len(),
+                    changed.len(),
+                    removed.len()
+                ));
+                for id in changed.iter().chain(&removed) {
+                    // Its failures were those of the old entry.
+                    self.failing.remove(id);
+                }
+                self.unlisted |= !removed.is_empty();
+                self.changed.extend(changed);
+            }
+        }
+    }
+
+    /// The id of the repository a retry is running for.
+    fn being_retried(&self) -> Option<&String> {
+        self.retrying.as_ref().map(|(id, _)| id)
+    }
+
+    /// Forgets the config changes a pass has caught up with: all but the repository
+    /// that a retry still runs for, with the entry it had before.
+    fn caught_up(&mut self) {
+        let retried = self.being_retried().cloned();
+        self.changed.retain(|id| Some(id) == retried.as_ref());
+        self.unlisted = false;
+    }
+
+    /// Syncs what `exograph.toml` added or changed, and drops from the index what it no
+    /// longer lists, without waiting for the next poll.
+    fn sync_changed(&mut self, lease: &Lease) {
+        let root = self.root.clone();
+        let repos: Vec<&RepoConfig> = self
+            .changed
+            .iter()
+            .filter(|id| Some(*id) != self.being_retried())
+            .filter_map(|id| root.config.repo(id))
+            .collect();
+        if repos.is_empty() && !self.unlisted {
+            return;
+        }
+        self.caught_up();
+        if !self.sync(lease, &repos) {
+            // As a first pass that failed: a full pass, at the pace of the poll.
+            self.synced = false;
+            self.last_poll = Some(Instant::now());
+        }
     }
 
     /// Tries one failing repository again, when one is due and none is being tried: on
@@ -1288,8 +1361,18 @@ impl Indexer {
             },
         };
         self.retrying = None;
-        self.note_outcome(&done.repo_id, done.error.is_some());
-        if let Err(e) = sync_catalog(&self.root, lease, std::slice::from_ref(&done)) {
+        // Unlisted while it was being tried: the catalog pass removes the shard the
+        // retry made, and nothing else is kept of it.
+        let listed = self.root.config.repo(&done.repo_id).is_some();
+        if listed {
+            self.note_outcome(&done.repo_id, done.error.is_some());
+        }
+        let synced = if listed {
+            std::slice::from_ref(&done)
+        } else {
+            &[]
+        };
+        if let Err(e) = sync_catalog(&self.root, lease, synced) {
             log(format!("could not update the catalog: {e}"));
             if e.is_damaged_index() {
                 self.signal.report_damage();
@@ -1441,6 +1524,7 @@ impl Indexer {
         let root = self.root.clone();
         let repos: Vec<&RepoConfig> = root.config.repos.iter().collect();
         if self.sync(lease, &repos) {
+            self.caught_up();
             self.synced = true;
             self.last_poll = Some(Instant::now());
         }
@@ -1587,6 +1671,8 @@ pub(crate) fn start_background(root: Root, ctx: Ctx) -> Result<Background> {
         last_poll: None,
         failing: HashMap::new(),
         retrying: None,
+        changed: BTreeSet::new(),
+        unlisted: false,
     };
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     std::thread::Builder::new()
@@ -2297,6 +2383,8 @@ mod tests {
             last_poll: None,
             failing: HashMap::new(),
             retrying: None,
+            changed: BTreeSet::new(),
+            unlisted: false,
         };
         (indexer, shared, signal)
     }
@@ -2441,6 +2529,8 @@ mod tests {
             last_poll: None,
             failing: HashMap::new(),
             retrying: None,
+            changed: BTreeSet::new(),
+            unlisted: false,
         };
         indexer.run();
         stopped.tick();
@@ -2596,6 +2686,86 @@ mod tests {
         let status = run_tool(&shared, "status", &json!({})).unwrap();
         assert_eq!(status["totals"]["behind"], 0, "{status}");
         assert_eq!(status["repos"], json!([]));
+    }
+
+    /// Issue #329: the next tick of the lease holder syncs what the config added or
+    /// changed and drops what it no longer lists, without a poll being due.
+    #[test]
+    fn a_tick_catches_up_with_the_repositories_of_the_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut one = TestRepo::init(tmp.path().join("one"));
+        one.write("a.txt", "a\n");
+        one.commit("Add a");
+        one.git(&["branch", "dev"]);
+        let mut two = TestRepo::init(tmp.path().join("two"));
+        two.write("b.txt", "b\n");
+        two.commit("Add b");
+        let table = |id: &str, url: String, refs: &str| {
+            format!("\n[[repo]]\nurl = {url:?}\nid = {id:?}\nrefs = {refs}\n")
+        };
+        let head = testkit::CONFIG_HEAD;
+        let first = table("x/one", one.url(), "[\"HEAD\"]");
+        let t = TestRoot::with_config(tmp.path().join("root"), &format!("{head}{first}"));
+        drop(t.lease());
+        let (mut indexer, _shared, _signal) = leased_indexer(&t.root);
+        indexer.tick();
+        assert!(indexer.synced && !indexer.poll_due());
+        let write = |text: String| std::fs::write(t.root.config_path(), text).unwrap();
+        let refs = |id: &str| {
+            Shard::open_ro(&t.root, id).map_or(0, |shard| heads(&shard.conn).unwrap().len())
+        };
+        assert_eq!((refs("x/one"), refs("x/two")), (1, 0));
+
+        // A repository is added, and the other one tracks one more ref.
+        let more = table("x/one", one.url(), "[\"HEAD\", \"dev\"]");
+        let second = table("x/two", two.url(), "[\"HEAD\"]");
+        write(format!("{head}{more}{second}"));
+        indexer.tick();
+        assert_eq!((refs("x/one"), refs("x/two")), (2, 1));
+        assert!(indexer.changed.is_empty());
+
+        // A bad file changes nothing.
+        write(format!("{head}{more}[[repo]]\n"));
+        indexer.tick();
+        assert_eq!((refs("x/one"), refs("x/two")), (2, 1));
+
+        // One is removed while a retry of it runs: what the retry leaves is dropped.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.retrying = Some(("x/two".into(), done_rx));
+        write(format!("{head}{more}"));
+        indexer.tick();
+        assert_eq!((refs("x/one"), refs("x/two")), (2, 0));
+        let lease = indexer.lease.clone().unwrap();
+        let entry = RepoConfig {
+            id: "x/two".into(),
+            url: two.url(),
+            refs: vec!["HEAD".into()],
+        };
+        done_tx.send(sync_one(&t.root, &lease, &entry)).unwrap();
+        assert_eq!(refs("x/two"), 1);
+        indexer.tick();
+        assert_eq!(refs("x/two"), 0);
+        assert!(indexer.retrying.is_none() && indexer.failing.is_empty());
+
+        // One is changed while a retry of its old entry runs: synced once that ends.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.retrying = Some(("x/one".into(), done_rx));
+        write(format!("{head}{first}"));
+        indexer.tick();
+        assert_eq!(refs("x/one"), 2);
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/one".into(),
+                error: Some("the old entry".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.tick();
+        assert_eq!(refs("x/one"), 1);
+        assert!(
+            indexer.failing.is_empty(),
+            "the sync of the new entry worked"
+        );
     }
 
     /// `rm -rf index/` under a running server takes the lock file with it. The holder

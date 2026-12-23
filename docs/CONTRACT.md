@@ -462,7 +462,8 @@ type AppendResult = { note: string; checksum: string;       // checksum after th
 
 // ---- status ----
 type StatusResult = {
-  server: { version: string; schema: number; role: "indexer" | "reader"; principal: string; agent?: string };
+  server: { version: string; schema: number; role: "indexer" | "reader"; principal: string; agent?: string;
+            config_error?: string };             // why the exograph.toml on disk is not in force (7.8 row 104); left out when it is
   totals: { repos: number; behind: number; max_lag_seconds: number };
   repos: RepoStatus[];                           // concise: only repositories that are behind or were named in the call
   vault: { notes: number; lines: number;
@@ -1019,6 +1020,7 @@ and a write is `refused`.
   - The credential, its parents, and its chain under `exograph.toml` are checked again
     on every request, so a revocation or a person who left takes effect at the next
     request. The `[people]` and `[agents]` tables are read again for every request;
+    a running server, hosted or not, follows the `[[repo]]` tables too (7.8 row 104);
     any other change to `exograph.toml` needs a restart.
   - An MCP session belongs to the credential that opened it. A request in that session
     with another credential is answered `404`, as a session that does not exist.
@@ -1353,6 +1355,7 @@ separate repository, so what is written there never enters a shared vault's hist
 | 101 | The web UI's write sessions (`docs/decisions/2026-12-21-api-write-sessions.md`): `POST /api/session/new` opens a session of its own, with its own read-set and write-log session (5.2), named on tool calls by the `Exograph-Session` header of `docs/contract/api-v1.json`. It is the opening credential's alone (any other gets `not_found`, as for an id never opened), and it ends when a `note_append` in it succeeds, on `DELETE /api/session/<id>`, or after 5 minutes without a request; it writes once. Hosted, write sessions count toward the session caps of 7.4 with MCP sessions (32 per line of credentials, in all as measured). Through `/api`, `note_append` writes only for a person chain of one (else `refused`), with every observation `stated` (else `invalid_argument` on its `provenance`), and ignores `model`. MCP is unchanged | 5.2, 7.4 |
 | 102 | The review inbox's triage routes (`docs/decisions/2026-12-21-api-triage-routes.md`): `POST /api/review/draft` drafts a `[supersedes]` line, and `POST /api/review/accept`, `/correct` and `/dismiss` append the person's review through `note_append` only, `#stated`, for a person chain of one. A call with `Exograph-Session` runs in that write session, as a tool call does; without the header it runs in the credential's API session. A successful triage write ends the write session, as a successful `note_append` does. A vault the caller cannot read is `not_found`. No tool's arguments, answers or errors change | 5.2, 7.3, 7.8 |
 | 103 | Agent Activity (`docs/decisions/2026-12-21-api-activity.md`): `GET /api/activity` answers the `Activity` type of `docs/contract/api-v1.json`: the AI writes (author kind `ai` or `mixed`) of the catalog's `write` table in the vaults the caller reads (7.3), newest first, each with the lines the index attributes to it as `read` serves them to that caller now; a line its note no longer holds is left out, and a write the index attributes no observation line to (all gone, its note moved, or relations only) is not listed. Filters: `agent` (actor or name), `vault` (one outside reach is `not_found`, worded as one that does not exist), `provenance` (only those lines), `since` and `until` (a UTC day or an RFC 3339 time, inclusive). Nothing of an unreadable vault is counted, named or paged over. An answer is at most 256 KiB; its cursor is the tools', bound to the filters, and holds the place of the last write sent. No tool's arguments, answers or errors change | 7.3, 7.8 |
+| 104 | Running servers follow the config's repositories (`docs/decisions/2026-12-23-running-servers-follow-repos.md`): every server process reads `exograph.toml` again, before each tool call and at every tick of its indexer thread, and puts a changed `[[repo]]` list in force without a restart. The lease holder then syncs the repositories added or changed, and drops the rows and shards of those removed, at that tick (at most 5 seconds, less with a shorter `poll_seconds`). A file that cannot be read or does not parse leaves the list that was in force, and `status` gives the reason on one line as `server.config_error`; a hosted server, which checks every request's caller against the file, goes on refusing requests while the file is bad. No tool's arguments change | 3.2, 7.4 |
 
 Still open, by the owner's choice: flagging lines written under a credential later
 revoked, whether `mixed` stays a kind or becomes a chain, roles inside a vault, and what
