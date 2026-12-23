@@ -74,7 +74,7 @@
   },
   "exo_cli/16": {
    "kind": "deliberate",
-   "what": "The Cargo browser opener is reaped. A spawn failure or nonzero exit in the first five seconds removes the redirect and points to the printed link. The original keeps the file until shutdown and only reports spawn failures.",
+   "what": "The Cargo browser opener is reaped. A spawn failure or nonzero exit in the first five seconds removes the redirect and points to the printed link. The original keeps the file until shutdown and only reports spawn failures. With --open, the Rattle build and Cargo skeleton print the link without launching a browser.",
    "not_recorded": "The HTTP fixtures use the printed link. The platform tests substitute an opener and check its arguments, lifetime and failure modes."
   },
   "exo_mcp/1": {

@@ -316,10 +316,12 @@ which the skeleton never is.
     exit in the first five seconds. A signal or later exit can simply mean the
     browser closed, so the page stays until shutdown. This adapter uses `open` on
     macOS and `xdg-open` on other Unix systems. The reference also supports Windows.
+    With `NoRunner`, the Rattle build and Cargo skeleton print the link and skip
+    the browser handoff even when given `--open`.
 
 ## std APIs
 
-`env::{args_os, var_os, home_dir, current_dir, current_exe, split_paths, consts::OS}`,
+`env::{args_os, var_os, home_dir, temp_dir, current_dir, current_exe, split_paths, consts::OS}`,
 `fs::{read_to_string, canonicalize, metadata, rename, remove_file, File::create,
 File::set_permissions}`, `path::{Path, PathBuf, absolute}` (through `exo_write`),
 `io::{Read, Write, stdin, stdout, stderr}`, `net::{SocketAddr, ToSocketAddrs for &str}`,
