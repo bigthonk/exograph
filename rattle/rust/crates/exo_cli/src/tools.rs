@@ -256,6 +256,10 @@ impl<S: ToolSet> Tools for SessionTools<S> {
         &self.catalog
     }
 
+    fn shared_catalog(&self) -> Arc<Catalog> {
+        self.catalog.clone()
+    }
+
     fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
         let mut answer = match self.run(name, args, caller, context) {
             Ok(answer) => answer,

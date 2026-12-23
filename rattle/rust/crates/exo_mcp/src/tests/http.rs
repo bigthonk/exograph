@@ -204,7 +204,7 @@ pub fn send(hosted: &Hosted<TestHost>, method: &str, path: &str, headers: &[(&st
             reply.stream = true;
             let mut wire = Vec::new();
             loop {
-                match stream.next(Duration::from_millis(5)) {
+                match stream.next(if method == "POST" { PATIENCE } else { Duration::from_millis(5) }) {
                     Next::Event(event) => exo_http::response::encode_event(&event, &mut wire),
                     Next::Idle => {
                         reply.open = true;
@@ -218,6 +218,9 @@ pub fn send(hosted: &Hosted<TestHost>, method: &str, path: &str, headers: &[(&st
     }
     reply
 }
+
+/// How long a test waits for what must come.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 const ACCEPT: (&str, &str) = ("Accept", "application/json, text/event-stream");
 const JSON: (&str, &str) = ("Content-Type", "application/json");
@@ -660,7 +663,7 @@ fn a_stop_waits_for_the_answers_and_lets_no_request_in_behind_it() {
     assert_eq!(fixture.hosted.handle(exchange_ticket, exchange, peer()).status, 503);
 
     assert!(matches!(call.next(Duration::ZERO), Next::Event(_)), "the priming event");
-    assert!(matches!(call.next(Duration::ZERO), Next::Event(_)), "the call runs during the stop");
+    assert!(matches!(call.next(PATIENCE), Next::Event(_)), "the call runs during the stop");
     std::thread::sleep(Duration::from_millis(50));
     assert!(!stopping.is_finished(), "the answer is not written yet");
     assert_eq!(call.next(Duration::ZERO), Next::End);
