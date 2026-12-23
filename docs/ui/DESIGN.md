@@ -67,13 +67,14 @@ read. The composers are hidden. Live follows the chain rule in section
 Query strings are part of the view and are restored by Back:
 
 - `/atlas?vault=<id>&folder=<path>&note=<path>&line=<line_id>&as_of=<when>&live=1`
-- `/atlas#bookmark=<id>` opens a local bookmark. Hosted sessions can also open
-  `/atlas#view=1&…` (section 8.1). Both resolve to the ordinary Atlas address.
 - `/search?q=<query>&scope=notes,code&prov=stated&author=<id>&vault=<id>&since=&until=&as_of=&drift=1&defect=1`
 - `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`
 - `/activity?session=<id>&event=<seq>`
 - `/review?kind=defect|drift|inference`
 - `/setup?os=<platform>&client=<client>` restores the picker. Check the registration again before testing.
+
+The Atlas replaces an incoming `/atlas#bookmark=<id>` or hosted
+`/atlas#view=1&…` fragment with the resolved Atlas address (section 8.1).
 
 On Atlas and Inspector, `as_of` is a date `YYYY-MM-DD` or an RFC 3339
 time. A ref or a commit id on those views is `invalid_argument`. Search
@@ -660,7 +661,7 @@ vault alone. The name is stored on this device, so choose one suitable for
 anyone with access to the browser profile.
 
 On a hosted server, use Share current view and copy the View reference field.
-It opens after sign-in and shows only items still readable by that reader.
+It opens after sign-in with Live off and shows only items still readable by that reader.
 The regular address bar can contain private paths. Share only the generated
 reference. See the [storage and reference decision](../decisions/2026-12-23-saved-views.md).
 
@@ -1668,7 +1669,8 @@ failures stay 401, 413, 415, 429 and 503.
 - Do not introduce a colour that is not in section 3.
 - Breakpoints: 768px (sidebar becomes a tab bar) and 1100px (inspector
   drawer overlays). Z-index: canvas 0, frame 10, drawer 20, palette 40,
-  skip link 50.
+  skip link 50. Below 768px the open vault panel uses 30 so readers can
+  pin a note while its drawer is open.
 - Icons are inline SVG in the bundle.
 - Do not show a vault `GET /api/session` or `status` did not list.
 - Do not offer a write while `as_of` is set.

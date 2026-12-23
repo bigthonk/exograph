@@ -1,11 +1,17 @@
-import { cleanup, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 
-import { makeFixtureWorld } from '../atlas/fixture';
+import { ApiError } from '../api/client';
+import { answerFromWorld, makeFixtureWorld } from '../atlas/fixture';
 import { graphClient, quietCanvas, renderApp } from '../atlas/test-helpers';
-import { LINES, NOTE_TEXT } from '../provenance/testing';
+import { LINES, NOTE_TEXT, withSession } from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
+import { bookmarks, save } from './bookmarks';
+import { MAX_PINS } from './reference';
+import { SavedViews } from './SavedViews';
+import { NO_FILTERS } from '../atlas/model';
+import { readAtlasLocation } from '../atlas/url';
 
 const world = makeFixtureWorld(SESSION.vaults.read, 30);
 const first = world.vaults[0]?.notes[0];
@@ -74,6 +80,8 @@ it('opens a local bookmark against fresh data even in the same tab', async () =>
   expect(screen.queryByRole('list', { name: 'Pinned notes' })).toBeNull();
   expect(router.state.location.search).not.toContain('note=');
   expect(api.calls.some((call) => call.tool === 'read')).toBe(false);
+  await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+  expect(screen.queryByText(/Some saved items/)).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Remove Local plan' }));
   expect(screen.queryByRole('link', { name: 'Local plan' })).toBeNull();
 });
@@ -105,4 +113,89 @@ it('refreshes a changed session before reopening a bookmark in a long-lived tab'
   await screen.findByText(/Some saved items/);
   expect(screen.queryByRole('heading', { name: note.title })).toBeNull();
   expect(api.graphCalls.some((q) => q.vault === note.vault)).toBe(false);
+});
+
+it('offers retry during index rebuild and reopens the local bookmark', async () => {
+  const user = userEvent.setup();
+  let rebuilding = false;
+  const api = graphClient({
+    tools,
+    answer: (q) => {
+      if (rebuilding) throw new ApiError(409, 'not_indexed', 'Index is rebuilding');
+      return answerFromWorld(world, q);
+    },
+  });
+  renderApp(api, path);
+  await screen.findByRole('heading', { name: note.title });
+  await user.click(screen.getByText('Saved views'));
+  await user.type(screen.getByLabelText('View name'), 'Plan');
+  await user.click(screen.getByRole('button', { name: 'Save view' }));
+  const bookmark = await screen.findByRole('link', { name: 'Plan' });
+  rebuilding = true;
+  await user.click(bookmark);
+  expect(await screen.findByRole('alert')).toHaveTextContent('not_indexed');
+  rebuilding = false;
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  await screen.findByRole('heading', { name: note.title });
+});
+
+it('leaves a duplicate name intact and invalidates a share field when filters change', async () => {
+  const user = userEvent.setup();
+  const session = { ...SESSION, mode: 'hosted' as const };
+  save(session, 'Original', 'view=1');
+  const broken = localStorage.key(0);
+  if (!broken) throw new Error('Missing storage key');
+  localStorage.setItem(broken.slice(0, -36) + crypto.randomUUID(), '{');
+  renderApp(graphClient({ world, tools, session }), path);
+  await screen.findByRole('heading', { name: note.title });
+  await user.click(screen.getByText('Saved views'));
+  await user.type(screen.getByLabelText('View name'), 'Original');
+  await user.click(screen.getByRole('button', { name: 'Save view' }));
+  await screen.findByText(/Choose another name/);
+  expect(bookmarks(session).map((item) => item.fragment)).toEqual(['view=1']);
+  await user.click(screen.getByRole('button', { name: 'Share current view' }));
+  await screen.findByLabelText('View reference');
+  await user.click(screen.getByRole('checkbox', { name: 'human' }));
+  expect(screen.queryByLabelText('View reference')).toBeNull();
+});
+
+it('can browse the Atlas with unavailable bookmark storage', async () => {
+  vi.spyOn(Storage.prototype, 'key').mockImplementation(() => {
+    throw new Error('Denied');
+  });
+  localStorage.setItem('unrelated', 'ok');
+  renderApp(graphClient({ world, tools }), path);
+  await screen.findByRole('heading', { name: note.title });
+  await userEvent.setup().click(screen.getByText('Saved views'));
+  expect(screen.getByText('Browser storage is unavailable.')).toBeVisible();
+});
+
+it('limits pinning while keeping the existing pins usable', async () => {
+  const user = userEvent.setup();
+  const pins = Array.from({ length: MAX_PINS }, (_, i) => ({
+    vault: note.vault,
+    path: `note-${i}.md`,
+  }));
+  const view = {
+    loc: readAtlasLocation(new URL(path, window.location.href).searchParams),
+    filters: NO_FILTERS,
+    pins,
+    centre: null,
+  };
+  render(
+    withSession(
+      <SavedViews
+        view={view}
+        categoryVaults={() => []}
+        onSelect={() => undefined}
+        restored
+        ready
+      />,
+      graphClient(),
+    ),
+  );
+  const pin = screen.getByRole('button', { name: 'Pin selected note' });
+  expect(pin).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Unpin eng / note-0.md' }));
+  expect(pin).toBeEnabled();
 });

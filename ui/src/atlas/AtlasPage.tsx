@@ -104,6 +104,8 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
   const api = useApi();
   const navigate = useNavigate();
   const location = useLocation();
+  const [openedAt] = useState(restored ? location.key : null);
+  const [dismissed, setDismissed] = useState(false);
   const navigationType = useNavigationType();
   const loc = useMemo(
     () => readAtlasLocation(new URLSearchParams(location.search)),
@@ -725,7 +727,7 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
   const firstRun = useFirstRun(
     store,
     snapshot,
-    !restored && !location.search && filterCount === 0,
+    openedAt !== location.key && !location.search && filterCount === 0,
     readyEmpty,
   );
   const { ref: frameRef, height } = useFillHeight(firstRun.show);
@@ -801,7 +803,7 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
             setPanelOpen(false);
             const folder = topFolder(path);
             if ((counts.get(vault) ?? 0) > MEMORY_CAP && folder) {
-              store.loadFolder(vault, folder, [vault]);
+              store.loadFolder(vault, folder, [...keep, vault]);
               setChosen({ vault, filters: { ...filters, folder } });
             }
             update({ vault, folder: folder || null, note: path, line: null });
@@ -961,10 +963,20 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
         className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm"
       >
         <AsOfBanner asOf={asOf} resolved={resolved} />
-        {restored?.missing ? (
-          <p role="status" className="bg-warning-soft px-4 py-2 text-sm">
-            Some saved items are no longer available. Showing what you can still read.
-          </p>
+        {restored?.missing && openedAt === location.key && !dismissed ? (
+          <div className="flex items-center justify-between gap-2 bg-warning-soft px-4 py-2 text-sm">
+            <p role="status">
+              Some saved items could not be loaded. Showing what you can still read.
+            </p>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setDismissed(true);
+              }}
+            >
+              Dismiss
+            </Button>
+          </div>
         ) : null}
         {firstRun.error ? (
           <div hidden={!firstRun.check}>

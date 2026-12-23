@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
+import { ApiError } from '../api/client';
 import { useReadySession, useSession } from '../app/session-context';
 import { atlasSearch } from '../atlas/url';
 import { Button } from '../components/Button';
+import { Page } from '../components/Page';
+import { ServerError } from '../components/RetryLater';
 import { bookmarks, forget, save } from './bookmarks';
 import { MAX_PINS, reference, resolveView, type Pin, type Restored, type View } from './reference';
 
@@ -17,7 +20,8 @@ export function OpenView({
   const { api, retry } = useSession();
   const session = useReadySession();
   const navigate = useNavigate();
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     const open = async () => {
@@ -42,27 +46,39 @@ export function OpenView({
       }
       const view = await resolveView(fragment, api, session, controller.signal);
       controller.signal.throwIfAborted();
+      if (hash.startsWith('#view=')) view.loc.live = false;
       onOpen(view);
       await navigate({ pathname: '/atlas', search: atlasSearch(view.loc) }, { replace: true });
     };
-    void open().catch(() => {
-      if (!controller.signal.aborted) setError(true);
+    void open().catch((failure: unknown) => {
+      if (!controller.signal.aborted)
+        setError(
+          failure instanceof ApiError
+            ? failure
+            : new Error('This view could not be opened. Check the server and your access.'),
+        );
     });
     return () => {
       controller.abort();
     };
-  }, [api, session, navigate, hash, onOpen, retry]);
+  }, [api, session, navigate, hash, onOpen, retry, attempt]);
   return (
-    <div className="p-4">
-      <p role="status">
-        {error
-          ? 'This view could not be opened. Check the server and your access.'
-          : 'Opening saved view…'}
-      </p>
+    <Page title="Saved view">
+      {error ? (
+        <ServerError
+          error={error}
+          onRetry={() => {
+            setError(null);
+            setAttempt((n) => n + 1);
+          }}
+        />
+      ) : (
+        <p role="status">Opening saved view…</p>
+      )}
       <Link className="text-accent underline" to="/atlas">
         Back to Atlas
       </Link>
-    </div>
+    </Page>
   );
 }
 
@@ -87,8 +103,14 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [link, setLink] = useState('');
+  const [link, setLink] = useState<{
+    url: string;
+    selection: string;
+    filters: View['filters'];
+    pins: Pin[];
+  } | null>(null);
   const [pins, setPins] = useState(view.pins);
+  const selection = JSON.stringify([view.loc, view.centre]);
   const { vault, note } = view.loc;
   const pinned = pins.some((p) => p.vault === vault && p.path === note);
   const full = pins.length >= MAX_PINS;
@@ -96,11 +118,17 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
   async function capture(share: boolean) {
     setBusy(true);
     setError('');
-    setLink('');
+    setLink(null);
     try {
-      const fragment = await reference({ ...view, pins }, session.mode, categoryVaults());
+      const loc = share ? { ...view.loc, live: false } : view.loc;
+      const fragment = await reference({ ...view, loc, pins }, session.mode, categoryVaults());
       if (share) {
-        setLink(window.location.origin + '/atlas#' + fragment);
+        setLink({
+          url: window.location.origin + '/atlas#' + fragment,
+          selection,
+          filters: view.filters,
+          pins,
+        });
       } else {
         const label = name.trim();
         if (bookmarks(session).some((item) => item.name === label)) {
@@ -111,9 +139,11 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
         setItems(load());
         setName('');
       }
-    } catch {
+    } catch (failure) {
       setError(
-        'Could not save this view. Check browser storage and use a secure connection or localhost.',
+        failure instanceof RangeError
+          ? failure.message
+          : 'Could not save this view. Check browser storage and use a secure connection or localhost.',
       );
     } finally {
       setBusy(false);
@@ -139,6 +169,9 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
           {pinned ? 'Unpin selected note' : 'Pin selected note'}
         </Button>
         {full ? <p>Up to {MAX_PINS} pins per view.</p> : null}
+        {pins.length ? (
+          <p className="text-fg-muted">Save a view to keep these pins when you leave the Atlas.</p>
+        ) : null}
         {pins.length ? (
           <ul aria-label="Pinned notes">
             {pins.map((pin) => (
@@ -233,7 +266,10 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
             <p className="text-fg-muted">
               For signed-in readers on this server. Each sees only what they can read.
             </p>
-            {link ? (
+            {link &&
+            link.selection === selection &&
+            link.filters === view.filters &&
+            link.pins === pins ? (
               <input
                 readOnly
                 className="h-8 rounded-md border border-line-control bg-surface-2 px-2"
@@ -241,7 +277,7 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
                 onFocus={(event) => {
                   event.currentTarget.select();
                 }}
-                value={link}
+                value={link.url}
               />
             ) : null}
           </>

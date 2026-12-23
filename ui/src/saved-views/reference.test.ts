@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import { answerFromWorld, makeFixtureWorld } from '../atlas/fixture';
 import { NO_FILTERS, topFolder } from '../atlas/model';
@@ -37,6 +37,9 @@ const view: View = {
 };
 const encode = () => reference(view, 'hosted', [focus.vault]);
 const signal = new AbortController().signal;
+const tools = {
+  read: { lines: [{ loc: { vault: focus.vault, note: focus.path, line_id: view.loc.line } }] },
+};
 
 it('atlas-return-2 reconstructs all facets and a paged note from the reader’s graph', async () => {
   const fragment = await encode();
@@ -48,11 +51,14 @@ it('atlas-return-2 reconstructs all facets and a paged note from the reader’s 
     'shared',
     'eng',
     'person:alice',
+    '0123456789ab',
   ]) {
     expect(decodeURIComponent(fragment.replaceAll('+', ' '))).not.toContain(label);
   }
-  expect(await encode()).not.toBe(fragment);
-  const api = graphClient({ world, session, pageSize: 2 });
+  expect(new URLSearchParams(await encode()).get('line')).not.toBe(
+    new URLSearchParams(fragment).get('line'),
+  );
+  const api = graphClient({ world, session, pageSize: 2, tools });
   expect(await resolveView(fragment, api, session, signal)).toEqual({ ...view, missing: false });
   expect(api.graphCalls.some((q) => !!q.cursor)).toBe(true);
 });
@@ -109,7 +115,46 @@ it('rejects corrupt, cross-origin and cross-mode references before any graph req
     await expect(resolveView(bad, api, session, signal)).rejects.toThrow();
   }
   await expect(resolveView(fragment, api, SESSION, signal)).rejects.toThrow();
+  vi.stubGlobal('window', { location: { origin: 'https://other.example' } });
+  try {
+    await expect(resolveView(fragment, api, session, signal)).rejects.toThrow('Different server');
+  } finally {
+    vi.unstubAllGlobals();
+  }
   expect(api.graphCalls).toEqual([]);
+});
+
+it('discards stale pages and restarts once after cursor expiry', async () => {
+  let expired = false;
+  const api = graphClient({
+    session,
+    tools,
+    answer: (q) => {
+      if (!expired && q.cursor) {
+        expired = true;
+        throw new ApiError(410, 'cursor_expired', 'Changed');
+      }
+      return answerFromWorld(world, q, { pageSize: 2 });
+    },
+  });
+  expect(await resolveView(await encode(), api, session, signal)).toEqual({
+    ...view,
+    missing: false,
+  });
+  expect(api.graphCalls.filter((q) => !q.vault)).toHaveLength(2);
+});
+
+it('bounds resolution when a listing never ends', async () => {
+  const api = graphClient({
+    session,
+    answer: (q) => {
+      const page = answerFromWorld(world, {}, {});
+      if (!q.vault) return page;
+      return { ...page, more: true, cursor: (q.cursor ?? '') + 'x' };
+    },
+  });
+  expect((await resolveView(await encode(), api, session, signal)).missing).toBe(true);
+  expect(api.graphCalls).toHaveLength(65);
 });
 
 it('keeps unrelated address fields and free-form text out of a reference', async () => {

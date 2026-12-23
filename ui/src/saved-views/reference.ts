@@ -36,7 +36,7 @@ function selectors(salt: string, mode: Session['mode']) {
   };
 }
 
-/** Build from the actual selection and loaded filters, never the current URL. */
+/** Only use Atlas fields, never copy the query string or fragment. */
 export async function reference(view: View, mode: Session['mode'], categoryVaults: string[]) {
   const { loc, filters, pins, centre } = view;
   const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
@@ -53,7 +53,8 @@ export async function reference(view: View, mode: Session['mode'], categoryVault
       params.set('within', await id('folder', loc.vault, filters.folder));
     if (loc.note) {
       params.set('note', await noteId(loc.vault, loc.note));
-      if (loc.line && /^[a-f0-9]{12}$/.test(loc.line)) params.set('line', loc.line);
+      if (loc.line && /^[a-f0-9]{12}$/.test(loc.line))
+        params.set('line', await id('line', loc.vault, loc.note, loc.line));
     }
   }
   for (const { vault, path } of pins)
@@ -72,7 +73,8 @@ export async function reference(view: View, mode: Session['mode'], categoryVault
   if (filters.drifted) params.set('drifted', '1');
   if (filters.superseded) params.set('superseded', '1');
   const fragment = params.toString();
-  if (fragment.length > MAX_LENGTH) throw new Error('View too large');
+  if (fragment.length > MAX_LENGTH)
+    throw new RangeError('This view is too large. Remove some filters or pins.');
   return fragment;
 }
 
@@ -80,6 +82,23 @@ const provenance: ProvKey[] = ['stated', 'inferred', 'hunch', 'none'];
 const kinds: KindKey[] = ['ai', 'human'];
 
 export async function resolveView(
+  fragment: string,
+  api: ApiClient,
+  session: Session,
+  signal: AbortSignal,
+): Promise<Restored> {
+  try {
+    return await resolveOnce(fragment, api, session, signal);
+  } catch (error) {
+    // A changing vault invalidates its cursor. Discard every partial match
+    // and try a consistent listing once, as the Atlas store does.
+    if (!(error instanceof ApiError && error.code === 'cursor_expired')) throw error;
+    signal.throwIfAborted();
+    return resolveOnce(fragment, api, session, signal);
+  }
+}
+
+async function resolveOnce(
   fragment: string,
   api: ApiClient,
   session: Session,
@@ -95,7 +114,7 @@ export async function resolveView(
     !salt ||
     !/^[a-f0-9]{32}$/.test(salt) ||
     (asOf !== null && (asOf.length > 64 || !asOfDay(asOf))) ||
-    (line !== null && !/^[a-f0-9]{12}$/.test(line)) ||
+    (line !== null && !/^[a-f0-9]{32}$/.test(line)) ||
     p.getAll('pin').length > MAX_PINS
   )
     throw new Error('Invalid view');
@@ -114,11 +133,12 @@ export async function resolveView(
       }),
   );
   const vaultKey = p.get('vault') ?? '';
-  const wanted = new Set(p.getAll('pin'));
+  const selected = vaultKey + '.' + (p.get('note') ?? '');
+  const wanted = new Set<string>();
+  if (p.has('note')) wanted.add(selected);
+  for (const hash of p.getAll('pin')) wanted.add(hash);
   const centreKey = p.get('centre') ?? '';
   if (centreKey) wanted.add(centreKey);
-  const selected = vaultKey + '.' + (p.get('note') ?? '');
-  if (p.has('note')) wanted.add(selected);
 
   const notes = new Map<string, Pin>();
   const folders = new Map<string, string>();
@@ -131,6 +151,8 @@ export async function resolveView(
 
   // Only page through vaults involved in the view. Keep matching addresses
   // alone, never a second copy of the graph. All requests use this tab's token.
+  // Bound the work a fragment can trigger, even with many missing items.
+  let pagesLeft = 64;
   for (const key of needed) {
     const name = vaults.get(key);
     if (!name) continue;
@@ -144,8 +166,9 @@ export async function resolveView(
     const found = new Map<string, string>();
     let cursor: string | undefined;
     try {
-      while (pending.size || pendingFolders.size || pendingCategories.size) {
+      while (pagesLeft > 0 && (pending.size || pendingFolders.size || pendingCategories.size)) {
         signal.throwIfAborted();
+        pagesLeft--;
         const page = await api.get(
           'graph',
           { ...date, vault: name, ...(cursor ? { cursor } : {}) },
@@ -191,7 +214,32 @@ export async function resolveView(
 
   const findNote = (key: string) =>
     vaults.has(key.split('.')[0] ?? '') ? notes.get(key) : undefined;
-  const note = findNote(selected);
+  let note = findNote(selected);
+  // The contract's line ID is a stable hash of text. Like paths, only
+  // resolve it from what the reader is allowed to see in this note.
+  let lineId: string | null = null;
+  if (note && line) {
+    const { vault, path } = note;
+    try {
+      const data = await api.call(
+        'read',
+        { vault, note: path, verbosity: 'detailed', max_lines: 2000 },
+        { signal },
+      );
+      const matches = await Promise.all(
+        (data.lines ?? []).map(async ({ loc }) => {
+          return loc.line_id && (await id('line', vault, path, loc.line_id)) === line
+            ? loc.line_id
+            : null;
+        }),
+      );
+      lineId = matches.find((match) => match !== null) ?? null;
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) throw error;
+      notes.delete(selected);
+      note = undefined;
+    }
+  }
   const within = vaults.has(vaultKey) ? folders.get(p.get('within') ?? '') : undefined;
   const folder = note ? topFolder(note.path) : folders.get(p.get('folder') ?? '');
   const hiddenVaults = new Set(p.getAll('hide').flatMap((key) => vaults.get(key) ?? []));
@@ -200,7 +248,7 @@ export async function resolveView(
       vault: vaults.get(vaultKey) ?? null,
       folder: vaults.has(vaultKey) && folder ? folder : null,
       note: note?.path ?? null,
-      line: note ? line : null,
+      line: lineId,
       asOf,
       live: p.get('live') === '1',
     },
@@ -216,6 +264,7 @@ export async function resolveView(
       superseded: p.get('superseded') === '1',
     },
     missing:
+      (line !== null && lineId === null) ||
       (p.has('vault') && !vaults.has(vaultKey)) ||
       [...wanted].some((key) => !findNote(key)) ||
       (p.has('within') && within === undefined) ||
