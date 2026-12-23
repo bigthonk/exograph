@@ -84,6 +84,31 @@
       "areas": ["disposable index"]
     },
     {
+      "file": "journeys.e2e.ts",
+      "title": "one note across the views › the sidebar keeps the note, and Back returns through every step",
+      "areas": ["graph", "search"]
+    },
+    {
+      "file": "journeys.e2e.ts",
+      "title": "one note across the views › by keyboard alone, from the first page to a line, its evidence and its place on the map",
+      "areas": ["graph", "keyboard"]
+    },
+    {
+      "file": "journeys.e2e.ts",
+      "title": "on a narrow display › every view is in reach, its tab in sight, and nothing spills sideways",
+      "areas": ["accessibility"]
+    },
+    {
+      "file": "journeys.e2e.ts",
+      "title": "on a narrow display › a count that arrives late does not push the current tab out of sight",
+      "areas": ["accessibility"]
+    },
+    {
+      "file": "journeys.e2e.ts",
+      "title": "on a narrow display › a window made narrow brings the current tab into sight",
+      "areas": ["accessibility"]
+    },
+    {
       "file": "keyboard.e2e.ts",
       "title": "keyboard only › the skip link is the first stop and lands on the content",
       "areas": ["keyboard"]
@@ -268,6 +293,36 @@
       "file": "shell.e2e.ts",
       "title": "the single binary › JavaScript as sent: the shell within 180 KiB and the atlas chunk within 120 KiB, compressed",
       "areas": ["assets", "performance"]
+    },
+    {
+      "file": "why-panel.e2e.ts",
+      "title": "the Why panel › a person’s decision reads as theirs, and its source opens and leads back",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "why-panel.e2e.ts",
+      "title": "the Why panel › an assistant’s inference reads as its own, with what it cites apart from what it was served",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "why-panel.e2e.ts",
+      "title": "the Why panel › a replaced line says so, and leads to the line that replaced it",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "why-panel.e2e.ts",
+      "title": "the Why panel › a source that is gone is said to be unavailable, and an unsigned line has no author",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "why-panel.e2e.ts",
+      "title": "the Why panel › passes axe beside the note and in the drawer, light, and Tab reaches every part",
+      "areas": ["accessibility", "keyboard"]
+    },
+    {
+      "file": "why-panel.e2e.ts",
+      "title": "the Why panel › passes axe beside the note and in the drawer, dark, and Tab reaches every part",
+      "areas": ["accessibility", "keyboard"]
     }
   ],
   "scenarios": [
