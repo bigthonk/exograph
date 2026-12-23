@@ -158,7 +158,8 @@ pub struct NotesState {
     index: Option<Index>,
     docs: Vec<(String, String, Vec<u8>)>,
     /// True when `index` is the one `sync` wrote; false when it was built in memory
-    /// because the files changed since, or no sync has run.
+    /// because the files changed since, no sync has run, or the index on disk is not the
+    /// one its stamp names.
     pub from_disk: bool,
 }
 

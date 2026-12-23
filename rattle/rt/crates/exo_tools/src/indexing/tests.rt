@@ -979,6 +979,9 @@ fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back(
 
     // A new note: the stored notes index follows at the next tick.
     let older = std::fs::read(store::vault_index_path(&f.dir)).unwrap();
+    std::fs::write(f.dir.join("vaults/person/alex/notes/second.md"), "# Secund\n\n- [fact] Another. #stated\n").unwrap();
+    indexer.tick(&background);
+    let other = std::fs::read(store::vault_index_path(&f.dir)).unwrap();
     std::fs::write(f.dir.join("vaults/person/alex/notes/second.md"), "# Second\n\n- [fact] Another. #stated\n").unwrap();
     indexer.tick(&background);
     let stamp = std::fs::read_to_string(store::vault_stamp_path(&f.dir)).unwrap();
@@ -1003,10 +1006,9 @@ fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back(
     indexer.tick(&background);
     assert_eq!(std::fs::read(store::vault_index_path(&f.dir)).unwrap(), index);
     assert_eq!(from_disk(), (true, true));
-    // The same length, and not the index the stamp names.
-    let mut other = index.clone();
-    let middle = other.len() / 2;
-    other[middle] = other[middle] ^ 1;
+    // A whole index of the same length, and not the one the stamp names.
+    assert!(other != index && other.len() == index.len());
+    assert!(exo_notes_rt::codec::decode(other.as_slice()).is_ok());
     std::fs::write(store::vault_index_path(&f.dir), &other).unwrap();
     assert_eq!(from_disk(), (false, false));
     std::fs::write(store::vault_index_path(&f.dir), &index).unwrap();

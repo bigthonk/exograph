@@ -1013,14 +1013,17 @@ fn an_index_beside_the_stamp_of_another_is_not_used_and_is_written_again() {
     };
     let path = store::vault_index_path(&root.dir);
     let old = std::fs::read(&path).unwrap();
-    std::fs::write(root.dir.join("vaults/person/alex/decisions/second.md"), testkit::NOTE.replace("Ledger", "Second")).unwrap();
-    crate::sync::sync_vault(&root.dir, &config).unwrap();
-    let new = std::fs::read(&path).unwrap();
+    let index_with = |title: &str| {
+        let note = testkit::NOTE.replace("Ledger", title);
+        std::fs::write(root.dir.join("vaults/person/alex/decisions/second.md"), note).unwrap();
+        crate::sync::sync_vault(&root.dir, &config).unwrap();
+        std::fs::read(&path).unwrap()
+    };
+    let (other, new) = (index_with("Secund"), index_with("Second"));
     assert_eq!(opened(), (true, Some(2)));
 
-    // The older index, and one of the same length that is not the one written.
-    let mut other = new.clone();
-    other[new.len() / 2] ^= 1;
+    // The older index, and a whole one of the same length.
+    assert!(other != new && other.len() == new.len() && exo_notes::codec::decode(&other).is_ok());
     for index in [&old, &other] {
         std::fs::write(&path, index).unwrap();
         assert_eq!(opened(), (false, Some(2)));

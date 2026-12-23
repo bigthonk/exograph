@@ -11,7 +11,7 @@
 //!     repos/<repo id>/refs/<16 hex>/history-<commit>   exo_history::encode
 //!     repos/<repo id>/refs/<16 hex>/text-<commit>/     exo_text's trigram runs
 //!     vault/index                               exo_notes::codec::encode
-//!     vault/stamp                               the vault files the index was built from
+//!     vault/stamp                               the vault files the index was built from, and which index that is
 //! ```
 //!
 //! `<16 hex>` is the start of the SHA-256 of the full ref name. `state` is written
@@ -115,7 +115,7 @@ pub fn now_unix() -> i64 {
 }
 
 /// Writes `bytes` to `path` through a temporary file beside it and a rename. The
-/// temporary name is this process's own (`<name>.<process id>.tmp`): after
+/// temporary name holds the process id (`<name>.<process id>.tmp`): after
 /// `rm -rf index/` two processes can write the same file at once (`Lease::still_held`).
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
@@ -127,6 +127,8 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
     tmp.push(format!(".{}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
     if let Err(e) = std::fs::write(&tmp, bytes) {
+        // What was written of it would stay: the next process has another name.
+        let _ = std::fs::remove_file(&tmp);
         return Err(io(&format!("write {}", tmp.display()), &e));
     }
     if let Err(e) = std::fs::rename(&tmp, path) {

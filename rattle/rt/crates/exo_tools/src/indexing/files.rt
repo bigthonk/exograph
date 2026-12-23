@@ -11,7 +11,7 @@ use crate::shared::err::{Result, io};
 use crate::shared::store::{RepoState, index_dir, repo_dir, state_magic};
 
 /// Writes a file whole: a temporary file beside it (`<name>.<process id>.tmp`), renamed
-/// into place. The name is this process's own, because after `rm -rf index/` two
+/// into place. The name holds the process id, because after `rm -rf index/` two
 /// processes can write the same file at once (`Lease::still_held`).
 #[unconfined]
 #[partial]
@@ -28,7 +28,11 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = PathBuf::from(tmp);
     match std::fs::write(&tmp, bytes) {
         Ok(()) => {}
-        Err(e) => return Err(io(format!("write {}", tmp.display()).as_str(), &e)),
+        Err(e) => {
+            // What was written of it would stay: the next process has another name.
+            let _ = std::fs::remove_file(&tmp);
+            return Err(io(format!("write {}", tmp.display()).as_str(), &e));
+        }
     }
     match std::fs::rename(&tmp, path) {
         Ok(()) => Ok(()),
