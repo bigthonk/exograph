@@ -466,6 +466,9 @@ impl Gate {
             specs.Visible self.now vault.v →
             result ≡ specs.notes_from vault.v 0 (specs.parts self.now).notes
         }
+        ensures member {
+            (id : ℕ) → specs.NoteOf self.now id vault.v → specs.In result (record { id = id })
+        }
     {
         let p = self.snap.index.parts();
         let mut out: Vec<VNote> = Vec::new();

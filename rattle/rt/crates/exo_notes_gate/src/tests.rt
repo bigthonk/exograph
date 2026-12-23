@@ -1,4 +1,4 @@
-//! The tests, in the Rust dialect. Differential throughout: the Rust twin
+//! The tests, in the Rust dialect. For the differential tests, the Rust twin
 //! `//rust/crates/exo_notes` builds and encodes an index of the reference's fixture
 //! vault, `exo_notes_rt` decodes and seals it, this crate binds it to the notes' bytes,
 //! and both gates answer the same questions for the same reaches.
@@ -557,6 +557,7 @@ fn notes_returns_every_row_of_the_admitted_vault() {
     // An admitted neighbour before the requested vault and a hidden one after it.
     world.set_note("org", "a.md", b"# Shared".to_vec()).unwrap();
     world.set_note("team/ops", "a.md", b"# Private".to_vec()).unwrap();
+    world.add_vault("team/platform").unwrap();
     world.set_note("person/alex", "b.md", b"# B".to_vec()).unwrap();
     world.set_note("person/alex", "a.md", b"# A".to_vec()).unwrap();
     let bytes = exo_notes::codec::encode(&world.index().unwrap());
@@ -565,6 +566,7 @@ fn notes_returns_every_row_of_the_admitted_vault() {
     assert_eq!(shared.iter().map(|n| n.id).collect::<Vec<_>>(), vec![0]);
     let own = gate.notes(gate.vault(b"person/alex").unwrap());
     assert_eq!(own.iter().map(|n| n.id).collect::<Vec<_>>(), vec![1, 2]);
+    assert!(gate.notes(gate.vault(b"team/platform").unwrap()).is_empty());
     let bob = Gate::new(snapshot_of(&bytes, false), &reaches("person:bob").1.unwrap());
     let ops = bob.vault(b"team/ops").unwrap();
     assert_eq!(bob.notes(ops).iter().map(|n| n.id).collect::<Vec<_>>(), vec![3]);

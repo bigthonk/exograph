@@ -17,7 +17,7 @@ from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.core.specs.Lemmas.Text.Str use test_in
 from std.Path use ap
-from Rattle.exo_notes_gate_rt.crate.proofs.Facts use all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step, all-take, all-drop, all-append, all-insert, all-in-at, gets-some, texts-snoc, utf8-no
+from Rattle.exo_notes_gate_rt.crate.proofs.Facts use notes-member, all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step, all-take, all-drop, all-append, all-insert, all-in-at, gets-some, texts-snoc, utf8-no
 from RattleGenerated.Prelude use None, Some, inl, inr, [], drop, length, true, false, cond, Ok, Err, ◌++◌, ◌≤◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
 
 pub ruleset default_tactic = (auto, append_assoc, append-nil, drop-elem, drop-end, all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, none-snoc, none-bound, all-take, all-insert)
@@ -37,6 +37,15 @@ gate-impl-Gate-admit_at-returns-clause-complete known visible =
         grind (known.ranges.self-invariant.seen_ok, known.element-value.is, known.deref.ensures.value, known.i.is) in
     let row = map-at (λ r. admits g.read (string (parts g) r.name)) (parts g).vaults known.args.v known.element-value.value at in
     grind (row.1, row.2, visible.1, visible.2)
+
+-- Every eligible table position has a witness in the returned vector.
+pub gate-impl-Gate-notes-returns-clause-member {𝓁} : needs.gate-impl-Gate-notes-returns-clause-member-goal {𝓁}
+gate-impl-Gate-notes-returns-clause-member known id note =
+    let rows = (parts known.args.self.now).notes in
+    let found = notes-member known.args.vault.v 0 rows id note.0 note.1 note.2 in
+    let done = drop-end known.loop-i.i known.parts-p.result.now.notes
+        (omega (known.loop-i-test.is, known.len.ensures.value)) in
+    (found.0, grind (found.1, known.loop-i.invariant.2, done, append-nil, known.parts-p.ensures.value))
 
 -- `served` returns the place of the row of the index that it found.
 pub gate-impl-Gate-served-returns-in-Some {𝓁} : needs.gate-impl-Gate-served-returns-in-Some-goal {𝓁}
