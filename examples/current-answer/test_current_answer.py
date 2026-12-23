@@ -292,6 +292,9 @@ class Trust(unittest.TestCase):
             for line in daily(body):
                 line.pop("superseded_by")
 
+        def one_replacement(body):   # another note was written between two pages
+            daily(body)[1].pop("superseded_by")
+
         def moved(body):
             body["loc"]["checksum"] = "sha256:" + "0" * 64
 
@@ -308,8 +311,8 @@ class Trust(unittest.TestCase):
 
         def drift(body):   # a repository moves apart from the note
             daily(body)[0]["anchors"] = [{"anchor": "code://a", "drift": "gone"}]
-        for change in (without_a_place, another_place, a_place_without_it, no_replacement, moved,
-                       one_line_moved, no_marker, another_indent, drift):
+        for change in (without_a_place, another_place, a_place_without_it, no_replacement,
+                       one_replacement, moved, one_line_moved, no_marker, another_indent, drift):
             with self.subTest(change.__name__):
                 self.assert_whole_note_refused(change)
 
@@ -351,11 +354,11 @@ class Trust(unittest.TestCase):
             self.assertEqual(ask(CASES[name], client, waits=(0,)), ask(CASES[name]))
             self.assertTrue(client.missed)
 
-    def test_a_note_that_is_not_utf8_can_be_cited(self):
+    def test_a_note_that_is_not_utf8_is_not_trusted(self):
         def change(tool, args, body):   # the server shows such bytes as U+FFFD
             if tool == "read" and "max_lines" in args:
                 body["text"] = body["text"].replace("title:", "title\ufffd", 1)
-        self.assertEqual(ask(self.case, Changed(change)), ask(self.case))
+        self.assert_incomplete(ask(self.case, Changed(change)))
 
     def test_a_place_only_a_replacement_names_is_checked(self):
         for place in (999, 12):   # past the end, and another line

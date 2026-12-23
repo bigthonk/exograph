@@ -20,15 +20,15 @@ POINTS = {"supersedes": "supersedes", "contradiction": "contradicts", "endorsed"
 
 
 class Line:
-    """A line of the note. No other line holds its `words`. A dated line may hold an earlier
-    @effective token, which does not count."""
+    """A line of the note. A dated line may hold an earlier @effective token, which does not
+    count, and text that only looks like a later one."""
 
     def __init__(self, category, words, provenance, kind, start, end, targets, dated=True, stale=False):
         self.category, self.provenance, self.kind, self.dated = category, provenance, kind, dated
         self.start, self.end, self.targets, self.words = start, end, targets, words
         span = "@effective[%s,%s) " % (start, end) if end else ""
         if stale:
-            span = "@effective[2026-12-01,2026-12-02) " + (span or "@effective:%s " % start)
+            span = "@effective[2026-12-01,2026-12-02) " + (span or "@effective:%s " % start) + "not @effective: this "
         points = "".join(" [[N#^%s]]" % t.id for t in targets)
         self.text = "- [%s] %s%s%s #%s (by:%s %s)%s" % (
             category, span, words, points, provenance, kind, start, " (%s)" % start if dated else "")
@@ -194,6 +194,10 @@ class Properties(unittest.TestCase):
             self.vault = "\n".join([""] + [line.id + " " + line.text for line in lines])
             yield lines, answer, alone
 
+    def only(self, line, lines):
+        """True when no other line holds the words of `line`."""
+        return not any(line.words in x.text for x in lines if x is not line)
+
     def test_an_inference_can_keep_an_answer_back_and_never_give_one(self):
         kept = held_back = 0
         for lines, answer, alone in self.answers():
@@ -224,11 +228,14 @@ class Properties(unittest.TestCase):
                     continue
                 undated = not other.dated and not other.targets and not truth.replacements(other)
                 if truth.holds(other) or undated:
-                    self.assertNotIn(alone, other.targets, self.vault + "\nagainst\n" + other.text)
                     self.assertFalse(truth.confirmed(other) and "apple" in other.text,
                                      self.vault + "\nagainst\n" + other.text)
                     history = truth.history(alone)
                     self.assertNotIn(other, history, self.vault + "\nagainst\n" + other.text)
+                    self.assertNotIn(alone, other.targets, self.vault + "\nagainst\n" + other.text)
+                    if other.category == "contradiction":
+                        self.assertFalse([x for x in other.targets if x in history],
+                                         self.vault + "\nagainst\n" + other.text)
                     if "apple" in other.text:
                         self.assertNotIn(other.category, [x.category for x in history],
                                          self.vault + "\nagainst\n" + other.text)
@@ -253,7 +260,7 @@ class Properties(unittest.TestCase):
     def test_an_answer_stays_the_answer_when_asked_in_words_only_it_holds(self):
         seen = 0
         for lines, answer, alone in self.answers():
-            if alone:
+            if alone and self.only(alone, lines):
                 seen += 1
                 again = ask(lines, alone.words)
                 self.assertEqual((again["state"], again["current"]), ("current", answer["current"]),
@@ -264,7 +271,7 @@ class Properties(unittest.TestCase):
         seen = 0
         for lines, _, alone in self.answers():
             for line in lines if alone else []:
-                if line is not alone and line.start <= ON and line.category != "endorsed":
+                if line is not alone and line.start <= ON and line.category != "endorsed" and self.only(line, lines):
                     ids = [x["id"].split("^")[1] for x in ask(lines, line.words)["current"]]
                     if alone.id in ids:
                         seen += 1
@@ -281,11 +288,23 @@ class Properties(unittest.TestCase):
             answer = ask([first, planned, withdrawn], words)
             self.assertEqual((answer["state"], {x["id"].split("^")[1] for x in answer["current"]}),
                              ("disputed", {first.id, withdrawn.id}))
+        nine = line("fact", "apple", "inferred", 1)   # objected to, then replaced; the objection is not
+        doubt = line("contradiction", "apple", "inferred", 2, nine)
+        noon = line("supersedes", "apple", "stated", 3, nine)
+        self.assertEqual(ask([nine, doubt, noon])["reason"], "open_objection")
         seen = line("endorsed", "plum", "stated", 2, first)   # a line that the matches do not lead to
         other = line("fact", "pear", "stated", 2)
         joint = line("supersedes", "pear", "stated", 3, seen, other)
         answer = ask([first, seen, other, joint])
         self.assertEqual((answer["state"], answer["reason"], len(answer["current"])), ("unknown", "indirect", 1))
+
+    def test_text_like_an_effective_token_does_not_lengthen_a_line(self):
+        def line(category, start, end, *targets):
+            return Line(category, "apple", "stated", "human", start, end, list(targets), stale=True)
+        ends = line("fact", "2026-12-01", "2026-12-07")   # on the day its replacement was to start
+        planned = line("supersedes", "2026-12-07", None, ends)
+        withdrawal = line("supersedes", "2026-12-05", "2026-12-06", planned)
+        self.assertEqual(ask([ends, planned, withdrawal])["state"], "previous")
 
     def test_a_long_history_is_answered(self):
         """Quickly, and without deep recursion: older Pythons stop at 1,000 calls."""

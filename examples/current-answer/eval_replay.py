@@ -47,6 +47,8 @@ def check_lists(label, answer, on, state, want):
     check(label + " state", answer["state"], state)
     for name in LISTS:
         check("%s %s" % (label, name), cited(answer, name), sorted(want.get(name, [])))
+    check(label + " not ended", [x["id"] for name in LISTS for x in answer[name]
+                                 if "ended" in x and name != "previous"], [])
     for receipt in answer["previous"]:   # in both evaluations a line ends only by a replacement
         check(label + " ended", receipt["ended"], {"how": "replaced", "on": receipt["to"]})
 
@@ -106,6 +108,7 @@ def ask_disagreement(session, key):
                 "by": {k: line["author"][k] for k in ("actor", "kind", "chain")}, "written": line["written"],
                 "replaces": points(line, "supersedes"), "contradicts": points(line, "contradicts"),
                 "replaced_by": ids(line.get("superseded_by", [])), "endorsed_by": [], "has_source": True,
+                "anchors": [], "unsourced": None,
                 "sources": [{"target": x["target"], "at": x["at"], "resolved": True,
                              "file": {k: line["source"][k] for k in ("vault", "note", "checksum")}}
                             for x in line["sources"]]}

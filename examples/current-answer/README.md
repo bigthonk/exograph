@@ -28,7 +28,7 @@ line would hold, not a sentence.
 | `current` | One line holds on that day. |
 | `disputed` | More than one line holds: one contradicts another, or they match and neither replaces the other. All are shown, and the client picks none. |
 | `previous` | Nothing holds on that day, but something did. A change withdrawn before its first day is listed as `withdrawn`. |
-| `unknown` | The record does not settle it. `reason` says why: nothing matches, only an inference matches or replaced the stated line, the line that holds is tied to the match only by an objection, an inference or a planned change, a line has no date, several projects share the name, or there was too much to read. |
+| `unknown` | The record does not settle it. `reason` says why: nothing matches, only an inference matches or replaced the stated line, the line that holds is tied to the match only by an objection, an inference or a planned change, a line has no date, several projects share the name, or not everything could be read and checked. |
 
 An `unknown` answer can still list lines it found, so read `state` first. Each line comes
 with its exact text, vault, file, line number, note checksum, author and dates. A line

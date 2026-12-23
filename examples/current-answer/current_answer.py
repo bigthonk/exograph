@@ -47,8 +47,11 @@ REASONS = {
     "not_yet": "the matching lines start later",
     "same_name": "several notes have this name; choose one with --vault or its path",
     "no_such_project": "no readable note has this name",
-    "incomplete": "there was more than this client reads; ask a narrower question",
+    "incomplete": "not everything could be read and checked; a narrower question may do",
 }
+
+# An @effective token, with the end date it gives, if any.
+EFFECTIVE = re.compile(r"@effective(?::DATE|\[\s*DATE\s*,\s*(DATE)?\s*\))".replace("DATE", r"\d{4}(?:-\d\d){0,2}"))
 
 
 class Moved(Exception):
@@ -138,7 +141,7 @@ class Line:
         if self.start is None and obs["pointers"] and obs.get("written"):
             self.start = first_day(obs["written"])
         self.end = valid.get("to")
-        spans = re.findall(r"@effective(?::|\[[^],]*,\s*(\d?))", quote)
+        spans = EFFECTIVE.findall(quote)
         self.end_written = bool(spans and spans[-1])   # the last one counts (contract 4.2)
         # The line and its links tell the same story twice; both must be whole. (Links name
         # each target once, however often the line does.)
@@ -277,8 +280,9 @@ class Reader:
             if body.get("cut"):
                 break
             if not body["truncated"]:
-                if ("sha256:" + hashlib.sha256(text.encode()).hexdigest() != loc["checksum"]
-                        and "\ufffd" not in text):   # bytes that are not UTF-8 are shown as this
+                if "sha256:" + hashlib.sha256(text.encode()).hexdigest() != loc["checksum"]:
+                    if "\ufffd" in text:   # stands for bytes that are not UTF-8, so the text cannot be checked
+                        break
                     raise Moved(note_of(loc))
                 rows = {at: row.rstrip("\r") for at, row in enumerate(text.split("\n"), 1)}
                 self.notes[note_of(loc)] = rows, found
@@ -300,7 +304,9 @@ class Reader:
             rows, found = note
             for at, o in found.items():
                 self.same(o["loc"])
-                if line_id(rows.get(at, "")) != o["loc"]["line_id"]:
+                line = self.lines.get(key_of(o["loc"]))
+                if (line_id(rows.get(at, "")) != o["loc"]["line_id"]
+                        or line and any(o.get(k) != line.obs.get(k) for k in ("valid", "superseded_by"))):
                     raise Moved(key_of(o["loc"]))
         for key, line in self.lines.items():
             note = self.notes.get(note_of(line.obs["loc"]))
@@ -485,21 +491,19 @@ class Answer:
         return set(self.closure(back.values(), lambda x: x.replaced_by))
 
     def objects(self, line):
-        """True for a line that objects to one that counts, or did."""
-        return any(self.confirmed(x) for x in self.reader.read_all(line.contradicts))
+        """True for a line that objects to one that counts, or did, or that the answer replaced."""
+        return any(self.confirmed(x) or x.key in self.history for x in self.reader.read_all(line.contradicts))
 
     def counts(self, line):
         """True for a line that bears on the answer until a confirmed line replaces it."""
         return (self.confirmed(line) or self.objects(line) or line.key in self.rival
                 or line.start is None and bool(line.contradicts or line.replaces))
 
-    def rivals(self, claims):
-        """The keys of the lines that, stated or not, dispute `claims`, the confirmed lines
-        that hold, if they hold too. They are the lines that one of `claims` the matches lead
-        to goes back to by replacements, and the matches of the same category as any of these."""
-        history = self.closure([x for x in claims if x.key in self.answers], lambda x: x.replaces)
-        kinds = {x.obs["category"] for x in history.values()}
-        return set(history) | {x.key for x in self.seeds if x.obs["category"] in kinds}
+    def rivals(self):
+        """The keys of the lines that, stated or not, dispute the confirmed lines that hold, if
+        they hold too: those in `history`, and the matches of the same category as any of it."""
+        kinds = {x.obs["category"] for x in self.history.values()}
+        return set(self.history) | {x.key for x in self.seeds if x.obs["category"] in kinds}
 
     def _sort(self):
         self.leads += [{"loc": x.obs["loc"]} for x in self.seeds if x.obs["category"] == "endorsed"]
@@ -509,7 +513,9 @@ class Answer:
         holding = {k: x for k, x in lines.items() if self.holds(x)}
         claims = {k for k, x in holding.items() if self.confirmed(x)}
         self.answers = self.answerable(self.seeds)
-        self.rival = self.rivals([holding[k] for k in claims])
+        # the confirmed lines that hold and that the matches lead to, and all these go back to
+        self.history = self.closure([holding[k] for k in claims & self.answers], lambda x: x.replaces)
+        self.rival = self.rivals()
         if claims:   # an objection or a rival nobody stated can open a dispute, and is no answer
             claims |= {k for k, x in holding.items() if self.objects(x) or k in self.rival}
         self.unsettled = [x for x in related.values() if (x.start is None or x.started(self.on))
