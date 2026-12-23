@@ -192,6 +192,8 @@ impl Org {
         let lease = self.t.lease();
         let report = sync_all(&self.t.root, &lease, &SyncOptions::default()).unwrap();
         assert!(report.ok(), "{report:?}");
+        drop(lease);
+        ui_binary::sync_candidate(self.root());
     }
 
     pub fn root(&self) -> &Path {

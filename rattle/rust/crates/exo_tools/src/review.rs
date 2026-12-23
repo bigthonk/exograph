@@ -85,6 +85,7 @@ pub fn answer(ctx: &mut Ctx<'_>, args: &Map) -> ToolResult {
             _ => return Err(invalid("limit", "is a whole number from 1 to 200")),
         },
     };
+    let mut heads = repository_heads(ctx);
     ctx.notes.refresh(ctx.root_dir, ctx.config)?;
     let repo_ids = ctx.repo_ids();
     let current = ctx.notes.snapshot(&ctx.notes.documents(), &repo_ids)?;
@@ -118,16 +119,11 @@ pub fn answer(ctx: &mut Ctx<'_>, args: &Map) -> ToolResult {
         items.sort_by_key(|i| i.kind);
     }
 
-    let mut heads = Vec::new();
-    for repo in &ctx.config.repos {
-        if let Some(state) = store::read_state(ctx.root_dir, &repo.id) {
-            for head in &state.heads {
-                heads.push(HeadKey::new(&repo.id, &head.ref_name, head.commit));
-            }
-            if let Some(first) = state.heads.first() {
-                heads.push(HeadKey::new(&repo.id, "", first.commit));
-            }
-        }
+    if heads != repository_heads(ctx) {
+        return Err(exo_mcp::ToolError::new(
+            "cursor_expired",
+            "the repository index changed while reading review items; start again",
+        ));
     }
     for (name, data) in [("vault", vaults), ("files", files)] {
         if let Some(digest) = Oid::from_bytes(&exo_hash::sha256(&data)) {
@@ -140,6 +136,21 @@ pub fn answer(ctx: &mut Ctx<'_>, args: &Map) -> ToolResult {
         None => 0,
     };
     page(&items, start, limit, &scope)
+}
+
+fn repository_heads(ctx: &Ctx<'_>) -> Vec<HeadKey> {
+    let mut heads = Vec::new();
+    for repo in &ctx.config.repos {
+        if let Some(state) = store::read_state(ctx.root_dir, &repo.id) {
+            for head in &state.heads {
+                heads.push(HeadKey::new(&repo.id, &head.ref_name, head.commit));
+            }
+            if let Some(first) = state.heads.first() {
+                heads.push(HeadKey::new(&repo.id, "", first.commit));
+            }
+        }
+    }
+    heads
 }
 
 fn digest_note(out: &mut Vec<u8>, note: &VNote<'_>, checksum: &[u8]) {

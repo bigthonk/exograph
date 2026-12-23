@@ -190,15 +190,7 @@ fn org() -> Org {
     let report = sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
     assert!(report.ok(), "{report:?}");
     drop(lease);
-    // A second implementation has its own disposable index over the same mirror.
-    if let Some(binary) = std::env::var_os("EXOGRAPH_UI_TEST_BIN") {
-        let sync = Command::new(binary)
-            .args(["sync", "--no-fetch", "--root"])
-            .arg(t.root.dir())
-            .output()
-            .unwrap();
-        assert!(sync.status.success(), "{sync:?}");
-    }
+    ui_binary::sync_candidate(t.root.dir());
     Org {
         _tmp: tmp,
         t,
@@ -1122,6 +1114,14 @@ fn over_http_a_lines_write_sessions_and_mcp_sessions_share_one_cap() {
     let full = refused.expect("the MCP session and the write sessions share the line's cap");
     assert_eq!(full.status, 429, "{}", full.body);
     assert_eq!(full.json()["error"]["code"], "refused");
+    assert_eq!(full.header("cache-control"), Some("no-store"));
+    assert_eq!(full.header("x-content-type-options"), Some("nosniff"));
+    assert!(
+        full.json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("DELETE /api/session/<id>")
+    );
     Contract::load().assert_valid("ErrorBody", &full.json(), "a full line");
     assert!(!open.is_empty(), "no write session opened");
     // The line is full for MCP too, and for both credentials; another line is not.
@@ -1361,6 +1361,35 @@ fn over_http_the_api_refuses_what_is_not_a_json_call() {
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).unwrap();
     assert!(line.starts_with("HTTP/1.1 413"), "{line}");
+    // Route, method and media checks precede body collection.
+    for (route, status) in [("session", 405), ("unknown", 404), ("status", 415)] {
+        let mut stream = TcpStream::connect(&server.addr).unwrap();
+        stream.set_read_timeout(Some(ANSWER)).unwrap();
+        write!(
+            stream,
+            "POST /api/{route} HTTP/1.1\r\nHost: {}\r\nAuthorization: {auth}\r\n\
+             Content-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            server.addr,
+            limit + 1
+        )
+        .unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        assert!(
+            line.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{route}: {line}"
+        );
+    }
+    let no_session = server.api(
+        &token,
+        "status",
+        &json!([]),
+        &[("Exograph-Session", "ended")],
+    );
+    assert_no_session(
+        &no_session,
+        "session selection precedes argument validation",
+    );
     let get = server.send("GET", "/api/search", &[("Authorization", &auth)], "", None);
     assert_eq!(get.status, 405);
     assert_eq!(get.header("allow"), Some("POST"));

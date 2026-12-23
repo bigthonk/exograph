@@ -362,7 +362,19 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
             }
         };
         let host = CliHost::new(root_dir, catalog, source, log);
-        let settings = Settings::contract(server_info(), server.local_addr().ip(), &extra);
+        let mut settings = Settings::contract(server_info(), server.local_addr().ip(), &extra);
+        // Reserve half the spare descriptors for connections, indexing and
+        // requests. Measure once, before server threads can contend for them.
+        use exo_mcp::limits::{DESCRIPTORS_PER_SESSION, MAX_SESSIONS, SessionCaps};
+        let mut held = Vec::new();
+        while held.len() < 2 * DESCRIPTORS_PER_SESSION * MAX_SESSIONS {
+            match std::fs::File::open("/dev/null") {
+                Ok(file) => held.push(file),
+                Err(_) => break,
+            }
+        }
+        settings.caps = SessionCaps::for_free_descriptors(held.len());
+        drop(held);
         let hosted = Arc::new(Hosted::new(host, settings));
         let removed = hosted.prune();
         if removed > 0 {

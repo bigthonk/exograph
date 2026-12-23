@@ -267,6 +267,15 @@ impl Atlas<'_> {
         let mut ticks = BTreeSet::new();
         // A relation can point outside the selected folder or page.
         let mut valid_notes = BTreeSet::new();
+        if self.day.is_some() {
+            for readable in gate.vaults() {
+                for note in readable.notes() {
+                    if note.obs().iter().any(|obs| self.valid(obs)) {
+                        valid_notes.insert((note.vault_name(), note.path()));
+                    }
+                }
+            }
+        }
         if let Some(vault) = gate.vault(name) {
             for note in vault.notes() {
                 self.reefs(note, &mut repos);
@@ -283,9 +292,6 @@ impl Atlas<'_> {
                 }
                 if start == 0 {
                     *counts.entry(top_folder(note.path())).or_default() += 1;
-                }
-                if self.day.is_some() && note.obs().iter().any(|obs| self.valid(obs)) {
-                    valid_notes.insert(note.path());
                 }
                 if folder.is_none_or(|prefix| note.path().starts_with(prefix)) {
                     self.ticks(note, &mut ticks);
@@ -455,7 +461,7 @@ impl Atlas<'_> {
 
     /// Relation and citation edges precede anchors, each in note and line
     /// order. Collapse duplicates after the date filter, keeping the first.
-    fn edges(&self, notes: &[VNote<'_>], valid_notes: &BTreeSet<&str>) -> Vec<Value> {
+    fn edges(&self, notes: &[VNote<'_>], valid_notes: &BTreeSet<(&str, &str)>) -> Vec<Value> {
         let mut edges = Vec::new();
         let mut bytes = 0usize;
         for &note in notes {
@@ -472,11 +478,12 @@ impl Atlas<'_> {
                         continue;
                     }
                 } else if self.day.is_some()
-                    && !(valid_notes.contains(note.path()) && valid_notes.contains(to.path()))
+                    && !(valid_notes.contains(&(note.vault_name(), note.path()))
+                        && valid_notes.contains(&(to.vault_name(), to.path())))
                 {
                     continue;
                 }
-                if !seen.insert((kind, to.path())) {
+                if !seen.insert((kind, to.vault_name(), to.path())) {
                     continue;
                 }
                 let edge = ObjectBuilder::new()

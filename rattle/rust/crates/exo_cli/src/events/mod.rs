@@ -93,8 +93,8 @@ pub fn trace(root: &Path, caller: &Caller, args: &Map) -> ToolResult {
     let viewer = Viewer::load(root, caller, None, include)?;
     let mut out = Map::new();
     let mut events = Vec::new();
-    if let Some(file) = store::read(root, None).map_err(read_error)? {
-        let head = &file.head;
+    if let Some(mut file) = store::read(root, None).map_err(read_error)? {
+        let head = file.head.clone();
         out.insert("newest", head.id(head.seq));
         let upper = match before {
             Some(pos) if pos.epoch == head.epoch => pos.seq,
@@ -107,7 +107,11 @@ pub fn trace(root: &Path, caller: &Caller, args: &Map) -> ToolResult {
         // Reserve room for the cursors, surrounding object and array.
         let mut size = 256usize;
         let mut last = None;
-        for row in file.rows() {
+        for line in file.lines() {
+            let line = line.map_err(read_error)?;
+            let Some(row) = store::Row::parse(&line) else {
+                continue;
+            };
             if row.seq >= upper {
                 continue;
             }
@@ -231,7 +235,8 @@ impl Stream {
     }
 
     fn fill(&mut self) -> Result<(), ToolError> {
-        let Some(file) = store::read(&self.root, self.cursor.as_ref()).map_err(read_error)? else {
+        let Some(mut file) = store::read(&self.root, self.cursor.as_ref()).map_err(read_error)?
+        else {
             return Ok(());
         };
         self.recheck()?;
@@ -246,7 +251,11 @@ impl Stream {
         };
         let mut bytes = 0usize;
         let mut count = 0;
-        for row in file.rows().rev() {
+        for line in file.lines().rev() {
+            let line = line.map_err(read_error)?;
+            let Some(row) = store::Row::parse(&line) else {
+                continue;
+            };
             if row.seq <= last {
                 continue;
             }
@@ -302,13 +311,13 @@ impl Stream {
                     ..Event::default()
                 }));
             }
+            if self.checked.elapsed() >= RECHECK {
+                self.recheck()?;
+            }
             if self.pending.is_empty() {
                 self.fill()?;
             }
             if let Some(item) = self.pending.pop_front() {
-                if self.checked.elapsed() >= RECHECK {
-                    self.recheck()?;
-                }
                 if let Some(event) = self.frame(item) {
                     return Ok(Next::Event(event));
                 }

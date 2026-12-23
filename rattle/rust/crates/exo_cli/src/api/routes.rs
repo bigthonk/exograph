@@ -31,7 +31,7 @@ fn session_info(config: &Config, caller: &Caller, mode: &str) -> Value {
             strings(status::writable_vaults(config, Some(caller))),
         )
         .build();
-    ObjectBuilder::new()
+    let mut session = ObjectBuilder::new()
         .field("api", 1u64)
         .field("server", server)
         .field("mode", mode)
@@ -41,7 +41,9 @@ fn session_info(config: &Config, caller: &Caller, mode: &str) -> Value {
             "tools",
             Value::Array(TOOL_NAMES.iter().map(|n| Value::from(*n)).collect()),
         )
-        .build()
+        .build();
+    session.sort_all_keys();
+    session
 }
 
 fn not_allowed<S>(allow: &str) -> Response<S> {
@@ -58,12 +60,28 @@ fn is_json(head: &Head) -> bool {
         .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
 }
 
+fn is_triage(name: &str) -> bool {
+    matches!(
+        name,
+        "review/draft" | "review/accept" | "review/correct" | "review/dismiss"
+    )
+}
+
+pub(super) fn takes_body(head: &Head) -> bool {
+    let name = head.path().strip_prefix("/api/").unwrap_or("");
+    head.method == "POST"
+        && is_json(head)
+        && (name == "session/new" || is_triage(name) || TOOL_NAMES.contains(&name))
+}
+
 fn arguments(bytes: &[u8]) -> ToolResult {
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(Value::Object(Map::new()));
     }
-    exo_json::parse_bytes(bytes)
-        .map_err(|e| ToolError::invalid("arguments", &format!("not valid JSON: {e}")))
+    exo_json::parse_bytes(bytes).map_err(|e| {
+        let message = exo_mcp::serde_text::error_text(bytes).unwrap_or_else(|| e.to_string());
+        ToolError::invalid("arguments", &format!("not valid JSON: {message}"))
+    })
 }
 
 fn parameters(name: &str) -> Option<&'static [&'static str]> {
@@ -172,9 +190,23 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                 }
                 Err(e) => return error(400, e),
             }
-            return self.server.open_write_session(&access.line, || {
-                answer(host.api.open(&access.owner, &access.line, create()))
-            });
+            return match self.server.open_write_session(&access.line, || {
+                host.api.open(&access.owner, &access.line, create())
+            }) {
+                Ok(outcome) => answer(outcome),
+                Err(full) => {
+                    use exo_mcp::limits::NoRoom;
+                    let message = match full {
+                        NoRoom::Line(cap) => format!(
+                            "this credential, and those exchanged from the same issued credential, have {cap} sessions open (MCP sessions and the UI's write sessions together), the most they may; end one (DELETE /api/session/<id>) or wait until one has had no request for five minutes"
+                        ),
+                        NoRoom::Server(cap) => format!(
+                            "the server has {cap} sessions open (MCP sessions and the UI's write sessions together), the most it serves at once; try again later"
+                        ),
+                    };
+                    error(full.status(), ToolError::refused(&message))
+                }
+            };
         }
         if let Some(id) = name.strip_prefix("session/") {
             return if head.method == "DELETE" {
@@ -209,17 +241,14 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                 _ => return answer(host.api.read(|| run(&mut create(), name, &args, caller))),
             }
         }
-        let triage = matches!(
-            name,
-            "review/draft" | "review/accept" | "review/correct" | "review/dismiss"
-        );
+        let triage = is_triage(name);
         if !triage && !TOOL_NAMES.contains(&name) {
             return error(
                 404,
                 ToolError::not_found(&format!(
                     "no API route {path}; the routes are /api/session, /api/session/new, /api/session/<id>, \
                  /api/events, /api/trace, /api/review/draft, /api/review/accept, /api/review/correct, \
-                 /api/review/dismiss, /api/{{graph,review,activity}} and /api/<tool> for the tools {}",
+                 /api/review/dismiss, /api/{{activity,graph,review}} and /api/<tool> for the tools {}",
                     TOOL_NAMES.join(", ")
                 )),
             );
@@ -240,18 +269,18 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
         if head.headers.count("exograph-session") != usize::from(id.is_some()) {
             return error(404, session::missing());
         }
-        let mut args = match arguments(&request.body) {
-            Ok(Value::Object(map)) => map,
-            Ok(_) => {
-                return error(
-                    400,
-                    ToolError::invalid("arguments", "tool arguments must be a JSON object"),
-                );
-            }
+        let value = match arguments(&request.body) {
+            Ok(value) => value,
             Err(e) => return error(400, e),
         };
         let write = name == "note_append" || (triage && name != "review/draft");
         let result = host.api.run(&access.owner, id, write, create, |tools| {
+            let Value::Object(mut args) = value else {
+                return Err(ToolError::invalid(
+                    "arguments",
+                    "tool arguments must be a JSON object",
+                ));
+            };
             if name == "note_append" {
                 session::ui_write(caller, &mut args)?;
             }

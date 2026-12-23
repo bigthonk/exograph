@@ -250,7 +250,25 @@ impl<S: ToolSet> SessionTools<S> {
 
     /// Aggregates and curation jobs have their own schemas and answer limits.
     pub(crate) fn ui_route(&mut self, name: &str, args: &Map, caller: &Caller, context: &CallContext<'_>) -> ToolResult {
-        self.run(name, args, Some(caller), context).map_err(|e| public_error(e, &self.roots))
+        let started = std::time::Instant::now();
+        let outcome = self.run(name, args, Some(caller), context).map_err(|e| public_error(e, &self.roots));
+        let tool = match name {
+            "review/draft" => "read",
+            "review/accept" | "review/correct" | "review/dismiss" => "note_append",
+            _ => return outcome,
+        };
+        // The review operation records only the underlying note location, even
+        // when malformed input contains additional fields.
+        let mut location = Map::new();
+        for key in ["vault", "note"] {
+            if let Some(value) = args.get(key) {
+                location.insert(key, value.clone());
+            }
+        }
+        let recorded = CallContext { given: &location, client: context.client,
+            protocol_version: context.protocol_version, request_id: context.request_id };
+        self.completed(tool, Some(caller), &recorded, &outcome, started.elapsed());
+        outcome
     }
 
     fn run(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
@@ -259,19 +277,7 @@ impl<S: ToolSet> SessionTools<S> {
             Err(why) => return Err(ToolError::new("internal", why)),
         };
         let session = SessionInfo { root_dir: &self.root_dir, config };
-        let started = std::time::Instant::now();
         if let Some(outcome) = set.call(name, args, caller, context, &session) {
-            if let (Some(via), Some(id)) = (self.via, set.session_id()) {
-                let recorded = match name {
-                    "review/draft" => "read",
-                    "review/accept" | "review/correct" | "review/dismiss" => "note_append",
-                    "graph" | "review" | "activity" => return outcome,
-                    _ => name,
-                };
-                let client = context.client.and_then(|client| client.harness());
-                crate::events::record(&self.root_dir, caller, client.as_deref(), via, id,
-                    recorded, context.given, &outcome, started.elapsed());
-            }
             return outcome;
         }
         if name != "status" {
@@ -287,6 +293,17 @@ impl<S: ToolSet> SessionTools<S> {
 }
 
 impl<S: ToolSet> Tools for SessionTools<S> {
+    fn completed(&self, name: &str, caller: Option<&Caller>, context: &CallContext<'_>,
+                 result: &ToolResult, elapsed: std::time::Duration) {
+        if let (Some(via), Ok((_, set))) = (self.via, &self.open) {
+            if let Some(id) = set.session_id() {
+                let client = context.client.and_then(|client| client.harness());
+                crate::events::record(&self.root_dir, caller, client.as_deref(), via, id,
+                    name, context.given, result, elapsed);
+            }
+        }
+    }
+
     fn catalog(&self) -> &Catalog {
         &self.catalog
     }

@@ -106,6 +106,9 @@ type Reply<S> = Response<Stream<SessionTools<<S as ToolSource>::Set>>>;
 
 impl<S: ToolSource, L: Log> Inspector<S, L> {
     pub(crate) fn new(server: Arc<Hosted<CliHost<S, L>>>, local: Option<local::Local>) -> Self {
+        if !assets::embedded() {
+            server.host().log("the web UI is not built into this binary (built without the `ui` feature); its API is served, and its pages say how to build it");
+        }
         let weak = Arc::downgrade(&server);
         std::thread::spawn(move || {
             loop {
@@ -208,6 +211,19 @@ impl<S: ToolSource, L: Log> Handler for Inspector<S, L> {
         }
         match access {
             None => Admission::Reject(assets::serve(head)),
+            // Only collect a body after route, method and media checks.
+            // All other routes answer from the head, even with Expect: 100-continue.
+            Some(access) if !routes::takes_body(head) => {
+                Admission::Reject(self.server.during_call(|| {
+                    self.api(
+                        access,
+                        Request {
+                            head: head.clone(),
+                            body: Vec::new(),
+                        },
+                    )
+                }))
+            }
             Some(access) => Admission::Accept {
                 ticket: Ticket::Api(access),
                 max_body: BODY_LIMIT,

@@ -109,6 +109,13 @@ pub fn answer(ctx: &mut Ctx<'_>, route: &str, args: &Map) -> ToolResult {
         "review/correct" | "review/accept" | "review/dismiss" => fields(args, &WRITE_FIELDS)?,
         _ => return Err(not_found("no such review route")),
     }
+    // The reference deserializes present fields before checking which required
+    // fields were omitted.
+    for key in ["vault", "note", "line_id", "expected_checksum"] {
+        if args.contains_key(key) {
+            required(args, key)?;
+        }
+    }
     let line = Line {
         vault: required(args, "vault")?,
         note: required(args, "note")?,

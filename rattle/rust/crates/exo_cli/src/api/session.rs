@@ -48,6 +48,43 @@ pub(crate) struct Sessions<T: ToolSet> {
     available: std::sync::Condvar,
 }
 
+// Release permits on unwinding as well as a normal return. An interrupted
+// write may have reached the vault, so its composer cannot be used again.
+struct Reader<'a, T: ToolSet>(&'a Sessions<T>);
+
+impl<T: ToolSet> Drop for Reader<'_, T> {
+    fn drop(&mut self) {
+        *lock(&self.0.readers) -= 1;
+        self.0.available.notify_one();
+    }
+}
+
+struct Turn<'a, T: ToolSet> {
+    sessions: &'a Sessions<T>,
+    tools: Arc<Mutex<SessionTools<T>>>,
+    writing: bool,
+    retry: bool,
+}
+
+impl<T: ToolSet> Drop for Turn<'_, T> {
+    fn drop(&mut self) {
+        let mut entries = lock(&self.sessions.entries);
+        if let Some(entry) = entries
+            .iter_mut()
+            .find(|e| Arc::ptr_eq(&e.tools, &self.tools))
+        {
+            entry.active -= 1;
+            if entry.id.is_some() {
+                entry.used = Instant::now();
+            }
+            if self.writing {
+                entry.writing = false;
+                entry.closed |= !self.retry;
+            }
+        }
+    }
+}
+
 pub(super) fn missing() -> ToolError {
     ToolError::not_found(
         "no write session with that id is open for this credential; it ended, or it was \
@@ -75,21 +112,21 @@ impl<T: ToolSet> Sessions<T> {
         }
         *readers += 1;
         drop(readers);
-        let result = run();
-        *lock(&self.readers) -= 1;
-        self.available.notify_one();
-        result
+        let _permit = Reader(self);
+        #[cfg(panic = "unwind")]
+        {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+                .unwrap_or_else(|_| Err(ToolError::internal("API read panicked")))
+        }
+        #[cfg(not(panic = "unwind"))]
+        run()
     }
 
     fn sweep(&self) -> std::sync::MutexGuard<'_, Vec<Entry<T>>> {
         let mut entries = lock(&self.entries);
         entries.retain(|entry| {
-            let idle = if entry.id.is_some() {
-                WRITE_IDLE
-            } else {
-                BROWSE_IDLE
-            };
-            entry.active > 0 || (!entry.closed && entry.used.elapsed() < idle)
+            entry.active > 0
+                || (!entry.closed && (entry.id.is_none() || entry.used.elapsed() < WRITE_IDLE))
         });
         entries
     }
@@ -153,6 +190,13 @@ impl<T: ToolSet> Sessions<T> {
             None if id.is_some() => return Err((404, missing())),
             None => {
                 if entries.iter().filter(|e| e.id.is_none()).count() >= MAX_BROWSERS {
+                    // A browsing session retains its evidence until space is
+                    // actually needed by another credential.
+                    entries.retain(|e| {
+                        e.id.is_some() || e.active > 0 || e.used.elapsed() < BROWSE_IDLE
+                    });
+                }
+                if entries.iter().filter(|e| e.id.is_none()).count() >= MAX_BROWSERS {
                     return Err((
                         503,
                         ToolError::refused(
@@ -183,20 +227,16 @@ impl<T: ToolSet> Sessions<T> {
         }
         entry.writing |= writing;
         entry.active += 1;
-        let tools = entry.tools.clone();
+        entry.used = Instant::now();
+        let mut turn = Turn {
+            sessions: self,
+            tools: entry.tools.clone(),
+            writing,
+            retry: false,
+        };
         drop(entries);
-
-        let result = call(&mut lock(&tools));
-        let mut entries = lock(&self.entries);
-        // Active sessions remain in the registry, even when deleted during the call.
-        if let Some(entry) = entries.iter_mut().find(|e| Arc::ptr_eq(&e.tools, &tools)) {
-            entry.active -= 1;
-            entry.used = Instant::now();
-            if writing {
-                entry.writing = false;
-                entry.closed |= result.is_ok();
-            }
-        }
+        let result = call(&mut lock(&turn.tools));
+        turn.retry = result.is_err();
         result.map_err(|e| (super::status_of(&e.code), e))
     }
 }
@@ -225,4 +265,76 @@ pub(super) fn ui_write(caller: &Caller, args: &mut Map) -> Result<(), ToolError>
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NoTools;
+
+    fn tools() -> SessionTools<NoTools> {
+        let catalog = crate::serve::contract_catalog().unwrap();
+        SessionTools::broken(catalog, std::path::Path::new("."), "test")
+    }
+
+    #[test]
+    fn browsing_evidence_expires_only_to_admit_another_credential() {
+        let sessions = Sessions::new();
+        let browse = |name: &str| sessions.run(name, None, false, tools, |_| Ok(Value::Null));
+        browse("one").unwrap();
+        let original = lock(&sessions.entries)[0].tools.clone();
+        lock(&sessions.entries)[0].used = Instant::now() - BROWSE_IDLE;
+        sessions.reap();
+        browse("one").unwrap();
+        assert!(Arc::ptr_eq(&original, &lock(&sessions.entries)[0].tools));
+        for i in 1..MAX_BROWSERS {
+            browse(&i.to_string()).unwrap();
+        }
+        assert_eq!(browse("another").unwrap_err().0, 503);
+        lock(&sessions.entries)[0].used = Instant::now() - BROWSE_IDLE;
+        browse("another").unwrap();
+        assert_eq!(Arc::strong_count(&original), 1);
+    }
+
+    #[test]
+    fn a_refusal_allows_retry_but_cancel_and_success_close_the_session() {
+        let sessions = Sessions::new();
+        let opened = sessions.open("one", "line", tools()).unwrap();
+        let id = opened["session"].as_str().unwrap();
+        let write = || sessions.run("one", Some(id), true, tools, |_| Ok(Value::Null));
+        assert!(sessions.close("other", id).is_err());
+        let refused = sessions.run("one", Some(id), true, tools, |_| {
+            assert_eq!(write().unwrap_err().0, 403);
+            Err(ToolError::refused("try again"))
+        });
+        assert_eq!(refused.unwrap_err().0, 403);
+        write().unwrap();
+        assert_eq!(write().unwrap_err().0, 404);
+        let other = sessions.open("one", "line", tools()).unwrap();
+        let id = other["session"].as_str().unwrap();
+        sessions
+            .run("one", Some(id), false, tools, |_| {
+                sessions.close("one", id)?;
+                assert_eq!(sessions.count("line"), (1, 1));
+                Ok(Value::Null)
+            })
+            .unwrap();
+        assert_eq!(sessions.count("line"), (0, 0));
+    }
+
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn unwinding_releases_the_reader_and_closes_an_abandoned_write() {
+        let sessions = Sessions::new();
+        let result = sessions.read(|| panic!("interrupted read"));
+        assert_eq!(result.unwrap_err().code, "internal");
+        assert_eq!(*lock(&sessions.readers), 0);
+        let opened = sessions.open("one", "line", tools()).unwrap();
+        let id = opened["session"].as_str().unwrap();
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = sessions.run("one", Some(id), true, tools, |_| panic!("abandoned"));
+        }));
+        assert!(failed.is_err());
+        assert_eq!(sessions.count("line"), (0, 0));
+    }
 }

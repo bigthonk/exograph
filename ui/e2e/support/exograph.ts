@@ -405,8 +405,7 @@ export class StdioAgent {
 
   /** End the MCP session with EOF, so the recorder can drain before process exit. */
   async stop(): Promise<void> {
-    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
-    this.child.stdin?.end();
+    if (this.child.exitCode === null && this.child.signalCode === null) this.child.stdin?.end();
     const timer = setTimeout(() => this.child.kill('SIGKILL'), 10_000);
     const status = await this.exit;
     clearTimeout(timer);

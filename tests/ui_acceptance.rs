@@ -118,6 +118,7 @@ fn root() -> (tempfile::TempDir, PathBuf) {
         ),
     );
     exograph::store::sync_catalog(&t.root, &t.lease(), &[]).unwrap();
+    ui_binary::sync_candidate(t.root.dir());
     (tmp, dir)
 }
 

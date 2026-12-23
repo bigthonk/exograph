@@ -92,6 +92,10 @@ pub trait Tools {
     /// The tool definitions: [`Catalog::contract`] for the eight of the contract.
     fn catalog(&self) -> &Catalog;
 
+    /// Observe the final outcome, including unknown names and invalid arguments.
+    fn completed(&self, _name: &str, _who: Option<&Caller>, _context: &CallContext<'_>,
+                 _result: &ToolResult, _elapsed: std::time::Duration) {}
+
     /// Runs one tool. `name` is a tool of the catalog; `args` passed the tool's schema
     /// and rules and has every default filled in. `caller` is who the transport says
     /// is calling; no argument can change it.
@@ -378,6 +382,15 @@ pub fn run_tool<T: Tools>(
     arguments: &Map,
     caller: Option<&Caller>,
     context: &CallContext<'_>,
+) -> ToolResult {
+    let started = std::time::Instant::now();
+    let result = validated_call(tools, name, arguments, caller, context);
+    tools.completed(name, caller, context, &result, started.elapsed());
+    result
+}
+
+fn validated_call<T: Tools>(
+    tools: &mut T, name: &str, arguments: &Map, caller: Option<&Caller>, context: &CallContext<'_>,
 ) -> ToolResult {
     let validated = {
         let catalog = tools.catalog();

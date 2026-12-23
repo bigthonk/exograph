@@ -181,7 +181,7 @@ and are tested.
 | read `exograph.toml` for each HTTP request | `CliHost::org` calls `Config::load` |
 | the tools of a new HTTP session | `CliHost::open`: the config as it is then; a config that cannot be read gives a session whose calls answer `internal` with the reason |
 | remove expired exchanged credentials | at start, then every ten minutes (`PRUNE_EVERY`) on a thread that ends with the server |
-| free file descriptors for the session caps | not measured: std cannot count descriptors, so `SessionCaps::contract()` (128, 32 a line) |
+| free file descriptors for the session caps | measured on hosted startup with the same bounded file-open probe as the reference |
 | signals | the `Shutdown` seam above |
 | stdio: fatal handshake is exit 1, end of input exit 0 | `serve_stdio` |
 
@@ -296,12 +296,12 @@ File::set_permissions}`, `path::{Path, PathBuf, absolute}` (through `exo_write`)
 `io::{Read, Write, stdin, stdout, stderr}`, `net::{SocketAddr, ToSocketAddrs for &str}`,
 `thread::spawn` and `JoinHandle::join`, `sync::{Arc, Mutex, Condvar::wait_timeout}`,
 `time::{SystemTime, UNIX_EPOCH, Instant, Duration}`, `process::ExitCode`. Each was found
-in Rattle's library. The tests also use `net::TcpStream` and `sync::mpsc`; only
-`tests/reference.rs` uses `process::Command`.
+in Rattle's library. The tests also use `net::TcpStream` and `sync::mpsc`; the Cargo browser adapter and
+`tests/reference.rs` use `process::Command`.
 
 Recursion: the three walks of `fit` recurse over a JSON value and stop at depth 128
-(`fit::MAX_DEPTH`); everything else is loops. No `unsafe`, no `dyn`, no `cfg` but
-`cfg(test)`. The two threads of the HTTP server are `move` closures over `Arc`s.
+(`fit::MAX_DEPTH`); everything else is loops. No `unsafe` or `dyn`. Conditional compilation selects tests, embedded assets,
+the Cargo browser adapter and unwind handling. Server threads share state with `Arc`.
 
 ## Workarounds for sibling crates
 

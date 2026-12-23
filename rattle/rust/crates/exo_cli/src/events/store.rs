@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -22,11 +22,14 @@ use super::Cursor;
 const KEEP_MS: u64 = 86_400_000;
 const PER_SESSION: usize = 1_000;
 const IN_ALL: usize = 5_000;
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+// The queue is bounded independently of retention. A valid answer can
+// contain long locations, so a fixed byte budget must not shorten history.
+const QUEUE_BYTES: usize = 16 * 1024 * 1024;
+const ROW_BYTES: u64 = QUEUE_BYTES as u64 + 32;
+const MAX_BYTES: u64 = IN_ALL as u64 * ROW_BYTES + HEADER as u64;
 const HEADER: usize = 16 + 1 + 20 + 1;
 const EVENTS: &str = "events-v1.rattle";
 const LOCK: &str = "events-v1.lock";
-const TEMP: &str = "events-v1.tmp";
 
 pub(super) fn millis() -> u64 {
     let elapsed = SystemTime::now()
@@ -58,16 +61,22 @@ impl<'a> Row<'a> {
 
 pub(super) struct Snapshot {
     pub head: Cursor,
-    lines: String,
+    file: Option<File>,
+    offsets: Vec<(u64, usize)>,
 }
 
 impl Snapshot {
-    pub fn rows(&self) -> impl DoubleEndedIterator<Item = Row<'_>> {
-        let cutoff = millis().saturating_sub(KEEP_MS);
-        self.lines
-            .lines()
-            .filter_map(Row::parse)
-            .filter(move |r| r.time >= cutoff)
+    /// A reader pins one generation. Keep only offsets in memory, even when
+    /// many search calls named long paths. SSE reads in reverse order.
+    pub fn lines(&mut self) -> impl DoubleEndedIterator<Item = io::Result<String>> + '_ {
+        let file = &mut self.file;
+        self.offsets.iter().map(move |&(offset, len)| {
+            let f = file.as_mut().ok_or(ErrorKind::InvalidData)?;
+            f.seek(SeekFrom::Start(offset))?;
+            let mut bytes = vec![0; len];
+            f.read_exact(&mut bytes)?;
+            String::from_utf8(bytes).map_err(|_| ErrorKind::InvalidData.into())
+        })
     }
 
     fn empty() -> io::Result<Self> {
@@ -78,46 +87,46 @@ impl Snapshot {
                 epoch: exo_hash::hex_encode(&bytes),
                 seq: 0,
             },
-            lines: String::new(),
+            file: None,
+            offsets: Vec::new(),
         })
     }
 
-    fn add(&self, batch: &[String], now: u64) -> io::Result<String> {
+    fn add(&mut self, file: &mut File, batch: &[String], now: u64) -> io::Result<()> {
         let head = self
             .head
             .seq
             .checked_add(batch.len() as u64)
             .ok_or(ErrorKind::InvalidData)?;
-        let mut new = String::new();
-        let mut seq = head;
-        for payload in batch.iter().rev() {
-            new.push_str(&format!("{seq}\t{payload}\n"));
-            seq = seq.saturating_sub(1);
-        }
-        let mut out = format!("{}-{head:020}\n", self.head.epoch);
+        let mut out = BufWriter::new(file);
+        writeln!(out, "{}-{head:020}", self.head.epoch)?;
+        let new = batch.iter().rev().enumerate().map(|(i, payload)| {
+            let seq = head - i as u64;
+            Ok(format!("{seq}\t{payload}"))
+        });
         let mut sessions = BTreeMap::new();
         let mut kept = 0;
         let cutoff = now.saturating_sub(KEEP_MS);
-        for line in new.lines().chain(self.lines.lines()) {
-            let Some(row) = Row::parse(line) else {
+        for line in new.chain(self.lines()) {
+            let line = line?;
+            let Some(row) = Row::parse(&line) else {
                 continue;
             };
             if row.time < cutoff {
                 continue;
             }
-            let n = sessions.entry(row.session).or_insert(0usize);
+            let n = sessions.entry(row.session.to_string()).or_insert(0usize);
             if *n == PER_SESSION {
                 continue;
             }
-            if kept == IN_ALL || out.len().saturating_add(line.len()) >= MAX_BYTES {
+            if kept == IN_ALL {
                 break;
             }
             *n += 1;
             kept += 1;
-            out.push_str(line);
-            out.push('\n');
+            writeln!(out, "{line}")?;
         }
-        Ok(out)
+        out.flush()
     }
 }
 
@@ -140,7 +149,7 @@ fn open(root: &Path) -> io::Result<Option<(Cursor, File)>> {
         result => result?,
     };
     let meta = file.metadata()?;
-    if meta.len() < HEADER as u64 || meta.len() > MAX_BYTES as u64 {
+    if meta.len() < HEADER as u64 || meta.len() > MAX_BYTES {
         return Ok(None);
     }
     let mut buf = [0; HEADER];
@@ -165,19 +174,35 @@ pub(super) fn read(root: &Path, known: Option<&Cursor>) -> io::Result<Option<Sna
     if known == Some(&head) {
         return Ok(None);
     }
-    let mut lines = String::new();
-    file.take(MAX_BYTES as u64).read_to_string(&mut lines)?;
+    let mut reader = BufReader::new(file);
+    let mut offset = HEADER as u64;
+    let mut offsets = Vec::new();
     let mut last = head.seq.saturating_add(1);
-    for (i, line) in lines.lines().enumerate() {
-        let Some(row) = Row::parse(line) else {
+    let mut line = String::new();
+    let cutoff = millis().saturating_sub(KEEP_MS);
+    for i in 0..=IN_ALL {
+        line.clear();
+        let n = reader.by_ref().take(ROW_BYTES).read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
+        let Some(row) = line.strip_suffix('\n').and_then(Row::parse) else {
             return Ok(None);
         };
-        if i >= IN_ALL || row.seq == 0 || row.seq >= last {
+        if i >= IN_ALL || row.seq == 0 || row.seq >= last || row.session.len() > 256 {
             return Ok(None);
         }
+        if row.time >= cutoff {
+            offsets.push((offset, n - 1));
+        }
         last = row.seq;
+        offset += n as u64;
     }
-    Ok(Some(Snapshot { head, lines }))
+    Ok(Some(Snapshot {
+        head,
+        file: Some(reader.into_inner()),
+        offsets,
+    }))
 }
 
 fn lock(dir: &Path) -> io::Result<File> {
@@ -225,30 +250,45 @@ fn current(file: &File, dir: &Path) -> io::Result<bool> {
 fn append(root: &Path, batch: &[String]) -> io::Result<()> {
     let dir = root.join("index");
     let guard = lock(&dir)?;
-    let old = match read(root, None) {
+    let mut old = match read(root, None) {
         Ok(Some(file)) => file,
         Ok(None) => Snapshot::empty()?,
         Err(e) if e.kind() == ErrorKind::InvalidData => Snapshot::empty()?,
         Err(e) => return Err(e),
     };
-    let snapshot = old.add(batch, millis())?;
-    // The only writer owns the lock. A leftover temporary file can only be
-    // from an interrupted write. Never open an existing file for truncation.
-    let tmp = dir.join(TEMP);
-    if !current(&guard, &dir)? {
-        return Err(ErrorKind::InvalidData.into());
-    }
-    match fs::remove_file(&tmp) {
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        result => result?,
-    }
+    publish(&dir, &guard, |file| old.add(file, batch, millis()))
+}
+
+fn publish(
+    dir: &Path,
+    guard: &File,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    // Give this generation its own staging name. After creation, check that
+    // this is still our directory. If it disappears after the check, rename
+    // cannot find our source in a replacement directory.
+    let mut nonce = [0; 16];
+    OsRandom.fill(&mut nonce).map_err(|_| ErrorKind::Other)?;
+    let tmp = dir.join(format!("events-v1-{}.tmp", exo_hash::hex_encode(&nonce)));
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
         .mode(0o600)
         .open(&tmp)?;
-    file.write_all(snapshot.as_bytes())?;
-    fs::rename(&tmp, dir.join(EVENTS))
+    let result = (|| {
+        if !current(guard, dir)? {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        write(&mut file)?;
+        if !current(guard, dir)? {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        fs::rename(&tmp, dir.join(EVENTS))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
 }
 
 struct Job {
@@ -264,8 +304,7 @@ static QUEUE: OnceLock<Option<SyncSender<Job>>> = OnceLock::new();
 pub(super) fn enqueue(root: &Path, time: u64, session: &str, body: &Value) {
     let payload = format!("{time}\t{}\t{body}", Value::from(session));
     let size = payload.len();
-    // Allow space for ranks, timestamps and cursors when paging the result.
-    if size > crate::ANSWER_MAX_BYTES.saturating_sub(2048) {
+    if size > QUEUE_BYTES {
         DROPPED.fetch_add(1, Ordering::Relaxed);
         return;
     }
@@ -280,7 +319,7 @@ pub(super) fn enqueue(root: &Path, time: u64, session: &str, body: &Value) {
         return;
     };
     let before = PENDING.fetch_add(size, Ordering::AcqRel);
-    if before > MAX_BYTES.saturating_sub(size)
+    if before > QUEUE_BYTES.saturating_sub(size)
         || tx
             .try_send(Job {
                 root: root.to_path_buf(),
@@ -334,6 +373,19 @@ mod tests {
     use crate::events::tests::root;
 
     #[test]
+    fn a_deleted_index_cannot_publish_over_a_new_generation() {
+        let root = root();
+        let dir = root.join("index");
+        let old = lock(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        append(&root, &[format!("{}\t\"new\"\t{{}}", millis())]).unwrap();
+        let fresh = newest(&root).unwrap().unwrap();
+        assert!(publish(&dir, &old, |f| f.write_all(b"stale")).is_err());
+        assert_eq!(newest(&root).unwrap(), Some(fresh));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn prune_by_age_session_and_root_without_reusing_an_id() {
         let dir = root();
         let now = millis();
@@ -342,22 +394,39 @@ mod tests {
             batch.push(format!("{now}\t\"s{i}\"\t{{}}"));
         }
         append(&dir, &batch).unwrap();
-        let file = read(&dir, None).unwrap().unwrap();
-        assert_eq!(file.rows().count(), 5_000);
-        assert_eq!(file.rows().next_back().unwrap().seq, 11);
+        let mut file = read(&dir, None).unwrap().unwrap();
+        assert_eq!(file.lines().count(), 5_000);
+        assert_eq!(
+            Row::parse(&file.lines().next_back().unwrap().unwrap())
+                .unwrap()
+                .seq,
+            11
+        );
         let mut burst = vec![format!("{now}\t\"same\"\t{{}}"); 1_001];
         burst.push("0\t\"expired\"\t{}".to_string());
         append(&dir, &burst).unwrap();
-        let next = read(&dir, None).unwrap().unwrap();
+        let mut next = read(&dir, None).unwrap().unwrap();
         assert_eq!(next.head.epoch, file.head.epoch);
         assert_eq!(next.head.seq, 6_012);
-        assert_eq!(next.rows().next().unwrap().seq, 6_011);
         assert_eq!(
-            next.rows().filter(|r| r.session == "\"same\"").count(),
+            Row::parse(&next.lines().next().unwrap().unwrap())
+                .unwrap()
+                .seq,
+            6_011
+        );
+        assert_eq!(
+            next.lines()
+                .map(Result::unwrap)
+                .filter(|s| Row::parse(s).unwrap().session == "\"same\"")
+                .count(),
             1_000
         );
-        assert!(!next.lines.contains("expired"));
-        assert!(!next.rows().any(|r| r.seq == 5_011));
+        assert!(!next.lines().any(|s| s.unwrap().contains("expired")));
+        assert!(
+            !next
+                .lines()
+                .any(|s| Row::parse(&s.unwrap()).unwrap().seq == 5_011)
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -376,9 +445,11 @@ mod tests {
         for t in threads {
             t.join().unwrap();
         }
-        let file = read(&dir, None).unwrap().unwrap();
-        assert_eq!(file.rows().count(), 30);
-        for (i, row) in file.rows().rev().enumerate() {
+        let mut file = read(&dir, None).unwrap().unwrap();
+        assert_eq!(file.lines().count(), 30);
+        for (i, line) in file.lines().rev().enumerate() {
+            let line = line.unwrap();
+            let row = Row::parse(&line).unwrap();
             assert_eq!(row.seq, 1 + i as u64);
         }
         fs::write(dir.join("index").join(EVENTS), "broken").unwrap();

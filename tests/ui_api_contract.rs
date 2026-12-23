@@ -798,12 +798,8 @@ fn compare_stdio_trace(
 ) {
     let f = fixture();
     let root = f.t.root.dir();
-    let sync = Command::new(binary)
-        .args(["sync", "--no-fetch", "--root"])
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(sync.status.success(), "{sync:?}");
+    ui_binary::sync_candidate(root);
+    let start = std::time::SystemTime::now();
     let mut child = Command::new(binary)
         .args(["serve", "--root"])
         .arg(root)
@@ -825,6 +821,13 @@ fn compare_stdio_trace(
     drop(input);
     let done = child.wait_with_output().unwrap();
     assert!(done.status.success(), "{done:?}");
+    let end = std::time::SystemTime::now();
+    let seconds = |time: std::time::SystemTime| {
+        time.duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    };
+    let elapsed_ms = end.duration_since(start).unwrap().as_millis() as u64;
     let server = UiServer::start(binary, root, me);
     let get = |path: &str| {
         let (status, body) = server.get(path);
@@ -853,8 +856,15 @@ fn compare_stdio_trace(
     let session = events[0]["session"].as_str().unwrap().to_owned();
     for (mut got, want) in events.into_iter().zip(expected) {
         assert_eq!(got["session"], session);
+        let at = exograph::util::parse_rfc3339(got["t"].as_str().unwrap()).unwrap();
+        assert!((seconds(start)..=seconds(end)).contains(&at));
+        assert!(got["ms"].as_u64().unwrap() <= elapsed_ms);
         if let Some(write) = want.get("write") {
             let reply = &replies[got["seq"].as_u64().unwrap() as usize];
+            let write_id = reply["result"]["structuredContent"]["write_id"]
+                .as_str()
+                .unwrap();
+            assert_eq!(write_id.split_once('.').unwrap().0, session);
             let written = reply["result"]["structuredContent"]["written"]
                 .as_array()
                 .unwrap();
@@ -871,4 +881,26 @@ fn compare_stdio_trace(
         }
         assert_eq!(got, *want);
     }
+
+    // Trigger a pre-dispatch error in a fresh session. Neither a made-up
+    // session identifier nor recording only successful calls can pass.
+    let mut second = Command::new(binary)
+        .args(["serve", "--root"])
+        .arg(root)
+        .args(["--as", me])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let bad = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"missing_tool","arguments":{}}});
+    writeln!(second.stdin.take().unwrap(), "{init}\n{ready}\n{bad}").unwrap();
+    let finished = second.wait_with_output().unwrap();
+    assert!(finished.status.success(), "{finished:?}");
+    let page = get("/api/trace?limit=1");
+    contract.assert_valid("TracePage", &page, "unknown tool");
+    let event = &page["events"][0];
+    assert_eq!(event["tool"], "missing_tool");
+    assert_eq!(event["ok"], false);
+    assert_eq!(event["error"]["code"], "invalid_argument");
+    assert_ne!(event["session"], session);
 }

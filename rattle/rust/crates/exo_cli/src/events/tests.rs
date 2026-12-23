@@ -253,8 +253,12 @@ fn hosted_rechecks_revocation_and_local_rechecks_the_configuration() {
     .unwrap();
     let mut hosted = subscribe(&dir, &alice, Some(&issued.token), &Map::new(), None).unwrap();
     assert_eq!(next(&mut hosted).retry, Some(1000));
+    let mut idle = subscribe(&dir, &alice, Some(&issued.token), &Map::new(), None).unwrap();
+    assert_eq!(next(&mut idle).retry, Some(1000));
     let mut local = open(&dir, &Map::new(), None);
     credential::revoke(&mut store, &issued.credential.id, crate::serve::now_unix()).unwrap();
+    idle.checked = Instant::now() - RECHECK;
+    assert_eq!(next(&mut idle).event.as_deref(), Some("denied"));
     fs::write(
         dir.join("exograph.toml"),
         ORG.replace("person:alice", "person:bob"),

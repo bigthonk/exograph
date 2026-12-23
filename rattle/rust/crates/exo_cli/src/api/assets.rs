@@ -63,7 +63,7 @@ pub const NOT_BUILT: &str = r#"<!doctype html>
 <body>
 <main>
   <h1><b>Exograph</b> &middot; the web UI is not built into this binary</h1>
-  <p>This server answers the UI's API, but its pages were not built in: the binary was built without the <code>ui</code> feature. Release builds have it.</p>
+  <p>This server answers the UI's API, but its pages were not built in: the binary was built without the <code>ui</code> feature.</p>
   <p>To build it from a checkout, build the UI (Node 22.12 or later), then the binary with the feature:</p>
   <pre>cd ui &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; cd ..
 cargo build --manifest-path rattle/rust/Cargo.toml -p exograph --release --features ui</pre>

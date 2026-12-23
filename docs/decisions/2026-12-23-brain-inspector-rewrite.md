@@ -39,10 +39,14 @@ alone.
 - Each browsing or composer session owns a `SessionTools` and its read set.
   `exo_tools` answers graph, activity, review and triage against the same notes
   snapshot and caller reach as the tools. These routes are absent from the MCP
-  catalog.
+  catalog. When a persisted notes index is missing or behind, the rewrite builds a
+  current, gated index in memory. As a result the UI can already show a new
+  endorsement or an unsynced vault while the SQLite implementation still shows
+  its previous inbox or returns `not_indexed`. Keeping the UI and MCP on the same
+  snapshot also prevents a second review of an already reviewed line.
 - `exo_cli::events` records server tool calls asynchronously. Stdio, HTTP and UI
   processes share a private, disposable `index/events-v1.rattle` snapshot.
   Its random epoch changes after deletion. The bounded log keeps up to 24 hours,
-  1,000 calls per session, 5,000 overall and 16 MiB. The original SQLite event log
+  1,000 calls per session and 5,000 overall. The write queue holds up to 16 MiB. The original SQLite event log
   and the rewrite log are independent. Rebuilding the index leaves vaults and
   their write logs intact.

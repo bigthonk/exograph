@@ -23,7 +23,7 @@ use crate::jsonrpc::{self, DecodeError, INVALID_REQUEST, Incoming, Outgoing, PAR
 use crate::limits::{
     Attempts, CALLS_GRACE, EXCHANGE_BODY_LIMIT, FAILED_ATTEMPT_WINDOW, Lines, MAX_BODY,
     MAX_EXCHANGES_PER_WINDOW, MAX_FAILED_ATTEMPTS, MAX_FAILED_PER_SOURCE, MAX_LIVE_EXCHANGED, REFUSAL_FLOOR,
-    SESSION_IDLE, SessionCaps, no_room, whole_seconds,
+    SESSION_IDLE, SessionCaps, NoRoom, no_room, whole_seconds,
 };
 use crate::serde_text;
 use crate::session::{self, ServerInfo, Session, Tools};
@@ -804,24 +804,24 @@ impl<H: Host> Hosted<H> {
     }
 
     /// The same admission lock for both ways to acquire a session slot.
-    pub fn open_write_session<S>(&self, line: &str, open: impl FnOnce() -> Response<S>) -> Response<S> {
+    pub fn open_write_session<T>(&self, line: &str, open: impl FnOnce() -> T) -> Result<T, NoRoom> {
         let mut sessions = lock(&self.sessions);
         self.sweep(&mut sessions, Instant::now());
-        match self.room_refusal(&sessions, line) {
-            Some(refused) => refused,
-            None => open(),
+        match self.full(&sessions, line) {
+            Some(reason) => Err(reason),
+            None => Ok(open()),
         }
     }
 
-    fn room_refusal<S>(&self, sessions: &[Entry<H::Tools>], line: &str) -> Option<Response<S>> {
+    fn full(&self, sessions: &[Entry<H::Tools>], line: &str) -> Option<NoRoom> {
         let mine = sessions.iter().filter(|entry| entry.line == line).count();
         let (writes, total) = self.host.write_sessions(line);
-        let refusal = no_room(mine + writes, sessions.len() + total, self.settings.caps)?;
-        let mut message = refusal.message();
-        if total > 0 {
-            message = message.replace("MCP sessions", "MCP and write sessions");
-        }
-        Some(error_json(refusal.status(), &ToolError::refused(&message)))
+        no_room(mine + writes, sessions.len() + total, self.settings.caps)
+    }
+
+    fn room_refusal<S>(&self, sessions: &[Entry<H::Tools>], line: &str) -> Option<Response<S>> {
+        let refusal = self.full(sessions, line)?;
+        Some(error_json(refusal.status(), &ToolError::refused(&refusal.message())))
     }
 
     fn admit_mcp(&self, head: &Head, ticket: Ticket) -> Admission<Ticket, Stream<H::Tools>> {

@@ -199,7 +199,9 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             let root = open_root(&root)?;
             let identity = match as_ {
                 Some(name) => name,
-                None => format!("person:{}", crate::init::select_person(&root, None, &InitEnv::from_process()?, "--as person:<name>")?),
+                None => format!("person:{}", crate::init::select_person(&root, None, || {
+                    exo_config::init::login_name().as_deref().and_then(exo_config::init::name_from_login)
+                }, "--as person:<name>")?),
             };
             let caller = caller_from_flags(&root.config.org, &identity, None)
                 .map_err(|e| Error::refused(format!("cannot start as {identity}: {e}")))?;
