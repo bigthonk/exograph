@@ -318,10 +318,7 @@ pub fn cancels(message: &Incoming) -> Option<RequestId> {
         None | Some(Value::Null) | Some(Value::String(_)) => {}
         Some(_) => return None,
     }
-    match params.get("requestId")? {
-        Value::String(id) => Some(RequestId::String(id.clone())),
-        id => id.as_i64().map(RequestId::Number),
-    }
+    RequestId::from_value(params.get("requestId")?)
 }
 
 /// A request before the session is open.

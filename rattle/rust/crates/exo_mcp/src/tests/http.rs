@@ -831,7 +831,8 @@ fn a_cancelled_call_gets_no_answer_and_does_not_run_if_it_waited() {
     assert_eq!(fixture.called(1), ["status"]);
     fixture.cancel(&session, 2);
     assert_eq!(ids(&mut cancelled), ["0/1"], "its stream ends at once");
-    fixture.cancel(&session, 1);
+    let float = r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1.0,"reason":"slow"}}"#;
+    assert_eq!(fixture.post(Some(&session), float).status, 202);
     assert_eq!(ids(&mut running), ["0/0"], "and so does a running call's");
     fixture.cancel(&session, 99);
     let odd = r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3,"reason":5}}"#;
