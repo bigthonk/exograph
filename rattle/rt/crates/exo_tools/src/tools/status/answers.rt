@@ -562,7 +562,12 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
         "\u{1f600}".repeat(600),
         format!("{}{place}", "y".repeat(498)),
         format!("{place}{place}/{place}"),
+        // A place that is not the root's, as a record holds one the root has left.
+        "open /srv/left/index/x: denied".to_string(),
     ];
+    // Both show such a place as the record has it: nobody knows it was the root's.
+    assert_eq!(super::remote::shown_message("open /srv/left/index/x: denied", &native_roots), "open /srv/left/index/x: denied");
+    assert_eq!(exo_tools::remote::shown_message("open /srv/left/index/x: denied", &roots), "open /srv/left/index/x: denied");
     for message in messages.iter() {
         let message = message.as_str();
         for known in [&roots, &none] {

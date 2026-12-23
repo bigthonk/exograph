@@ -515,7 +515,11 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
      record that a build before this one wrote with the place in it loses the place
      the root has now at the next sync or failed poll. If the root was moved before
      that, nobody knows the place it left: `status` names it until a later failure
-     replaces the message or the failure ends
+     replaces the message or the failure ends. The same holds for the first line of
+     a directory name with a line break that such a build recorded. The place is
+     taken out by `exo_cli::tools::without_root`, as from every tool's error: each
+     text the root is known by in turn, the longest first, so a message in which
+     two names of one root overlap is read as that helper reads it
      (`a_recorded_failure_does_not_say_where_the_root_is`,
      `a_recorded_failure_names_no_root_given_through_a_link_or_named_over_two_lines`).
    - The member can fill an answer: 500 characters are up to 2000 bytes an entry. An

@@ -4726,9 +4726,10 @@ fn without_times(text: &str) -> String {
 /// it (`,\"since\":\"`): `sync_error` is the only object of an answer with such a
 /// member, after its `message`. A key that only ends in the word is left alone, and so
 /// is the word in a message. This reads the text and not its structure: a message that
-/// itself held such a member, quotes and all, would lose what follows it too (a time
-/// there would go unseen, anything else fails the helper). No message of the sessions
-/// here holds a quote; one that does needs the answers parsed instead.
+/// itself held such a member, quotes and all, would lose the 20 bytes after it too.
+/// What is checked of those bytes is only the outline of a time (a `T` in the eleventh
+/// place, a `Z` in the last), so they are not known to be one. No message of the
+/// sessions here holds a quote; one that does needs the answers parsed instead.
 #[unconfined]
 #[partial]
 fn without_since(text: &str) -> String {

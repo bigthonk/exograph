@@ -46,11 +46,16 @@ decision note).
    whole message and then in whatever the record already held, because the record
    outlives a move of the root; what they return and log is the message as it was.
    `status` takes out the texts the root is known by when it answers, for a record that
-   something else wrote. One case is left: a record that a build before this one wrote
-   with the place in it, in a root that was moved before a sync or a failed poll rewrote
-   that record. Nobody knows the place the root has left, so `status` names it until a
-   later failure replaces the message or the failure ends. Nothing else is done to the
-   line, and nothing needs to be: the writers keep secrets out of it already, because
+   something else wrote. What is left is a record that a build before this one wrote and
+   that no text of the root matches: one with the place in it, in a root that was moved
+   before a sync or a failed poll rewrote that record, and one with the first line of a
+   directory name that held a line break. Nobody knows such a text for the root's, so
+   `status` shows it until a later failure replaces the message or the failure ends.
+   The directory is taken out by the helper every tool's error goes through
+   (`without_root`: each text the root is known by in turn, the longest first). How
+   that helper reads a message in which two names of one root overlap is the same here
+   as there, and is not changed by this decision. Nothing else is done to the line, and
+   nothing needs to be: the writers keep secrets out of it already, because
    `exograph sync` prints it and the server logs it. The program cargo builds gives a fixed reason for a
    failed git command and none of git's or a credential helper's own output; the built-in
    transport writes a URL without its user and password. A message of the built-in
