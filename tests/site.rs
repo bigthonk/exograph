@@ -128,8 +128,9 @@ fn call(home: &Path, who: &[&str], tool: &str, args: &serde_json::Value) -> serd
 }
 
 /// The story on the page, the one the browser demo tells (`demo/memory/replay-v1.json`),
-/// played through the program with Claude Code as the writer and Cursor as the reader. The lines printed on the page are the
-/// lines in the note, and the second client gets what the page says it gets.
+/// played through the program with Claude Code as the writer and Cursor as the reader. The
+/// lines printed on the page are the lines in the note, and the second client gets what the
+/// page says it gets.
 #[test]
 fn the_page_shows_what_the_program_writes() {
     let dir = tempfile::tempdir().unwrap();
@@ -196,6 +197,29 @@ fn the_page_shows_what_the_program_writes() {
     let file = &file[file.find('>').unwrap() + 1..file.find("</pre>").unwrap()];
     let printed: Vec<String> = file.lines().map(|l| settled(&words(l))).collect();
     assert_eq!(printed, lines, "site/index.html prints other lines");
+
+    // The slips of paper on the first screen say the same, in the same order.
+    let slips: Vec<String> = shown
+        .split("<li class=\"slip")
+        .skip(1)
+        .take(3)
+        .map(|s| words(&s[s.find('>').unwrap() + 1..s.find("<p class=\"then\"").unwrap()]))
+        .collect();
+    let told: Vec<String> = story["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            let who = match e["kind"].as_str().unwrap() {
+                "human" => "Alice",
+                _ => "Claude Code",
+            };
+            let (tag, text) = (e["provenance"].as_str(), e["text"].as_str());
+            let text = text.unwrap().trim_end_matches('.');
+            format!("{who} {} {text}", tag.unwrap())
+        })
+        .collect();
+    assert_eq!(slips, told);
 
     // "gets all three lines: Friday is current, and Alice decided it."
     let args = serde_json::json!({"query": "launch", "verbosity": "detailed"});

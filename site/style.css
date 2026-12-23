@@ -1,6 +1,6 @@
 /* One idea: a yellow thread on the product's own indigo. No web fonts, no images but the
-   favicon. Every colour is a token below; a pair used for
-   text goes in the list in tests/site.rs, which checks its contrast. */
+   favicon. Every colour is a token below. A pair used for text goes in the list in
+   tests/site.rs, which checks its contrast. */
 
 :root {
   color-scheme: light dark;
