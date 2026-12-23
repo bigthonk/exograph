@@ -480,9 +480,13 @@ const PAGES: [(&str, &str, &str); 2] = [
 /// The targets of the links in Markdown prose, and the texts of its code spans. A link is
 /// `[words](target)` whole: outside a code span, where GitHub shows it as text, with the
 /// bracket that opens its words in the same paragraph, and with no `!` before that
-/// bracket, which makes a picture. A code span is what stands between two backticks.
+/// bracket, which makes a picture. It has words or a picture to select, and no link
+/// inside its words: GitHub follows the inner one and shows the outer as text. A code span
+/// is what stands between two backticks.
 fn links_and_code(prose: &str) -> (BTreeSet<String>, BTreeSet<String>) {
     let (mut links, mut code) = (BTreeSet::new(), BTreeSet::new());
+    // Where the words of each link found so far begin.
+    let mut found: Vec<usize> = Vec::new();
     // The prose with a lone backtick where each code span stood.
     let mut plain = String::new();
     for (n, part) in prose.split('`').enumerate() {
@@ -516,9 +520,12 @@ fn links_and_code(prose: &str) -> (BTreeSet<String>, BTreeSet<String>) {
                 }
                 false
             });
-        if let Some((open, _)) = open
-            && !plain[paragraph..paragraph + open].ends_with('!')
+        if let Some((open, _)) = open.map(|(at, c)| (paragraph + at, c))
+            && !plain[..open].ends_with('!')
+            && !plain[open + 1..close].trim().is_empty()
+            && !found.iter().any(|&inner| inner > open)
         {
+            found.push(open);
             links.insert(plain[from..from + len].to_string());
         }
     }
