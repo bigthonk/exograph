@@ -103,7 +103,7 @@ git clone https://github.com/bigthonk/exograph exograph-demo
 Then open `exograph-demo/site/demo/index.html` in a browser. Without `git`,
 [download the ZIP](https://github.com/bigthonk/exograph/archive/refs/heads/main.zip),
 unpack it and open `site/demo/index.html` in the folder it makes. The two assistants on
-the page are simulated: it replays a [recorded sample](demo/memory/replay-v1.json), calls
+the page are simulated: it replays a [public sample](demo/memory/replay-v1.json), calls
 no model and saves nothing.
 
 ## The Larkspur demo
@@ -111,10 +111,10 @@ no model and saves nothing.
 The larger demo is not hosted either. Larkspur is an invented company whose launch date
 moves twice, and the demo runs a real Exograph on your machine: it needs Exograph on your
 `PATH`, `git` and Python 3.9 or later. It has its own memory and does not touch
-`~/exograph`.
+`~/exograph`. If you cloned the repository above, leave out the first line.
 
 ```sh
-git clone https://github.com/bigthonk/exograph exograph-demo   # skip if you cloned it above
+git clone https://github.com/bigthonk/exograph exograph-demo
 cd exograph-demo && demo/setup --fresh && demo/viz/run --open
 ```
 
