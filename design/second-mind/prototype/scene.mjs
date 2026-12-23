@@ -27,7 +27,8 @@ import { dateWords, stateOf, whoShort } from './words.mjs';
  * @property {number} x
  * @property {number} y
  *
- * @typedef {{ from: string, to: string, kind: 'replaced' | 'cites' | 'depends' | 'beside', label: string }} Edge
+ * @typedef {{ from: string, to: string, kind: 'replaced' | 'cites' | 'depends' | 'beside', label: string, changes?: number }} Edge `changes`: how
+ *   many replacements a `replaced` line stands for
  * @typedef {{ nodes: Node[], edges: Edge[], focus: string[] }} Scene
  */
 
@@ -216,7 +217,7 @@ export function sceneOf(memory, shown, { others, fresh }) {
       if (line === old && mainNode) {
         const n = changesBetween(d, line, main);
         const label = n === 1 ? 'replaced by' : `${n} changes later`;
-        edges.push({ from: node.key, to: mainNode.key, kind: 'replaced', label });
+        edges.push({ from: node.key, to: mainNode.key, kind: 'replaced', label, changes: n });
       }
       if (rank(line) === 2 && mainNode) {
         edges.push({ from: node.key, to: mainNode.key, kind: 'beside', label: 'same note' });

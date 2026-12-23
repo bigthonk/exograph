@@ -15,7 +15,7 @@ const WIDE = 720;
 const CARD = 184;
 /** Each kind of line, said from its start and from its end. */
 const SAYS = {
-  replaced: ['Replaced later by', 'Replaced'],
+  replaced: ['Replaced by', 'Replaced'],
   cites: ['Cites', 'Cited by'],
   depends: ['Depends on', 'Needed by'],
   beside: ['In the same note as', 'In the same note as'],
@@ -99,6 +99,9 @@ export class GraphView {
       .map((e) => {
         const [here, there] = e.from === n.key ? [0, e.to] : [1, e.from];
         const other = this.scene.nodes.find((o) => o.key === there)?.text ?? '';
+        const changes = e.changes ?? 1;
+        // Not the next line, so neither replaced the other.
+        if (changes > 1) return `${changes} changes ${here === 0 ? 'before' : 'after'} “${other}”.`;
         return `${SAYS[e.kind][here]} “${other}”.`;
       })
       .join(' ');

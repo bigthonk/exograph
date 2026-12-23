@@ -23,10 +23,13 @@ the list get them there more often?
 Serve the repository as `README.md` says. Use a 1440 by 900 window. With two people of each
 order use the browser's device mode at 390 by 844, with touch, and write that down as "phone,
 emulated". People who use a screen reader, the keyboard alone or reduced motion keep their
-own settings, and get twice the time for each task. Put as many of each in one order as in
-the other; if the numbers come out unequal, rule 4 below does not apply. A real phone works only where the page is at a loopback address or
-over HTTPS, because a correction needs `crypto.subtle`. For Android, that is
-`adb reverse tcp:4371 tcp:4371` over USB and the address in `README.md`.
+own settings, and get twice the time for each task. In both orders there have to be as many
+phones, as many of each setting, and as many people with twice the time. If the numbers come
+out unequal, rules 1 and 2 still show what to fix, and nothing is chosen.
+
+A real phone works only where the page is at a loopback address or over HTTPS, because a
+correction needs `crypto.subtle`. For Android, that is `adb reverse tcp:4371 tcp:4371` over
+USB and the address in `README.md`.
 
 Give each person a new private window, and close it after them: the browser's Back must not
 lead into what the person before did. Open the prototype itself, `map.html?test=1` or
@@ -70,7 +73,7 @@ Then the second prototype. Press Start again, close that tab, and open the other
 address in a new tab, on "After the correction" and with nothing chosen. Let the person look
 for two minutes, and ask for T5, T6 and T8 again, set up as below. Score nothing here.
 
-Before T5 and T8, set the page up as this table says for everyone, right or wrong. Before
+Before T5, T8 and T9, set the page up as this table says for everyone, right or wrong. Before
 the others, do so only when the task before was not right, and note that you did. Say "Let us
 go on from here", and nothing about the answer. Then score the task as any other.
 
@@ -81,7 +84,7 @@ go on from here", and nothing about the answer. Then score the task as any other
 | T6 | The release check, opened from the line that cites it |
 | T7 | The overview, with nothing chosen |
 | T8 | "Before the correction", from its start |
-| T9 | Unless a line of theirs has replaced Thursday: Start again, then replace Thursday with Friday yourself, citing the release check, and leave the new line open |
+| T9 | Now, with the line open that replaced Thursday. If none did: Start again, and replace Thursday with Friday yourself, citing the release check |
 
 T4 matters most. A person who answers "because of the accessibility review" has been
 misled by the page, however quick they were.
@@ -116,8 +119,8 @@ Take the rules in this order. They count first views only.
    or more of the 35. Otherwise take the list as the entry and the map as its second view,
    since they share a selection, and look at the preferences.
 
-A pilot of fewer than ten people applies rule 1 only, to find what to fix. Report its counts for each design
-with the number of first views, and choose nothing from them.
+A pilot of fewer than ten people applies rule 1 only, to find what to fix. Report its
+counts for each design with the number of first views, and choose nothing from them.
 
 ## What to write down
 

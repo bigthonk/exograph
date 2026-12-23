@@ -311,7 +311,7 @@ narrow.addEventListener('change', () => {
   if (had instanceof HTMLTextAreaElement && again instanceof HTMLTextAreaElement) {
     again.setSelectionRange(had.selectionStart, had.selectionEnd, had.selectionDirection);
   }
-  if ((inPanel || covered()) && !panel.contains(document.activeElement)) panelHeading()?.focus();
+  if ((inPanel || covered()) && !panel.contains(document.activeElement)) readPanel();
 });
 
 /**
@@ -346,6 +346,16 @@ function update(type) {
   const had = document.activeElement;
   const wasInPanel = panel.contains(had);
   draw(true);
+  // Something else is open: read it from its top.
+  const [was, is] = [from, shown.selection];
+  if (
+    was.decision !== is.decision ||
+    was.line !== is.line ||
+    was.source !== is.source ||
+    was.note !== is.note
+  ) {
+    panel.scrollTop = 0;
+  }
   // A card put in another place among the cards loses focus, and is still the one used.
   if (had instanceof HTMLElement && had !== document.activeElement && had.checkVisibility()) {
     had.focus({ preventScroll: true });
@@ -368,7 +378,7 @@ function standIn(inPanel) {
   // With the list gone from a narrow page, so is the row used: the card that stands for
   // the same decision, so that the next Enter does what it does beside the list.
   const card = /** @type {HTMLElement | null} */ (graph.el.querySelector('[aria-pressed="true"]'));
-  if (inPanel && shown.level !== 'overview') panelHeading()?.focus();
+  if (inPanel && shown.level !== 'overview') readPanel();
   else if (shown.level === 'decision' && card) card.focus();
   else title.focus();
 }
@@ -406,11 +416,17 @@ panel.addEventListener('keydown', (event) => {
 
 const covered = () => narrow.matches && (shown.level === 'line' || shown.level === 'source');
 const panelHeading = () => /** @type {HTMLElement | null} */ (panel.querySelector('h2'));
+/** Focus on the panel's heading, with what stands above it, such as its state, in sight. */
+function readPanel() {
+  const own = covered() || !narrow.matches;
+  if (own) panel.scrollTop = 0;
+  panelHeading()?.focus({ preventScroll: own });
+}
 
 /** @param {Focus} focus */
 function place(focus) {
   if (focus.to === 'panel') {
-    if (focus.when === 'always' || covered()) panelHeading()?.focus();
+    if (focus.when === 'always' || covered()) readPanel();
   } else if (focus.to === 'item') {
     const item = `${focus.level}:${focus.id}`;
     const found = [...document.querySelectorAll(`[data-item="${CSS.escape(item)}"]`)].filter(
@@ -659,5 +675,5 @@ addEventListener('keydown', (event) => {
 
 draw(false);
 // Opened by its address, a drawer takes focus as one that was opened here.
-if (covered()) panelHeading()?.focus();
+if (covered()) readPanel();
 document.documentElement.dataset['ready'] = String(duration('--duration-slow'));

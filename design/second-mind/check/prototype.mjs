@@ -310,6 +310,10 @@ for (const view of ['map', 'list']) {
       await panel(page).getByRole('button', { name: THURSDAY }).click();
       await page.locator('.graph').getByText('2 changes later').waitFor();
       await still(page, `${view}-later`);
+      const said = await page.locator('.graph .card-slot > span').allTextContents();
+      assert.ok(said.some((s) => s.includes('2 changes before “The launch is Saturday.”')));
+      assert.ok(said.some((s) => s.includes('2 changes after “The launch is Thursday.”')));
+      assert.ok(!said.some((s) => /Replaced/.test(s)), said.join(' | '));
       assert.equal(await page.locator('.graph').getByText('replaced by').count(), 0);
     }),
   );
@@ -658,9 +662,36 @@ for (const view of ['map', 'list']) {
       assert.match(sources, /^Release check: Cited by “The launch is Friday\.”\.$/m);
       assert.match(
         await said(''),
-        /^The launch is Thursday\.: Replaced later by “The launch is Friday\.”/m,
+        /^The launch is Thursday\.: Replaced by “The launch is Friday\.”/m,
       );
       assert.match(await said(''), /^Launch announcement: Depends on “The launch is Friday\.”/m);
+    }),
+  );
+
+  check(`${view}: what is opened next is read from its top`, () =>
+    visit(view, '', { viewport: { width: 1440, height: 600 } }, async (page) => {
+      const long = 'It took a long while. '.repeat(60).trim();
+      for (const [name, was] of [
+        [/starter plan/, /starter plan/],
+        [FRIDAY, FRIDAY],
+      ]) {
+        if ((await level(page)) !== 'overview') {
+          await page.getByRole('button', { name: 'Overview' }).click();
+        }
+        await surface(page).getByRole('button', { name }).last().click();
+        await panel(page).getByRole('button', { name: was }).last().click();
+        await correct(page, `${long} ${name.source}`, 'Release check');
+      }
+      const top = () => page.evaluate(() => document.querySelector('.panel').scrollTop);
+      await page.evaluate(() => document.querySelector('.panel').scrollTo(0, 9999));
+      assert.ok((await top()) > 0, 'the panel scrolls');
+      await page.evaluate(() => {
+        const id = document.querySelector(
+          '.surface [data-item^="decision:"][aria-pressed="false"]',
+        );
+        id.click();
+      });
+      assert.equal(await top(), 0);
     }),
   );
 
