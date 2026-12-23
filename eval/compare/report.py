@@ -20,7 +20,7 @@ not fail.
 a full run with a run over the sample.
 
 gate.py prints input tokens per exact answer rounded down; this prints them rounded to
-the nearest token, as the README does. Python standard library only.
+the nearest token, as docs/BENCHMARKS.md does. Python standard library only.
 """
 import argparse, json, os, sys
 
