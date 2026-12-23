@@ -22,7 +22,7 @@ export function Resume(props: Props) {
     <div className="border-b border-line p-4">
       <div className="flex flex-wrap items-center gap-3">
         <Button
-          aria-expanded={open ?? false}
+          aria-expanded={ready && !!open}
           aria-controls={id}
           aria-disabled={!ready || undefined}
           aria-describedby={`${id}-reason`}

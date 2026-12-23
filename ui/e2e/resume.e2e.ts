@@ -10,6 +10,8 @@ test('Resume carries the selected project across clients without the transcript'
   page,
 }) => {
   const work = tempRoot('resume');
+  // Exercise Inspector's default Now view independently of the runner's date.
+  await page.clock.setFixedTime(new Date('2026-12-10T12:00:00Z'));
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   async function copy() {
     const text = await page.getByLabel('Handoff Markdown').inputValue();
@@ -24,11 +26,7 @@ test('Resume carries the selected project across clients without the transcript'
   async function resume(root: string, vault: string, note: string, check: () => Promise<void>) {
     const server = await startUi(root, 'person:alice');
     try {
-      await open(
-        page,
-        server,
-        `/inspect?${new URLSearchParams({ vault, note, as_of: '2026-12-10' }).toString()}`,
-      );
+      await open(page, server, `/inspect?${new URLSearchParams({ vault, note }).toString()}`);
       await page.getByRole('button', { name: 'Resume' }).click();
       await check();
     } finally {
@@ -57,8 +55,7 @@ test('Resume carries the selected project across clients without the transcript'
     await resume(join(work, '0/root'), 'team/juniper', 'decisions/juniper-launch.md', async () => {
       await page.getByLabel('Limit to text (optional)').fill('Juniper');
       const text = await copy();
-      expect(text).toContain('launch day is Friday');
-      expect(text).toContain('person:alice');
+      expect(text).toMatch(/Correction.*launch day is Friday.*\n.*human .*person:alice/);
       expect(text).toContain('Juniper thread 2026-12-03 m1');
       expect(text).toContain('region by region');
       expect(text).toMatch(/Unconfirmed.*hunch.*certificates/);

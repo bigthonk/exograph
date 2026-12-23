@@ -66,9 +66,10 @@ Dates and replacement links come from the server. The client does not infer
 agreement, resolve conflicting prose or search other notes for objections.
 Use [current-answer](../current-answer/) for a question across records.
 
-Run the [cold clipboard evaluation](../../eval/resume.md) with the UI
-dependencies and Playwright Chromium installed. It runs the independent
-handoff check and opens the resulting note in a fresh browser session.
+Run the [cold clipboard evaluation](../../eval/resume.md) with Python 3,
+the UI dependencies and Playwright Chromium installed. The journey requires
+the independent handoff check to pass for both Juniper and seed 414. It
+opens the rebuilt Juniper note in a fresh browser session.
 The cost check can also run separately.
 
 ```sh

@@ -140,16 +140,18 @@ export function handoff(
 
   const match = filter.trim().toLowerCase();
   const items = [];
+  const visible = historical ? current.filter(({ line }) => holdsOn(line, day)) : current;
   let filtered = 0;
   let unresolved = 0;
-  for (const { line, raw, number } of current) {
-    if (!raw || !line.loc.line_id || (historical && !holdsOn(line, day))) continue;
+  for (const { line, raw, number } of visible) {
+    if (!raw || !line.loc.line_id) continue;
     const body = lineBody(raw);
     if (!body.toLowerCase().includes(match)) {
       filtered++;
       continue;
     }
-    const kind = unverified.has(line) ? 'Replacement unverified' : label(line, disputed);
+    const status = label(line, disputed);
+    const kind = unverified.has(line) ? 'Replacement unverified' : status;
     if (!kind || !body) continue;
     if (
       [
@@ -164,19 +166,25 @@ export function handoff(
     items.push({
       kind,
       rank: priorities.indexOf(kind),
-      text: item(kind, body, line, number, line.loc.line_id),
+      text: item(
+        status === 'Disputed' && unverified.has(line) ? 'Disputed · Replacement unverified' : kind,
+        body,
+        line,
+        number,
+        line.loc.line_id,
+      ),
     });
   }
   items.sort((a, b) => a.rank - b.rank);
 
   const heading = `# Resume ${quote(`${note.vault ?? ''}/${note.path}`)} · ${day}\n${quote(note.checksum)}\n\nThis note only. No linked notes, source bodies or session history.\n\n`;
-  const other = current.length - filtered - items.length;
+  const other = visible.length - filtered - items.length;
   const remaining = new Map<string, number>();
   for (const { kind } of items) remaining.set(kind, (remaining.get(kind) ?? 0) + 1);
   const summary = (included: number) => {
     const omitted = [...remaining].filter(([, count]) => count).map(([kind]) => kind);
     const kinds = omitted.length ? ` (${omitted.join(', ')})` : '';
-    return `\nUnresolved: ${unresolved}. Omitted at generation: ${observations.length - current.length} replaced or outside date, ${filtered} filtered, ${other} other or incomplete, ${items.length - included} over budget${kinds}.`;
+    return `\nUnresolved: ${unresolved}. Omitted at generation: ${observations.length - visible.length} replaced or outside date, ${filtered} filtered, ${other} other or incomplete, ${items.length - included} over budget${kinds}.`;
   };
   let size = bytes(heading);
   const included: string[] = [];

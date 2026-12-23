@@ -63,6 +63,15 @@ it('lets a read-only client edit and copy just the displayed handoff', async () 
 const note = buildNote([NOTE_READ]);
 if (!note) throw new Error('Missing fixture note');
 
+it('retires a stated decision only once its correction starts in Now', () => {
+  const before = handoff(note, '2026-11-27', '', 4096);
+  expect(before.markdown).toContain('30 days');
+  expect(before.markdown).not.toMatch(/45 days|Replacement unverified/);
+  const after = handoff(note, '2026-11-28', '', 4096);
+  expect(after.markdown).toMatch(/Correction.*45 days/);
+  expect(after.markdown).not.toMatch(/30 days|Replacement unverified/);
+});
+
 it('requires complete reads in one vault, note and revision', () => {
   expect(complete(note, [NOTE_READ])).toBe(true);
   expect(complete(note, [{ ...NOTE_READ, truncated: true }, NOTE_READ])).toBe(true);
@@ -119,11 +128,13 @@ it('does not let a guessed replacement settle a dispute or silently hide a state
   const { markdown } = handoff(project, '2026-03-01', '', 4096);
   expect(markdown).toMatch(/Disputed.*Friday/);
   expect(markdown).toMatch(/Replacement unverified.*annex/);
+  expect(markdown).toMatch(/Disputed · Replacement unverified.*Venue closed/);
   expect(markdown).toMatch(/Unconfirmed.*hunch.*reopened/);
   expect(markdown).not.toContain('**Decision**');
   const past = handoff(project, '2026-02-10', '', 4096, true);
   expect(past.markdown).toMatch(/Disputed.*Friday/);
   expect(past.markdown).not.toMatch(/annex|Venue closed/);
+  expect(past.report).toContain('2 replaced or outside date');
 });
 
 it('respects explicit ends and never imports a replacement from another note', () => {
