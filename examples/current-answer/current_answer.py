@@ -313,9 +313,10 @@ class Answer:
 
     @once
     def void(self, line):
-        """True for a change that a confirmed line replaced before its first day."""
+        """True for a change that a confirmed line replaces before its first day."""
         return line.start is not None and any(
-            other.start < line.start and self.confirmed(other) for other in self.replacements(line))
+            other.start and other.start < line.start and self.confirmed(other) and not self.void(other)
+            for other in self.reader.read_all(line.replaced_by))
 
     @once
     def replacements(self, line):
@@ -336,7 +337,10 @@ class Answer:
         return None if line.end in starts and not line.end_written else line.end
 
     def last(self, line):
-        """The day the line stops or is to stop, by its own end or a confirmed replacement."""
+        """The day the line stops or is to stop, by its own end or a confirmed replacement.
+        None for a change withdrawn before its first day: it never holds."""
+        if self.void(line):
+            return None
         days = [other.start for other in self.reader.read_all(line.replaced_by)
                 if other.start and self.confirmed(other) and not self.void(other)]
         return min(days + ([self.end(line)] if self.end(line) else []), default=None)
@@ -394,18 +398,19 @@ class Answer:
             todo += [(x, False) for x in self.reader.read_all(line.endorsed_by)]
         return out
 
+    def sole(self, line, targets):
+        """`targets`, if a confirmed line was written about just one other line. The lines
+        that one change or one endorsement of several names are separate matters."""
+        return targets if len(line.obs["pointers"]) == 1 and self.confirmed(line) else []
+
     def answerable(self, seeds):
         """The keys of the lines that can answer alone: the matches, the one line that a
-        stated or endorsed one among those replaced, and every replacement of any of them. Any
-        other line can keep an answer back, and cannot be one."""
-        def replaced(line):   # the lines that a change of several was to replace are separate matters
-            single = sum(x["type"] == "supersedes" for x in line.obs["pointers"]) == 1
-            return line.replaces if single and self.confirmed(line) else []
-        start = []
-        for line in seeds:
-            endorses = line.obs["category"] == "endorsed" and self.holds(line)
-            start += self.reader.read_all(line.endorses) if endorses and self.confirmed(line) else [line]
-        return set(self.closure(self.closure(start, replaced).values(), lambda x: x.replaced_by))
+        match endorses or that one of these replaced, and every replacement of any of them.
+        Any other line can keep an answer back, and cannot be one."""
+        endorsed = [x for line in seeds if self.holds(line)
+                    for x in self.reader.read_all(self.sole(line, line.endorses))]
+        back = self.closure(seeds + endorsed, lambda x: self.sole(x, x.replaces))
+        return set(self.closure(back.values(), lambda x: x.replaced_by))
 
     def objects(self, line):
         """True for a line that objects to one that counts, or did."""
@@ -508,6 +513,11 @@ class Answer:
             lists[name] = [self.receipt(line) for line in lines]
         for receipt in lists["previous"]:
             receipt["ended"] = self.how_ended(self.reader.lines[receipt["id"]])
+        for receipt in lists["upcoming"]:
+            line = self.reader.lines[receipt["id"]]
+            if self.void(line):
+                receipt["ended"] = {"how": "to be withdrawn", "on": min(
+                    x.start for x in self.reader.read_all(line.replaced_by) if x.start and self.confirmed(x))}
         leads = [h["loc"] for h in self.leads]
         state, reason = self.state()   # last: a receipt can read more, and find the reading cut short
         if reason in ("incomplete", "no_vault"):   # nothing is known to hold, so nothing is listed as if it did

@@ -132,7 +132,10 @@
   "bridge-off": "org:policies/yard.md#^abc94e37ef0d",
   "gate-squeak": "org:policies/yard.md#^38d2fc0928d1",
   "pump-leak": "org:policies/yard.md#^d17b47ad22fd",
-  "both-seen": "org:policies/yard.md#^6bb8409b41c2"
+  "both-seen": "org:policies/yard.md#^6bb8409b41c2",
+  "hinge-squeak": "org:policies/yard.md#^6e054f46d964",
+  "tank-leak": "org:policies/yard.md#^bc515b9ca231",
+  "both-confirmed": "org:policies/yard.md#^a52599d275bf"
  },
  "cites": {
   "rota-tuesday": [{"target": "Weekly 2026-11-03", "at": "m2", "file": "org:sources/weekly-2026-11-03.md"}],
@@ -224,6 +227,9 @@
   {"id": "inferred-plan-still-to-come", "query": "parcels desk", "on": "2026-11-25", "expect": {"state": "current", "current": ["parcels-desk"], "upcoming": ["parcels-lockers", "parcels-no-lockers"]}},
   {"id": "two-inferences-endorsed-in-one-line", "query": "gate squeaks", "on": "2026-12-10", "expect": {"state": "current", "current": ["gate-squeak"]}},
   {"id": "found-by-an-endorsement-of-two", "query": "walk round", "on": "2026-12-10", "expect": {"state": "disputed", "reason": "no_replacement", "current": ["gate-squeak", "pump-leak"]}},
+  {"id": "found-by-an-endorsement-of-an-ended-line-and-another", "query": "hinge squeaks", "on": "2026-12-10", "expect": {"state": "unknown", "reason": "indirect", "current": ["tank-leak"], "previous": ["hinge-squeak"]}},
+  {"id": "planned-change-with-a-withdrawal-planned-before-it", "query": "sand shed", "on": "2026-12-10", "expect": {"state": "current", "current": ["sand-shed"], "upcoming": ["bridge-off", "bridge-plan"]}},
+  {"id": "planned-change-after-its-withdrawal", "query": "sand shed", "on": "2027-01-02", "expect": {"state": "current", "current": ["sand-shed"], "previous": ["bridge-open", "bridge-off", "bridge-plan"]}},
   {"id": "same-line-in-two-notes", "query": "guests paper", "on": "2026-12-10", "expect": {"state": "current", "current": ["book-tablet"], "previous": ["book-north", "book-south"]}},
   {"id": "two-sources", "query": "parking costs", "on": "2026-12-10", "expect": {"state": "current", "current": ["parking-four"]}},
   {"id": "undated", "query": "visitors reception", "on": "2026-12-10", "expect": {"state": "unknown", "reason": "undated", "undated": ["visitors-undated"]}},

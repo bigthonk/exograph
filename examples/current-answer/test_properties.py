@@ -132,11 +132,12 @@ class Truth:
             y.start < x.start and self.confirmed(y) for y in self.replacements(x))]
 
     def may_answer(self, words):
-        """What the words match, what that endorsed or, if one line, replaced, and what
-        replaced any of it."""
+        """What the words match, what that endorsed or replaced if it names one line only,
+        and what replaced any of it."""
         out, todo = [], [x for x in self.lines if words in x.text]
         for line in list(todo):
-            if line.category == "endorsed" and self.confirmed(line) and self.holds(line):
+            if (line.category == "endorsed" and len(line.targets) == 1
+                    and self.confirmed(line) and self.holds(line)):
                 todo += line.targets
         while todo:
             line = todo.pop()
@@ -219,12 +220,12 @@ class Properties(unittest.TestCase):
         seen = 0
         for lines, _, alone in self.answers():
             for line in lines if alone else []:
-                if line.start <= ON and line.category != "endorsed":
+                if line is not alone and line.start <= ON and line.category != "endorsed":
                     ids = [x["id"].split("^")[1] for x in ask(lines, line.words)["current"]]
                     if alone.id in ids:
                         seen += 1
                         self.assertEqual(ids, [alone.id], self.vault + "\nasked for\n" + line.text)
-        self.assertGreater(seen, VAULTS // 10)
+        self.assertGreater(seen, VAULTS // 20)
 
     def test_a_long_history_is_answered(self):
         """Quickly, and without deep recursion: older Pythons stop at 1,000 calls."""

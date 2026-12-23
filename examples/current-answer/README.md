@@ -32,9 +32,10 @@ line would hold, not a sentence.
 
 An `unknown` answer can still list lines it found, so read `state` first. Each line comes
 with its exact text, vault, file, line number, note checksum, author and dates. The end date
-is the line's own or that of a confirmed replacement; one nobody confirmed is named as such. Its
-evidence is a cited source with its file, code, or a plain `NO SOURCE` or `SOURCE NOT FOUND`. Lines that
-start later are listed as upcoming, and inferences that nobody endorsed as unconfirmed.
+is the line's own or that of a confirmed replacement; one nobody confirmed is named as such.
+The evidence is a cited source with its file, code, or a plain `NO SOURCE` or
+`SOURCE NOT FOUND`. Lines that start later are listed as upcoming, and inferences that nobody
+endorsed as unconfirmed.
 
 ## How it works
 
@@ -45,8 +46,8 @@ The client calls `search`, `read` and `links` as they are. It never writes.
 2. Keep the lines that, with their note's title, hold every word. A `words` search also
    returns lines holding only one of the words when the note holds them all. Those become leads.
 3. Read each line exactly. Follow its pointers both ways, from line to line, until nothing
-   new turns up. Only a change of several lines that is still to come does not tie one
-   of them to the others.
+   new turns up. Two things do not tie the lines they name to each other: a change
+   of several lines that is still to come, and one endorsement of several lines.
 4. Sort by date. A line stops holding on the day a replacement starts, not the day the
    replacement was written. A stated line counts. An inference counts once a person has
    endorsed it. Until then it can keep an answer back and never give one: it cannot be the
@@ -74,7 +75,7 @@ that line carries its own later `@effective` end date.
 
 ## Fixture and checks
 
-`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 78
+`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 81
 questions with the expected lines and citations, and `responses.json` what a real server
 answered.
 
@@ -86,7 +87,7 @@ python3 examples/current-answer/launch_replay.py --binary target/release/exograp
 python3 examples/current-answer/baseline.py                                                 # the first observation hit alone
 ```
 
-Taking the first observation hit as the answer is right on 13 of the 78, and on 29 with a
+Taking the first observation hit as the answer is right on 15 of the 81, and on 30 with a
 dated search. The cases were chosen to be hard for it, so these are not rates to expect in
 general.
 
@@ -94,5 +95,5 @@ general.
 answer keys: with the correction the answer is Friday, without it Thursday.
 `test_properties.py` checks four rules on random vaults: adding an inference never produces an
 answer that was not there, a line that answers alone holds and has no open objection, it is
-still the answer when asked for in its own words, and no other line in effect leads to a
-dispute about it.
+still the answer when asked for in its own words, and no other line in effect, endorsements
+aside, leads to a dispute about it.

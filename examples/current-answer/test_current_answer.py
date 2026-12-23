@@ -20,7 +20,7 @@ DOCUMENT = load_cases()
 CASES = {case["id"]: case for case in DOCUMENT["cases"]}
 # Reviews of a line, which no list shows, and a decision that must not turn up at all.
 NOT_LISTED = {"latency-endorsed", "battery-self-endorsed", "printer-endorsed", "hum-endorsed", "both-seen",
-              "bottles-upstairs"}
+              "both-confirmed", "bottles-upstairs"}
 
 
 def ask(case, client=None, **more):
@@ -55,7 +55,7 @@ class Answers(unittest.TestCase):
     def test_the_first_hit_alone_does_not_do(self):
         scores = baseline.score(Replay(RESPONSES), DOCUMENT).values()
         self.assertEqual((sum(p for p, _ in scores), sum(d for _, d in scores), len(scores)),
-                         (13, 29, 78))
+                         (15, 30, 81))
 
     def test_receipts_match_the_files(self):
         seen = set()
@@ -96,6 +96,20 @@ class Answers(unittest.TestCase):
             receipt = ask(CASES[name])["previous"][0]
             self.assertEqual((receipt["to"], receipt["ended"]["on"]), (to, to))
         self.assertEqual(ask(CASES["future-replacement"])["current"][0]["to"], "2027-01-01")
+
+    def test_a_change_to_be_withdrawn_before_its_first_day_ends_nothing(self):
+        for name in ("planned-change-with-a-withdrawal-planned-before-it", "planned-change-after-its-withdrawal"):
+            self.assertIsNone(ask(CASES[name])["current"][0]["to"])
+        before = ask(CASES["planned-change-with-a-withdrawal-planned-before-it"])
+        plan = next(x for x in before["upcoming"] if x["id"] == DOCUMENT["lines"]["bridge-plan"])
+        self.assertEqual((plan["to"], plan["ended"]), (None, {"how": "to be withdrawn", "on": "2026-12-15"}))
+        self.assertIn("from 2027-01-01; to be withdrawn 2026-12-15", "\n".join(ca.show(before)))
+
+    def test_no_receipt_ends_before_it_starts(self):
+        for case in CASES.values():
+            for receipt in receipts(ask(case)):
+                if receipt["from"] and receipt["to"]:
+                    self.assertLessEqual(receipt["from"], receipt["to"], case["id"])
 
     def test_an_inference_is_not_reported_as_having_ended_a_line(self):
         lines = DOCUMENT["lines"]
