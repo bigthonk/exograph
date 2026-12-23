@@ -77,6 +77,9 @@ function projectAtlasHref(scope: Scope): string {
     folder: scope.folder !== null && !scope.folder.includes('/') ? scope.folder : null,
     note: null,
     line: null,
+    decision: null,
+    compare: null,
+    source: null,
     asOf: null,
     live: false,
   })}`;

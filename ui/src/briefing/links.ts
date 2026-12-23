@@ -13,6 +13,9 @@ export function atlasHref(item: Pick<Item, 'vault' | 'note' | 'line'>): string {
     folder: topFolder(item.note) || null,
     note: item.note,
     line: item.line,
+    decision: null,
+    compare: null,
+    source: null,
     asOf: null,
     live: false,
   })}`;
