@@ -36,6 +36,21 @@ def receipts(answer):
         yield from receipts(project["answer"])
 
 
+def wrong(answer, case, document):
+    """What is wrong with the answer to a case: its state, its lines or their citations."""
+    out = []
+    if summary(answer, document) != expected(case["expect"]):
+        out.append("got %s" % summary(answer, document))
+    names = {place: name for name, place in document["lines"].items()}
+    for receipt in receipts(answer):
+        name = names[receipt["id"]]
+        cited = [{"target": x["target"], "at": x["at"],
+                  "file": x["file"] and "%(vault)s:%(note)s" % x["file"]} for x in receipt["sources"]]
+        if cited != document["cites"].get(name, []):
+            out.append("%s cites %s" % (name, cited))
+    return out
+
+
 def expected(expect):
     out = {k: set(v) if k in LISTS else v for k, v in expect.items()}
     if "projects" in out:

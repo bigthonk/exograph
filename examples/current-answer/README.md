@@ -16,9 +16,10 @@ Ask your own root:
 python3 examples/current-answer/current_answer.py --root <root> --as person:<you> "support rota"
 ```
 
-`--project <title or path>` answers from one note, `--vault` from one vault, `--on` for
-another day, and `--json` prints every field. The binary is `exograph` on PATH, or
-`--binary`. Give words the recorded line would hold, not a sentence.
+`--project <title or path>` searches one note, `--vault` one vault, and `--on` is for another
+day. Lines tied to a match by a pointer are followed into other notes of its vault. `--json`
+prints every field. The binary is `exograph` on PATH, or `--binary`. Give words the recorded
+line would hold, not a sentence.
 
 ## What the answer means
 
@@ -27,11 +28,11 @@ another day, and `--json` prints every field. The binary is `exograph` on PATH, 
 | `current` | One line holds on that day. |
 | `disputed` | More than one line holds: one contradicts another, or they match and neither replaces the other. All are shown, and the client picks none. |
 | `previous` | Nothing holds on that day, but something did. |
-| `unknown` | The record does not settle it. `reason` says why: nothing matches, only an inference matches or replaced the stated line, a line has no date, several projects share the name, or there was too much to read. |
+| `unknown` | The record does not settle it. `reason` says why: nothing matches, only an inference matches or replaced the stated line, the line that holds is tied to the match only by an objection or an inference, a line has no date, several projects share the name, or there was too much to read. |
 
 An `unknown` answer can still list lines it found, so read `state` first. Each line comes
 with its exact text, vault, file, line number, note checksum, author and dates. Its
-evidence is a cited source, code, or a plain `NO SOURCE` or `SOURCE NOT FOUND`. Lines that
+evidence is a cited source with its file, code, or a plain `NO SOURCE` or `SOURCE NOT FOUND`. Lines that
 start later are listed as upcoming, and inferences that nobody endorsed as unconfirmed.
 
 ## How it works
@@ -42,15 +43,16 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    `as_of`, for what the server says holds that day.
 2. Keep the lines that, with their note's title, hold every word. A `words` search also
    returns lines holding only one of the words when the note holds them all. Those become leads.
-3. Read each line exactly. Follow what replaces it, what it replaces, and any objection to
-   one of those lines, old ones included, until nothing new turns up.
+3. Read each line exactly. Follow back what the matches replaced, object to or endorse, then
+   forward what replaced or objects to any of those, until nothing new turns up.
 4. Sort by date. A line stops holding on the day a replacement starts, not the day the
    replacement was written. A stated line counts. An inference counts once a person has
-   endorsed it. Until then it cannot be the answer or settle one, but one marked
-   `[contradiction]` does open a dispute.
-5. Check that the calls agree: note checksums, the line id against the quote, each pointer
-   against the links, and the dated search against the dates read. If they do not, ask
-   again, then stop with an error.
+   endorsed it. Until then it can keep an answer back and never give one: it cannot be the
+   answer, settle a dispute or withdraw a replacement, but marked `[contradiction]` it opens
+   a dispute with a line that holds.
+5. Check that the calls agree: note checksums, the line id against the quote, replacements in
+   the search, the read and the links, and the dated search against the dates read. If they
+   do not, ask again, then stop with an error.
 
 A dated search alone is not enough. It finds nothing for `support rota`, because the
 replacement uses other words. For `dogs office` it still gives a replaced line, because
@@ -70,15 +72,19 @@ that line carries its own later `@effective` end date.
 
 ## Fixture and checks
 
-`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 48
-questions with the expected lines, and `responses.json` what a real server answered.
+`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 60
+questions with the expected lines and citations, and `responses.json` what a real server answered.
 
 ```sh
 python3 examples/current-answer/test_current_answer.py                                      # offline
+python3 examples/current-answer/test_properties.py                                          # random vaults, offline
 python3 examples/current-answer/record.py --binary target/release/exograph --check          # a real server
 python3 examples/current-answer/baseline.py                                                 # the first observation hit alone
 ```
 
-Taking the first observation hit as the answer is right on 10 of the 48, and on 17 with a
+Taking the first observation hit as the answer is right on 11 of the 60, and on 22 with a
 dated search.
+`test_properties.py` checks two rules on random vaults: adding an inference never produces an
+answer that was not there, and a line that answers alone holds and has no open objection.
+
 The cases were chosen to be hard for it, so these are not rates to expect in general.

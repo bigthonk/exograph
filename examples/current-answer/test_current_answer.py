@@ -7,16 +7,19 @@ record.py --check compares the recording with a binary.
 """
 
 import os
+import re
 import unittest
 
 import baseline
 import current_answer as ca
-from cases import LISTS, RESPONSES, expected, load_cases, receipts, summary
+from cases import LISTS, RESPONSES, load_cases, receipts, wrong
 from fixture_root import FIXTURE
 from tool_client import Recorder, Replay, Session
 
 DOCUMENT = load_cases()
 CASES = {case["id"]: case for case in DOCUMENT["cases"]}
+# Reviews of a line, which no list shows, and a decision that must not turn up at all.
+NOT_LISTED = {"latency-endorsed", "battery-self-endorsed", "printer-endorsed", "hum-endorsed", "bottles-upstairs"}
 
 
 def ask(case, client=None, **more):
@@ -46,45 +49,51 @@ class Answers(unittest.TestCase):
     def test_every_case(self):
         for name, case in CASES.items():
             with self.subTest(name):
-                self.assertEqual(summary(ask(case), DOCUMENT), expected(case["expect"]))
+                self.assertEqual(wrong(ask(case), case, DOCUMENT), [])
 
     def test_the_first_hit_alone_does_not_do(self):
         scores = baseline.score(Replay(RESPONSES), DOCUMENT).values()
         self.assertEqual((sum(p for p, _ in scores), sum(d for _, d in scores), len(scores)),
-                         (10, 17, 48))
+                         (11, 22, 60))
 
-    def test_quotes_and_sources_are_in_the_files(self):
-        seen = 0
+    def test_receipts_match_the_files(self):
+        seen = set()
         for case in CASES.values():
             for receipt in receipts(ask(case)):
                 with self.subTest(case["id"], line=receipt["id"]):
                     path = os.path.join(FIXTURE, "vaults", receipt["vault"], receipt["note"])
                     with open(path, encoding="utf-8") as f:
-                        self.assertEqual(receipt["quote"], f.read().split("\n")[receipt["line"] - 1])
-                    cited = {}
-                    for note in receipt["source_notes"]:
-                        self.assertTrue(note["note"].startswith("sources/"))
-                        path = os.path.join(FIXTURE, "vaults", note["vault"], note["note"])
-                        with open(path, encoding="utf-8") as f:
-                            text = f.read()
-                        cited[text.split("\ntitle: ")[1].split("\n")[0]] = text
-                    resolved = [x for x in receipt["sources"] if x["resolved"]]
-                    self.assertEqual({x["target"] for x in resolved}, set(cited))
-                    for source in resolved:
-                        self.assertIn("\n%s " % source["at"], cited[source["target"]])
-                    self.assertEqual(receipt["has_source"], bool(receipt["source_notes"]))
-                    seen += 1
-        self.assertGreater(seen, 40)
+                        quote = f.read().split("\n")[receipt["line"] - 1]
+                    self.assertEqual(receipt["quote"], quote)
+                    stamp = re.search(r"^- \[(\w+)\].* #(\w+) \(by:(\w+) (\S+)\)", quote)
+                    self.assertEqual((receipt["category"], receipt["provenance"]), stamp.group(1, 2))
+                    by = ("agent:scout", "ai") if stamp.group(3) == "scout" else ("person:" + stamp.group(3), "human")
+                    self.assertEqual((receipt["by"]["actor"], receipt["by"]["kind"]), by)
+                    for source in receipt["sources"]:
+                        if source["file"]:
+                            path = os.path.join(FIXTURE, "vaults", source["file"]["vault"], source["file"]["note"])
+                            with open(path, encoding="utf-8") as f:
+                                text = f.read()
+                            self.assertIn("\ntitle: %s\n" % source["target"], text)
+                            self.assertIn("\n%s " % source["at"], text)
+                    self.assertEqual(receipt["has_source"], any(x["file"] for x in receipt["sources"]))
+                    seen.add(receipt["id"])
+        self.assertEqual(seen, {x for name, x in DOCUMENT["lines"].items() if name not in NOT_LISTED})
 
-    def test_each_line_cites_what_cases_json_says(self):
-        names = {place: name for name, place in DOCUMENT["lines"].items()}
-        seen = set()
-        for case in CASES.values():
-            for receipt in receipts(ask(case)):
-                name = names[receipt["id"]]
-                self.assertEqual(receipt["sources"], DOCUMENT["cites"].get(name, []), name)
-                seen.add(name)
-        self.assertLessEqual(set(DOCUMENT["cites"]), seen)
+    def test_only_a_person_can_endorse(self):
+        endorsed = ask(CASES["endorsed-inference"])["current"][0]
+        self.assertEqual(endorsed["provenance"], "inferred")
+        self.assertEqual(endorsed["endorsed_by"], [
+            {"id": DOCUMENT["lines"]["latency-endorsed"], "actor": "person:alice"}])
+        by_agent = ask(CASES["endorsed-by-an-agent"])["unconfirmed"][0]
+        self.assertEqual(by_agent["endorsed_by"], [])
+
+    def test_a_receipt_ends_on_the_day_the_line_stopped(self):
+        for name, to in (("replaced-inside-its-range", "2026-11-20"), ("ended", "2026-11-15"),
+                         ("changed-wording", "2026-12-01")):
+            receipt = ask(CASES[name])["previous"][0]
+            self.assertEqual((receipt["to"], receipt["ended"]["on"]), (to, to))
+        self.assertEqual(ask(CASES["future-replacement"])["current"][0]["to"], "2027-01-01")
 
     def test_a_line_that_goes_on_after_a_withdrawn_change_shows_no_end(self):
         answer = ask(CASES["withdrawn-change-on-its-day"])
@@ -110,7 +119,7 @@ class Text(unittest.TestCase):
 
     def test_sources_and_their_absence(self):
         self.assertIn("source: [[Weekly 2026-12-01]] at m5", self.text("changed-wording"))
-        self.assertIn("file: org:sources/weekly-2026-12-01.md", self.text("changed-wording"))
+        self.assertIn("file org:sources/weekly-2026-12-01.md", self.text("changed-wording"))
         self.assertRegex(self.text("no-source"), r"(?m)^ +NO SOURCE$")
         self.assertIn("NO SOURCE; the writer noted: retention call 2026-11-21", self.text("owner-fiat"))
         self.assertIn("SOURCE NOT FOUND: [[Badge handbook]] at p.4", self.text("missing-source"))
@@ -230,6 +239,30 @@ class Trust(unittest.TestCase):
                 for line in body.get("lines", []):
                     line.pop("superseded_by", None)
         self.assert_refused("replaced-inside-its-range", change)
+
+    def test_a_replacement_seen_only_by_the_search_is_refused(self):
+        def change(tool, args, body):   # the other note was edited after the search
+            if tool == "read":
+                for line in body.get("lines", []):
+                    line.pop("superseded_by", None)
+            elif tool == "links":
+                body["edges"] = [e for e in body["edges"] if e["name"] != "supersedes"]
+        self.assert_refused("replaced-inside-its-range", change)
+
+    def test_a_source_the_links_do_not_confirm_is_marked(self):
+        def change(tool, args, body):
+            if tool == "links":
+                body["edges"] = [e for e in body["edges"] if e["to"]["note"] != "sources/house-vote-2026-12-03.md"]
+        answer = ask(CASES["two-sources"], Changed(change))
+        self.assertEqual([bool(x["file"]) for x in answer["current"][0]["sources"]], [True, False])
+        self.assertIn("SOURCE FILE NOT IDENTIFIED: [[House vote 2026-12-03]] at m2", "\n".join(ca.show(answer)))
+
+    def test_one_missing_edge_of_two_equal_lines(self):
+        def change(tool, args, body):
+            if tool == "links":
+                body["edges"] = [e for e in body["edges"] if e["to"]["note"] != "policies/south-desk.md"
+                                 or args["note"] == "policies/south-desk.md"]
+        self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(change, lenient=True)))
 
     def test_a_missing_edge_is_refused(self):
         def without(name):
