@@ -1,26 +1,27 @@
-id	vault	note	line	evidence
-exact-1	org	operations.md	9	The on-call rota changes hands on Tuesday at ten.
-exact-2	org	harrier.md	12	HARRIER_QUEUE_URL names the job queue.
-exact-3	org	kestrel.md	10	kestrel-api listens on port 8420.
-exact-4	org	operations.md	14	The change freeze starts on 18 December.
-renamed-1	org	harrier.md	10	Priya Nair owns Harrier.
-renamed-2	org	harrier.md	9	Harrier goes live on 14 May.
-renamed-3	org	harrier.md	11	Harrier keeps its jobs in Postgres.
-renamed-4	org	harbour.md	9	Harbour prints the parcel labels in Leeds.
-synonym-1	org	operations.md	9	The on-call rota changes hands on Tuesday at ten.
-synonym-2	org	operations.md	11	Every incident review is published within five working days.
-synonym-3	org	operations.md	12	Annual leave is booked two weeks ahead.
-acronym-1	org	operations.md	13	The disaster recovery exercise is held each quarter.
-acronym-2	org	operations.md	12	Annual leave is booked two weeks ahead.
-acronym-3	org	payments.md	11	The checkout service level objective is 99.9 percent.
-ambiguous-1	team/ops	incidents.md	9	The incident call opens within ten minutes of a page.
-ambiguous-2	org	payments.md	9	The payment gateway retries a declined card three times.
-ambiguous-3	org	payments.md	9	The payment gateway retries a declined card three times.
-ambiguous-4	org	harbour.md	9	Harbour prints the parcel labels in Leeds.
-unlisted-1	team/ops	incidents.md	10	A rollback needs one approver.
-unlisted-2	org	payments.md	10	Refunds reach the customer within ten days.
-unavailable-1	-	-	-	-
-unavailable-2	-	-	-	-
-unavailable-3	-	-	-	-
-unavailable-4	-	-	-	-
-unavailable-5	-	-	-	-
+id	vault	note	line	evidence	outdated
+exact-1	org	operations.md	9	The on-call rota changes hands on Tuesday at ten.	-
+exact-2	org	harrier.md	12	HARRIER_QUEUE_URL names the job queue.	-
+exact-3	org	kestrel.md	10	kestrel-api listens on port 8420.	-
+exact-4	org	operations.md	14	The change freeze starts on 18 December.	-
+renamed-1	org	harrier.md	10	Priya Nair owns Harrier.	org/kestrel.md:11
+renamed-2	org	harrier.md	9	Harrier goes live on 14 May.	org/kestrel.md:9
+renamed-3	org	harrier.md	11	Harrier keeps its jobs in Postgres.	-
+renamed-4	org	harbour.md	9	Harbour prints the parcel labels in Leeds.	-
+renamed-5	org	harrier.md	10	Priya Nair owns Harrier.	org/kestrel.md:11
+synonym-1	org	operations.md	9	The on-call rota changes hands on Tuesday at ten.	-
+synonym-2	org	operations.md	11	Every incident review is published within five working days.	-
+synonym-3	org	operations.md	12	Annual leave is booked two weeks ahead.	-
+acronym-1	org	operations.md	13	The disaster recovery exercise is held each quarter.	-
+acronym-2	org	operations.md	12	Annual leave is booked two weeks ahead.	-
+acronym-3	org	payments.md	11	The checkout service level objective is 99.9 percent.	-
+ambiguous-1	team/ops	incidents.md	9	The incident call opens within ten minutes of a page.	-
+ambiguous-2	org	payments.md	9	The payment gateway retries a declined card three times.	-
+ambiguous-3	org	payments.md	9	The payment gateway retries a declined card three times.	-
+ambiguous-4	org	harbour.md	9	Harbour prints the parcel labels in Leeds.	-
+unlisted-1	team/ops	incidents.md	10	A rollback needs one approver.	-
+unlisted-2	org	payments.md	10	Refunds reach the customer within ten days.	-
+unavailable-1	-	-	-	-	-
+unavailable-2	-	-	-	-	-
+unavailable-3	-	-	-	-	-
+unavailable-4	-	-	-	-	-
+unavailable-5	-	-	-	-	-

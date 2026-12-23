@@ -2,7 +2,7 @@
 """Compare searching for the words asked with searching a glossary's words too.
 
     python3 examples/recall-experiment/run.py --binary <exograph> [--set DIR]
-        [--glossary FILE] [--repeat N] [--each]
+        [--caller DIR] [--glossary FILE] [--repeat N] [--each]
 
 Each question of the set (questions.tsv) is asked three ways: `words`, the server's
 default search with its partial matches; `literal`, the query as one string; `aliases`,
@@ -27,7 +27,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "eval"))
 import mcp  # noqa: E402
 
-CALLER = ["--as", "agent:reader", "--for", "person:alex"]
 WAYS = ["words", "literal", "aliases"]
 NOWHERE = "unavailable"   # the class of questions no note the caller may read answers
 
@@ -45,8 +44,17 @@ def table(folder, name):
     return keyed
 
 
+def line_at(folder, vault, note, number):
+    with open(os.path.join(folder, "vaults", vault, note), encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    if not 1 <= number <= len(lines):
+        raise ValueError("%s/%s has no line %d" % (vault, note, number))
+    return lines[number - 1]
+
+
 def questions(folder):
-    """[{id, class, query, pin}]: the pin is (vault, note, line), or None."""
+    """[{id, class, query, pin, outdated}]: (vault, note, line) of the line that answers
+    and of the line it replaced, or None. Not every set pins outdated lines."""
     asked, expected = table(folder, "questions.tsv"), table(folder, "expected.tsv")
     if asked.keys() != expected.keys():
         raise ValueError("questions.tsv and expected.tsv have different ids")
@@ -56,21 +64,31 @@ def questions(folder):
         pin = None
         if want["vault"] != "-":
             pin = (want["vault"], want["note"], int(want["line"]))
-            with open(os.path.join(folder, "vaults", pin[0], pin[1]), encoding="utf-8") as f:
-                line = f.read().splitlines()[pin[2] - 1]
-            if not want["evidence"] or want["evidence"] not in line:
+            if not want["evidence"] or want["evidence"] not in line_at(folder, *pin):
                 raise ValueError("%s: line %d of %s does not say so" % (ident, pin[2], pin[1]))
         if (pin is None) != (row["class"] == NOWHERE):
             raise ValueError("%s: a pin, or the class %s, not both" % (ident, NOWHERE))
-        out.append(dict(row, pin=pin))
+        outdated = None
+        if (want.get("outdated") or "-") != "-":
+            path, _, number = want["outdated"].rpartition(":")
+            vault, _, note = path.rpartition("/")
+            outdated = vault, note, int(number)
+            line_at(folder, *outdated)
+        out.append(dict(row, pin=pin, outdated=outdated))
     return out
 
 
 class Session:
-    """A server for one caller, and what its calls cost."""
+    """A server for one caller, and what its calls cost.
+
+    `caller` names the vaults the caller may read. That is written down with the set and
+    not asked of the server, and every answer must have looked in exactly those.
+    """
 
     def __init__(self, binary, root, caller, check_shapes):
-        self.server = mcp.Server(binary, root, caller, check_shapes)
+        flags = ["--as", caller["as"]] + [x for who in caller["for"] for x in ("--for", who)]
+        self.readable = caller["readable"]
+        self.server = mcp.Server(binary, root, flags, check_shapes)
         self.server.handshake("recall-experiment", "0")
         self.log = []
 
@@ -84,7 +102,17 @@ class Session:
     def search(self, args):
         ok, body, _ = self.server.call("search", args)
         self.log.append((dict(args), body))
+        if ok:
+            self.check(args, body)
         return ok, body
+
+    def check(self, args, body):
+        if body["vaults"] != self.readable or not (
+                {h["loc"]["vault"] for h in body["hits"]} <= set(self.readable)):
+            raise Broken("%r: looked in %s, and the caller may read %s"
+                         % (args["query"], body["vaults"], self.readable))
+        if len(body["hits"]) > args["limit"]:
+            raise Broken("%r: %d hits" % (args["query"], len(body["hits"])))
 
 
 def size(body):
@@ -103,19 +131,27 @@ def ask(session, way, query, glossary):
     took = time.perf_counter() - start
     if not ok:
         raise Broken("%s %r: %s" % (way, query, body))
+    session.check(args, body)
     return {"body": body, "calls": len(session.log), "seconds": took,
             "served": sum(size(b) for _, b in session.log), "bytes": size(body)}
 
 
-def judge(pin, body):
+def judge(question, body):
     """(outcome, rank of the pinned line among the hits or None)"""
+    pin = question["pin"]
     places = [(v, n, lines[0] if lines else None) for v, n, lines in map(recall.place, body["hits"])]
     if not places:
         return "abstained", None
     if pin is None:
         return "false answer", None
     rank = places.index(pin) + 1 if pin in places else None
+    if places[0] == question["outdated"]:
+        return "outdated first", rank
     return "right" if rank == 1 else "wrong first", rank
+
+
+def verdict(one):
+    return one["outcome"] + (" #%d" % one["rank"] if (one["rank"] or 1) > 1 else "")
 
 
 def check_guarantees(session, query, words, aliases, glossary):
@@ -131,9 +167,6 @@ def check_guarantees(session, query, words, aliases, glossary):
             raise Broken("%r: a full match of the words asked was moved or lost" % query)
     if not recall.expansions(query, glossary)[0] and aliases["hits"] != words["hits"]:
         raise Broken("%r: no term of the glossary, and another answer" % query)
-    seen = {h["loc"]["vault"] for h in aliases["hits"]}
-    if aliases["vaults"] != words["vaults"] or not seen <= set(words["vaults"]):
-        raise Broken("%r: a hit from outside the caller's vaults" % query)
 
 
 def evaluate(binary, root, asked, glossary, caller, timed=0):
@@ -158,7 +191,7 @@ def evaluate(binary, root, asked, glossary, caller, timed=0):
                              got["aliases"]["body"], glossary)
             row = dict(question)
             for way, one in got.items():
-                outcome, rank = judge(question["pin"], one["body"])
+                outcome, rank = judge(question, one["body"])
                 row[way] = {"outcome": outcome, "rank": rank, "calls": one["calls"],
                             "bytes": one["bytes"], "served": one["served"],
                             "ms": statistics.median(one["ms"])}
@@ -169,31 +202,19 @@ def evaluate(binary, root, asked, glossary, caller, timed=0):
     return rows, bodies
 
 
-def unreadable(root, vaults):
-    """The vaults on disk that the caller may not read."""
-    out = []
-    for kind in ("team", "person", "agent"):
-        folder = os.path.join(root, "vaults", kind)
-        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
-            if "%s/%s" % (kind, name) not in vaults:
-                out.append(os.path.join(folder, name))
-    return out
-
-
 def report(rows, each):
     if each:
         print("id\tquery\t" + "\t".join(WAYS))
         for row in rows:
-            print(row["id"], row["query"],
-                  *("%s%s" % (row[w]["outcome"], " (#%d)" % row[w]["rank"]
-                              if (row[w]["rank"] or 1) > 1 else "") for w in WAYS), sep="\t")
+            print(row["id"], row["query"], *(verdict(row[w]) for w in WAYS), sep="\t")
         print()
-    print("class\tway\tfirst\ttop five\twrong first\tfalse answer\tabstained\tcalls\tbytes"
-          "\tserved\tms")
+    print("class\tway\tfirst\ttop five\toutdated first\twrong first\tfalse answer\tabstained"
+          "\tcalls\tbytes\tserved\tms")
     classes = list(dict.fromkeys(row["class"] for row in rows))
     for kind in classes + ["all"]:
         some = [row for row in rows if kind in ("all", row["class"])]
         pinned = [row for row in some if row["pin"]]
+        replaced = sum(1 for row in some if row["outdated"])
         for way in WAYS:
             got = [row[way] for row in some]
             ranks = [row[way]["rank"] for row in pinned if row[way]["rank"]]
@@ -201,6 +222,7 @@ def report(rows, each):
             of = "/%d" % len(pinned)
             print(kind, way, "%d%s" % (ranks.count(1), of) if pinned else "-",
                   "%d%s" % (len(ranks), of) if pinned else "-",
+                  "%d/%d" % (outcomes.count("outdated first"), replaced) if replaced else "-",
                   *(outcomes.count(o) for o in ("wrong first", "false answer", "abstained")),
                   *("%.0f" % statistics.mean(g[k] for g in got) if k != "calls"
                     else "%.1f" % statistics.mean(g[k] for g in got)
@@ -208,24 +230,27 @@ def report(rows, each):
                   "%.2f" % statistics.median(g["ms"] for g in got), sep="\t")
 
 
-def run(binary, folder, glossary, caller=CALLER, config=None, repeat=1):
-    """The rows of a set, after the checks on copies of its root."""
+def run(binary, folder, glossary, caller_folder=None, repeat=1):
+    """The rows of a set, after the checks on copies of its root. `caller_folder` has the
+    exograph.toml and the caller.json; the set's own folder unless given."""
     asked = questions(folder)
+    caller_folder = caller_folder or folder
+    with open(os.path.join(caller_folder, "caller.json"), encoding="utf-8") as f:
+        caller = json.load(f)
+    hidden = [os.path.join("vaults", *vault.split("/")) for vault in caller["hidden"]]
+    if not hidden or not all(os.path.isdir(os.path.join(folder, v)) for v in hidden):
+        raise ValueError("the set needs a vault that the caller may not read")
     with tempfile.TemporaryDirectory() as tmp:
         root = os.path.join(tmp, "root")
         os.mkdir(root)
         shutil.copytree(os.path.join(folder, "vaults"), os.path.join(root, "vaults"))
-        shutil.copy(config or os.path.join(folder, "exograph.toml"),
-                    os.path.join(root, "exograph.toml"))
+        shutil.copy(os.path.join(caller_folder, "exograph.toml"), root)
         rows, bodies = evaluate(binary, root, asked, glossary, caller, timed=repeat)
         shutil.rmtree(os.path.join(root, "index"))
         if evaluate(binary, root, asked, glossary, caller)[1] != bodies:
             raise Broken("other answers after the index was rebuilt")
-        hidden = unreadable(root, bodies[0]["words"]["vaults"])
-        if not hidden:
-            raise Broken("the set has no vault that the caller may not read")
         for vault in hidden:
-            shutil.rmtree(vault)
+            shutil.rmtree(os.path.join(root, vault))
         if evaluate(binary, root, asked, glossary, caller)[1] != bodies:
             raise Broken("a vault the caller may not read changed an answer")
     return rows
@@ -236,13 +261,14 @@ def main():
     parser.add_argument("--binary", default=os.path.join(HERE, "../../target/release/exograph"))
     parser.add_argument("--set", default=os.path.join(HERE, "practice"),
                         help="a folder of questions.tsv, expected.tsv and vaults/")
+    parser.add_argument("--caller", help="a folder of exograph.toml and caller.json, if not --set")
     parser.add_argument("--glossary", default=os.path.join(HERE, "glossary.json"))
     parser.add_argument("--repeat", type=int, default=20, help="askings the median time is of")
     parser.add_argument("--each", action="store_true", help="print every question too")
     given = parser.parse_args()
     try:
         rows = run(os.path.abspath(given.binary), given.set, recall.load_glossary(given.glossary),
-                   repeat=given.repeat)
+                   given.caller, given.repeat)
     except Broken as e:
         print("FAIL: %s" % e)
         return 1

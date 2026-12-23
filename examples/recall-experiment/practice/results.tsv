@@ -1,0 +1,27 @@
+id	words	literal	aliases
+exact-1	right	right	right
+exact-2	right	right	right
+exact-3	right	abstained	right
+exact-4	right	right	right
+renamed-1	wrong first #5	abstained	wrong first #5
+renamed-2	outdated first #2	abstained	outdated first #2
+renamed-3	abstained	abstained	right
+renamed-4	right	abstained	right
+renamed-5	outdated first #2	abstained	outdated first #2
+synonym-1	wrong first	abstained	wrong first #2
+synonym-2	abstained	abstained	right
+synonym-3	abstained	abstained	right
+acronym-1	right	abstained	right
+acronym-2	abstained	abstained	right
+acronym-3	abstained	abstained	right
+ambiguous-1	abstained	abstained	right
+ambiguous-2	abstained	abstained	wrong first #2
+ambiguous-3	right	abstained	right
+ambiguous-4	wrong first	wrong first	wrong first
+unlisted-1	abstained	abstained	abstained
+unlisted-2	abstained	abstained	abstained
+unavailable-1	false answer	abstained	false answer
+unavailable-2	false answer	abstained	false answer
+unavailable-3	abstained	abstained	abstained
+unavailable-4	abstained	abstained	false answer
+unavailable-5	abstained	abstained	abstained

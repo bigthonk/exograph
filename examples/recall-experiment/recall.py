@@ -21,13 +21,17 @@ import mcp  # noqa: E402
 
 LIMIT = 5             # hits of an answer, unless the caller asks for another number
 MAX_EXPANSIONS = 8    # searches made for one question besides the first
+MAX_TRIED = 64        # replacements considered to find them
 MAX_READINGS = 4      # other wordings of one term
 MAX_TERMS = 200
 MAX_BYTES = 64 * 1024
 
 # What is in quotes or backticks is meant as written.
-QUOTED = re.compile(r'"[^"]*"|`[^`]*`')
-AROUND = ".,;:!?()[]{}"   # punctuation that is not part of the word it touches
+QUOTED = re.compile(r"""  "[^"]*" | `[^`]*` | “[^”]*” | ‘[^’]*’ | «[^»]*»
+                         | (?<!\w)'[^']*'(?!\w)  """, re.VERBOSE)
+# A word of a sentence, without the punctuation of the sentence. `.env` and `f()` keep
+# theirs: a dot in front, or a bracket left open, belongs to a name.
+BARE = re.compile(r"[(\[]?(.*?)[.,;:!?)\]]*", re.DOTALL)
 PLAIN = {"query", "scope", "vault", "path", "kind", "author", "since", "until", "as_of",
          "limit", "verbosity"}
 
@@ -36,9 +40,13 @@ class GlossaryError(ValueError):
     pass
 
 
+def bare(word):
+    return BARE.fullmatch(word).group(1)
+
+
 def normal(term):
     """How a term is compared: `DR` only as written, everything else in any case."""
-    words = [w.strip(AROUND) for w in term.split()]
+    words = [bare(w) for w in term.split()]
     return tuple(words if term.isupper() else (w.casefold() for w in words))
 
 
@@ -63,6 +71,9 @@ def load_glossary(path):
                 or not 1 <= len(readings) <= MAX_READINGS
                 or not all(isinstance(r, str) and r.strip() for r in readings)):
             raise GlossaryError("%r needs one to %d other wordings" % (term, MAX_READINGS))
+        # Search ignores case, so these would only ask the same again.
+        if len({" ".join(w.split()).casefold() for w in [term] + readings}) <= len(readings):
+            raise GlossaryError("a wording of %r is the term itself, or there twice" % term)
         if normal(term) in glossary:
             raise GlossaryError("%r is in the glossary twice" % term)
         glossary[normal(term)] = (term, readings)
@@ -77,13 +88,13 @@ def find_terms(query, glossary):
     """
     quoted = [m.span() for m in QUOTED.finditer(query)]
     words = list(re.finditer(r"\S+", query))
-    bare = ["" if any(a < m.end() and m.start() < b for a, b in quoted)
-            else m.group().strip(AROUND) for m in words]
+    plain = ["" if any(a < m.end() and m.start() < b for a, b in quoted)
+             else bare(m.group()) for m in words]
     longest = max(map(len, glossary), default=0)
     found, at = {}, 0
     while at < len(words):
         for size in range(min(longest, len(words) - at), 0, -1):
-            run = tuple(bare[at:at + size])
+            run = tuple(plain[at:at + size])
             key = run if run in glossary else tuple(w.casefold() for w in run)
             if key in glossary:
                 span = words[at].start(), words[at + size - 1].end()
@@ -96,26 +107,26 @@ def find_terms(query, glossary):
 
 def expansions(query, glossary):
     """The other queries to ask, [(query, {term: wording})], fewest changes first, and
-    whether MAX_EXPANSIONS left some out."""
+    whether the limits may have left some out."""
     found = find_terms(query, glossary)
     readings = {term: readings for term, readings in glossary.values()}
 
-    def every():
-        seen = {query.casefold()}
-        for size in range(1, len(found) + 1):
-            for terms in itertools.combinations(found, size):
-                for chosen in itertools.product(*(readings[t] for t in terms)):
-                    via = dict(zip(terms, chosen))
-                    text = query
-                    for (start, end), word in sorted(
-                            ((span, via[t]) for t in terms for span in found[t]), reverse=True):
-                        text = text[:start] + word + text[end:]
-                    if text.casefold() not in seen:
-                        seen.add(text.casefold())
-                        yield text, via
-
-    out = list(itertools.islice(every(), MAX_EXPANSIONS + 1))
-    return out[:MAX_EXPANSIONS], len(out) > MAX_EXPANSIONS
+    every = (dict(zip(terms, chosen))
+             for size in range(1, len(found) + 1)
+             for terms in itertools.combinations(found, size)
+             for chosen in itertools.product(*(readings[t] for t in terms)))
+    out, seen = [], {query.casefold()}
+    for via in itertools.islice(every, MAX_TRIED):
+        text = query
+        for (start, end), word in sorted(
+                ((span, word) for term, word in via.items() for span in found[term]), reverse=True):
+            text = text[:start] + word + text[end:]
+        if text.casefold() not in seen:
+            if len(out) == MAX_EXPANSIONS:
+                return out, True
+            seen.add(text.casefold())
+            out.append((text, via))
+    return out, next(every, None) is not None
 
 
 def place(hit):
@@ -166,7 +177,11 @@ def recall(search, args, glossary=None):
     others, cut = expansions(args["query"], glossary)
     answers = [(body, None)]
     searches = [describe(args["query"], None, body)]
-    answer = {"hits": [], "searches": searches, "vaults": body["vaults"]}
+    # The server names no vaults when a filter kept it from searching notes at all.
+    vaults = body.get("vaults")
+    answer = {"hits": [], "searches": searches}
+    if vaults is not None:
+        answer["vaults"] = vaults
     if body.get("match") != "partial" and len(body["hits"]) >= limit:
         # The words asked for fill the answer. Say what was not looked for.
         if others:
@@ -177,7 +192,7 @@ def recall(search, args, glossary=None):
         ok, body = search(dict(args, query=query))
         if not ok:
             return ok, body
-        if body["vaults"] != answer["vaults"]:
+        if body.get("vaults") != vaults:
             raise RuntimeError("the vaults this caller may read changed: ask again")
         answers.append((body, via))
         searches.append(describe(query, via, body))

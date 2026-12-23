@@ -71,9 +71,17 @@ class Terms(unittest.TestCase):
     def test_identifiers_and_quotations_stay_as_written(self):
         words = {"Kestrel": "Harrier", "weekly rotation": "on-call rota"}
         for query in ("kestrel-api", "src/kestrel.rs", "KESTREL_URL", "kestrel.io", "@kestrel",
-                      '"kestrel"', "`kestrel`", '"the kestrel plan"', 'weekly "or" rotation',
-                      "kestrels"):
+                      "kestrel()", ".kestrel", "{kestrel}", "$kestrel", '"kestrel"', "`kestrel`",
+                      "'kestrel'", '"the kestrel plan"', "'the kestrel plan'", "“the kestrel plan”",
+                      "‘the kestrel plan’", "«the kestrel plan»", 'weekly "or" rotation', "kestrels",
+                      "kestrel's"):
             self.assertEqual(asked(query, words), [], query)
+
+    def test_the_punctuation_of_a_sentence_is_not_part_of_a_word(self):
+        for query in ("(kestrel)", "[Kestrel],", "kestrel?!", "kestrel:"):
+            self.assertEqual(asked(query, {"Kestrel": "Harrier"}), ["Harrier"], query)
+        self.assertEqual(asked("Sam's kestrel isn't here", {"Kestrel": "Harrier"}),
+                         ["Sam's Harrier isn't here"])
 
     def test_capitals_only_match_capitals(self):
         self.assertEqual(asked("can it wait", {"IT": "information technology"}), [])
@@ -85,7 +93,7 @@ class Terms(unittest.TestCase):
         self.assertEqual(asked("weekly rotation", words), ["rota"])
 
     def test_fewest_changes_first_and_no_repeats(self):
-        words = {"a": ["b", "B", "A"], "c": "d"}
+        words = {"a": "b", "c": "d"}
         self.assertEqual(asked("a c", words), ["b c", "a d", "b d"])
         self.assertEqual(asked("a and a", {"a": "b"}), ["b and b"])
 
@@ -95,12 +103,18 @@ class Terms(unittest.TestCase):
         self.assertEqual((len(found), more), (recall.MAX_EXPANSIONS, True))
         self.assertEqual(recall.expansions("a b", glossary({"a": "x", "b": "y"}))[1], False)
 
+    def test_the_work_is_bounded_when_replacements_meet(self):
+        # Forty terms, and one text whichever of them are replaced: 2^40 ways to find it.
+        words = ["w%d" % n for n in range(40)]
+        same = {(w,): (w, [w.upper()]) for w in words}
+        self.assertEqual(recall.expansions(" ".join(words), same), ([], True))
+
 
 class Glossary(unittest.TestCase):
     def test_what_is_refused(self):
         for text in ("", "[]", '[["a", "b"]]', '"a"', "{", {"a": []}, {"a": ""}, {"a": 1},
-                     {"a": {"b": "c"}}, {" ": "a"}, {"?": "a"}, {"a": ["b"] * 5},
-                     '{"ab": "c", "Ab": "d"}',
+                     {"a": {"b": "c"}}, {" ": "a"}, {"?": "a"}, {"a": list("bcdef")},
+                     {"a": "A"}, {"a": ["b", "B"]}, '{"ab": "c", "Ab": "d"}',
                      {str(n): "a" for n in range(recall.MAX_TERMS + 1)},
                      {"a": "b" * recall.MAX_BYTES}):
             with self.assertRaises(recall.GlossaryError, msg=str(text)[:60]):
@@ -161,6 +175,13 @@ class Answers(unittest.TestCase):
         self.assertEqual({k: body["searches"][1][k] for k in ("partial", "unindexed")},
                          {k: cut[k] for k in ("partial", "unindexed")})
 
+    def test_a_search_that_a_filter_kept_from_notes(self):
+        skipped = {"hits": [], "more": False, "skipped": [{"scope": "notes", "filter": "path"}]}
+        ok, body = recall.recall(lambda _: (True, skipped), {"query": "a", "scope": ["notes"]},
+                                 glossary({"a": "b"}))
+        self.assertEqual((ok, body["hits"], "vaults" in body), (True, [], False))
+        self.assertEqual([s["skipped"] for s in body["searches"]], [skipped["skipped"]] * 2)
+
     def test_errors_and_a_changed_reach_end_it(self):
         error = {"error": {"code": "not_indexed", "message": "wait"}}
         self.assertEqual(ask({"a": error}, "a", {"a": "b"})[1:], (False, error))
@@ -174,6 +195,29 @@ class Answers(unittest.TestCase):
                 ask({}, "a", {"a": "b"}, **more)
 
 
+class Runner(unittest.TestCase):
+    def test_what_the_runner_refuses(self):
+        session = run.Session.__new__(run.Session)
+        session.readable = VAULTS
+        fine = {"vaults": VAULTS, "hits": [hit("a")] * 2}
+        session.check({"query": "a", "limit": 2}, fine)
+        private = dict(hit("a"), loc={"vault": "person/sam", "note": "a"})
+        for body, limit in ((fine, 1), (dict(fine, vaults=VAULTS + ["person/sam"]), 2),
+                            (dict(fine, hits=[private]), 2)):
+            with self.assertRaises(run.Broken):
+                session.check({"query": "a", "limit": limit}, body)
+
+    def test_outcomes(self):
+        pin, old = ("org", "new", 9), ("org", "old", 9)
+        for found, want in ((["new", "old"], "right"), (["old", "new"], "outdated first #2"),
+                            (["x", "new"], "wrong first #2"), (["x"], "wrong first"),
+                            ([], "abstained")):
+            outcome, rank = run.judge({"pin": pin, "outdated": old}, {"hits": list(map(hit, found))})
+            self.assertEqual(run.verdict({"outcome": outcome, "rank": rank}), want)
+        self.assertEqual(run.judge({"pin": None, "outdated": None}, {"hits": [hit("x")]}),
+                         ("false answer", None))
+
+
 class Practice(unittest.TestCase):
     """The practice set on a real server: run.py's checks, and what is found and missed."""
 
@@ -181,21 +225,14 @@ class Practice(unittest.TestCase):
         if not BINARY:
             self.skipTest("needs --binary")
 
-    def test_scores(self):
-        rows = run.run(BINARY, os.path.join(run.HERE, "practice"),
+    def test_every_question_is_found_and_missed_as_written_down(self):
+        """practice/results.tsv, so that no miss goes away or appears unseen."""
+        folder = os.path.join(run.HERE, "practice")
+        rows = run.run(BINARY, folder,
                        recall.load_glossary(os.path.join(run.HERE, "glossary.json")))
-        got = {way: {r["id"]: (r[way]["outcome"], r[way]["rank"]) for r in rows} for way in run.WAYS}
-        pinned = [r["id"] for r in rows if r["pin"]]
-        missed = {way: {i for i in pinned if not got[way][i][1]} for way in run.WAYS}
-        self.assertEqual(missed["words"] - missed["aliases"], {
-            "renamed-3", "synonym-1", "synonym-2", "synonym-3", "acronym-2", "acronym-3",
-            "ambiguous-1", "ambiguous-2"})
-        # The failures that stay: a page full of the word's other meaning, and wording
-        # that nobody put in the glossary.
-        self.assertEqual(missed["aliases"], {"ambiguous-4", "unlisted-1", "unlisted-2"})
-        # And one that is new: a note on the subject, for a question it does not answer.
-        self.assertEqual({r["id"] for r in rows if got["aliases"][r["id"]][0] == "false answer"
-                          and got["words"][r["id"]][0] == "abstained"}, {"unavailable-4"})
+        written = run.table(folder, "results.tsv")
+        self.assertEqual({r["id"]: {way: run.verdict(r[way]) for way in run.WAYS} for r in rows},
+                         {i: {way: r[way] for way in run.WAYS} for i, r in written.items()})
 
     def test_the_command(self):
         def client(root, *more):
