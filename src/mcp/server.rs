@@ -1127,6 +1127,9 @@ struct Indexer {
     /// Repositories that were synced and the catalog was not told yet, because the pass
     /// could not write it, and when their remotes were asked, in Unix seconds.
     recovered: BTreeMap<String, Option<i64>>,
+    /// When to look for damaged files again, and after how many repairs in a row that
+    /// could not look at one or delete it.
+    repair_again: Option<(Instant, u32)>,
     /// The failing repository that is being tried again right now, on a thread of its
     /// own, and where its result will arrive.
     retrying: Option<(String, std::sync::mpsc::Receiver<RepoSync>)>,
@@ -1214,6 +1217,7 @@ impl Indexer {
             at_once: false,
             failing: HashMap::new(),
             recovered: BTreeMap::new(),
+            repair_again: None,
             retrying: None,
             given_up: Arc::default(),
             changed: BTreeSet::new(),
@@ -1301,7 +1305,10 @@ impl Indexer {
             }
             log("took the indexer lease; this process indexes now");
         }
-        if self.signal.take_damage() {
+        let again = self
+            .repair_again
+            .is_some_and(|(at, _)| at <= Instant::now());
+        if self.signal.take_damage() || again {
             self.repair(&lease);
         }
         self.collect_retry(&lease);
@@ -1556,6 +1563,13 @@ impl Indexer {
         })
     }
 
+    /// How long to wait after a failure that `before` others came before.
+    fn backoff(&self, before: u32) -> Duration {
+        let poll = Duration::from_secs(self.root.config.poll_seconds.max(1));
+        poll.saturating_mul(1u32 << before.min(10))
+            .min(LONGEST_BACKOFF.max(poll))
+    }
+
     /// Notes which repositories failed and which recovered. A repository that keeps
     /// failing is tried less and less often, so that one remote which stalls every
     /// time does not take a share of every pass.
@@ -1563,22 +1577,17 @@ impl Indexer {
         let repo_id = &done.repo_id;
         let Some(error) = &done.error else {
             self.failing.remove(repo_id);
-            let asked_at = done.fetched.then(crate::util::now_unix);
-            self.recovered.insert(repo_id.clone(), asked_at);
+            self.recovered.insert(repo_id.clone(), done.asked_at);
             return;
         };
         self.recovered.remove(repo_id);
-        let poll = Duration::from_secs(self.root.config.poll_seconds.max(1));
         let (count, since) = match self.failing.get(repo_id) {
             Some(failing) => (failing.times, failing.since),
             None => (0, done.failing_since.unwrap_or_else(crate::util::now_unix)),
         };
-        let wait = poll
-            .saturating_mul(1u32 << count.min(10))
-            .min(LONGEST_BACKOFF.max(poll));
         let failing = Failing {
             times: count + 1,
-            retry_at: Instant::now() + wait,
+            retry_at: Instant::now() + self.backoff(count),
             since,
             error: error.clone(),
         };
@@ -1685,8 +1694,11 @@ impl Indexer {
     /// again. Run when a tool call or an index pass met a damaged file.
     fn repair(&mut self, lease: &Lease) {
         let (removed, done) = crate::store::db::remove_damaged(&self.root, lease);
+        // What could not be looked at may be damaged, and nobody need report it again.
+        let failed = self.repair_again.take().map_or(0, |(_, times)| times);
         if let Err(e) = done {
-            log(format!("could not remove a damaged index file: {e}"));
+            log(format!("could not check or remove an index file: {e}"));
+            self.repair_again = Some((Instant::now() + self.backoff(failed), failed + 1));
         }
         if removed.is_empty() {
             return;
@@ -2714,6 +2726,7 @@ mod tests {
             at_once: false,
             failing: HashMap::new(),
             recovered: BTreeMap::new(),
+            repair_again: None,
             retrying: None,
             given_up: Arc::default(),
             changed: BTreeSet::new(),
@@ -3198,9 +3211,8 @@ mod tests {
             conn.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
                 .unwrap()
         };
-        // It also says what the remote answered then, and when that was, unless a later
-        // answer is there already.
-        let now = crate::util::now_unix();
+        // It also says what the remote answered then, and when that was, even if that was
+        // in the same second as the answer before it.
         let set_checked = |at: i64| {
             let conn = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
             conn.execute("UPDATE repo_ref SET checked_at = ?1", [at])
@@ -3208,16 +3220,12 @@ mod tests {
         };
         let before: (Option<crate::util::Oid>, Option<i64>) = asked();
         assert_ne!(before.0, Some(repo.head()));
-        let recovered = indexer.recovered.clone();
-        assert!(recovered[id].is_some_and(|at| at <= now));
-        set_checked(now + 100);
+        assert!(indexer.recovered[id].is_some());
+        indexer.recovered.insert(id.into(), Some(2000));
+        set_checked(2000);
         indexer.write_catalog(&lease, Vec::new()).unwrap();
         assert_eq!(recorded(), None);
-        assert_eq!(asked(), (before.0, Some(now + 100)));
-        set_checked(1000);
-        indexer.recovered = recovered.clone();
-        indexer.write_catalog(&lease, Vec::new()).unwrap();
-        assert_eq!(asked(), (Some(repo.head()), recovered[id]));
+        assert_eq!(asked(), (Some(repo.head()), Some(2000)));
         assert!(indexer.recovered.is_empty());
     }
 
@@ -3288,10 +3296,21 @@ mod tests {
         assert_eq!(indexer.failing["x/stuck"].times, 1);
 
         // A repair has its pass at once, even when a retry that ended before it could not
-        // write the catalog.
+        // write the catalog. This one runs because the last could not do all, and nobody
+        // reports the damage again.
         std::fs::remove_dir(&stuck).unwrap();
         damage("x/stuck");
         let lease = indexer.lease.clone().unwrap();
+        let (at, times) = indexer.repair_again.unwrap();
+        assert!(times >= 2 && at > Instant::now());
+        indexer.repair_again = Some((Instant::now(), times));
+        indexer.synced = true;
+        indexer.last_poll = Some(Instant::now());
+        assert!(!signal.damaged.load(Ordering::Relaxed));
+        indexer.tick();
+        assert_eq!(indexed_head(&t.root, "x/stuck"), Some(repo.head()));
+        assert!(indexer.repair_again.is_none());
+        damage("x/stuck");
         indexer.repair(&lease);
         assert!(!stuck.exists());
         let (catalog, aside) = (t.root.catalog_path(), tmp.path().join("aside"));

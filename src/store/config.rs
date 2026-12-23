@@ -251,10 +251,15 @@ impl Config {
         let principal = single_line("organisation", raw.organisation)?;
 
         let mut repos: Vec<RepoConfig> = Vec::with_capacity(raw.repo.len());
-        for r in raw.repo {
+        for (i, r) in raw.repo.into_iter().enumerate() {
             let id = match r.id {
                 Some(id) => id,
-                None => repo_id_from_url(&r.url)?,
+                None => repo_id_from_url(&r.url).map_err(|e| match e {
+                    Error::Config(why) => {
+                        Error::config(format!("[[repo]] table {} of the file: {why}", i + 1))
+                    }
+                    e => e,
+                })?,
             };
             validate_repo_id(&id)?;
             if repos.iter().any(|other| other.id == id) {
@@ -573,8 +578,9 @@ pub(crate) fn is_local_path(url: &str) -> bool {
 /// A local path has no host, so it gets `localhost`; give such a repository an `id` in
 /// the config to keep ids the same on every machine.
 pub fn repo_id_from_url(url: &str) -> Result<String> {
+    // The URL is not quoted: it may hold a password, and `status` and logs show this.
     let bad =
-        |why: &str| Error::config(format!("cannot derive a repository id from {url:?}: {why}"));
+        |why: &str| Error::config(format!("cannot derive a repository id from its url: {why}"));
     let url_trimmed = url.trim();
     if url_trimmed.is_empty() {
         return Err(bad("the url is empty"));
@@ -1170,6 +1176,13 @@ kind = "human"
         ] {
             assert!(repo_id_from_url(url).is_err(), "{url:?}");
         }
+        let tables =
+            "[[repo]]\nurl = \"/srv/a\"\n[[repo]]\nurl = \"https://me:s3cret@example.test/\"\n";
+        let e = Config::parse(&format!("{}{tables}", crate::store::testkit::CONFIG_HEAD));
+        assert_eq!(
+            e.unwrap_err().to_string(),
+            "config: [[repo]] table 2 of the file: cannot derive a repository id from its url: it has no path"
+        );
     }
 
     #[test]

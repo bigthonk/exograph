@@ -138,7 +138,8 @@ pub struct RepoSync {
     /// It was synced in an earlier run, whose catalog could not be written: a failure
     /// recorded before that is over. Says nothing of the remote as it is now.
     pub recovered: bool,
-    /// When that earlier run asked the remote, in Unix seconds, if it did.
+    /// When the remote was asked, in Unix seconds: in this run, or in the earlier one that
+    /// `recovered` tells of.
     pub asked_at: Option<i64>,
 }
 
@@ -199,6 +200,7 @@ pub fn sync_all(root: &Root, lease: &Lease, options: &SyncOptions) -> Result<Syn
                     let before = std::mem::replace(done, again);
                     done.cloned = before.cloned;
                     done.fetched = before.fetched;
+                    done.asked_at = before.asked_at;
                     // Built again from the mirror; the fetch had failed all the same.
                     done.error = before.error.or(done.error.take());
                 }
@@ -232,21 +234,29 @@ pub fn sync_all(root: &Root, lease: &Lease, options: &SyncOptions) -> Result<Syn
 /// The `head` row of each ref is written last, so a reader either sees a ref wholly at
 /// its old head or wholly at its new one.
 pub fn sync_repo(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) -> Result<RepoSync> {
-    match sync_repo_once(root, lease, repo, fetch) {
+    let mut asked_at = None;
+    match sync_repo_once(root, lease, repo, fetch, &mut asked_at) {
         Err(e) if e.is_damaged_index() => {
             // The shard is damaged. It is derived: delete it and build it again from
             // the mirror, which the first attempt has already brought up to date.
             lease.check()?;
             db::remove_shard(root, &repo.id)?;
-            let mut again = sync_repo_once(root, lease, repo, false)?;
+            let mut again = sync_repo_once(root, lease, repo, false, &mut None)?;
             again.fetched = fetch;
+            again.asked_at = asked_at;
             Ok(again)
         }
         other => other,
     }
 }
 
-fn sync_repo_once(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) -> Result<RepoSync> {
+fn sync_repo_once(
+    root: &Root,
+    lease: &Lease,
+    repo: &RepoConfig,
+    fetch: bool,
+    asked_at: &mut Option<i64>,
+) -> Result<RepoSync> {
     // The mirror is outside `index/`, but it too is written by the holder only.
     lease.check()?;
     let url = repo.clone_url(root.dir());
@@ -266,6 +276,8 @@ fn sync_repo_once(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) ->
         }
         report.cloned = cloned;
         report.fetched = true;
+        *asked_at = Some(now_unix());
+        report.asked_at = *asked_at;
         mirror
     } else if mirror_path.join("HEAD").exists() {
         Mirror::open(&mirror_path)?
@@ -759,8 +771,7 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
         let done = synced
             .iter()
             .find(|s| s.repo_id == repo.id && s.error.is_none());
-        let contacted = done.is_some_and(|s| s.fetched);
-        let asked_at = done.and_then(|s| if s.fetched { Some(now) } else { s.asked_at });
+        let asked_at = done.and_then(|s| s.asked_at);
         let kept: Vec<String> = {
             let mut stmt = tx.prepare("SELECT ref_name FROM repo_ref WHERE repo_id = ?1")?;
             stmt.query_map([repo_row], |r| r.get(0))?
@@ -783,13 +794,12 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
                 (repo_row, &head.ref_name, &head.commit, head.indexed_at),
             )?;
             if let Some(asked_at) = asked_at {
-                // The mirror was fetched then, so the remote's head was the indexed one. A
-                // poll since may have seen another.
+                // The mirror was fetched then, so the remote's head was the indexed one.
+                // Nothing has asked since: a server polls only once the catalog has this.
                 tx.execute(
                     "UPDATE repo_ref SET remote_head = indexed_head, checked_at = ?3, behind_since = NULL
-                     WHERE repo_id = ?1 AND ref_name = ?2
-                       AND (?4 OR checked_at IS NULL OR checked_at < ?3)",
-                    (repo_row, &head.ref_name, asked_at, contacted),
+                     WHERE repo_id = ?1 AND ref_name = ?2",
+                    (repo_row, &head.ref_name, asked_at),
                 )?;
             }
         }
