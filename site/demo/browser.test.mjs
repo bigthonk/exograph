@@ -44,11 +44,15 @@ for (const [width, height] of [[375, 812], [1280, 800]]) {
     assert.match(await evidence.innerText(), /Thursday/);
     assert.match(await evidence.innerText(), /Friday/);
     assert.match(await evidence.innerText(), /agent:scout · inferred/);
+    assert.match(await evidence.innerText(), /Review checklist/);
+    assert.match(await evidence.innerText(), /The accessibility review is still pending\./);
+    assert.match(await evidence.innerText(), /No citation · planning update/);
     assert.match(await evidence.innerText(), /person:alice · stated · supersedes launch-1/);
     await checkWidth();
     await button(/before correction/i).click();
     assert.match(await answer.innerText(), /Thursday/);
     assert.doesNotMatch(await evidence.innerText(), /Friday/);
+    assert.doesNotMatch(await evidence.innerText(), /planning update/);
     await button(/after correction/i).click();
     assert.match(await answer.innerText(), /Friday/);
     const install = page.getByRole('link', { name: /install exograph/i });

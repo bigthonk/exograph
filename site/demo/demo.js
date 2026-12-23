@@ -17,6 +17,20 @@ byId('label').textContent = replay.client_label;
 byId('original').textContent = nameOf(replay.writer);
 byId('fresh').textContent = nameOf(replay.reader);
 
+function evidenceFor(fact) {
+  const entry = document.createElement('div');
+  const link = fact.supersedes ? ' · supersedes ' + fact.supersedes : '';
+  entry.append(element('code', [fact.id, fact.actor, fact.provenance].join(' · ') + link),
+    element('p', fact.text));
+  if (fact.unsourced) {
+    entry.append(element('span', 'No citation · ' + fact.unsourced));
+  } else if (fact.sources.some(source => source.title === replay.source.title)) {
+    entry.append(element('strong', replay.source.title), element('code', replay.source.note),
+      element('p', replay.source.text.replace(/^# .*\n+/, '').trim()));
+  }
+  return entry;
+}
+
 function render() {
   const current = view === 'after';
   const snapshot = current ? replay.expected.handoff : replay.expected.without_correction;
@@ -49,9 +63,7 @@ function render() {
     event.append(element('strong', nameOf(fact.actor)), element('small', label),
       element('p', fact.text));
     byId('events').append(event);
-    const link = fact.supersedes ? ' · supersedes ' + fact.supersedes : '';
-    byId('evidence').append(element('code', [fact.id, fact.actor, fact.provenance].join(' · ') + link),
-      element('p', fact.text));
+    byId('evidence').append(evidenceFor(fact));
   }
 }
 

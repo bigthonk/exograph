@@ -11,8 +11,9 @@ the browser test failed at both sizes because the page was missing.
 1. Move the launch to Friday. Switch from Scout to Relay.
 2. Check that Relay sees Friday and credits Alice. Scout's guess about
    the accessibility review is still unconfirmed.
-3. Inspect evidence. The correction points back to Thursday. Compare
-   before and after, then follow **Install Exograph** or reset the replay.
+3. Inspect evidence. The correction points back to Thursday. Scout cites
+   a checklist that only says the review is pending. Compare before and
+   after, then follow **Install Exograph** or reset the replay.
 
 The two clients are simulated. The page shows the [public sample](../../demo/memory/replay-v1.json)
 and its no-correction control, with the [same event IDs](../../eval/memory.md).

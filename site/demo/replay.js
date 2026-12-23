@@ -1,12 +1,18 @@
 const replay = {
   "version": 1,
   "client_label": "Simulated clients",
+  "owner": "person:alice",
   "writer": "agent:scout",
   "reader": "agent:relay",
   "vault": "person/alice",
   "note": "projects/launch.md",
   "title": "Launch",
   "question": "Which launch date is current, who decided it and why?",
+  "source": {
+    "note": "sources/checklist.md",
+    "title": "Review checklist",
+    "text": "# Review checklist\n\nThe accessibility review is still pending.\n"
+  },
   "events": [
     {
       "id": "launch-1",
@@ -14,7 +20,8 @@ const replay = {
       "kind": "human",
       "category": "decision",
       "provenance": "stated",
-      "text": "The launch is Thursday."
+      "text": "The launch is Thursday.",
+      "unsourced": "planning meeting"
     },
     {
       "id": "launch-2",
@@ -22,7 +29,8 @@ const replay = {
       "kind": "ai",
       "category": "reason",
       "provenance": "inferred",
-      "text": "The launch may depend on the accessibility review."
+      "text": "The launch may depend on the accessibility review.",
+      "sources": [{"title": "Review checklist"}]
     },
     {
       "id": "launch-3",
@@ -31,6 +39,7 @@ const replay = {
       "category": "supersedes",
       "provenance": "stated",
       "text": "The launch is Friday.",
+      "unsourced": "planning update",
       "supersedes": "launch-1"
     }
   ],
