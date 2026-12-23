@@ -312,7 +312,13 @@ pub fn cancels(message: &Incoming) -> Option<RequestId> {
     if notification.method != "notifications/cancelled" {
         return None;
     }
-    match notification.params.as_ref()?.get("requestId")? {
+    let params = notification.params.as_ref()?;
+    // As rmcp reads it: a reason that is no text makes the whole no cancel.
+    match params.get("reason") {
+        None | Some(Value::Null) | Some(Value::String(_)) => {}
+        Some(_) => return None,
+    }
+    match params.get("requestId")? {
         Value::String(id) => Some(RequestId::String(id.clone())),
         id => id.as_i64().map(RequestId::Number),
     }

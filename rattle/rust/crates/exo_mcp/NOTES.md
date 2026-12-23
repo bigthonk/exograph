@@ -329,6 +329,8 @@ Over HTTP (`http.rs`, `Live`):
   waited never runs; one that runs is not interrupted, and its answer is dropped.
 - A connection that closes cancels nothing. The call keeps its place and runs, a stop
   waits for it, and `Last-Event-ID` gets its answer.
+- `DELETE` ends the streams of the session's requests at once. The calls it has queued
+  still run, as in the reference.
 
 What differs, and is accepted:
 
@@ -337,13 +339,12 @@ What differs, and is accepted:
   call is answered after it, and a cancel comes too late. In return the answers come in
   the order of the requests, which `exograph_rt_vs_rust` relies on.
 - The reference runs at most 28 reads and 4 writes at once over all sessions, to spare its
-  runtime's threads. Here a running call has a thread, so the caps on sessions and
-  connections bound them.
+  runtime's threads. Here a running call has a thread, so the cap on sessions bounds them.
+  For that a deleted session counts as open until its calls are over.
 
 ## Agreement with the reference
 
-Harness, outside the tree: `/private/tmp/claude-501/s/451289566283/scratchpad/exo_mcp_work/harness`
-(`stdio_run.py`, `sync_run.py`, `http_cmp.py`, `http_cmp2.py`), run against
+Harness, outside the tree (`stdio_run.py`, `sync_run.py`, `http_cmp.py`, `http_cmp2.py`), run against
 `target/release/exograph` and a stub server built on this crate (stub tools echo
 their arguments). Compared byte for byte; date, session ids and chunk framing normalised.
 
@@ -365,7 +366,7 @@ Not compared: session caps under real descriptor limits.
 1. **Over stdio, one message is handled before the next is read**, and there is no limit
    on calls that wait: see "Concurrency".
 2. **No token-check semaphore** (`MAX_TOKEN_CHECKS`): `exo_http` bounds connections.
-3. **Replay**: the last 32 finished request streams per session are kept for 60 s; the
+3. **Replay**: the 32 request streams of a session that ended last are kept for 60 s; the
    reference has no such cap.
 4. **Id `9007199254740991.0`**: written back as `...991`; the reference writes `...990`
    because of how serde_json reads the float. All other float ids agree.

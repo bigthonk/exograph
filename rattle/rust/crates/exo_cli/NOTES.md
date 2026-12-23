@@ -142,7 +142,8 @@ has indexed it is not, and the tools crate answers `status` itself through the s
   reads as ended from then on (`StoppableInput`), and the message being handled gets up to
   35 s. A thread that waits for input cannot be interrupted, so then the waiting thread
   stops the background work and calls `Shutdown::exit`. After the 35 s
-  `ToolSource::end_writes` closes the writes first.
+  `ToolSource::end_writes` closes the writes first. The native twin (`rt/crates/exo_cli`)
+  has no such stop.
 - No panic hook is installed (the reference prints `exograph: thread ... panicked`):
   Rattle's `panic::set_hook` takes a boxed closure, which the conventions steer away
   from, and nothing here is meant to panic.

@@ -834,6 +834,8 @@ fn a_cancelled_call_gets_no_answer_and_does_not_run_if_it_waited() {
     fixture.cancel(&session, 1);
     assert_eq!(ids(&mut running), ["0/0"], "and so does a running call's");
     fixture.cancel(&session, 99);
+    let odd = r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3,"reason":5}}"#;
+    assert_eq!(fixture.post(Some(&session), odd).status, 202);
     assert_eq!(gate.called(), ["status"], "which still has its turn");
     gate.open();
     assert_eq!(ids(&mut last), ["0/2", "1/2"]);
@@ -866,8 +868,57 @@ fn a_call_whose_client_is_gone_runs_and_its_stream_can_be_resumed() {
     let answer = rest(&mut resumed);
     assert!(answer.len() == 1 && answer[0].1.contains(r#""id":2,"#), "{answer:?}");
     assert_eq!(gate.called(), ["status", "read"]);
-    assert!(fixture.hosted.wait_idle(PATIENCE), "a stop waits for no more than the calls");
+    assert!(!fixture.hosted.wait_idle(Duration::ZERO), "a stop waits for a resumed stream to be written too");
+    drop((taken, resumed));
+    assert!(fixture.hosted.wait_idle(PATIENCE));
     assert_eq!(ids(&mut fixture.stream(&session, "GET", Some("0/9"), "")), Vec::<String>::new());
+}
+
+#[test]
+fn a_deleted_session_ends_its_streams_and_runs_what_it_queued() {
+    let fixture = fixture_with(|settings| settings.caps.per_line = 1);
+    let gate = &fixture.hosted.host().gate;
+    let session = fixture.open();
+    gate.shut();
+    let mut running = fixture.call(&session, 1, "status");
+    let mut waiting = fixture.call(&session, 2, "read");
+    assert_eq!(fixture.called(1), ["status"]);
+    let auth = fixture.auth();
+    let headers = [("Authorization", auth.as_str()), ("Mcp-Session-Id", session.as_str())];
+    assert_eq!(send(&fixture.hosted, "DELETE", "/mcp", &headers, b"").status, 202);
+    assert_eq!(ids(&mut running), ["0/0"]);
+    assert_eq!(ids(&mut waiting), ["0/1"]);
+    assert_eq!(fixture.post(Some(&session), r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#).status, 404);
+    assert_eq!(send(&fixture.hosted, "DELETE", "/mcp", &headers, b"").status, 404);
+    // It takes the only place until its calls are over.
+    assert_eq!(fixture.post(None, super::INIT).status, 429);
+    drop((running, waiting));
+    gate.open();
+    assert!(fixture.hosted.wait_idle(PATIENCE));
+    assert_eq!(gate.called(), ["status", "read"]);
+    let started = Instant::now();
+    while fixture.post(None, super::INIT).status != 200 {
+        assert!(started.elapsed() < PATIENCE, "its place is free again");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// What a session keeps is by when a request ended, not by when it was made.
+#[test]
+fn the_answer_of_a_long_call_is_kept_past_later_requests() {
+    let fixture = fixture();
+    let session = fixture.open();
+    fixture.hosted.host().gate.shut();
+    drop(fixture.call(&session, 1, "status"));
+    for id in 0..40 {
+        fixture.post(Some(&session), &format!(r#"{{"jsonrpc":"2.0","id":{},"method":"ping"}}"#, 100 + id));
+    }
+    fixture.hosted.host().gate.open();
+    assert!(fixture.hosted.wait_idle(PATIENCE));
+    assert_eq!(ids(&mut fixture.stream(&session, "GET", Some("1/0"), "")), ["1/0"]);
+    // Of the pings, the 31 that ended last are left.
+    assert_eq!(ids(&mut fixture.stream(&session, "GET", Some("0/9"), "")).len(), 0);
+    assert_eq!(ids(&mut fixture.stream(&session, "GET", Some("0/10"), "")).len(), 2);
 }
 
 /// A stop waits for the calls in the queue too, whose turn comes meanwhile, and for one

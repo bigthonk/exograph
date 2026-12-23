@@ -1069,6 +1069,10 @@ impl ToolSource for HookSource {
     fn stop_serving(&self) {
         self.note("stop");
     }
+
+    fn end_writes(&self, _root_dir: &Path, _config: &exo_config::Config) {
+        self.note("end writes");
+    }
 }
 
 /// Stops a server as soon as it starts.
@@ -1185,6 +1189,35 @@ fn a_stop_ends_a_stdio_server_that_waits_for_input_and_one_that_works() {
         }
         assert_eq!(source.events()[..3], ["start", "open", "stop"], "{busy}");
     }
+}
+
+/// After the grace the call that still runs is left behind: writes are closed, then the
+/// background work ends, then the process.
+#[test]
+fn a_stdio_server_whose_call_outlasts_the_grace_is_ended_all_the_same() {
+    let root = new_root(&[]);
+    let opened = open_root(&root).unwrap();
+    let patience = std::time::Duration::from_secs(20);
+    let (say, input) = std::sync::mpsc::channel();
+    let (tell, told) = std::sync::mpsc::channel();
+    let (ended, exits) = std::sync::mpsc::channel();
+    let (answer, answers) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let source = HookSource::default();
+    let tools = Arc::new(source.clone());
+    let (dir, config) = (opened.dir.clone(), opened.config.clone());
+    let serving = std::thread::spawn(move || {
+        let mut output = HeldOutput { answer, wait, hold: true };
+        let grace = std::time::Duration::from_millis(20);
+        crate::serve::serve_stdio_within(&dir, config, None, tools, OpenInput(input), &mut output, &mut Vec::new(), StopWhenTold { told, ended }, grace)
+    });
+    say.send(format!("{INITIALIZE}\n").into_bytes()).unwrap();
+    answers.recv_timeout(patience).unwrap();
+    tell.send(()).unwrap();
+    exits.recv_timeout(patience).unwrap();
+    assert_eq!(source.events(), ["start", "open", "end writes", "stop"]);
+    go.send(()).unwrap();
+    serving.join().unwrap().unwrap();
 }
 
 /// Output whose first line, once passed on, is held back until the test lets it go.

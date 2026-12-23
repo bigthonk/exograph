@@ -423,7 +423,17 @@ fn a_signal_waits_for_the_write_of_a_stdio_server() {
     let (mut child, _out, mut err) = serve_stdio(&sandbox);
     let lock = write_lock(&sandbox.path("r"));
     writeln!(child.stdin.as_ref().unwrap(), "{}", append(2, "late.md")).unwrap();
-    std::thread::sleep(Duration::from_millis(500));
+    // The write waits for the lock once the server has opened its file.
+    let files = PathBuf::from(format!("/proc/{}/fd", child.id()));
+    if files.exists() {
+        let waits = || {
+            let mut open = std::fs::read_dir(&files).unwrap().filter_map(|file| std::fs::read_link(file.ok()?.path()).ok());
+            open.any(|file| file.ends_with("r/.lock"))
+        };
+        assert!(eventually(waits), "the write never began");
+    } else {
+        std::thread::sleep(Duration::from_secs(1));
+    }
     assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
     let mut said = String::new();
     while !said.contains("waiting up to 35 seconds for 1 running tool call(s) to finish") {

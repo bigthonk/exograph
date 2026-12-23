@@ -15,9 +15,10 @@ use exo_access::{Caller, DirStore, Error, Org, OsRandom, Result};
 use exo_config::Config;
 use exo_http::policy::AllowedHost;
 use exo_http::{Server, Stopper};
+use exo_json::Map;
 use exo_mcp::http::{Host, Hosted, Settings};
 use exo_mcp::stdio::{self, End};
-use exo_mcp::{Catalog, ServerInfo};
+use exo_mcp::{CallContext, Catalog, ServerInfo, ToolResult, Tools};
 
 use crate::status::VERSION;
 use crate::tools::{SessionTools, ToolSet, ToolSource, root_texts, without_root};
@@ -104,6 +105,21 @@ pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write, D: Shutdown>(
     log: &mut L,
     shutdown: D,
 ) -> Result<()> {
+    serve_stdio_within(root_dir, config, caller, source, input, output, log, shutdown, exo_mcp::limits::CALLS_GRACE)
+}
+
+/// [`serve_stdio`] with another grace for the call that runs at a stop.
+pub(crate) fn serve_stdio_within<S: ToolSource, R: Read, W: Write, L: Write, D: Shutdown>(
+    root_dir: &Path,
+    config: Config,
+    caller: Option<Caller>,
+    source: Arc<S>,
+    input: R,
+    output: &mut W,
+    log: &mut L,
+    shutdown: D,
+    grace: Duration,
+) -> Result<()> {
     let catalog = contract_catalog()?;
     let mut shutdown = shutdown;
     shutdown.listen()?;
@@ -112,7 +128,7 @@ pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write, D: Shutdown>(
     std::thread::spawn(move || {
         if let Some(name) = shutdown.wait() {
             StderrLog.line(&format!("{name}: stopping"));
-            if stop.stop(exo_mcp::limits::CALLS_GRACE) {
+            if stop.stop(grace) {
                 shutdown.exit();
             }
         }
@@ -121,8 +137,9 @@ pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write, D: Shutdown>(
     let set = source.open(root_dir, &config);
     let mut log = Prefixed::new(log);
     let _ = writeln!(log, "serving {} as {}", root_dir.display(), set.role());
-    let mut tools = SessionTools::new(catalog, root_dir, config, set);
-    let input = StoppableInput { inner: input, turn };
+    let tools = SessionTools::new(catalog, root_dir, config, set);
+    let input = StoppableInput { inner: input, turn: turn.clone() };
+    let mut tools = StdioTools { inner: tools, turn };
     let ended = stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools);
     source.stop_serving();
     match ended {
@@ -142,8 +159,8 @@ struct StdioTurn {
 struct StdioAt {
     /// Waiting for input: nothing runs.
     reading: bool,
-    /// Has read input, and is not waiting for more.
-    handling: bool,
+    /// A tool call runs.
+    calling: bool,
     /// A stop was asked for: no more input is given out.
     stopping: bool,
     /// Has seen the stop, and ends by itself.
@@ -160,7 +177,6 @@ impl<R: Read> Read for StoppableInput<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         {
             let mut at = lock(&self.turn.at);
-            at.handling = false;
             if at.stopping {
                 at.over = true;
                 self.turn.changed.notify_all();
@@ -175,8 +191,26 @@ impl<R: Read> Read for StoppableInput<R> {
             return Ok(0);
         }
         at.reading = false;
-        at.handling = true;
         read
+    }
+}
+
+/// The session's tools, which say when one of them runs.
+struct StdioTools<T> {
+    inner: T,
+    turn: Arc<StdioTurn>,
+}
+
+impl<T: Tools> Tools for StdioTools<T> {
+    fn catalog(&self) -> &Catalog {
+        self.inner.catalog()
+    }
+
+    fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
+        lock(&self.turn.at).calling = true;
+        let result = self.inner.call(name, args, caller, context);
+        lock(&self.turn.at).calling = false;
+        result
     }
 }
 
@@ -195,7 +229,7 @@ impl<S: ToolSource> StdioStop<S> {
         let started = Instant::now();
         let mut at = lock(&self.turn.at);
         at.stopping = true;
-        if at.handling {
+        if at.calling {
             StderrLog.line(&format!(
                 "waiting up to {} seconds for 1 running tool call(s) to finish",
                 grace.as_secs()
@@ -214,10 +248,12 @@ impl<S: ToolSource> StdioStop<S> {
         if at.over {
             return false;
         }
-        let late = !at.reading;
+        let (late, calling) = (!at.reading, at.calling);
         drop(at);
-        if late {
+        if calling {
             StderrLog.line("1 tool call(s) still running; a write among them that has not begun will not be made");
+        }
+        if late {
             self.source.end_writes(&self.root_dir, &self.config);
         }
         self.source.stop_serving();
