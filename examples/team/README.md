@@ -171,7 +171,7 @@ was, and any refusal must read the same as for a vault that does not exist. Auth
 python3 examples/team/run_test.py     # about a minute, on a busy machine
 ```
 
-It breaks the example in fifteen ways and expects the run to name each one. It also checks
+It breaks the example in seventeen ways and expects the run to name each one. It also checks
 the output above, the edits above on a root that `init` made, the server that is still
 running, and the other ways to leave.
 CI does not run either script.

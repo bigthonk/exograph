@@ -132,6 +132,18 @@ class Broken(Root):
         with mock.patch.object(example, "line", line):
             self.assertIn("the decision is not in the team's note, or not as it should be", self.problems())
 
+    def test_a_server_that_leaks_only_when_concise(self):
+        def leak(tool, args, ok, body):
+            if tool == "search" and args["verbosity"] == "concise":
+                hit = {"loc": {"vault": "person/alice", "note": "notes/plans.md"}}
+                return ok, dict(body, hits=body["hits"] + [hit])
+            if tool == "read" and args.get("verbosity") == "concise" and args["vault"] == "person/alice" and not ok:
+                return True, {"text": LINES["alice's own"][5], "loc": {"vault": "person/alice"}, "vaults": ["person/alice"]}
+            return ok, body
+        found = self.leaky(leak)
+        self.assertRegex(found, "agent:release-bot: what it reads: got .*alice's own, when asked for concise")
+        self.assertRegex(found, "agent:release-bot: what it searches and finds: got .*person/alice, in one of two searches")
+
     def test_an_error_that_quotes_the_callers_own_line(self):
         def leak(tool, args, ok, body):
             if tool == "read" and args["note"] == "notes/reminder.md":
@@ -208,10 +220,13 @@ class Works(Root):
             self.assertTrue(self.config(lambda t: t + 'ceiling = ["org", "team"]\n'))
             self.assertEqual(self.sees(BOT_FOR_ALICE), team)
             self.assertEqual(self.sees(BOT), BOT_READS)
+            files = example.on_disk(self.root)
             with Session(BINARY, self.root, BOT_FOR_ALICE) as s:
                 ok, body = example.write(s, BOT_FOR_ALICE, None, "notes/new.md", "Written for her")
                 self.assertEqual((ok, body["error"]["code"]), (False, "refused"))
+                self.assertEqual(example.changed(files, example.on_disk(self.root)), [])
                 self.assertTrue(example.write(s, BOT_FOR_ALICE, "team/platform", "notes/new.md", "Written for all")[0])
+                self.assertIn("Written for all", s.must("read", vault="team/platform", note="notes/new.md")["text"])
 
     def test_a_running_server_keeps_what_it_started_with(self):
         self.config()

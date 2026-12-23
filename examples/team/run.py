@@ -180,35 +180,48 @@ def names(place, answer):
 
 
 def seen(session):
-    """What a caller finds by one search of all it may read, what it finds by asking for each
-    note by its vault and path, and the vaults the search names. Whatever is wrong with an
-    answer goes into the same sets, by its place, so that it differs from the expected."""
-    found = session.must("search", query="deploys", scope=["notes"], limit=50, verbosity="detailed")
-    if found["more"] or found.get("partial") or found.get("unindexed") or found.get("cut"):
+    """What a caller finds by searching all it may read, what it finds by asking for each note
+    by its vault and path, both concise and detailed, and the vaults the search names.
+    Whatever is wrong with an answer goes into the same sets, by its place, so that it
+    differs from the expected."""
+    short, found = (session.must("search", query="deploys", scope=["notes"], limit=50, verbosity=detail)
+                    for detail in ("concise", "detailed"))
+    if any(f["more"] or f.get("partial") or f.get("unindexed") or f.get("cut") for f in (short, found)):
         raise RuntimeError("the search was not complete")
     places = {known[3:5] for known in LINES.values()}
 
-    by_search, by_read = set(), set()
+    by_search = set()
     hits = {(hit["loc"]["vault"], hit["loc"]["note"]) for hit in found["hits"]}
     for hit in found["hits"]:
         by_search |= names((hit["loc"]["vault"], hit["loc"]["note"]), hit)
     # A hit on a title alone is right only where the caller finds a line as well.
     for vault, note in hits - {LINES[name][3:5] for name in by_search if name in LINES}:
         by_search.add("%s in %s" % (note, vault))
-    for vault, note in places:
-        ok, body = session.call("read", vault=vault, note=note, verbosity="detailed")
-        lines = names((vault, note), body)
-        if ok:
-            by_read |= lines
-            if not lines or body["loc"]["vault"] != vault or body["vaults"] != [vault]:
-                by_read.add("%s in %s" % (note, vault))
-            continue
-        # Refused: as for a vault that is not there, and with nobody's line in it.
-        nobody = vault.split("/")[0] + "/nobody"
-        other = session.call("read", vault=nobody, note=note, verbosity="detailed")[1]
-        if lines or body["error"]["code"] != "not_found" or json.loads(json.dumps(body).replace(vault, nobody)) != other:
-            by_read.add("%s in %s (%s)" % (note, vault, body["error"]["message"]))
-    return by_search, by_read, set(found["vaults"])
+    # A concise search gives places without the text: the same ones.
+    for vault, note in hits ^ {(hit["loc"]["vault"], hit["loc"]["note"]) for hit in short["hits"]}:
+        by_search.add("%s in %s, in one of two searches" % (note, vault))
+    by_detail = []
+    for detail in ("concise", "detailed"):
+        by_read = set()
+        for vault, note in places:
+            ok, body = session.call("read", vault=vault, note=note, verbosity=detail)
+            lines = names((vault, note), body)
+            if ok:
+                by_read |= lines
+                if not lines or body["loc"]["vault"] != vault or body["vaults"] != [vault]:
+                    by_read.add("%s in %s" % (note, vault))
+                continue
+            # Refused: as for a vault that is not there, and with nobody's line in it.
+            nobody = vault.split("/")[0] + "/nobody"
+            other = session.call("read", vault=nobody, note=note, verbosity=detail)[1]
+            if lines or body["error"]["code"] != "not_found" or json.loads(json.dumps(body).replace(vault, nobody)) != other:
+                by_read.add("%s in %s (%s)" % (note, vault, body["error"]["message"]))
+        by_detail.append(by_read)
+    concise, detailed = by_detail
+    if concise != detailed:     # a line that only one of the two gives is named with it
+        detailed = {"%s, when asked for %s" % (name, "concise" if name in concise else "detailed")
+                    if name in concise ^ detailed else name for name in concise | detailed}
+    return by_search, detailed, set(found["vaults"]) | set(short["vaults"])
 
 
 def line(session, name="the decision"):
