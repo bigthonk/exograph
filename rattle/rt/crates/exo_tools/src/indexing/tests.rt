@@ -1091,8 +1091,12 @@ fn a_poll_asks_records_and_decides_as_the_twin() {
 
 /// A failure that names the root by its place on this machine is recorded with `<root>`
 /// there, by a sync and by a poll, as the twin records it (issue #555): `status` shows
-/// the record later, when the root may be somewhere else. A record that has the place,
-/// as a build before this wrote it, loses it at the next sync.
+/// the record later, when the root may be somewhere else. The root is given through a
+/// link, so it has two names and a message may use either; then it has a name of two
+/// lines, which goes whole, before the first line of the message is kept. A record
+/// that has a place in it, as a build before this wrote it, loses the place the root
+/// has now at the next sync, and keeps one the root has left until a later failure
+/// replaces the message.
 #[unconfined]
 #[partial]
 #[test]
@@ -1103,17 +1107,34 @@ fn a_failure_is_recorded_without_the_roots_place_as_the_twin_records_it() {
     for (at, f) in roots.iter().enumerate() {
         twin_sync(f, false, None);
         let native = at == 0;
-        let given = f.dir.display().to_string();
-        let resolved = std::fs::canonicalize(&f.dir).unwrap().display().to_string();
-        let record = || std::fs::read_to_string(tiny_dir(f).join("remote")).unwrap();
-        let synced = |error: Option<String>, now: i64| {
+        let real = std::fs::canonicalize(&f.dir).unwrap();
+        let name = real.file_name().unwrap().to_string_lossy().into_owned();
+        let link = real.with_file_name(format!("link-to-{name}"));
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let (by_link, by_real) = (link.display().to_string(), real.display().to_string());
+        assert!(!by_link.contains(&by_real) && !by_real.contains(&by_link), "{at}");
+        let record = |root: &Path| std::fs::read_to_string(store::repo_dir(root, TINY).join("remote")).unwrap();
+        let synced = |root: &Path, fetched: bool, error: Option<String>, now: i64| {
             if native {
                 let mut ours = RepoSync::new(TINY);
+                ours.fetched = fetched;
                 ours.error = error;
-                remote::record_sync(&f.dir, URL, &ours, None, now);
+                remote::record_sync(root, URL, &ours, None, now);
             } else {
-                let theirs = exo_tools::sync::RepoSync { repo_id: TINY.to_string(), error, ..Default::default() };
-                exo_tools::remote::record_sync(&f.dir, URL, &theirs, None, now);
+                let theirs = exo_tools::sync::RepoSync { repo_id: TINY.to_string(), fetched, error, ..Default::default() };
+                exo_tools::remote::record_sync(root, URL, &theirs, None, now);
+            }
+        };
+        let polled = |root: &Path, says: &str| {
+            let answer: Result<Option<(Vec<(String, String)>, Option<String>)>, String> = Err(says.to_string());
+            let mut fake = FakeRemote { answer, asked: Vec::new() };
+            if native {
+                let lease = rt_lease(root).unwrap();
+                remote::poll(root, &f.rt_config, &lease, &[], &mut fake, None).failed
+            } else {
+                let lease = twin_lease(root).unwrap();
+                exo_tools::remote::poll(root, &f.config, &lease, &[], &mut fake).failed
             }
         };
         let mut said: Vec<String> = Vec::new();
@@ -1124,48 +1145,83 @@ fn a_failure_is_recorded_without_the_roots_place_as_the_twin_records_it() {
                 }
             }
         };
-        // A sync that failed, by either text the root is known by.
-        for (now, place) in [(2000i64, given.as_str()), (3000, resolved.as_str())] {
-            synced(Some(format!("write {place}/mirrors/x: no space\nmore")), now);
-            let text = record();
-            assert!(text.contains("error 2000 write <root>/mirrors/x: no space\n"), "{at}: {text}");
-            assert!(!text.contains(place), "{at}: {text}");
+        // A sync and a poll that failed, by either name of the root. The poll's caller,
+        // who logs it, is told the message as it was.
+        for place in [by_link.as_str(), by_real.as_str()] {
+            synced(&link, false, Some(format!("write {place}/mirrors/x: no space\nmore")), 2000);
+            let text = record(&link);
+            if !text.contains("error 2000 write <root>/mirrors/x: no space\n") || text.contains(place) {
+                eprintln!("record-place: {at}: a sync: {text}");
+            }
+            assert!(text.contains("error 2000 write <root>/mirrors/x: no space\n") && !text.contains(place), "{at}: {text}");
+            note(&text);
+            let asked = format!("read {place}/mirrors/y: denied");
+            let failed = polled(&link, &asked);
+            assert!(failed.contains(&(TINY.to_string(), asked.clone())), "{at}: {failed:?}");
+            let text = record(&link);
+            if !text.contains("error 2000 read <root>/mirrors/y: denied\n") || text.contains(place) {
+                eprintln!("record-place: {at}: a poll: {text}");
+            }
+            assert!(text.contains("error 2000 read <root>/mirrors/y: denied\n") && !text.contains(place), "{at}: {text}");
             note(&text);
         }
-        // A poll that failed. Its caller, who logs it, is told the message as it was.
-        let asked = format!("read {given}/mirrors/example.test/acme/tiny.git: denied");
-        let answer: Result<Option<(Vec<(String, String)>, Option<String>)>, String> = Err(asked.clone());
-        let mut fake = FakeRemote { answer, asked: Vec::new() };
-        let failed = if native {
-            let lease = rt_lease(&f.dir).unwrap();
-            remote::poll(&f.dir, &f.rt_config, &lease, &[], &mut fake, None).failed
-        } else {
-            let lease = twin_lease(&f.dir).unwrap();
-            exo_tools::remote::poll(&f.dir, &f.config, &lease, &[], &mut fake).failed
-        };
-        assert!(failed.contains(&(TINY.to_string(), asked.clone())), "{at}: {failed:?}");
-        let text = record();
-        assert!(text.contains("error 2000 read <root>/mirrors/example.test/acme/tiny.git: denied\n"), "{at}: {text}");
-        assert!(!text.contains(given.as_str()), "{at}: {text}");
+        // A record with a place in it. The place the root has now goes at the next
+        // sync, which here says nothing of the remote and keeps the failure.
+        let mut old = exo_tools::remote::read(&link, TINY);
+        old.error = Some((2500, format!("open {by_real}/index/x: denied")));
+        exo_tools::remote::write(&link, TINY, &old).unwrap();
+        assert!(record(&link).contains(by_real.as_str()), "{at}");
+        synced(&link, false, None, 4000);
+        let text = record(&link);
+        if !text.contains("error 2500 open <root>/index/x: denied\n") {
+            eprintln!("record-place: {at}: an old record: {text}");
+        }
+        assert!(text.contains("error 2500 open <root>/index/x: denied\n") && !text.contains(by_real.as_str()), "{at}: {text}");
         note(&text);
-        // A record that has the place loses it at the next sync, whatever that sync
-        // says: here nothing of the remote, so the failure stays.
-        let mut old = exo_tools::remote::read(&f.dir, TINY);
-        old.error = Some((2500, format!("open {given}/index/x: denied")));
-        exo_tools::remote::write(&f.dir, TINY, &old).unwrap();
-        assert!(record().contains(given.as_str()), "{at}");
-        synced(None, 4000);
-        let text = record();
-        assert!(text.contains("error 2500 open <root>/index/x: denied\n"), "{at}: {text}");
-        assert!(!text.contains(given.as_str()), "{at}: {text}");
+        // A place the root has left is known to nobody: such a sync keeps it, a later
+        // failure replaces it, and a fetch that worked ends the failure.
+        old.error = Some((2600, "open /srv/left/index/x: denied".to_string()));
+        exo_tools::remote::write(&link, TINY, &old).unwrap();
+        synced(&link, false, None, 4100);
+        let text = record(&link);
+        assert!(text.contains("error 2600 open /srv/left/index/x: denied\n"), "{at}: {text}");
         note(&text);
+        synced(&link, true, Some("index: no space".to_string()), 4200);
+        let text = record(&link);
+        assert!(text.contains("error 2600 index: no space\n") && !text.contains("/srv/left"), "{at}: {text}");
+        note(&text);
+        synced(&link, true, None, 4300);
+        assert!(!record(&link).contains("error "), "{at}");
+        std::fs::remove_file(&link).unwrap();
+
+        // The same root under a name of two lines: no half of the name is recorded.
+        let odd = real.with_file_name(format!("two\nlines-{name}"));
+        let _ = std::fs::remove_dir_all(&odd);
+        std::fs::rename(&real, &odd).unwrap();
+        let place = odd.display().to_string();
+        assert_eq!(place.lines().count(), 2, "{at}");
+        synced(&odd, false, Some(format!("open {place}/index/x: denied\nmore")), 5000);
+        let text = record(&odd);
+        if !text.contains("error 5000 open <root>/index/x: denied\n") || text.contains("/two") {
+            eprintln!("record-place: {at}: two lines, a sync: {text}");
+        }
+        assert!(text.contains("error 5000 open <root>/index/x: denied\n"), "{at}: {text}");
+        assert!(!text.contains("/two") && !text.contains("lines-"), "{at}: {text}");
+        note(&text);
+        let failed = polled(&odd, &format!("read {place}/mirrors/y: denied"));
+        assert_eq!(failed.len(), 1, "{at}: {failed:?}");
+        let text = record(&odd);
+        if !text.contains("error 5000 read <root>/mirrors/y: denied\n") || text.contains("/two") {
+            eprintln!("record-place: {at}: two lines, a poll: {text}");
+        }
+        assert!(text.contains("error 5000 read <root>/mirrors/y: denied\n"), "{at}: {text}");
+        assert!(!text.contains("/two") && !text.contains("lines-"), "{at}: {text}");
+        note(&text);
+        let _ = std::fs::remove_dir_all(&odd);
         records.push(said);
     }
-    assert_eq!(records[0].len(), 4);
+    assert_eq!(records[0].len(), 9);
     assert_eq!(records[0], records[1]);
-    for f in roots.iter() {
-        let _ = std::fs::remove_dir_all(&f.dir);
-    }
 }
 
 /// What a sync records of its remote: fetched, failed, failed again, neither fetched
@@ -4669,9 +4725,10 @@ fn without_times(text: &str) -> String {
 /// another member, as an object has it (`,"since":"`) and as the text of an answer has
 /// it (`,\"since\":\"`): `sync_error` is the only object of an answer with such a
 /// member, after its `message`. A key that only ends in the word is left alone, and so
-/// is the word in a message, unless the message itself holds such a member, quotes and
-/// all; what follows is then no time and the helper fails, so no difference between
-/// the builds can hide behind it.
+/// is the word in a message. This reads the text and not its structure: a message that
+/// itself held such a member, quotes and all, would lose what follows it too (a time
+/// there would go unseen, anything else fails the helper). No message of the sessions
+/// here holds a quote; one that does needs the answers parsed instead.
 #[unconfined]
 #[partial]
 fn without_since(text: &str) -> String {

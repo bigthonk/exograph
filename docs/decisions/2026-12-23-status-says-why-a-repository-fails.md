@@ -42,12 +42,14 @@ decision note).
 4. **`message` is the record's line, cut for a reader.** At most 500 characters, as
    `server.config_error`; `<root>` where it named the root's directory, as a tool's error
    says; a space for a control character. The directory is taken out twice. The writers
-   of the record (`record_sync`, `poll`) put `<root>` for it before they write, because
-   the record outlives a move of the root; what they return and log is the message as it
-   was. `status` takes out the texts the root is known by when it answers, for a record
-   that something else wrote. One case is left: a record that a build before this one
-   wrote with the place in it, in a root that was moved before the next sync or failed
-   poll rewrote the record, names the old place until then. Nothing else is done to the
+   of the record (`record_sync`, `poll`) put `<root>` for it before they write, in the
+   whole message and then in whatever the record already held, because the record
+   outlives a move of the root; what they return and log is the message as it was.
+   `status` takes out the texts the root is known by when it answers, for a record that
+   something else wrote. One case is left: a record that a build before this one wrote
+   with the place in it, in a root that was moved before a sync or a failed poll rewrote
+   that record. Nobody knows the place the root has left, so `status` names it until a
+   later failure replaces the message or the failure ends. Nothing else is done to the
    line, and nothing needs to be: the writers keep secrets out of it already, because
    `exograph sync` prints it and the server logs it. The program cargo builds gives a fixed reason for a
    failed git command and none of git's or a credential helper's own output; the built-in
@@ -57,8 +59,10 @@ decision note).
 5. **`since` is when the first failure of the run was seen**, in RFC 3339 as `indexed_at`
    and `checked_at` are; the message is the latest. A change of the repository's URL does
    not end the run (`2026-12-23-running-servers-follow-repos.md`, 7).
-6. **It goes when the failure does:** after a fetch that worked, a remote that answered a
-   check, or a sync that indexed the mirror of a URL the build cannot fetch from. With no
+6. **It goes when the failure does:** after a sync that fetched and ended without an
+   error, a remote that answered a check, or a sync that indexed the mirror of a URL the
+   build cannot fetch from. A sync that fetched and then failed to index is a failure,
+   and keeps the time the run began. With no
    server running nothing tries again, and `status` goes on giving the last failure with
    its time, which is still what is known.
 7. **Over HTTP too.** `config_error` never appears there, because a hosted server refuses

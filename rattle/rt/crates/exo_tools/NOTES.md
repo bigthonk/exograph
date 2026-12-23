@@ -695,13 +695,18 @@ paths aside):
   **`names_and_listings_are_the_twins`**, **`the_state_file_is_written_as_the_twin_writes_it`**:
   the remote file, what a remote is asked, and the texts.
 - **`a_failure_is_recorded_without_the_roots_place_as_the_twin_records_it`**: a sync
-  and a poll that fail with a message naming the root, by the text it was given and
-  by the one the file system resolves it to, record `<root>` there in both builds
-  (`forget_place`, issue #555), while the poll's caller is told the message as it
-  was; and a record that has the place in it loses it at the next sync, whose own
-  outcome leaves the failure where it was. The `error` lines of the two roots are
-  the same. Planted one at a time, each failed it: `record_sync`, and then `poll`,
-  taking another directory's place out.
+  and a poll that fail with a message naming the root record `<root>` there in both
+  builds (`placeless`, `forget_place`, issue #555), while the poll's caller is told
+  the message as it was. The root is given through a link, so it has two names and
+  the messages use each; then it has a name of two lines, of which no half is
+  recorded (the place goes out of the whole message, before its first line is
+  kept). A record that has the root's present place in it loses it at the next sync,
+  whose own outcome leaves the failure where it was; one that names a place the root
+  has left keeps it through such a sync, until a later failure replaces the message
+  (a sync that fetched and then failed is one) or a fetch that worked ends the
+  failure. The `error` lines of the two roots are the same. Planted one at a time,
+  each failed it: `record_sync`, and then `poll`, taking another directory's place
+  out; and each of the two keeping the first line before the place is taken out.
 - **`a_sync_of_another_url_is_recorded_as_the_twin_records_it`** and
   **`a_poll_of_a_record_of_another_url_or_of_none_is_the_twins`**: the `source` line.
   Nine syncs from two URLs in turn: the record says the digest of the URL (never the
@@ -1255,8 +1260,9 @@ The twin's clock and remote file came first, as their own modules:
   message without the root's place, cut at `SYNC_ERROR_MAX_CHARS`, a space for a
   control character) and `sync_error` (the member). Only `read` is IO. The writers (`record_sync`, `poll`) belong to the
   indexer and are in `indexing/remote.rt`; they write a failure's message with
-  `<root>` for the root's directory (`forget_place`), since the record outlives a
-  move of the root and `shown_message` knows only the texts of its own day. The path is the twin's
+  `<root>` for the root's directory (`placeless`, `forget_place`), since the record
+  outlives a move of the root and `shown_message` knows only the texts of its own
+  day. The path is the twin's
   `store::repo_dir(root, id).join("remote")`, written out here.
 
 Differential tests (`src/tools/note_append/differential.rt`,

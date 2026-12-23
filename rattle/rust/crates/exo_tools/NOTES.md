@@ -506,12 +506,18 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
    writers already keep URLs' passwords and a git helper's output out of that line
    (1, `exo_smart::redact`), since the sync report and the log show it too.
    - The record itself no longer says where the root is: `record_sync` and `poll`
-     write the message with `<root>` for the directory (`remote::forget_place`),
-     and what they return and log is the message as it was. The record outlives a
-     move of the root, and `status` can only take out the texts the root is known by
-     on the day it answers. A record that has a place in it (a build before this
-     wrote it) is rewritten without it at the next sync or failed poll; until then,
-     if the root was moved in between, `status` names the old place.
+     write the message with `<root>` for the directory, and what they return and log
+     is the message as it was. They take it out of the whole message
+     (`remote::placeless`) before its first line is kept, since a directory's name
+     may hold a line break, and out of what the record already held
+     (`remote::forget_place`). The record outlives a move of the root, and `status`
+     can only take out the texts the root is known by on the day it answers. A
+     record that a build before this one wrote with the place in it loses the place
+     the root has now at the next sync or failed poll. If the root was moved before
+     that, nobody knows the place it left: `status` names it until a later failure
+     replaces the message or the failure ends
+     (`a_recorded_failure_does_not_say_where_the_root_is`,
+     `a_recorded_failure_names_no_root_given_through_a_link_or_named_over_two_lines`).
    - The member can fill an answer: 500 characters are up to 2000 bytes an entry. An
      answer over the cap is cut as any other (contract 3.2): the `repos` list loses
      entries from its end and the answer says `cut`, the entries that stay keep the

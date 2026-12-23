@@ -289,11 +289,11 @@ pub const SYNC_ERROR_MAX_CHARS: usize = 500;
 /// place on this machine (`roots`, `exo_cli_rt::tools::root_texts`) it says `<root>`,
 /// as a tool's error does; then at most [`SYNC_ERROR_MAX_CHARS`] characters of it, with
 /// a space for each control character and line separator. The record holds one line
-/// (`indexing::remote`'s `fail`) without the root's place (its `forget_place`), but a
+/// (`indexing::remote`'s `fail`) without the root's place (its `placeless`), but a
 /// file can be written by anything, and by a build that kept the place. Of such a
 /// record only the texts the root is known by now are taken out: one written before
-/// the root was moved still names the old place, until the next sync or failed poll
-/// rewrites it.
+/// the root was moved still names the old place, until a later failure replaces the
+/// message or the failure ends.
 pub fn shown_message(message: &str, roots: &[String]) -> String {
     let said = exo_cli_rt::seam::without_root(message, roots);
     let mut out = String::new();
