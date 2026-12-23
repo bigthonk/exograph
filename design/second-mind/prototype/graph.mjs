@@ -18,9 +18,10 @@ export class GraphView {
   /**
    * @param {string} label The name of the list of cards.
    * @param {(item: string) => void} choose
-   * @param {{ land: boolean }} options `land`: draw the vault as an island behind the notes.
+   * @param {{ land: boolean, resized: () => void }} options `land`: draw the vault as an island
+   *   behind the notes. `resized`: a new size was laid out, which can hide cards.
    */
-  constructor(label, choose, { land }) {
+  constructor(label, choose, { land, resized }) {
     this.land = land;
     this.choose = choose;
     this.edges = document.createElementNS(SVG, 'svg');
@@ -41,7 +42,9 @@ export class GraphView {
     this.heights = new Map();
     // Its size decides the layout, so it is laid out again when that changes.
     new ResizeObserver(() => {
-      if (this.measure() !== this.size) this.layout(false);
+      if (this.measure() === this.size) return;
+      this.layout(false);
+      resized();
     }).observe(this.el);
   }
 

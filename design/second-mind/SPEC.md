@@ -20,8 +20,10 @@ those of `docs/ui/DESIGN.md`.
 |---|---|
 | ![A chosen decision on the map](stills/map-decision.png) | ![The same decision from the list](stills/list-decision.png) |
 
-The last two rows of the first table are expectations, not findings. [`PROTOCOL.md`](PROTOCOL.md) tests them,
-and nothing here picks a winner.
+The last two rows of the first table are expectations, not findings, and nothing here picks a
+winner. [`PROTOCOL.md`](PROTOCOL.md) tests how people read one change among a few notes. Where
+to look first among hundreds of decisions stays untested: it needs a larger fixture and a
+study of its own.
 
 Rules for both:
 

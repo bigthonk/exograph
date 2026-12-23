@@ -20,9 +20,10 @@ the list get them there more often?
 
 ## Setting
 
-Serve the repository as `README.md` says. Use a 1440 by 900 window. With at least two people
-of each order, use the browser's device mode at 390 by 844, with touch, and write that down
-as "phone, emulated". A real phone works only where the page is at a loopback address or
+Serve the repository as `README.md` says. Use a 1440 by 900 window. With two people
+of each order, and the same number in both, use the browser's device mode at 390 by 844, with
+touch, and write that down as "phone, emulated". If the numbers come out unequal, rule 3
+below does not apply. A real phone works only where the page is at a loopback address or
 over HTTPS, because a correction needs `crypto.subtle`. For Android, that is
 `adb reverse tcp:4371 tcp:4371` over USB and the address in `README.md`.
 
@@ -69,10 +70,18 @@ Then the second prototype. Press Start again, close that tab, and open the other
 address in a new tab, on "After the correction" and with nothing chosen. Let the person look
 for two minutes, and ask for T5, T6 and T8 again, each from its own story as before. Score nothing here.
 
-A task starts from where a right answer to the one before it leaves the page. When a task is
-not right, score it, say "Let us go on from here", and bring the page there yourself: for
-T6, open the release check; for T9, write Friday and cite the release check. The later task
-is then scored as any other, with a note that you set it up.
+When a task is not right, score it, say "Let us go on from here", and set the page up for the
+next one as this table says. Say nothing about the answer. The next task is then scored as
+any other, with a note that you set it up.
+
+| Before | Set the page to |
+|---|---|
+| T2, T3, T4 | Leave it as they have it |
+| T5 | The overview, with nothing chosen |
+| T6 | The release check, opened from the line that cites it |
+| T7 | The overview, with nothing chosen |
+| T8 | "Before the correction", from its start |
+| T9 | The line they wrote; if there is none, write Friday, citing the release check |
 
 T4 matters most. A person who answers "because of the accessibility review" has been
 misled by the page, however quick they were.
@@ -90,9 +99,8 @@ Give each task one of four scores:
   does not say, the AI thinks it was the review" is right.
 - **not done**: no answer, gave up, or out of time.
 
-Note the
-time, the first thing used, and their words. Afterwards ask, of each prototype, "In one
-sentence, what was that page for?", and which they would open tomorrow, and why.
+Note the time, the first thing used, and their words. Afterwards ask, of each prototype, "In
+one sentence, what was that page for?", and which they would open tomorrow, and why.
 
 ## Deciding, before seeing any result
 

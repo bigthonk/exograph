@@ -242,7 +242,7 @@ main {
 /* The graph: cards over lines. */
 .graph {
   position: relative;
-  overflow: hidden;
+  overflow: clip;
 }
 .map .graph {
   background: var(--sea);

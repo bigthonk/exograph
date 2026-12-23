@@ -99,7 +99,7 @@ const status = h('p', { role: 'status', class: 'sr-only' });
 const graph = new GraphView(
   VIEW === 'map' ? 'Map of decisions' : 'The decision and what it touches',
   (item) => choose(item, graph.el),
-  { land: VIEW === 'map' },
+  { land: VIEW === 'map', resized: () => keepFocus() },
 );
 const rows = h('div', { class: 'decision-list' });
 const surface =
@@ -369,10 +369,18 @@ function standIn(inPanel) {
   else title.focus();
 }
 // A phone that is turned can hide the row in use, without the panel changing its place.
-addEventListener('resize', () => {
-  const had = document.activeElement;
-  if (had && had !== document.body && !had.checkVisibility()) standIn(false);
+// The browser may have dropped focus from it by then, so the last to have it is remembered.
+/** @type {Element | null} */
+let holder = null;
+addEventListener('focusin', (event) => {
+  holder = /** @type {Element} */ (event.target);
 });
+const keepFocus = () => {
+  const now = document.activeElement;
+  const lost = now === null || now === document.body || !now.checkVisibility();
+  if (lost && holder?.isConnected && !holder.checkVisibility()) standIn(false);
+};
+addEventListener('resize', keepFocus);
 
 // Under a drawer the page is out of reach, and so is what is outside it: Tab goes round.
 panel.addEventListener('keydown', (event) => {
@@ -406,9 +414,9 @@ function place(focus) {
     );
     const last = used.get(item);
     const el = found.find((e) => last?.contains(e)) ?? found[0] ?? title;
-    /** @type {HTMLElement} */ (el).focus({ preventScroll: el !== title && !narrow.matches });
-    // The map and the list stay where they were. The panel was drawn again, from its top.
-    if (narrow.matches || panel.contains(el)) el.scrollIntoView({ block: 'nearest' });
+    // It scrolls only as far as it takes to see the item, and not at all when it is in sight.
+    /** @type {HTMLElement} */ (el).focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 }
 

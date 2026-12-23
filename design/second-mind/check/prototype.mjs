@@ -513,9 +513,53 @@ for (const view of ['map', 'list']) {
       await tabTo(page, FRIDAY);
       await page.keyboard.press('Enter');
       await page.setViewportSize(PHONE);
-      await page.waitForTimeout(150);
+      await until('the card of the decision has focus', () =>
+        page.evaluate(() => document.activeElement.matches('.card[aria-pressed="true"]')),
+      );
       await page.keyboard.press('Enter');
       assert.equal(await level(page), 'line');
+    }),
+  );
+
+  // Beside the list the graph has room for its sources only in a wider window.
+  const before = view === 'map' ? { width: 844, height: 390 } : { width: 1090, height: 700 };
+  check(`${view}: a card hidden by a narrower graph hands focus on`, () =>
+    visit(view, '', { viewport: before }, async (page) => {
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      await page
+        .locator('.graph')
+        .getByRole('button', { name: /Release check/ })
+        .focus();
+      await page.setViewportSize(PHONE);
+      await until('a card in sight has focus', () =>
+        page.evaluate(() => {
+          const el = document.activeElement;
+          return el.matches('.card') && el.checkVisibility();
+        }),
+      );
+    }),
+  );
+
+  check(`${view}: the way back ends on something in sight`, () =>
+    visit(view, '', { reducedMotion: 'reduce' }, async (page) => {
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      await panel(page).getByRole('button', { name: FRIDAY }).last().click();
+      await correct(page, 'W'.repeat(1900), 'Release check');
+      await page.getByRole('button', { name: 'Overview' }).click();
+      await surface(page)
+        .getByRole('button', { name: /starter plan/ })
+        .click();
+      await page.evaluate(() => {
+        for (const el of document.querySelectorAll('.surface, .surface *')) el.scrollTop = 0;
+      });
+      await page.keyboard.press('Escape');
+      assert.match(await focused(page), /^decision:/);
+      const seen = await page.evaluate(() => {
+        const r = document.activeElement.getBoundingClientRect();
+        const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return document.activeElement.contains(at);
+      });
+      assert.ok(seen);
     }),
   );
 
