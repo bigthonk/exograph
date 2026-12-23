@@ -458,13 +458,15 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
     }
 
     fn open(&self) -> SessionTools<S::Set> {
-        match Config::load(&self.root_dir) {
+        let tools = match Config::load(&self.root_dir) {
             Ok(config) => {
                 let set = self.source.open(&self.root_dir, &config);
-                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set).via("http").with_slots(self.api.calls.clone())
+                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set)
             }
             Err(e) => SessionTools::broken(self.catalog.clone(), &self.root_dir, &e.to_string()),
-        }
+        };
+        // Even a failed reload after authentication must wait for admission before validation.
+        tools.via("http").with_slots(self.api.calls.clone())
     }
 
     fn log(&self, line: &str) {

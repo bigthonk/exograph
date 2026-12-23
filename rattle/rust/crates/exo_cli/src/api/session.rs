@@ -389,6 +389,25 @@ mod tests {
     }
 
     #[test]
+    fn http_still_uses_shared_slots_when_config_cannot_be_reloaded() {
+        use crate::serve::{CliHost, StderrLog, contract_catalog};
+        use exo_mcp::Tools;
+        use exo_mcp::http::Host;
+
+        let root = std::path::Path::new("Cargo.toml");
+        let host = CliHost::new(root, contract_catalog().unwrap(), NoTools, StderrLog);
+        assert!(host.org().is_err());
+        let mut tools = host.open();
+        let writes = &host.api.calls.writes;
+        let reply = tools.with_http_admission("note_append", &AtomicBool::new(false), |_| {
+            assert_eq!(*lock(&writes.used), 1);
+            exo_mcp::Outgoing::error(None, -32603, "configuration unavailable")
+        });
+        assert!(reply.is_some());
+        assert_eq!(*lock(&writes.used), 0);
+    }
+
+    #[test]
     fn tools_and_triage_share_slots_separately_from_aggregates() {
         let sessions = Sessions::<NoTools>::new();
         let calls = &sessions.calls;
