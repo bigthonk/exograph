@@ -52,6 +52,7 @@ for (const [width, height, colorScheme] of [
     await homeLink.click();
     assert.equal(page.url(), home.href);
     const tryDemo = page.getByRole('link', { name: 'Try it in your browser' });
+    await expect(tryDemo).toHaveCount(3); // Hero, install section and footer.
     for (const link of await tryDemo.all()) {
       assert.equal(await link.evaluate(a => a.href), demo.href);
     }
