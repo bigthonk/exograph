@@ -10,8 +10,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, Transactio
 
 use crate::error::{Error, Result};
 use crate::git::ObjectFormat;
-use crate::store::Root;
 use crate::store::config::SCHEMA_VERSION;
+use crate::store::{Lease, Root};
 use crate::util::Oid;
 use crate::vault::VaultStats;
 
@@ -391,16 +391,18 @@ impl Removed {
 /// file that SQLite finds damaged, with its `-wal` and `-shm` files: the index is
 /// derived, and a deleted file is built again by the next sync. Only the process that
 /// holds the [`crate::store::Lease`] may call this.
-pub fn remove_damaged(root: &Root) -> Result<Removed> {
+pub fn remove_damaged(root: &Root, lease: &Lease) -> Result<Removed> {
     let mut removed = Removed::default();
     let catalog = root.catalog_path();
     if catalog.exists() && !is_sound(&catalog) {
+        lease.check()?;
         remove_index_file(&catalog)?;
         removed.catalog = true;
     }
     for repo in &root.config.repos {
         let shard = root.shard_path(&repo.id);
         if shard.exists() && !is_sound(&shard) {
+            lease.check()?;
             remove_index_file(&shard)?;
             removed.shards.push(repo.id.clone());
         }
@@ -447,8 +449,8 @@ fn remove_index_file(path: &Path) -> Result<()> {
 /// Only files named for this binary's schema version are looked at: a shard built for
 /// another version belongs to another binary (contract section 1). The mirror of an
 /// unlisted repository is truth and is not touched. Only the process that holds the
-/// [`crate::store::Lease`] may call this.
-pub fn remove_unlisted_shards(root: &Root) -> Result<u64> {
+/// `lease` may call this, and each file is deleted only while it still does.
+pub fn remove_unlisted_shards(root: &Root, lease: &Lease) -> Result<u64> {
     let suffix = format!("-v{SCHEMA_VERSION}.sqlite");
     let base = root.shards_dir();
     let mut removed = 0;
@@ -485,6 +487,7 @@ pub fn remove_unlisted_shards(root: &Root) -> Result<u64> {
             if let Some(repo_id) = repo_id
                 && root.config.repo(&repo_id).is_none()
             {
+                lease.check()?;
                 remove_index_file(&path)?;
                 removed += 1;
             }
@@ -1122,7 +1125,12 @@ mod tests {
         )
         .unwrap();
         let root = Root::open(tmp.path()).unwrap();
-        assert_eq!(remove_unlisted_shards(&root).unwrap(), 0, "no index yet");
+        let lease = crate::store::testkit::wait_for_lease(&root);
+        assert_eq!(
+            remove_unlisted_shards(&root, &lease).unwrap(),
+            0,
+            "no index yet"
+        );
 
         let shards = root.shards_dir();
         let touch = |rel: &str| {
@@ -1149,7 +1157,7 @@ mod tests {
         let other_version = touch("example.test/old/dropped-v2.sqlite");
         let not_a_shard = touch("example.test/acme/notes.txt");
 
-        assert_eq!(remove_unlisted_shards(&root).unwrap(), 2);
+        assert_eq!(remove_unlisted_shards(&root, &lease).unwrap(), 2);
         for path in &gone {
             assert!(!path.exists(), "{}", path.display());
         }
@@ -1165,7 +1173,7 @@ mod tests {
             "a directory left empty is removed with its parents"
         );
         assert!(shards.join("example.test/old").is_dir());
-        assert_eq!(remove_unlisted_shards(&root).unwrap(), 0);
+        assert_eq!(remove_unlisted_shards(&root, &lease).unwrap(), 0);
     }
 
     #[test]

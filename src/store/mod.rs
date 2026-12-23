@@ -592,10 +592,11 @@ impl Lease {
         same_file(&mine, &named)
     }
 
-    /// Fails when the lease is no longer held. Every pass asks right before it commits
-    /// and before it deletes an index file. A file this process opened before `index/`
-    /// was deleted belongs to nobody any more, and one it opened after that is seen
-    /// here: it may be the new holder's.
+    /// Fails when the lease is no longer held. Every pass asks right before it opens an
+    /// index file for writing, which may replace it, before it commits, and before it
+    /// deletes one: what is at the path after `index/` was deleted may be the new
+    /// holder's. As good as [`Lease::still_held`], which on systems other than Unix
+    /// cannot tell a new lock file from the old one.
     pub(crate) fn check(&self) -> Result<()> {
         if self.still_held() {
             return Ok(());

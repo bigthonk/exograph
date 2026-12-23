@@ -1536,8 +1536,8 @@ impl Indexer {
 
     /// Deletes every index file SQLite finds damaged and has the next pass build them
     /// again. Run when a tool call or an index pass met a damaged file.
-    fn repair(&mut self, _lease: &Lease) {
-        match crate::store::db::remove_damaged(&self.root) {
+    fn repair(&mut self, lease: &Lease) {
+        match crate::store::db::remove_damaged(&self.root, lease) {
             Ok(removed) if removed.is_empty() => {}
             Ok(removed) => {
                 if removed.catalog {
@@ -2864,6 +2864,8 @@ mod tests {
         indexer.tick();
         assert!(!indexer.synced && !indexer.poll_due());
         // Unless the config changed too, since the tick before: that does not wait.
+        assert_eq!(refs("x/two"), 0);
+        write(format!("{head}{more}{second}"));
         indexer.synced = true;
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         indexer.retrying = Some(("x/one".into(), done_rx));
@@ -2873,14 +2875,11 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        indexer.changed.insert("x/two".into());
-        let lease = indexer.lease.clone().unwrap();
-        indexer.collect_retry(&lease);
-        assert!(!indexer.synced && indexer.poll_due());
+        indexer.tick();
+        assert!(!indexer.synced);
+        assert_eq!(refs("x/two"), 1, "indexed in the same tick");
         std::fs::remove_dir(&catalog).unwrap();
         std::fs::rename(&aside, &catalog).unwrap();
-        write(format!("{head}{more}{second}"));
-        indexer.tick();
         write(format!("{head}{more}"));
         indexer.tick();
         assert!(indexer.synced && indexer.failing.is_empty());

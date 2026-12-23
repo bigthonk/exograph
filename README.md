@@ -188,7 +188,7 @@ stamped with the client's agent and with you.
 To index code as well, run `exograph init --repo .` in a repository, or give clone URLs
 with `--repo`. Later, add a `[[repo]]` table to `~/exograph/exograph.toml`. Running
 servers follow the file without a restart, and clone and index in the background: within
-seconds, or once a sync that is already running ends. Every command uses `~/exograph` unless
+seconds, or once the sync or the round of asking the remotes that is under way ends. Every command uses `~/exograph` unless
 `--root` or `EXOGRAPH_ROOT` names another root, and running `init` again only registers
 clients: it never rewrites `exograph.toml`. `exograph init --help` lists the options.
 

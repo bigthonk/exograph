@@ -180,7 +180,7 @@ pub fn sync_all(root: &Root, lease: &Lease, options: &SyncOptions) -> Result<Syn
     if outcome.as_ref().is_err_and(Error::is_damaged_index) {
         // A damaged file showed only now. Each damaged file is deleted; the shards
         // among them are built again here, from mirrors that were fetched above.
-        let removed = db::remove_damaged(root)?;
+        let removed = db::remove_damaged(root, lease)?;
         for repo in &root.config.repos {
             if !removed.shards.contains(&repo.id) {
                 continue;
@@ -277,6 +277,8 @@ fn sync_repo_once(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) ->
         }
     }
 
+    // Opening deletes a shard that was made under other settings.
+    lease.check()?;
     let mut shard = Shard::open_rw(root, &repo.id, mirror.object_format())?;
     let outcome = index_into(root, lease, &mirror, &targets, &mut shard.conn, &mut report);
     if outcome.is_err() {
@@ -666,6 +668,7 @@ pub fn sync_catalog(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<V
 }
 
 fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<VaultStats> {
+    lease.check()?;
     let mut catalog = Catalog::open_rw(root)?;
     let tx = db::begin_write(&mut catalog.conn)?;
     let now = now_unix();
@@ -817,7 +820,7 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
     tx.commit()?;
     // After the catalog stopped listing a repository, its shard goes: the index holds
     // what the config lists and nothing else. Its mirror is truth and stays.
-    db::remove_unlisted_shards(root)?;
+    db::remove_unlisted_shards(root, lease)?;
     Ok(stats)
 }
 
@@ -826,6 +829,7 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
 /// `note_append`.
 pub fn sync_vault(root: &Root, lease: &Lease) -> Result<VaultStats> {
     let once = || -> Result<VaultStats> {
+        lease.check()?;
         let mut catalog = Catalog::open_rw(root)?;
         let tx = db::begin_write(&mut catalog.conn)?;
         let stats = index_vault_in(&tx, root)?;
@@ -907,8 +911,8 @@ pub fn poll_remotes_except(root: &Root, lease: &Lease, skip: &[String]) -> Resul
 }
 
 fn poll_once(root: &Root, lease: &Lease, skip: &[String]) -> Result<Polled> {
-    let mut catalog = Catalog::open_rw(root)?;
     lease.check()?;
+    let mut catalog = Catalog::open_rw(root)?;
     let mut polled = Polled::default();
     for repo in &root.config.repos {
         if skip.contains(&repo.id) {
@@ -1137,6 +1141,13 @@ mod tests {
         ] {
             assert!(pass.unwrap_err().to_string().contains("the lease with it"));
         }
+        // Not even one with other settings, or whose config lists nothing, which would
+        // delete the shard.
+        let mut other = t.root.clone();
+        other.config.max_text_bytes += 1;
+        sync_repo(&other, &lease, old, true).unwrap_err();
+        other.config.repos.clear();
+        db::remove_unlisted_shards(&other, &lease).unwrap_err();
         let heads = RepoView::open(&t.root, id).unwrap().heads;
         assert!(heads.iter().all(|head| head.ref_name != "refs/heads/late"));
 
