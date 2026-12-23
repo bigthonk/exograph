@@ -63,7 +63,9 @@ before.
   passed to the supervisor. The supervisor never sees the server, a note or a token,
   except what you choose to show on your screen.
 - *Your team* sees what you write to the team's vault, with your name, the assistant
-  that wrote it and when, and what that session had looked up before. Once a week the
+  that wrote it and when, and which of the team's notes that session had been given
+  before. Which of your private notes it had been given is kept in your own vault, where
+  your colleagues are not answered from. Once a week the
   team looks together at 15 lines from the team's vault, and you say whether those
   written for you carry the right names.
 - *The host* can see the above and the files, and so everything on the server.
@@ -91,11 +93,15 @@ leave:
 - until [date, before results are combined] you can ask us to delete the answers and
   counts we hold under your code, and later counts then leave you out; after that date
   your part cannot be taken out of the totals. Every recording you are in is deleted
-  with them, whole. Your judgments of the sampled lines stay. They are kept without
-  your name or code, in another order than your team saw them, and the sheet your team
-  filled in is deleted the day it is judged. What is kept of each line is the kind of
-  vault, whether a person or an assistant wrote it, and its tag; in a small team that
-  can still point to you.
+  with them, whole. Two things stay. The lines you wrote to the team's vault are still
+  counted as lines of that vault, with no person in the count, and none of them is
+  sampled any more. Your judgments of the lines sampled before stay: they are kept
+  without your name or code, in a random order, and the sheet your team filled in is
+  deleted the day it is judged. What is kept of each sampled line is its week, the kind
+  of vault, whether a person or an assistant wrote it, how many assistants it passed
+  through, how the server knew who was calling, its tag, whether it was judged by the
+  person it was written for, and the judgment. In a small team that can still point to
+  you: if you are the only one whose work passes through two assistants, for example.
 
 **Payment.** [Amount and when, or "None".]
 

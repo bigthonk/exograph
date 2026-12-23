@@ -124,7 +124,7 @@ They are how Exograph works today, not faults of the pilot.
 | K | Hosted mode is a preview. This team is the first to use it | `README.md` of the repository |
 | K | The host, and anyone who is root on the machine, can read every vault, private ones included. The access rules bind the server's answers, not the files | Contract 7.2 |
 | K | A vault is the only boundary. There is no read-only member and no note that only some of the team can see: what only some may read goes in a narrower vault | Contract 7.3 |
-| K | A write with no vault named goes to your own vault. Sharing is naming a wider one, on purpose: the team's, or the organisation's (`org`), which everyone in the config reads. In this pilot the config names only members, so the two have the same readers | Contract 7.3; rehearsed for the team's |
+| K | A write with no vault named goes to your own vault. Sharing is naming a wider one, on purpose: the team's, or the organisation's (`org`), which everyone in the config reads. In this pilot the config names only members and their assistants, so the same people read both; an assistant set up to act on its own, for nobody, reads `org` and not the team's vault unless it is in the team | Contract 7.3; rehearsed for the team's |
 | K | What an agent writes on its own, with nobody it acts for, goes to that agent's vault. Its owner reads that: for a team's agent, every member of the team | Contract 7.3 |
 | K | Nothing is erased. A line can be replaced by a newer one, and both stay readable, in the files and in git | Contract 7.7; [`forgetting-a-memory.md`](../../proposals/forgetting-a-memory.md) |
 | K | What you share stays when you leave, under your name. Your private vault can be handed to you and removed from the host; copies in backups last until those are deleted | Rehearsed |
@@ -172,17 +172,20 @@ newer: one that the backup already reflects changes nothing.
    ( set -eu; umask 077; mkdir "$BACKUP"
      cp -a "$ROOT/exograph.toml" "$ROOT/vaults" "$BACKUP/"
      [ ! -d "$ROOT/mirrors" ] || cp -a "$ROOT/mirrors" "$BACKUP/"
-     cd "$BACKUP" && find . -type f -print0 | sort -z | xargs -0 sha256sum > "$BACKUP.sha256" )
+     cd "$BACKUP" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$BACKUP.sha256" )
    ```
 
 3. Restore into a **new** folder, on another machine if there is one, and check it
    against the manifest. `mkdir` fails if the folder exists: never restore over
-   anything. The check prints nothing when every file is there and the same.
+   anything. The check prints nothing when the restored files are exactly those of the
+   manifest: none missing, none changed and **none more**. A line it prints is a file
+   that differs; one under `credentials/` or `index/` means the backup took in what it
+   must leave out, and no server is started on that restore.
 
    ```sh
    ( set -eu; umask 077; mkdir "$DEST"
      cp -a "$BACKUP/." "$DEST/"
-     cd "$DEST" && sha256sum --quiet -c "$BACKUP.sha256" )
+     cd "$DEST" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | diff - "$BACKUP.sha256" )
    ```
 
 4. Do every removal of the record again: take those tables out of
@@ -240,7 +243,7 @@ afterwards. It is the root from then on.
 | The server was killed, or the machine lost power | Start it again. It commits what the kill left uncommitted, at its first tick | Nothing that was answered as written. The lines are in the files; only their commit was pending | Yes |
 | The machine is gone | "When the root is gone", above: restore the newest backup, check it against its manifest, **do every removal of the record again**, then issue every credential again and give members their new tokens | Every write since that backup. Every token | Yes, without the manifest |
 | A token leaked, or may have | `exograph credential revoke --root "$ROOT" <id>`, then issue a new one. Lines written with the old one keep their author. Each write-log entry names the reference of its credential (`ref` in `credential list`), so the host can count what was written with it, and the member says which of those were theirs | Nothing | The revoking, yes |
-| **A member leaves**, or withdraws | Remove their `[people.<name>]` table and their agents, **and** revoke every credential of theirs (`credential list` shows the chains). Both: see below. Run the count and give the supervisor that member's rows ([`MEASURES.md`](MEASURES.md#when-a-member-leaves)). Write the removals in the record. Then, with the server stopped, give them a copy of `vaults/person/<name>` and of the vault of any agent only they owned if they want one, and **remove those vaults from the host whether they want a copy or not** | Their access, at their next request. Nothing they shared | Yes |
+| **A member leaves**, or withdraws | **First write the line in the record of removals**: their tables and their vaults. Then remove their `[people.<name>]` table and their agents, **and** revoke every credential of theirs (`credential list` shows the chains). Both: see below. Run the count and give the supervisor that member's rows ([`MEASURES.md`](MEASURES.md#when-a-member-leaves)). Then, with the server stopped, give them a copy of `vaults/person/<name>` and of the vault of any agent only they owned if they want one, and **remove those vaults from the host whether they want a copy or not** | Their access, at their next request. Nothing they shared | Yes |
 | Someone was removed by mistake | Put their table back and issue new credentials. Their vault was never touched | Nothing | Yes, as the name returning |
 | A wrong line was shared | Its author, or anyone in the team, writes a line that replaces it by its line id. Both stay | The wrong line cannot be removed | The replacing, yes |
 | A note was edited by hand | Leave the file as it is, tell the team, and write the correction through the server. The weekly census counts such lines | The typed line has no author | Yes |

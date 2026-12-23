@@ -22,8 +22,8 @@ python3 docs/research/team/rehearsal/run.py --binary rattle/rust/target/debug/ex
 It needs Python 3.9 or later, git and an Exograph binary: no network beyond the loopback
 address, no model, no key.
 A run takes a few seconds, prints each thing it checked, and ends with `PASS`; the first
-step that does not go as the kit says, or a server that stops answering, ends it with
-`FAIL` and status 1. `--report
+step that does not go as the kit says, a server that stops answering, or a report that
+cannot be written, ends it with `FAIL` and status 1. `--report
 <file>` writes the checks, the binary's SHA-256 and what the run timed as JSON, marked
 `"kind": "rehearsal"`.
 
@@ -90,8 +90,8 @@ not how a team will behave.
 ## Checking the rehearsal itself
 
 ```sh
-python3 docs/research/team/measure_test.py          # 43 tests, no binary
-python3 docs/research/team/rehearsal/run_test.py    # 25 tests; 14 need a binary
+python3 docs/research/team/measure_test.py          # 46 tests, no binary
+python3 docs/research/team/rehearsal/run_test.py    # 27 tests; 15 need a binary
 ```
 
 `measure_test.py` builds vaults by hand, with author records under the ids the contract

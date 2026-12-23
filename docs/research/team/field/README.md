@@ -53,7 +53,7 @@ invented people, and is never copied, added or averaged into anything here.
 | Column | Holds |
 |---|---|
 | `member` | `M01` and so on: a capital letter and two or three digits, never a name |
-| `joined_day`, `clients` | The day of their first credential, and the clients they connected, with versions, and for each whether it keeps an MCP session (`session` or `sessionless`) |
+| `joined_day`, `clients` | The day of their first credential, and the clients they connected, with versions, and for each whether it keeps an MCP session (`session` or `sessionless`). A member is counted as sessionless only when every client of theirs is |
 | `in_first_use_study` | `y` if they took part in the first-use study |
 | `left_week`, `left_how` | The week they left, and `withdrew` or `left_team`; `withdrew_data` when they also had their answers and counts deleted, and the rest of the row is then empty. Empty if they stayed, also when the team stopped the server: that is in `server_running_week8` and in the weeks' `reason` |
 | `came_back`, `kept` | `y`, `n`, or `-` when too few of the weeks count |

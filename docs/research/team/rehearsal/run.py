@@ -465,9 +465,10 @@ class Rehearsal:
         tokens = [key["token"] for key in self.keys.values()]
         expect(holds(host.root, tokens), set(), "tokens kept in the root")
         listed = host.run("credential", "list", "--root", host.root).stdout
+        # How many tokens, not which: a failure here must not print one.
         expect((sorted(key["id"] for key in self.keys.values()),
-                [token for token in tokens if token in listed], "token" in listed),
-               (sorted(item["id"] for item in json.loads(listed)), [], False),
+                sum(token in listed for token in tokens), "token" in listed),
+               (sorted(item["id"] for item in json.loads(listed)), 0, False),
                "the credentials `credential list` shows, and any token in it")
         self.checked("credential files are private, and the root keeps no token")
 
@@ -738,6 +739,7 @@ class Rehearsal:
 
         host.sync()
         self.seen["use before"] = measure.use(host.root, self.start, 1)
+        self.seen["writes before"] = list(self.writes)
         # Last week's backup, made while her private vault was still on the host.
         early = os.path.join(self.work, "backup-early")
         back_up(host.root, early)
@@ -855,14 +857,9 @@ class Rehearsal:
             "who": who, "week": 1, "writes": writes, "shared_writes": shared,
             "colleague_notes": notes}
 
-        def counts(result, removed=()):
+        def counts(result, writes, removed=()):
             for found in result["rows"]:
-                # The days the script itself saw a write made for this person. A write
-                # made across midnight has no known day, and then one more may count.
-                days = [write["day"] for write in self.writes
-                        if write["for"] == found["who"] and write["vault"] not in removed]
-                known = len({day for day in days if day})
-                expect(found.pop("write_days") in range(known or 1, known + 1 + days.count(None)),
+                expect(found.pop("write_days") in write_days(writes, found["who"], removed),
                        True, f"the days with a write for {found['who']}")
             expect((result["skipped"]["rejected_authors"], result["skipped"]["damaged"],
                     result["skipped"]["unknown_author"]), (0, 0, 0),
@@ -876,11 +873,11 @@ class Rehearsal:
         pairs = [{"week": 1, "reader": "person:priya", "author": "person:mina", "writes": 3},
                  {"week": 1, "reader": "person:tomas", "author": "person:mina", "writes": 1},
                  {"week": 1, "reader": "person:tomas", "author": "person:priya", "writes": 1}]
-        expect(counts(self.seen["use before"]),
+        expect(counts(self.seen["use before"], self.seen["writes before"]),
                ([row("person:mina", 3, 2, 0), row("person:priya", 5, 4, 3),
                  row("person:tomas", 1, 1, 1)], pairs),
                "the counts of use before the stop")
-        expect(counts(measure.use(root, self.start, 1), removed=("person/mina",)),
+        expect(counts(measure.use(root, self.start, 1), self.writes, removed=("person/mina",)),
                ([row("person:mina", 2, 2, 0), row("person:priya", 5, 4, 3),
                  row("person:tomas", 2, 2, 1)], pairs),
                "the counts of use on the restored root")
@@ -956,6 +953,16 @@ class Rehearsal:
         return self.log
 
 
+def write_days(writes, who, removed=()):
+    """The numbers of days a count may give `who`, from the days this script saw a write
+    made for them, up to the moment the count was taken: `writes` is the list as it was
+    then. A write made across midnight has no known day, and then one more may count."""
+    days = [write["day"] for write in writes
+            if write["for"] == who and write["vault"] not in removed]
+    known = len({day for day in days if day})
+    return range(known or 1, known + 1 + days.count(None))
+
+
 def describe(binary):
     with open(binary, "rb") as file:
         digest = hashlib.sha256(file.read()).hexdigest()
@@ -985,6 +992,15 @@ def main(argv=None):
     rehearsal = Rehearsal(binary, work)
     try:
         log = rehearsal.run()
+        rehearsal.stage = "report"
+        if args.report:
+            # Before the last line: a run whose report could not be written did not pass.
+            with open(args.report, "w", encoding="utf-8") as file:
+                json.dump({"kind": "rehearsal", "people": "none: every caller is this script",
+                           "exograph": describe(binary), "timings": rehearsal.timings,
+                           "checks": [{"stage": stage, "checked": what}
+                                      for stage, what in log]}, file, indent=2)
+                file.write("\n")
     except (Failed, Refused) as failed:
         print(f"FAIL  {rehearsal.stage}: {failed}", file=sys.stderr)
         return 1
@@ -1000,13 +1016,6 @@ def main(argv=None):
         print(f"{stage:<11} {what}")
     print(f"PASS  {len(log)} checks. A rehearsal with invented people on one machine: "
           "not a field result.")
-    if args.report:
-        with open(args.report, "w", encoding="utf-8") as file:
-            json.dump({"kind": "rehearsal", "people": "none: every caller is this script",
-                       "exograph": describe(binary), "timings": rehearsal.timings,
-                       "checks": [{"stage": stage, "checked": what} for stage, what in log]},
-                      file, indent=2)
-            file.write("\n")
     return 0
 
 

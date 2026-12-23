@@ -41,6 +41,8 @@ SERIES = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 STAMP = re.compile(rf"\(by:({NAME})(?:@([0-9a-f]{{8}}))? \d{{4}}(?:-\d{{2}}(?:-\d{{2}})?)?\)")
 OBSERVATION = re.compile(r"^\s*- \[([^\]]+)\] ")
 CHECKSUM = re.compile(r"sha256:[0-9a-f]{64}")
+WRITE_ID = re.compile(r"[0-9a-f]{12}\.[0-9]+")      # <session>.<n> (contract 5.2)
+AUTHOR_ID = re.compile(r"[0-9a-f]{8}")
 TIME = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z")
 PROVENANCE = re.compile(r"(?<!\S)#(stated|inferred|hunch)\b")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
@@ -69,17 +71,35 @@ class Problem(Exception):
 
 # ---- reading a root ----
 
+def walk(top):
+    """os.walk, except that a folder that cannot be read stops the count: left to
+    itself os.walk passes over it, and the count would be of what was left."""
+    def stop(error):
+        raise Problem(f"cannot read {error.filename}: {error.strerror}")
+    return os.walk(top, onerror=stop)
+
+
+def there(path):
+    """Whether the path exists. One that cannot be looked at raises, and stops the count:
+    os.path's own tests answer "no" for it, and the count would go on without it."""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
 def vault_ids(root):
     """The vaults a root holds, by id (contract 7.2), in order."""
     base = os.path.join(root, "vaults")
-    if not os.path.isdir(base):
+    if not there(base) or not os.path.isdir(base):
         raise Problem(f"{root} has no vaults/ directory: is it a schema-2 root?")
     found = []
-    if os.path.isdir(os.path.join(base, "org")):
+    if there(os.path.join(base, "org")):
         found.append("org")
     for kind in ("team", "person", "agent"):
         parent = os.path.join(base, kind)
-        if os.path.isdir(parent):
+        if there(parent):
             found += [f"{kind}/{name}" for name in sorted(os.listdir(parent))
                       if os.path.isdir(os.path.join(parent, name))]
     return found
@@ -119,7 +139,7 @@ def read_authors(vault_dir):
     many files were rejected: a record whose id is not that of its fields is no record."""
     authors, rejected = {}, 0
     folder = os.path.join(vault_dir, ".exograph", "authors")
-    if not os.path.isdir(folder):
+    if not there(folder):
         return authors, rejected
     for name in sorted(os.listdir(folder)):
         if not name.endswith(".md"):
@@ -153,7 +173,7 @@ def read_authors(vault_dir):
 
 def note_bytes(vault_dir, note):
     path = os.path.join(vault_dir, *note.split("/"))
-    if not os.path.isfile(path):
+    if not there(path) or not os.path.isfile(path):
         return None
     with open(path, "rb") as file:
         return file.read()
@@ -166,14 +186,20 @@ def is_write(entry):
     def text(value):
         return isinstance(value, str) and bool(value.strip())
 
+    def shaped(value, shape):
+        return isinstance(value, str) and bool(shape.fullmatch(value))
+
     def whole(value):
         return isinstance(value, int) and not isinstance(value, bool)
 
     def checksum(value):
         return isinstance(value, str) and bool(CHECKSUM.fullmatch(value))
 
-    return (isinstance(entry, dict) and text(entry.get("id")) and text(entry.get("note"))
-            and text(entry.get("author")) and parse_time(entry.get("time")) is not None
+    return (isinstance(entry, dict) and shaped(entry.get("id"), WRITE_ID)
+            and text(entry.get("note")) and entry["note"] == entry["note"].strip()
+            and not any(ord(character) < 32 for character in entry["note"])
+            and shaped(entry.get("author"), AUTHOR_ID)
+            and parse_time(entry.get("time")) is not None
             and isinstance(entry.get("lines"), list) and len(entry["lines"]) > 0
             and all(text(line) and "\n" not in line and "\r" not in line
                     for line in entry["lines"])
@@ -185,7 +211,8 @@ def is_write(entry):
 
 def is_read_line(entry):
     """A read line (contract 5.2): notes of this vault that a write to `vault` was served."""
-    return (isinstance(entry, dict) and "id" not in entry and isinstance(entry.get("write"), str)
+    return (isinstance(entry, dict) and "id" not in entry
+            and isinstance(entry.get("write"), str) and bool(WRITE_ID.fullmatch(entry["write"]))
             and isinstance(entry.get("vault"), str) and isinstance(entry.get("notes"), list))
 
 
@@ -200,7 +227,8 @@ class Vault:
         self.reads = []        # read lines: the notes of this vault a write elsewhere was served
         entries = []
         log = os.path.join(self.dir, ".exograph", "writes")
-        for folder, _, files in sorted(os.walk(log)):
+        # A vault nobody wrote to yet has no log.
+        for folder, _, files in sorted(walk(log)) if there(log) else ():
             for name in sorted(files):
                 if name.endswith(".jsonl"):
                     self._read_log(os.path.join(folder, name), entries)
@@ -276,9 +304,10 @@ def parse_time(text):
 
 
 def instant(text):
-    """A log time as something that sorts in time, fractions of a second included."""
+    """A log time as something that sorts in time, fractions of a second included, to
+    every digit: as text, once the zeros at their end are gone, `.1` < `.15` < `.2`."""
     match = TIME.fullmatch(text)
-    return (parse_time(text), float("0" + (match.group(2) or ".0")))
+    return (parse_time(text), (match.group(2) or ".").rstrip("0"))
 
 
 def parse_day(text):
@@ -464,7 +493,7 @@ def is_observation(line):
 def observations(vault_dir):
     """Every observation line of the vault's derived notes: (note, line)."""
     found = []
-    for folder, folders, files in os.walk(vault_dir):
+    for folder, folders, files in walk(vault_dir):
         relative = os.path.relpath(folder, vault_dir)
         folders[:] = sorted(name for name in folders if not name.startswith(".")
                             and not (relative == "." and name == "sources"))
@@ -543,13 +572,14 @@ def census(root, wanted=None, listed=False):
 
 # ---- the sample the team judges ----
 
-def sample(root, start, week, seed, count, wanted=None, session_days=()):
+def sample(root, start, week, seed, count, wanted=None, session_days=(), codes=None):
     """`count` lines written to the shared vaults in pilot week `week`, on days with no
     supervised session, drawn at random from every such line with the given seed, as
     rows of the team's sheet. A line is one the census would count: an observation of
     the note as it stands, outside frontmatter and fences, once for each time it is
     there. Each row carries the number of lines it was drawn from, and how many were
-    drawn."""
+    drawn. With the codes file, the lines of someone it leaves out (`-`) are not drawn."""
+    left_out = {identity for identity, code in (codes or {}).items() if code == LEFT_OUT}
     if not SERIES.fullmatch(seed):
         raise Problem("the seed is the series' name: lowercase letters, digits and -")
     universe = []
@@ -566,7 +596,8 @@ def sample(root, start, week, seed, count, wanted=None, session_days=()):
                     continue
                 there[(entry["note"], line)] -= 1
                 if (week_of(entry, start, week) == week
-                        and parse_time(entry["time"]).date() not in session_days):
+                        and parse_time(entry["time"]).date() not in session_days
+                        and vault.first_identity(entry) not in left_out):
                     universe.append((ident, entry, vault.authors.get(entry["author"]), line))
     universe.sort(key=lambda item: (item[0], item[1]["id"], item[3]))
     drawn = random.Random(f"{seed}/{week}").sample(universe, min(count, len(universe)))
@@ -602,6 +633,10 @@ def read_sheet(path):
     with open(path, encoding="utf-8", newline="") as file:
         reader = csv.DictReader(file)
         rows = list(reader)
+    for number, row in enumerate(rows, 2):
+        # A row cut short reads as empty cells, and an error in it as a line not judged.
+        if None in row or None in row.values():
+            raise Problem(f"{path}, line {number}: the row has not the cells of the header")
     for column in ("series", "week", "week_lines", "week_drawn", "row", "identity_trust",
                    "provenance", "judged_by", "code", "cause"):
         if column not in (reader.fieldnames or ()):
@@ -774,7 +809,8 @@ def main(argv=None):
             command.add_argument("--start", required=True)
             command.add_argument("--session-day", action="append", default=[])
     commands.choices["use"].add_argument("--weeks", type=int, default=8)
-    commands.choices["use"].add_argument("--codes")
+    for name in ("use", "sample"):
+        commands.choices[name].add_argument("--codes")
     commands.choices["census"].add_argument("--list", action="store_true")
     commands.choices["sample"].add_argument("--week", type=int, required=True)
     commands.choices["sample"].add_argument("--seed", required=True)
@@ -798,7 +834,7 @@ def main(argv=None):
             if args.week < 1 or args.n < 1:
                 raise Problem("--week and --n are at least 1")
             rows, total = sample(args.root, start, args.week, args.seed, args.n,
-                                 args.vault, days)
+                                 args.vault, days, codes)
             write_sheet(rows, TEAM_SHEET, sys.stdout)
             print(f"{len(rows)} of the {total} lines written in week {args.week}, session "
                   "days left out", file=sys.stderr)
@@ -810,6 +846,9 @@ def main(argv=None):
             result = rate(args.sheets, args.weeks)
     except Problem as problem:
         print(f"measure.py: {problem}", file=sys.stderr)
+        return 2
+    except OSError as error:        # a file that cannot be read: no count, not a smaller one
+        print(f"measure.py: cannot read {error.filename}: {error.strerror}", file=sys.stderr)
         return 2
     json.dump(result, sys.stdout, indent=2)
     print()

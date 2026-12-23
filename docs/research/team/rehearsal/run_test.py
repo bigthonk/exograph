@@ -46,6 +46,19 @@ class Tools(unittest.TestCase):
         put(os.path.join(self.root, "index", "catalog.sqlite"), "derived\n")
         put(os.path.join(self.root, ".lock"), "")
 
+    def test_a_count_is_judged_by_the_writes_made_before_it(self):
+        def made(day, vault="team/harbour"):
+            return {"for": "person:tomas", "vault": vault, "day": day}
+
+        # Tomas wrote before midnight, the count was taken, and he wrote again after it.
+        before = [made("monday")]
+        self.assertEqual(list(run.write_days(before, "person:tomas")), [1])
+        self.assertEqual(list(run.write_days(before + [made("tuesday")], "person:tomas")), [2])
+        # A write across midnight may be on either day; one in a removed vault is on none.
+        self.assertEqual(list(run.write_days(before + [made(None)], "person:tomas")), [1, 2])
+        self.assertEqual(list(run.write_days(before + [made("tuesday", "person/tomas")],
+                                             "person:tomas", removed=("person/tomas",))), [1])
+
     def test_a_config_names_people_agents_and_the_commit_interval(self):
         text = run.config({"mina": ["harbour"], "ivo": []},
                           {"harbour-bot": ("team:harbour", ["harbour"])}, 7)
@@ -300,6 +313,15 @@ class Controls(unittest.TestCase):
         with mock.patch.object(run.shutil, "move", interrupted):
             with self.assertRaisesRegex(run.Failed, "once the removal is done again"):
                 self.rehearse()
+
+    def test_a_report_that_cannot_be_written_is_a_failure_and_not_a_pass(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch("sys.stderr") as stderr, \
+                mock.patch("sys.stdout") as stdout:
+            self.assertEqual(run.main(["--binary", BINARY, "--report",
+                                       os.path.join(work, "no", "such", "folder.json")]), 1)
+        said = "".join(call.args[0] for call in stderr.write.call_args_list)
+        self.assertIn("FAIL  report: FileNotFoundError", said)
+        self.assertNotIn("PASS", "".join(call.args[0] for call in stdout.write.call_args_list))
 
     def test_a_failure_that_is_no_check_is_reported_as_a_failure_too(self):
         def hangs(self, tool, args):

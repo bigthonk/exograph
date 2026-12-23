@@ -19,17 +19,22 @@ never opens `index/`, where the server keeps its record of recent calls.
 ```sh
 python3 measure.py use    --root "$ROOT" --start <day 1> --codes codes.csv --session-day <day>...
 python3 measure.py census --root "$ROOT"
-python3 measure.py sample --root "$ROOT" --start <day 1> --week <n> --seed <series> --session-day <day>... > team-week-<n>.csv
+python3 measure.py sample --root "$ROOT" --start <day 1> --week <n> --seed <series> --codes codes.csv --session-day <day>... > team-week-<n>.csv
 python3 measure.py strip  --series <series> team-week-<n>.csv > week-<n>.csv
 python3 measure.py rate   week-1.csv week-2.csv week-3.csv week-4.csv
 ```
 
 The host runs `use` and `census` at the end of each of weeks 1 to 4 and at the end of
-week 8, on the stopped root or on that day's backup, and before any vault is removed
-([below](#when-a-member-leaves)); `sample` and `strip` in weeks 1 to 4. `use` with
-`--codes`, `census` without `--list`, `strip` and `rate` print no name, and never a
-note's path or text; their output goes to the supervisor. `sample` prints lines of the
-team's vault with their text: that file stays with the team.
+week 8, and before any vault is removed ([below](#when-a-member-leaves)); `sample` and
+`strip` in weeks 1 to 4. **A week is counted once it is over**: after its seventh day has
+ended in UTC, on the stopped root, or on a backup made after that moment. A backup made
+before it has not got what was written afterwards, and the week would be short by that.
+Every run of `use` prints every week so far, so each run also checks the weeks before
+it: see [what a later run may change](#when-a-member-leaves). `use` with `--codes`,
+`census` as written above (without `--list` and without `--vault`, which names the
+vaults it is given), `strip` and `rate` print no name, and never a note's path or text;
+their output goes to the supervisor. `sample` prints lines of the team's vault with
+their text: that file stays with the team.
 
 - **Days and weeks** are UTC, as the log's times are. Week 1 starts on the day of the
   kick-off, `--start`. A team far from UTC has its evening or morning writes on the
@@ -82,11 +87,14 @@ and the supervisor adds:
 A week with `away`, or with `no_answer` and no write, is left out of that member's weeks:
 it is neither active nor inactive.
 
-**If the team stops the server**, at the choice of week 4 or later, that comes first.
-Every week after the stop is, for every member still in the pilot, `active = n` with the
-reason `team_stopped`, whatever `checkin` holds, and it is a week that counts: `kept` is
-then `n` for everyone, and that is the finding. Nobody has left: `left_week` stays
-empty, and `server_running_week8` of the series is `n`. **The last run of the counts is
+**If the team stops the server**, at the choice of week 4 or later, every week after the
+stop is, for every member still in the pilot, `active = n` with the reason
+`team_stopped`, whatever `checkin` holds, and it is a week that counts. The weeks
+before the stop stand as they were. `kept` then follows from its definition, as for
+anyone: after a stop at week 4 it is `n` for everyone, and after a stop in week 7 a
+member who was active in weeks 5 and 6 has kept. The team's decision is reported on its
+own, beside the four counts: `server_running_week8` of the series is `n`, and its
+`notes` give the week of the stop. Nobody has left: `left_week` stays empty. **The last run of the counts is
 made on the day of the stop, before the host deletes anything**: `use`, `census`, and
 the sample of that week if it is one of weeks 1 to 4. It stands for the run of week 8,
 and there is no other. A request to delete someone's data that comes after the root is
@@ -123,8 +131,10 @@ is a write-log session of its own (contract 7.4), so its writes carry nothing an
 request was served, and its `colleague_notes` is 0 whatever it read. Note for each
 client in `field/members.csv` whether it keeps a session. The script cannot tell: it
 counts every member, and so does the count of pairs. Report both as "at least", over
-all n members, and say beside them how many members used a sessionless client, for
-whom the measure could only be 0.
+all n members, and say beside them how many members used **only** sessionless clients:
+as readers their count could only be 0, though a colleague can still have been served
+their notes. A member with one client of each kind is counted through the one that
+keeps a session, and is not in that number.
 
 ### The four counts that are reported
 
@@ -160,15 +170,25 @@ absence of use as a choice the team made.
 - **A count that was taken stands.** Removing a private vault removes its write log, and
   a later run of the script no longer sees those writes. So before a vault leaves the
   host, the host runs `measure.py use` and the supervisor writes that member's rows up
-  to that day. The rows of a week already on the sheet are never replaced by a later
-  run. The rehearsal lost one write of a member this way when it counted afterwards.
+  to that day. The rehearsal lost one write of a member this way when it counted
+  afterwards.
+- **What a later run may change.** Every run prints every week so far. Where it shows
+  *more* for an earlier week than the sheet holds (the earlier run was made on a backup
+  older than the week's end, or before a late commit), the row is corrected, and
+  `notes` says so. Where it shows *less* (a vault has left), the row stays. The rows of
+  the last run, at the end of week 8 or at the stop, are checked this way before
+  anything is reported.
 - **A member who asks for their answers and counts to be deleted** leaves n, and the
   report says how many did. The supervisor deletes their rows
   ([`PROTOCOL.md`](PROTOCOL.md#a-real-departure)); the host gives them the code `-` in
-  `codes.csv`, and the script then leaves their writes out of every later count,
-  `colleague_notes` and pairs included, and prints no number of what it left out. The
-  output of every earlier run is deleted, by the host and by the supervisor: the rows
-  already on the sheet stay, theirs apart, and `pair_counts` comes from the next run.
+  `codes.csv`, and `use` then leaves their writes out of every later count,
+  `colleague_notes` and pairs included, and prints no number of what it left out, and
+  `sample --codes` draws none of their lines. The output of every earlier run is
+  deleted, by the host and by the supervisor: the rows already on the sheet stay,
+  theirs apart, and `pair_counts` comes from the next run. Two things of theirs stay,
+  and the consent form says so: the lines they wrote to the team's vault, which the
+  census goes on counting as lines of the files, with no person in the count; and the
+  judgments they made of lines sampled before, which carry no code.
 
 ## Attribution errors
 
@@ -246,15 +266,18 @@ tag. No name, path, line id or text, and the team's free-text notes are dropped.
 script stops at any cell of those columns that holds something else than the words and
 numbers it may hold, so that nothing typed into the team's sheet leaves the team, and at
 a week that does not hold its whole draw, rows 1 to `week_drawn`: a row lost in editing
-is not a smaller sample. The rows of each week come out in a new order and are numbered
-again, so that a row of the supervisor's sheet cannot be matched to a row of the team's
-by its number. Those rows go in `field/attribution.csv`.
+is not a smaller sample. The rows of each week come out in a random order and are
+numbered again, so that the number of a row in the supervisor's sheet says nothing of
+its number in the team's. Those rows go in `field/attribution.csv`.
 
 **The team's sheet is deleted the day it is judged**, once the stripped sheet is made
 and read: `team-week-<n>.csv` and every copy, by the host. It holds text, names and who
 judged what. While it exists, a judgment can be traced to the person who made it; after
-that, only as far as the kind of vault, the kind of author and the tag narrow it down,
-which in a small team can be far. The consent form says so.
+that, only as far as the columns that are kept narrow it down: the week, the kind of
+vault, whether a person or an agent wrote the line, the length of its chain, its trust
+label and tag, and whether the judge was the person it was written for. In a small team
+that can be far: the one member who works through two agents is the only one with a
+chain of three. The consent form says so.
 
 **What is reported** comes from `measure.py rate`, which takes the sheets of one series,
 of weeks 1 to 4 (`--weeks` for another span), and refuses a row given twice, a week

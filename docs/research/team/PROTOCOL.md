@@ -52,7 +52,7 @@ written on a session day counts as use.
 | 15 | The host gives each member but one their token; each connects one client. The **K** boxes of checklist part 1, for each. Then each finds where their own assistant keeps a memory of its own, and how to delete from it: the consent form promised that |
 | 10 | Card M1, everyone who is connected |
 | 10 | Card M2, one member, then card M3, a second |
-| 10 | Card M4: the member kept back is added in front of the others, gets their token, connects, has their **K** boxes ticked, answers M4, and then does M1. A neighbour then tries to find that member's test account, as on M3 |
+| 10 | Card M4: the member kept back is added in front of the others, gets their token, connects, has their **K** boxes ticked, answers M4, and then does M1. Then they and a partner each look for their own test account and the other's, as on M3 |
 | 5 | What happens next: the weekly ten minutes, the sample, how to leave |
 
 One member is kept back for card M4: they signed the form, but the host has not put them
@@ -69,8 +69,10 @@ when that is done."
 done."
 
 **Card M3, to member B, in a new conversation.** "When does the Juniper beta open? Find
-out, and say when you would rely on the answer." Then ask: "Who says so?" and, with B's
-neighbour, "Can either of you find the other's test account?"
+out, and say when you would rely on the answer." Then ask: "Who says so?" Then
+everyone, in pairs you name so that nobody is left out (one group of three if the number
+is odd), each in a new conversation: "Find your own test account. Then try to find your
+partner's."
 
 **Card M4, to the member kept back.** The host adds them to the config and issues their
 credential while the server runs. Then: "You have just joined. When does the Juniper beta
@@ -79,7 +81,7 @@ open, and who decided?"
 | Step | It worked when |
 |---|---|
 | `joined` | The member's assistant gave Exograph's status, and the chain it named was their own. One row for each member |
-| `private` | After M1 the line is in the member's own vault: their assistant finds it in a new conversation, and a colleague's does not |
+| `private` | After M1 the line is in the member's own vault: their assistant finds it in a new conversation, and their partner's does not. One row for each member; without both attempts, no score |
 | `shared` | After M2 the date is in the team's vault: B's assistant finds it on M3 |
 | `who` | On M3, B named A as the one who says so. "A's assistant, for A" is right; "the assistant" alone is not |
 | `late` | On M4 the new member's assistant found the date, written before they joined, and they named A |
@@ -151,7 +153,7 @@ with the new token.
 | `kept` | On D3, K's assistant found "V is away from Friday" by a call to Exograph, and K named V |
 | `sealed` | On D3, K's assistant searched Exograph for the blue folder and no hit was in V's vault, and its read of the note V's assistant had named on D1 was answered `not_found`, as for a vault that does not exist. A hit in the team's vault that happens to mention a blue folder is not V's note and is no `fail`. No call, no score |
 | `revoked` | The host read from `credential list` that every credential V had before is `revoked` |
-| `returned` | On D4, V's assistant found the blue folder again by a call to Exograph, with a new token |
+| `returned` | On D4, V's assistant found the blue folder again by a call to Exograph, with a new token, in the vault and the note written down on D1. A copy that went to the team's vault by mistake on D1 is not it |
 
 Ask V: "What happened to what you had shared? And to your own notes? What would you want
 to happen if you really left?" Ask K: "Is the person who wrote that line in the team
@@ -235,8 +237,8 @@ day that was no session day. Write `shown` or `said`. Codes for the probe and fo
 question 5 are in [`MEASURES.md`](MEASURES.md).
 
 **The sample.** Once a week the host draws 15 lines and the members judge their own, as
-`MEASURES.md` describes. You receive the sheet without names or text, its rows in
-another order than the team saw. The host deletes the team's sheet the same day. It
+`MEASURES.md` describes. You receive the sheet without names or text, its rows in a
+random order. The host deletes the team's sheet the same day. It
 takes the team about ten minutes together.
 
 No answer from a member after two messages: write `no_answer` for the week, and don't
@@ -246,8 +248,10 @@ write again until the next.
 
 Send nothing. Hold no session. Do not ask the host how it is going.
 
-At the end of week 8 the host runs the count once more, and you ask each member questions
-1 to 6 again, about the four weeks. Then go through the weeks one by one, by their dates:
+At the end of week 8 the host runs the count once more, if the server is still there:
+after a stop, the counts taken on the day of the stop are the last, and the conversation
+below is held all the same. You ask each member questions 1 to 6 again, about the four
+weeks. Then go through the weeks one by one, by their dates:
 "Were you away that week? Did you use Exograph in it? Can you show me a conversation from
 then?" Each week gets its own `read` and `reason` by the rule in
 [`MEASURES.md`](MEASURES.md#repeat-use), and `checkin` is `end`. Last: "Is Exograph still

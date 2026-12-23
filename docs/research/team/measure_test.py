@@ -170,17 +170,22 @@ class Use(Case):
                    {"lines": ["a\rb"]}, {"time": "2027-03-01T09:00:00Z\n"},
                    {"time": "2027-03-01 09:00"}, {"time": "2027-03-01T09:00:00+01:00"},
                    {"time": "2027-02-30T09:00:00Z"}, {"time": None}, {"id": 3}, {"id": ""},
-                   {"note": None})
+                   {"id": good["id"] + "\n"}, {"id": "x.2"}, {"author": good["author"] + " "},
+                   {"note": "a.md\n"}, {"note": None})
         for change in changes:
             self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, **change))
-        self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="x.2", order=2, served=[1]))
-        self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="x.3", order=3, served={
+        self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="cccccccccccc.2", order=2, served=[1]))
+        self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="cccccccccccc.3", order=3, served={
             "notes": [{"vault": "team/harbour", "path": 4, "checksum": None}, 7]}))
         self.root.log("team/harbour", "aaaaaaaaaaaa", {
             "v": 1, "write": good["id"], "vault": "team/harbour", "notes": [3, {"path": ["a"]}]})
-        self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="x.4", order=2 ** 53))
+        # A read line whose write id has a newline after it would join nothing, unseen.
+        self.root.log("team/harbour", "aaaaaaaaaaaa", {
+            "v": 1, "write": good["id"] + "\n", "vault": "team/harbour", "notes": []})
+        self.root.log("team/harbour", "aaaaaaaaaaaa",
+                      dict(good, id="cccccccccccc.4", order=2 ** 53))
         result = self.use()
-        self.assertEqual(result["skipped"]["damaged"], len(changes))
+        self.assertEqual(result["skipped"]["damaged"], len(changes) + 1)
         # The four well-formed entries have the same note, checksums and lines: one write.
         self.assertEqual((self.rows(), result["skipped"]["abandoned"]),
                          ({("person:mina", 1): (1, 1, 1, 0)}, 3))
@@ -268,6 +273,36 @@ class Use(Case):
         self.root.append("team/harbour", "a.md", first["lines"][0])
         self.assertEqual(self.rows(), {("person:mina", 1): (1, 1, 1, 0)})
         self.assertLess("2027-03-01T09:00:00.500Z", "2027-03-01T09:00:00Z")
+        # Every digit of a fraction counts, more of them than a float holds.
+        times = ["2027-03-01T09:00:00Z", "2027-03-01T09:00:00.100000000000000001Z",
+                 "2027-03-01T09:00:00.100000000000000002Z", "2027-03-01T09:00:00.15Z",
+                 "2027-03-01T09:00:00.2Z", "2027-03-01T09:00:01Z"]
+        keys = [measure.instant(time) for time in times]
+        self.assertEqual((keys, len(set(keys))), (sorted(keys), len(times)))
+        self.assertEqual(measure.instant("2027-03-01T09:00:00.10Z"),
+                         measure.instant("2027-03-01T09:00:00.1Z"))
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every folder")
+    def test_a_folder_that_cannot_be_read_stops_the_count(self):
+        self.root.write("team/harbour", "deep/a.md", "kept", "aaaaaaa1", "2027-03-01T09:00:00")
+        for parts in ((".exograph", "writes", "2027-03"), (".exograph", "writes"),
+                      (".exograph",), ("deep",)):
+            folder = self.root.path("team/harbour", *parts)
+            os.chmod(folder, 0)
+            try:
+                with self.assertRaises((measure.Problem, OSError)):
+                    self.use()
+                with self.assertRaises((measure.Problem, OSError)):
+                    measure.census(self.root.dir)
+                said = io.StringIO()
+                with contextlib.redirect_stderr(said), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(measure.main(["census", "--root", self.root.dir]), 2)
+                    self.assertEqual(measure.main(["use", "--root", self.root.dir,
+                                                   "--start", "2027-03-01"]), 2)
+                self.assertEqual(said.getvalue().count("measure.py: cannot read"), 2)
+            finally:
+                os.chmod(folder, 0o700)
+        self.assertEqual(self.rows(), {("person:mina", 1): (1, 1, 1, 0)})
 
     def test_a_retry_with_the_same_lines_counts_once(self):
         first = self.root.write("team/harbour", "a.md", "once", "aaaaaaa1",
@@ -601,6 +636,30 @@ class Sample(Case):
             file.writelines(kept)
         with self.assertRaisesRegex(measure.Problem, "does not hold rows 1 to 15"):
             measure.rate([stripped])
+
+    def test_a_sheet_with_a_row_cut_short_is_refused(self):
+        rows, _ = measure.sample(self.root.dir, START, 1, "pilot-a", 15)
+        for row in rows:
+            row.update(judged_by="self", code="wrong_actor", cause="shared_token")
+        stripped = self.sheet(measure.strip(self.sheet(rows), "pilot-a"), measure.SHEET)
+        with open(stripped) as file:
+            lines = file.read().split("\n")
+        self.assertTrue(lines[3].endswith(",self,wrong_actor,shared_token"))
+        for cut in (lines[3][:-len(",wrong_actor,shared_token")], lines[3] + ",more"):
+            with open(stripped, "w") as file:
+                file.write("\n".join(lines[:3] + [cut] + lines[4:]))
+            with self.assertRaisesRegex(measure.Problem, "line 4: the row has not the cells"):
+                measure.rate([stripped])
+
+    def test_the_lines_of_someone_left_out_are_not_drawn(self):
+        self.root.write("team/harbour", "a.md", "Tomas, in week one", "bbbbbbb2",
+                        "2027-03-03T09:00:00")
+        everyone, total = measure.sample(self.root.dir, START, 1, "pilot-a", 100)
+        rows, left = measure.sample(self.root.dir, START, 1, "pilot-a", 100,
+                                    codes={"person:mina": "-", "person:tomas": "M02"})
+        self.assertEqual((total, len(everyone), left), (31, 31, 1))
+        self.assertEqual([(row["text"].split(" (by:")[0], row["week_lines"], row["week_drawn"])
+                          for row in rows], [("- [decision] Tomas, in week one #stated", 1, 1)])
 
     def test_a_logged_line_that_is_no_observation_of_the_note_is_not_drawn(self):
         entry = self.root.write("team/harbour", "fenced.md", "kept as it was", "aaaaaaa1",
