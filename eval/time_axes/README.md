@@ -35,7 +35,9 @@ On a line with no observation date, `since` and `until` use the stamp instead.
 
 ## The answers
 
-The same questions before and after the correction. `case.json` has the exact calls and line ids.
+The same questions before and after the correction. `case.json` has the line ids and
+each call's query and dates; `run.py` adds `mode: literal`, `scope: [notes]`, the vault and the
+verbosity.
 
 | Question | Call | Before | After |
 |---|---|---|---|
@@ -67,10 +69,10 @@ that means the case is out of date.
 
 | What comes back | What it means |
 |---|---|
-| `hits: []` and no `skipped` | No results: no matching line is valid on that day. It does not say that nothing was recorded. The supplier's line exists, but has neither an effective range nor an observation date, so no `as_of` finds it |
+| `hits: []` and no `skipped` | For a question about effective dates, no results: no matching line is valid on that day. It does not say that nothing was recorded. The supplier's line exists, but has neither an effective range nor an observation date, so no `as_of` finds it |
 | `hits: []` with `skipped: [{scope: notes, filter: as_of}]` | Not asked: `as_of` was a ref or a commit, which says nothing about a note |
 | `invalid_argument` on `as_of` | Not supported: `read` of a note with `as_of`. No tool serves an earlier version of a note |
-| Hits, for a question about write time | **No warning.** The call answered a question about effective dates. The client has to say that the other one is unsupported |
+| Hits or `hits: []`, for a question about write time | **Not supported, and no warning.** The call answered a question about effective or observation dates. After the correction, `since: 2026-03-01` is empty although the 80 euro line was written in March. The client has to say that the question is unsupported |
 
 ## A historical answer can point at a later line
 
@@ -109,7 +111,7 @@ rebuilt, and in a copy where `note_append` writes it. In that copy the stamp mus
 the write log must hold the time, and every answer must be the same.
 
 The February and March stamps are typed into the fixture, since a server only stamps today.
-Not covered: partial dates, several corrections of one line, a correction that starts before
+Not covered: partial dates, an `@effective` end, several corrections of one line, a correction that starts before
 the line it replaces, a correction with no date of its own, and the web UI's own routes.
 
 `contract-wording.md` proposes wording for the next contract review.

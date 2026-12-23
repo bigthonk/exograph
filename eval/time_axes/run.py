@@ -23,6 +23,7 @@ import datetime
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -196,7 +197,8 @@ def ask(binary, root, case, state, late=()):
 # ---- the correction as the server writes it ----
 
 def without_stamp(line):
-    return expected.STAMP.sub("(by)", line)
+    """The line with who wrote it kept, and the author id and the day left out."""
+    return expected.STAMP.sub(lambda m: "(%s)" % re.split("[@ ]", m.group(0)[1:])[0], line)
 
 
 def write_correction(binary, root, case):

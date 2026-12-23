@@ -2,7 +2,9 @@
 
 Python standard library only, and no server: `time_axes_test.py` compares the two. The
 rules are those of docs/CONTRACT.md 3 (the filter table), 4.2 (validity) and 4.4 (line ids
-and pointers), for whole days only.
+and pointers), for whole days and lines with no `@effective` end. The contract does not say
+that a stamp stands in for a missing date, in `since` and `until` or as the start of a
+superseding line: those two rules are the server's, and contract-wording.md proposes them.
 """
 
 import hashlib

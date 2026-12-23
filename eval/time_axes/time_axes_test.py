@@ -58,6 +58,11 @@ class TheCase(unittest.TestCase):
             a["category"], a["effective_from"], a["text"], a["provenance"],
             a["sources"][0]["title"], a["sources"][0]["at"], a["date"]))
 
+    def test_a_correction_with_no_date_closes_the_old_line_on_its_stamp(self):
+        late = CASE["correction"]["line"].replace("@effective:2026-02-16 ", "").replace(" (2026-02-13)", "")
+        self.assertEqual(expected.roles(BEFORE + [late])[IDS["first"]]["to"], "2026-03-10")
+        self.assertEqual(expected.search(BEFORE + [late], {"query": "refund limit", "as_of": "2026-03-15"}), [])
+
     def test_a_line_with_no_stamp_has_no_known_write_time(self):
         with self.assertRaises(ValueError):
             expected.written(BEFORE, {"id": "courier", "query": "courier", "on": "2026-02-20"})
@@ -95,7 +100,8 @@ class TheRunner(unittest.TestCase):
         line = CASE["correction"]["line"]
         self.assertEqual(run.without_stamp(line), run.without_stamp(
             line.replace("(by:alice 2026-03-10)", "(by:alice@4c525927 2026-12-23)")))
-        self.assertNotEqual(run.without_stamp(line), run.without_stamp(line.replace(" @m1", "")))
+        for a, b in ((" @m1", ""), ("(by:alice ", "(by:bob ")):
+            self.assertNotEqual(run.without_stamp(line), run.without_stamp(line.replace(a, b)))
 
     def test_a_missing_later_pointer_is_noticed(self):
         self.assertTrue(self.problems(self.body(hits=[{"loc": {"line_id": IDS["first"]}}])))
