@@ -380,19 +380,21 @@ class Reader:
         self.full = False
         self.vaults = None
         # What one reader learns of a note can bear on the answer of another `beside` it.
-        for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "observed", "texts", "written_titles"):
+        for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "observed", "texts", "written_titles", "asked"):
             setattr(self, shared, getattr(beside, shared) if beside else {})
 
     def ask(self, tool, args):
         """Asks the server, and keeps all lines it gives: what was read counts against an answer,
         whatever it was read for, and even if it was cut short."""
         ok, body = self.client.call(tool, args)
+        self.asked[len(self.asked)] = tool
         for loc in locations(body):
             self.same(loc)
         for obs in body.get("lines") or []:
             self.observed[id(obs)] = obs   # each, for the server can tell two things of a line
         if "text" in body and not body["loc"]["note"].startswith("sources/"):   # where no line is a relation
-            self.texts.setdefault(note_of(body["loc"]), {}).update(dict.fromkeys(body["text"].split("\n")))
+            self.texts.setdefault(note_of(body["loc"]), {}).update(
+                (row, body["loc"]) for row in body["text"].split("\n") if "#^" in row)
         return ok, body
 
     def call(self, tool, args):
@@ -569,29 +571,30 @@ class Reader:
     def check_ends(self):
         """What one line is said to point at must say the same of that line, and what points
         at it in a search hit or a note read whole must be among what its links name."""
-        if self.full:   # some links may be missing
-            return
-        by_id = {}
-        for line in self.lines.values():
-            by_id.setdefault((line.obs["loc"]["vault"], line.obs["loc"]["line_id"]), []).append(line)
-        done = {}
-        while not self.full:
-            new = [o for o in [*self.told.values(), *self.observed.values()] if id(o) not in done]
-            rows = [(name, row) for name, text in self.texts.items() for row in text if (name, row) not in done]
-            if not new and not rows:
-                break
-            done.update([(id(o), o) for o in new] + [(row, None) for row in rows])
-            for o in new:   # each can lead to more reading
+        while not self.full:   # else some links may be missing
+            asked, by_id = len(self.asked), {}
+            for line in self.lines.values():
+                by_id.setdefault((line.obs["loc"]["vault"], line.obs["loc"]["line_id"]), []).append(line)
+            made = [*self.told.values(), *self.observed.values()]
+            rows = [(row, loc) for text in self.texts.values() for row, loc in text.items()]
+            for o in made:
                 for pointer in o["pointers"]:
                     for line in by_id.get((o["loc"]["vault"], pointer["line_id"]), []):
                         if not pointer["resolved"]:   # its name can be too new for the server to know
                             self.full |= self.may_mean(pointer["target"], line.obs["loc"])
                         elif key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
                             self.line(o["loc"])   # its own links say whether another note's line is meant
-            for name, row in rows:   # a plain line can be too new to be among the links
+            known = {key_of(o["loc"]) for o in made}
+            for row, loc in rows:   # a plain line can be too new to be among the links
                 for target, at in plain_pointers(row):
-                    self.full |= any(self.may_mean(target, line.obs["loc"])
-                                     for line in by_id.get((name.split(":")[0], at), []))
+                    self.full |= any(self.may_mean(target, line.obs["loc"]) for line in by_id.get((loc["vault"], at), []))
+                if (re.match(r"\s*- \[", row) and key_of({**loc, "line_id": line_id(row)}) not in known
+                        and any((loc["vault"], at) in by_id for _, at, _, _ in links_of(row))):
+                    self.whole(loc)   # the server says if it is an observation, and what it points at
+            if len(self.asked) == asked:   # else there can be more to check, and more to check it against
+                break
+        if self.full:
+            return
         for line in self.lines.values():
             for key, by in line.told_by:
                 if key in self.lines and by != {k: self.lines[key].obs["author"][k] for k in by}:
@@ -665,11 +668,12 @@ class Reader:
                 self.written_titles[note_of(loc)] = None
                 return None
             stem = loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
-            title = None if body.get("cut") else title_in(body["text"], not body["truncated"], stem)
-            if title and "\ufffd" in title and not self.whole(loc):   # which can stand for bytes that are not UTF-8
-                title = None
-            self.written_titles[note_of(loc)] = title
-        return self.written_titles[note_of(loc)]
+            self.written_titles[note_of(loc)] = (
+                None if body.get("cut") else title_in(body["text"], not body["truncated"], stem))
+        title = self.written_titles[note_of(loc)]
+        if title and "\ufffd" in title and not self.whole(loc):   # which can stand for bytes that are not UTF-8
+            return None   # and no reader of it has read all
+        return title
 
     def matches(self, hit, words):
         """True for an observation line that, with its note's title, holds every word. The
@@ -971,6 +975,17 @@ def unknown(reason, on, **more):
 
 def _answer(client, query, on, project, vault):
     reader = Reader(client)
+    if len(query.encode()) > MAX_QUERY:   # even if it could be asked in a shorter way
+        return unknown("incomplete", on)
+
+    def settled(answers):
+        """The result of each. What one reads can bear on all, so they are worked out again until
+        none of them reads more."""
+        while True:
+            asked = len(reader.asked)
+            results = [answer.result() for answer in answers]
+            if len(reader.asked) == asked:
+                return results
 
     def one(loc):
         reader.same(loc)
@@ -978,11 +993,10 @@ def _answer(client, query, on, project, vault):
         return Answer(Reader(client, reader), query, where, on, note_of(loc))
 
     def each(locs):
-        answers = [(loc, one(loc)) for loc in sorted(locs, key=note_of)]
-        for _, answer in answers:
-            answer.result()   # reads more, which can bear on the others
+        locs = sorted(locs, key=note_of)
         return unknown("same_name", on, projects=[
-            {"vault": loc["vault"], "note": loc["note"], "answer": answer.result()} for loc, answer in answers])
+            {"vault": loc["vault"], "note": loc["note"], "answer": result}
+            for loc, result in zip(locs, settled([one(loc) for loc in locs]))])
 
     def still(locs):
         """Whether `project` is surely the path or title of each: the server knows titles as
@@ -1033,14 +1047,14 @@ def _answer(client, query, on, project, vault):
             if error.code == "not_found":
                 return unknown("no_such_project", on)
             raise
-        return one(loc).result() if still([loc]) else unknown("incomplete", on, leads=[loc])
+        return settled([one(loc)])[0] if still([loc]) else unknown("incomplete", on, leads=[loc])
     answer = Answer(reader, query, {"vault": [vault]} if vault else {}, on)
     notes = {note_of(line.obs["loc"]): line.obs["loc"] for line in answer.seeds}
     if len(notes) > 1 and not reader.full:
         titles = [reader.title(loc) for loc in notes.values()]
         if len(set(titles)) < len(titles) and not reader.full:
             return each(notes.values())
-    return answer.result()
+    return settled([answer])[0]
 
 
 def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAITS, settle=SETTLE):

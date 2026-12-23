@@ -50,11 +50,11 @@ def halves():
 
 def spelled():
     """The letters that the client takes for one, where there is more than one and it takes a question
-    with them. It is worked out here from every letter, for the client's own list is to be checked."""
+    with any of them. It is worked out here from every letter, for the client's own list is to be checked."""
     out = {}
     for c in letters():
         out.setdefault(fold(c), []).append(c)
-    return [same for same in out.values() if len(same) > 1 and not uncased("".join(same))]
+    return [same for same in out.values() if len(same) > 1 and not all(map(uncased, same))]
 
 
 def groups():
@@ -68,6 +68,8 @@ def words():
     word in both spellings, and with just one letter of the other."""
     out, together = [], []
     for same in spelled():
+        same = [c for c in same if not uncased(c)]
+        out += [[word] for c in same if not c.isalpha() for word in (c, "q%sq" % c)]   # a sign, with no other to find
         for pair in itertools.combinations(same, 2):
             if any(map(kept_apart, same)):
                 out += [pair, ["q%sq" % c for c in pair]]

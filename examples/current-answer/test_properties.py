@@ -49,6 +49,11 @@ class Line:
         return "org:%s#^%s" % (self.note, self.id)
 
 
+def with_text(line, text):
+    line.text, line.id = text, hashlib.sha256(text.removeprefix("- ").encode()).hexdigest()[:12]
+    return line
+
+
 def plain(text):
     """`text` without case, for the letters used here."""
     return text.translate({0x17f: "s", 0x212a: "k", 0xfb05: 0xfb06}).lower()
@@ -712,7 +717,7 @@ class Properties(unittest.TestCase):
         ten = Line("fact", words[:-3] + "\u1c97" + words[-2:], "inferred", "ai", "2026-12-01", None, [], note="m.md")
         self.assertEqual(ask([nine], words)["state"], "current")
         self.assertEqual(ask([nine, ten], words)["state"], "disputed")
-        for long in ("\u10d0" * 700, " ".join(["stop"] + ["%dabcdefgh" % n for n in range(120)]), "s" * 4097, "a" * 4097, "apple" + " " * 4092 + "pie"):
+        for long in ("\u10d0" * 700, " ".join(["stop"] + ["%dabcdefgh" % n for n in range(120)]), "s" * 4097, "a" * 4097, "apple" + " " * 4092 + "pie", " " * 4096 + "stop"):
             self.assertEqual(ask([Line("fact", long, "stated", "ai", "2026-12-01", None, [])], long)["reason"], "incomplete")
 
             class Same(Model):
@@ -1045,24 +1050,89 @@ class Properties(unittest.TestCase):
                 answer = ca.current_answer(Same([nine, *more, ten, *rest]), "apple", ON, project="same", waits=(), settle=0)
                 parts = {part["note"]: part["answer"] for part in answer["projects"]}
                 self.assertEqual((parts["n.md"]["reason"], parts["m.md"]["state"]), ("incomplete", state))
-            # a page cut short that is asked for again, and a page read for the title only
-            for at, limit in ((30, 20), (50, 40)):
-                class Cut(Same):
-                    def read(self, args):
-                        body = super().read(args)
-                        first, last = body["loc"]["lines"]
-                        return {**body, "cut": True} if first <= at <= last < first + 2 and limit == 20 else body
-                lines = [nine, *rest[:at - 2], plain, *rest[at - 2:], ten]
-                if limit == 20:
-                    ca.NOTE_LINES, pages, ca.MAX_PAGES = 2, ca.MAX_PAGES, at // 2 + 1
-                try:
-                    answer = ca.current_answer(Cut(lines), "apple", ON, project="same", waits=(), settle=0)
-                finally:
-                    if limit == 20:
-                        ca.MAX_PAGES = pages
-                self.assertEqual([part["answer"]["state"] for part in answer["projects"]], ["unknown", "unknown"])
         finally:
             ca.NOTE_LINES = size
+
+    def test_a_line_counts_whatever_the_call_that_showed_it(self):
+        """The line 120 is only in the last page that may be read, which is cut short, and the line 50
+        only in what is read for the title."""
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        ten = Line("fact", "apple ten", "stated", "ai", "2026-12-01", None, [], note="m.md")
+        plain = with_text(Line("fact", "", "stated", "ai", "2026-12-01", None, []), "- contradicts [[same#^%s]]" % ten.id)
+        rest = [Line("fact", "fig %d" % n, "stated", "ai", "2026-12-01", None, []) for n in range(150)]
+        size, pages, ca.NOTE_LINES = ca.NOTE_LINES, ca.MAX_PAGES, 2
+        try:
+            for at, ca.MAX_PAGES, one in ((120, 60, [119, 120]), (50, 20, [1, 100])):
+                shown = []
+
+                class Cut(Model):
+                    titles = {"n.md": "same", "m.md": "same"}
+
+                    def read(self, args):
+                        body = super().read(args)
+                        if body["loc"]["note"] == "n.md" and plain.text in body["text"]:
+                            shown.append(body["loc"]["lines"])
+                            return {**body, "cut": True} if at == 120 else body
+                        return body
+                for lines, state in (([nine, *rest], "current"), ([nine, *rest[:at - 3], plain, *rest[at - 3:]], "unknown")):
+                    answer = ca.current_answer(Cut([*lines, ten]), "apple", ON, project="same", waits=(), settle=0)
+                    self.assertEqual([(part["note"], part["answer"]["state"]) for part in answer["projects"]],
+                                     [("m.md", state), ("n.md", "unknown")])
+                self.assertEqual(shown, [one, one])   # as all is worked out twice
+        finally:
+            ca.NOTE_LINES, ca.MAX_PAGES = size, pages
+
+    def test_a_replacement_shown_without_its_details_counts(self):
+        """The title of m.md is read, and it holds no match. The server takes `same` for another note."""
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        for target, words, state in (("same", "", "unknown"), ("other", "", "current"), ("same", "`code` ", "unknown")):
+            noon = with_text(Line("supersedes", "", "stated", "ai", "2026-12-02", None, [], note="m.md"),
+                             "- [supersedes] %spear [[%s#^%s]] #stated (2026-12-02)" % (words, target, nine.id))
+
+            class Same(Model):
+                titles = {"n.md": "same", "m.md": "same"}
+
+                def observation(self, at, line):
+                    pointer = {"type": "supersedes", "target": target, "line_id": nine.id, "resolved": False}
+                    return {**super().observation(at, line), **({"pointers": [pointer]} if line is noon else {})}
+            answer = ca.current_answer(Same([nine, noon]), "apple", ON, project="same", waits=(), settle=0)
+            self.assertEqual({part["note"]: part["answer"]["state"] for part in answer["projects"]},
+                             {"n.md": state, "m.md": "unknown"})
+
+    def test_what_the_last_answer_reads_counts_in_the_first(self):
+        """Three projects of one name. The third shows an endorsement of a line like that of the second,
+        which then reads p.md to see which is meant, and there is an objection to that of the first."""
+        a, b, c = (Line("fact", "apple " + note, "stated", "ai", "2026-12-01", None, [], note=note + ".md") for note in "abc")
+        twin = copy.copy(b)
+        twin.note = "p.md"
+        seal = with_text(Line("endorsed", "", "stated", "human", "2026-12-02", None, [twin], note="c.md"),
+                         "- [endorsed] fig [[p#^%s]] [[p.md#^%s]] #stated (2026-12-02)" % (b.id, b.id))
+        rest = [Line("fact", "fig %d" % n, "stated", "ai", "2026-12-01", None, [], note="c.md") for n in range(120)]
+        for target, state in ((a.id, "unknown"), ("0" * 12, "current")):
+            plain = with_text(Line("fact", "", "stated", "ai", "2026-12-01", None, [], note="p.md"), "- contradicts [[a#^%s]]" % target)
+
+            class Three(Model):
+                titles = {"a.md": "same", "b.md": "same", "c.md": "same", "p.md": "p"}
+
+                def observation(self, at, line):
+                    names = [{"type": "endorses", "target": name, "line_id": b.id, "resolved": True} for name in ("p", "p.md")]
+                    return {**super().observation(at, line), **({"pointers": names} if line is seal else {})}
+            answer = ca.current_answer(Three([a, b, c, twin, plain, *rest, seal]), "apple", ON, project="same", waits=(), settle=0)
+            self.assertEqual([(part["note"], part["answer"]["state"]) for part in answer["projects"]],
+                             [("a.md", state), ("b.md", "current"), ("c.md", "current")])
+
+    def test_what_a_check_of_pointers_reads_is_checked_against_too(self):
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        twin = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [], note="m.md")
+        seal = Line("endorsed", "fig", "stated", "human", "2026-12-02", None, [twin])
+        for target, full in ((seal.id, True), ("0" * 12, False)):
+            plain = with_text(Line("fact", "", "stated", "ai", "2026-12-01", None, []), "- contradicts [[n#^%s]]" % target)
+            model = Model([nine, twin, seal, plain])
+            reader = ca.Reader(model)
+            reader.line(model.loc(nine))
+            reader.whole(model.loc(nine))
+            reader.check_ends()
+            self.assertEqual(reader.full, full)
 
     def test_a_pointer_that_a_check_of_pointers_shows_is_checked_too(self):
         """The endorsement is of the equal line in o.md. To see that it is read with its whole note,
@@ -1127,7 +1197,8 @@ class Properties(unittest.TestCase):
                 def call(self, tool, args):
                     return True, {"loc": {**loc, "lines": [1, 1]}, "text": text, "truncated": False}
             reader = ca.Reader(One())
-            self.assertEqual((reader.written_title(loc), reader.full), ("Rad\ufffdo" if want else None, not want))
+            for each in (reader, ca.Reader(One(), reader)):   # what one could not read, no other has read
+                self.assertEqual((each.written_title(loc), each.full), ("Rad\ufffdo" if want else None, not want))
 
     def test_an_endorsement_that_is_not_utf8_confirms_nothing(self):
         guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
