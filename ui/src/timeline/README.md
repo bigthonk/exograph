@@ -71,9 +71,10 @@ what could have been known is specified, not built, in
   selected line, else of the decision in view (the selection contract's `decision`, the id
   of its first line), else the note's first. A line or a decision in view that is part of
   no change is shown alone. Opening a source, stepping to another change and choosing the
-  note's change write both line ids. The decision in view is written at once, by its line
-  id alone (`compare=<line id>`), in the same history entry and before the note is read,
-  since the Atlas does not keep `decision` when the day changes. A line named alone
+  note's change write both line ids. The Atlas keeps `decision` while the note and the
+  line stay, so a change of day, or closing the sheet and opening it again, starts from
+  the same decision. The decision in view is also written to `compare` at once, by its
+  line id alone (`compare=<line id>`), in the same history entry. A line named alone
   stands for its change, or for itself when it is part of none. A replacement in another note is written as `<before id>..<after id>@<its note>`,
   since a line id is unique only within a note. A pair that is not among the note's
   changes is said to be missing: no other change is shown under its name.

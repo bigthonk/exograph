@@ -1186,16 +1186,16 @@ it('does not take the focus the reader moved while Back was waiting for the cita
     expect(address(router)['source']).toBe(CALL);
   });
   expect(await panel.findByText(/Finding which citation names the open source/)).toBeVisible();
-  // The reader goes on to the scrubber before the server answers.
-  const slider = screen.getByRole('slider', { name: 'View the brain as of' });
-  slider.focus();
+  // The reader goes on to a button of the sheet before the server answers.
+  const close = panel.getByRole('button', { name: 'Close' });
+  close.focus();
   release(await call('read', { vault: 'team/harbor', note: CALL }));
   const citation = (await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' });
   await waitFor(() => {
     expect(citation).toHaveAttribute('aria-expanded', 'true');
   });
   await new Promise((done) => setTimeout(done, 20));
-  expect(slider).toHaveFocus();
+  expect(close).toHaveFocus();
 });
 
 it('moves the focus on to the citation Back opened from, when the server names it after another', async () => {
@@ -1357,6 +1357,7 @@ it('does not take the focus out of the date field when Back reopens a source', a
   });
   await new Promise((done) => setTimeout(done, 20));
   expect(field).toHaveFocus();
+  expect(field).toHaveValue('2026-02-10');
   expect(address(router)['source']).toBe(CALL);
   expect(address(router)['as_of']).toBeUndefined();
   // Escape closes the quote from there, and the field keeps the focus and its day.
@@ -1365,7 +1366,17 @@ it('does not take the focus out of the date field when Back reopens a source', a
     expect(address(router)['source']).toBeUndefined();
   });
   expect(field).toHaveFocus();
+  expect(field).toHaveValue('2026-02-10');
   expect(address(router)['as_of']).toBeUndefined();
+  // And the comparison, the same way.
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(screen.queryByRole('region', { name: /^Before and after/ })).toBeNull();
+  });
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue('2026-02-10');
+  expect(address(router)['as_of']).toBeUndefined();
+  expect(address(router)['compare']).toBeUndefined();
 });
 
 it('gives the focus back when a step forward returns to a source whose quote took it away', async () => {
@@ -1835,13 +1846,29 @@ it('starts from the decision the address has in view', async () => {
   await waitFor(() => {
     expect(address(router)).toMatchObject({ decision: 'bbbbbbbbbbbb', compare: 'bbbbbbbbbbbb' });
   });
-  // A change of day goes through the atlas, which lets go of `decision`: the pair stays.
+  // A change of day goes through the atlas, which keeps both.
   await user.click(screen.getByRole('button', { name: /^2026-03-01 / }));
+  await waitFor(() => {
+    expect(address(router)).toMatchObject({
+      as_of: '2026-03-01',
+      decision: 'bbbbbbbbbbbb',
+      compare: 'bbbbbbbbbbbb',
+    });
+  });
+  expect(panel.getByText('Change 2 of 2')).toBeVisible();
+  // Closed and opened again on that day, the sheet starts from the same decision.
+  await user.click(panel.getByRole('button', { name: 'Close' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('region', { name: /^Before and after/ })).toBeNull();
+  });
+  expect(address(router)).toMatchObject({ as_of: '2026-03-01', decision: 'bbbbbbbbbbbb' });
+  await user.click(screen.getByRole('button', { name: 'Compare' }));
+  expect(await (await comparison()).findByText('Change 2 of 2')).toBeVisible();
+  await router.navigate(-1);
+  await router.navigate(-1);
   await waitFor(() => {
     expect(address(router)).toMatchObject({ as_of: '2026-03-01', compare: 'bbbbbbbbbbbb' });
   });
-  expect(address(router)['decision']).toBeUndefined();
-  expect(panel.getByText('Change 2 of 2')).toBeVisible();
   // Back leaves the comparison in one step: naming the pair added no entry.
   await router.navigate(-1);
   await waitFor(() => {
@@ -1883,8 +1910,10 @@ it('keeps the decision in view when the day changes before the note could be rea
   await waitFor(() => {
     expect(address(router)['as_of']).toBeDefined();
   });
-  expect(address(router)['decision']).toBeUndefined();
-  expect(address(router)['compare']).toBe(HARBOR_LINES.unstamped);
+  expect(address(router)).toMatchObject({
+    decision: HARBOR_LINES.unstamped,
+    compare: HARBOR_LINES.unstamped,
+  });
   Reflect.deleteProperty(answers, HARBOR_NOTE);
   await user.click(
     again.isConnected ? again : panel.getByRole('button', { name: /try again|retry/i }),
@@ -1918,14 +1947,16 @@ it('keeps a decision that has no change, and its open source, when the day chang
   });
   await user.click((await line()).getByRole('button', { name: 'Harbor sync 2026-02-02' }));
   expect(await (await line()).findByText(/Harbor sync 2026-02-02 · message 2/)).toBeVisible();
-  // A change of day goes through the atlas, which lets go of `decision`.
+  // A change of day goes through the atlas, which keeps the decision and what is compared.
   screen.getByRole('slider', { name: 'View the brain as of' }).focus();
   await user.keyboard('{ArrowLeft}');
   await waitFor(() => {
     expect(address(router)['as_of']).toBeDefined();
   });
-  expect(address(router)['decision']).toBeUndefined();
-  expect(address(router)['compare']).toBe(HARBOR_LINES.unstamped);
+  expect(address(router)).toMatchObject({
+    decision: HARBOR_LINES.unstamped,
+    compare: HARBOR_LINES.unstamped,
+  });
   expect((await line()).getByText('The Harbor courier is Swift')).toBeVisible();
   expect((await line()).getByText(/Harbor sync 2026-02-02 · message 2/)).toBeVisible();
   expect(screen.queryByRole('article', { name: /^Before/ })).toBeNull();

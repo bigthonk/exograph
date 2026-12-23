@@ -87,8 +87,9 @@ the same path in two vaults is two notes.
 **The selection goes along.** `vault`, `note`, `decision`, `line`, `source` and
 `as_of` are the selection. They mean the same in every view that shows it, today
 the Atlas and the Inspector. (`decision` and `source` come from the selection
-contract, `design/second-mind/SELECTION.md`; no view writes them yet, and the
-frame only passes them on.)
+contract, `design/second-mind/SELECTION.md`. No view writes `decision` yet: the
+frame passes it on, and the Atlas keeps it while the note and the line stay. The
+Atlas's comparison writes `source`.)
 
 - The sidebar, the tab bar, the `g` chords and the palette's Go to rows open
   such a view on what is selected. The other parameters stay with their view.

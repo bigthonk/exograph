@@ -14,7 +14,7 @@ export interface ComparisonAddress {
   at: AtlasLocation;
   /**
    * The selection contract's `decision`: the id of the first line of the decision in
-   * view. The atlas does not read it; the comparison starts from it when it is there.
+   * view. The atlas only keeps it; the comparison starts from it when it is there.
    */
   decision: string | null;
   /**
@@ -79,7 +79,5 @@ export function useComparisonAddress(): ComparisonAddress {
     },
     [navigate, pathname, search],
   );
-  // An empty value names no decision, as for the other parameters of the selection.
-  const decision = useMemo(() => new URLSearchParams(search).get('decision') || null, [search]);
-  return { at, decision, from, set, mark };
+  return { at, decision: at.decision, from, set, mark };
 }
