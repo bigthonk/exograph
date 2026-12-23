@@ -6,6 +6,7 @@ import { useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Page } from '../components/Page';
 import { ErrorState, LoadingState } from '../components/states';
+import { useMemoryRefresh } from '../live/useMemoryRefresh';
 
 function Card({
   title,
@@ -109,6 +110,8 @@ function Repositories({ status }: { status: StatusResult }) {
 export default function StatusPage() {
   const session = useReadySession();
   const status = useToolQuery('status', { verbosity: 'detailed' });
+  // The counts follow a write made elsewhere while the page is open.
+  useMemoryRefresh(status.refresh);
   const author = status.data?.author;
   return (
     <Page

@@ -1027,11 +1027,11 @@ and the line text. Filters: agent, vault, provenance, date.
 A row opens the inspector on that line, and so does "What it had read": what
 was served to the session is the Why panel's last section.
 
-When M4 lands, a live event that carries `write` makes the page re-fetch
-`GET /api/activity?since=<last t>` and merge the rows. Activity rows are
-not built from the event, because the event carries no line text. A
-second tab, Trace, lists every tool call. Section 8.6 covers the live
-path.
+A write made while the page is open joins the list: the page reads the
+rows it shows again, as section 8.6 says of a page left open, and keeps
+them on screen meanwhile. Activity rows are not built from the event,
+because the event carries no line text. A second tab, Trace, lists every
+tool call. Section 8.6 covers the live path.
 
 **Review Inbox** is the triage queue. Three groups:
 
@@ -1160,6 +1160,67 @@ apart (800ms after a write). Replay does not call the tools again; it
 redraws recorded events.
 
 stdio and HTTP agents both appear, because the server records both.
+
+**A page left open.** An assistant in another window writes while the
+page is open, so no view goes on showing what it read before the write.
+The frame's stream is open on every view, whether Live is on or not, and
+it tells the views to read again:
+
+- after each successful write it delivers once the stream is open,
+  whatever the drawer lists (a paused list, a chosen session), and after
+  a write of the last 15 seconds in the history loaded before that,
+  which the index may not have shown a page opened just after it;
+- when the stream may have missed one: after `gap`, after `reset`, and
+  when a lost stream opens again;
+- when the window gets the focus or the tab is shown again. This covers
+  writes the stream does not deliver: another person's into a shared
+  vault, and the viewer's own from another tab unless "Show my own
+  calls" is on.
+
+A write does not reach the index at once (section 8.4), so the views read
+250ms, 2s, 6s and 15s after a write, and once, 250ms later, for the other
+reasons. These readings are at least a second apart (section 12). A
+hidden page reads nothing, and reads once when it is shown again. A write
+the index takes longer than 15s to show is read at the next of these
+reasons.
+
+A reading is quiet. What the view shows stays until the answer arrives,
+there is no loading state, and a reading that fails changes nothing on
+screen and shows no error. (The Atlas keeps a `Retry-After` for all its
+requests, spec 9, so a vault opened within that time loads only after
+it.) An answer that says what is shown already changes nothing
+the person sees. Selection, the row of a list the person moved to, scroll
+position, filters, an open dialog and anything typed stay as they are. A
+view reads nothing again while its first answer is still on its way,
+which brings the news itself, or while it shows a failure: Retry stays
+the person's, and a `Retry-After` delay is kept. When a reading itself is
+refused with `Retry-After`, no view reads again before that time. A
+reading that comes while the view's earlier one is still on its way is
+left out, so a slow answer is not started over for as long as writes go
+on landing.
+
+Where a view holds its readings (a composer, a Resume draft in use), a
+reading of the note or the list already on its way when the hold begins
+is called off, and one reading follows when the hold ends, in the
+schedule like any other. A composer closes with its write. A Resume draft
+can stay in use for as long as the page is open, so once a reading has
+been left out the Inspector says beside the draft: "This note may have
+changed since it was read. Reading it again clears the draft if it has."
+with the action Read again. It says so until a reading has landed. That
+reading is the person's: the button is busy while it is on its way, a
+failure of it is said in the same place, and after a `Retry-After` the
+button waits that long. When it lands the focus goes to Resume.
+
+| View | Read again |
+|---|---|
+| Atlas, and the welcome page of an empty memory | The overview, then each vault drawn; the selected note's lines and links. The first note ends the welcome page. |
+| Inspector | The note, as far as it was read: a note the person stopped stays stopped. A line that was replaced says so, and the new line is listed. Nothing is read under an open composer or a Resume draft that is unfolded or edited; one reading follows when they close, if one was left out. The paged lists of a line's links are not read again. |
+| Search | The search shown, as many pages as were read. The field is not touched, and the selected hit stays selected when a new hit ranks above it or its file changed. |
+| Activity, Review | As many rows as are shown, a page at least and 200 at most; a new row joins at the top and the rows it pushes down stay. Review's counts and its sidebar badge. The inbox reads nothing under an open composer, and once when it closes if a reading was left out. |
+| Status | The counts. |
+
+The Briefing is not read again by itself: a reading of a project is many
+calls and settles the day of the last visit. Its Read again control stays.
 
 If the event stream drops, the drawer says "Live connection lost" and
 retries with backoff of 1s, 2s, 4s, up to 15s. The atlas stays usable.
@@ -1822,7 +1883,8 @@ failures stay 401, 413, 415, 429 and 503.
   contrast of the token sheet, palette keyboard, focus
   restore, atlas level of detail at 1,000 notes, scrubber disabling
   writes, composer sending `#stated` and `expected_checksum`, event
-  filtering, and the empty, loading and error states of each view.
+  filtering, a page left open while the memory is written to, and the
+  empty, loading and error states of each view.
 
 ## 18. Contract changes this UI needs
 

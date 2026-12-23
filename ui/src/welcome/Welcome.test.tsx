@@ -3,7 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
+import { answerFromWorld, makeFixtureWorld } from '../atlas/fixture';
 import { graphClient, quietCanvas, renderApp } from '../atlas/test-helpers';
+import { publishMemoryChange } from '../live/changes';
 import { SESSION, STATUS, fakeClient } from '../test/fixtures';
 
 const fresh = {
@@ -437,4 +439,61 @@ it('offers hosted guidance without local commands or a write action for a reader
   await userEvent.keyboard('{Escape}');
   await userEvent.click(screen.getByRole('button', { name: 'Bring notes' }));
   expect(screen.getByRole('dialog')).toHaveTextContent('Ask the root owner');
+});
+
+it('gives way to the Atlas when the first note is saved elsewhere, with no reload', async () => {
+  // An assistant in another window saves the first note while the welcome page is open.
+  let graph: typeof empty | undefined = empty;
+  const client = graphClient({
+    answer: (query) => graph ?? first(query),
+    tools: { status: fresh },
+  });
+  const world = makeFixtureWorld(['eng'], 3);
+  const first = (query: Parameters<typeof answerFromWorld>[1]) => answerFromWorld(world, query);
+  renderApp(client, '/');
+  expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+  const statusCalls = client.calls.filter((call) => call.tool === 'status').length;
+
+  graph = undefined;
+  act(() => {
+    publishMemoryChange('write');
+  });
+
+  await waitFor(
+    () => {
+      expect(screen.queryByText('No notes you can read yet.')).toBeNull();
+    },
+    { timeout: 3000 },
+  );
+  expect(screen.getByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Try the sample' })).toBeNull();
+  // The map answered; the count of sources and repositories was not asked for again.
+  expect(client.calls.filter((call) => call.tool === 'status')).toHaveLength(statusCalls);
+});
+
+it('stays as it is, without a flicker, while nothing has been saved', async () => {
+  const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+  renderApp(client, '/');
+  const heading = await screen.findByText('No notes you can read yet.');
+  const graphs = client.graphCalls.length;
+  const gone = vi.fn();
+  const observer = new MutationObserver(() => {
+    if (!heading.isConnected) gone();
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  act(() => {
+    publishMemoryChange('look');
+  });
+  await waitFor(
+    () => {
+      expect(client.graphCalls.length).toBeGreaterThan(graphs);
+    },
+    { timeout: 3000 },
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  observer.disconnect();
+  expect(gone).not.toHaveBeenCalled();
+  expect(screen.getByText('No notes you can read yet.')).toBeVisible();
 });

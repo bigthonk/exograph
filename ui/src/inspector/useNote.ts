@@ -1,13 +1,16 @@
 // One note for the inspector: `read` at `detailed`, and, when the answer is truncated,
 // the next span from `next`, until the note is complete or the person stops (design
 // spec 8.3). A reload re-reads from the start and keeps showing the note it had until
-// the new one is complete, so waiting for the index after a write does not flicker.
+// the new one is complete, so waiting for the index after a write does not flicker. A
+// refresh, for a memory that changed under the open page, does the same but reads no
+// further than the person had the note read, and keeps the note shown if it fails.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ApiError } from '../api/client';
 import type { ReadArgs, ReadResult } from '../api/generated';
 import { useApi } from '../app/session-context';
+import { quietFailure } from '../live/changes';
 
 /**
  * The note to read. `read` takes no `as_of` for a note: the inspector reads it whole
@@ -26,7 +29,7 @@ export interface NoteQuery {
   loading: boolean;
   /** More spans are being read. */
   continuing: boolean;
-  /** A read is in flight (the first span, a next span, or a reload). */
+  /** A read is in flight (the first span, a next span, or a reload), a refresh aside. */
   busy: boolean;
   /** The note has more lines than were read, and the person stopped reading. */
   paused: { next: [number, number] } | undefined;
@@ -36,7 +39,23 @@ export interface NoteQuery {
   stop: () => void;
   /** Re-reads the note from the start. */
   reload: () => void;
+  /**
+   * Re-reads the note in the background, when it is shown and no other read is in
+   * flight: whole, or as far as the person had it read before stopping. The note shown
+   * stays until the new one has arrived, and stays if the read fails.
+   */
+  refresh: () => void;
+  /** A refresh is reading behind the note shown. */
+  refreshing: boolean;
+  /** Calls that refresh off: the note shown stays, and a later refresh starts afresh. */
+  cancelRefresh: () => void;
+  /** How many refreshes have landed: the note shown is as the server had it then. */
+  refreshes: number;
+  /** Why the last refresh failed, if it did: the page shows it only where the person asked. */
+  refreshError: ApiError | undefined;
 }
+
+const NO_READS: ReadResult[] = [];
 
 function argsFor(target: NoteTarget, lines?: [number, number]): ReadArgs {
   return {
@@ -50,7 +69,14 @@ function argsFor(target: NoteTarget, lines?: [number, number]): ReadArgs {
 export function useNote(target: NoteTarget): NoteQuery {
   const api = useApi();
   const key = JSON.stringify([target.note, target.vault ?? null]);
-  const [generation, setGeneration] = useState(0);
+  // Each reload or refresh is a new run. A refresh reads at most `spans` spans (as many
+  // as a stopped note had; no limit for a whole one), and shows neither itself nor a
+  // failure.
+  const [asked, setAsked] = useState<{ generation: number; spans: number | undefined }>({
+    generation: 0,
+    spans: undefined,
+  });
+  const { generation } = asked;
   // What is shown: the last complete (or stopped) read of this key.
   const [shown, setShown] = useState<{ key: string; reads: ReadResult[] } | null>(null);
   // The read in progress.
@@ -60,6 +86,8 @@ export function useNote(target: NoteTarget): NoteQuery {
     reads: ReadResult[];
     error: ApiError | undefined;
     done: boolean;
+    /** A refresh: the most spans to read. */
+    quiet: number | undefined;
   } | null>(null);
 
   const current = run?.key === key && run.generation === generation ? run : null;
@@ -71,15 +99,21 @@ export function useNote(target: NoteTarget): NoteQuery {
     (last === undefined || (last.truncated && last.next !== undefined));
   const nextLines = last?.truncated ? last.next : undefined;
   const spans = current?.reads.length ?? 0;
+  const quietRun = current?.quiet !== undefined;
 
   // Start a run for a new key or a reload.
   if (current === null && (run?.key !== key || run.generation !== generation)) {
-    setRun({ key, generation, reads: [], error: undefined, done: false });
+    // A refresh belongs to the note it was asked on: another note reads whole.
+    const quiet = run?.key === key ? asked.spans : undefined;
+    setRun({ key, generation, reads: [], error: undefined, done: false, quiet });
   }
 
+  // The read on its way, to end it at once when it is called off.
+  const reading = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!wantsMore) return;
     const controller = new AbortController();
+    reading.current = controller;
     const parsed = JSON.parse(key) as [string, string | null];
     const request = argsFor(
       { note: parsed[0], vault: parsed[1] ?? undefined },
@@ -91,12 +125,14 @@ export function useNote(target: NoteTarget): NoteQuery {
         setRun((r) => {
           if (r?.key !== key || r.generation !== generation) return r;
           const reads = [...r.reads, read];
-          const done = !(read.truncated && read.next);
+          const done =
+            !(read.truncated && read.next) || (r.quiet !== undefined && reads.length >= r.quiet);
           return { ...r, reads, done };
         });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
+        if (quietRun) quietFailure(error);
         setRun((r) =>
           r?.key === key && r.generation === generation ? { ...r, error: error as ApiError } : r,
         );
@@ -105,40 +141,97 @@ export function useNote(target: NoteTarget): NoteQuery {
     return () => {
       controller.abort();
     };
-    // `nextLines` and `current` follow from `spans`, `key` and `generation`.
+    // `nextLines`, `current` and `quietRun` follow from `spans`, `key` and `generation`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, key, generation, spans, wantsMore]);
 
   // A finished or stopped run becomes what is shown.
+  const [refreshes, setRefreshes] = useState(0);
   const settled = current !== null && current.reads.length > 0 && current.done;
   if (settled && (shown?.key !== key || shown.reads !== current.reads)) {
     setShown({ key, reads: current.reads });
+    if (current.quiet !== undefined) setRefreshes(refreshes + 1);
   }
 
+  const shownReads = shown?.key === key ? shown.reads : NO_READS;
+  // A refresh still reading behind the note shown, or one that failed.
+  const behindNow =
+    current !== null &&
+    current.quiet !== undefined &&
+    (!current.done || current.error !== undefined) &&
+    shownReads.length > 0;
+  // The rest is read as the person asked: to the end, and in view. A refresh still
+  // reading behind the note shown, or one that failed, gives way: the rest is read on
+  // from what is shown, and that refresh's failure was never the person's to see.
   const resume = useCallback(() => {
-    setRun((r) => (r ? { ...r, done: false } : r));
-  }, []);
+    // Its read on its way is ended now: an answer that came before the next render
+    // would be added to the spans shown.
+    if (behindNow) reading.current?.abort();
+    setRun((r) => {
+      if (!r) return r;
+      const behind =
+        r.quiet !== undefined && (!r.done || r.error !== undefined) && shownReads.length > 0;
+      return behind
+        ? { ...r, reads: shownReads, error: undefined, done: false, quiet: undefined }
+        : { ...r, done: false, quiet: undefined };
+    });
+  }, [shownReads, behindNow]);
   const stop = useCallback(() => {
     setRun((r) => (r ? { ...r, done: true } : r));
   }, []);
   const reload = useCallback(() => {
-    setGeneration((g) => g + 1);
+    setAsked((a) => ({ generation: a.generation + 1, spans: undefined }));
   }, []);
 
-  const shownReads = shown?.key === key ? shown.reads : [];
   // Before the first full read, show the spans as they come.
   const reads = shownReads.length > 0 ? shownReads : (current?.reads ?? []);
-  const stoppedEarly =
-    current !== null && current.error === undefined && last?.truncated === true && last.next;
+  // A refresh still reading, or one that failed: the page is as the note shown has it.
+  const background = behindNow;
+  const lastShown = shownReads[shownReads.length - 1];
+  const stoppedAt = background
+    ? lastShown?.truncated
+      ? lastShown.next
+      : undefined
+    : current !== null && current.error === undefined && current.done && last?.truncated
+      ? last.next
+      : undefined;
+  // A refresh starts from a note that is shown and at rest, or from a refresh that
+  // failed. A note read to its end is read whole again; a stopped one, as far as it was.
+  const atRest =
+    current !== null &&
+    (background ? current.error !== undefined : current.done && current.error === undefined) &&
+    reads.length > 0;
+  const limit = stoppedAt ? reads.length : Number.POSITIVE_INFINITY;
+  const refresh = useCallback(() => {
+    if (atRest) setAsked((a) => ({ generation: a.generation + 1, spans: limit }));
+  }, [atRest, limit]);
+  const refreshing = background && current.error === undefined;
+  const cancelRefresh = useCallback(() => {
+    if (!refreshing) return;
+    // Its read on its way is ended now, not at the next render: an answer in between
+    // would be added to the spans shown. The run ends where the note shown ends.
+    reading.current?.abort();
+    setRun((r) =>
+      r && r.quiet !== undefined && !r.done && r.error === undefined && shownReads.length > 0
+        ? { ...r, reads: shownReads, done: true, quiet: undefined }
+        : r,
+    );
+  }, [shownReads, refreshing]);
+  const error = background ? undefined : current?.error;
   return {
     reads,
-    error: current?.error,
-    loading: reads.length === 0 && current?.error === undefined,
-    continuing: wantsMore && spans > 0,
-    busy: wantsMore,
-    paused: stoppedEarly && current.done && last.next ? { next: last.next } : undefined,
+    error,
+    loading: reads.length === 0 && error === undefined,
+    continuing: wantsMore && spans > 0 && !background,
+    busy: wantsMore && !background,
+    paused: stoppedAt ? { next: stoppedAt } : undefined,
     resume,
     stop,
     reload,
+    refresh,
+    refreshing,
+    cancelRefresh,
+    refreshes,
+    refreshError: background ? current.error : undefined,
   };
 }

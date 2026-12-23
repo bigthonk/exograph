@@ -222,6 +222,21 @@
       "areas": ["accessibility"]
     },
     {
+      "file": "open-page.e2e.ts",
+      "title": "a page left open while an assistant writes › the welcome page gives way to the first note an assistant saves",
+      "areas": ["live activity", "graph"]
+    },
+    {
+      "file": "open-page.e2e.ts",
+      "title": "a page left open while an assistant writes › the Inspector lists an assistant’s new line and stops calling the replaced one current",
+      "areas": ["live activity", "attribution"]
+    },
+    {
+      "file": "open-page.e2e.ts",
+      "title": "a page left open while an assistant writes › Search and Activity show an assistant’s write made while they are open",
+      "areas": ["live activity", "search", "attribution"]
+    },
+    {
       "file": "permissions.e2e.ts",
       "title": "a person who cannot read a vault sees nothing of it › in the page and in every /api/* answer the page receives, while alice’s agent works",
       "areas": ["access"]

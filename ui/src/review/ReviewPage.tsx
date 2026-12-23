@@ -14,9 +14,11 @@ import { Button } from '../components/Button';
 import { InboxIcon } from '../components/icons';
 import { Page } from '../components/Page';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
+import { useKeptRow } from '../components/useKeptRow';
 import { usePagedList } from '../components/usePagedList';
 import { canWriteTo } from '../compose/access';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
+import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import {
   CategoryTag,
   DriftChip,
@@ -30,6 +32,7 @@ import {
 } from '../provenance';
 import {
   KIND_WORDS,
+  PAGE,
   REVIEW_CHANGED,
   REVIEW_KINDS,
   isReviewKind,
@@ -228,18 +231,24 @@ export default function ReviewPage() {
   const kind = isReviewKind(raw) ? raw : undefined;
   const fetchPage = useMemo(() => reviewPages(api), [api]);
   const query = useMemo(() => (kind ? { kind } : {}), [kind]);
-  const queue = usePagedList(query, fetchPage, { keyOf: itemKey });
-  const { counts, refresh: refreshCounts } = useReviewCounts(api);
-
   const [triage, setTriage] = useState<{ key: string; item: ReviewItem; kind: TriageKind } | null>(
     null,
   );
+  const queue = usePagedList(query, fetchPage, { keyOf: itemKey, pageSize: PAGE });
+  const {
+    counts,
+    refresh: refreshCounts,
+    refreshQuietly: refreshCountsQuietly,
+  } = useReviewCounts(api);
+
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [announcement, setAnnouncement] = useState('');
-  const [active, setActive] = useState(0);
   const links = useRef<Array<HTMLAnchorElement | null>>([]);
 
   const items = queue.items;
+  // An item that joins or leaves above the row the person moved to does not move it to a
+  // neighbour.
+  const [active, setActive] = useKeptRow(items, itemKey);
   const waiting = items.some((i) => {
     const p = pending[itemKey(i)];
     return p !== undefined && !p.stalled;
@@ -290,6 +299,19 @@ export default function ReviewPage() {
       controller.abort();
     };
   }, [waiting, api, refreshCounts]);
+
+  // A write made elsewhere while the inbox is open: an assistant's new inference joins
+  // the queue, and a line it replaced leaves. The badge follows the same signal itself.
+  // Not under an open composer: the queue stays as the person saw it when they chose
+  // the item, and is read once when the composer closes.
+  useMemoryRefresh(
+    () => {
+      queue.refreshQuietly();
+      refreshCountsQuietly();
+    },
+    triage !== null,
+    { onItsWay: queue.refreshingQuietly, callOff: queue.cancelQuiet },
+  );
 
   const move = (step: number) => {
     if (items.length === 0) return;
