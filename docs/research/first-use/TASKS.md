@@ -50,7 +50,7 @@ rely on the answer.
 
 ## Card 4
 
-You hear that the date has changed: **the Juniper beta now opens on Thursday 11 March
+You are still there when you hear that the date has changed: **the Juniper beta now opens on Thursday 11 March
 2027.**
 
 Do what you would do so that later conversations are right. Say when you think that is

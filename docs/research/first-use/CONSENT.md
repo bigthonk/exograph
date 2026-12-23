@@ -20,8 +20,8 @@ reached a stable release. We will show you how to remove it.
 **What to know first.**
 
 - The program saves notes as files on your computer. The study adds no tracking to it.
-- Your assistant may also save the invented facts of the session in a memory of its own.
-  We will help you find and delete them.
+- Your assistant may keep what you type, as it does in any conversation. We will show you
+  how to delete what the session left there.
 - Your assistant sends what you type, and what it reads from the notes, to the company that
   runs it, under your own account and terms. The session uses a small part of your
   allowance with it, or may cost you a little.

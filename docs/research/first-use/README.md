@@ -72,5 +72,6 @@ anywhere from 7% to 65% (95% interval). Report counts, never percentages of user
 not call one arm better than the other.
 
 Other limits: people try harder when watched; the demo comes first and teaches the idea of
-a correction before anyone meets it in their own memory; and knowing about the day-seven
+a correction before anyone meets it in their own memory; "How do you know?" after card 3
+teaches people to ask for a source on card 5; and knowing about the day-seven
 call is itself a reminder.

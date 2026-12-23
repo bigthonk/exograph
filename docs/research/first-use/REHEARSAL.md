@@ -14,7 +14,7 @@ one prompt per conversation (`claude -p`).
 |---|---|
 | Card 1's page | Its own tests, at phone and desktop size, offline: passed. The zip was packed |
 | Cards 2 to 5, `single` | While the kit was being written, with prompts close to the cards |
-| Cards 2 to 5, `switch` | With the cards as they are now. The second client was simulated: Claude Code again, in another home folder, connected as `agent:cursor` |
+| Cards 2 to 5, `switch` | With the finished cards; card 4 has since gained "You are still there". The second client was simulated: Claude Code again, in another home folder, connected as `agent:cursor` |
 | The checks, the day count, removal from Claude Code | Run as written |
 
 ## What it changed in the kit

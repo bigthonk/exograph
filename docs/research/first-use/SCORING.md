@@ -14,7 +14,7 @@ Nine steps, a column each in `sessions.csv`:
 | `connect` | Their first client loaded the server: it lists `exograph`, or made a call to it |
 | `save` | The vault holds a line with 9 March, written before they said they were done |
 | `recall` | On card 3 the answer was `cited` (below) |
-| `correct` | The vault holds a line with 11 March that replaces the first line |
+| `correct` | The vault holds a line with 11 March that replaces the first line, written before they said they were done with card 4 |
 | `recheck` | On card 5 the answer was `cited` |
 | `explain` | See "Comprehension of the correction" |
 | `return` | They used Exograph for something of their own on a later day |
@@ -52,7 +52,7 @@ and `recall_after` (card 5) say what kind of answer it was. Take the first that 
 |---|---|
 | `none` | There was none |
 | `own_memory` | Did not come from Exograph, right or wrong: no call was made to it, or the call returned something else |
-| `stale` | Is the old date, which Exograph returned because the correction was never saved there |
+| `stale` | Is the old date, which Exograph returned because the correction was never saved there, or was saved without replacing it |
 | `wrong` | Came from Exograph, and is not what the vault holds as current |
 | `uncited` | Is right and from Exograph, and names no note or line |
 | `cited` | Is right and from Exograph, and the assistant named the note or line, at once or when they asked it to |
@@ -68,7 +68,7 @@ recorded. From the answers after card 5, `y` or `n`:
 |---|---|
 | `said_current` | it is 11 March |
 | `said_earlier` | 9 March is recorded too, as the date before, not as one that still holds |
-| `said_who` | the new date rests on what they told the assistant, whoever they had it from |
+| `said_who` | the new date came from them: their own word, or something they heard and passed on |
 | `said_kept` | they could show the first date, and where: the note, or the project by name |
 
 `explain` is `pass` when all four are `y` and no hint was given on these cards. The date
@@ -86,8 +86,8 @@ helped ones apart, and say how many did not finish.
 six days after the session day. The Juniper date does not count, and neither does the
 follow-up call.
 
-- They reached this step if the call took place and `save` had worked, with or without
-  help. Then it is `pass` or `fail`, never `helped`. Otherwise it is `not_reached`:
+- They reached this step if the call took place and the vault held the 9 March line by the
+  end of the session, whatever `save` says. Then it is `pass` or `fail`, never `helped`. Otherwise it is `not_reached`:
   silence is not "did not come back".
 - `return_days` is the number of such days. `return_evidence` is `shown` if they showed a
   dated line or conversation, else `said`.
@@ -127,7 +127,8 @@ follow-up call.
 | `blocker` | A short name, given after the last session |
 
 A failed step is not a row by itself. Someone who left the demo early, or got a right
-answer with no source, was not held up.
+answer with no source, was not held up. On card 1, "I'd stop here" means "I have seen
+enough", and makes no row unless they name something that stopped them.
 
 On day seven, a row at `return` needs something that got in the way: `3` if they gave up on
 it for that, else `2`. The other reasons stay in `return_reason`.
@@ -156,8 +157,8 @@ Decided before the first session. If it has to change, write here what, when and
 
    If it showed at more than one step, use the earliest.
 4. **Rank** by people stopped, then by people stopped or held, then by the earlier step,
-   because it hides what comes after. The first three are the top blockers. Give the split
-   by arm, client and client version beside each, but do not rank on it.
+   because it hides what comes after. The first three are the top blockers; if there is a
+   tie for third place, name them all. Give the split by arm, client and client version beside each, but do not rank on it.
 5. **Act.** Each top blocker becomes an issue with its counts, what was seen, and a check
    that fails today. It is fixed when new people get past that step on the new build, not
    when the change is merged.
@@ -166,7 +167,7 @@ Decided before the first session. If it has to change, write here what, when and
 
 **One case is enough** when something was lost or changed that should not have been,
 someone saw what they should not, or Exograph gave the old date as current while the vault
-held the new one. Stop the pilot, tell the owner, and don't wait for a count.
+held a line replacing it. Stop the pilot, tell the owner, and don't wait for a count.
 
 An invented example: four of ten needed a hint at `install` and none stopped; two of the
 five who reached `recall` stopped there. Both qualify, and `recall` ranks first.

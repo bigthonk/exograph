@@ -84,7 +84,7 @@ After card 5, with the screen out of sight:
 
 1. What will you tell your colleague?
 2. What is recorded about the opening date now?
-3. If they ask who says so, what do you answer?
+3. What does the record say about where the new date came from?
 4. If someone asked next month how the date came about, what could you show them?
 
 At the end: "What was the hardest part?" and "What would you do next, if I weren't here?"
@@ -104,7 +104,8 @@ grep -rh '^harness:' ~/exograph/vaults      # each client that wrote, with its v
 
 The fourth names the note. Open it to see what was really saved: a line with 9 March, and a
 `[supersedes]` line with 11 March that points at the first as `[[...#^...]]`. If they chose
-another folder, use that one. Read a client's version from the client itself when it has written nothing.
+another folder, use that one. Read a client's version from the client itself when it has
+written nothing.
 
 **A right answer does not prove that Exograph gave it.** Some clients have a memory of
 their own, save the fact there too, and answer from it. For cards 3 and 5, look in the
@@ -119,8 +120,8 @@ To remove it: take the server named `exograph` out of each client (`claude mcp r
 exograph --scope user`, `codex mcp remove exograph`, or its entry in the client's JSON
 settings) and delete the program. `~/exograph` holds their notes: they decide whether to
 delete it. Their assistant may also have put the invented Juniper date in its own memory.
-Whether or not they keep Exograph, offer to help them find and delete that after the
-day-seven call, or now if they prefer.
+Show them now where to find and delete that, whether or not they keep Exograph. Doing it
+after the day-seven call is fine too.
 
 ## Day seven
 
