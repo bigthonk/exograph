@@ -62,6 +62,8 @@ class TheCase(unittest.TestCase):
         late = CASE["correction"]["line"].replace("@effective:2026-02-16 ", "").replace(" (2026-02-13)", "")
         self.assertEqual(expected.roles(BEFORE + [late])[IDS["first"]]["to"], "2026-03-10")
         self.assertEqual(expected.search(BEFORE + [late], {"query": "refund limit", "as_of": "2026-03-15"}), [])
+        unstamped = late.replace(" (by:alice 2026-03-10)", "")
+        self.assertIsNone(expected.roles(BEFORE + [unstamped])[IDS["first"]]["to"])
 
     def test_a_line_with_no_stamp_has_no_known_write_time(self):
         with self.assertRaises(ValueError):

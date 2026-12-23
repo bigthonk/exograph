@@ -36,7 +36,7 @@ import expected  # noqa: E402
 import mcp  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
-LIMIT = 120     # seconds for one session or sync: each takes about one
+LIMIT = 120     # seconds for one session or sync: each takes well under one
 
 
 def load():

@@ -42,7 +42,8 @@ def roles(lines):
         old = out[first(REPLACES, l)]
         old["superseded_by"].append(by)
         starts = out[by]["from"] or out[by]["written"]
-        old["to"] = min(old["to"] or starts, starts)
+        if starts:
+            old["to"] = min(old["to"] or starts, starts)
     return out
 
 

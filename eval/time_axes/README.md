@@ -69,7 +69,7 @@ that means the case is out of date.
 
 | What comes back | What it means |
 |---|---|
-| `hits: []` and no `skipped` | For a question about effective dates, no results: no matching line is valid on that day. It does not say that nothing was recorded. The supplier's line exists, but has neither an effective range nor an observation date, so no `as_of` finds it |
+| `hits: []` and no `skipped`, `unindexed` or `partial` | For a question about effective dates, no results: no matching line is valid on that day. It does not say that nothing was recorded. The supplier's line exists, but has neither an effective range nor an observation date, so no `as_of` finds it |
 | `hits: []` with `skipped: [{scope: notes, filter: as_of}]` | Not asked: `as_of` was a ref or a commit, which says nothing about a note |
 | `invalid_argument` on `as_of` | Not supported: `read` of a note with `as_of`. No tool serves an earlier version of a note |
 | Hits or `hits: []`, for a question about write time | **Not supported, and no warning.** The call answered a question about effective or observation dates. After the correction, `since: 2026-03-01` is empty although the 80 euro line was written in March. The client has to say that the question is unsupported |
@@ -78,7 +78,7 @@ that means the case is out of date.
 
 After the correction, `as_of: 2026-02-10` still gives the 50 euro line, but now with
 `superseded_by` naming the line written on 10 March, and `valid.to` of 16 February. `as_of`
-chooses lines by their range as the vault stands now. It does not hide what was learned
+chooses lines by their range as the vault stands now, as last indexed. It does not hide what was learned
 since. The run checks the pointer at both verbosities, and `valid.to` at `detailed`.
 
 ## Dated examples for the timeline and the briefing
@@ -91,7 +91,7 @@ and, in `DIR/note_append`, one in which the server wrote the correction today.
   from 16 February and as written on 10 March. A view at 20 February is what is now
   recorded as applying then, not what the team believed.
 - **Briefing (#415).** `late` is an observation added late, not a change that starts today.
-  `since` does not find it, so a digest built on `since` has to say that it can miss late
+  A `since` later than 13 February does not find it, so a digest built on `since` has to say that it can miss late
   records. The web UI's `GET /api/activity` does filter by write time, but lists only what
   agents wrote through the server, so not this line, which a person wrote
   (`docs/decisions/2026-12-21-api-activity.md`; not run here).
