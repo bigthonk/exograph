@@ -5,7 +5,7 @@ it) the page lists:
 
 - **Changes**: decisions and replacements that were written down, or started or stopped
   applying, since the last visit. Each says which: written down late, new, in effect from
-  today, starting later, ended, or replaced.
+  today, starting later, written down with no date of effect, ended, or replaced.
 - **Unreviewed inferences**: `#inferred` and `#hunch` lines nobody endorsed or replaced.
 - **Open questions**: `[question]` and `[contradiction]` lines that no line has replaced.
 - **Stale evidence**: lines whose code anchor drifted, or whose cited source is missing.
@@ -58,10 +58,12 @@ range needs no such care: the server answers it in days (`@effective:2026-03` as
 
 A line that no longer applies today says that, whichever date put it in the window:
 "ended" when nothing replaces it, "replaced" when a line does. A replaced line is told
-under the line that replaces it ("Replaces", through a whole chain of replacements), where
-that line is listed. Where it is not (it sits in another folder or vault, or in a note
-that was not read), the replaced line is listed itself, with a link to the line the
-server names: otherwise a project would lose a decision without a word.
+under the line that replaces it ("Replaces", and further back while the lines of the
+chain are changes of the window themselves), where that line is among the changes. Where
+it is not (it sits in another folder or vault, in a note that was not read, or is old news
+itself), the replaced line is listed itself, with a link to the line the server names:
+otherwise a project would lose a decision without a word. A line whose end is still to
+come applies today: it keeps its own card, with a link to the line that will replace it.
 
 ## What it reads, and what it leaves out
 

@@ -324,6 +324,25 @@ describe('a decision replaced from outside the project', () => {
     expect(last?.replaces.map((o) => o.line)).toEqual([LINE.late]);
   });
 
+  it('keeps the card of a line that still applies, when its replacement starts later', async () => {
+    // Written down and in effect on the 10th; the Quay line, written down the same day,
+    // replaces it from 1 April. Until then it is the decision in force.
+    const quay = { vault: VAULT, note: SHIPPING, checksum: 'sha256:0', line_id: LINE.scheduled };
+    const digest = await digestOf(WHOLE, EMPTY, (loaded) =>
+      withLine(loaded, DESK, LINE.desk, (l) => ({
+        ...l,
+        valid: { from: '2026-03-10', to: '2026-04-01' },
+        superseded_by: [quay],
+      })),
+    );
+    const desk = digest.groups.change.find((i) => i.line === LINE.desk);
+    expect(desk?.change).toMatchObject({ kind: 'new', phase: 'current' });
+    expect(desk?.replacedBy).toEqual([{ vault: VAULT, note: SHIPPING, line: LINE.scheduled }]);
+    const later = digest.groups.change.find((i) => i.line === LINE.scheduled);
+    expect(later?.change?.kind).toBe('scheduled');
+    expect(later?.replaces.map((o) => o.line)).toEqual([LINE.desk]);
+  });
+
   it('tells it under its replacement instead, when that is listed', async () => {
     // The 50 euro line was replaced from 16 February by the late correction: in a window
     // that holds both, only the correction is listed, and it names what it replaces.

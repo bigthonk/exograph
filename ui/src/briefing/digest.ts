@@ -210,20 +210,25 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
     (line.category === 'decision' || line.category === 'supersedes') &&
     changeKind(line, window) !== undefined;
 
+  /** Whether a line has an end that is still to come: it applies today, or will. */
+  const endsLater = (line: Pick<ObsLine, 'valid'>) =>
+    line.valid?.to !== undefined && phaseOf(line, window.today) !== 'ended';
+
   const itemOf = (group: Group, entry: Indexed): Item => {
     const { note, line, raw } = entry;
     const id = line.loc.line_id ?? '';
     const replaced = replacedBy.get(lineKey(note.path, id)) ?? [];
-    // And what those replaced in their turn, where they are changes of this window
-    // themselves: such a line is not listed (its replacement is), so what its own card
-    // would have named is named here. The walk stops at a line that is old news, so a
-    // limit replaced every month does not bring a year of them along.
+    // And what those replaced in their turn, where they are changes of this window that
+    // have ended: among the changes such a line is not listed (its replacement is), so
+    // what its own card would have named is named here. On a card of another group this
+    // can repeat what that line's own card says. The walk stops at a line that is old
+    // news, so a limit replaced every month does not bring a year of them along.
     const keyOf = (e: Indexed) => lineKey(e.note.path, e.line.loc.line_id ?? '');
     const chain = [...replaced];
     const met = new Set([lineKey(note.path, id), ...chain.map(keyOf)]);
     for (let at = 0; at < chain.length; at += 1) {
       const earlier = chain[at];
-      if (!earlier || !isChange(earlier.line)) continue;
+      if (!earlier || !isChange(earlier.line) || endsLater(earlier.line)) continue;
       for (const before of replacedBy.get(keyOf(earlier)) ?? []) {
         if (met.has(keyOf(before))) continue;
         met.add(keyOf(before));
@@ -328,10 +333,13 @@ export function buildDigest(loaded: Loaded, window: Window, memory: Memory): Dig
   }
   // A line whose replacement is a change too is told there, as what it replaces: directly,
   // or through the lines between them, which are dropped for the same reason. One whose
-  // replacement is not listed (another folder or vault, a note not read) stays, as
-  // "replaced": the project lost a decision, and nothing else here would say so.
+  // replacement is not among the changes (it is in another folder or vault, in a note not
+  // read, or old news itself) stays, as "replaced": the project lost a decision, and
+  // nothing else here would say so. So does one whose end is still to come: it applies
+  // today, and its own card says what it is and links to the line that will replace it.
   const changes = [...candidates.values()].filter(
     (item) =>
+      (item.record !== undefined && endsLater(item.record)) ||
       !(item.record?.superseded_by ?? []).some(
         (by) =>
           by.vault === scope.vault &&

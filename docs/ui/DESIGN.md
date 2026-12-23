@@ -1174,7 +1174,7 @@ them falls in the window:
 | in the window | no date | Written down |
 | before it, or unknown | from a day in it | Now in effect |
 | any of the above, or until a day in it | ended by today, with no replacement | Ended |
-| any of the above, or until a day in it | ended by today, replaced by a line the briefing does not list | Replaced, with a link to that line |
+| any of the above, or until a day in it | ended by today, replaced by a line that is not among the changes listed | Replaced, with a link to that line |
 
 Write time decides first. A line with no stamp whose effective range does not
 touch the window is not placed: it is counted under "cannot be placed in

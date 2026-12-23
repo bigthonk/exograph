@@ -75,7 +75,7 @@ export type ChangeKind =
   /**
    * One of its dates is in the window, it no longer applies, and a line replaces it. The
    * briefing lists it only when that line is not listed itself (digest.ts): one in
-   * another folder or vault, or in a note that was not read.
+   * another folder or vault, in a note that was not read, or old news itself.
    */
   | 'replaced';
 

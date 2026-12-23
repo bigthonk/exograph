@@ -170,12 +170,17 @@ describe('why a line is in the window', () => {
   });
 
   it('rests on the server answering an effective month as its first day', () => {
-    // `@effective:2026-02 ... (2026-02)` in the desk note, as the server answered it. If
-    // this changes, the capture check fails first, and `place` would need the care for an
-    // effective range that it takes for a stamp.
-    const phones = line(DESK, '1da59de7476e');
-    expect(phones.date).toBe('2026-02');
-    expect(phones.valid).toEqual({ from: '2026-02-01' });
+    // Two facts of the desk note, as the server answered them. If this changes, the
+    // capture check fails first, and `place` would need the care for an effective range
+    // that it takes for a stamp.
+    const desk = HARBOR.reads[`${VAULT}\n${DESK}`]?.lines ?? [];
+    // `@effective:2026-02 ... (2026-01)`: the start is the month's first day, not the
+    // observation date.
+    const phones = desk.find((l) => l.date === '2026-01');
+    expect(phones?.valid).toEqual({ from: '2026-02-01' });
+    // `... (2026-02)` with no `@effective`: the observation month stands in, as a day too.
+    const floor = desk.find((l) => l.date === '2026-02');
+    expect(floor?.valid).toEqual({ from: '2026-02-01' });
   });
 
   it('says that a line no longer applies, whichever date put it in the window', () => {
