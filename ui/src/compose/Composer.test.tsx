@@ -866,7 +866,7 @@ describe('write errors', () => {
       checksum: NEW_CHECKSUM,
       write_id: 'w',
       author: LINES[0]?.author ?? ({} as never),
-      written: [],
+      written: [{ line: 13, line_id: 'abcabcabcabc' }],
     });
     await waitFor(() => {
       expect(onDone).toHaveBeenCalled();

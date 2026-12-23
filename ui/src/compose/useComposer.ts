@@ -39,7 +39,13 @@ export type NoteState =
   | { state: 'idle' }
   | { state: 'checking' }
   /** `known`: the title is the note's; else it is its path's, and a part was not read. */
-  | { state: 'existing'; title: string; known: boolean }
+  | {
+      state: 'existing';
+      title: string;
+      known: boolean;
+      /** The line the draft is about is not in the note any more, as the request had it. */
+      gone: boolean;
+    }
   | { state: 'create' }
   | { state: 'failed'; problem: ServerProblem };
 
@@ -164,7 +170,7 @@ export interface DraftChange extends NoteChange {
   when: 'opened' | 'stale' | 'lost';
 }
 
-/** Whether an answer to an append says what it wrote; the client takes any object for one. */
+/** Whether an answer to an append names the one line it wrote; the client takes any object for one. */
 function saysWhatItWrote(answer: AppendResult): boolean {
   const result: { [K in keyof AppendResult]?: unknown } = answer;
   const author = result.author as { actor?: unknown } | null | undefined;
@@ -173,7 +179,12 @@ function saysWhatItWrote(answer: AppendResult): boolean {
     typeof result.note === 'string' &&
     typeof author?.actor === 'string' &&
     Array.isArray(result.written) &&
-    result.written.every((w: { line_id?: unknown } | null) => typeof w?.line_id === 'string')
+    result.written.length === 1 &&
+    result.written.every(
+      (w: { line_id?: unknown } | null) => typeof w?.line_id === 'string' && w.line_id !== '',
+    ) &&
+    (result.text === undefined ||
+      (Array.isArray(result.text) && result.text.every((t) => typeof t === 'string')))
   );
 }
 
@@ -198,6 +209,9 @@ function surelyRefused(error: unknown): boolean {
     ((error.status >= 400 && error.status < 500) || error.status === 503)
   );
 }
+
+/** How a session given up while it opened ends: by the person, not by the network. */
+const CLOSED = new DOMException('closed', 'AbortError');
 
 const STALE = new ApiError(409, 'stale_checksum', 'The note changed since it was read.');
 
@@ -257,10 +271,8 @@ export function useComposer(
   // Once a save of a note did not go through: the note as the person last knew it, which
   // is what the next save compares with. It moves on only when a comparison was shown,
   // unlike `seen`, which any lookup moves.
-  // `partly` is the checksum of a text that could only be compared in part.
-  const owed = useRef(
-    new Map<string, { base: Seen; when: 'stale' | 'lost'; partly?: string | null }>(),
-  );
+  // `partly` is what was read of a text that could only be compared in part.
+  const owed = useRef(new Map<string, { base: Seen; when: 'stale' | 'lost'; partly?: Seen }>());
   const lookup = useRef<AbortController | null>(null);
 
   // The line to replace, when the caller knew of no replacement for it.
@@ -307,7 +319,7 @@ export function useComposer(
       if (epoch.current !== mine || finished.current) {
         // Given up while it opened: the person left, or StrictMode remounted.
         void transport.close(id);
-        throw new DOMException('closed', 'AbortError');
+        throw CLOSED;
       }
       session.current = { id, used: Date.now() };
       return id;
@@ -366,6 +378,11 @@ export function useComposer(
           state: 'existing',
           title: title ?? noteTitle(new Map(), path),
           known: title !== undefined || whole.complete,
+          gone:
+            whole.complete &&
+            asked.raw !== undefined &&
+            found.checksum !== asked.checksum &&
+            !holdsLine(whole.text, asked.raw),
         });
         applyDraft((x) => ({ ...x, noteMode: 'existing', checksum: found.checksum }));
         return found.checksum;
@@ -383,7 +400,7 @@ export function useComposer(
         throw error;
       }
     },
-    [transport, applyDraft],
+    [transport, applyDraft, asked],
   );
 
   // Opening the composer opens its write session, which first reads the target note.
@@ -417,7 +434,7 @@ export function useComposer(
           setPhase('ready');
         },
         (error: unknown) => {
-          if (!live || (error instanceof DOMException && error.name === 'AbortError')) return;
+          if (!live || error === CLOSED) return;
           setOpenProblem(describeWriteError(error, draftRef.current.vault) satisfies ServerProblem);
           setPhase('ready');
         },
@@ -475,6 +492,10 @@ export function useComposer(
       const of = placeOf(confirmed);
       // Asked again after every wait: the person may have cancelled meanwhile.
       const left = () => finished.current;
+      // `cancel` aborts it, so a long note is not read on for nobody.
+      const reading = new AbortController();
+      lookup.current?.abort();
+      lookup.current = reading;
       const due = owed.current.get(of);
       const base = due?.base ?? seen.current;
       setPhase('appending');
@@ -489,9 +510,7 @@ export function useComposer(
         // not read they do not know: the next save tries to read it once more.
         owed.current.set(
           of,
-          now.complete
-            ? { base: now, when: 'stale' }
-            : { base, when: change.when, partly: now.checksum },
+          now.complete ? { base: now, when: 'stale' } : { base, when: change.when, partly: now },
         );
         return change;
       };
@@ -508,20 +527,25 @@ export function useComposer(
         // it; a note that changed meanwhile is handled as stale_checksum.
         const idle = session.current ? Date.now() - session.current.used : Infinity;
         let id = session.current?.id;
-        const partly = due?.partly !== undefined;
+        const partly = due?.partly;
         if (id === undefined || idle > SESSION_REFRESH_MS || partly) {
           if (id === undefined || idle > SESSION_REFRESH_MS) {
             dropSession(true);
             id = await ensureSession();
           }
-          await readNote(id);
+          await readNote(id, reading.signal);
           if (left()) return undefined;
         }
         const now = seen.current;
         if (now?.of !== of) throw new Error('The note was not read, so nothing was sent.');
         const known = confirmed.noteMode === 'create' ? null : confirmed.checksum;
-        // Told that a part cannot be read, and it still cannot: saving is their answer.
-        const answered = partly && !now.complete && now.checksum === due.partly;
+        // Told that a part cannot be read, and still no more of it can: saving is their
+        // answer. Any more that could be read is compared first.
+        const answered =
+          partly !== undefined &&
+          !now.complete &&
+          now.checksum === partly.checksum &&
+          partly.text.startsWith(now.text);
         if (now.checksum !== known || (due && !answered && now.checksum !== due.base.checksum)) {
           tell(describeWriteError(STALE, confirmed.vault), compared());
           return undefined;
@@ -573,7 +597,7 @@ export function useComposer(
           // Reload the note and keep the draft (spec 8.4).
           try {
             const id = await ensureSession();
-            const checksum = await readNote(id);
+            const checksum = await readNote(id, reading.signal);
             if (left()) return undefined;
             if (!made) change = compared();
             else if (typeof checksum === 'string') {

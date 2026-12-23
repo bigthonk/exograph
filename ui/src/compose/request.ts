@@ -63,7 +63,7 @@ export async function loadComposeRequest(
 }
 
 /** The most replacements followed from an old line to the current one. */
-const MAX_REPLACED = 100;
+export const MAX_REPLACED = 100;
 
 /**
  * As `loadComposeRequest`, for the line that holds now: a replacement may itself have been
@@ -75,24 +75,23 @@ export async function loadCurrentRequest(
   place: LinePlace,
   signal?: AbortSignal,
 ): Promise<ComposeRequest> {
+  const unfollowed = (why: string) =>
+    new ApiError(409, 'ambiguous', `${why} Search for the version that holds now instead.`);
   const been = new Set<string>();
   let request = await loadComposeRequest(api, kind, place, signal);
-  while (been.size < MAX_REPLACED) {
+  for (let hops = 0; ; hops += 1) {
     been.add(request.line?.loc.line_id ?? '');
     const by = (request.line?.superseded_by ?? []).flatMap((l) =>
-      l.line_id !== undefined && !been.has(l.line_id) ? [{ ...l, line_id: l.line_id }] : [],
+      l.line_id === undefined ? [] : [{ ...l, line_id: l.line_id }],
     );
-    const latest = by.sort((a, b) => (a.lines?.[0] ?? 0) - (b.lines?.[0] ?? 0)).at(-1);
-    if (!latest) {
-      if (!request.line?.superseded_by?.length) return request;
-      break;
-    }
+    if (by.length === 0) return request;
+    const latest = by
+      .filter((l) => !been.has(l.line_id))
+      .sort((a, b) => (a.lines?.[0] ?? 0) - (b.lines?.[0] ?? 0))
+      .at(-1);
+    if (!latest) throw unfollowed('These lines replace each other.');
+    if (hops === MAX_REPLACED) throw unfollowed('This memory was replaced too many times.');
     const { vault, note, line_id } = latest;
     request = await loadComposeRequest(api, kind, { vault, note, line_id }, signal);
   }
-  throw new ApiError(
-    409,
-    'ambiguous',
-    'The version that holds now could not be found: these lines replace each other. Search for it instead.',
-  );
 }

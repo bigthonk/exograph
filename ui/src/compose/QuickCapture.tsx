@@ -89,7 +89,7 @@ export default function QuickCapture({
   const finish = () => {
     const last = wrote.current;
     // The page may have moved on since: then it stays where the person took it.
-    if (!last || !reopen.shows(last)) onClose();
+    if (!last || reopen.past || !reopen.shows(last)) onClose();
     else {
       const { vault, note } = last;
       const line = last.written[0]?.line_id;

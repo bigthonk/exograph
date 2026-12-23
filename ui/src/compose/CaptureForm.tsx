@@ -261,11 +261,13 @@ export function CaptureForm({
   const lost =
     isNew || openProblem
       ? undefined
-      : change?.when === 'opened' && change.removed.length > 0
-        ? 'gone'
-        : note.state === 'existing' && !note.known
-          ? 'untitled'
-          : undefined;
+      : note.state !== 'existing'
+        ? undefined
+        : note.gone
+          ? 'gone'
+          : note.known
+            ? undefined
+            : 'untitled';
   const waiting =
     closed ??
     (phase === 'opening'
@@ -348,28 +350,32 @@ export function CaptureForm({
   ];
   const summary = openProblem
     ? openProblem.summary
-    : change
-      ? {
-          opened:
-            change.added.length > 0
-              ? 'This memory was replaced before you opened it. Compare before you save.'
-              : change.removed.length > 0
-                ? 'The note changed before you opened it, and no longer holds this memory as you see it.'
+    : lost === 'gone'
+      ? 'The note changed, and no longer holds this memory as you see it. Nothing more was sent. Your draft is kept.'
+      : change
+        ? {
+            opened:
+              change.added.length > 0
+                ? 'This memory was replaced before you opened it. Compare before you save.'
                 : 'The note changed before you opened it, and part of it could not be read. This memory may have been replaced already.',
-          stale:
-            'The note changed since you opened it, so this was not saved. Your draft is kept: compare, then save again.',
-          lost: 'Your earlier try got no answer, and the note has changed since. Nothing more was sent. Your draft is kept: compare before you save again.',
-        }[change.when]
-      : writeProblem
-        ? writeProblem.summary
-        : shown.length > 0
-          ? 'Nothing was saved yet:'
-          : undefined;
+            stale:
+              'The note changed since you opened it, so this was not saved. Your draft is kept: compare, then save again.',
+            lost: 'Your earlier try got no answer, and the note has changed since. Nothing more was sent. Your draft is kept: compare before you save again.',
+          }[change.when]
+        : writeProblem
+          ? writeProblem.summary
+          : shown.length > 0
+            ? 'Nothing was saved yet:'
+            : undefined;
+  // The source the server's reason names, when it names one.
+  const refused = serverControl === 'basis' ? (writeProblem?.message ?? '') : '';
+  const cited = chosen.filter((s) => s.title.trim() !== '' && refused.includes(s.title.trim()));
+  const blamed = cited.length === 1 ? cited[0]?.key : undefined;
   const listed: Problem[] = openProblem
     ? []
     : [
         ...(serverControl && writeProblem && !change
-          ? [{ control: serverControl, message: writeProblem.message }]
+          ? [{ control: serverControl, message: writeProblem.message, source: blamed }]
           : []),
         ...shown,
       ];
@@ -704,7 +710,7 @@ export function CaptureForm({
               listing={listing}
               id={id('source')}
               invalid={of('basis').length > 0}
-              wrong={shown.flatMap((p) => (p.source === undefined ? [] : [p.source]))}
+              wrong={listed.flatMap((p) => (p.source === undefined ? [] : [p.source]))}
               describedBy={described('basis')}
               onChange={setDraft}
             />
