@@ -1,0 +1,160 @@
+"""Offline check of eval/drift_review.md against the portable binary."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import review
+import sample
+
+HERE = Path(__file__).resolve().parent
+BINARY = review.BINARY
+EXPECTED = sample.EXPECTED
+
+
+class ReviewTest(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        sample.isolate_git(work.name)
+        self.root = sample.seed(BINARY, Path(work.name).resolve() / "root", "doubled")
+
+    def cli(self, *args):
+        return subprocess.check_output([
+            sys.executable, HERE / "review.py", "--root", self.root.path, "--binary", BINARY,
+            "--as", "person:ines", *args], encoding="utf-8")
+
+    def report(self, *args):
+        return json.loads(self.cli("--json", *args))
+
+    def test_history(self):
+        want = EXPECTED["decision"]
+        for name, rev in sample.REVISIONS.items():
+            with self.subTest(name=name):
+                self.root.move_to(rev)
+                report = self.report()
+                self.assertFalse(report["incomplete"], report["reasons"])
+                groups = report["groups"]
+                unknown = groups["unresolved"]
+                self.assertEqual([(row["pin"]["anchor"], "head" in row["pin"]) for row in unknown],
+                                 [(p["anchor"], p["has_head"]) for p in EXPECTED["unresolved"]])
+                for row in unknown:
+                    self.assertEqual(row["pin"]["drift"], "unresolved")
+                    self.assertEqual(row["pinned"]["error"], "not_found")
+                self.assertIsNone(unknown[0]["current"])
+
+                rows = groups["changed"] + groups["missing"]
+                state = rev["drift"]["decision"]
+                line_state = rev["drift"]["alternative"]
+                anchors = []
+                if state != "none":
+                    anchors.append(want["anchor"])
+                if line_state != "none":
+                    anchors.append(want["alternative"]["anchor"])
+                if name in ("moved", "removed"):
+                    anchors.append(want["alternative"]["anchor"].replace("#L6-L7", "#L1"))
+                self.assertCountEqual([row["pin"]["anchor"] for row in rows], anchors)
+                for row in rows:
+                    pin = row["pin"]
+                    self.assertEqual(pin["head"], rev["commit"])
+                    self.assertEqual(row["author"]["actor"], want["author"])
+                    self.assertEqual(row["superseded_by"], [])
+                    if row["decision"]["note"] == "delivery.md":
+                        self.assertEqual(pin["basis"], "lines")
+                        self.assertEqual(pin["drift"], line_state)
+                        continue
+                    self.assertEqual(row["decision"]["line_id"], want["line_id"])
+                    self.assertEqual(pin["drift"], state)
+                    self.assertEqual(pin["anchor"], want["anchor"])
+                    self.assertEqual(row["pinned"]["text"], want["pinned_text"])
+                    self.assertEqual(row["pinned"]["loc"]["lines"], [6, 7])
+                    if state == "gone":
+                        self.assertIn(row, groups["missing"])
+                        self.assertIsNone(row["current"])
+                    else:
+                        self.assertIn(row, groups["changed"])
+                        self.assertEqual(row["current"]["loc"]["commit"], rev["commit"])
+                        self.assertEqual(row["current"]["loc"]["lines"], [12, 14])
+                        if name == "doubled":
+                            self.assertEqual(row["current"]["text"],
+                                             EXPECTED["correction"]["pinned_text"])
+                            self.assertEqual(unknown[1]["current"], row["current"])
+
+    def test_pages_and_scope(self):
+        whole = self.report()["groups"]
+        rows = {name: [] for name in whole}
+        args = ["--limit", "1"]
+        for i in range(3):
+            page = self.report(*args)
+            self.assertTrue(page["incomplete"])
+            self.assertEqual(page["more"], i < 2)
+            for name, group in page["groups"].items():
+                rows[name].extend(group)
+            args = ["--limit", "1", "--cursor", page["cursor"]]
+        self.assertEqual(rows, whole)
+        self.assertIn("INCOMPLETE", self.cli("--limit", "1"))
+        self.assertEqual(self.report("--path", "retries.md", "--vault", "org")["groups"],
+                         {"changed": [whole["changed"][1]], "missing": [], "unresolved": []})
+        private = self.report("--vault", "person/ines")
+        self.assertFalse(any(private["groups"].values()))
+
+    def test_correction_and_rebuild(self):
+        vault = self.root.path / "vaults"
+
+        def files():
+            return {p: p.read_bytes() for p in vault.rglob("*") if p.is_file()}
+
+        before = files()
+        text = self.cli()
+        for fragment in ("org/retries.md:13 #^36cd3fcafaac by person:mara",
+                         EXPECTED["decision"]["anchor"], "lines 6–7", "lines 12–14",
+                         "return 30 * 2", "UNRESOLVED (2)"):
+            self.assertIn(fragment, text)
+        self.assertNotIn("superseded by", text)
+        self.assertEqual(files(), before)
+
+        correction = json.loads((sample.PROJECT / "demo/decision/correction.json").read_text())
+        written, = self.root.call("theo", "note_append", **correction)["written"]
+        rev = sample.REVISIONS["doubled"]
+        self.root.index(rev)
+        result = self.report()
+        decision, = [row for row in result["groups"]["changed"]
+                     if row["decision"]["note"] == "retries.md"]
+        by, = decision["superseded_by"]
+        self.assertEqual(by["line_id"], written["line_id"])
+        self.assertEqual(decision["valid"]["to"], EXPECTED["correction"]["from"])
+        self.assertIn("superseded by org/retries.md:14", self.cli())
+        shutil.rmtree(self.root.path / "index")
+        self.root.index(rev)
+        self.assertEqual(self.report(), result)
+
+    def test_bounds(self):
+        args = argparse.Namespace(vault=None, path=None, cursor=None, limit=20,
+                                  binary=BINARY, root=self.root.path, identity="person:ines")
+        with patch.object(review, "MAX_ANCHORS", 1), patch.object(review, "MAX_LINES", 1):
+            result = review.review(args)
+        self.assertTrue(result["incomplete"])
+        self.assertEqual(sum(map(len, result["groups"].values())), 1)
+        self.assertIn("code excerpt shortened", result["reasons"])
+        self.assertIn("anchor limit", " ".join(result["reasons"]))
+        for extra in ({"partial": [{}]}, {"unindexed": {"notes": True}},
+                      {"hits": [{"line": {"cut": True, "category": "decision", "anchors": []}}]}):
+            with patch.object(review, "call", return_value={"more": False, "hits": [], **extra}):
+                self.assertTrue(review.review(args)["incomplete"])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=BINARY)
+    BINARY = parser.parse_args().binary.resolve()
+    unittest.main(argv=[sys.argv[0]], verbosity=2)
