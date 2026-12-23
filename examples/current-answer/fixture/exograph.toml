@@ -1,0 +1,19 @@
+# The invented organisation of the fixture vaults. No repository, so nothing is fetched.
+schema       = 2
+organisation = "larch"
+
+[people.alice]
+teams = ["garden", "harbor"]
+
+[people.bob]
+teams = ["garden", "harbor"]
+
+[agents.scout]
+kind  = "ai"
+owner = "person:alice"
+
+# The kinds of the names in the fixture's hand-written stamps.
+[legacy]
+alice = "human"
+bob   = "human"
+scout = "ai"
