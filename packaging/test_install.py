@@ -37,6 +37,8 @@ ORIGINAL_SUMS = {
 
 # The line of the note that both tests write.
 TEAL = "The harbour crane is painted teal."
+# The line of the note that the new version writes after an upgrade.
+QUAY = "The quay is closed on Mondays."
 
 
 def check(ok, *said):
@@ -171,7 +173,7 @@ def upgrade(base, old, new):
     m.sync("--no-fetch")
     m.must_find("teal", "notes", "harbour.md")
     m.must_find("larkspur_total", "code", "lib.rs")
-    m.write("quay.md", "Quay", "The quay is closed on Mondays.")
+    m.write("quay.md", "Quay", QUAY)
     m.sync("--no-fetch")
     m.must_find("Mondays", "notes", "quay.md")
     m.must_find("teal", "notes", "harbour.md")
@@ -179,9 +181,11 @@ def upgrade(base, old, new):
     check([p.read_bytes() for p in kept] == before, "the new version changed the original's files")
 
     # And back: the original still has its index, and finds what it found, with no sync.
+    # The note the rewrite wrote is in the vault, where the original reads it.
     m.install(old)
     m.must_find("teal", "notes", "harbour.md")
     m.must_find("larkspur_total", "code", "lib.rs")
+    check(QUAY in json.dumps(m.call("read", note="quay.md")), "the original does not read the new note")
 
 
 def original_release(base, directory):

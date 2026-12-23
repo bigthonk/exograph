@@ -66,6 +66,9 @@ case "$target" in
 esac
 
 # COPYFILE_DISABLE stops macOS tar from adding ._ metadata files.
-COPYFILE_DISABLE=1 tar -C "$tmp" -czf "$tmp/$stem.tar.gz" "$stem"
-mv -f "$tmp/$stem.tar.gz" "$out/"
+# Written under another name in the same directory, so the rename leaves no half archive.
+part="$out/.$stem.part"
+trap 'rm -rf "$tmp" "$part"' EXIT
+COPYFILE_DISABLE=1 tar -C "$tmp" -czf "$part" "$stem"
+mv -f "$part" "$out/$stem.tar.gz"
 tar -tzvf "$out/$stem.tar.gz"

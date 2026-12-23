@@ -63,7 +63,7 @@ def main():
         out.append("exograph itself is under the Apache License 2.0 (LICENSE). It links the crates below,\n"
                    "each under its own licence. Each crate's licence files follow, as published.\n")
     else:
-        out.append("exograph itself is under the Apache License 2.0 (LICENSE). Its dependencies are\n"
+        out.append("exograph itself is under the Apache License 2.0 (LICENSE). Its Cargo dependencies are\n"
                    "all in its own repository, but for Rust's standard library, which is not listed here.\n")
     rows = sorted((pkgs[i] for i in seen), key=lambda p: (p["name"], p["version"]))
     for p in rows:
