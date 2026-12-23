@@ -11,7 +11,7 @@
 //!     repos/<repo id>/refs/<16 hex>/history-<commit>   exo_history::encode
 //!     repos/<repo id>/refs/<16 hex>/text-<commit>/     exo_text's trigram runs
 //!     vault/index                               exo_notes::codec::encode
-//!     vault/stamp                               the vault files the index was built from
+//!     vault/stamp                               the vault files the index was built from, and which index that is
 //! ```
 //!
 //! `<16 hex>` is the start of the SHA-256 of the full ref name. `state` is written
@@ -115,8 +115,12 @@ pub fn now_unix() -> i64 {
 }
 
 /// Writes `bytes` to `path` through a temporary file beside it and a rename. The
-/// directories it has to make are open to their owner only (0700), and so is the file
-/// (0600), whatever the umask (`docs/CONTRACT.md`, section 1).
+/// temporary name holds the process id (`<name>.<process id>.tmp`): after
+/// `rm -rf index/` two processes can write the same file at once (`Lease::still_held`).
+/// Processes in two containers can have one id. Then a rename can fail, and a session
+/// still takes only the index that the stamp names. The directories it has to make are
+/// open to their owner only (0700), and so is the file (0600), whatever the umask
+/// (`docs/CONTRACT.md`, section 1).
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         if let Err(e) = exo_write::fsio::create_private_dir_all(dir) {
@@ -124,9 +128,11 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
         }
     }
     let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
+    tmp.push(format!(".{}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
     if let Err(e) = write_private(&tmp, bytes) {
+        // What was written of it would stay: the next process has another name.
+        let _ = std::fs::remove_file(&tmp);
         return Err(io(&format!("write {}", tmp.display()), &e));
     }
     if let Err(e) = std::fs::rename(&tmp, path) {

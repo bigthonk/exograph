@@ -10,9 +10,13 @@ use exo_git_rt::Oid;
 use crate::shared::err::{Result, io};
 use crate::shared::store::{RepoState, index_dir, repo_dir, state_magic};
 
-/// Writes a file whole: a temporary file beside it (`<name>.tmp`), renamed into place.
-/// The directories it has to make are open to their owner only (0700), and so is the
-/// file (0600), whatever the umask (`docs/CONTRACT.md`, section 1).
+/// Writes a file whole: a temporary file beside it (`<name>.<process id>.tmp`), renamed
+/// into place. The name holds the process id, because after `rm -rf index/` two
+/// processes can write the same file at once (`Lease::still_held`). Processes in two
+/// containers can have one id. Then a rename can fail, and a session still takes only the
+/// index that the stamp names. The directories it has to make are open to their owner
+/// only (0700), and so is the file (0600), whatever the umask (`docs/CONTRACT.md`,
+/// section 1).
 #[unconfined]
 #[partial]
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -24,11 +28,15 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
         None => {}
     }
     let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
+    tmp.push(format!(".{}.tmp", std::process::id()).as_str());
     let tmp = PathBuf::from(tmp);
     match write_private(&tmp, bytes) {
         Ok(()) => {}
-        Err(e) => return Err(io(format!("write {}", tmp.display()).as_str(), &e)),
+        Err(e) => {
+            // What was written of it would stay: the next process has another name.
+            let _ = std::fs::remove_file(&tmp);
+            return Err(io(format!("write {}", tmp.display()).as_str(), &e));
+        }
     }
     match std::fs::rename(&tmp, path) {
         Ok(()) => Ok(()),

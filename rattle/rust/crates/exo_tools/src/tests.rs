@@ -248,9 +248,10 @@ fn an_index_of_an_earlier_build_is_closed_and_nothing_is_opened_further() {
     let mut root = testkit::root("earlier");
     let config = Config::load(&root.dir).unwrap();
     sync(&root.dir, &config, &SyncOptions::default()).unwrap();
-    // As the earlier build left it, with a temporary file of a run that was stopped.
+    // As the earlier build left it, with a temporary file of a run that was stopped,
+    // under the name this process writes the vault's index by.
     let index = root.dir.join("index");
-    let left = store::vault_index_path(&root.dir).with_extension("tmp");
+    let left = store::vault_index_path(&root.dir).with_extension(format!("{}.tmp", std::process::id()));
     std::fs::write(&left, b"half an index").unwrap();
     for (path, is_dir, _) in modes_under(&index) {
         chmod(&path, if is_dir { 0o755 } else { 0o644 });
@@ -1180,6 +1181,70 @@ fn sync_is_refused_while_another_process_holds_the_lease() {
     assert!(!lease.still_held());
 }
 
+/// `rm -rf index/` takes the lease file with it, so for a moment a server that was
+/// indexing and the `sync` that rebuilds the index write the same two files. When the
+/// server's index lands between the index and the stamp of the `sync`, an index that lacks
+/// the latest note sits beside a stamp that describes it.
+#[test]
+fn an_index_beside_the_stamp_of_another_is_not_used_and_is_written_again() {
+    let (root, config) = synced("pair");
+    // Whether a session opened now reads the stored index, and the notes it counts.
+    let opened = || {
+        let mut notes = crate::notes::NotesState::new();
+        notes.refresh(&root.dir, &config).unwrap();
+        let status = call(&mut Tools::new(), &root, "status", r#"{"verbosity":"concise"}"#).unwrap();
+        (notes.from_disk, status.pointer("/vault/notes").and_then(Value::as_u64))
+    };
+    let path = store::vault_index_path(&root.dir);
+    let old = std::fs::read(&path).unwrap();
+    let index_with = |title: &str| {
+        let note = testkit::NOTE.replace("Ledger", title);
+        std::fs::write(root.dir.join("vaults/person/alex/decisions/second.md"), note).unwrap();
+        crate::sync::sync_vault(&root.dir, &config).unwrap();
+        std::fs::read(&path).unwrap()
+    };
+    let (other, new) = (index_with("Secund"), index_with("Second"));
+    assert_eq!(opened(), (true, Some(2)));
+
+    // What is not a whole stamp of these files names no index.
+    let digest = "0".repeat(64);
+    for (stored, len) in [
+        (crate::notes::stored_stamp("files\n", b"index"), Some(5)),
+        ("files\n".to_string(), None),
+        (String::new(), None),
+        ("files\nindex 12".to_string(), None),
+        ("files\nindex 12\n".to_string(), None),
+        (format!("files\nindex 12 {digest}"), None),
+        (format!("files\nindex x {digest}\n"), None),
+        (format!("files\nindex 99 0\nindex 12 {digest}\n"), None),
+    ] {
+        assert_eq!(crate::notes::stored_len(&stored, "files\n"), len, "{stored}");
+    }
+
+    // The older index, and a whole one of the same length.
+    assert!(other != new && other.len() == new.len() && exo_notes::codec::decode(&other).is_ok());
+    for index in [&old, &other] {
+        std::fs::write(&path, index).unwrap();
+        assert_eq!(opened(), (false, Some(2)));
+    }
+
+    // The indexer of a server puts the pair right.
+    let background = std::sync::Arc::new(crate::indexer::Background::default());
+    let lease = store::Lease::try_acquire(&root.dir).unwrap();
+    let remote = FakeRemote { answer: Ok(None), asked: Vec::new() };
+    let mut indexer = crate::indexer::Indexer::new(&root.dir, &config, background, lease, remote, quiet);
+    indexer.tick();
+    std::fs::write(&path, &old).unwrap();
+    indexer.tick();
+    assert_eq!(std::fs::read(&path).unwrap(), new);
+    assert_eq!(opened(), (true, Some(2)));
+    // A tick compares the length only.
+    std::fs::write(&path, &other).unwrap();
+    indexer.tick();
+    assert_eq!(std::fs::read(&path).unwrap(), other);
+    assert_eq!(opened(), (false, Some(2)));
+}
+
 #[test]
 fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back() {
     let root = testkit::root("indexer");
@@ -1235,7 +1300,13 @@ fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back(
     let vault = root.dir.join("vaults/person/alex/decisions");
     std::fs::write(vault.join("second.md"), testkit::NOTE.replace("Ledger", "Second")).unwrap();
     indexer.tick();
-    assert_eq!(std::fs::read_to_string(store::vault_stamp_path(&root.dir)).unwrap(), crate::notes::vault_stamp(&root.dir));
+    assert_eq!(
+        std::fs::read_to_string(store::vault_stamp_path(&root.dir)).unwrap(),
+        crate::notes::stored_stamp(
+            &crate::notes::vault_stamp(&root.dir),
+            &std::fs::read(store::vault_index_path(&root.dir)).unwrap()
+        )
+    );
 
     // `index/` deleted: the lease is taken again on a new lock file, and everything
     // is indexed again.

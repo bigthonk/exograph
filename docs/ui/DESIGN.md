@@ -863,12 +863,39 @@ Browse calls and write calls do not share a read-set. `POST
 `Exograph-Session`. With no header, the call uses one read session per
 token. Opening a composer creates a write session, which first reads the
 target note and any source the person opens from the composer. The
-server ends that write session after its `note_append` returns. Cancel
-sends `DELETE /api/session/<id>`. A write session also ends after five
+server ends that write session once its `note_append` has written. After a
+refused one the page ends it. Cancel sends `DELETE /api/session/<id>`. A write session also ends after five
 minutes without a request. The session belongs to the credential that
 opened it; another credential gets `404`. Each write session has its own
 write-log file and counts toward the hosted limit of 32 sessions per
 credential line.
+
+**Read whole, then written.** A composer saves only to a note it has read
+to its end: every part `next` leads to, in the write session that will
+write, all at one checksum, which is the `expected_checksum` it sends. Each part
+has to start where the one before it ends. A note that changes on the way is read from its start again. Until then the
+submit button is `aria-disabled`, its key does nothing, and the reason
+beside it says that the note is being read and how far. When a part cannot
+be read, the button stays off, the page says so and offers to try again.
+A part is never taken for the whole, however often it was tried. A session
+that ended answers `not_found` too, so a read that took longer than a
+session is sure to last is done again in a new one before the note counts
+as missing. If that one may have ended too, the note could not be read. The
+draft is kept throughout.
+
+Whatever that text holds that the person has not answered for is shown
+beside the draft before they can submit:
+
+- After a submit that did not go through: every line added or removed
+  since the note was as they saw it when they pressed submit.
+- When a replacement opens: every line in the note that replaces the
+  original already, also when one was known before.
+- On a submit: every line with the same words and category as the draft that
+  is not on the screen yet, once for every wording that is submitted.
+
+Submitting again is the answer to what is shown, and to nothing later: a
+note that changes once more is compared once more. If the line to replace
+or endorse is no longer in the note, nothing can be submitted.
 
 **New observation.** Fields: vault (writable vaults, default the caller's
 private vault), note path, category, text, evidence. Evidence is one of:
@@ -909,8 +936,12 @@ field sets `aria-invalid` and is linked from the error summary.
 
 Errors:
 
-- `stale_checksum`: reload the note, keep the draft, say the note changed,
-  and ask the person to submit again.
+- `stale_checksum`: read the whole note again, keep the draft, show what
+  changed, and ask the person to submit again.
+- No answer, or one that does not name the line it wrote: say that it is not
+  known whether the line was written, and read the whole note again. Submit
+  is off until that is done. If the note changed, show how, and say when it
+  now holds the draft's words. If it did not, the draft can be sent again.
 - `invalid_line`: show `reason` next to the field.
 - `invalid_argument`: show the server's message next to the field. Text
   longer than 2,000 characters is refused before submit.

@@ -624,7 +624,10 @@ paths aside):
   **`a_failing_repository_is_counted_and_not_polled`**,
   **`servers_of_both_builds_hand_the_lease_over`**: the indexer's ticks, each line it
   logs, its waits, a repository that keeps failing, and servers of both builds taking
-  over from each other and from a second start.
+  over from each other and from a second start. The first also puts two other indexes
+  beside the stamp of the current one, and neither side uses them. The next tick replaces
+  the one of another length. It leaves the one of the same length, since a tick compares
+  no digest: sessions then build theirs in memory until the vaults are next indexed.
 - **`the_index_is_its_owners_alone_whatever_the_umask`**,
   **`an_index_of_an_earlier_build_is_closed_and_nothing_is_opened_further`**: the modes
   of everything under `index/` after a first sync and after a head moved; an index set
