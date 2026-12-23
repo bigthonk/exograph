@@ -8,9 +8,10 @@ draft, saying what to do instead, when
 - a source it cites is not a source of that vault, or has no such place, or does not say
   the words quoted;
 - a line it names is not in the note, or has been replaced since;
-- a code anchor does not resolve;
-- a reason comes from anywhere but a quoted source or the user's own input, or a guess is
-  labelled as anything but a guess.
+- a code anchor does not resolve, or names part of a commit id;
+- a reason is anything but the words of a message it cites or the user's own input, or is
+  put under a line it does not point at, or a guess is labelled as anything but a guess;
+- the write would be refused for the note's path or a line's length.
 
 `write` sends the planned calls. Nothing here edits or removes a line: a part whose words
 changed becomes a `[supersedes]` line that points at the line it replaces.
@@ -31,6 +32,19 @@ FITS = {"question": ("question",), "option": ("alternative",), "rejected": ("rej
 FIELDS = {"line": str, "key": str, "text": str, "provenance": str, "sources": list, "unsourced": str, "date": str,
           "quote": str, "rejected": bool, "about": str}
 AT = re.compile(r"(m[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}|p\.[0-9]+)$")    # as the tool's schema has it
+PIN = re.compile(r"@(?:[0-9a-f]{40}|[0-9a-f]{64})$")                   # a written anchor names its whole commit (4.3)
+LINE_BYTES = 65536                                                     # the longest line `note_append` writes (3.1)
+
+
+def says(said, quote):
+    """Whether a message holds the words quoted, whatever their case and spacing."""
+    return plain(quote) in " ".join(said.split()).casefold()
+
+
+def plain(words):
+    """Words without case, spacing and the punctuation around them, to compare a quote
+    with what was said."""
+    return " ".join(words.split()).strip(" .,;:!?\"'").casefold()
 NOT_TEXT = re.compile(r"\[\[[^\]]*#\^|#(?:stated|inferred|hunch)\b|\(by:|src:\[\[|\(unsourced - |[\r\n]")
 DATE = re.compile(r"\d{4}(-\d\d(-\d\d)?)?$")
 
@@ -53,6 +67,19 @@ def parts_of(draft, said, problem):
                     "others are text." % ", ".join(sorted(FIELDS)))
             part = {k: v for k, v in part.items() if k not in wrong}
         key = part.get("key", key)
+        if any(not isinstance(s, dict) or set(s) - {"title", "at"} or not isinstance(s.get("title"), str)
+               or not s["title"].strip() or not isinstance(s.get("at", ""), str) for s in part.get("sources") or []):
+            problem(key, "a source is {\"title\": ...} with, where it has one, the place as text: \"at\": \"m4\"",
+                    "Write each source that way, with nothing else in it.")
+            part = {k: v for k, v in part.items() if k != "sources"}
+        if "line" in part and "text" not in part and set(part) - {"line", "key", "rejected", "about"}:
+            problem(key, "names a line and gives no text, yet gives %s" % ", ".join(
+                sorted(set(part) - {"line", "key", "rejected", "about"})),
+                "A line that is there keeps the label, the date and the sources it has. Name it with \"line\" "
+                "alone, or give \"text\" too, to replace it.")
+            part = {k: v for k, v in part.items() if k in ("line", "key", "rejected", "about")}
+        if "quote" in part and not plain(part["quote"]):
+            part = {k: v for k, v in part.items() if k != "quote"}      # a quote of no words quotes nothing
         if key in keys:
             problem(key, "the key %r is used twice" % key, "Give each part a key of its own.")
         keys.add(key)
@@ -61,7 +88,7 @@ def parts_of(draft, said, problem):
                       "label": part.get("provenance", "stated"), "sources": list(part.get("sources") or []),
                       "unsourced": part.get("where") if direct else part.get("unsourced"), "date": part.get("date"),
                       "quote": part.get("quote"), "line": (part.get("line") or "").lstrip("^") or None,
-                      "about": part.get("about"), "points": [], "there": None, "state": "new"})
+                      "about": part.get("about"), "points": [], "there": None, "named": None, "state": "new"})
 
     for name in ("options", "reasons", "guesses", "next"):
         if not isinstance(draft.get(name, []), list):
@@ -93,11 +120,13 @@ def same(item, line):
 
 
 def span(places):
-    numbers = sorted(int(p[1:]) for p in places)
+    numbers = sorted({int(p[1:]) for p in places})
     if not numbers:
         return "no numbered messages"
-    if numbers == list(range(numbers[0], numbers[-1] + 1)) and len(numbers) > 1:
+    if len(numbers) > 1 and numbers[-1] - numbers[0] == len(numbers) - 1:
         return "m%d to m%d" % (numbers[0], numbers[-1])
+    if len(numbers) > 12:
+        return "%d messages from m%d to m%d, with gaps" % (len(numbers), numbers[0], numbers[-1])
     return ", ".join("m%d" % n for n in numbers)
 
 
@@ -125,6 +154,12 @@ class Check:
             self.problem("vault", "%s does not write to %s" % (" > ".join(me["chain"]), self.vault),
                          "It writes to: %s." % ", ".join(me["write_vaults"]))
             return self.result(me, None, None)
+        names = self.path.split("/")
+        if names[0].casefold() == "sources" or any(n[:1] in ("-", ".") or not n for n in names) or "\\" in self.path:
+            self.problem("note", "%s is no place for a derived note" % self.path,
+                         "Sources are not written to, and no file or directory name starts with a dot or a "
+                         "hyphen (contract 4.1). Use a path like decisions/launch.md.")
+            return self.result(me, None, None)
         note = self.memory.note(self.vault, self.path)
         title = self.title(note)
         for item in self.items:
@@ -134,6 +169,8 @@ class Check:
             if item["state"] != "there":
                 self.words(item, title)
                 self.evidence(item)
+            else:
+                self.quoted(item)
         return self.result(me, note, title)
 
     def result(self, me, note, title):
@@ -157,6 +194,11 @@ class Check:
             elif given not in (None, note["title"]):
                 self.problem("title", "%s is titled %r, not %r" % (self.path, note["title"], given),
                              "Use that title, or leave the title out.")
+            elif (self.memory.source(self.vault, note["title"]) or {}).get("note") != note["note"]:
+                self.problem("title", "the title %r, as read from the file, does not lead back to %s"
+                             % (note["title"], self.path),
+                             "A pointer names its note by title, so a line written here would point nowhere. "
+                             "Give the note a title of its own, on one line.")
             return note["title"]
         if not isinstance(given, str) or not given.strip() or "]" in given or "#" in given:
             self.problem("title", "a new note needs a title, without ] or #", "Add \"title\" to the draft.")
@@ -178,13 +220,13 @@ class Check:
                 fits = [l for l in lines if not l["replaced_by"]
                         and self.memory.start(l)["category"] in FITS[item["role"]]]
                 self.problem(item["key"], "no line ^%s in %s" % (item["line"], self.path),
-                             "Its %s that hold now: %s." % (
+                             "Its %s that nothing has replaced: %s." % (
                                  " and ".join("[%s] lines" % c for c in FITS[item["role"]]),
                                  "; ".join("^%s %s" % (l["line_id"], l["words"]) for l in fits) or "none")
                              if note else "%s has no such note yet. Leave out \"line\" to write a new line." % self.vault)
                 item["state"] = "there"     # nothing to plan for a line that cannot be found
                 return
-            item["there"] = there
+            item["there"] = item["named"] = there
             first = self.memory.start(there)
             if first["category"] not in FITS[item["role"]]:
                 self.problem(item["key"], "^%s is a [%s] line, and this part is %s" % (
@@ -195,9 +237,12 @@ class Check:
                 item["state"] = "there"
             elif there["replaced_by"]:
                 now = [l for l in self.memory.chain(there) if not l["replaced_by"]]
-                self.problem(item["key"], "^%s has been replaced since this draft was made" % item["line"],
-                             "What holds now: %s. Export the record again and edit that." % "; ".join(
-                                 "^%s (line %d) %s" % (l["line_id"], l["line"], l["words"]) for l in now))
+                if len(now) == 1 and item["text"] is not None and same(item, now[0]):
+                    item["there"] = now[0]      # this very correction is in already: a write that stopped half-way
+                else:
+                    self.problem(item["key"], "^%s has been replaced since this draft was made" % item["line"],
+                                 "It was replaced by: %s. Export the record again and edit that." % "; ".join(
+                                     "^%s (line %d) %s" % (l["line_id"], l["line"], l["words"]) for l in now))
                 item["state"] = "there"
             else:
                 item["state"] = "there" if same(item, there) else "replace"
@@ -208,8 +253,17 @@ class Check:
             item["state"] = "there"
             return
         for line in lines:      # written before, by a run that stopped half-way or by anyone
-            if line["category"] == CATEGORY[item["role"]] and not line["replaced_by"] and same(item, line):
-                item["there"], item["state"] = line, "there"
+            if line["category"] == CATEGORY[item["role"]] and same(item, line):
+                item["state"] = "there"
+                if not line["replaced_by"]:
+                    item["there"] = item["named"] = line
+                    return
+                now = [l for l in self.memory.chain(line) if not l["replaced_by"]]
+                self.problem(item["key"], "these words are in %s already, at line %d, and were replaced since"
+                             % (self.path, line["line"]),
+                             "It was replaced by: %s. Export the record again and edit that. A line written again "
+                             "as it was would share the id of the old one." % "; ".join(
+                                 "^%s (line %d) %s" % (l["line_id"], l["line"], l["words"]) for l in now))
                 return
 
     # ---- which line points at which
@@ -234,6 +288,8 @@ class Check:
                                  "It can be about: %s." % ", ".join(
                                      i["key"] for i in self.items if i["role"] in allowed))
                 else:
+                    if item["role"] != "next" and item["there"] is not None and not self.belongs(item, target):
+                        continue
                     if item["role"] != "next" and item["state"] == target["state"] == "replace":
                         # A reason belongs to the line it points at. Changed together with its
                         # decision or option, it is the reason for the new line: the reason
@@ -250,6 +306,29 @@ class Check:
                              % (holder["there"]["line_id"], target["there"]["line_id"]),
                              "No line is ever edited, so a pointer needs a new line: write one of the two "
                              "parts again in words of its own, without \"line\".")
+
+    def belongs(self, item, target):
+        """Whether a reason or guess that is in the note is about the very line the draft
+        puts it under. If not, a part found by its words becomes a new line, and a part
+        named by its id is refused: no pointer can be added to it."""
+        mine = item["there"]
+        # The line the draft named, and the line that stands for it now if this very
+        # correction is in already.
+        theirs = [t for t in (target["named"], target["there"]) if t is not None and target["state"] != "new"]
+        if any(self.memory.points_at(l, t) for l in self.memory.chain(self.memory.start(mine)) for t in theirs):
+            return True
+        if target["state"] == "there" and not theirs:
+            return False    # the target could not be placed, and that is reported already
+        if item["line"] is None:
+            item["state"], item["there"] = "new", None
+            return True
+        about = [t for l in self.memory.chain(self.memory.start(mine)) for t in self.memory.tied(l)
+                 if self.memory.points_at(l, t)]
+        what = "; ".join("^%s (line %d) %s" % (t["line_id"], t["line"], t["words"]) for t in about) or "no line"
+        self.problem(item["key"], "^%s is not about the line this draft puts it under" % mine["line_id"],
+                     "It points at %s, and a reason stays with the line it was given for. If whoever decided gives "
+                     "it for this one too, write it as a new %s: leave out \"line\"." % (what, item["role"]))
+        return False
 
     def tied(self, a, b):
         first, second = self.memory.start(a), self.memory.start(b)
@@ -275,6 +354,9 @@ class Check:
                          % len(item["points"]), "Shorten the text, or tie fewer parts to it.")
         if len(item["sources"]) > 20 or len(item["sources"]) != len({json.dumps(s, sort_keys=True) for s in item["sources"]}):
             self.problem(key, "a line cites at most 20 sources, none twice at the same place", "Cite each place once.")
+        if text and len(as_written(observation(item, {}, title or ""), "agent:" + "x" * 64).encode()) + 64 > LINE_BYTES:
+            self.problem(key, "the line would be longer than the %d bytes a line may have" % LINE_BYTES,
+                         "Shorten what it says, or where it was said.")
         if item["label"] not in record.LABELS:
             self.problem(key, "the label %r is none of stated, inferred, hunch" % (item["label"],), "Use one of the three.")
         if item["date"] is not None and not (isinstance(item["date"], str) and DATE.match(item["date"])):
@@ -287,8 +369,28 @@ class Check:
                          "Give \"provenance\": \"inferred\" if you worked it out from a source or from code, "
                          "\"hunch\" otherwise. Repeating a guess does not make it stated.")
 
+    def quoted(self, item):
+        """A part that is in the note as it is, and still gives a quote: the quote must be
+        at the place the line cites."""
+        if item["there"] is not None and item["text"] is not None and item["quote"]:
+            for source in item["sources"]:
+                self.source(item, source)
+
     def evidence(self, item):
         key, anchors = item["key"], record.ANCHOR.findall(item["text"] or "")
+        for anchor in anchors:      # whoever gave the line: a pin is checked as a pin
+            if not PIN.search(anchor):
+                self.problem(key, "the pin %s does not name its whole commit" % anchor,
+                             "Write all 40 or 64 digits of the commit: a line is pinned to one revision.")
+                continue
+            ok, body = self.client.call("read", anchor=anchor)
+            if not ok:
+                if self.repos is None:
+                    self.repos = self.client.must("status", verbosity="detailed")["repos"]
+                self.problem(key, "the anchor %s does not resolve: %s" % (anchor, body["error"]["message"]),
+                             "Pin to a path and a commit this root has. Indexed here: %s." % (
+                                 "; ".join("%s at %s" % (r["repo"], r.get("indexed", "no commit yet")) for r in self.repos)
+                                 or "no repository"))
         if item["direct"]:
             if not isinstance(item["unsourced"], str) or not item["unsourced"].strip() or re.search(r"[)\r\n]", item["unsourced"]):
                 self.problem(key, "what the user said directly needs where and when they said it, in one line without )",
@@ -300,10 +402,15 @@ class Check:
                          "If nobody says, leave the reason out: it then reads as not recorded."
                          % (item["about"] or "decision"))
             return
-        if item["role"] == "reason" and not (item["sources"] and item["quote"]):
-            self.problem(key, "a reason from a source quotes the words that give it",
-                         "Give \"sources\" with the place (\"at\": \"m4\") and \"quote\" with words found there. "
-                         "If no source gives the reason, ask and pass --reason, or leave it out.")
+        if item["role"] == "reason" and not (item["sources"] and all(s.get("at") for s in item["sources"])):
+            self.problem(key, "a reason from a source cites the message that gives it",
+                         "Give \"sources\" with the place (\"at\": \"m4\"). If no source gives the reason, ask and "
+                         "pass --reason, or leave it out.")
+            return
+        if item["role"] == "reason" and item["text"] and plain(item["quote"] or item["text"]) != plain(item["text"]):
+            self.problem(key, "a reason is written in the words of whoever gave it, and this text is not its quote",
+                         "Write the reason as the words quoted, or a part of them: %r. A summary in your own words "
+                         "is yours: move it to \"guesses\" with \"provenance\": \"inferred\"." % item["quote"])
             return
         if item["unsourced"] and (item["role"] != "decision" or item["sources"]):
             self.problem(key, "only a decision, or a reason the user gives directly, goes in on someone's word, "
@@ -317,21 +424,14 @@ class Check:
             return
         for source in item["sources"]:
             self.source(item, source)
-        for anchor in anchors:
-            ok, body = self.client.call("read", anchor=anchor)
-            if not ok:
-                if self.repos is None:
-                    self.repos = self.client.must("status", verbosity="detailed")["repos"]
-                self.problem(key, "the anchor %s does not resolve: %s" % (anchor, body["error"]["message"]),
-                             "Pin to a path and a commit this root has. Indexed here: %s." % (
-                                 "; ".join("%s at %s" % (r["repo"], r.get("indexed", "no commit yet")) for r in self.repos)
-                                 or "no repository"))
 
     def source(self, item, source):
         key = item["key"]
         if not isinstance(source, dict) or not isinstance(source.get("title"), str) or set(source) - {"title", "at"}:
             return self.problem(key, "a source is {\"title\": ..., \"at\": ...}", "Write it that way.")
-        title, at, quote = source["title"], source.get("at"), item["quote"]
+        title, at = source["title"], source.get("at")
+        # A reason is in the words of whoever gave it, so its own text is looked up.
+        quote = item["quote"] or (item["text"] if item["role"] == "reason" else None)
         found = self.memory.source(self.vault, title)
         if found is None:
             ok, body = self.client.call("read", note=title)
@@ -351,7 +451,7 @@ class Check:
                                     "Cite what its lines cite: %s." % "; ".join(cited) if cited else
                                     "Its lines cite no source either."))
         holders = [place for place, said in sorted(found["places"].items(), key=lambda p: int(p[0][1:]))
-                   if quote and quote in said]
+                   if quote and says(said, quote)]
         if at is not None and not (isinstance(at, str) and AT.match(at)):
             return self.problem(key, "the place %r is not a message (m4), a day (2026-12-01) or a page (p.12)" % (at,),
                                 "Cite a message of %s: it has %s." % (title, span(found["places"])))
@@ -368,7 +468,7 @@ class Check:
         if quote and at is None:
             return self.problem(key, "a quote needs the place it is at", "The words are at %s: cite it with \"at\"."
                                 % ", ".join(holders) if holders else "No message of %s has those words." % title)
-        if quote and quote not in found["places"][at]:
+        if quote and not says(found["places"][at], quote):
             return self.problem(key, "%s %s does not say %r" % (title, at, quote), "It says: %s %s" % (
                 found["places"][at], "The words are at %s." % ", ".join(holders) if holders else
                 "No message of %s has those words: quote what was said, or leave the line out." % title))
@@ -423,7 +523,7 @@ def check(client, draft, said=()):
 def observation(item, ids, title):
     """One `note_append` observation. `ids` holds the id of each line written so far."""
     replaced = [item["there"]["line_id"]] if item["state"] == "replace" else []
-    pointers = replaced + [ids.get(k, "<%s>" % k) for k in item["points"]]
+    pointers = replaced + [ids.get(k, "<id of %s>" % k) for k in item["points"]]
     out = {"category": "supersedes" if replaced else CATEGORY[item["role"]],
            "text": " ".join([item["text"]] + ["[[%s#^%s]]" % (title, p) for p in pointers]),
            "provenance": item["label"]}
@@ -438,7 +538,9 @@ def observation(item, ids, title):
 
 def as_written(obs, actor):
     """An observation as contract 4.2 writes it, but for the id and the day in its stamp."""
-    proof = "".join(" src:[[%s]]%s" % (s["title"], " @%s" % s["at"] if "at" in s else "") for s in obs.get("sources", []))
+    def at(place):
+        return " %s" % place if place.startswith("p.") else " @%s" % place
+    proof = "".join(" src:[[%s]]%s" % (s["title"], at(s["at"]) if s.get("at") else "") for s in obs.get("sources", []))
     if "unsourced" in obs:
         proof = " (unsourced - owner fiat, %s)" % obs["unsourced"]
     return "- [%s] %s #%s (by:%s)%s (%s)" % (obs["category"], obs["text"], obs["provenance"],
@@ -449,6 +551,7 @@ def render(checked, memory=None):
     """The preview as text: every line that would be written, what stays unknown, and what
     was refused."""
     who, by_key = " > ".join(checked["who"]), {i["key"]: i for i in checked["items"]}
+    ids = {i["key"]: i["there"]["line_id"] for i in checked["items"] if i["state"] == "there" and i["there"]}
     out = ["Preview for %s. Nothing is written." % who]
     if checked["problems"]:
         out += ["", "Refused: %d thing%s in this draft cannot be supported." % (
@@ -458,11 +561,14 @@ def render(checked, memory=None):
         return "\n".join(out)
     out.append("%s %s, %s" % (checked["vault"], checked["note"], "a new note titled %r" % checked["title"]
                               if checked["new_note"] else "titled %r" % checked["title"]))
+    if checked["steps"]:
+        out += ["", "The lines, as they will be in the file but for the author's id and the day in the stamp. "
+                    "<id of ...> is the id of a line an earlier write of these adds."]
     for n, step in enumerate(checked["steps"], 1):
         out += ["", "Write %d of %d" % (n, len(checked["steps"]))]
         for key in step:
             item = by_key[key]
-            out.append("  " + as_written(observation(item, {}, checked["title"]), checked["who"][-1]))
+            out.append("  " + as_written(observation(item, ids, checked["title"]), checked["who"][-1]))
             if item["state"] == "replace":
                 out.append("      replaces line %d: %s" % (item["there"]["line"], item["there"]["words"]))
             for source in item["sources"]:

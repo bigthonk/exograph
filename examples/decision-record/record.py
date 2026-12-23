@@ -10,6 +10,7 @@ writer's session had been served.
 
 Python 3.9 or later, standard library only.
 """
+import datetime
 import json
 import os
 import re
@@ -33,7 +34,9 @@ LABELS = ("stated", "inferred", "hunch")
 
 POINTER = re.compile(r"\[\[([^\]\[#]+)#\^([0-9a-f]{12})\]\]")
 ANCHOR = re.compile(r"code://\S*@[0-9a-f]{7,64}")
-STAMP = re.compile(r" #(?:stated|inferred|hunch) \(by:[a-z0-9][a-z0-9-]*(?:@[0-9a-f]{8})? \d{4}(?:-\d\d){0,2}\)")
+# The tokens of contract 4.2 that are not a line's text, wherever they are on the line.
+TOKENS = (r"#(?:stated|inferred|hunch)\b", r"\(by:[^)]*\)", r"\(unsourced - owner fiat, [^)]*\)",
+          r"src:\[\[[^\]]*\]\](?: @m\d+| @\d{4}(?:-\d\d){0,2}| p\.\d+)?")
 PLACE = re.compile(r"^(m[0-9]+) (.*)$")
 
 
@@ -93,15 +96,12 @@ class Client:
 
 
 def body_of(text):
-    """What a line says, as it was sent to `note_append`: without the category, the label,
-    the stamp, the citations and the closing date."""
+    """What a line says: without the category, the label, the stamp, the citations and the
+    closing date. A line is read by token, whatever their order (contract 4.2)."""
     text = re.sub(r"^\s*- \[[^\]]*\] ", "", text.strip())
-    text = re.sub(r"^@effective(?::\S+|\[[^)]*\)) ", "", text)
-    stamps = list(STAMP.finditer(text))
-    if stamps:      # the canonical order of contract 4.2: everything before the label is text
-        return text[:stamps[-1].start()].strip()
-    for token in (r"#(?:stated|inferred|hunch)\b", r"\(by:[^)]*\)", r"\(unsourced - owner fiat, [^)]*\)",
-                  r"src:\[\[[^\]]*\]\](?: @m\d+| @\d{4}(?:-\d\d){0,2}| p\.\d+)?", r"\(\d{4}(?:-\d\d){0,2}\)\s*$"):
+    text = re.sub(r"^@effective(?::\S+|\[[^)]*\))", "", text)
+    text = re.sub(r"\(\d{4}(?:-\d\d){0,2}\)$", "", text)
+    for token in TOKENS:
         text = re.sub(token, " ", text)
     return " ".join(text.split())
 
@@ -120,6 +120,11 @@ def key_of(loc):
     return loc["vault"], loc["note"], loc["line_id"]
 
 
+def at_line(loc):
+    """The line an edge starts at. Identical lines share an id and not a place."""
+    return loc["lines"][0] if "lines" in loc else loc["line_id"]
+
+
 def where(loc):
     """A location as one string: a note by vault and path, code as the anchor of 4.3, at
     the granularity it was served or pinned."""
@@ -132,12 +137,23 @@ def where(loc):
 
 
 def title_of(text):
-    """A note's title: the frontmatter's, else its first heading."""
+    """A note's title: the frontmatter's, else its first heading. A scalar wrapped onto
+    the following lines is read whole (contract 4.1)."""
     if text[:1] == ["---"] and "---" in text[1:]:
-        for line in text[1:text.index("---", 1)]:
+        front = text[1:text.index("---", 1)]
+        for n, line in enumerate(front):
             found = re.match(r"title:\s*(.*?)\s*$", line)
-            if found:
-                return found.group(1).strip("\"'")
+            if not found:
+                continue
+            words = [found.group(1)] if found.group(1) not in (">", ">-", ">+") else []
+            for more in front[n + 1:]:
+                if not more[:1].isspace() or not more.strip():
+                    break
+                words.append(more.strip())
+            title = " ".join(words)
+            if len(title) > 1 and title[0] == title[-1] and title[0] in "\"'":
+                title = title[1:-1].replace("''", "'") if title[0] == "'" else title[1:-1].replace("\\\"", "\"")
+            return title
     return next((line[2:].strip() for line in text if line.startswith("# ")), None)
 
 
@@ -148,8 +164,9 @@ class Memory:
     """Notes as one session read them: their lines, typed, and the edges that touch them.
     Nothing is read twice, so every part of a record comes from one state of each note."""
 
-    def __init__(self, client):
+    def __init__(self, client, today=None):
         self.client, self.notes, self.sources = client, {}, {}
+        self.today = today or datetime.date.today().isoformat()
 
     def _read(self, **args):
         ok, body = self.client.call("read", **args)
@@ -197,8 +214,8 @@ class Memory:
             return None
         loc, text, typed = whole
         note = {"vault": loc["vault"], "note": loc["note"], "checksum": loc["checksum"], "text": text,
-                "title": title_of(text), "lines": [], "by_id": {}, "ties": {}, "replaces": {},
-                "named": {}, "cited": {}, "context": {}}
+                "title": title_of(text), "lines": [], "by_id": {}, "ties": {}, "points": {},
+                "replaces": {}, "named": {}, "cited": {}, "context": {}}
         for t in typed:
             number = t["loc"]["lines"][0]
             author = t["author"]
@@ -210,30 +227,35 @@ class Memory:
                     "unsourced": t.get("unsourced"),
                     "pins": [{"anchor": a["anchor"], "drift": a["drift"]} for a in t["anchors"]],
                     "replaced_by": [key_of(by) for by in t.get("superseded_by") or []]}
-            line["words"] = words_of(line["text"])
+            line["words"], line["copies"] = words_of(line["text"]), []
             note["lines"].append(line)
-            note["by_id"].setdefault(line["line_id"], line)    # identical lines share an id (4.4)
+            # Identical lines share an id, and a pointer names each of them (4.4). The
+            # first stands for them in a record, and lists the others.
+            first = note["by_id"].setdefault(line["line_id"], line)
+            if first is not line:
+                first["copies"].append(line)
         here = loc["vault"], loc["note"]
         for edge in self._edges(loc["vault"], loc["note"], "relation", "both"):
             a, b = edge["from"], edge["to"]
             if "line_id" not in a:
                 continue
             if edge.get("name") == "src" and (a["vault"], a["note"]) == here:
-                note["cited"].setdefault(a["line_id"], set()).add(where(b))
+                note["cited"].setdefault(at_line(a), set()).add(where(b))
             if "line_id" not in b:
                 continue
-            note["named"].setdefault(key_of(a), set()).add(b["line_id"])
+            note["named"].setdefault(key_of(a), set()).add(key_of(b))
             if edge.get("name") == "supersedes":
                 note["replaces"].setdefault(key_of(a), []).append(key_of(b))
             else:       # a pointer of a plain line (`mentions`), an endorsement or a contradiction
+                note["points"].setdefault(key_of(a), set()).add(key_of(b))
                 note["ties"].setdefault(key_of(a), set()).add(key_of(b))
                 note["ties"].setdefault(key_of(b), set()).add(key_of(a))
         for edge in self._edges(loc["vault"], loc["note"], "anchor", "out"):
             if "line_id" in edge["from"]:      # a pin is evidence the line gives, like a source
-                note["cited"].setdefault(edge["from"]["line_id"], set()).add(where(edge["to"]))
+                note["cited"].setdefault(at_line(edge["from"]), set()).add(where(edge["to"]))
         for edge in self._edges(loc["vault"], loc["note"], "evidence", "out"):
             if "line_id" in edge["from"]:
-                note["context"].setdefault(edge["from"]["line_id"], set()).add(where(edge["to"]))
+                note["context"].setdefault(at_line(edge["from"]), set()).add(where(edge["to"]))
         return note
 
     def line(self, key):
@@ -245,6 +267,32 @@ class Memory:
         note = self.note(line["vault"], line["note"])
         found = [self.line(k) for k in note["ties"].get(key_of(line), ())]
         return sorted((l for l in found if l), key=lambda l: (l["vault"], l["note"], l["line"]))
+
+    def points_at(self, line, target):
+        """Whether the line itself holds a pointer to the target. A reason is the reason
+        of the line it points at, and of no other."""
+        note = self.note(line["vault"], line["note"])
+        return key_of(target) in note["points"].get(key_of(line), ())
+
+    def path_of(self, note, target):
+        """The path of the note a pointer names, by title or by path, in the note's vault."""
+        if target in (note["title"], note["note"]):
+            return note["note"]
+        other = self.source(note["vault"], target)
+        return other["note"] if other else None
+
+    def effect(self, line):
+        """None for a line in effect today, or replaced and over. Otherwise what to say:
+        a line is in effect from its date, or its `@effective` start, to the start of the
+        line that replaces it, whichever day that line was written (4.2, 4.4)."""
+        start, end = line["valid"].get("from"), line["valid"].get("to")
+        ahead = bool(start) and self.today[:len(start)] < start
+        over = bool(end) and not self.today[:len(end)] < end
+        if line["replaced_by"]:
+            return None if over or ahead else "still in effect until %s, when the line that replaces it starts" % (end or "?")
+        if ahead:
+            return "not in effect before %s" % start
+        return "ended %s, and no line replaces it" % end if over else None
 
     def start(self, line):
         """The line a correction stands for: what it replaced, back to a line that is none."""
@@ -292,18 +340,21 @@ class Memory:
         """A line of a record with its evidence, and, apart from it, its session context."""
         claimed.add(key_of(line))
         note = self.note(line["vault"], line["note"])
-        out = dict(line, cites=[])
+        out = dict(line, cites=[], effect=self.effect(line))
         for cite in line["cites"]:
             source = self.source(line["vault"], cite["target"])
             says = source["places"].get(cite.get("at")) if source else None
             out["cites"].append(dict(cite, says=says))
         # What the server logged as served to the writer's session before this line (5.2),
         # without what the line cites: having been shown a note is not citing it.
-        out["context"] = sorted(note["context"].get(line["line_id"], set())
-                                - note["cited"].get(line["line_id"], set()))
+        def context(l):     # by the line's place; by its id from a server that gives an edge no place
+            return sorted(set().union(*(note["context"].get(k, set()) for k in (l["line"], l["line_id"])))
+                          - set().union(*(note["cited"].get(k, set()) for k in (l["line"], l["line_id"]))))
+        out["context"] = context(line)
+        out["copies"] = [{"line": c["line"], "context": context(c)} for c in line["copies"]]
         if reasons:
             given = [self.part(self.chain(l), claimed, reasons=False)
-                     for l in self.tied(line) if l["category"] == "reason"]
+                     for l in self.tied(line) if l["category"] == "reason" and self.points_at(l, line)]
             # A reason is one that is stated. Anything else about a motive is a guess, and
             # stays one however it is worded.
             out["reasons"] = [p for p in given if p["now"] and all(e["label"] == "stated" for e in p["now"])]
@@ -326,8 +377,12 @@ class Memory:
             for other in self.tied(version):
                 first = self.start(other)
                 role = ROLES.get(first["category"], "other")
-                if key_of(first) in seen or role == "reason":
-                    continue    # a reason belongs to the version it points at: see entry()
+                if key_of(first) in seen:
+                    continue
+                if role == "reason":
+                    if self.points_at(first, version):
+                        continue    # a reason belongs to the version it points at: see entry()
+                    role = "other"  # a reason the decision points at explains nothing here
                 chain = self.chain(first)
                 seen |= {key_of(l) for l in chain}
                 record[role].append(self.part(chain, claimed))
@@ -336,40 +391,70 @@ class Memory:
         return record
 
 
-def read_note(client, vault, path):
+def read_note(client, vault, path, today=None):
     """Every decision record whose `[decision]` line is in the note, the note's lines that
-    are tied to none of them, and its pointers that name no line."""
-    memory = Memory(client)
+    are tied to none of them, and its pointers that name no line. `today` is the day to
+    read it on, as YYYY-MM-DD: this computer's, unless given."""
+    memory = Memory(client, today)
     note = memory.note(vault, path)
     if note is None:
         raise Stop("no note %s in %s that %s reads" % (path, vault or "a vault", " > ".join(client.chain)))
     claimed, records = set(), []
     for line in note["lines"]:
-        if line["category"] == "decision":
+        if line["category"] == "decision" and line is note["by_id"][line["line_id"]]:   # a line written twice is one
             records.append(memory.record(line, claimed))
     untied = [memory.entry(l, set(), reasons=False) for l in note["lines"] if key_of(l) not in claimed]
     broken = []
     for line in note["lines"]:
         named = note["named"].get(key_of(line), ())
-        broken += [{"line": line["line"], "line_id": line["line_id"], "pointer": m.group(0)}
-                   for m in POINTER.finditer(line["text"]) if m.group(2) not in named]
+        for m in POINTER.finditer(line["text"]):
+            target = memory.path_of(note, m.group(1))       # the note it names, and the line in that note
+            if target is None or (note["vault"], target, m.group(2)) not in named:
+                broken.append({"line": line["line"], "line_id": line["line_id"], "pointer": m.group(0)})
     return {"vault": note["vault"], "note": note["note"], "title": note["title"], "checksum": note["checksum"],
             "records": records, "untied": untied, "broken": broken}
 
 
 def find(client, query):
-    """The notes whose `[decision]` lines hold the words, best first: (vault, path)."""
-    out, args = [], {"query": query, "scope": ["notes"], "kind": ["decision"], "limit": 20}
+    """The notes the server's search finds for the words among `[decision]` lines, best
+    first: (vault, path). And whether they are only near: when nothing holds every word,
+    the server answers with what holds at least half of them (contract 3.2).
+
+    The search matches a note, not a record: `holding` says which records have the words."""
+    out, near, args = [], False, {"query": query, "scope": ["notes"], "kind": ["decision"], "limit": 20}
     while True:
         body = client.must("search", **args)
         if body.get("partial") or body.get("unindexed"):
             raise Stop("search: the memory was not searched whole")
+        near = near or body.get("match") == "partial"
         out += [(h["loc"]["vault"], h["loc"]["note"]) for h in body.get("hits") or [] if "line_id" in h["loc"]]
         if not body.get("more"):
-            return list(dict.fromkeys(out))
+            return list(dict.fromkeys(out)), near
         if not body.get("cursor"):
             raise Stop("search: there are more hits and no cursor to ask for them")
         args["cursor"] = body["cursor"]
+
+
+def entries_of(rec):
+    """Every line of a record: each version of each part, with its reasons and guesses."""
+    def of(part):
+        for entry in part["now"] + part["was"]:
+            yield entry
+            for name in ("reasons", "guesses"):
+                for inner in entry.get(name) or []:
+                    yield from of(inner)
+    yield from of(rec["decision"])
+    for role in ("question", "options", "rejected", "next", "other"):
+        for part in rec[role]:
+            yield from of(part)
+
+
+def holding(found, query):
+    """The records of a note whose lines, together, hold every word asked for: counted
+    from 1. Whole words, whatever their case."""
+    asked = set(re.findall(r"\w+", query.casefold()))
+    return [n for n, rec in enumerate(found["records"], 1)
+            if asked <= set(re.findall(r"\w+", " ".join(e["words"] for e in entries_of(rec)).casefold()))]
 
 
 # ---- a record without what changes from day to day
@@ -382,6 +467,10 @@ def brief(entry):
            "by": " > ".join(entry["by"]), "on": entry["date"]}
     if "to" in entry["valid"]:
         out["until"] = entry["valid"]["to"]
+    if entry["effect"]:
+        out["effect"] = entry["effect"]
+    if entry["copies"]:
+        out["copies"] = [c["context"] for c in entry["copies"]]
     if entry["cites"]:
         out["cites"] = ["%s%s%s" % (c["target"], " %s" % c["at"] if c.get("at") else "",
                                     ": %s" % c["says"] if c.get("says") else "") for c in entry["cites"]]
@@ -424,8 +513,8 @@ def outline(found):
 
 
 def as_draft(found, number=1):
-    """One record as a draft (draft.py): every part that holds now, each with the id of
-    its line. Change a part's words and the preview plans a line that replaces it."""
+    """One record as a draft (draft.py): the latest version of every part, each with the
+    id of its line. Change a part's words and the preview plans a line that replaces it."""
     if not 1 <= number <= len(found["records"]):
         raise Stop("%s holds %d decision records" % (found["note"], len(found["records"])))
     record = found["records"][number - 1]
@@ -435,7 +524,11 @@ def as_draft(found, number=1):
         if len(part["now"]) != 1:
             raise Stop("%s: %d lines hold at once. Settle that first, with one line that replaces them all"
                        % (what, len(part["now"])))
-        return part["now"][0]
+        entry = part["now"][0]
+        if (entry["vault"], entry["note"]) != (found["vault"], found["note"]):
+            raise Stop("%s is in another note (%s line %d): a draft holds the lines of one note, so this record "
+                       "cannot be edited as one" % (what, entry["note"], entry["line"]))
+        return entry
 
     def item(entry, **more):
         out = dict(more, line="^" + entry["line_id"], text=unpointed(body_of(entry["text"])))
@@ -483,7 +576,7 @@ DRIFT = {"none": "the code is as it was", "changed": "the code changed: review i
 
 def _lines(name, entry, held=""):
     who = " > ".join(entry["by"])
-    out = ["%-10s%s" % (name, entry["words"]),
+    out = ["%-9s %s" % (name if len(name) < 10 else name + ":", entry["words"]),
            "%10s%s by %s, said %s%s; %s line %d ^%s" % ("", entry["label"] or "no label", who, entry["date"] or "?", held,
                                                        entry["note"], entry["line"], entry["line_id"])]
     for cite in entry["cites"]:
@@ -493,9 +586,15 @@ def _lines(name, entry, held=""):
     if entry["unsourced"]:
         out.append("%10sno source: said directly (%s)" % ("", entry["unsourced"]))
     out += ["%10spinned to %s: %s" % ("", p["anchor"], DRIFT[p["drift"]]) for p in entry["pins"]]
+    if entry["effect"]:
+        out.append("%10s%s" % ("", entry["effect"]))
     if entry["context"]:
         out.append("%10salso served to the writer's session before this line, and not cited: %s"
                    % ("", "; ".join(entry["context"])))
+    for copy in entry["copies"]:
+        out.append("%10sthe same line again at line %d: a pointer names both%s" % (
+            "", copy["line"], "; served to that writer's session, and not cited: %s" % "; ".join(copy["context"])
+            if copy["context"] else ""))
     return out
 
 
@@ -511,10 +610,11 @@ def _part(name, part, motive=None):
             if motive and not entry["reasons"]:
                 out.append("  %-8s%s" % ("reason", motive))
             for guess in entry["guesses"]:
-                out += ["  " + l for l in _part("guess", guess)]
+                out += ["  " + l for l in _part("a guess, not the reason", guess)]
     for entry in part["was"]:
         out += ["  " + l for l in _lines("before", entry, ", held until %s" % entry["valid"].get("to", "?"))]
-        for name, parts in (("reason", entry.get("reasons") or []), ("guess", entry.get("guesses") or [])):
+        for name, parts in (("reason", entry.get("reasons") or []),
+                            ("a guess, not the reason", entry.get("guesses") or [])):
             for inner in parts:
                 out += ["    " + l for l in _part(name, inner)]
     return out
@@ -527,7 +627,7 @@ def render(found):
         for part in record["question"]:
             out += _part("Question", part)
         if not record["question"]:
-            out.append("%-10snone tied to the decision" % "Question")
+            out.append("%-9s none tied to the decision" % "Question")
         out += _part("Decision", record["decision"], "not recorded as a line of its own")
         for part in record["options"]:
             out += _part("Option", part, "")

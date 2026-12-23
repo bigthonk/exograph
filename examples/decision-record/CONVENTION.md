@@ -14,7 +14,7 @@ it always did.
 | Option | `[alternative]`: something that was on the table | as it was said | the decision points at it |
 | Rejected alternative | `[rejected]`: an option that was turned down | as it was said | the decision points at it |
 | Decision | `[decision]`: the choice | as it was said | it holds the pointers |
-| Reason | `[reason]`: why, in the words of whoever decided | `stated`, always | it points at the decision, or at the option it explains |
+| Reason | `[reason]`: why, in the words of whoever decided | `stated`, always | it points at the line it explains: the decision, or an option |
 | Guess | `[reason]`: what someone else thinks the motive was | `inferred` or `hunch`, never `stated` | as a reason |
 | Follow-up | `[next]`: what is to be done | as it was said | it points at the decision |
 | Correction | `[supersedes]`: the part in its new words | as it was said | it points at the line it replaces |
@@ -23,22 +23,25 @@ it always did.
   never edited, so the pointer is in whichever of two lines is written later. `links` with
   `kind: ["relation"]` serves it from either end, named `mentions`.
 - **Evidence is not a line.** It is what each line cites: `src:` with the place in the
-  source (`@m4`), and `code://` anchors pinned to a commit. A decision the user states
-  directly, with no source, carries the unsourced marker and where it was said.
+  source (`@m4`), and `code://` anchors pinned to a whole commit id. A decision the user
+  states directly, with no source, carries the unsourced marker and where it was said.
+  So does the reason they state for it.
 - **No part is required.** A record may be a decision alone. A part that is missing is
   reported as missing, not filled in.
 
 ### When you read one
 
-1. **Start at the `[decision]` line.** Follow `superseded_by` to the line that holds now.
-   The replaced lines are the record's history: keep them, in order, with their dates.
+1. **Start at the `[decision]` line.** Follow `superseded_by` to the latest line, the one
+   nothing has replaced. The replaced lines are the record's history: keep them, in
+   order, with their dates. A line is in effect from its date: if the latest line's day
+   is still ahead, say so, and that the line before it holds until then.
 2. **Collect what is tied.** Call `links` on the note with `kind: ["relation"]` and
    `direction: "both"`. A `mentions` edge between any version of the decision and a line
    makes that line part of the record, as the category of its first version says.
    Follow each part's own `superseded_by` the same way.
 3. **A reason belongs to the line it points at.** When a decision is replaced, the reason
    for the old line stays with the old line. The new line has a reason only if a
-   `[reason]` line points at it.
+   `[reason]` line points at it. A line that points at a reason does not take it over.
 4. **Keep an unstated motive unknown.** With no `stated` reason tied to a line, say "the
    reason is not recorded". A `[reason]` line labelled `inferred` or `hunch` is a guess:
    report it as one, with its label and its author, and never as the reason.
@@ -50,6 +53,9 @@ it always did.
    decision. Only a `[supersedes]` line does.
 7. **Do not tie by guessing.** A line of the same note that no pointer ties to the
    decision is reported as untied, even when its words fit.
+8. **A search finds a note, not a record.** `search` matches a note whose lines hold the
+   words between them, and answers with the nearest when none does (`match: "partial"`).
+   Check that the record you report holds the words asked for.
 
 ### When you write one
 
@@ -58,21 +64,23 @@ it always did.
    said to share it.
 2. **Check every reference first.** Each source is under `sources/` of the vault you
    write to, has the place you cite, and says the words you take from it there. Each line
-   you name is in the note and holds now. Each anchor resolves with `read`. The server
-   refuses a source that does not exist. It does not look at the place, and it writes a
-   pointer to a line that is not there.
-3. **The reason comes from whoever decided.** Quote the message that gives it, and cite
-   that place. If no source gives it, ask. Write what the user answers as `stated`, with
-   the unsourced marker and where they said it. If nobody says, write no reason.
-4. **Your own idea of the motive is a guess.** Write it as `[reason]` with `hunch`, or
-   `inferred` if you worked it out from a source or from code, and cite what it rests on.
-   Repeating a guess does not make it `stated`.
+   you name is in the note and is its latest version. Each anchor resolves with `read`.
+   The server refuses a source that does not exist. It does not look at the place, and it
+   writes a pointer to a line that is not there.
+3. **The reason comes from whoever decided, in their words.** Write the words of the
+   message that gives it, and cite that place. If no source gives it, ask. Write what the
+   user answers as `stated`, with the unsourced marker and where they said it. If nobody
+   says, write no reason.
+4. **Your own idea of the motive is a guess.** So is your summary of what they said. Write
+   it as `[reason]` with `hunch`, or `inferred` if you worked it out from a source or
+   from code, and cite what it rests on. Repeating a guess does not make it `stated`.
 5. **Write what is pointed at first.** The question and the options, then the decision
    with their line ids, then the reasons and follow-ups with the decision's. A later
    option or follow-up points at the decision instead.
 6. **Correct by adding.** A part whose words change becomes a `[supersedes]` line that
-   points at the line it replaces. If its reason changes too, write the new reason as a
-   new `[reason]` line that points at the new line.
+   points at the line it replaces. A reason for the new line is a new `[reason]` line
+   that points at it. Never point the new line at the old reason: whoever decided has to
+   give it again.
 7. **Read it back.** Report the vault, the note and the lines, and what is still not
    recorded.
 

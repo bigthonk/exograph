@@ -79,6 +79,7 @@
  "third": {
   "chain": ["person:alice", "agent:codex"],
   "client": ["first-vendor-cli", "2"],
-  "find": "Juniper Thursday"
+  "find": "Juniper Friday",
+  "find_nothing": "Juniper Saturday"
  }
 }

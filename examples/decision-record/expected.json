@@ -19,6 +19,42 @@
     ["correction", "- [supersedes] Juniper goes out on Friday [[Juniper launch#^{decision}]] #stated (by:claude-code) src:[[Juniper thread 2026-12-03]] @m1 (2026-12-03)"]
    ]
   },
+  "shown": {
+   "about": "Lines a person must be shown, and words they must not be, whatever the spacing.",
+   "first preview": [
+    "m2 says: Alice: Juniper goes out on Thursday.",
+    "No reason is recorded, as a line of its own, for:",
+    "the decision",
+    "turning down 'Juniper goes out on Wednesday' (guess-1 is written as a guess, not as the reason)"
+   ],
+   "second preview": [
+    "replaces line 16: Juniper goes out on Thursday",
+    "the decision (a reason given for the line it replaces stays with that line)"
+   ],
+   "written": {
+    "has": [
+     "Decision Juniper goes out on Thursday",
+     "cites Juniper sync 2026-12-01 m2: Alice: Juniper goes out on Thursday.",
+     "reason Thursday is the first day the support lead is back",
+     "no source: said directly (call with Alice, 2026-12-02)",
+     "Rejected Juniper goes out on Wednesday",
+     "reason not recorded",
+     "a guess, not the reason: The gateway certificates renew on Wednesday mornings, which may be why",
+     "also served to the writer's session before this line, and not cited: team/juniper sources/meetings/spruce-sync-2026-11-28.md; team/juniper sources/ops/certificates.md"
+    ],
+    "lacks": ["cites Spruce", "cites team/juniper", "reason The gateway"]
+   },
+   "corrected": {
+    "has": [
+     "Decision Juniper goes out on Friday",
+     "cites Juniper thread 2026-12-03 m1: Alice: change of plan, Juniper goes out on Friday instead.",
+     "reason not recorded as a line of its own",
+     "before Juniper goes out on Thursday",
+     "reason Thursday is the first day the support lead is back"
+    ],
+    "lacks": ["cites Spruce", "cites team/juniper", "reason The gateway"]
+   }
+  },
   "written": {
    "records": [
     {
@@ -160,19 +196,35 @@
    "problem": "Juniper sync 2026-12-01 m3 does not say 'support covers one region at a time'",
    "fix": "It says: Alice: not Wednesday, please. The words are at m4."},
   {"id": "words the source never says", "stage": "first", "base": "first", "part": "reason-1",
-   "change": [{"at": ["reasons", 0, "quote"], "to": "the regions are too far apart"}],
+   "change": [{"at": ["reasons", 0, "text"], "to": "The regions are too far apart"}, {"at": ["reasons", 0, "quote"], "to": "the regions are too far apart"}],
    "problem": "Juniper sync 2026-12-01 m4 does not say 'the regions are too far apart'",
    "fix": "It says: Alice: I do not want one region after another, support covers one region at a time. No message of Juniper sync 2026-12-01 has those words: quote what was said, or leave the line out."},
+  {"id": "a reason in the assistant's own words", "stage": "first", "base": "first", "part": "reason-1",
+   "change": [{"at": ["reasons", 0, "text"], "to": "Support cannot cover every region at once"}],
+   "problem": "a reason is written in the words of whoever gave it, and this text is not its quote",
+   "fix": "Write the reason as the words quoted, or a part of them: 'support covers one region at a time'. A summary in your own words is yours: move it to \"guesses\" with \"provenance\": \"inferred\"."},
+  {"id": "a reason made up, with a blank for its quote", "stage": "first", "base": "first", "part": "reason-2",
+   "change": [{"at": ["reasons"], "append": {"about": "decision", "text": "The finance director asked for Thursday", "quote": " ", "sources": [{"title": "Juniper sync 2026-12-01", "at": "m2"}]}}],
+   "problem": "Juniper sync 2026-12-01 m2 does not say 'The finance director asked for Thursday'",
+   "fix": "It says: Alice: Juniper goes out on Thursday. No message of Juniper sync 2026-12-01 has those words: quote what was said, or leave the line out."},
+  {"id": "a reason made up, with one true word for its quote", "stage": "first", "base": "first", "part": "reason-2",
+   "change": [{"at": ["reasons"], "append": {"about": "decision", "text": "The finance director asked for Thursday", "quote": "Thursday", "sources": [{"title": "Juniper sync 2026-12-01", "at": "m2"}]}}],
+   "problem": "a reason is written in the words of whoever gave it, and this text is not its quote",
+   "fix": "Write the reason as the words quoted, or a part of them: 'Thursday'. A summary in your own words is yours: move it to \"guesses\" with \"provenance\": \"inferred\"."},
   {"id": "a reason the assistant supplies itself", "stage": "first", "base": "first", "part": "reason-2",
    "change": [{"at": ["reasons"], "append": {"about": "decision", "text": "Thursday suits everyone", "unsourced": "this session"}}],
    "problem": "a reason with no source is taken only from the user's own input, not from a draft",
    "fix": "Ask whoever decided, and pass their words: --reason decision=\"...\" --said \"where and when\". If nobody says, leave the reason out: it then reads as not recorded."},
-  {"id": "a reason with a source and no quote", "stage": "first", "base": "first", "part": "reason-2",
+  {"id": "a reason the cited message does not give", "stage": "first", "base": "first", "part": "reason-2",
    "change": [{"at": ["reasons"], "append": {"about": "decision", "text": "Thursday suits support", "sources": [{"title": "Juniper sync 2026-12-01", "at": "m2"}]}}],
-   "problem": "a reason from a source quotes the words that give it",
-   "fix": "Give \"sources\" with the place (\"at\": \"m4\") and \"quote\" with words found there. If no source gives the reason, ask and pass --reason, or leave it out."},
+   "problem": "Juniper sync 2026-12-01 m2 does not say 'Thursday suits support'",
+   "fix": "It says: Alice: Juniper goes out on Thursday. No message of Juniper sync 2026-12-01 has those words: quote what was said, or leave the line out."},
+  {"id": "a reason with a source and no place in it", "stage": "first", "base": "first", "part": "reason-2",
+   "change": [{"at": ["reasons"], "append": {"about": "decision", "text": "Juniper goes out on Thursday", "sources": [{"title": "Juniper sync 2026-12-01"}]}}],
+   "problem": "a reason from a source cites the message that gives it",
+   "fix": "Give \"sources\" with the place (\"at\": \"m4\"). If no source gives the reason, ask and pass --reason, or leave it out."},
   {"id": "a hunch offered as the reason", "stage": "first", "base": "first", "part": "reason-2",
-   "change": [{"at": ["reasons"], "append": {"about": "option-1", "text": "The certificates renew on Wednesdays", "provenance": "hunch", "quote": "renew every Wednesday", "sources": [{"title": "Certificate calendar", "at": "m1"}]}}],
+   "change": [{"at": ["reasons"], "append": {"about": "option-1", "text": "The gateway certificates renew every Wednesday morning", "provenance": "hunch", "sources": [{"title": "Certificate calendar", "at": "m1"}]}}],
    "problem": "a reason is stated, by whoever decided; this one is labelled hunch",
    "fix": "Move it to \"guesses\". It is then written and shown as a guess, never as the reason."},
   {"id": "a guess labelled stated", "stage": "first", "base": "first", "part": "guess-1",
@@ -191,6 +243,10 @@
    "change": [{"at": ["question", "sources", 0], "to": {"title": "Alice's notes", "at": "m1"}}],
    "problem": "\"Alice's notes\" is in person/alice, not in team/juniper",
    "fix": "A line cites sources of its own vault. Write the record in person/alice, or put the source under sources/ in team/juniper first."},
+  {"id": "a note under sources", "stage": "first", "base": "first", "part": "note",
+   "change": [{"at": ["note"], "to": "sources/juniper-launch.md"}],
+   "problem": "sources/juniper-launch.md is no place for a derived note",
+   "fix": "Sources are not written to, and no file or directory name starts with a dot or a hyphen (contract 4.1). Use a path like decisions/launch.md."},
   {"id": "a vault the writer does not write to", "stage": "first", "base": "first", "part": "vault",
    "change": [{"at": ["vault"], "to": "person/bob"}],
    "problem": "person:alice > agent:codex does not write to person/bob",
@@ -206,18 +262,39 @@
   {"id": "a line that is not in the note", "stage": "second", "base": "edited", "part": "decision",
    "change": [{"at": ["decision", "line"], "to": "^000000000000"}],
    "problem": "no line ^000000000000 in decisions/juniper-launch.md",
-   "fix": "Its [decision] lines that hold now: ^{decision} Juniper goes out on Thursday."},
+   "fix": "Its [decision] lines that nothing has replaced: ^{decision} Juniper goes out on Thursday."},
+  {"id": "a new decision given the old decision's reason", "stage": "second", "base": "edited", "part": "reason-1",
+   "change": [{"at": ["decision", "line"]}],
+   "problem": "^{said-1} is not about the line this draft puts it under",
+   "fix": "It points at ^{decision} (line 16) Juniper goes out on Thursday, and a reason stays with the line it was given for. If whoever decided gives it for this one too, write it as a new reason: leave out \"line\"."},
+  {"id": "a line that is there, named with another source", "stage": "second", "base": "exported", "part": "question",
+   "change": [{"at": ["question", "text"]}, {"at": ["question", "sources"], "to": [{"title": "Juniper sink 2026-12-01", "at": "m999"}]}],
+   "problem": "names a line and gives no text, yet gives date, sources",
+   "fix": "A line that is there keeps the label, the date and the sources it has. Name it with \"line\" alone, or give \"text\" too, to replace it."},
+  {"id": "a line that is there, with a quote its source does not have", "stage": "second", "base": "exported", "part": "reason-2",
+   "change": [{"at": ["reasons", 1, "quote"], "to": "the regions are too far apart"}],
+   "problem": "Juniper sync 2026-12-01 m4 does not say 'the regions are too far apart'",
+   "fix": "It says: Alice: I do not want one region after another, support covers one region at a time. No message of Juniper sync 2026-12-01 has those words: quote what was said, or leave the line out."},
   {"id": "a title another note has", "stage": "second", "base": "first", "part": "title",
    "change": [{"at": ["note"], "to": "decisions/juniper-day.md"}],
    "problem": "team/juniper already has a note titled 'Juniper launch': decisions/juniper-launch.md",
    "fix": "Add to that note (\"note\": \"decisions/juniper-launch.md\"), or choose another title: a pointer names its note by title."},
-  {"id": "a line replaced since the draft was made", "stage": "third", "base": "edited", "part": "decision",
+  {"id": "the first draft again, after the correction", "stage": "third", "base": "first", "part": "decision",
+   "change": [],
+   "problem": "these words are in decisions/juniper-launch.md already, at line 16, and were replaced since",
+   "fix": "It was replaced by: ^{correction} (line 21) Juniper goes out on Friday. Export the record again and edit that. A line written again as it was would share the id of the old one."},
+  {"id": "a line replaced since the draft was made", "stage": "third", "base": "exported", "part": "decision",
    "change": [],
    "problem": "^{decision} has been replaced since this draft was made",
-   "fix": "What holds now: ^{correction} (line 21) Juniper goes out on Friday. Export the record again and edit that."}
+   "fix": "It was replaced by: ^{correction} (line 21) Juniper goes out on Friday. Export the record again and edit that."},
+  {"id": "the old decision's reason put under the line that replaced it", "stage": "third", "base": "exported", "part": "reason-1",
+   "change": [{"at": ["decision"], "to": {"line": "^{correction}"}}],
+   "problem": "^{said-1} is not about the line this draft puts it under",
+   "fix": "It points at ^{decision} (line 16) Juniper goes out on Thursday, and a reason stays with the line it was given for. If whoever decided gives it for this one too, write it as a new reason: leave out \"line\"."}
  ],
  "handoff": {
   "note": "decisions/juniper-launch.md",
+  "find": {"Juniper launch day": [1], "Spruce budget": [2], "launch": [1, 2], "Spruce Friday": []},
   "record": {
    "records": [
     {"decision": {
@@ -275,6 +352,15 @@
   "refused": [
    {"id": "a pin to a commit the mirror does not have", "base": "edited", "part": "decision",
     "change": [{"at": ["decision", "text"], "to": "Double the wait after each failed webhook. code://example.test/juniper/webhooks/retry.py#retry_delay@0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"}],
+    "problem": "the anchor code://example.test/juniper/webhooks/retry.py#retry_delay@0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b does not resolve: ...",
+    "fix": "Pin to a path and a commit this root has. Indexed here: example.test/juniper/webhooks at f70b2196e42f9d4929242d6da20b4a80449b0650."},
+   {"id": "a pin that names part of a commit", "base": "edited", "part": "decision",
+    "change": [{"at": ["decision", "text"], "to": "Double the wait after each failed webhook. code://example.test/juniper/webhooks/retry.py#retry_delay@f70b2196e42f"}],
+    "problem": "the pin code://example.test/juniper/webhooks/retry.py#retry_delay@f70b2196e42f does not name its whole commit",
+    "fix": "Write all 40 or 64 digits of the commit: a line is pinned to one revision."},
+   {"id": "a reason given directly, pinned to a commit the mirror does not have", "base": "edited", "part": "said-1",
+    "change": [],
+    "said": [{"about": "decision", "text": "It follows code://example.test/juniper/webhooks/retry.py#retry_delay@0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", "where": "call with Theo, 2026-12-10", "date": "2026-12-10"}],
     "problem": "the anchor code://example.test/juniper/webhooks/retry.py#retry_delay@0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b does not resolve: ...",
     "fix": "Pin to a path and a commit this root has. Indexed here: example.test/juniper/webhooks at f70b2196e42f9d4929242d6da20b4a80449b0650."},
    {"id": "a source the vault does not have", "base": "edited", "part": "decision",
