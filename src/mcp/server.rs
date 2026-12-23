@@ -1120,10 +1120,9 @@ struct Indexer {
     /// The failing repository that is being tried again right now, on a thread of its
     /// own, and where its result will arrive.
     retrying: Option<(String, std::sync::mpsc::Receiver<RepoSync>)>,
-    /// True when the config stopped listing that repository while the retry ran: the
-    /// shard the retry makes is of an entry that was dropped, even if the id is listed
-    /// again by the time it ends.
-    retry_dropped: bool,
+    /// Set when the config drops or replaces the entry that retry runs for: the retry
+    /// then ends early and leaves no shard. Each retry has one of its own.
+    given_up: Arc<AtomicBool>,
     /// Repositories `exograph.toml` added or changed since the last pass over them.
     changed: BTreeSet<String>,
     /// True when `exograph.toml` stopped listing a repository whose rows and shard may
@@ -1285,7 +1284,12 @@ impl Indexer {
             // A pass that failed waits for the poll; one over a new list does not.
             self.last_poll = None;
         }
-        self.retry_dropped |= self.being_retried().is_some_and(|id| removed.contains(id));
+        if self
+            .being_retried()
+            .is_some_and(|id| removed.contains(id) || changed.contains(id))
+        {
+            self.given_up.store(true, Ordering::Relaxed);
+        }
         self.unlisted |= !removed.is_empty();
         self.changed.extend(changed);
     }
@@ -1349,10 +1353,13 @@ impl Indexer {
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let (root, lease, signal) = (self.root.clone(), lease.clone(), self.signal.clone());
         let id = repo.id.clone();
+        self.given_up = Arc::default();
+        let given_up = self.given_up.clone();
         let started = std::thread::Builder::new()
             .name("exograph-retry".into())
             .spawn(move || {
                 crate::git::cancel_when(signal.closing());
+                crate::git::give_up_when(given_up);
                 let done = sync_one(&root, &lease, &repo);
                 let _ = done_tx.send(done);
                 // The indexer picks the result up now, not at its next tick.
@@ -1380,23 +1387,10 @@ impl Indexer {
             },
         };
         self.retrying = None;
-        if std::mem::take(&mut self.retry_dropped)
-            && let Err(e) = crate::store::db::remove_shard(&self.root, &done.repo_id)
-        {
-            log(format!(
-                "could not remove the index of {}: {e}",
-                done.repo_id
-            ));
-        }
-        if self.root.config.repo(&done.repo_id).is_none() {
-            // Unlisted while it was being tried: the shard the retry made goes with
-            // the catalog pass of this tick ([`Indexer::sync_changed`]).
-            self.unlisted = true;
-            return;
-        }
-        if self.changed.contains(&done.repo_id) {
-            // The result is that of an entry the config has replaced: this tick syncs
-            // the new one.
+        if self.given_up.load(Ordering::Relaxed) {
+            // The config dropped or replaced its entry: the result counts for nothing,
+            // and [`Indexer::sync_changed`] sees to what is listed now.
+            self.unlisted |= self.root.config.repo(&done.repo_id).is_none();
             return;
         }
         self.note_outcome(&done.repo_id, done.error.is_some());
@@ -1700,7 +1694,7 @@ pub(crate) fn start_background(root: Root, ctx: Ctx) -> Result<Background> {
         last_poll: None,
         failing: HashMap::new(),
         retrying: None,
-        retry_dropped: false,
+        given_up: Arc::default(),
         changed: BTreeSet::new(),
         unlisted: false,
     };
@@ -2413,7 +2407,7 @@ mod tests {
             last_poll: None,
             failing: HashMap::new(),
             retrying: None,
-            retry_dropped: false,
+            given_up: Arc::default(),
             changed: BTreeSet::new(),
             unlisted: false,
         };
@@ -2560,7 +2554,7 @@ mod tests {
             last_poll: None,
             failing: HashMap::new(),
             retrying: None,
-            retry_dropped: false,
+            given_up: Arc::default(),
             changed: BTreeSet::new(),
             unlisted: false,
         };
@@ -2761,61 +2755,46 @@ mod tests {
         indexer.tick();
         assert_eq!((refs("x/one"), refs("x/two")), (2, 1));
 
-        // One is removed while a retry of it runs: what the retry leaves is dropped.
-        let (done_tx, done_rx) = std::sync::mpsc::channel();
-        indexer.retrying = Some(("x/two".into(), done_rx));
-        write(format!("{head}{more}"));
-        indexer.tick();
-        assert_eq!((refs("x/one"), refs("x/two")), (2, 0));
+        // One is removed while a retry of it runs. The retry gives up before it commits,
+        // so nothing it does brings the index back, whoever looks and whenever.
         let lease = indexer.lease.clone().unwrap();
         let entry = RepoConfig {
             id: "x/two".into(),
             url: two.url(),
             refs: vec!["HEAD".into()],
         };
-        done_tx.send(sync_one(&t.root, &lease, &entry)).unwrap();
-        assert_eq!(refs("x/two"), 1);
-        indexer.tick();
-        assert_eq!(refs("x/two"), 0);
-        assert!(indexer.retrying.is_none() && indexer.failing.is_empty());
-
-        // The same, with a catalog that cannot be written when the retry ends: a full
-        // pass is due, for the rows, once the catalog can be written again.
-        write(format!("{head}{more}{second}"));
-        indexer.tick();
+        let retry_of_two = |given_up: &Arc<AtomicBool>| {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        crate::git::give_up_when(given_up.clone());
+                        sync_one(&t.root, &lease, &entry)
+                    })
+                    .join()
+                    .unwrap()
+            })
+        };
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         indexer.retrying = Some(("x/two".into(), done_rx));
+        assert_eq!(retry_of_two(&indexer.given_up).error, None);
         write(format!("{head}{more}"));
         indexer.tick();
-        done_tx.send(sync_one(&t.root, &lease, &entry)).unwrap();
-        let (catalog, aside) = (t.root.catalog_path(), tmp.path().join("aside"));
-        std::fs::rename(&catalog, &aside).unwrap();
-        std::fs::create_dir(&catalog).unwrap();
-        indexer.tick();
-        assert!(!indexer.synced);
-        assert_eq!(refs("x/two"), 0, "the shard does not wait for the catalog");
-        std::fs::remove_dir(&catalog).unwrap();
-        std::fs::rename(&aside, &catalog).unwrap();
-        indexer.last_poll = None;
-        indexer.tick();
-        assert!(indexer.synced);
+        assert_eq!((refs("x/one"), refs("x/two")), (2, 0));
+        let done = retry_of_two(&indexer.given_up);
+        assert!(done.error.is_some());
         assert_eq!(refs("x/two"), 0);
 
-        // The same, and it is listed again, with a URL that does not answer, before the
-        // retry's end is seen: the old entry's index does not come back.
+        // It is listed again, with a URL that does not answer, before the retry's end
+        // is seen.
         let gone = tmp.path().join("gone").to_str().unwrap().to_string();
-        write(format!("{head}{more}{second}"));
-        indexer.tick();
-        let (done_tx, done_rx) = std::sync::mpsc::channel();
-        indexer.retrying = Some(("x/two".into(), done_rx));
-        write(format!("{head}{more}"));
-        indexer.tick();
-        done_tx.send(sync_one(&t.root, &lease, &entry)).unwrap();
         let elsewhere = table("x/two", gone.clone(), "[\"HEAD\"]");
         write(format!("{head}{more}{elsewhere}"));
         indexer.tick();
+        assert!(indexer.failing.is_empty(), "waits for the retry to end");
+        done_tx.send(done).unwrap();
+        indexer.tick();
         assert_eq!(refs("x/two"), 0);
-        assert_eq!(indexer.failing["x/two"].0, 1);
+        assert_eq!(indexer.failing["x/two"].0, 1, "only the new entry failed");
 
         // A pass that could not write the catalog waits for the poll, unless the list
         // changes again.
@@ -2829,6 +2808,7 @@ mod tests {
         // One is changed while a retry of its old entry runs: the old entry's result
         // counts for nothing, and the new entry is synced once the retry ends.
         let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.given_up = Arc::default();
         indexer.retrying = Some(("x/one".into(), done_rx));
         write(format!("{head}{}", table("x/one", gone, "[\"HEAD\"]")));
         indexer.tick();

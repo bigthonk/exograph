@@ -93,7 +93,12 @@ const CONFIG_SETTLE: Duration = Duration::from_millis(50);
 impl Followed {
     /// Reads the file again. See [`Root::refresh_repos`].
     fn look(&mut self, root: &Root) {
-        let mut read = Config::read(root.dir());
+        self.look_with(root, || Config::read(root.dir()));
+    }
+
+    /// [`Followed::look`], with `file` for the reads.
+    fn look_with(&mut self, root: &Root, mut file: impl FnMut() -> Result<String>) {
+        let mut read = file();
         if let Ok(text) = &read {
             if *text == self.text {
                 // The file in force: as it was, or put back after a bad edit.
@@ -104,7 +109,7 @@ impl Followed {
                 return;
             }
             std::thread::sleep(CONFIG_SETTLE);
-            let again = Config::read(root.dir());
+            let again = file();
             if again.as_ref().is_ok_and(|now| now != text) {
                 return;
             }
@@ -838,6 +843,34 @@ mod tests {
         assert_eq!(root.refresh_repos(), none);
         assert_eq!(root.config_refused(), None);
         assert_eq!(root.config.repos.len(), 2);
+    }
+
+    /// What the second read of a changed file finds decides.
+    #[test]
+    fn a_changed_file_counts_when_a_second_read_finds_the_same() {
+        let (_tmp, root) = root_with(MINIMAL);
+        let look = |second: Result<String>| {
+            let mut followed = Followed {
+                text: MINIMAL.to_string(),
+                repos: Vec::new(),
+                refused: None,
+            };
+            let new = format!("{MINIMAL}{}", repo_table("a", "[\"HEAD\"]"));
+            let mut reads = vec![second, Ok(new)];
+            followed.look_with(&root, || reads.pop().expect("at most two reads"));
+            assert!(reads.is_empty(), "both reads were made");
+            (followed.repos.len(), followed.refused.map(|r| r.why))
+        };
+        let new = format!("{MINIMAL}{}", repo_table("a", "[\"HEAD\"]"));
+        assert_eq!(look(Ok(new.clone())), (1, None));
+        assert_eq!(
+            look(Ok(format!("{new}# more"))),
+            (0, None),
+            "looked at later"
+        );
+        let (repos, why) = look(Err(Error::internal("the file went away")));
+        assert_eq!(repos, 0);
+        assert!(why.is_some_and(|why| why.contains("the file went away")));
     }
 
     #[test]

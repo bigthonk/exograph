@@ -24,8 +24,10 @@ every one of them was restarted, in apps the user may not want to touch.
    running process. Those still need a restart.
 3. **The lease holder acts at that tick, not at the next poll.** It syncs each repository
    that was added or whose URL or refs changed, and the catalog pass drops the rows and the
-   shard of each one removed. Mirrors stay, as before. Ticks are
-   at most 5 seconds apart, but a sync that is already running is finished first.
+   shard of each one removed. Mirrors stay, as before. Between
+   ticks the thread waits at most 5 seconds, but the work of a tick, such as a sync that
+   is already running, is finished first. A retry that is running for an entry the file
+   dropped or replaced is given up: it commits nothing.
 4. **The text is compared, not the modification time.** The file is small, and an edit can
    keep both its size and its time. A changed text counts only when a second read 50 ms
    later finds the same, so a file an editor is still writing does not make repositories
@@ -42,8 +44,10 @@ every one of them was restarted, in apps the user may not want to touch.
 6. **A hosted server still refuses requests while the file is bad.** It checks each caller
    against `[people]` and `[agents]`, and answering from an older copy could let in someone
    the owner has just removed. So `config_error` never appears over HTTP, and the web UI's
-   `api-v1.json` does not list it.
-
+   `api-v1.json` does not list it. The caller is judged by the file as it was when the
+   request arrived, and the call uses the list in force when it runs, which can be newer:
+   a repository carries no access rule, so the two need not come from one read. A file
+   that goes bad in between is reported by the refusal of the next request.
 7. **A repository is its id.** When the URL of an id changes, the index of the old URL is
    served until the sync of the new one is done, as it was after a restart. The usual
    reason is another way to reach the same repository (`https` to `ssh`), and hiding its

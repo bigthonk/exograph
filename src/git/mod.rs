@@ -455,10 +455,13 @@ const NO_PROMPT_ENV: [(&str, &str); 4] = [
 const SSH_COMMAND: &str =
     "ssh -oBatchMode=yes -oConnectTimeout=20 -oServerAliveInterval=15 -oServerAliveCountMax=4";
 
+type Flag = std::cell::RefCell<Option<Arc<AtomicBool>>>;
+
 thread_local! {
     /// Set by a thread that wants its git subprocesses ended early: see [`cancel_when`].
-    static CANCEL: std::cell::RefCell<Option<Arc<AtomicBool>>> =
-        const { std::cell::RefCell::new(None) };
+    static CANCEL: Flag = const { std::cell::RefCell::new(None) };
+    /// Set by a thread whose work may be given up: see [`give_up_when`].
+    static GIVE_UP: Flag = const { std::cell::RefCell::new(None) };
 }
 
 /// From now on, every git subprocess this thread starts is killed soon after `flag`
@@ -468,8 +471,23 @@ pub fn cancel_when(flag: Arc<AtomicBool>) {
     CANCEL.with(|slot| *slot.borrow_mut() = Some(flag));
 }
 
+/// As [`cancel_when`], for work that nobody wants any more once `flag` is true: what this
+/// thread has under way is then also not to be kept ([`given_up`]).
+pub(crate) fn give_up_when(flag: Arc<AtomicBool>) {
+    GIVE_UP.with(|slot| *slot.borrow_mut() = Some(flag));
+}
+
+/// Whether the work of this thread was given up ([`give_up_when`]).
+pub(crate) fn given_up() -> bool {
+    is_set(&GIVE_UP)
+}
+
 fn cancelled() -> bool {
-    CANCEL.with(|slot| {
+    is_set(&CANCEL) || given_up()
+}
+
+fn is_set(flag: &'static std::thread::LocalKey<Flag>) -> bool {
+    flag.with(|slot| {
         slot.borrow()
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Relaxed))
@@ -637,7 +655,9 @@ where
             let _ = child.kill();
             let _ = child.wait();
             return Err(Error::git(if stopped {
-                format!("git {shown} was stopped because the server is closing")
+                format!(
+                    "git {shown} was stopped because the server is closing or no longer wants it"
+                )
             } else {
                 format!(
                     "git {shown} did not finish within {} seconds and was stopped",
