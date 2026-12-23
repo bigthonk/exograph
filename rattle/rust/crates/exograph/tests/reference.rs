@@ -49,6 +49,7 @@ groups! {
     tools_status "tools-status"
     tools_symbol "tools-symbol"
     ui "ui"
+    ui_tools "ui-tools"
     usage "usage"
 }
 
