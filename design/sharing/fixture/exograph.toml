@@ -1,0 +1,23 @@
+# A synthetic organisation for design/sharing. Everything here is invented.
+schema       = 2
+organisation = "example"
+
+[people.alice]
+teams = ["platform"]
+
+[people.bob]
+teams = ["platform"]
+
+[people.cara]
+teams = ["platform"]
+
+[people.ivy]
+
+[agents.alice-assistant]
+kind  = "ai"
+owner = "person:alice"
+
+[agents.release-bot]
+kind  = "ai"
+owner = "team:platform"
+teams = ["platform"]
