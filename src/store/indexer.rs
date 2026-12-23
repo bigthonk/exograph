@@ -132,7 +132,8 @@ pub struct RepoSync {
     pub skipped_not_utf8: u64,
     /// The failure that stopped this repository; the others were still synced.
     pub error: Option<String>,
-    /// When it first failed, in Unix seconds, if that was before this run.
+    /// When it first failed, in Unix seconds; `None` stands for the time of the pass that
+    /// writes the failure down.
     pub failing_since: Option<i64>,
 }
 

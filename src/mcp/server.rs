@@ -1114,6 +1114,10 @@ struct Indexer {
     /// True once every repository and the catalog went through a first pass.
     synced: bool,
     last_poll: Option<Instant>,
+    /// True when a full pass that is owed does not wait for the poll: files of the index
+    /// went, or the config changed. Any such pass that begins, even one that then fails,
+    /// has answered it.
+    at_once: bool,
     /// Repositories whose last sync or remote check failed.
     failing: HashMap<String, Failing>,
     /// The failing repository that is being tried again right now, on a thread of its
@@ -1215,7 +1219,7 @@ impl Indexer {
             lock(&self.shared).give_up_lease();
             self.lease = None;
             self.synced = false;
-            self.last_poll = None;
+            self.at_once = true;
             // What a retry finds now is the new holder's to index. Should that be this
             // process, it builds everything again, whatever failed before.
             self.given_up.give_up();
@@ -1255,7 +1259,7 @@ impl Indexer {
         if !self.synced {
             // A first pass that failed is tried again at the pace of the poll, not at
             // every tick: it fetches every repository.
-            if self.poll_due() {
+            if self.at_once || self.poll_due() {
                 self.first_sync(&lease);
             }
             // The vault does not wait for a first pass that keeps failing.
@@ -1298,10 +1302,8 @@ impl Indexer {
             // Its failures were those of the old entry.
             self.failing.remove(id);
         }
-        if !self.synced {
-            // A pass that failed waits for the poll; one over a new list does not.
-            self.last_poll = None;
-        }
+        // A pass that failed waits for the poll; one over a new list does not.
+        self.at_once = true;
         if self
             .being_retried()
             .is_some_and(|id| removed.contains(id) || changed.contains(id))
@@ -1331,6 +1333,7 @@ impl Indexer {
     /// Syncs what `exograph.toml` added or changed, and drops from the index what it no
     /// longer lists, without waiting for the next poll.
     fn sync_changed(&mut self, lease: &Lease) {
+        self.at_once = false;
         let root = self.root.clone();
         let repos: Vec<&RepoConfig> = self
             .changed
@@ -1420,9 +1423,7 @@ impl Indexer {
             } else {
                 self.unlisted = true;
             }
-            if !self.synced {
-                self.last_poll = None;
-            }
+            self.at_once = true;
             return;
         }
         self.note_outcome(&done);
@@ -1431,8 +1432,7 @@ impl Indexer {
             // The poll finds a repository whose shard is current in order, so a full
             // pass brings the catalog up to date.
             self.synced = false;
-            let waits = self.changed.is_empty() && !self.unlisted;
-            self.last_poll = waits.then(Instant::now);
+            self.last_poll = Some(Instant::now());
             if e.is_damaged_index() {
                 self.signal.report_damage();
             }
@@ -1613,23 +1613,21 @@ impl Indexer {
                 // A full pass: unchanged repositories cost a fetch and nothing more.
                 self.try_failing_now();
                 self.synced = false;
-                self.last_poll = None;
+                self.at_once = true;
             }
             Err(e) => {
                 log(format!("could not remove a damaged index file: {e}"));
                 // It does not say which ones it did remove; none of those is to wait. A
-                // full pass sees to them, at the pace of the poll unless the config
-                // changed too.
+                // full pass sees to them, at the pace of the poll: what could not be
+                // deleted now may not be deletable for long.
                 self.try_failing_now();
                 self.synced = false;
-                if !self.changed.is_empty() || self.unlisted {
-                    self.last_poll = None;
-                }
             }
         }
     }
 
     fn first_sync(&mut self, lease: &Lease) {
+        self.at_once = false;
         self.last_poll = Some(Instant::now());
         let root = self.root.clone();
         // One that failed lately waits for its turn, so that a remote which stalls does
@@ -1796,6 +1794,7 @@ pub(crate) fn start_background(root: Root, ctx: Ctx) -> Result<Background> {
         lease,
         synced: false,
         last_poll: None,
+        at_once: false,
         failing: HashMap::new(),
         retrying: None,
         given_up: Arc::default(),
@@ -2509,6 +2508,7 @@ mod tests {
             lease,
             synced: false,
             last_poll: None,
+            at_once: false,
             failing: HashMap::new(),
             retrying: None,
             given_up: Arc::default(),
@@ -2656,6 +2656,7 @@ mod tests {
             lease: indexer.lease.clone(),
             synced: false,
             last_poll: None,
+            at_once: false,
             failing: HashMap::new(),
             retrying: None,
             given_up: Arc::default(),
@@ -3147,12 +3148,42 @@ mod tests {
         assert_eq!(indexed_head(&t.root, "x/two"), Some(repo.head()));
         let failing = &indexer.failing[id];
         assert_eq!((failing.times, failing.since), (2, 1000), "{failing:?}");
+        // The same damage again does not try everything again before the poll.
+        signal.report_damage();
+        indexer.tick();
+        assert_eq!(indexer.failing[id].times, 2);
 
         std::fs::remove_dir(&shard).unwrap();
         indexer.try_failing_now();
         indexer.last_poll = None;
         indexer.tick();
         assert!(indexer.synced && indexer.failing.is_empty());
+        assert_eq!(indexed_head(&t.root, id), Some(repo.head()));
+
+        // A repair that succeeds has its pass at once, even when a retry that ended before
+        // it could not write the catalog.
+        crate::store::db::remove_index_files(&shard).unwrap();
+        std::fs::write(&shard, "no database").unwrap();
+        let lease = indexer.lease.clone().unwrap();
+        indexer.repair(&lease);
+        assert!(!shard.exists());
+        let (catalog, aside) = (t.root.catalog_path(), tmp.path().join("aside"));
+        std::fs::rename(&catalog, &aside).unwrap();
+        std::fs::create_dir(&catalog).unwrap();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.retrying = Some(("x/two".into(), done_rx));
+        done_tx
+            .send(RepoSync {
+                repo_id: "x/two".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        indexer.collect_retry(&lease);
+        assert!(!indexer.poll_due());
+        std::fs::remove_dir(&catalog).unwrap();
+        std::fs::rename(&aside, &catalog).unwrap();
+        indexer.tick();
+        assert!(indexer.synced);
         assert_eq!(indexed_head(&t.root, id), Some(repo.head()));
     }
 
