@@ -35,11 +35,14 @@ fi
 
 tmp=$(mktemp -d)
 tapped=
-installed=
 cleanup() {
     status=$?
     trap - EXIT
-    if [ -n "$installed" ]; then brew uninstall --force "$tap/exograph" || status=1; fi
+    # Homebrew knows which tap an exograph is from: one that is only half installed is
+    # taken off, and another run's is left.
+    if [ -n "$tapped" ] && brew list --formula --full-name | grep -qx "$tap/exograph"; then
+        brew uninstall --force "$tap/exograph" || status=1
+    fi
     if [ -n "$tapped" ]; then brew untap --force "$tap" || status=1; fi
     rm -rf "$tmp"
     exit "$status"
@@ -56,10 +59,7 @@ tapped=yes
 formula="$(brew --repository "$tap")/Formula/exograph.rb"
 url=$(python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve().as_uri())' "$tmp")
 EXOGRAPH_DOWNLOAD_URL="$url" "$here/formula.sh" "$name" "$dir/SHA256SUMS" "$version" > "$formula"
-# Marked only once it is done: an install that fails, because another run was first, has
-# nothing of this run's to take off.
 brew install --formula "$tap/exograph"
-installed=yes
 brew test --verbose "$tap/exograph"
 
 bin="$(brew --prefix "$tap/exograph")/bin/exograph"

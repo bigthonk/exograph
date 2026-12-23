@@ -33,19 +33,21 @@ else
 fi
 
 cd "$dir"
+tmp=$(mktemp -d)
+new=
+trap 'rm -rf "$tmp"; [ -z "$new" ] || rm -f "$new"' EXIT
 for archive in *.tar.gz; do
     case "$archive" in
         "exograph-$name-aarch64-apple-darwin.tar.gz" | "exograph-$name-x86_64-apple-darwin.tar.gz") ;;
         "exograph-$name-aarch64-unknown-linux-musl.tar.gz" | "exograph-$name-x86_64-unknown-linux-musl.tar.gz") ;;
         *) echo "$0: $dir should have only archives exograph-$name-<target>.tar.gz, not $archive" >&2; exit 1 ;;
     esac
-    # A pipe hides tar's exit status, so a damaged archive is found first.
-    { gzip -t "$archive" && tar -tzf "$archive" >/dev/null; } || { echo "$0: $archive is damaged" >&2; exit 1; }
     # What install.sh and the formula take from it, each a file with something in it.
+    stem=${archive%.tar.gz}
+    tar -xzf "$archive" -C "$tmp" || { echo "$0: $archive is damaged" >&2; exit 1; }
     for file in exograph THIRD-PARTY-LICENSES.txt LICENSE; do
-        size=$(tar -xzOf "$archive" "${archive%.tar.gz}/$file" | wc -c)
-        [ "$size" -gt 0 ] || {
-            echo "$0: $archive holds no ${archive%.tar.gz}/$file" >&2
+        { [ -f "$tmp/$stem/$file" ] && [ -s "$tmp/$stem/$file" ]; } || {
+            echo "$0: $archive holds no file $stem/$file" >&2
             exit 1
         }
     done
@@ -62,7 +64,6 @@ done
 # Each file is written beside its name and renamed: a link already there is replaced, and
 # what it points to is left alone.
 new=$(mktemp ./.new.XXXXXX)
-trap 'rm -f "$new"' EXIT
 sed "s/__EXOGRAPH_VERSION__/$name/" "$script" > "$new"
 chmod 644 "$new"
 mv -f "$new" install.sh
