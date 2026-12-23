@@ -237,6 +237,8 @@ pub fn sync_repo(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) -> 
 }
 
 fn sync_repo_once(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) -> Result<RepoSync> {
+    // The mirror is outside `index/`, but it too is written by the holder only.
+    lease.check()?;
     let url = repo.clone_url(root.dir());
     let mirror_path = root.mirror_path(&repo.id);
     let mut report = RepoSync {
@@ -919,11 +921,12 @@ fn poll_once(root: &Root, lease: &Lease, skip: &[String]) -> Result<Polled> {
             continue;
         }
         let now = now_unix();
-        match poll_one(root, &mut catalog.conn, repo, now) {
+        match poll_one(root, lease, &mut catalog.conn, repo, now) {
             Ok(true) => polled.behind.push(repo.id.clone()),
             Ok(false) => {}
             Err(e) => {
                 let message = e.to_string();
+                lease.check()?;
                 db::record_sync_error(&catalog.conn, &repo.id, now, &message)?;
                 polled.failed.push((repo.id.clone(), message));
             }
@@ -933,7 +936,13 @@ fn poll_once(root: &Root, lease: &Lease, skip: &[String]) -> Result<Polled> {
 }
 
 /// Asks one remote. True when the repository is behind.
-fn poll_one(root: &Root, catalog: &mut Connection, repo: &RepoConfig, now: i64) -> Result<bool> {
+fn poll_one(
+    root: &Root,
+    lease: &Lease,
+    catalog: &mut Connection,
+    repo: &RepoConfig,
+    now: i64,
+) -> Result<bool> {
     let mirror_path = root.mirror_path(&repo.id);
     if !mirror_path.join("HEAD").exists() {
         return Ok(true);
@@ -1011,6 +1020,7 @@ fn poll_one(root: &Root, catalog: &mut Connection, repo: &RepoConfig, now: i64) 
         repo_behind = true;
     }
     db::clear_sync_error(&tx, &repo.id)?;
+    lease.check()?;
     tx.commit()?;
     Ok(repo_behind)
 }
@@ -1134,13 +1144,16 @@ mod tests {
             ..old.clone()
         };
         repo.git(&["branch", "late"]);
+        let mirror = Mirror::open(&t.root.mirror_path(id)).unwrap();
         for pass in [
+            poll_remotes(&t.root, &lease).map(|_| ()),
             sync_repo(&t.root, &lease, &branch, true).map(|_| ()),
             sync_catalog(&t.root, &lease, &[]).map(|_| ()),
             sync_vault(&t.root, &lease).map(|_| ()),
         ] {
             assert!(pass.unwrap_err().to_string().contains("the lease with it"));
         }
+        assert!(mirror.resolve_ref("late").is_err(), "nothing was fetched");
         // Not even one with other settings, or whose config lists nothing, which would
         // delete the shard.
         let mut other = t.root.clone();

@@ -1322,11 +1322,14 @@ impl Indexer {
         if repos.is_empty() && !self.unlisted {
             return;
         }
+        // Unless this pass does its work, a full one is owed, at the pace of the poll, as
+        // after a first pass that failed. Noted first: a panic does not come back here.
         self.caught_up();
-        if !self.sync(lease, &repos) {
-            // As a first pass that failed: a full pass, at the pace of the poll.
-            self.synced = false;
-            self.last_poll = Some(Instant::now());
+        self.synced = false;
+        let polled = self.last_poll.replace(Instant::now());
+        if self.sync(lease, &repos) {
+            self.synced = true;
+            self.last_poll = polled;
         }
     }
 
@@ -2921,7 +2924,7 @@ mod tests {
     fn a_reader_follows_the_config_and_leaves_the_work_to_the_lease_holder() {
         let (_tmp, t) = bare_root();
         let _holder = t.lease();
-        let (mut indexer, _shared, _signal) = indexer_for(&t.root, true);
+        let (mut indexer, shared, _signal) = indexer_for(&t.root, true);
         assert!(indexer.lease.is_none());
         let config = std::fs::read_to_string(t.root.config_path()).unwrap();
         let table = "[[repo]]\nurl = \"/srv/one\"\nid = \"x/one\"\n";
@@ -2929,6 +2932,14 @@ mod tests {
         indexer.tick();
         assert!(indexer.root.config.repo("x/one").is_some());
         assert!(indexer.changed.is_empty() && !indexer.unlisted);
+        // Its sessions know the repository before anything of it is indexed.
+        lock(&shared).follow_repos();
+        let status = run_tool(&shared, "status", &json!({"repo": ["x/one"]})).unwrap();
+        assert_eq!(status["repos"][0]["repo"], "x/one");
+        let named = json!({"query": "a", "repo": ["x/one"]});
+        if let Err(e) = run_tool(&shared, "search", &named) {
+            assert_eq!(e.code(), "not_indexed", "{e}");
+        }
     }
 
     /// `rm -rf index/` under a running server takes the lock file with it. The holder

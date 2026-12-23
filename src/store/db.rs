@@ -475,6 +475,7 @@ pub fn remove_unlisted_shards(root: &Root, lease: &Lease) -> Result<u64> {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if name.contains(&format!("{suffix}.creating-")) && stale_creation(&name) {
+                lease.check()?;
                 let _ = std::fs::remove_file(&path);
                 continue;
             }
@@ -497,6 +498,7 @@ pub fn remove_unlisted_shards(root: &Root, lease: &Lease) -> Result<u64> {
     // failure is the check: such a directory stays.
     subdirs.sort();
     for dir in subdirs.iter().rev() {
+        lease.check()?;
         let _ = std::fs::remove_dir(dir);
     }
     Ok(removed)
