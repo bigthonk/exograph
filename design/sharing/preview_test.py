@@ -476,7 +476,6 @@ class Destination(Root):
                 (lambda: log.write_text("[]\n"), None),
                 (lambda: log.write_text("[" * 100000 + "\n"), None),
                 (lambda: log.write_bytes(b"\xff\n"), None),
-                (lambda: log.parent.chmod(0o600), lambda: log.parent.chmod(0o700)),
                 (lambda: log.parent.parent.rename(log.parent.parent.with_name("Writes")),
                  lambda: log.parent.parent.with_name("Writes").rename(log.parent.parent))):
             make()
@@ -485,6 +484,37 @@ class Destination(Root):
             self.assertIn("is not the write log the server keeps", shown.blocks[0])
             undo and undo()
         log.unlink()
+        # A directory of the log that can be listed and not entered, empty as it is:
+        # the server cannot look into it and refuses the write. The month, the log's
+        # directory, and `.exograph` with nothing in it that the preview looks for.
+        internal = team / ".exograph"
+        self.assertEqual(preview(self.root, DRAFT).line, LINE, "the control: an empty month")
+        if os.geteuid() != 0:
+            record.unlink()
+            for closed in (log.parent, log.parent.parent, internal):
+                closed.chmod(0o600)
+                self.assertEqual((os.access(closed, os.X_OK), os.listdir(closed) is not None),
+                                 (False, True), "the control: listed, not entered")
+                shown = preview(self.root, DRAFT)
+                closed.chmod(0o700)
+                self.assertEqual((shown.ok, shown.request), (False, None), closed.name)
+                # Closed above the author records too, it is the record check that blocks.
+                self.assertIn("already holds an author record" if closed == internal
+                              else "is not the write log the server keeps", shown.blocks[0])
+            # `.exograph` with no `writes` and no `authors` in it at all.
+            log.parent.rmdir()
+            log.parent.parent.rmdir()
+            shutil.rmtree(internal / "authors")
+            self.assertEqual((os.listdir(internal), preview(self.root, DRAFT).line), ([], LINE))
+            internal.chmod(0o600)
+            shown = preview(self.root, DRAFT)
+            internal.chmod(0o700)
+            self.assertEqual((shown.ok, shown.request), (False, None))
+            self.assertIn("is not the write log the server keeps", shown.blocks[0])
+            (internal / "authors").mkdir()
+            log.parent.mkdir(parents=True)
+            record.write_text(P.record_of(preview(FIXTURE, DRAFT).author)
+                              + "created: 2026-12-01\n---\n")
         # What is not the log the server keeps: the server may refuse the write. A
         # pipe would also make a reader wait, and is not opened.
         for make in (lambda: log.symlink_to(team / "runbook.md"), lambda: os.mkfifo(log),

@@ -31,14 +31,16 @@ working session leaves a trace of private evidence in the team's log, and writes
 private vault.
 
 The count is the mild case. Whether the team's log counts a private note or names it
-depends on who reads the team vault at the time of the write: a note of another vault
-is named, by vault, path and checksum, "only when everyone who reads the logged vault
-also reads that one" ([5.2](../../docs/CONTRACT.md#52-write-log)). In a team whose only
-reader is Alice, a copy by hand after reading her notes therefore puts the path of her
-private note in the team's log, in so many words, and the log line stays when a second
-member joins. This case is read from the contract and the server's own test of it, not
-played by `run.py`. The previewed share is not exposed to it: its session has been
-served nothing.
+depends on who reads the team vault by the configuration of the server that writes: a
+note of another vault is named, by vault, path and checksum, "only when everyone who
+reads the logged vault also reads that one"
+([5.2](../../docs/CONTRACT.md#52-write-log)). In a team whose only reader is Alice, a
+copy by hand after reading her notes therefore puts the path of her private note in the
+team's log, in so many words, and the log line stays when a second member joins. A
+local server keeps the configuration it started with, so a server of hers that was
+running before the second member joined still names the note. This case is read from
+the contract and the server's own test of it, not played by `run.py`. The previewed
+share is not exposed to it: its session has been served nothing.
 
 ## The proposed share
 
@@ -104,8 +106,12 @@ The rules the preview keeps:
   [7.5](../../docs/CONTRACT.md#75-author-records) keeps evidence within reach. Which write the server picks depends on what else changed in between
   (an identical retry on identical bytes goes to the later one); the prototype does
   not work that out. It reads the log for more than the server does (every file, every
-  line a JSON object names), blocks on any match, and blocks when the log is not in
-  the form the server writes.
+  line a JSON object names) and blocks on any match. It also blocks on a log it may
+  not read as the server does, or after which the server may refuse to write: a link,
+  a pipe or a file where a directory belongs, a directory it cannot enter, a name in
+  another case, bytes that are not UTF-8, a line that is a JSON list, a write order
+  with no number left. A line that is no JSON, or a JSON value that is neither an
+  object nor a list, is passed over, as the server takes none for a write.
 - **A decision, a rule, or a correction of one.** The line's only evidence is the
   sharer's word for where it was decided. The tool keeps that marker "for a rule or
   decision the owner states directly"

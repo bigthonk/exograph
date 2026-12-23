@@ -478,7 +478,7 @@ def logged(root, vault):
     either. A number too long to be a write order is read as the largest one."""
     held = directory_of(root, "vaults", *vault.split("/"))
     for name in (".exograph", "writes"):
-        if held is None:
+        if held is None or not os.access(held, os.R_OK | os.X_OK):
             return None
         entry, clash = spelled(held, name)
         if clash:

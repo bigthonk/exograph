@@ -241,6 +241,15 @@ def outside(found):
             if hit["loc"]["vault"] != "person/alice"]
 
 
+def check_uncut(label, answer):
+    """No object of an answer says that something was cut from it (contract 3.2)."""
+    if isinstance(answer, dict):
+        check(f"{label}: nothing cut", "cut" in answer, False)
+    for part in answer.values() if isinstance(answer, dict) else answer if isinstance(
+            answer, list) else []:
+        check_uncut(label, part)
+
+
 def rest(answer, reads):
     """An answer without its list of the vaults searched, which must be the caller's
     reach or, for one note, a vault of it."""
@@ -865,7 +874,7 @@ def written_twice(binary, root):
     # By hand it is written, once, in a session that had been served nothing.
     with session(binary, root, ("alice",)) as server:
         second = call(server, "note_append", {
-            **shown.request, "expected_checksum": checksum(edited)})
+            **shown.request, "expected_checksum": checksum(edited), "verbosity": "detailed"})
     check("written again", note.read_bytes(), edited + written)
     served = {entry["id"]: entry["served"] for entry in log_lines(root, TEAM)}
     check("a session of its own had been served nothing", served[second["write_id"]],
@@ -885,21 +894,35 @@ def written_twice(binary, root):
     for chain in readers:
         with session(binary, root, chain) as server:
             page = read_team(server)
+            # The line as previewed, whole, with nothing added to it but the first
+            # write's id in place of the second's.
             check(f"{chain} reads the one line as the first write's",
-                  [line["write_id"] for line in page["lines"]
-                   if line["loc"]["line_id"] == shown.line_id], [first["write_id"]])
+                  [line for line in page["lines"] if line["loc"]["line_id"] == shown.line_id],
+                  [expected_line(shown, {**second, "write_id": first["write_id"]})])
             check(f"{chain} reads the note whole", (page["text"].encode(), page["truncated"]),
                   (edited + written, False))
             links = call(server, "links", {"vault": TEAM, "note": NOTE, "direction": "out",
                                            "line_id": shown.line_id, "kind": ["evidence"]})
             theirs = "person/alice" in server.reads
+            check_uncut(f"{chain} after the rewrite", [page, links])
             check(f"{chain} evidence, all of it",
                   (links["more"], "cursor" in links,
                    [(e["kind"], e["from"]["line_id"], e["to"]) for e in links["edges"]]),
                   (False, False, [("evidence", shown.line_id, private)] if theirs else []))
             if not theirs:
-                check_no_private_answer(f"{chain} after the rewrite",
-                                        [rest(page, server.reads), rest(links, server.reads)])
+                answers = [rest(page, server.reads), rest(links, server.reads)]
+                check_no_private_answer(f"{chain} after the rewrite", answers)
+                # Nor where the private note is, nor its checksum.
+                said = json.dumps(answers)
+                check(f"{chain} is not told of the private note",
+                      [mark for mark in ("person/alice", private["checksum"]) if mark in said], [])
+    # Controls: an answer that says it was cut, and one that names the private note as
+    # a source of the line, are caught.
+    must_fail("a cut answer", lambda: check_uncut("control", [{"edges": [], "more": False,
+                                                              "cut": True}]), "nothing cut")
+    served = expected_line(shown, {**second, "write_id": first["write_id"]})
+    must_fail("a private source on the line", lambda: check("control", [{**served, "sources": [
+        {"target": "person/alice/" + NOTE, "resolved": False}]}], [served]), "control")
     print("  written twice: a line edited out and written again is served as the first "
           "write's, which the preview blocks")
 
