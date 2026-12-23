@@ -515,6 +515,70 @@ class Trust(unittest.TestCase):
         self.assert_incomplete(ask(CASES["words-in-the-title"], Changed(cut)))
         self.assert_incomplete(ask(CASES["words-in-the-title"], Changed(mistaken, lenient=True)))
 
+    def test_the_title_is_read_as_the_server_reads_it(self):
+        def front(yaml):
+            return "---\n%s\n---\n# Heading\n" % yaml
+        for text, want in (
+                (front("title: Ports"), "Ports"), (front("type: x\ntitle:  Ports  of call "), "Ports of call"),
+                (front("title: ports.md\n  ferry\ntype: x"), "ports.md ferry"), (front("title: a\n\n\tb"), "a b"),
+                (front('title: "Ports: two\n  ferries" # why'), "Ports: two ferries"), (front("title: 'Sam''s'"), "Sam's"),
+                (front("title: Sam''s"), "Sam''s"), (front('title: "Sam\'\'s"'), "Sam''s"),
+                (front("title: C#"), "C#"), (front("subtitle: x\n  title: y"), "Heading"),
+                (front("title:"), None), (front("title:\n  ferry"), None), (front("title: >\n  ferry"), None),
+                (front("title: ports # ferry"), None), (front("title: ports\n  # why"), None),
+                (front("title: ~"), None), (front("title: null"), None), (front("title: [a, b]"), None),
+                (front("title: a\ntitle: b"), None), (front('"title": a'), None), (front("title : a"), None),
+                (front('title: "a\\x41"'), None), (front("title: 'a"), None), (front("title: 'Sam''s"), None), (front("title: ' '"), None),
+                ("\ufeff---\r\ntitle: a\r\n---\r\n", "a"), ("---\ntitle: a\n...\n", "a"),
+                ("---\ntitle: a\n# b\n", "b"), ("text\n   ## Two  words\n# b", "Two words"),
+                ("#tag\n#\n# #\n    # code\n# Real", "Real"), ("```\n# in a fence\n```\n# Real", None),
+                ("text", "file"), ("", "file")):
+            self.assertEqual(ca.title_in(text, True, "file"), want, text)
+        self.assertIsNone(ca.title_in("text", False, "file"))   # a heading may come later
+
+    def test_a_note_known_by_its_path_does_not_prove_its_title(self):
+        def wrapped(tool, args, body):   # the real title holds more words
+            if tool == "read" and args.get("lines") == [1, 100]:
+                body["text"] = body["text"].replace("title: Office", "title: >\n  Office")
+        self.assert_incomplete(ask(CASES["words-in-the-title"], Changed(wrapped)))
+
+    def test_a_title_may_come_after_the_lines_read(self):
+        class Long:
+            def call(self, tool, args):
+                return True, {"loc": {**loc, "lines": [1, last]}, "truncated": False, "text": "text\n" * last}
+        loc = {"vault": "org", "note": "a/ports.md", "checksum": "x"}
+        for last, full in ((99, False), (100, True)):
+            reader = ca.Reader(Long())
+            self.assertEqual((reader.title(loc), reader.full), ("ports", full))
+
+    def test_a_line_given_otherwise_with_its_whole_note_is_refused(self):
+        inferred = DOCUMENT["lines"][CASES["inference-only"]["expect"]["unconfirmed"][0]].split("^")[1]
+        for field, value in (("provenance", "stated"), ("category", "status"), ("written", "2026-01-01"),
+                             ("unsourced", "house")):
+            def change(tool, args, body):
+                if tool == "read" and "max_lines" not in args:
+                    for line in body.get("lines") or []:
+                        if line["loc"]["line_id"] == inferred:
+                            line[field] = value
+            self.assert_refused("inference-only", change)
+
+    def test_a_search_whose_pages_expired_is_asked_again(self):
+        class Expired:
+            """The first search has a second page, which is gone when it is asked for."""
+            replay, asked = Replay(RESPONSES), 0
+
+            def call(self, tool, args):
+                if "cursor" in args:
+                    return False, {"error": {"code": "cursor_expired", "message": ""}}
+                ok, body = self.replay.call(tool, args)
+                if tool == "search" and not self.asked:
+                    self.asked += 1
+                    body.update(more=True, cursor="2")
+                return ok, body
+        self.assertEqual(ask(self.case, Expired(), waits=(0,)), ask(self.case))
+        with self.assertRaises(ca.Moved):
+            ask(self.case, Expired(), waits=())
+
     def test_links_that_name_no_vault_and_are_cut_short(self):
         def change(tool, args, body):
             if tool == "links":

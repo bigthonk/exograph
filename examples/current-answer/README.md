@@ -54,8 +54,8 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    replacement was written. A stated line counts. An inference counts once a human has
    endorsed it: a person, or an author whose `kind` the root gives as `human`. Until then it
    can keep an answer back and never give one: it cannot be the answer, settle a dispute or
-   withdraw a change. It does open a dispute with a line that holds when it is marked
-   `[contradiction]`, or when it matches your words too and has the category of that line or
+   withdraw a change. It does open a dispute with a line that holds when either contradicts
+   the other, or when it matches your words too and has the category of that line or
    of one it goes back to by replacements. So does a line it goes back to that holds again
    because its replacement was withdrawn. An inferred `[decision]` disputes a stated
    `[decision]`, and an inferred `[reason]` beside it does not.
@@ -64,7 +64,8 @@ The client calls `search`, `read` and `links` as they are. It never writes.
 6. Check that the calls agree: note checksums, the line id against the quote, replacements in
    the search, the read and the links, and the dated search against the dates read. Then do
    it all a second time: another writer can change a note between two calls, so an answer is
-   given only if both times agree. If not, ask again, then stop with an error.
+   given only if both times agree. If not, ask again, then stop with an error. This covers one
+   change while the question is asked, not every series of them (see Limits).
 
 A dated search alone is not enough. It finds nothing for `support rota`, because the
 replacement uses other words. For `dogs office` it still gives a replaced line, because
@@ -82,6 +83,14 @@ that line carries its own later `@effective` end date.
   new line answers it.
 - It answers from the notes the server has indexed. `exograph status` counts those it skipped,
   such as notes that are too large, and a line in one of them is not seen.
+- The tools give no snapshot of a vault. If a note that the answer never names changes back
+  and forth in step with the calls, both times can agree on an answer that never held.
+- When the server's end date for a line is also the first day of its replacement, the client
+  has to know whether the line gives that date itself. If its text can be read both ways, as
+  with several `@effective` tokens, the answer is `unknown`.
+- When your words are partly in a note's title, or several notes match, the client reads the
+  titles. It reads a `title:` of plain or quoted text, or else the first heading. Other YAML,
+  a code fence above that heading, or no title in the first 100 lines gives `unknown`.
 - A line edited by hand gets a new id, so older lines that point at it no longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.
 
@@ -111,9 +120,10 @@ and the five of [eval/disagreement](../../eval/disagreement/README.md). It check
 text, dates and replacements of each line against the answer keys kept there, and for the
 five its author, provenance, source and objections too. The one endorsement among them is an
 AI's, so the client gives only its place, as a lead.
-`test_properties.py` checks six rules on random vaults: adding an inference never produces an
+`test_properties.py` checks six rules on random vaults of two notes: adding an inference never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements
 aside, leads to a dispute about it when asked for in words only that line holds, writing a
-line twice changes only the places shown, and a write between any two calls gives the answer
-of before or after it, or none.
+line twice changes only the places shown, and one change of the notes between two calls gives the
+answer of before or after it, or none. That is tried before one call chosen at random in each
+vault, and before every call in a few small ones.

@@ -7,6 +7,7 @@ The model answers search, read and links as docs/CONTRACT.md 3.2 and 4.4 say. Th
 fixed, so a run repeats.
 """
 
+import copy
 import hashlib
 import random
 import sys
@@ -39,13 +40,17 @@ class Line:
             category, span, words, points, provenance, kind, start, " (%s)" % start if dated else "")
         self.id = ca.line_id(self.text)
 
+    @property
+    def key(self):   # two notes can hold the same line
+        return "org:%s#^%s" % (self.note, self.id)
+
 
 class Model:
     """The tools over two notes, n.md and m.md, in the vault org. `again` are lines that are
     written a second time, at the end of their note."""
 
     def __init__(self, lines, again=()):
-        self.lines = list({line.id: line for line in lines}.values())
+        self.lines = list({line.key: line for line in lines}.values())
         self.notes = {note: [x for x in self.lines + list(again) if x.note == note] for note in ("m.md", "n.md")}
         self.checksums = {note: "sha256:" + hashlib.sha256("".join(x.text + "\n" for x in rows).encode()).hexdigest()
                           for note, rows in self.notes.items()}
@@ -103,7 +108,7 @@ class Model:
                 "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]}
 
     def links(self, args):
-        line = next(x for x in self.lines if x.id == args["line_id"])
+        line = next(x for x in self.lines if (x.note, x.id) == (args["note"], args["line_id"]))
         pairs = [(line, t) for t in line.targets] + [
             (x, line) for x in self.lines if line in x.targets]
         return {"more": False, "vaults": ["org"], "edges": [
@@ -133,6 +138,9 @@ def random_vault(rng):
     lines = []
     for _ in range(rng.randrange(1, 8)):
         lines.append(random_line(rng, lines))
+        if rng.random() < 0.05:   # the other note holds the same line
+            lines.append(copy.copy(lines[-1]))
+            lines[-1].note = "m.md" if lines[-1].note == "n.md" else "n.md"
     return lines
 
 
@@ -189,6 +197,21 @@ class Truth:
                     and not self.replacements(line))
 
 
+class Written:
+    """The notes `before`, and after `at` calls, `after`."""
+
+    def __init__(self, before, after, at):
+        self.before, self.after, self.at, self.calls = before, after, at, 0
+
+    def call(self, tool, args):
+        self.calls += 1
+        model = self.before if self.calls <= self.at else self.after
+        try:
+            return model.call(tool, args)
+        except (StopIteration, KeyError):
+            return False, {"error": {"code": "not_found", "message": ""}}
+
+
 class Properties(unittest.TestCase):
     def setUp(self):
         self.rng = random.Random(381)
@@ -200,8 +223,8 @@ class Properties(unittest.TestCase):
             answer = ask(lines)
             alone = None
             if answer["state"] == "current":
-                alone = next(x for x in lines if answer["current"][0]["id"].endswith(x.id))
-            self.vault = "\n".join([""] + [line.id + " " + line.text for line in lines])
+                alone = next(x for x in lines if answer["current"][0]["id"] == x.key)
+            self.vault = "\n".join([""] + [line.key + " " + line.text for line in lines])
             yield lines, answer, alone
 
     def only(self, line, lines):
@@ -243,6 +266,8 @@ class Properties(unittest.TestCase):
                     history = truth.history(alone)
                     self.assertNotIn(other, history, self.vault + "\nagainst\n" + other.text)
                     self.assertNotIn(alone, other.targets, self.vault + "\nagainst\n" + other.text)
+                    self.assertFalse([x for x in history if x.category == "contradiction" and other in x.targets],
+                                     self.vault + "\nagainst\n" + other.text)
                     if other.category == "contradiction":
                         self.assertFalse([x for x in other.targets if x in history],
                                          self.vault + "\nagainst\n" + other.text)
@@ -260,7 +285,7 @@ class Properties(unittest.TestCase):
             for name in ("current", "previous", "upcoming", "unconfirmed", "undated"):
                 for receipt in twice[name]:
                     self.assertEqual(receipt["copies"], [
-                        {"line": at, "quote": x.text} for x in lines if receipt["id"].endswith(x.id)
+                        {"line": at, "quote": x.text} for x in lines if receipt["id"] == x.key
                         for at in model.places(x)[1:]], self.vault)
                     receipt["copies"] = []
                 for receipt in twice[name] + answer[name]:   # the note is another one
@@ -282,31 +307,23 @@ class Properties(unittest.TestCase):
         for lines, _, alone in self.answers():
             for line in lines if alone else []:
                 if line is not alone and line.start <= ON and line.category != "endorsed" and self.only(line, lines):
-                    ids = [x["id"].split("^")[1] for x in ask(lines, line.words)["current"]]
-                    if alone.id in ids:
+                    ids = [x["id"] for x in ask(lines, line.words)["current"]]
+                    if alone.key in ids:
                         seen += 1
-                        self.assertEqual(ids, [alone.id], self.vault + "\nasked for\n" + line.text)
+                        self.assertEqual(ids, [alone.key], self.vault + "\nasked for\n" + line.text)
         self.assertGreater(seen, VAULTS // 20)
 
     def test_a_write_between_two_calls_mixes_nothing(self):
-        """The answer is that of the notes before the write or after it, or there is none."""
-        class Written:
-            """The notes `before`, and from the call numbered `at` on, `after`."""
-            def __init__(self, before, after, at):
-                self.before, self.after, self.at, self.calls = before, after, at, 0
-
-            def call(self, tool, args):
-                self.calls += 1
-                model = self.before if self.calls <= self.at else self.after
-                try:
-                    return model.call(tool, args)
-                except (StopIteration, KeyError):
-                    return False, {"error": {"code": "not_found", "message": ""}}
+        """The answer is that of the notes before the write or after it, or there is none.
+        Two lines are added, before one call chosen at random. Half the time each goes to
+        either note, which is harder than one write to one note."""
         given = refused = 0
         for lines, answer, _ in self.answers():
-            before = Model(lines)
             more = lines + [random_line(self.rng, lines)]
-            after = Model(more + [random_line(self.rng, more)])
+            more.append(random_line(self.rng, more))
+            if self.rng.random() < 0.5:
+                more[-1].note = more[-2].note
+            before, after = Model(lines), Model(more)
             count = Written(before, after, 10 ** 6)
             ca.current_answer(count, "apple", ON, waits=())
             try:
@@ -318,6 +335,56 @@ class Properties(unittest.TestCase):
             self.assertIn(got, (answer, ca.current_answer(after, "apple", ON, waits=())), self.vault)
         self.assertGreater(given, VAULTS // 20)
         self.assertGreater(refused, VAULTS // 20)
+
+    def test_one_write_to_one_note_before_every_call(self):
+        def line(category, words, provenance, day, *targets, **more):
+            return Line(category, words, provenance, "human", "2026-12-0%d" % day, more.pop("end", None), list(targets), **more)
+        nine = line("fact", "apple", "stated", 1)
+        doubt = line("contradiction", "pear", "stated", 1, nine, note="m.md")
+        over = line("contradiction", "pear", "stated", 1, nine, note="m.md", end="2026-12-02")
+        ten = line("fact", "apple ten", "stated", 2, note="m.md")
+        guess = line("fact", "apple", "inferred", 1)
+        yes = line("endorsed", "plum", "stated", 2, guess, note="m.md")
+        no = line("supersedes", "fig", "stated", 3, yes)
+        same = line("fact", "apple", "stated", 1, note="m.md")
+        later = line("supersedes", "pear", "stated", 3, same)
+        for before, after, states in (
+                ([nine, doubt], [nine, over, ten], ("disputed", "disputed")),
+                ([guess, yes], [guess, yes, no], ("current", "unknown")),
+                ([nine, same], [nine, same, later], ("disputed", "disputed")),
+                ([same], [same, later], ("current", "current"))):
+            answers = [ask(before), ask(after)]
+            self.assertEqual(tuple(x["state"] for x in answers), states)
+            count = Written(Model(before), None, 10 ** 6)
+            ca.current_answer(count, "apple", ON, waits=())
+            for at in range(count.calls + 1):
+                written = Written(Model(before), Model(after), at)
+                try:
+                    self.assertIn(ca.current_answer(written, "apple", ON, waits=()), answers)
+                except ca.Moved:
+                    self.assertIn(at, range(1, count.calls))
+                written.calls = 0   # and asked again, the answer is there
+                self.assertIn(ca.current_answer(written, "apple", ON, waits=(0,)), answers)
+
+    def test_the_same_line_in_two_notes_is_two_lines(self):
+        def line(category, words, day, *targets, **more):
+            return Line(category, words, "stated", "ai", "2026-12-0%d" % day, None, list(targets), **more)
+        here, there = line("fact", "apple", 1), line("fact", "apple", 1, note="m.md")
+        self.assertEqual(here.id, there.id)
+        self.assertEqual({x["id"] for x in ask([here, there])["current"]}, {here.key, there.key})
+        later = line("supersedes", "pear", 3, there)   # replaces only one of them
+        answer = ask([here, there, later])
+        self.assertEqual((answer["state"], {x["id"] for x in answer["current"]}), ("disputed", {here.key, later.key}))
+
+    def test_an_inference_that_the_answer_contradicts_disputes_it(self):
+        def line(category, words, provenance, day, *targets):
+            return Line(category, words, provenance, "ai", "2026-12-0%d" % day, None, list(targets))
+        nine = line("fact", "apple", "inferred", 1)
+        ten = line("contradiction", "apple", "stated", 2, nine)
+        noon = line("supersedes", "apple", "stated", 3, ten)
+        for lines, last in (([nine, ten], ten), ([nine, ten, noon], noon)):
+            answer = ask(lines)
+            self.assertEqual((answer["state"], {x["id"] for x in answer["current"]}), ("disputed", {nine.key, last.key}))
 
     def test_what_is_a_rival(self):
         def line(category, words, provenance, day, *targets, **more):
@@ -340,13 +407,39 @@ class Properties(unittest.TestCase):
         answer = ask([first, seen, other, joint])
         self.assertEqual((answer["state"], answer["reason"], len(answer["current"])), ("unknown", "indirect", 1))
 
-    def test_text_like_an_effective_token_does_not_lengthen_a_line(self):
-        def line(category, start, end, *targets):
-            return Line(category, "apple", "stated", "human", start, end, list(targets), stale=True)
-        ends = line("fact", "2026-12-01", "2026-12-07")   # on the day its replacement was to start
-        planned = line("supersedes", "2026-12-07", None, ends)
-        withdrawal = line("supersedes", "2026-12-05", "2026-12-06", planned)
-        self.assertEqual(ask([ends, planned, withdrawal])["state"], "previous")
+    def test_an_end_that_can_be_read_both_ways_gives_no_answer(self):
+        """The server ends a line on its own last day or the first of its replacement. Which it
+        was matters when that replacement never came to be."""
+        def state(ends):
+            planned = Line("supersedes", "apple", "stated", "human", "2026-12-07", None, [ends])
+            withdrawal = Line("supersedes", "apple", "stated", "human", "2026-12-05", "2026-12-06", [planned])
+            answer = ask([ends, planned, withdrawal])
+            return answer["state"], answer["reason"]
+
+        def line(end, stale=False):
+            return Line("fact", "apple", "stated", "human", "2026-12-01", end, [], stale=stale)
+        self.assertEqual(state(line("2026-12-07")), ("previous", None))
+        self.assertEqual(state(line(None)), ("current", None))
+        self.assertEqual(state(line(None, stale=True)), ("current", None))   # no token has that end
+        self.assertEqual(state(line("2026-12-07", stale=True)), ("unknown", "incomplete"))
+
+    def test_whether_an_end_is_written(self):
+        end, anchor = "2026-12-07", [{"anchor": "code://x/y/@effective[2026-12-01,2026-12-07)"}]
+        for text, anchors, want in (
+                ("apple", [], False), ("@effective:2026-12-07 apple", [], False),
+                ("@effective[2026-12-01,) apple (2026-12-06)", [], False),
+                ("@effective[2026-12-01,2026-12-08) apple", [], False),
+                ("@effective[2026-12-01,2026-12-07) apple", [], True),
+                ("@effective[2026-12, \t2026-12-07) apple", [], True),
+                ("@effective[2026-12-01,) apple (2026-12-07)", [], None),
+                ("@effective[2026-13,2026-12-07) apple", [], None),
+                ("@effective[2026-12-01,2026-12-07) apple @effective:2026\u0301", [], None),
+                ("@effective[2026-12-01,2026-12-07) apple @effective:2026\u00b2", [], None),
+                ("@effective[2026-12-01,2026-12-07) apple [[Plan @effective:2026]]", [], None),
+                ("apple " + anchor[0]["anchor"], anchor, None)):
+            self.assertIs(ca.writes_end(text, end, anchors), want, text)
+        self.assertIs(ca.writes_end("@effective[2026,2027) apple", "2027-01-01", []), True)
+        self.assertIs(ca.writes_end("@effective[2026,2027) apple", None, []), False)
 
     def test_a_long_history_is_answered(self):
         """Quickly, and without deep recursion: older Pythons stop at 1,000 calls."""

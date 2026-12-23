@@ -50,9 +50,7 @@ REASONS = {
     "incomplete": "not everything could be read and checked; a narrower question may do",
 }
 
-# An @effective token as the server reads it: a day alone, or a first day and perhaps an end.
-EFFECTIVE = re.compile(r"@effective(?::(DATE)\b|\[(DATE),[ \t]*(DATE)?\))".replace(
-    "DATE", r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?"))
+DATE = r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?"
 
 
 class Moved(Exception):
@@ -78,11 +76,50 @@ def is_date(date):
         return False
 
 
+def writes_end(quote, end, anchors):
+    """Whether the end the server gives a line is written in it: True, False, or None if the
+    text can be read both ways. Which @effective token counts is the server's to say (contract
+    4.2), so a line that holds several, or one in an anchor, is not read a second time here."""
+    ends = re.findall(r"@effective\[%s,.*?(%s)\)" % (DATE, DATE), quote)
+    if not end or end not in map(first_day, ends):
+        return False
+    alone = quote.count("@effective") == 1 and not any("@effective" in a["anchor"] for a in anchors)
+    token = re.search(r"@effective\[(%s),[ \t]*%s\)" % (DATE, DATE), quote)
+    return True if alone and token and is_date(token[1]) else None
+
+
+def title_in(text, whole, name):
+    """A note's title as the server reads it (contract 4.1): `title` in the frontmatter, else
+    the first heading, else the file `name`. None if `text`, its first lines, does not settle
+    it, or holds YAML or Markdown that this does not read."""
+    rows = [row.rstrip("\r") for row in text.split("\n")]
+    end = -1
+    if rows[0].lstrip("\ufeff").rstrip() == "---":
+        end = next((n for n, row in enumerate(rows) if n and row.rstrip() in ("---", "...")), -1)
+    keys = [n for n in range(1, end) if re.match(r"(?![ \t])[\"']?\s*title\s*[\"']?\s*:", rows[n])]
+    if keys:
+        after = keys[0] + 1   # a value goes on over blank and indented lines
+        while after < end and (not rows[after].strip() or rows[after][0] in " \t"):
+            after += 1
+        value = " ".join(" ".join(rows[keys[0]:after]).split())
+        found = re.match(r"""title: (?:"([^"\\]+)"|'((?:[^']|'')+)'(?!')|([^\s"'#&*!|>\[{~-](?:(?! #).)*)$)""", value)
+        if len(keys) > 1 or not found or value.lower() == "title: null" or rows[keys[0]].strip() == "title:":
+            return None
+        return next(g for g in found.groups() if g).replace("''", "'" if found[2] else "''").strip() or None
+    for row in rows[end + 1:]:
+        if re.match(r"\s*(?:```|~~~)", row):
+            return None
+        found = re.match(r"(\s*)#{1,6}[ \t](.*)$", row)
+        if found and len(found[1].encode()) <= 3 and found[2].strip(" \t#"):
+            return " ".join(found[2].split())
+    return name if whole else None
+
+
 def said(obs):
-    """What the server says of a line that its text does not, but for the write, and for all
-    of an anchor but its drift. It is the same wherever in its note the line is written."""
-    return (obs["author"], obs.get("valid"), obs.get("superseded_by"), obs["pointers"], obs["sources"],
-            [(a["anchor"], a["drift"]) for a in obs["anchors"]])
+    """What the server says of a line, but for its place and write, and for all of an anchor
+    but its text and drift. It is the same wherever in its note the line is written."""
+    return (obs["category"], obs["provenance"], obs["author"], obs.get("written"), obs.get("unsourced"),
+            obs.get("valid"), obs.get("superseded_by"), obs["pointers"], obs["sources"], [(a["anchor"], a["drift"]) for a in obs["anchors"]])
 
 
 def key_of(loc):
@@ -166,12 +203,7 @@ class Line:
         if self.start is None and obs["pointers"] and obs.get("written"):
             self.start = first_day(obs["written"])
         self.end = valid.get("to")
-        text = quote   # nothing in an anchor or a link is a token
-        for anchor in sorted((a["anchor"] for a in obs["anchors"]), key=len, reverse=True):
-            text = text.replace(anchor, " ")   # the longest first: one can begin another
-        text = re.sub(r"\[\[.*?\]\]", " ", text)
-        spans = [span for span in EFFECTIVE.findall(text) if all(map(is_date, filter(None, span)))]
-        self.end_written = bool(spans and spans[-1][2])   # the last one counts (contract 4.2)
+        self.end_written = writes_end(quote, self.end, obs["anchors"])
         # The line and its links tell the same story twice; both must be whole. (Links name
         # each target once, however often the line does.)
         self.edges_agree = (
@@ -207,12 +239,12 @@ class Reader:
         return body
 
     def known(self, tool, args):
-        """A call about a note that an earlier answer named: it must still be there."""
+        """A call that follows from an earlier answer: what that named must still be there."""
         try:
             return self.call(tool, args)
         except ToolError as error:
             if error.code in ("not_found", "not_indexed", "cursor_expired"):
-                raise Moved(args["note"]) from error
+                raise Moved(args.get("note", tool)) from error
             raise
 
     def same(self, loc):
@@ -226,7 +258,7 @@ class Reader:
         """Every item, and whether that is all of them."""
         items = []
         for _ in range(MAX_PAGES):
-            body = (self.known if "note" in args else self.call)(tool, args)
+            body = (self.known if "note" in args or "cursor" in args else self.call)(tool, args)
             items += body.get(field) or []
             if tool == "search":
                 self.vaults = body.get("vaults")
@@ -346,13 +378,13 @@ class Reader:
             return self.titles[note_of(loc)]
         target = {"vault": loc["vault"], "note": loc["note"], "lines": [1, 100]}
         body = self.known("read", target)
-        found = (re.search(r"^title:[ \t]*(?:\"([^\"]+)\"|'((?:[^']|'')+)'|([^\"'\s][^\n]*))$", body["text"], re.M)
-                 or re.search(r"^#{1,6}[ \t]+(\S[^\n]*)$", body["text"], re.M))
         stem = loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
-        title = next(g for g in found.groups() if g) if found else stem
-        title = " ".join(title.replace("''", "'").split())
-        if body.get("cut") or body["truncated"] or not self.named(title, [loc]):
+        title = title_in(body["text"], body["loc"]["lines"][1] < 100, stem)
+        # The server must know the note by it. That alone proves little, as it also knows a
+        # note by its path and its file name.
+        if body.get("cut") or body["truncated"] or not title or not self.named(title, [loc]):
             self.full = True   # words of the real title could match more lines
+            title = title or stem
         self.titles[note_of(loc)] = title.casefold()
         return self.titles[note_of(loc)]
 
@@ -430,8 +462,11 @@ class Answer:
     def end(self, line):
         """The day the line itself says it stops, or None. The server also ends a line on
         the first day of any replacement; which of those count is for `replaced` to say."""
-        starts = [other.start for other in self.reader.read_all(line.replaced_by)]
-        return None if line.end in starts and not line.end_written else line.end
+        if line.end not in [other.start for other in self.reader.read_all(line.replaced_by)]:
+            return line.end
+        if line.end_written is None:
+            self.reader.full = True
+        return None if line.end_written is False else line.end
 
     def last(self, line):
         """The day the line stops or is to stop, by its own end or a confirmed replacement.
@@ -518,9 +553,11 @@ class Answer:
 
     def rivals(self):
         """The keys of the lines that, stated or not, dispute the confirmed lines that hold, if
-        they hold too: those in `history`, and the matches of the same category as any of it."""
+        they hold too: those in `history`, those that any of it contradicts, and the matches of
+        the same category as any of it."""
         kinds = {x.obs["category"] for x in self.history.values()}
-        return set(self.history) | {x.key for x in self.seeds if x.obs["category"] in kinds}
+        return (set(self.history) | {key_of(loc) for x in self.history.values() for loc in x.contradicts}
+                | {x.key for x in self.seeds if x.obs["category"] in kinds})
 
     def _sort(self):
         self.leads += [{"loc": x.obs["loc"]} for x in self.seeds if x.obs["category"] == "endorsed"]
