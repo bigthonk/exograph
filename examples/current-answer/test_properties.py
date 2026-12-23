@@ -79,19 +79,24 @@ def words_in(query):
     return re.findall(r"[^\s\x00-\x1f\x7f-\x9f]+", query)
 
 
+def for_index(word):
+    """Whether the server asks the full-text index for `word`, which it does if that has a letter or a
+    digit. Letters in a circle and many marks are letters to it, and none to the index. Which marks is
+    not known here. All but the accents are taken for such, so the model finds less with them than the
+    server, never more."""
+    return any(c.isalnum() or unicodedata.category(c)[0] == "M" and not "\u0300" <= c <= "\u036f" for c in word) or bool(
+        re.search("[\u0345\u24b6-\u24e9\U0001f130-\U0001f149\U0001f150-\U0001f169\U0001f170-\U0001f189]", word))
+
+
 def indexed(word, text):
-    """Whether the full-text index has `word`: its parts in a row, the last of them a start. It is not
-    asked for a word without a letter or a digit. Letters in a circle and some marks are letters to the
-    server, which asks for them, and none to the index, which never has them."""
-    def tokens(text):   # without accents, unlike the comparison that follows, and with an old idea of case
+    """Whether the full-text index has `word`: its parts in a row, the last of them a start."""
+    def tokens(text):   # without accents, unlike the comparison that follows, and with an old idea of case and letters
         text = "".join(c.lower() if unicodedata.ucd_3_2_0.category(c) == unicodedata.category(c) else c for c in text)
         text = unicodedata.normalize("NFD", text)
         return re.findall(r"[^\W_\u19b0-\u19c0\u19c8\u19c9\u1cf2\u1cf3]+", re.sub("[\u0300-\u036f]", "", text))
     has, parts = tokens(text), tokens(word)
-    if not parts:
-        return not re.search("[\u0345\u093e\u0e4d\u19b0-\u19c0\u19c8\u19c9\u1cf2\u1cf3\u24b6-\u24e9\U0001f130-\U0001f149\U0001f150-\U0001f169\U0001f170-\U0001f189]", word)
-    return any(has[at:at + len(parts) - 1] == parts[:-1] and has[at + len(parts) - 1].startswith(parts[-1])
-               for at in range(len(has) - len(parts) + 1))
+    return bool(parts) and any(has[at:at + len(parts) - 1] == parts[:-1] and has[at + len(parts) - 1].startswith(parts[-1])
+                               for at in range(len(has) - len(parts) + 1))
 
 
 class Model:
@@ -149,19 +154,21 @@ class Model:
             raise AssertionError("a query longer than the server takes")
         if args.get("mode") == "regex":
             return self.matching(re.compile(args["query"]), args)
-        words = words_in(args["query"])
+        words = list({word.lower(): word for word in words_in(args["query"])}.values())   # a word counts once
         hits, partial = [], []
         for note, rows in self.notes.items():
             title = self.titles[note]
             everywhere = all(holds(word, title) or any(holds(word, x.text) for x in rows) for word in words)
-            everywhere &= all(indexed(word, "\n".join([title] + [x.text for x in rows])) for word in words)
+            held_by_index = [indexed(word, "\n".join([title] + [x.text for x in rows])) for word in words if for_index(word)]
+            everywhere &= all(held_by_index)
+            some = any(held_by_index) or not held_by_index   # of the note, as the server does it
             if args.get("path", note) != note:
                 continue
             itself = {"loc": {"vault": "org", "note": note, "checksum": self.checksums[note]}}
             named = sum(holds(word, title) for word in words)
             if "as_of" not in args and everywhere and named == len(words):
                 hits.append(itself)
-            if "as_of" not in args and 2 * named >= len(words):
+            if "as_of" not in args and 2 * named >= len(words) and some:
                 partial.append({**itself, "matched": named})
             for at, line in enumerate(rows, 1 + len(self.head(note))):
                 valid, held = self.valid(line), sum(holds(word, line.text) for word in words)
@@ -171,7 +178,7 @@ class Model:
                        "by": {"actor": line.kind, "kind": line.kind}, **self.replaced(line)}
                 if held and everywhere:
                     hits.append(hit)
-                if 2 * held >= len(words) and any(indexed(word, line.text) for word in words):
+                if 2 * held >= len(words) and some:
                     partial.append({**hit, "matched": held})
         if not hits and partial:
             return {"hits": partial, "more": False, "vaults": ["org"], "match": "partial", "words": len(words)}
@@ -1363,12 +1370,25 @@ class Properties(unittest.TestCase):
             self.assertEqual(Truth([line]).may_answer(query), [line])
 
     def test_the_index_never_has_a_sign_that_it_is_asked_for(self):
-        for sign, found in (("\u24d0", False), ("\U0001f170", False), ("\u0345", False), ("\u093e", False), ("\u0e4d", False),
-                            ("\u19b0", False), ("\u1cf3\u093e", False), ("\u0301", True), ("\u2603", True), ("q\u24d0q", True), ("\u1980\u19b0", True)):
+        for sign, found in (("\u24d0", False), ("\U0001f170", False), ("\u0345", False), ("\u093e", False), ("\u0e4d", False), ("\u05b0", False),
+                            *((chr(c), False) for c in [*range(0x19b0, 0x19c1), 0x19c8, 0x19c9, 0x1cf2, 0x1cf3]), ("\u1cf3\u093e", False), ("\u0301", True), ("\u2603", True), ("q\u24d0q", True), ("\u1980\u19b0", True)):
             line = Line("fact", sign, "stated", "ai", "2026-12-01", None, [])
             model = Model([line])
             self.assertEqual([hit["loc"] for hit in model.search({"query": sign})["hits"]], [model.loc(line)] * found, ascii(sign))
             self.assertEqual(ask([line], sign)["state"], "current")   # which is searched for another way
+
+    def test_the_model_looks_for_a_part_of_the_words_in_whole_notes(self):
+        lines = [Line("fact", words, "stated", "ai", "2026-12-01", None, []) for words in ("apple nine", "pitstop ten")]
+        model = Model(lines)
+        body = model.search({"query": "apple stop"})
+        self.assertEqual((body["match"], [(hit["loc"], hit["matched"]) for hit in body["hits"]]), ("partial", [(model.loc(x), 1) for x in lines]))
+        for query in ("apple apple stop", "stop Apple STOP"):   # a word counts once
+            self.assertEqual([model.search({"query": query})["words"]] + [hit["matched"] for hit in model.search({"query": query})["hits"]], [2, 1, 1])
+        self.assertEqual(model.search({"query": "\u2603 fig"})["hits"], [])   # nor does a sign make a note one to look in
+        for title, found in (("pineapple", 0), ("apple", 1)):   # of a note without lines
+            model = Model([])
+            model.titles = {"n.md": title, "m.md": "m"}
+            self.assertEqual(len(model.search({"query": "apple fig"})["hits"]), found, title)
 
     def test_only_the_relations_that_the_server_knows_count(self):
         """`superseded` is an older name of a category. As a plain relation it does nothing."""
@@ -1417,9 +1437,27 @@ class Properties(unittest.TestCase):
                 self.assertRaises(ca.Moved, reader.check_ends)
 
     def test_an_anchor_ends_with_its_commit(self):
-        for commit, sure in (("abcdef0", True), ("abcdef012345", True), ("a" * 64, True), ("a" * 65, False)):
-            row = "x code://a/b/c@%s, y" % commit
-            self.assertEqual([(row[at:end], ok) for at, end, ok in ca.anchors_in(row)], [("code://a/b/c@" + commit, sure)])
+        for commit, sure in (("abcdef0", True), ("abcdef012345", True), ("a" * 64, True), ("a" * 65, False), ("1234567@abcdef0", False)):
+            for after in (", y", "@x y", "@abcdef y"):
+                row = "x code://a/b/c@%s%s" % (commit, after)
+                self.assertEqual([(row[at:end], ok) for at, end, ok in ca.anchors_in(row)], [("code://a/b/c@" + commit, sure)])
+
+    def test_a_whole_note_has_each_line_that_a_list_shows(self):
+        """One copy is missing from the lines of the note, and not from its text or from the list."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
+
+        class Less(Model):
+            def read(self, args):
+                body = super().read(args)
+                return {**body, "lines": [x for x in body.get("lines", []) if x["loc"]["lines"] != [2, 2]]}
+        for kind, fine in ((Model, True), (Less, False)):
+            model = kind([nine, noon], [nine])
+            if fine:
+                answer = ca.current_answer(model, "pear", ON, waits=(), settle=0)
+                self.assertEqual([len(x["copies"]) for x in answer["previous"]], [1])
+            else:
+                self.assertRaises(ca.Moved, ca.current_answer, model, "pear", ON, waits=(), settle=0)
 
     def test_all_answers_list_the_same_replacements_of_a_line(self):
         """Also of one that is only shown."""

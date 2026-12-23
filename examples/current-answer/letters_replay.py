@@ -27,7 +27,9 @@ from tool_client import Session
 
 TOGETHER, DAY, SESSIONS = 12, "2026-12-10", 4
 OTHER = "\u2603"   # in no group
-LETTERS_BUT_IN_THE_INDEX = "\U0001f130\U0001f150\U0001f170\u0345\u093e\u0e4d\u19b0\u19c0\u19c8\u19c9\u1cf2\u1cf3"   # or so the Rust build has them
+# Signs, marks of several scripts, and the letters that were marks: as the Rust build has them
+LETTERS_BUT_IN_THE_INDEX = "\U0001f130\U0001f150\U0001f170\u0345\u05b0\u064b\u0903\u093e\u0e4d\u102b" + "".join(
+    map(chr, [*range(0x19b0, 0x19c1), 0x19c8, 0x19c9, 0x1cf2, 0x1cf3]))
 CASELESS = ((0x2e80, 0xa4d0), (0xac00, 0xfb00), (0x12000, 0x16e00), (0x17000, 0x1d400))   # Chinese, Hangul and such
 
 NEW_CASE = ((0x19b, 0x19b), (0x264, 0x264), (0x1c89, 0x1c8a), (0xa7cb, 0xa7cf), (0xa7d2, 0xa7d5), (0xa7da, 0xa7dc),

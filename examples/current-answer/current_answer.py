@@ -217,16 +217,16 @@ def other_spellings(words):
 
 def anchors_in(row):
     """Where the server can read a code:// anchor, at most one span for each run of characters
-    without a space, and whether it surely does. An anchor goes on to the last `@` with a commit
+    without a space, and whether it surely does. An anchor ends with the last commit after an `@`
     in the run, and is none if that is too long, after a letter, or if a part of its path is empty."""
     for run in re.finditer("[^%s]+" % SPACE, row):
         first = run[0].find("code://")
-        ends = [first + x.end() for x in re.finditer("@[0-9a-f]{7,}", run[0][first:])] if first >= 0 else []
-        if ends:
-            place, _, commit = run[0][first:].rpartition("@")
+        commits = list(re.finditer("@([0-9a-f]{7,})", run[0][first:])) if first >= 0 else []
+        if commits:
+            place, commit = run[0][first:][:commits[-1].start()], commits[-1][1]
             sure = (re.fullmatch(r"code://[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", place)
-                    and re.match(r"[0-9a-f]{7,64}(?![0-9a-f])", commit) and re.fullmatch(r"|[^\w\x80-\U0010ffff]", run[0][:first][-1:]))
-            yield run.start() + first, run.start() + ends[-1], bool(sure)
+                    and len(commit) <= 64 and re.fullmatch(r"|[^\w\x80-\U0010ffff]", run[0][:first][-1:]))
+            yield run.start() + first, run.start() + first + commits[-1].end(), bool(sure)
 
 
 def links_of(row):
@@ -634,8 +634,8 @@ class Reader:
             note = self.notes.get(note_of(line.obs["loc"]))
             if note and note[0].get(line.obs["loc"]["lines"][0]) != line.quote:
                 raise Moved(key)
-        for (key, at), loc in self.seen.items():
-            note = self.notes.get(note_of(loc))
+        for (name, at), key in self.known_places().items():
+            note = self.notes.get(name)
             if note and (at not in note[1] or key_of(note[1][at]["loc"]) != key):
                 raise Moved(key)
 

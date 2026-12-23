@@ -72,8 +72,9 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    it all a second time: another writer can change a note between two calls, so an answer is
    given only if both times agree. If not, ask again, then stop with an error. This covers one
    change while the question is asked, not every series of them (see Limits).
-7. Leave 7 seconds between the two times. The server looks for edited files at least every 5,
-   and until then it knows the old words, titles and links of an edited note. So an edit made
+7. Leave 7 seconds between the two times. The server looks for edited files again after 5 at most,
+   once it has finished what it is doing, and until then it knows the old words, titles and links
+   of an edited note. So an edit made
    before the question is normally in the index for the second time. If no note was changed
    just now, `--settle 0` saves the wait.
 
@@ -102,7 +103,7 @@ that line carries its own later `@effective` end date.
 - A line must hold at least one of the words itself: one that matches only by its note's title
   is not found, and disputes nothing.
 - The search finds a word inside a longer one only in a note that also has a word beginning
-  with it, accents aside: `apple` finds `pineapple` only beside an `apple` or `ápple`. When it searches
+  with it: `apple` finds `pineapple` only beside an `apple`, or in the Rust build an `ápple`. When it searches
   with `mode: "regex"` (step 1) it finds every one. So a new line with the word, even an inference,
   can bring to light a stated line that had it only inside a longer word, and with it an answer.
 - A question of several words can be `unknown` if a note's title has one of them in a spelling
