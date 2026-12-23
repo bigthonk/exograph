@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use exograph::util::{create_private_dir, new_private_file, sha256_hex};
+use exograph::util::{create_private_dir, new_private_file, random_hex, sha256_hex};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
@@ -31,6 +31,8 @@ pub enum Outcome {
 pub struct Work {
     pub outcomes: Vec<Outcome>,
     manifest: Manifest,
+    /// The bytes `manifest` was read from; `None` when there was no file.
+    manifest_file: Option<Vec<u8>>,
 }
 
 impl Work {
@@ -87,7 +89,8 @@ pub fn directories(collection: &Path, vault: &Path) -> Result<(PathBuf, PathBuf)
     if collection.starts_with(&vault) || vault.starts_with(&collection) {
         return Err("the collection and the vault must not contain one another".to_string());
     }
-    if vault.join("exograph.toml").exists() {
+    // Also when it is a link: refusing a vault is the safe mistake.
+    if fs::symlink_metadata(vault.join("exograph.toml")).is_ok() {
         return Err(format!(
             "{} is a root, not a vault: name one of the vaults in it, such as vaults/org or vaults/person/<name>",
             vault.display()
@@ -117,9 +120,13 @@ pub fn lock(vault: &Path) -> Result<File, String> {
 /// that a file can be copied is not taken: both sides may have changed since.
 pub fn check(plan: &Plan, collection: &Path, vault: &Path) -> Result<Work, String> {
     let mut listings = Listings::default();
-    let manifest = read_manifest(plan, vault, &mut listings)?;
+    let (manifest, manifest_file) = read_manifest(plan, vault, &mut listings)?;
     let mut spellings: HashMap<String, BTreeSet<&str>> = HashMap::new();
-    for prefix in plan.files.iter().flat_map(|f| prefixes(&f.destination)) {
+    let planned = plan.files.iter().map(|file| &file.destination);
+    for prefix in planned
+        .chain(manifest.files.keys())
+        .flat_map(|p| prefixes(p))
+    {
         spellings.entry(fold(prefix)).or_default().insert(prefix);
     }
     let mut outcomes = Vec::with_capacity(plan.files.len());
@@ -131,7 +138,7 @@ pub fn check(plan: &Plan, collection: &Path, vault: &Path) -> Result<Work, Strin
         outcomes.push(if twice || file.status == Status::CaseCollision {
             refused(format!(
                 "its name differs only in letter case or Unicode form from another ({}); rename one of them and plan again",
-                file.reason.as_deref().unwrap_or("both are in the plan")
+                file.reason.as_deref().unwrap_or("in the plan or an earlier import")
             ))
         } else if file.status == Status::Blocked {
             refused(format!(
@@ -149,7 +156,11 @@ pub fn check(plan: &Plan, collection: &Path, vault: &Path) -> Result<Work, Strin
             }
         });
     }
-    Ok(Work { outcomes, manifest })
+    Ok(Work {
+        outcomes,
+        manifest,
+        manifest_file,
+    })
 }
 
 /// Each directory of a path, from the top, and then the path itself.
@@ -224,13 +235,7 @@ fn destination(
                 ))
             }
         }
-        Spot::Free => {
-            let temp = temporary(&path, &file.sha256);
-            match leftover(&temp, bytes) {
-                Ok(_) => Ok(Outcome::Copy),
-                Err(e) => Ok(refused(at(&temp, &e))),
-            }
-        }
+        Spot::Free => Ok(Outcome::Copy),
     }
 }
 
@@ -327,20 +332,20 @@ fn fold(name: &str) -> String {
 /// when the manifest changed.
 ///
 /// Stopped at any moment, it leaves whole notes and at most one temporary file, which
-/// the server does not read. The next run of the same plan removes that file, finds the
-/// notes in place, copies the rest and ends with the same files as a run that was never
-/// stopped.
+/// the server does not read. The next run finds the notes in place, copies the rest and
+/// ends with the same notes and manifest as a run that was never stopped. It leaves the
+/// temporary file: nothing proves whose it is.
 pub fn copy(plan: &Plan, work: &Work, collection: &Path, vault: &Path) -> Result<bool, String> {
     let mut done = 0;
     for (file, outcome) in plan.files.iter().zip(&work.outcomes) {
         let result = match outcome {
             Outcome::Refused(_) => continue,
-            Outcome::Present => tidy(file, collection, vault),
+            Outcome::Present => still_there(file, collection, vault),
             Outcome::Copy => copy_one(file, collection, vault).inspect(|()| done += 1),
         };
         result.map_err(|why| {
             format!(
-                "stopped at {:?}: {why}\n{done} files were copied before it, and they are whole. Run the same command again to go on; if a file of the collection changed, plan again first.",
+                "stopped at {:?}: {why}\n{done} files were copied before it, and they are whole. Run the same command again to go on; if a file changed, plan again first.",
                 file.source
             )
         })?;
@@ -355,7 +360,7 @@ fn copy_one(file: &PlannedFile, collection: &Path, vault: &Path) -> Result<(), S
     make_dirs(vault, &file.destination)?;
     // Linking fails when anything is at the target, so no file is ever replaced.
     let place = |temp: &Path| fs::hard_link(temp, &target);
-    match with_temporary(&target, &file.sha256, &bytes, place) {
+    match with_temporary(&target, &bytes, place) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
             Err(format!("a file appeared in the vault: {e}"))
         }
@@ -363,15 +368,16 @@ fn copy_one(file: &PlannedFile, collection: &Path, vault: &Path) -> Result<(), S
     }
 }
 
-/// Removes the temporary file of a run that was stopped after it had placed `file`.
-fn tidy(file: &PlannedFile, collection: &Path, vault: &Path) -> Result<(), String> {
-    let temp = temporary(&vault.join(&file.destination), &file.sha256);
-    if fs::symlink_metadata(&temp).is_ok()
-        && let Ok(true) = leftover(&temp, &read_source(file, collection)?)
-    {
-        fs::remove_file(&temp).map_err(|e| at(&temp, &e))?;
+/// The manifest will say that the vault holds what the collection has, so a note that
+/// was in place is compared once more.
+fn still_there(file: &PlannedFile, collection: &Path, vault: &Path) -> Result<(), String> {
+    let bytes = read_source(file, collection)?;
+    let path = vault.join(&file.destination);
+    let is_file = fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file());
+    if is_file && fs::read(&path).is_ok_and(|there| there == bytes) {
+        return Ok(());
     }
-    Ok(())
+    Err("its copy in the vault changed or went away meanwhile".to_string())
 }
 
 /// Makes the directories `destination` goes into where they are missing. A link on the
@@ -395,43 +401,14 @@ fn make_dirs(vault: &Path, destination: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// What the file for `target` is called until it is whole: a name beside it that the
-/// server does not read, made from the checksum of what it will hold.
-fn temporary(target: &Path, sha256: &str) -> PathBuf {
-    target.with_file_name(format!(".import-{}.tmp", &sha256[..16]))
-}
-
-/// Whether a stopped run left `temp`. A name is no proof of that, so its content is
-/// looked at: it is ours when it is the beginning of `bytes`, and then removing it loses
-/// nothing. Anything else with the name is an error, and stays.
-fn leftover(temp: &Path, bytes: &[u8]) -> io::Result<bool> {
-    let meta = match fs::symlink_metadata(temp) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(e),
-    };
-    if meta.is_file() && meta.len() <= bytes.len() as u64 && bytes.starts_with(&fs::read(temp)?) {
-        return Ok(true);
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "a file this program did not write has the name it needs for a temporary file",
-    ))
-}
-
-/// Writes `bytes`, whose checksum is `sha256`, to a temporary file beside `target`, lets
-/// `place` put it there, and flushes both to disk. The vault is locked, so a file left
-/// by another run is not in use.
+/// Writes `bytes` to a temporary file beside `target`, lets `place` put it there, and
+/// flushes both to disk. The name is random and new, and the server does not read it.
 fn with_temporary(
     target: &Path,
-    sha256: &str,
     bytes: &[u8],
     place: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    let temp = temporary(target, sha256);
-    if leftover(&temp, bytes)? {
-        fs::remove_file(&temp)?;
-    }
+    let temp = target.with_file_name(format!(".import-{}.tmp", random_hex(8)?));
     let mut file = new_private_file(&temp)?;
     let result = file
         .write_all(bytes)
@@ -454,8 +431,12 @@ fn sync(dir: &Path) -> io::Result<()> {
 // The manifest
 // ---------------------------------------------------------------------------
 
-/// The manifest of the subtree, empty when there is none.
-fn read_manifest(plan: &Plan, vault: &Path, listings: &mut Listings) -> Result<Manifest, String> {
+/// The manifest of the subtree and the bytes of its file; empty when there is none.
+fn read_manifest(
+    plan: &Plan,
+    vault: &Path,
+    listings: &mut Listings,
+) -> Result<(Manifest, Option<Vec<u8>>), String> {
     let empty = Manifest {
         version: 1,
         subtree: plan.subtree.clone(),
@@ -471,7 +452,7 @@ fn read_manifest(plan: &Plan, vault: &Path, listings: &mut Listings) -> Result<M
     };
     match spot(vault, &rel, listings)? {
         // Every file is refused for the same reason, and says so.
-        Spot::Free | Spot::NoWay(_) => return Ok(empty),
+        Spot::Free | Spot::NoWay(_) => return Ok((empty, None)),
         Spot::Taken(why) => return Err(unusable(why)),
         Spot::File(_) => {}
     }
@@ -483,7 +464,19 @@ fn read_manifest(plan: &Plan, vault: &Path, listings: &mut Listings) -> Result<M
             manifest.version, manifest.subtree
         )));
     }
-    Ok(manifest)
+    // It is rewritten when files are added, which must not lose anything it holds.
+    if manifest.to_bytes()? != bytes {
+        return Err(unusable("it was edited".to_string()));
+    }
+    Ok((manifest, Some(bytes)))
+}
+
+impl Manifest {
+    fn to_bytes(&self) -> Result<Vec<u8>, String> {
+        let mut bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        bytes.push(b'\n');
+        Ok(bytes)
+    }
 }
 
 /// Adds the files of the plan that are now in the vault to the manifest. It is written
@@ -504,12 +497,19 @@ fn write_manifest(plan: &Plan, work: &Work, vault: &Path) -> Result<bool, String
     if manifest == work.manifest {
         return Ok(false);
     }
-    let mut bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
-    bytes.push(b'\n');
+    let bytes = manifest.to_bytes()?;
     let destination = format!("{}/{MANIFEST}", plan.subtree);
     let path = vault.join(&destination);
     make_dirs(vault, &destination)?;
-    let place = |temp: &Path| fs::rename(temp, &path);
-    with_temporary(&path, &sha256_hex(&bytes), &bytes, place).map_err(|e| at(&path, &e))?;
+    let place = |temp: &Path| match &work.manifest_file {
+        // Fails when one appeared since the check.
+        None => fs::hard_link(temp, &path),
+        Some(checked) if fs::read(&path)? == *checked => fs::rename(temp, &path),
+        Some(_) => Err(io::Error::other("it changed during the copy")),
+    };
+    with_temporary(&path, &bytes, place).map_err(|e| {
+        let why = at(&path, &e);
+        format!("the notes are copied, but not the manifest: {why}\nRun the same command again.")
+    })?;
     Ok(true)
 }

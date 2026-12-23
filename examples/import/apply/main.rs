@@ -73,7 +73,8 @@ pub fn run(args: &[OsString], out: &mut dyn Write) -> Result<bool, String> {
     let _lock = options.copy.then(|| copy::lock(&vault)).transpose()?;
     let work = copy::check(&plan, &collection, &vault)?;
     let refused = work.refused() > 0;
-    let write = options.copy && (options.skip_refused || !refused);
+    let acceptable = work.outcomes.len() > work.refused();
+    let write = options.copy && acceptable && (options.skip_refused || !refused);
     let written = if write {
         copy::copy(&plan, &work, &collection, &vault)?
     } else {

@@ -36,12 +36,15 @@ read the vault can read the copies, so choose the vault with that in mind.
   refused ones.
 - **Running it again is safe.** Files already there with the same content are left alone,
   so a second run changes nothing, and a run that was stopped is finished by the same
-  command. There are never duplicates.
+  command. There are never duplicates. A run that was killed can leave one file named
+  `.import-<random>.tmp`. Exograph does not read it, and you can delete it; the program
+  does not, because nothing proves whose it is.
 - **An original that changes during the copy** stops it there. The notes copied before it
   are whole and stay. Plan again and run the command again to go on.
 - **It keeps a manifest**, `sources/<name>/import-manifest.json`: each imported file with
   its size and checksum, and no time or path of your machine. A note the manifest lists
-  is refused when the plan has another version of it, even if the copy was deleted.
+  is refused when the plan has another version of it, even if the copy was deleted. A
+  manifest that was edited stops the import.
 - **It does not commit.** The copies are new files in the vault's git repository.
 
 To bring in a new version of a note you already imported, plan under another name, such
@@ -67,6 +70,36 @@ what the text does:
 | Dataview, Tasks, Bases and search blocks, Templater | Not run. Their results are not in the note, so they are not in the copy |
 | `key:: value`, callouts | Plain text |
 | `.canvas`, `.base`, `.obsidian/` | Not copied |
+
+This is the preview of the fixture that `examples/import/fixture.py` makes, shortened:
+
+```text
+PREVIEW: nothing was written.
+Place in the vault: sources/notes/
+     3 to copy
+     1 already there with the same content
+     2 refused
+     5 left out by the plan
+
+== Refused ==
+No note in the vault is ever replaced.
+  - new.md: the vault already has a file there with other content, and sources never change; to keep both, plan under another name
+  - route.md: its name differs only in letter case or Unicode form from another (sources/notes/route.md conflicts with sources/notes/Route.md); rename one of them and plan again
+
+== Left out ==
+Exograph would not read these, so they are not copied.
+Directories whose name starts with a dot, with all that is in them (1):
+  - .cache
+...
+
+== Links that need care ==
+The text is copied as it is. These links lead to no note, or not where they did.
+The file is not copied (1):
+  - field/東京.md:5 map.png -> map.png
+
+== Next ==
+Settle the refused files and plan again, or add --skip-refused to copy the others.
+```
 
 The report names files, line numbers and link targets, and quotes no other text of a note. It scans
 line by line and is not a Markdown parser: a link over two lines is missed.

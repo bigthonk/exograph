@@ -113,13 +113,6 @@ impl Desk {
         assert_eq!(before, snapshot(&self.vault));
     }
 
-    /// Where the copy of a file is until it is whole.
-    fn temporary(&self, rel: &str) -> PathBuf {
-        let sum = sha256_hex(&fs::read(self.collection.join(rel)).unwrap());
-        self.imported(rel)
-            .with_file_name(format!(".import-{}.tmp", &sum[..16]))
-    }
-
     fn imported(&self, rel: &str) -> PathBuf {
         self.vault.join("sources/notebook").join(rel)
     }
@@ -313,12 +306,12 @@ fn a_retry_ends_as_an_import_that_was_not_stopped() {
             let text = fs::read_to_string(desk.collection.join(source)).unwrap();
             write(&desk.imported(source), &text);
         }
-        // What was being written, or had just been put in place.
-        let last = sources[done.min(sources.len() - 1)];
-        let text = fs::read_to_string(desk.collection.join(last)).unwrap();
-        let written = if done == sources.len() { text.len() } else { 7 };
-        write(&desk.temporary(last), &text[..written]);
+        // Its temporary file stays: nothing proves whose it is.
+        let left = desk.imported("field/.import-0123456789abcdef.tmp");
+        write(&left, "# Slu");
         desk.copy();
+        assert_eq!(fs::read_to_string(&left).unwrap(), "# Slu");
+        fs::remove_file(&left).unwrap();
         assert_eq!(contents(&whole.vault), contents(&desk.vault), "{done} done");
     }
 }
@@ -397,12 +390,6 @@ fn a_link_in_the_vault_is_not_followed() {
     desk.plan();
     let outside = desk.root.with_file_name("outside");
     fs::create_dir(&outside).unwrap();
-    // What a run removes from a directory of its own must stay in this one.
-    let mine = desk.temporary("index.md");
-    write(
-        &outside.join("notebook").join(mine.file_name().unwrap()),
-        "",
-    );
     write(&outside.join("notebook/import-manifest.json"), "not one");
     let before = snapshot(&outside);
     for (link, target) in [
@@ -533,7 +520,7 @@ fn the_report_names_links_that_lead_nowhere() {
     assert_eq!(
         section(&report, "The file is not copied"),
         [
-            "field/Herons.md:5 ![[map.png]] -> field/map.png",
+            "field/Herons.md:5 [[map.png]] -> field/map.png",
             "links.md:2 [[map.png]] -> field/map.png",
             "links.md:5 field/map.png -> field/map.png",
         ]
@@ -611,23 +598,6 @@ fn a_long_list_is_cut_unless_asked_for() {
 }
 
 #[test]
-fn a_file_with_the_name_of_a_temporary_one_is_not_removed() {
-    let desk = Desk::new();
-    desk.plan();
-    let temp = desk.temporary("index.md");
-    write(&temp, "somebody's own");
-    desk.refuses("a file this program did not write");
-    let (_, accepted) = desk.apply(&["--copy", "--skip-refused"]).unwrap();
-    assert!(!accepted);
-    assert_eq!(fs::read_to_string(&temp).unwrap(), "somebody's own");
-    assert!(!desk.imported("index.md").exists());
-    // Nor beside a note that is already in place.
-    fs::copy(desk.collection.join("index.md"), desk.imported("index.md")).unwrap();
-    desk.copy();
-    assert_eq!(fs::read_to_string(&temp).unwrap(), "somebody's own");
-}
-
-#[test]
 fn a_manifest_of_another_kind_stops_the_import() {
     let desk = Desk::new();
     desk.plan();
@@ -646,6 +616,9 @@ fn a_manifest_of_another_kind_stops_the_import() {
             "sources/x",
         ),
         ("{".to_string(), "not a manifest"),
+        // It would be rewritten without these.
+        (good.replacen('{', "{\n  \"mine\": 1,", 1), "it was edited"),
+        (good.clone() + "\n", "it was edited"),
     ] {
         assert_ne!(bad, good);
         fs::write(&path, bad).unwrap();
@@ -712,38 +685,36 @@ fn a_file_in_place_of_a_directory_is_refused_in_the_report() {
     desk.refuses("index.md: \"sources\" in the vault is not a plain directory");
 }
 
-/// Between the check and the copy, an original changes and a file appears in the vault.
-#[test]
-fn both_sides_are_looked_at_again_while_copying() {
-    let desk = Desk::new();
-    desk.plan();
-    let text = fs::read_to_string(&desk.plan).unwrap();
-    let plan = plan::Plan::parse(&text).unwrap();
+/// The copy of `desk`, with `change` made between its check and its first write.
+fn changed_meanwhile(desk: &Desk, change: impl FnOnce()) -> Result<bool, String> {
+    let plan = plan::Plan::parse(&fs::read_to_string(&desk.plan).unwrap()).unwrap();
     let (collection, vault) = copy::directories(&desk.collection, &desk.vault).unwrap();
     let work = copy::check(&plan, &collection, &vault).unwrap();
     assert_eq!(work.refused(), 0);
+    change();
+    copy::copy(&plan, &work, &collection, &vault)
+}
 
-    write(&desk.imported("index.md"), "# Mine\n");
-    let error = copy::copy(&plan, &work, &collection, &vault).unwrap_err();
-    assert!(error.contains("a file appeared in the vault"), "{error}");
-    let mine = fs::read_to_string(desk.imported("index.md")).unwrap();
-    assert_eq!(mine, "# Mine\n");
-    assert!(!desk.temporary("index.md").exists());
-    fs::remove_file(desk.imported("index.md")).unwrap();
-
-    desk.write("index.md", "# Index\nChanged meanwhile.\n");
-    let work = copy::check(&plan, &collection, &vault).unwrap();
-    assert_eq!(work.refused(), 1);
+#[test]
+fn a_file_that_appears_during_the_copy_is_not_replaced() {
     let desk = Desk::new();
     desk.plan();
-    let (collection, vault) = copy::directories(&desk.collection, &desk.vault).unwrap();
-    let work = copy::check(&plan, &collection, &vault).unwrap();
-    desk.write("index.md", "# Index\nChanged meanwhile.\n");
-    let error = copy::copy(&plan, &work, &collection, &vault).unwrap_err();
-    assert!(
-        error.contains("it changed since the plan was made"),
-        "{error}"
-    );
+    let mine = desk.imported("index.md");
+    let error = changed_meanwhile(&desk, || write(&mine, "# Mine\n")).unwrap_err();
+    assert!(error.contains("a file appeared in the vault"), "{error}");
+    assert_eq!(fs::read_to_string(&mine).unwrap(), "# Mine\n");
+    let is_temporary = |path: &PathBuf| path.extension().is_some_and(|e| e == "tmp");
+    assert!(!contents(&desk.vault).keys().any(is_temporary));
+}
+
+#[test]
+fn an_original_that_changes_during_the_copy_stops_it_there() {
+    let desk = Desk::new();
+    desk.plan();
+    let change = || desk.write("index.md", "# Index\nChanged meanwhile.\n");
+    let error = changed_meanwhile(&desk, change).unwrap_err();
+    assert!(error.contains("it changed since the plan"), "{error}");
+    assert!(error.contains("2 files were copied before it"), "{error}");
     assert!(!desk.imported("index.md").exists());
     // Planning again goes on from there.
     desk.plan();
@@ -752,6 +723,41 @@ fn both_sides_are_looked_at_again_while_copying() {
         fs::read(desk.imported("index.md")).unwrap(),
         fs::read(desk.collection.join("index.md")).unwrap()
     );
+}
+
+#[test]
+fn a_note_already_there_is_looked_at_again() {
+    for lose_the_copy in [true, false] {
+        let desk = Desk::new();
+        desk.plan();
+        let there = desk.imported("field/Herons.md");
+        let original = desk.collection.join("field/Herons.md");
+        write(&there, &fs::read_to_string(&original).unwrap());
+        let error = changed_meanwhile(&desk, || {
+            fs::remove_file(if lose_the_copy { &there } else { &original }).unwrap();
+        })
+        .unwrap_err();
+        assert!(error.contains("stopped at \"field/Herons.md\""), "{error}");
+        assert!(!desk.imported("import-manifest.json").exists());
+    }
+}
+
+#[test]
+fn the_manifest_is_looked_at_again_before_it_is_written() {
+    let desk = Desk::new();
+    desk.plan();
+    let path = desk.imported("import-manifest.json");
+    // One appears where none was; then the one that was read changes.
+    let error = changed_meanwhile(&desk, || write(&path, "my own record")).unwrap_err();
+    assert!(error.contains("but not the manifest"), "{error}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "my own record");
+    fs::remove_file(&path).unwrap();
+    desk.copy();
+    desk.write("new.md", "# New\n");
+    desk.plan();
+    let error = changed_meanwhile(&desk, || write(&path, "my own record")).unwrap_err();
+    assert!(error.contains("it changed during the copy"), "{error}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "my own record");
 }
 
 #[test]
@@ -787,7 +793,7 @@ fn the_report_tells_an_old_version_from_an_imported_note() {
     );
     assert_eq!(
         section(&report, "Nothing in the collection"),
-        ["links.md:2 ![[Nobody]]"]
+        ["links.md:2 [[Nobody]]"]
     );
     assert!(!report.contains("gossip"), "a note is quoted:\n{report}");
 }
@@ -823,4 +829,79 @@ fn names_that_are_not_utf_8_are_told_apart() {
             "\u{fffd}.md (bytes ff2e6d64)"
         ]
     );
+}
+
+#[test]
+fn a_rename_that_changes_only_case_does_not_bring_another_version() {
+    let desk = Desk::new();
+    desk.plan();
+    desk.copy();
+    fs::remove_file(desk.imported("index.md")).unwrap();
+    fs::remove_file(desk.collection.join("index.md")).unwrap();
+    desk.write("Index.md", "# Index\nRewritten.\n");
+    desk.plan();
+    desk.refuses("Index.md: its name differs only in letter case");
+}
+
+#[test]
+fn an_import_of_nothing_says_so() {
+    let desk = Desk::new();
+    fs::remove_dir_all(&desk.collection).unwrap();
+    desk.write("map.png", "not really a picture");
+    desk.plan();
+    let (report, accepted) = desk.apply(&["--copy"]).unwrap();
+    assert!(accepted);
+    assert!(
+        report.starts_with("NOT IMPORTED: the plan has no note"),
+        "{report}"
+    );
+    assert!(!report.contains("manifest"), "{report}");
+    assert!(!desk.vault.join("sources").exists());
+}
+
+#[test]
+fn a_link_the_vault_takes_for_another_note_is_reported() {
+    let desk = Desk::new();
+    // Notes of the vault with the names of notes of the collection.
+    write(&desk.vault.join("field/Herons.md"), "# Other birds\n");
+    write(&desk.vault.join("projects/Weir.md"), "# map.png\n");
+    // And a title of one note that is the file name of another.
+    desk.write("Pond.md", "# The pond\n");
+    desk.write("field/Reeds.md", "# Pond\n");
+    desk.write(
+        "links.md",
+        "[[field/Herons]] [[Pond]] [[field/Reeds]] [[Reeds]]\n",
+    );
+    desk.plan();
+    let (report, _) = desk.apply(&[]).unwrap();
+    let there = section(&report, "The note is there, but");
+    for link in [
+        "links.md:1 [[field/Herons]] -> sources/notebook/field/Herons.md",
+        "links.md:1 [[Pond]] -> sources/notebook/Pond.md",
+        "links.md:1 [[field/Reeds]] -> sources/notebook/field/Reeds.md",
+    ] {
+        assert!(there.contains(&link), "{link}:\n{report}");
+    }
+    assert!(!report.contains("[[Reeds]]"), "{report}");
+    // A picture of the collection, not the note of the vault with that title.
+    let left_out = section(&report, "The file is not copied");
+    assert_eq!(left_out, ["field/Herons.md:5 [[map.png]] -> field/map.png"]);
+}
+
+#[test]
+fn words_that_only_look_like_a_link_are_not_quoted() {
+    let desk = Desk::new();
+    desk.write(
+        "draft.md",
+        "Internal ](<private draft>) and ](secret)\n[![m](one.png)](two.md) [a [b] c](three.md)\n",
+    );
+    desk.plan();
+    let (report, _) = desk.apply(&[]).unwrap();
+    assert!(
+        !report.contains("private") && !report.contains("secret"),
+        "{report}"
+    );
+    for target in ["one.png", "two.md", "three.md"] {
+        assert!(report.contains(&format!("draft.md:2 {target}")), "{report}");
+    }
 }

@@ -28,10 +28,13 @@ pub fn report(plan: &Plan, work: &Work, survey: &Survey, state: &State) -> Strin
         limit: state.limit,
     };
 
+    let nothing = copies + present == 0;
     out.line(if state.wrote {
         "IMPORTED"
-    } else if state.asked_to_copy {
+    } else if state.asked_to_copy && refused > 0 && !state.skip_refused {
         "NOT IMPORTED: files were refused, so nothing was written."
+    } else if state.asked_to_copy {
+        "NOT IMPORTED: the plan has no note that can be copied. Nothing was written."
     } else {
         "PREVIEW: nothing was written."
     });
@@ -54,7 +57,7 @@ pub fn report(plan: &Plan, work: &Work, survey: &Survey, state: &State) -> Strin
     }
 
     if refused > 0 {
-        out.heading("Refused", "No file in the vault is ever replaced.");
+        out.heading("Refused", "No note in the vault is ever replaced.");
         let entries = plan.files.iter().zip(&work.outcomes);
         out.list(entries.filter_map(|(file, outcome)| match outcome {
             Outcome::Refused(why) => Some(format!("{}: {}", shown(&file.source), shown(why))),
@@ -93,6 +96,8 @@ pub fn report(plan: &Plan, work: &Work, survey: &Survey, state: &State) -> Strin
         out.line(
             "Settle the refused files and plan again, or add --skip-refused to copy the others.",
         );
+    } else if nothing {
+        out.line("There is no note to copy.");
     } else {
         out.line("Run the same command with --copy to write the files.");
     }
@@ -148,7 +153,7 @@ fn links(out: &mut Out, links: &BTreeMap<Trouble, Listed>) {
         let words = match trouble {
             Trouble::Nothing => "Nothing in the collection or the vault has this name",
             Trouble::LeftOut => "The file is not copied",
-            Trouble::OtherName => "The note is there, but its name for Exograph is another",
+            Trouble::OtherName => "The note is there, but Exograph finds it only by this path",
             Trouble::Several => "Several notes have this name; the first is taken",
         };
         out.line(&format!("{words} ({}):", listed.total));

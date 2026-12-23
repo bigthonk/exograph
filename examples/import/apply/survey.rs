@@ -4,7 +4,7 @@
 //! This is a line scanner for a report, not a Markdown parser. It skips fenced and
 //! inline code, and knows wiki-links, inline links and link definitions.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -23,7 +23,7 @@ static INLINE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("the inline link pattern")
 });
 static DEFINITION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*\[[^\[\]^][^\[\]]*\]:\s*(?:<([^<>]*)>|(\S+))")
+    Regex::new(r#"^\s*\[[^\[\]^][^\[\]]*\]:\s*(?:<([^<>]*)>|(\S+))\s*(?:["'(].*)?$"#)
         .expect("the link definition pattern")
 });
 static SCHEME: LazyLock<Regex> =
@@ -58,7 +58,7 @@ pub enum Trouble {
     Nothing,
     /// It names a file of the collection that is not copied.
     LeftOut,
-    /// Exograph finds the note only by its path.
+    /// The link leads nowhere or to another note, and the note it meant is found by path.
     OtherName,
     /// Several notes have the name.
     Several,
@@ -117,7 +117,7 @@ pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path, limit: 
     }
     for paths in names.folded_titles.values() {
         if paths.len() > 1 && paths.iter().any(|path| names.imported.contains(path)) {
-            survey.titles.push(limit, || list_of(paths, usize::MAX));
+            survey.titles.push(limit, || list_of(paths, limit));
         }
     }
     for file in &plan.files {
@@ -129,46 +129,32 @@ pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path, limit: 
             continue;
         };
         let at = |line: usize| format!("{}:{line}", shown(&file.source));
-        let found = scan(&String::from_utf8_lossy(&bytes));
-        for (line, construct) in found.constructs {
-            let listed = survey.constructs.entry(construct).or_default();
-            listed.push(limit, || at(line));
-        }
-        for link in found.links {
-            let lead = match &link.target {
-                Target::Wiki(target) => names.wiki(target),
-                Target::Path(target) => names.path(target, &file.source, &plan.subtree),
-            };
-            let (trouble, paths): (_, Vec<&String>) = match lead {
-                Lead::Note => continue,
-                Lead::Nothing => (Trouble::Nothing, Vec::new()),
-                Lead::LeftOut(source) => (Trouble::LeftOut, vec![source]),
-                Lead::OtherName(path) => (Trouble::OtherName, vec![path]),
-                Lead::Several(paths) => {
-                    // One entry of the report names a few of them.
-                    survey
-                        .links
-                        .entry(Trouble::Several)
-                        .or_default()
-                        .push(limit, || {
-                            format!(
-                                "{} {} -> {}",
-                                at(link.line),
-                                shown(&link.text),
-                                list_of(paths, 5)
-                            )
-                        });
-                    continue;
+        scan(&String::from_utf8_lossy(&bytes), &mut |line, found| {
+            let (link, lead) = match found {
+                Found::Construct(construct) => {
+                    let listed = survey.constructs.entry(construct).or_default();
+                    listed.push(limit, || at(line));
+                    return;
                 }
+                Found::Wiki(target) => (found, names.wiki(target)),
+                Found::Path(target) => (found, names.path(target, &file.source, &plan.subtree)),
+            };
+            let (trouble, place) = match &lead {
+                Lead::Note => return,
+                Lead::Nothing => (Trouble::Nothing, None),
+                Lead::LeftOut(source) => (Trouble::LeftOut, Some(*source)),
+                Lead::OtherName(path) => (Trouble::OtherName, Some(*path)),
+                Lead::Several(_) => (Trouble::Several, None),
             };
             survey.links.entry(trouble).or_default().push(limit, || {
-                let mut entry = format!("{} {}", at(link.line), shown(&link.text));
-                for path in paths {
-                    entry += &format!(" -> {}", shown(path));
-                }
-                entry
+                let place = match &lead {
+                    Lead::Several(paths) => Some(list_of(paths, 5)),
+                    _ => place.map(|place| shown(place)),
+                };
+                let place = place.map_or(String::new(), |place| format!(" -> {place}"));
+                format!("{} {}{place}", at(line), shown(&link.text()))
             });
-        }
+        });
     }
     survey
 }
@@ -279,12 +265,33 @@ impl Names {
         self.refused.get(path).map_or(Lead::Note, Lead::LeftOut)
     }
 
-    fn by_path(&self, path: &str) -> Option<Lead<'_>> {
-        let with_md = format!("{path}.md");
-        [path, &with_md]
-            .into_iter()
-            .find(|path| self.paths.contains(*path))
-            .map(|path| self.found(path))
+    fn at_path(&self, path: &str) -> Option<&String> {
+        self.paths
+            .get(path)
+            .or_else(|| self.paths.get(&format!("{path}.md")))
+    }
+
+    /// The server takes `name` for the note at `path`. In the collection it may have been
+    /// the path or file name of another note, which is then the one that was meant.
+    fn meant(&self, name: &str, path: &str) -> Lead<'_> {
+        let name = name.to_lowercase();
+        let is_it = self.imported.contains(path) && {
+            let path = path.to_lowercase();
+            [path.as_str(), without_md(&path)].iter().any(|path| {
+                path.strip_suffix(name.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+            })
+        };
+        if is_it {
+            return Lead::Note;
+        }
+        if let Some(meant) = self.by_obsidian.get(&name) {
+            return Lead::OtherName(meant);
+        }
+        if let Some(meant) = self.left_out.get(&name) {
+            return Lead::LeftOut(meant);
+        }
+        self.found(path)
     }
 
     fn wiki(&self, target: &str) -> Lead<'_> {
@@ -294,12 +301,12 @@ impl Names {
         let before = target.split_once('#').map(|(before, _)| before.trim());
         let targets = || [Some(target), before].into_iter().flatten();
         for name in targets() {
-            if let Some(lead) = self.by_path(name) {
-                return lead;
+            if let Some(path) = self.at_path(name) {
+                return self.meant(name, path);
             }
             if let Some(notes) = self.titles.get(name).or_else(|| self.stems.get(name)) {
                 return match notes.first() {
-                    Some(only) if notes.len() == 1 => self.found(only),
+                    Some(only) if notes.len() == 1 => self.meant(name, only),
                     _ => Lead::Several(notes),
                 };
             }
@@ -344,8 +351,8 @@ impl Names {
         let Some(path) = joined(&format!("{subtree}/{dir}"), target) else {
             return Lead::Nothing;
         };
-        if let Some(lead) = self.by_path(&path) {
-            return lead;
+        if let Some(path) = self.at_path(&path) {
+            return self.found(path);
         }
         let inside = path.strip_prefix(&format!("{subtree}/"));
         // Obsidian also takes such a link for a path from the top of the collection.
@@ -410,37 +417,39 @@ fn percent_decoded(text: &str) -> String {
 // Scanning one note
 // ---------------------------------------------------------------------------
 
-#[derive(Default)]
-struct Found {
-    links: Vec<RawLink>,
-    constructs: Vec<(usize, Construct)>,
+/// Something the scanner met on a line.
+#[derive(Clone, Copy)]
+enum Found<'a> {
+    Construct(Construct),
+    /// The target of a wiki-link, without its shown text: that is the note's own words.
+    Wiki(&'a str),
+    /// The target of a Markdown link that is not a URL.
+    Path(&'a str),
 }
 
-struct RawLink {
-    line: usize,
-    text: String,
-    target: Target,
+impl Found<'_> {
+    fn text(&self) -> String {
+        match self {
+            Found::Construct(_) => String::new(),
+            Found::Wiki(target) => format!("[[{target}]]"),
+            Found::Path(target) => (*target).to_string(),
+        }
+    }
 }
 
-enum Target {
-    Wiki(String),
-    Path(String),
-}
-
-fn scan(text: &str) -> Found {
-    let mut found = Found::default();
-    let lines: Vec<&str> = text.lines().collect();
-    let front = front_matter(&lines);
+/// Calls `met` with each thing in `text` and its line number, and keeps none of them.
+fn scan(text: &str, met: &mut dyn FnMut(usize, Found)) {
+    let front = front_matter(text);
     let mut fence: Option<(char, usize)> = None;
     let mut in_comment = false;
-    for (i, line) in lines.iter().enumerate() {
+    for (i, line) in text.lines().enumerate() {
         let number = i + 1;
         if i < front {
             // Obsidian's properties hold names and links, and no other Markdown.
             if line.starts_with("aliases:") || line.starts_with("alias:") {
-                found.constructs.push((number, Construct::Alias));
+                met(number, Found::Construct(Construct::Alias));
             }
-            wiki_links(line, number, &mut found);
+            wiki_links(line, number, met);
             continue;
         }
         // A fence may stand in a quotation or a list.
@@ -458,18 +467,18 @@ fn scan(text: &str) -> Found {
             fence = mark.map(|mark| (mark, run));
             let language = info.split_whitespace().next().unwrap_or_default();
             if ["dataview", "dataviewjs", "tasks", "query", "base"].contains(&language) {
-                found.constructs.push((number, Construct::Query));
+                met(number, Found::Construct(Construct::Query));
             }
             continue;
         }
         if INLINE_QUERY.is_match(line) {
-            found.constructs.push((number, Construct::Query));
+            met(number, Found::Construct(Construct::Query));
         }
         let line = &without_code(line);
         for _ in line.matches("%%") {
             in_comment = !in_comment;
             if in_comment {
-                found.constructs.push((number, Construct::Comment));
+                met(number, Found::Construct(Construct::Comment));
             }
         }
         for (is_there, construct) in [
@@ -478,37 +487,51 @@ fn scan(text: &str) -> Found {
             (CALLOUT.is_match(line), Construct::Callout),
         ] {
             if is_there {
-                found.constructs.push((number, construct));
+                met(number, Found::Construct(construct));
             }
         }
-        wiki_links(line, number, &mut found);
-        for caps in INLINE
-            .captures_iter(line)
-            .chain(DEFINITION.captures_iter(line))
-        {
-            let target = caps.get(1).or(caps.get(2)).map_or("", |m| m.as_str());
-            if !SCHEME.is_match(target) {
-                found.links.push(RawLink {
-                    line: number,
-                    text: target.to_string(),
-                    target: Target::Path(target.to_string()),
-                });
+        wiki_links(line, number, met);
+        markdown_links(line, number, met);
+    }
+}
+
+fn markdown_links(line: &str, number: usize, met: &mut dyn FnMut(usize, Found)) {
+    if !line.contains(']') {
+        return;
+    }
+    // Where a `]` closes a `[`. Without one, what follows it is the note's own words.
+    let mut open = 0usize;
+    let mut closes = HashSet::new();
+    for (i, b) in line.bytes().enumerate() {
+        match b {
+            b'[' => open += 1,
+            b']' if open > 0 => {
+                open -= 1;
+                closes.insert(i);
             }
+            _ => {}
         }
     }
-    found
+    let inline = INLINE
+        .captures_iter(line)
+        .filter(|caps| caps.get(0).is_some_and(|m| closes.contains(&m.start())));
+    for caps in inline.chain(DEFINITION.captures_iter(line)) {
+        let target = caps.get(1).or(caps.get(2)).map_or("", |m| m.as_str());
+        if !SCHEME.is_match(target) {
+            met(number, Found::Path(target));
+        }
+    }
 }
 
 /// How many lines the frontmatter takes: from a `---` on the first line to the next one.
-fn front_matter(lines: &[&str]) -> usize {
-    if lines.first().map(|line| line.trim_end()) != Some("---") {
+fn front_matter(text: &str) -> usize {
+    let mut lines = text.lines().map(str::trim_end);
+    if lines.next() != Some("---") {
         return 0;
     }
-    let end = lines
-        .iter()
-        .skip(1)
-        .position(|line| matches!(line.trim_end(), "---" | "..."));
-    end.map_or(0, |end| end + 2)
+    lines
+        .position(|line| matches!(line, "---" | "..."))
+        .map_or(0, |end| end + 2)
 }
 
 /// The line with its inline code blanked: a run of backticks up to the next run of the
@@ -539,13 +562,14 @@ fn without_code(line: &str) -> String {
     out + rest
 }
 
-fn wiki_links(line: &str, number: usize, found: &mut Found) {
+fn wiki_links(line: &str, number: usize, met: &mut dyn FnMut(usize, Found)) {
     for caps in WIKI.captures_iter(line) {
+        let (_, [bang, inner]) = caps.extract();
         // `[[target|shown text]]`; in a table the bar is written `\|`.
-        let target = caps[2].split('|').next().unwrap_or_default();
+        let target = inner.split('|').next().unwrap_or_default();
         let target = target.trim_end_matches('\\').trim();
-        if !caps[1].is_empty() {
-            found.constructs.push((number, Construct::Embed));
+        if !bang.is_empty() {
+            met(number, Found::Construct(Construct::Embed));
         }
         if let Some((_, part)) = target.split_once('#') {
             let construct = if part.trim_start().starts_with('^') {
@@ -553,16 +577,11 @@ fn wiki_links(line: &str, number: usize, found: &mut Found) {
             } else {
                 Construct::HeadingLink
             };
-            found.constructs.push((number, construct));
+            met(number, Found::Construct(construct));
         }
         // `[[#Heading]]` stays in its own note.
         if !target.is_empty() && !target.starts_with('#') {
-            found.links.push(RawLink {
-                line: number,
-                // Without the shown text, which is the note's own and not a target.
-                text: format!("{}[[{target}]]", &caps[1]),
-                target: Target::Wiki(target.to_string()),
-            });
+            met(number, Found::Wiki(target));
         }
     }
 }

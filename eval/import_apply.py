@@ -25,17 +25,21 @@ QUERY = "When was the Quillmere sluice repaired"
 
 
 def ask(root):
-    """The paragraph, read through the best hit of a new session, or None."""
+    """The paragraph, read through the best hit of a new session; None without a hit."""
     subprocess.run([DEBUG / "exograph", "sync", "--no-fetch", "--root", root],
                    check=True, stdout=subprocess.DEVNULL)
     server = Server(str(DEBUG / "exograph"), str(root), ["--as", "person:alex"], check_shapes=True)
     try:
         server.handshake()
         ok, body, _ = server.call("search", {"query": QUERY, "scope": ["notes"]})
-        if not ok or not body["hits"]:
+        if not ok:
+            raise RuntimeError(body)
+        if not body["hits"]:
             return None
         ok, body, _ = server.call("read", {"note": body["hits"][0]["loc"]["note"]})
-        return PARAGRAPH if ok and PARAGRAPH in json.dumps(body) else None
+        if not ok or PARAGRAPH not in json.dumps(body):
+            raise RuntimeError(body)
+        return PARAGRAPH
     finally:
         server.close()
         if server.violations:
