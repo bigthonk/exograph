@@ -1,0 +1,401 @@
+// The prototype's loader (issue 423: progressive detail): a vault is shown from the
+// first page of its listing, a listing made again is merged into what is shown, and a
+// vault that changes under its listing keeps what it has instead of failing. It keeps
+// the production store's limits.
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { ApiError } from '../../../api/client';
+import { MAX_IN_FLIGHT, type GraphSource } from '../../data';
+import type { Graph, GraphQuery } from '../../types';
+import { listingPages, seededPaths } from '../listing-fixture';
+import { MAX_RESTARTS, ProgressiveStore, REFRESH_RESTARTS, type ProgressiveVault } from './loader';
+
+const A = 'team/platform';
+const B = 'team/payments';
+
+/** A server over vaults that tests change: a cursor is good for one version of them. */
+class World implements GraphSource {
+  version = 0;
+  readonly vaults = new Map<string, string[]>();
+  readonly queries: GraphQuery[] = [];
+  pageSize = 50;
+  delayMs = 0;
+  /** Runs before each answer; may change the world or throw. */
+  before: (query: GraphQuery) => void = () => undefined;
+  inFlight = 0;
+  peak = 0;
+
+  /** A write: the vault's notes are these now, and every cursor issued before is refused. */
+  write(vault: string, paths: string[]) {
+    this.vaults.set(vault, paths);
+    this.version += 1;
+  }
+
+  async graph(query: GraphQuery, options?: { signal?: AbortSignal }): Promise<Graph> {
+    this.queries.push({ ...query });
+    this.inFlight += 1;
+    this.peak = Math.max(this.peak, this.inFlight);
+    try {
+      await new Promise((done) => setTimeout(done, this.delayMs));
+      if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      this.before(query);
+      if (query.vault === undefined) {
+        return {
+          vaults: [...this.vaults].map(([id, paths]) => ({ id, notes: paths.length })),
+          reefs: [],
+          edges: [],
+          ticks: [],
+          more: false,
+        };
+      }
+      let at = 0;
+      if (query.cursor !== undefined) {
+        const [version, page] = query.cursor.split(':').map(Number);
+        if (version !== this.version) {
+          throw new ApiError(410, 'cursor_expired', 'The vault changed.', undefined, 'cursor');
+        }
+        at = page ?? 0;
+      }
+      const pages = listingPages(query.vault, this.vaults.get(query.vault) ?? [], {
+        pageSize: this.pageSize,
+      });
+      const page = pages[at];
+      if (!page) throw new ApiError(400, 'invalid_argument', 'No such page.');
+      return page.more ? { ...page, cursor: `${String(this.version)}:${String(at + 1)}` } : page;
+    } finally {
+      this.inFlight -= 1;
+    }
+  }
+}
+
+function world(vaults: Record<string, number>): World {
+  const made = new World();
+  for (const [id, notes] of Object.entries(vaults)) made.vaults.set(id, seededPaths(id, notes));
+  return made;
+}
+
+const paths = (state: ProgressiveVault | undefined) =>
+  (state?.folders ?? []).flatMap((f) => f.notes.map((n) => n.path)).sort();
+
+/** Every state a vault went through, as the page saw them. */
+function watch(store: ProgressiveStore, id: string): ProgressiveVault[] {
+  const seen: ProgressiveVault[] = [];
+  store.subscribe(() => {
+    const state = store.getSnapshot().vaults.get(id);
+    if (state && seen.at(-1) !== state) seen.push(state);
+  });
+  return seen;
+}
+
+async function settled(store: ProgressiveStore, id: string): Promise<ProgressiveVault> {
+  return vi.waitFor(() => {
+    const state = store.getSnapshot().vaults.get(id);
+    if (!state || state.status === 'loading' || state.refreshing) throw new Error('listing');
+    return state;
+  });
+}
+
+async function open(source: World, id: string, options: { cap?: number } = {}) {
+  const store = new ProgressiveStore(source, [...source.vaults.keys()], options);
+  await store.load();
+  const seen = watch(store, id);
+  store.focus(id);
+  const state = await settled(store, id);
+  return { store, seen, state };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('the progressive loader', () => {
+  it('shows a vault from the first page of its listing', async () => {
+    const source = world({ [A]: 120 });
+    const { seen, state } = await open(source, A);
+    expect(seen.map((s) => [s.status, s.loaded, s.pages])).toEqual([
+      ['loading', 0, 0],
+      ['loading', 50, 1],
+      ['loading', 100, 2],
+      ['ready', 120, 3],
+    ]);
+    // Every folder is known, with its count, from the first page on.
+    expect(seen[1]?.folderIndex?.reduce((n, f) => n + f.notes, 0)).toBe(120);
+    expect(state).toMatchObject({ total: 120, partial: false, stale: false, restarts: 0 });
+    expect(paths(state)).toEqual([...(source.vaults.get(A) ?? [])].sort());
+    expect(source.queries).toEqual([
+      {},
+      { vault: A },
+      { vault: A, cursor: '0:1' },
+      { vault: A, cursor: '0:2' },
+    ]);
+  });
+
+  it('lists a vault once, however often it is focused', async () => {
+    const source = world({ [A]: 120 });
+    const { store } = await open(source, A);
+    store.focus(A);
+    store.focus(A);
+    await settled(store, A);
+    expect(source.queries.filter((q) => q.vault === A && q.cursor === undefined)).toHaveLength(1);
+  });
+
+  it('stops at the memory cap and says the listing is partial', async () => {
+    const source = world({ [A]: 120 });
+    const { store, state } = await open(source, A, { cap: 80 });
+    expect(state).toMatchObject({ status: 'ready', loaded: 80, total: 120, partial: true });
+    expect(store.getSnapshot().held).toBe(80);
+    // It does not ask for pages it could not keep.
+    expect(source.queries).toHaveLength(3);
+  });
+
+  it('starts again when the vault changed under the listing, keeping what is shown', async () => {
+    const source = world({ [A]: 120 });
+    let changed = false;
+    source.before = (query) => {
+      if (query.cursor === '0:2' && !changed) {
+        changed = true;
+        source.version += 1;
+      }
+    };
+    const { seen, state } = await open(source, A);
+    expect(state).toMatchObject({ status: 'ready', loaded: 120, restarts: 1, stale: false });
+    // What was shown never went away while the listing started again.
+    const loaded = seen.map((s) => s.loaded);
+    expect(loaded).toEqual([...loaded].sort((x, y) => x - y));
+    expect(seen.some((s) => s.restarts === 1 && s.status === 'loading' && s.loaded === 100)).toBe(
+      true,
+    );
+  });
+
+  it('settles for what it has when the vault keeps changing', async () => {
+    const source = world({ [A]: 120 });
+    source.before = (query) => {
+      // A write lands before every second page.
+      if (query.cursor !== undefined) source.version += 1;
+    };
+    const { state } = await open(source, A);
+    expect(state).toMatchObject({
+      status: 'ready',
+      stale: true,
+      loaded: 50,
+      total: 120,
+      restarts: MAX_RESTARTS + 1,
+      error: null,
+    });
+    // One first page and one refused second page for the listing and each restart.
+    expect(source.queries.filter((q) => q.vault === A)).toHaveLength((MAX_RESTARTS + 1) * 2);
+  });
+
+  it('gives way sooner when the listing is behind notes that are shown', async () => {
+    const source = world({ [A]: 120 });
+    const { store } = await open(source, A);
+    source.before = (query) => {
+      if (query.cursor !== undefined) source.version += 1;
+    };
+    const from = source.queries.length;
+    await store.refresh(true);
+    const state = await settled(store, A);
+    expect(state).toMatchObject({
+      status: 'ready',
+      stale: true,
+      loaded: 120,
+      restarts: REFRESH_RESTARTS + 1,
+    });
+    expect(source.queries.slice(from).filter((q) => q.vault === A)).toHaveLength(
+      (REFRESH_RESTARTS + 1) * 2,
+    );
+    // The next look for changes lists it again, and it gets through once writes stop.
+    source.before = () => undefined;
+    await store.refresh();
+    expect(await settled(store, A)).toMatchObject({ stale: false, loaded: 120, restarts: 0 });
+  });
+
+  it('merges a later listing into what is shown, and drops a note that is gone', async () => {
+    const source = world({ [A]: 120 });
+    const { store, seen } = await open(source, A);
+    const before = source.vaults.get(A) ?? [];
+    const gone = before[60] ?? '';
+    // One note gone and one new: the vault's count is what it was.
+    source.write(A, [...before.filter((p) => p !== gone), 'decisions/aaa-new.md']);
+    seen.length = 0;
+    await store.refresh();
+    const state = await settled(store, A);
+    expect(paths(state)).toEqual([...(source.vaults.get(A) ?? [])].sort());
+    expect(state).toMatchObject({ loaded: 120, total: 120, refreshing: false, stale: false });
+    // While the new listing came in, every note stayed on the map.
+    const during = seen.filter((s) => s.refreshing);
+    expect(during.length).toBeGreaterThan(1);
+    for (const s of during) {
+      expect(s.status).toBe('ready');
+      expect(s.loaded).toBeGreaterThanOrEqual(120);
+    }
+    expect(during.some((s) => paths(s).includes('decisions/aaa-new.md'))).toBe(true);
+    expect(paths(during.at(-1))).toContain(gone);
+  });
+
+  it('asks one question while nothing has changed, and lists again when something has', async () => {
+    const source = world({ [A]: 120, [B]: 60 });
+    const { store } = await open(source, A);
+    store.focus(B);
+    await settled(store, B);
+    let from = source.queries.length;
+    await store.refresh();
+    // The cursor kept from the listing of A is still good: nothing changed.
+    expect(source.queries.slice(from)).toEqual([{ vault: A, cursor: '0:1' }]);
+    // A write to the other vault, which keeps its count of notes.
+    const [first = '', ...rest] = source.vaults.get(B) ?? [];
+    source.write(B, [...rest, 'decisions/renamed.md']);
+    expect(first).not.toBe('');
+    from = source.queries.length;
+    await store.refresh();
+    expect(source.queries.slice(from, from + 2)).toEqual([{ vault: A, cursor: '0:1' }, {}]);
+    expect(new Set(source.queries.slice(from + 2).map((q) => q.vault))).toEqual(new Set([A, B]));
+    expect(paths(await settled(store, B))).toContain('decisions/renamed.md');
+    expect(paths(store.getSnapshot().vaults.get(B))).not.toContain(first);
+    // The new listing left a new cursor to ask with.
+    from = source.queries.length;
+    await store.refresh();
+    expect(source.queries.slice(from)).toEqual([{ vault: A, cursor: '1:1' }]);
+    from = source.queries.length;
+    await store.refresh(true);
+    expect(new Set(source.queries.slice(from).map((q) => q.vault))).toEqual(
+      new Set([undefined, A, B]),
+    );
+  });
+
+  it('lists a small vault again each time, having no cursor to ask with', async () => {
+    const source = world({ [B]: 40 });
+    const { store } = await open(source, B);
+    const from = source.queries.length;
+    await store.refresh();
+    expect(source.queries.slice(from)).toEqual([{}, { vault: B }]);
+    // With nothing held, looking for changes reads the overview.
+    const empty = new ProgressiveStore(source, [B]);
+    await empty.load();
+    source.write(B, [...(source.vaults.get(B) ?? []), 'decisions/aaa-new.md']);
+    await empty.refresh();
+    expect(empty.getSnapshot().overview?.vaults).toEqual([{ id: B, notes: 41 }]);
+  });
+
+  it('drops the vault used longest ago to keep to the cap', async () => {
+    const source = world({ [A]: 60, [B]: 60, org: 30 });
+    const { store } = await open(source, A, { cap: 100 });
+    store.focus('org');
+    await settled(store, 'org');
+    expect(store.getSnapshot().held).toBe(90);
+    store.focus(B);
+    await settled(store, B);
+    // A was used longest ago; with it gone the other two fit.
+    expect([...store.getSnapshot().vaults.keys()].sort()).toEqual(['org', B].sort());
+    expect(store.getSnapshot().held).toBe(90);
+    store.focus(A);
+    const again = await settled(store, A);
+    expect(again.loaded).toBe(60);
+    expect(store.getSnapshot().held).toBeLessThanOrEqual(100);
+  });
+
+  it('never asks for a vault the session does not read', async () => {
+    const source = world({ [A]: 60, secret: 10 });
+    const store = new ProgressiveStore(source, [A]);
+    await store.load();
+    expect(store.getSnapshot().overview?.vaults).toEqual([{ id: A, notes: 60 }]);
+    store.focus('secret');
+    await new Promise((done) => setTimeout(done, 5));
+    expect(source.queries).toEqual([{}]);
+    expect(store.getSnapshot().vaults.size).toBe(0);
+  });
+
+  it('keeps what is shown when a later listing fails, and names the failure', async () => {
+    const source = world({ [A]: 120 });
+    const { store } = await open(source, A);
+    source.before = (query) => {
+      if (query.cursor !== undefined) throw new ApiError(503, 'internal', 'Busy.');
+    };
+    await store.refresh(true);
+    const state = await settled(store, A);
+    expect(state).toMatchObject({ status: 'ready', loaded: 120, stale: true });
+    expect(state.error?.message).toBe('Busy.');
+    // The next listing that gets through clears it.
+    source.before = () => undefined;
+    await store.refresh(true);
+    expect(await settled(store, A)).toMatchObject({ stale: false, error: null, loaded: 120 });
+  });
+
+  it('says a vault could not be listed when nothing of it is shown, and tries again on focus', async () => {
+    const source = world({ [A]: 120 });
+    const store = new ProgressiveStore(source, [A]);
+    await store.load();
+    source.before = (query) => {
+      if (query.vault !== undefined) throw new ApiError(500, 'internal', 'Broken.');
+    };
+    store.focus(A);
+    const failed = await settled(store, A);
+    expect(failed).toMatchObject({ status: 'error', loaded: 0, stale: false });
+    expect(failed.error?.message).toBe('Broken.');
+    source.before = () => undefined;
+    store.focus(A);
+    expect(await settled(store, A)).toMatchObject({ status: 'ready', loaded: 120, error: null });
+  });
+
+  it('keeps the overview it has when it cannot be read again', async () => {
+    const source = world({ [A]: 60 });
+    const failing = new ProgressiveStore(source, [A]);
+    source.before = () => {
+      throw new ApiError(0, 'network', 'No answer.');
+    };
+    expect(await failing.load()).toBe(false);
+    expect(failing.getSnapshot()).toMatchObject({ status: 'error', overview: null });
+    source.before = () => undefined;
+    expect(await failing.load()).toBe(true);
+    source.before = () => {
+      throw new ApiError(0, 'network', 'No answer.');
+    };
+    await failing.refresh();
+    const snapshot = failing.getSnapshot();
+    expect(snapshot.status).toBe('ready');
+    expect(snapshot.overview?.vaults).toEqual([{ id: A, notes: 60 }]);
+    expect(snapshot.error?.message).toBe('No answer.');
+  });
+
+  it('has at most four requests in flight', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const source = world(Object.fromEntries(ids.map((id) => [id, 120])));
+    const store = new ProgressiveStore(source, ids);
+    await store.load();
+    for (const id of ids) store.focus(id);
+    for (const id of ids) await settled(store, id);
+    source.delayMs = 2;
+    source.peak = 0;
+    await store.refresh(true);
+    for (const id of ids) expect((await settled(store, id)).loaded).toBe(120);
+    expect(source.peak).toBe(MAX_IN_FLIGHT);
+    expect(source.inFlight).toBe(0);
+  });
+
+  it('stops asking when it is disposed, and can load again', async () => {
+    const source = world({ [A]: 120 });
+    source.delayMs = 2;
+    const store = new ProgressiveStore(source, [A]);
+    await store.load();
+    let disposed = false;
+    store.subscribe(() => {
+      if (!disposed && store.getSnapshot().vaults.get(A)?.loaded === 50) {
+        disposed = true;
+        store.dispose();
+      }
+    });
+    store.focus(A);
+    await vi.waitFor(() => {
+      expect(disposed).toBe(true);
+    });
+    const asked = source.queries.length;
+    await new Promise((done) => setTimeout(done, 30));
+    // The request in flight was the last, and the half-made listing is forgotten.
+    expect(source.queries).toHaveLength(asked);
+    expect(store.getSnapshot().vaults.has(A)).toBe(false);
+    expect(store.getSnapshot().held).toBe(0);
+    store.focus(A);
+    expect(await settled(store, A)).toMatchObject({ status: 'ready', loaded: 120 });
+  });
+});

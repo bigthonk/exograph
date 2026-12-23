@@ -1,0 +1,507 @@
+// The benchmark's report (issue 423): cold and warm p50 and p95 with the size and the
+// revision, the sizes side by side, the regressions, and what the page visibly leaves out.
+
+import { describe, expect, it } from 'vitest';
+
+import type { Displacement } from './displacement';
+import {
+  BUDGETS,
+  bottlenecks,
+  measures,
+  ms,
+  regressions,
+  renderReport,
+  truncations,
+  type Results,
+  type Scenarios,
+  type SizeResult,
+} from './report';
+import { summarize, type Summary } from './stats';
+
+const stat = (p50: number, p95: number): Summary => ({ n: 5, p50, p95, min: p50, max: p95 });
+
+const still: Displacement = {
+  compared: 600,
+  moved: 0,
+  movedOffPlace: 0,
+  median: 0,
+  p95: 0,
+  max: 0,
+  added: 1,
+  removed: 0,
+};
+
+const shown = (held: number, notices: string[] = []) => ({
+  held,
+  summary: `${String(held)} notes loaded`,
+  notices,
+  vaults: ['team/platform, 600 notes'],
+  foldersNotLoaded: notices.length > 0 ? 6 : 0,
+  error: null,
+});
+
+/** A size whose every time is `scale` times the smallest root's. */
+function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): SizeResult {
+  const t = (p50: number, p95: number) => stat(p50 * scale, p95 * scale);
+  const link = {
+    text: t(400, 450),
+    panel: t(500, 600),
+    drawn: t(490, 590),
+    settled: t(700, 800),
+    answers: t(200, 250),
+    requests: 5,
+    bytes: 800_000,
+  };
+  return {
+    notes,
+    lines: notes * 4,
+    sources: 48,
+    vaults: [{ id: 'team/platform', notes: notes * 0.6 }],
+    bigVault: { id: 'team/platform', notes: notes * 0.6 },
+    seed: { files: notes + 48, writeMs: 40, syncMs: 90, vaultBytes: 570_000, indexBytes: 2 ** 21 },
+    scenarios: {
+      open: {
+        cold: { shell: t(380, 400), text: t(420, 440), fit: t(410, 430) },
+        warm: { shell: t(340, 350), text: t(380, 390), fit: t(370, 380) },
+      },
+      link: {
+        note: 'decisions/note-000000.md',
+        held: 1000,
+        cold: link,
+        warm: link,
+        truncation: shown(1000),
+      },
+      switch: {
+        rounds: 3,
+        first: [
+          { vault: 'team/platform', ms: 150 * scale, requests: 3, held: 600 },
+          { vault: 'team/payments', ms: 60 * scale, requests: 1, held: 800 },
+        ],
+        repeat: { ms: stat(2, 3), requests: stat(0, 0) },
+        truncation: shown(800),
+      },
+      frames: {
+        budgetMs: 16.7,
+        levels: [
+          {
+            label: 'discs',
+            zoom: 0.5,
+            held: 1000,
+            all: stat(1, 1.5),
+            crisp: stat(1, 1.5),
+            interval: stat(16.7, 16.8),
+          },
+        ],
+      },
+      write: {
+        writeMs: t(9, 10),
+        listing: {
+          pages: 3,
+          steadyMs: t(140, 170),
+          pageMs: t(35, 43),
+          overviewMs: t(25, 30),
+          afterWrite: { firstPageMs: 72 * scale, slowPageMs: null, recoveredAfterMs: 2400 },
+        },
+        openPage: {
+          vaultBefore: 'team/platform, 600 notes',
+          vaultAfter3s: 'team/platform, 600 notes',
+          vaultAfterReload: 'team/platform, 601 notes',
+          shownWithoutReload: false,
+          reloadPanelMs: 580,
+        },
+        moved: {
+          sortsFirst: {
+            production: { ...still, moved: 104, p95: 215, max: 387 },
+            prototype: still,
+            prototypeReloaded: { ...still, moved: 5, max: 224 },
+          },
+          sortsLast: { production: still, prototype: still, prototypeReloaded: still },
+        },
+        pageByPage: {
+          production: {
+            steps: 2,
+            notes: 600,
+            movedAtLeastOnce: 399,
+            worstStep: { ...still, moved: 396 },
+          },
+          prototype: { steps: 2, notes: 600, movedAtLeastOnce: 0, worstStep: still },
+        },
+        prototype: { pollSeconds: 2, shownAfterMs: 1300 },
+      },
+      concurrent: {
+        clients: 3,
+        writeEveryMs: 400,
+        writtenTo: 'person/ada',
+        readersOnly: {
+          loads: 15,
+          outcomes: { complete: 15 },
+          panel: t(570, 640),
+          settled: t(780, 920),
+          requests: stat(8, 9),
+          details: [],
+        },
+        withWriter: {
+          loads: 15,
+          outcomes: { complete: 9, restarted: 6 },
+          panel: t(780, 1000),
+          settled: t(1100, 1400),
+          requests: stat(8, 11),
+          details: [],
+        },
+        writer: { writes: 20, refused: 0, refusals: [], ms: stat(3, 4) },
+        prototype: {
+          loads: 5,
+          outcomes: { restarted: 5 },
+          firstNotes: t(220, 270),
+          ready: t(620, 750),
+          restarts: stat(1, 1),
+          held: 600,
+        },
+      },
+      profile: {
+        vault: 'team/platform',
+        notes: 600,
+        pages: 3,
+        pageMs: stat(38, 41),
+        stages: [
+          {
+            stage: 'scene built, production layout (buildScene)',
+            notes: 600,
+            ms: 1.9,
+            runs: 20,
+            out: 600,
+          },
+          {
+            stage: 'frame planned and painted at 0.7 (titles and edges)',
+            notes: 600,
+            ms: 1.4,
+            runs: 30,
+            out: 590,
+          },
+          {
+            stage: 'frame planned, painted and drawn by the browser at 0.7 (titles and edges)',
+            notes: 600,
+            ms: 69,
+            runs: 1,
+            out: 590,
+          },
+        ],
+      },
+      prototype: {
+        held: 600,
+        cold: {
+          text: t(130, 140),
+          firstNotes: t(200, 210),
+          allNotes: t(330, 360),
+          answers: t(150, 160),
+          requests: 5,
+        },
+        warm: {
+          text: t(90, 95),
+          firstNotes: t(120, 130),
+          allNotes: t(240, 250),
+          answers: t(140, 150),
+          requests: 5,
+        },
+        status: 'team/platform: 600 of 600 notes shown.',
+        rows: { listed: 615, inDocument: 41 },
+      },
+      ...patch,
+    },
+  };
+}
+
+function results(sizes: SizeResult[], commit = 'a'.repeat(40)): Results {
+  return {
+    schema: 1,
+    date: '2026-12-23T08:00:00.000Z',
+    revision: { commit, dirty: false },
+    binary: 'exograph 0.1.0',
+    browser: 'Chromium 161 (headless)',
+    machine: {
+      cpu: 'Test CPU',
+      cores: 8,
+      memoryGb: 32,
+      freeMemoryGb: 20,
+      os: 'linux 6 x64',
+      loadAverage: [1.25, 1, 0.5],
+    },
+    options: {
+      samples: 5,
+      warm: 10,
+      clients: 3,
+      writeEveryMs: 400,
+      viewport: '1440x900',
+      memoryCap: 2000,
+      scenarios: ['open'],
+    },
+    sizes,
+  };
+}
+
+describe('the report', () => {
+  it('writes milliseconds with one decimal under ten and none above', () => {
+    expect(ms(0.04)).toBe('0.0');
+    expect(ms(9.94)).toBe('9.9');
+    expect(ms(16.7)).toBe('17');
+    expect(ms(3804.2)).toBe('3,804');
+    expect(ms(null)).toBe('n/a');
+    expect(ms(undefined)).toBe('n/a');
+    expect(ms(Number.NaN)).toBe('n/a');
+  });
+
+  it('states the revision, the machine and its load, and how many samples each timing has', () => {
+    const text = renderReport(results([size(1000, 1)]));
+    expect(text).toContain(`- Revision: \`${'a'.repeat(40)}\``);
+    expect(text).not.toContain('uncommitted');
+    expect(text).toContain('- Machine: Test CPU, 8 cores, 32 GB memory, linux 6 x64');
+    expect(text).toContain('Load average when the run began: 1.3, 1.0, 0.5');
+    expect(text).toContain('5 cold samples');
+    expect(text).toContain('10 warm samples');
+    const dirty = results([size(1000, 1)]);
+    dirty.revision.dirty = true;
+    expect(renderReport(dirty)).toContain('with uncommitted changes');
+  });
+
+  it('gives cold and warm p50 and p95 for each size, side by side', () => {
+    const text = renderReport(results([size(1000, 1), size(10_000, 6)]));
+    expect(text).toContain('| 1,000 | cold | 380 / 400 | 420 / 440 | 410 / 430 |');
+    expect(text).toContain('| 1,000 | warm | 340 / 350 | 380 / 390 | 370 / 380 |');
+    expect(text).toContain('| 10,000 | cold | 2,280 / 2,400 | 2,520 / 2,640 | 2,460 / 2,580 |');
+    expect(text).toContain(
+      '| 1,000 | cold | 400 / 450 | 500 / 600 | 700 / 800 | 200 / 250 | 5 | 781 KiB | 1,000 |',
+    );
+    expect(text).toContain(
+      '| 1,000 | 4,000 | team/platform, 600 | 1,048 | 557 KiB | 2.0 MiB | 40 ms | 90 ms |',
+    );
+    expect(text).toContain('| 1,000 | 150 (3 requests) | 60 (1 request) | 2.0 / 3.0 | 5 | 0 |');
+    expect(text).toContain(
+      '| 1,000 | with the writer | production | 15 | 9 complete, 6 restarted | 780 / 1,000 | 1,100 / 1,400 | 8 / 11 |',
+    );
+    expect(text).toContain(
+      '| 1,000 | sorts first in its folder | 104 of 600 (p95 215, most 387 px) | 0 of 600 (p95 0.0, most 0.0 px) | 5 of 600 (p95 0.0, most 224 px) |',
+    );
+    expect(text).toContain(
+      '| 1,000 | production | 3 | 399 of 600 | 396 of 600 (p95 0.0, most 0.0 px) |',
+    );
+    expect(text).toContain(
+      '| frame planned, painted and drawn by the browser at 0.7 (titles and edges) | 69 (590 in view) |',
+    );
+    expect(text).toContain(
+      '| 1,000 | cold | 130 / 140 | 200 / 210 | 330 / 360 | 500 / 600 | 5 | 600 | 41 of 615 |',
+    );
+    for (const heading of [
+      '## Regressions',
+      '## Visible truncation',
+      '## Bottlenecks',
+      '## Seeded roots',
+      '## Opening the Atlas',
+      '## Repeated scope switches',
+      '## Frames while the camera moves',
+      '## One new write',
+      '## Persistent clients and concurrent edits',
+      '## Rendering profile',
+      '## The progressive prototype',
+    ]) {
+      expect(text).toContain(`\n${heading}\n`);
+    }
+  });
+
+  it('reports nothing over budget or grown when nothing is', () => {
+    const one = results([size(1000, 1), size(10_000, 1.5)]);
+    expect(regressions(one)).toEqual([]);
+    const text = renderReport(one);
+    expect(text).toContain('### Over a budget of the design spec (section 12)\n\nNone.');
+    expect(text).toContain('### Slower on a larger root than on the smallest\n\nNone.');
+    expect(text).toContain('No older run was given to compare with');
+    expect(text).not.toContain('### Slower than the older run');
+  });
+
+  it('lists what is over a budget of the design spec', () => {
+    const slow = size(10_000, 8);
+    const found = regressions(results([size(1000, 1), slow])).filter((r) => r.kind === 'budget');
+    expect(found.map((r) => [r.notes, r.text])).toEqual([
+      [10_000, 'Shell, opened cold: p95 3,200 ms, over the budget of 1,500 ms.'],
+      [10_000, 'Fit view drawn, opened cold: p95 3,440 ms, over the budget of 3,000 ms.'],
+      [
+        10_000,
+        "A note's link, opened cold, until its panel shows: p95 4,800 ms, over the budget of 3,000 ms.",
+      ],
+    ]);
+    const janky = size(1000, 1, {
+      switch: { repeat: { ms: stat(40, BUDGETS.interaction + 1), requests: stat(0, 0) } },
+      frames: {
+        levels: [
+          {
+            label: 'discs',
+            zoom: 0.5,
+            held: 1000,
+            all: stat(1, 2),
+            crisp: stat(1, 2),
+            interval: stat(16.7, 33.4),
+          },
+          // Within a millisecond of the budget: the display's own rounding, not a missed frame.
+          {
+            label: 'glyphs',
+            zoom: 1.5,
+            held: 1000,
+            all: stat(1, 2),
+            crisp: stat(1, 2),
+            interval: stat(16.7, 17.6),
+          },
+        ],
+      },
+    });
+    expect(regressions(results([janky])).map((r) => r.text)).toEqual([
+      'A repeated scope switch: p95 101 ms, over the budget of 100 ms.',
+      'Browser frame interval while moving (discs): p95 33 ms, over the budget of 17 ms.',
+    ]);
+  });
+
+  it('lists what grew with the root, against the smallest root of the run', () => {
+    const found = regressions(results([size(10_000, 6), size(1000, 1)])).filter(
+      (r) => r.kind === 'growth',
+    );
+    expect(found.every((r) => r.notes === 10_000)).toBe(true);
+    expect(found.map((r) => r.text)).toContain(
+      'note link opened cold: note panel shown: p95 3,600 ms, 6.0 times the 600 ms at 1,000 notes.',
+    );
+    expect(found.map((r) => r.text)).toContain(
+      'one page of a listing: p95 258 ms, 6.0 times the 43 ms at 1,000 notes.',
+    );
+    // Six times ten milliseconds is not a hundred more: too small to count.
+    expect(found.some((r) => r.text.startsWith('one write by an assistant'))).toBe(false);
+    // The frame interval did not change with the size.
+    expect(found.some((r) => r.text.startsWith('frame interval'))).toBe(false);
+  });
+
+  it('lists what got slower than an older run of the same size', () => {
+    const older = results([size(1000, 1), size(10_000, 6)], 'b'.repeat(40));
+    const newer = results([size(1000, 1.3), size(10_000, 6)]);
+    const found = regressions(newer, older).filter((r) => r.kind === 'baseline');
+    expect(found.every((r) => r.notes === 1000)).toBe(true);
+    expect(found.map((r) => r.text)).toContain(
+      'Atlas opened cold: fit view drawn: p95 559 ms, was 430 ms at bbbbbbbbb.',
+    );
+    // 13 ms against 10 ms is under the 50 ms that counts.
+    expect(found.some((r) => r.text.startsWith('one write by an assistant'))).toBe(false);
+    expect(regressions(older, older).filter((r) => r.kind === 'baseline')).toEqual([]);
+    const text = renderReport(newer, older);
+    expect(text).toContain('### Slower than the older run\n\n- 1,000 notes. ');
+    expect(text).not.toContain('No older run was given');
+  });
+
+  it('publishes what the page leaves out or leaves old', () => {
+    const capped = size(10_000, 6, {
+      link: {
+        held: 2000,
+        truncation: shown(2000, ['team/platform has 6,000 notes; 2,000 are drawn.']),
+        beyondCap: {
+          note: 'services/note-000001.md',
+          shown: false,
+          held: 2000,
+          truncation: shown(2000),
+        },
+      },
+      switch: {
+        truncation: shown(2000, ['team/payments has 2,000 notes; 0 are drawn. Pick a folder.']),
+      },
+      concurrent: {
+        writeEveryMs: 400,
+        writtenTo: 'person/ada',
+        readersOnly: {
+          loads: 15,
+          outcomes: { complete: 15 },
+          panel: null,
+          settled: null,
+          requests: null,
+          details: [],
+        },
+        withWriter: {
+          loads: 15,
+          outcomes: { failed: 15 },
+          panel: null,
+          settled: null,
+          requests: null,
+          details: ['200 notes held; The server refused this'],
+        },
+        prototype: {
+          loads: 5,
+          outcomes: { stale: 5 },
+          firstNotes: null,
+          ready: null,
+          restarts: stat(9, 9),
+          held: 200,
+        },
+      },
+      prototype: {
+        status: 'team/platform: 2,000 of 6,000 notes shown. The map keeps at most 2,000 notes.',
+      },
+    });
+    const lines = truncations(results([size(1000, 1), capped]));
+    expect(lines).toEqual([
+      '- 1,000 notes, one new write: three seconds later the open page still read "team/platform, 600 notes"; after a reload it read "team/platform, 601 notes". The page does not look for changes.',
+      '- 10,000 notes, a note\'s link open: the page holds 2,000 of 10,000 notes, and 6 folders of the focused vault are named in the tree as not loaded. It says: "2000 notes loaded" "team/platform has 6,000 notes; 2,000 are drawn."',
+      "- 10,000 notes: a link to `services/note-000001.md`, past the first 2,000 notes of its vault by path, opened no note panel. The page held 2,000 notes and the note was not among them; nothing on the page says the link's note is missing.",
+      '- 10,000 notes, after switching scope to a second vault with the first still in view: "team/payments has 2,000 notes; 0 are drawn. Pick a folder."',
+      '- 10,000 notes, one new write: three seconds later the open page still read "team/platform, 600 notes"; after a reload it read "team/platform, 601 notes". The page does not look for changes.',
+      "- 10,000 notes, pages reloading while an assistant writes every 400 ms: 15 of 15 loads ended without the vault's listing (200 notes held; The server refused this).",
+      '- 10,000 notes, the prototype under the same writes: 5 of 5 loads gave up listing after 9 restarts and kept the 200 notes they had, marked as possibly out of date.',
+      '- 10,000 notes, the prototype on the same vault says: "team/platform: 2,000 of 6,000 notes shown. The map keeps at most 2,000 notes."',
+    ]);
+    expect(renderReport(results([size(1000, 1), capped]))).toContain(lines[2]);
+  });
+
+  it('says where the time goes, from what was measured', () => {
+    const lines = bottlenecks(results([size(1000, 1), size(10_000, 6)]));
+    expect(lines).toHaveLength(7);
+    expect(lines[0]).toContain(
+      '35 ms a page and 25 ms for the overview at 1,000 notes; 210 ms a page and 150 ms for the overview at 10,000 notes',
+    );
+    expect(lines[1]).toContain('200 of 500 ms (40%) over 5 requests at 1,000 notes');
+    expect(lines[2]).toContain('200 ms against 500 ms at 1,000 notes');
+    expect(lines[3]).toContain(
+      'the first page after a write took 72 ms against 35 ms before, and answers were as quick as before 2,400 ms after the write',
+    );
+    expect(lines[4]).toContain(
+      'at 1,000 notes 9 complete, 6 restarted of 15 loads (without the writer: 15 complete)',
+    );
+    expect(lines[5]).toContain(
+      'one new note moved 104 of 600 drawn notes in the production layout (0 in the open prototype, 5 after its reload), and drawing page by page would have moved 399 of 600 (prototype: 0)',
+    );
+    expect(lines[6]).toContain(
+      "with 590 of 600 held notes in view on a 1,000-note root, 1.4 ms on the engine's clock and 69 ms once the browser has drawn it",
+    );
+    expect(
+      bottlenecks(
+        results([
+          size(1000, 1, { write: {}, link: {}, concurrent: {}, profile: {}, prototype: {} }),
+        ]),
+      ),
+    ).toEqual([]);
+  });
+
+  it('names the scenarios that did not finish, and leaves their tables out', () => {
+    const broken = size(1000, 1, {
+      open: { failed: 'the page kept asking for the graph' },
+      frames: { failed: 'no canvas' },
+    });
+    const text = renderReport(results([broken]));
+    expect(text).toContain(
+      '## Scenarios that did not finish\n\n- 1,000 notes, open: the page kept asking for the graph\n- 1,000 notes, frames: no canvas\n',
+    );
+    expect(text).toContain(
+      'The fit view: every vault as an island, no notes asked for.\n\nNot measured in this run.',
+    );
+    expect(renderReport(results([size(1000, 1)]))).not.toContain('did not finish');
+  });
+
+  it('compares the same measures between sizes and runs', () => {
+    const found = measures(size(1000, 1).scenarios);
+    expect(found.get('Atlas opened cold: fit view drawn')).toBe(430);
+    expect(found.get('frame interval while moving, discs')).toBe(16.8);
+    expect(found.size).toBe(15);
+    expect(measures({}).size).toBe(0);
+    expect(summarize([1, 2, 3])?.p95).toBe(3);
+  });
+});

@@ -1,0 +1,963 @@
+// The benchmark's results as a report (issue 423): cold and warm p50 and p95 with the
+// size and the revision, 1,000 against 10,000 notes (and 100,000 when it was run), the
+// regressions, and what the page visibly leaves out. Pure: bench.mjs measures,
+// write-report.mjs writes what this returns to RESULTS.md.
+
+import type { Displacement } from './displacement';
+import type { Arrival } from './placement';
+import type { Summary } from './stats';
+
+type Stat = Summary | null;
+
+interface Failed {
+  failed?: string;
+}
+
+interface Shown {
+  held: number;
+  summary: string | null;
+  notices: string[];
+  vaults: string[];
+  foldersNotLoaded: number;
+  error: string | null;
+}
+
+interface OpenTimes {
+  shell: Stat;
+  text: Stat;
+  fit: Stat;
+}
+
+interface LinkTimes {
+  text: Stat;
+  panel: Stat;
+  drawn: Stat;
+  settled: Stat;
+  answers: Stat;
+  requests: number;
+  bytes: number;
+}
+
+interface Moved {
+  production: Displacement;
+  prototype: Displacement;
+  prototypeReloaded: Displacement;
+}
+
+interface Phase {
+  loads: number;
+  outcomes: Record<string, number>;
+  panel: Stat;
+  settled: Stat;
+  requests: Stat;
+  details: string[];
+}
+
+interface PrototypeTimes {
+  text: Stat;
+  firstNotes: Stat;
+  allNotes: Stat;
+  answers: Stat;
+  requests: number;
+}
+
+export interface Scenarios {
+  open?: Failed & { cold?: OpenTimes; warm?: OpenTimes };
+  link?: Failed & {
+    note?: string;
+    held?: number;
+    cold?: LinkTimes;
+    warm?: LinkTimes;
+    heapMb?: Stat;
+    truncation?: Shown;
+    beyondCap?: { note: string; shown: boolean; held: number; truncation: Shown };
+  };
+  switch?: Failed & {
+    rounds?: number;
+    first?: Array<{ vault: string; ms: number; requests: number; held: number }>;
+    repeat?: { ms: Stat; requests: Stat };
+    truncation?: Shown;
+  };
+  frames?: Failed & {
+    budgetMs?: number;
+    levels?: Array<{
+      label: string;
+      zoom: number;
+      held: number;
+      all: Stat;
+      crisp: Stat;
+      interval: Stat;
+    }>;
+  };
+  write?: Failed & {
+    writeMs?: Stat;
+    listing?: {
+      pages: number;
+      steadyMs: Stat;
+      pageMs: Stat;
+      overviewMs: Stat;
+      afterWrite: {
+        firstPageMs: number | null;
+        slowPageMs: Stat;
+        recoveredAfterMs: number | null;
+      };
+    };
+    openPage?: {
+      vaultBefore: string | null;
+      vaultAfter3s: string | null;
+      vaultAfterReload: string | null;
+      shownWithoutReload: boolean;
+      reloadPanelMs: number | null;
+    };
+    moved?: { sortsFirst: Moved; sortsLast: Moved };
+    pageByPage?: { production: Arrival; prototype: Arrival };
+    prototype?: { pollSeconds: number; shownAfterMs: number } | null;
+  };
+  concurrent?: Failed & {
+    clients?: number;
+    writeEveryMs?: number;
+    writtenTo?: string;
+    readersOnly?: Phase;
+    withWriter?: Phase;
+    writer?: { writes: number; refused: number; refusals: string[]; ms: Stat };
+    prototype?: {
+      loads: number;
+      outcomes: Record<string, number>;
+      firstNotes: Stat;
+      ready: Stat;
+      restarts: Stat;
+      held: number;
+    } | null;
+  };
+  profile?: Failed & {
+    vault?: string;
+    notes?: number;
+    pages?: number;
+    pageMs?: Stat;
+    stages?: Array<{ stage: string; notes: number; ms: number; runs: number; out: number }>;
+  };
+  prototype?: Failed & {
+    held?: number;
+    cold?: PrototypeTimes;
+    warm?: PrototypeTimes;
+    status?: string;
+    rows?: { listed: number; inDocument: number };
+  };
+}
+
+export interface SizeResult {
+  notes: number;
+  lines: number;
+  sources: number;
+  vaults: Array<{ id: string; notes: number }>;
+  bigVault: { id: string; notes: number };
+  seed: { files: number; writeMs: number; syncMs: number; vaultBytes: number; indexBytes: number };
+  scenarios: Scenarios;
+}
+
+export interface Results {
+  schema: number;
+  date: string;
+  revision: { commit: string; dirty: boolean };
+  binary: string;
+  browser: string;
+  machine: {
+    cpu: string;
+    cores: number;
+    memoryGb: number;
+    freeMemoryGb: number;
+    os: string;
+    loadAverage: number[];
+  };
+  options: {
+    samples: number;
+    warm: number;
+    clients: number;
+    writeEveryMs: number;
+    viewport: string;
+    memoryCap: number;
+    scenarios: string[];
+  };
+  sizes: SizeResult[];
+}
+
+/** The design spec's budgets (docs/ui/DESIGN.md 12), in milliseconds. */
+export const BUDGETS = { shell: 1500, fitView: 3000, interaction: 100, frame: 16.7 } as const;
+/** A frame interval this far over the budget is a missed frame, not a rounding. */
+const FRAME_SLACK = 1;
+/** Against an older run: this much slower, and by at least this many milliseconds. */
+const SLOWER = 1.25;
+const SLOWER_BY_MS = 50;
+/** Against the smallest root: this many times slower, and by at least this much. */
+const GROWN = 2;
+const GROWN_BY_MS = 100;
+
+const int = (value: number) => Math.round(value).toLocaleString('en-US');
+
+/** Milliseconds as text: one decimal under ten, none above. */
+export function ms(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return 'n/a';
+  return value < 10 ? value.toFixed(1) : int(value);
+}
+
+const pair = (stat: Stat | undefined) => (stat ? `${ms(stat.p50)} / ${ms(stat.p95)}` : 'n/a');
+/** As `pair`, for counts. */
+const counts = (stat: Stat | undefined) => (stat ? `${int(stat.p50)} / ${int(stat.p95)}` : 'n/a');
+
+function bytes(value: number): string {
+  if (value >= 2 ** 20) return `${(value / 2 ** 20).toFixed(1)} MiB`;
+  if (value >= 1024) return `${(value / 1024).toFixed(0)} KiB`;
+  return `${int(value)} B`;
+}
+
+function table(head: string[], rows: string[][]): string[] {
+  if (rows.length === 0) return ['Not measured in this run.', ''];
+  const line = (cells: string[]) => `| ${cells.join(' | ')} |`;
+  return [line(head), line(head.map(() => '---')), ...rows.map(line), ''];
+}
+
+const outcomes = (tally: Record<string, number>) =>
+  Object.entries(tally)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([name, count]) => `${String(count)} ${name}`)
+    .join(', ') || 'none';
+
+/** The measures compared between sizes and between runs: p95, in milliseconds. */
+export function measures(scenarios: Scenarios): Map<string, number> {
+  const found = new Map<string, number>();
+  const put = (name: string, stat: Stat | undefined) => {
+    if (stat) found.set(name, stat.p95);
+  };
+  put('Atlas opened cold: shell', scenarios.open?.cold?.shell);
+  put('Atlas opened cold: vaults listed as text', scenarios.open?.cold?.text);
+  put('Atlas opened cold: fit view drawn', scenarios.open?.cold?.fit);
+  put('Atlas opened warm: fit view drawn', scenarios.open?.warm?.fit);
+  put('note link opened cold: note panel shown', scenarios.link?.cold?.panel);
+  put('note link opened warm: note panel shown', scenarios.link?.warm?.panel);
+  put('scope switch, repeated', scenarios.switch?.repeat?.ms);
+  put('one write by an assistant', scenarios.write?.writeMs);
+  put('one page of a listing', scenarios.write?.listing?.pageMs);
+  put('a vault listed up to the cap', scenarios.write?.listing?.steadyMs);
+  put('note link reloaded by persistent pages', scenarios.concurrent?.readersOnly?.panel);
+  put('writes while pages reload', scenarios.concurrent?.writer?.ms);
+  put('prototype opened cold: first notes drawn', scenarios.prototype?.cold?.firstNotes);
+  put('prototype opened cold: all notes drawn', scenarios.prototype?.cold?.allNotes);
+  for (const level of scenarios.frames?.levels ?? []) {
+    put(`frame interval while moving, ${level.label}`, level.interval);
+  }
+  return found;
+}
+
+export interface Regression {
+  notes: number;
+  kind: 'budget' | 'growth' | 'baseline';
+  text: string;
+}
+
+/**
+ * What got worse: against the design spec's budgets, against the smallest root of the
+ * same run, and against an older run when one is given.
+ */
+export function regressions(results: Results, baseline?: Results): Regression[] {
+  const found: Regression[] = [];
+  const smallest = results.sizes.reduce<SizeResult | undefined>(
+    (least, size) => (!least || size.notes < least.notes ? size : least),
+    undefined,
+  );
+  for (const size of results.sizes) {
+    const { scenarios, notes } = size;
+    const budget = (what: string, stat: Stat | undefined, limit: number, slack = 0) => {
+      if (stat && stat.p95 > limit + slack) {
+        found.push({
+          notes,
+          kind: 'budget',
+          text: `${what}: p95 ${ms(stat.p95)} ms, over the budget of ${ms(limit)} ms.`,
+        });
+      }
+    };
+    budget('Shell, opened cold', scenarios.open?.cold?.shell, BUDGETS.shell);
+    budget('Fit view drawn, opened cold', scenarios.open?.cold?.fit, BUDGETS.fitView);
+    budget(
+      "A note's link, opened cold, until its panel shows",
+      scenarios.link?.cold?.panel,
+      BUDGETS.fitView,
+    );
+    budget('A repeated scope switch', scenarios.switch?.repeat?.ms, BUDGETS.interaction);
+    for (const level of scenarios.frames?.levels ?? []) {
+      budget(
+        `Browser frame interval while moving (${level.label})`,
+        level.interval,
+        BUDGETS.frame,
+        FRAME_SLACK,
+      );
+    }
+    if (smallest && size !== smallest) {
+      const small = measures(smallest.scenarios);
+      for (const [name, p95] of measures(scenarios)) {
+        const was = small.get(name);
+        if (was === undefined || was <= 0) continue;
+        if (p95 > was * GROWN && p95 - was > GROWN_BY_MS) {
+          found.push({
+            notes,
+            kind: 'growth',
+            text: `${name}: p95 ${ms(p95)} ms, ${(p95 / was).toFixed(1)} times the ${ms(was)} ms at ${int(smallest.notes)} notes.`,
+          });
+        }
+      }
+    }
+    const old = baseline?.sizes.find((s) => s.notes === notes);
+    if (old) {
+      const before = measures(old.scenarios);
+      for (const [name, p95] of measures(scenarios)) {
+        const was = before.get(name);
+        if (was === undefined) continue;
+        if (p95 > was * SLOWER && p95 - was > SLOWER_BY_MS) {
+          found.push({
+            notes,
+            kind: 'baseline',
+            text: `${name}: p95 ${ms(p95)} ms, was ${ms(was)} ms at ${baseline?.revision.commit.slice(0, 9) ?? 'the older run'}.`,
+          });
+        }
+      }
+    }
+  }
+  return found;
+}
+
+function failures(results: Results): string[] {
+  const lines: string[] = [];
+  for (const size of results.sizes) {
+    for (const [name, scenario] of Object.entries(size.scenarios)) {
+      const failed = (scenario as Failed | undefined)?.failed;
+      if (failed !== undefined) {
+        lines.push(`- ${int(size.notes)} notes, ${name}: ${failed}`);
+      }
+    }
+  }
+  return lines;
+}
+
+/** What the page visibly leaves out or leaves old, in its own words where it has them. */
+export function truncations(results: Results): string[] {
+  const lines: string[] = [];
+  const cap = int(results.options.memoryCap);
+  for (const size of results.sizes) {
+    const { scenarios } = size;
+    const at = `${int(size.notes)} notes`;
+    const link = scenarios.link;
+    const shown = link?.truncation;
+    if (shown && (shown.held < size.notes || shown.notices.length > 0)) {
+      const said = [shown.summary, ...shown.notices].filter((t): t is string => !!t);
+      lines.push(
+        `- ${at}, a note's link open: the page holds ${int(shown.held)} of ${int(size.notes)} notes` +
+          (shown.foldersNotLoaded > 0
+            ? `, and ${String(shown.foldersNotLoaded)} folders of the focused vault are named in the tree as not loaded`
+            : '') +
+          (said.length > 0 ? `. It says: ${said.map((t) => `"${t}"`).join(' ')}` : '.'),
+      );
+    }
+    if (link?.beyondCap) {
+      const beyond = link.beyondCap;
+      lines.push(
+        beyond.shown
+          ? `- ${at}: a link to \`${beyond.note}\`, past the first ${cap} notes of its vault, opened its panel.`
+          : `- ${at}: a link to \`${beyond.note}\`, past the first ${cap} notes of its vault by path, opened no note panel. The page held ${int(beyond.held)} notes and the note was not among them; nothing on the page says the link's note is missing.`,
+      );
+    }
+    const starved = scenarios.switch?.truncation?.notices.filter((t) => /; 0 are drawn/.test(t));
+    for (const notice of starved ?? []) {
+      lines.push(
+        `- ${at}, after switching scope to a second vault with the first still in view: "${notice}"`,
+      );
+    }
+    const open = scenarios.write?.openPage;
+    if (open && !open.shownWithoutReload) {
+      lines.push(
+        `- ${at}, one new write: three seconds later the open page still read "${open.vaultAfter3s ?? 'nothing'}"; after a reload it read "${open.vaultAfterReload ?? 'nothing'}". The page does not look for changes.`,
+      );
+    }
+    const phase = scenarios.concurrent?.withWriter;
+    const lost = phase ? (phase.outcomes.failed ?? 0) + (phase.outcomes.incomplete ?? 0) : 0;
+    if (phase && lost > 0) {
+      lines.push(
+        `- ${at}, pages reloading while an assistant writes every ${int(scenarios.concurrent?.writeEveryMs ?? 0)} ms: ${String(lost)} of ${String(phase.loads)} loads ended without the vault's listing` +
+          (phase.details[0] !== undefined ? ` (${phase.details[0]})` : '') +
+          '.',
+      );
+    }
+    const stale = scenarios.concurrent?.prototype;
+    if (stale && (stale.outcomes.stale ?? 0) > 0) {
+      lines.push(
+        `- ${at}, the prototype under the same writes: ${String(stale.outcomes.stale)} of ${String(stale.loads)} loads gave up listing after ${int(stale.restarts?.p50 ?? 0)} restarts and kept the ${int(stale.held)} notes they had, marked as possibly out of date.`,
+      );
+    }
+    if (
+      scenarios.prototype?.status !== undefined &&
+      size.bigVault.notes > results.options.memoryCap
+    ) {
+      lines.push(`- ${at}, the prototype on the same vault says: "${scenarios.prototype.status}"`);
+    }
+  }
+  return lines;
+}
+
+/** Where the time goes, as far as these numbers show it. */
+export function bottlenecks(results: Results): string[] {
+  const lines: string[] = [];
+  const sizes = results.sizes;
+  const each = (text: (size: SizeResult) => string | null) =>
+    sizes
+      .map(text)
+      .filter((t): t is string => t !== null)
+      .join('; ');
+  const pages = each((size) => {
+    const listing = size.scenarios.write?.listing;
+    return listing?.pageMs && listing.overviewMs
+      ? `${ms(listing.pageMs.p50)} ms a page and ${ms(listing.overviewMs.p50)} ms for the overview at ${int(size.notes)} notes`
+      : null;
+  });
+  if (pages) {
+    lines.push(
+      `- **Every answer of \`/api/graph\` costs the server time in proportion to the whole root, not to what it returns.** A page of at most 200 notes, and the overview, which returns no notes: ${pages} (p50). This benchmark does not profile the server (issue 407 is the backend baseline). One cause can be read in the code: the cursor of every page is checked against a digest of every readable note (\`index_heads\` in \`rattle/rust/crates/exo_tools/src/graph.rs\`).`,
+    );
+  }
+  const waiting = each((size) => {
+    const cold = size.scenarios.link?.cold;
+    if (!cold?.answers || !cold.panel) return null;
+    const share = Math.round((cold.answers.p50 / cold.panel.p50) * 100);
+    return `${ms(cold.answers.p50)} of ${ms(cold.panel.p50)} ms (${String(share)}%) over ${String(cold.requests)} requests at ${int(size.notes)} notes`;
+  });
+  if (waiting) {
+    lines.push(
+      `- **Opening a note's link is mostly waiting for those answers,** one after another: ${waiting}.`,
+    );
+  }
+  const first = each((size) => {
+    const production = size.scenarios.link?.cold?.panel;
+    const prototype = size.scenarios.prototype?.cold?.firstNotes;
+    if (!production || !prototype) return null;
+    return `${ms(prototype.p50)} ms against ${ms(production.p50)} ms at ${int(size.notes)} notes`;
+  });
+  if (first) {
+    lines.push(
+      `- **The production map draws a vault only when its whole listing has arrived,** because its layout would move every note with each page. The prototype draws the first page's notes when they arrive: ${first} (p50, cold).`,
+    );
+  }
+  const slow = each((size) => {
+    const listing = size.scenarios.write?.listing;
+    const after = listing?.afterWrite;
+    if (!listing?.pageMs || !after || after.firstPageMs === null) return null;
+    const until =
+      after.recoveredAfterMs === null
+        ? 'and had not recovered when the benchmark stopped waiting'
+        : `and answers were as quick as before ${ms(after.recoveredAfterMs)} ms after the write`;
+    return `at ${int(size.notes)} notes the first page after a write took ${ms(after.firstPageMs)} ms against ${ms(listing.pageMs.p50)} ms before, ${until}`;
+  });
+  if (slow) {
+    lines.push(`- **A write slows the next readers for a while:** ${slow}.`);
+  }
+  const expired = each((size) => {
+    const concurrent = size.scenarios.concurrent;
+    if (!concurrent?.withWriter || !concurrent.readersOnly) return null;
+    return `at ${int(size.notes)} notes ${outcomes(concurrent.withWriter.outcomes)} of ${String(concurrent.withWriter.loads)} loads (without the writer: ${outcomes(concurrent.readersOnly.outcomes)})`;
+  });
+  if (expired) {
+    const some = sizes.find((size) => size.scenarios.concurrent?.writtenTo !== undefined);
+    lines.push(
+      `- **Any write to any readable vault expires every listing in flight.** With an assistant writing to \`${some?.scenarios.concurrent?.writtenTo ?? 'another vault'}\`, a vault the pages were not listing: ${expired}. The page lists again once and then gives up. A listing that takes longer than the time between two writes cannot finish, in production or in the prototype: the cursor's scope is every readable note.`,
+    );
+  }
+  const moved = each((size) => {
+    const first = size.scenarios.write?.moved?.sortsFirst;
+    const arrival = size.scenarios.write?.pageByPage;
+    if (!first || !arrival) return null;
+    return `at ${int(size.notes)} notes one new note moved ${int(first.production.moved)} of ${int(first.production.compared)} drawn notes in the production layout (${int(first.prototype.moved)} in the open prototype, ${int(first.prototypeReloaded.moved)} after its reload), and drawing page by page would have moved ${int(arrival.production.movedAtLeastOnce)} of ${int(arrival.production.notes)} (prototype: ${int(arrival.prototype.movedAtLeastOnce)})`;
+  });
+  if (moved) {
+    lines.push(
+      `- **The production layout places notes by rank,** so a note that sorts early moves the notes after it: ${moved}.`,
+    );
+  }
+  const raster = each((size) => {
+    const stages = size.scenarios.profile?.stages ?? [];
+    // The most notes the page can hold of this vault.
+    const held = Math.max(
+      0,
+      ...stages.map((s) => s.notes).filter((count) => count <= results.options.memoryCap),
+    );
+    const at = stages.filter((s) => s.notes === held && s.stage.includes('titles and edges'));
+    const recorded = at.find((s) => s.stage.startsWith('frame planned and painted'));
+    const drawn = at.find((s) => s.stage.startsWith('frame planned, painted and drawn'));
+    if (!recorded || !drawn) return null;
+    return `with ${int(drawn.out)} of ${int(held)} held notes in view on a ${int(size.notes)}-note root, ${ms(recorded.ms)} ms on the engine's clock and ${ms(drawn.ms)} ms once the browser has drawn it`;
+  });
+  if (raster) {
+    lines.push(
+      `- **The engine's frame clock stops before the browser draws.** One frame with titles and edges, the camera on the middle of the island: ${raster}. The frame probe (\`?perf\`) therefore reads far under what such a frame costs; the intervals between the browser's own frames, in the frame table, hold the drawing too. This browser draws in software, so a machine with a GPU will draw faster.`,
+    );
+  }
+  return lines;
+}
+
+function header(results: Results): string[] {
+  const { machine, options } = results;
+  return [
+    '# Atlas benchmark results',
+    '',
+    'Written by `write-report.mjs` from `results.json`; `README.md` says what each number means and how to run it again. Times are in milliseconds, as p50 / p95 unless a column says otherwise. With fewer than 20 samples the p95 is the slowest sample.',
+    '',
+    `- Revision: \`${results.revision.commit}\`${results.revision.dirty ? ', with uncommitted changes (the benchmark itself, before its commit)' : ''}`,
+    `- Server: \`${results.binary}\`, release build with the UI embedded`,
+    `- Browser: ${results.browser}, ${options.viewport}`,
+    `- Machine: ${machine.cpu}, ${String(machine.cores)} cores, ${String(machine.memoryGb)} GB memory, ${machine.os}`,
+    `- Load average when the run began: ${machine.loadAverage.map((n) => n.toFixed(1)).join(', ')}. Other work was running on the machine; it slows every number here.`,
+    `- Run: ${results.date}; ${String(options.samples)} cold samples (a new server process and a new browser profile each) and ${String(options.warm)} warm samples (the same server and profile, reloaded) per timing`,
+    `- The page keeps at most ${int(options.memoryCap)} notes in memory (\`MEMORY_CAP\`)`,
+    '',
+  ];
+}
+
+function seeds(results: Results): string[] {
+  return [
+    '## Seeded roots',
+    '',
+    'Synthetic, the same for a given size (`seed-plan.ts`): four vaults, nine top folders in the largest, four lines to a note, every line sourced.',
+    '',
+    ...table(
+      [
+        'Notes',
+        'Lines',
+        'Largest vault',
+        'Files',
+        'Vault bytes',
+        'Index bytes',
+        'Files written',
+        'Indexed (`sync`)',
+      ],
+      results.sizes.map((size) => [
+        int(size.notes),
+        int(size.lines),
+        `${size.bigVault.id}, ${int(size.bigVault.notes)}`,
+        int(size.seed.files),
+        bytes(size.seed.vaultBytes),
+        bytes(size.seed.indexBytes),
+        `${ms(size.seed.writeMs)} ms`,
+        `${ms(size.seed.syncMs)} ms`,
+      ]),
+    ),
+  ];
+}
+
+function opening(results: Results): string[] {
+  const rows: string[][] = [];
+  for (const size of results.sizes) {
+    for (const state of ['cold', 'warm'] as const) {
+      const times = size.scenarios.open?.[state];
+      if (!times) continue;
+      rows.push([int(size.notes), state, pair(times.shell), pair(times.text), pair(times.fit)]);
+    }
+  }
+  const links: string[][] = [];
+  for (const size of results.sizes) {
+    for (const state of ['cold', 'warm'] as const) {
+      const times = size.scenarios.link?.[state];
+      if (!times) continue;
+      links.push([
+        int(size.notes),
+        state,
+        pair(times.text),
+        pair(times.panel),
+        pair(times.settled),
+        pair(times.answers),
+        String(times.requests),
+        bytes(times.bytes),
+        int(size.scenarios.link?.held ?? 0),
+      ]);
+    }
+  }
+  return [
+    '## Opening the Atlas',
+    '',
+    'The fit view: every vault as an island, no notes asked for.',
+    '',
+    ...table(['Notes', 'State', 'Shell painted', 'Vaults listed as text', 'Map drawn'], rows),
+    "A link to a note (`/atlas?vault=…&note=…`): the vault's notes are listed, the map flies to the note, its panel opens.",
+    '',
+    ...table(
+      [
+        'Notes',
+        'State',
+        'Vaults listed as text',
+        'Note panel shown',
+        'Map settled',
+        'Waiting for `/api/graph`',
+        'Requests',
+        'Transferred',
+        'Notes held',
+      ],
+      links,
+    ),
+  ];
+}
+
+function switching(results: Results): string[] {
+  const rows: string[][] = [];
+  for (const size of results.sizes) {
+    const scenario = size.scenarios.switch;
+    if (!scenario?.first || !scenario.repeat) continue;
+    const first = (at: number) => {
+      const step = scenario.first?.[at];
+      if (!step) return 'n/a';
+      return `${ms(step.ms)} (${String(step.requests)} ${step.requests === 1 ? 'request' : 'requests'})`;
+    };
+    rows.push([
+      int(size.notes),
+      first(0),
+      first(1),
+      pair(scenario.repeat.ms),
+      String(scenario.repeat.ms?.n ?? 0),
+      int(scenario.repeat.requests?.max ?? 0),
+    ]);
+  }
+  return [
+    '## Repeated scope switches',
+    '',
+    "From the fit view, the largest vault's row in the tree is focused, then the second largest's, and so on in turn. A switch ends with the first frame after the last answer.",
+    '',
+    ...table(
+      [
+        'Notes',
+        'First focus, largest vault',
+        'First focus, second vault',
+        'Repeated switch',
+        'Switches',
+        'Most requests in a repeat',
+      ],
+      rows,
+    ),
+  ];
+}
+
+function frames(results: Results): string[] {
+  const rows: string[][] = [];
+  for (const size of results.sizes) {
+    for (const level of size.scenarios.frames?.levels ?? []) {
+      rows.push([
+        int(size.notes),
+        level.label,
+        level.zoom.toFixed(2),
+        int(level.held),
+        pair(level.all),
+        pair(level.interval),
+        ms(level.interval?.max),
+      ]);
+    }
+  }
+  return [
+    '## Frames while the camera moves',
+    '',
+    `Dragging and wheel-zooming at each level of detail. The engine's clock is the production probe (\`?perf\`): the time the frame's script took. The interval is the time between two of the browser's own frames while the camera was driven, which also holds the drawing; the budget is ${String(BUDGETS.frame)} ms.`,
+    '',
+    ...table(
+      ['Notes', 'Level', 'Zoom', 'Notes held', "Engine's clock", 'Frame interval', 'Longest'],
+      rows,
+    ),
+  ];
+}
+
+function moves(d: Displacement): string {
+  return `${int(d.moved)} of ${int(d.compared)} (p95 ${ms(d.p95)}, most ${ms(d.max)} px)`;
+}
+
+function writing(results: Results): string[] {
+  const rows: string[][] = [];
+  const layout: string[][] = [];
+  const arrivals: string[][] = [];
+  for (const size of results.sizes) {
+    const write = size.scenarios.write;
+    if (!write?.listing || !write.openPage) continue;
+    const after = write.listing.afterWrite;
+    rows.push([
+      int(size.notes),
+      pair(write.writeMs),
+      pair(write.listing.pageMs),
+      `${pair(write.listing.steadyMs)} (${String(write.listing.pages)} pages)`,
+      ms(after.firstPageMs),
+      after.recoveredAfterMs === null ? 'not within 60 s' : `${ms(after.recoveredAfterMs)} ms`,
+      write.openPage.shownWithoutReload ? 'yes' : 'no',
+      ms(write.openPage.reloadPanelMs),
+      write.prototype ? `${ms(write.prototype.shownAfterMs)} ms` : 'n/a',
+    ]);
+    for (const [name, moved] of [
+      ['sorts first in its folder', write.moved?.sortsFirst],
+      ['sorts last in the vault', write.moved?.sortsLast],
+    ] as const) {
+      if (!moved) continue;
+      layout.push([
+        int(size.notes),
+        name,
+        moves(moved.production),
+        moves(moved.prototype),
+        moves(moved.prototypeReloaded),
+      ]);
+    }
+    for (const [name, arrival] of [
+      ['production', write.pageByPage?.production],
+      ['prototype', write.pageByPage?.prototype],
+    ] as const) {
+      if (!arrival) continue;
+      arrivals.push([
+        int(size.notes),
+        name,
+        String(arrival.steps + 1),
+        `${int(arrival.movedAtLeastOnce)} of ${int(arrival.notes)}`,
+        arrival.worstStep ? moves(arrival.worstStep) : 'none',
+      ]);
+    }
+  }
+  return [
+    '## One new write',
+    '',
+    "An assistant's persistent MCP session appends one new note to the largest vault while a page is open on it.",
+    '',
+    ...table(
+      [
+        'Notes',
+        'The write',
+        'One page of the listing, before',
+        'The vault listed up to the cap, before',
+        'First page after the write',
+        'As quick as before again after',
+        'Open page shows the write unasked',
+        'Reload until the note panel',
+        'Prototype shows it after (2 s poll)',
+      ],
+      rows,
+    ),
+    'Where the notes that were drawn before the write are once it is drawn: how many moved more than half a pixel, and how far. The production page shows a write only after a reload.',
+    '',
+    ...table(
+      [
+        'Notes',
+        'The new note',
+        'Production, after its reload',
+        'Prototype, page left open',
+        'Prototype, after a reload',
+      ],
+      layout,
+    ),
+    "What drawing the listing page by page does to notes already drawn, in each layout, from the listing's own pages (the production page does not draw page by page; this is why).",
+    '',
+    ...table(
+      ['Notes', 'Layout', 'Pages', 'Notes moved at least once', 'The page that moved the most'],
+      arrivals,
+    ),
+  ];
+}
+
+function concurrent(results: Results): string[] {
+  const rows: string[][] = [];
+  const writers: string[][] = [];
+  for (const size of results.sizes) {
+    const scenario = size.scenarios.concurrent;
+    if (!scenario?.readersOnly) continue;
+    const phase = (name: string, p: Phase) => {
+      rows.push([
+        int(size.notes),
+        name,
+        'production',
+        String(p.loads),
+        outcomes(p.outcomes),
+        pair(p.panel),
+        pair(p.settled),
+        counts(p.requests),
+      ]);
+    };
+    phase('readers only', scenario.readersOnly);
+    if (scenario.withWriter) phase('with the writer', scenario.withWriter);
+    if (scenario.prototype) {
+      rows.push([
+        int(size.notes),
+        'with the writer',
+        'prototype',
+        String(scenario.prototype.loads),
+        outcomes(scenario.prototype.outcomes),
+        `first notes ${pair(scenario.prototype.firstNotes)}`,
+        pair(scenario.prototype.ready),
+        `${counts(scenario.prototype.restarts)} restarts`,
+      ]);
+    }
+    if (scenario.writer) {
+      writers.push([
+        int(size.notes),
+        String(scenario.writer.writes),
+        String(scenario.writer.refused),
+        pair(scenario.writer.ms),
+        ms(scenario.writer.ms?.max),
+      ]);
+    }
+  }
+  const some = results.sizes.find((size) => size.scenarios.concurrent?.clients !== undefined);
+  const clients = some?.scenarios.concurrent?.clients ?? results.options.clients;
+  return [
+    '## Persistent clients and concurrent edits',
+    '',
+    `${String(clients)} pages stay open on a note of the largest vault and reload it ${String(results.options.samples)} times each, all at once; then again while an assistant's persistent session writes a new note to another vault every ${int(results.options.writeEveryMs)} ms. A load is complete when the vault was listed in one pass, restarted when the page listed it a second time, failed when the page said the listing was refused, and stale when the prototype stopped listing and kept what it had.`,
+    '',
+    ...table(
+      [
+        'Notes',
+        'Phase',
+        'Page',
+        'Loads',
+        'Outcomes',
+        'Note panel shown',
+        'Settled',
+        'Graph requests per load',
+      ],
+      rows,
+    ),
+    ...table(['Notes', 'Writes', 'Refused', 'Write time', 'Slowest'], writers),
+  ];
+}
+
+function profile(results: Results): string[] {
+  const out: string[] = [
+    '## Rendering profile',
+    '',
+    "Read-only: the production functions, called in a browser on the largest vault's real listing (up to three times the cap, to show what lifting it would cost), with nothing else on the page and the camera on the middle of the island. Each figure is the mean, in milliseconds, of the runs that fit in 40 ms after one unmeasured run. “Drawn by the browser” reads one pixel back after the frame, which makes the browser finish drawing before the clock stops.",
+    '',
+  ];
+  let any = false;
+  for (const size of results.sizes) {
+    const scenario = size.scenarios.profile;
+    if (!scenario?.stages) continue;
+    any = true;
+    const sizes = [...new Set(scenario.stages.map((s) => s.notes))].sort((a, b) => a - b);
+    const names = [...new Set(scenario.stages.map((s) => s.stage))];
+    out.push(
+      `Root of ${int(size.notes)} notes; \`${scenario.vault ?? ''}\`, ${int(scenario.notes ?? 0)} notes listed in ${String(scenario.pages ?? 0)} pages (${pair(scenario.pageMs)} ms a page).`,
+      '',
+      ...table(
+        ['Stage', ...sizes.map((count) => `${int(count)} notes`)],
+        names.map((name) => [
+          name,
+          ...sizes.map((count) => {
+            const stage = scenario.stages?.find((s) => s.stage === name && s.notes === count);
+            if (!stage) return 'n/a';
+            return name.startsWith('frame')
+              ? `${ms(stage.ms)} (${int(stage.out)} in view)`
+              : ms(stage.ms);
+          }),
+        ]),
+      ),
+    );
+  }
+  if (!any) out.push('Not measured in this run.', '');
+  return out;
+}
+
+function prototype(results: Results): string[] {
+  const rows: string[][] = [];
+  for (const size of results.sizes) {
+    for (const state of ['cold', 'warm'] as const) {
+      const times = size.scenarios.prototype?.[state];
+      if (!times) continue;
+      rows.push([
+        int(size.notes),
+        state,
+        pair(times.text),
+        pair(times.firstNotes),
+        pair(times.allNotes),
+        pair(size.scenarios.link?.[state]?.panel),
+        String(times.requests),
+        int(size.scenarios.prototype?.held ?? 0),
+        size.scenarios.prototype?.rows
+          ? `${int(size.scenarios.prototype.rows.inDocument)} of ${int(size.scenarios.prototype.rows.listed)}`
+          : 'n/a',
+      ]);
+    }
+  }
+  return [
+    '## The progressive prototype',
+    '',
+    'The isolated page of `progressive/`, opened on the largest vault of the same root and the same server. The last timing column is the production page on the same vault, from the link table above, for comparison: it shows a vault only when its listing is whole.',
+    '',
+    ...table(
+      [
+        'Notes',
+        'State',
+        'Vaults listed as text',
+        'First notes drawn',
+        'All notes drawn',
+        'Production: note panel shown',
+        'Requests',
+        'Notes held',
+        'Text rows in the document',
+      ],
+      rows,
+    ),
+  ];
+}
+
+/** The whole report, as Markdown. */
+export function renderReport(results: Results, baseline?: Results): string {
+  const found = regressions(results, baseline);
+  const section = (title: string, intro: string, items: string[], none: string) => [
+    `## ${title}`,
+    '',
+    intro,
+    '',
+    ...(items.length > 0 ? items : [none]),
+    '',
+  ];
+  const kinds: Array<[Regression['kind'], string]> = [
+    ['budget', 'Over a budget of the design spec (section 12)'],
+    ['growth', 'Slower on a larger root than on the smallest'],
+    ['baseline', 'Slower than the older run'],
+  ];
+  const regress: string[] = [];
+  for (const [kind, title] of kinds) {
+    const mine = found.filter((r) => r.kind === kind);
+    if (kind === 'baseline' && !baseline) continue;
+    regress.push(`### ${title}`, '');
+    if (mine.length === 0) regress.push('None.', '');
+    else regress.push(...mine.map((r) => `- ${int(r.notes)} notes. ${r.text}`), '');
+  }
+  if (!baseline) {
+    regress.push(
+      'No older run was given to compare with (`write-report.mjs --baseline <results.json>`): this is the first.',
+      '',
+    );
+  }
+  const failed = failures(results);
+  return [
+    ...header(results),
+    ...(failed.length > 0 ? ['## Scenarios that did not finish', '', ...failed, ''] : []),
+    '## Regressions',
+    '',
+    `The spec's budgets are stated for 1,000 notes; larger roots are held to the same figures here, because the page holds at most ${int(results.options.memoryCap)} notes whatever the root's size. A measure counts as grown when its p95 is more than ${String(GROWN)} times, and ${String(GROWN_BY_MS)} ms over, the smallest root's.`,
+    '',
+    ...regress,
+    ...section(
+      'Visible truncation',
+      'What the page leaves out or leaves old, and what it says about it.',
+      truncations(results),
+      'None seen.',
+    ),
+    ...section(
+      'Bottlenecks',
+      'Where the time goes, from the tables below.',
+      bottlenecks(results),
+      'Not enough was measured in this run to say.',
+    ),
+    ...seeds(results),
+    ...opening(results),
+    ...switching(results),
+    ...frames(results),
+    ...writing(results),
+    ...concurrent(results),
+    ...profile(results),
+    ...prototype(results),
+  ].join('\n');
+}
