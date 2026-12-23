@@ -4,10 +4,11 @@
 // as_of) lives in the address, so Back restores it.
 
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router';
+import { Link, NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router';
 
 import type { ApiError } from '../api/client';
 import { useToolQuery } from '../api/hooks';
+import { selectionAfter } from '../app/selection';
 import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { AtlasIcon } from '../components/icons';
@@ -749,6 +750,15 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
     return [...set].sort();
   }, [scene]);
   const focusedState = focusedVault ? snapshot.vaults.get(focusedVault) : undefined;
+  // The map places notes only once the listing settles. A missing disc says
+  // nothing about whether the Inspector can still read the linked note.
+  const offMap =
+    loc.note !== null &&
+    !selected &&
+    focusedState?.status === 'ready' &&
+    !focusedState.refreshing &&
+    snapshot.pendingAsOf === undefined &&
+    loc.asOf === asOf;
   // Every folder of the focused vault, with its count, even past the memory cap (the
   // server's folder_index); else the folders of the notes held.
   const folders = useMemo(
@@ -1017,6 +1027,20 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
         className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm"
       >
         <AsOfBanner asOf={asOf} resolved={resolved} />
+        {offMap ? (
+          <p role="status" className="bg-warning-soft px-4 py-2 text-sm text-fg">
+            The linked note is not on this map.{' '}
+            {focusedState.partial
+              ? `Atlas loads up to ${MEMORY_CAP.toLocaleString()} notes at a time. `
+              : null}
+            <Link
+              className="font-medium underline underline-offset-2"
+              to={`/inspect?${selectionAfter('', location.search, true)}`}
+            >
+              Open in Inspector
+            </Link>
+          </p>
+        ) : null}
         {restored?.missing && openedAt === location.key && !dismissed ? (
           <div className="flex items-center justify-between gap-2 bg-warning-soft px-4 py-2 text-sm">
             <p role="status">

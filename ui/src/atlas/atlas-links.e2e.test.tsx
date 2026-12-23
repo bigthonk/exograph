@@ -690,6 +690,45 @@ describe('a vault past the 2,000-note cap', () => {
     counts.set(top, (counts.get(top) ?? 0) + 1);
   }
 
+  it('offers the linked note in Inspector when the map stops just before it', async () => {
+    const outside = must(huge.notes[MEMORY_CAP]);
+    const inside = must(huge.notes[MEMORY_CAP - 1]);
+    const selection = new URLSearchParams({
+      vault: huge.id,
+      note: outside.path,
+      line: FIRST_LINE,
+      as_of: '2025-06-01',
+    });
+    let release: (() => void) | undefined;
+    const client = graphClient({
+      answer: async (query) => {
+        if (query.cursor && !release) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return answerFromWorld(big, query, { pageSize: 500 });
+      },
+    });
+    const router = renderApp(client, `/atlas?${selection.toString()}&compare=open`);
+    await waitFor(() => expect(release).toBeDefined());
+    expect(screen.queryByText(/The linked note is not on this map/)).toBeNull();
+    act(() => release?.());
+
+    const notice = await screen.findByText(/The linked note is not on this map/);
+    expect(notice).toBeVisible();
+    expect(notice).toHaveTextContent(`Atlas loads up to ${MEMORY_CAP.toLocaleString()} notes`);
+    expect(within(notice).getByRole('link', { name: 'Open in Inspector' })).toHaveAttribute(
+      'href',
+      `/inspect?${selection.toString()}`,
+    );
+
+    selection.set('note', inside.path);
+    await act(() => router.navigate(`/atlas?${selection.toString()}`));
+    expect(await screen.findByRole('heading', { name: inside.title })).toBeVisible();
+    expect(notice).not.toBeInTheDocument();
+  });
+
   it('names every folder, with its count, and loads one the cap kept out', async () => {
     const user = userEvent.setup();
     const client = graphClient({ world: big, pageSize: 500 });
