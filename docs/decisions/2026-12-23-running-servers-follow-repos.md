@@ -16,7 +16,8 @@ every one of them was restarted, in apps the user may not want to touch.
 
 1. **Every process reads the file again:** a stdio server before each tool call, and the
    indexer thread of every process at each tick. A hosted server already read it for each
-   request, for `[people]` and `[agents]`; it now looks for a new `[[repo]]` list then too.
+   request, for `[people]` and `[agents]`, and still does; it looks for a new `[[repo]]`
+   list before each tool call, as a stdio server does.
    The list is one per process, shared by its sessions and its indexer thread, so what one
    has taken the others take, even when the file is bad by the time they look.
 2. **Only the `[[repo]]` list follows.** A stdio session's identity is fixed when the

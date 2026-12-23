@@ -1609,8 +1609,10 @@ impl Indexer {
             }
             Err(e) => {
                 log(format!("could not remove a damaged index file: {e}"));
-                // It does not say which ones it did remove; none of those is to wait.
+                // It does not say which ones it did remove; none of those is to wait. A
+                // full pass, at the pace of the poll, sees to them and to what failed.
                 self.failing.clear();
+                self.synced = false;
             }
         }
     }
@@ -2781,6 +2783,10 @@ mod tests {
             let at = done.failing_since.expect("the time it failed at");
             assert!((before..=crate::util::now_unix()).contains(&at));
         }
+        let conn = crate::store::Catalog::open_ro(&t.root).unwrap().conn;
+        let recorded = crate::store::db::sync_errors(&conn).unwrap()[id].0;
+        assert_eq!(polled[0].failing_since, Some(recorded));
+        drop(conn);
         indexer.last_poll = None;
         indexer.tick();
         assert_eq!(indexer.backing_off(), vec![id.to_string()]);
@@ -3093,6 +3099,47 @@ mod tests {
         assert!(!indexer.synced && indexer.failing.is_empty());
         let shard = Shard::open_ro(&t.root, id).unwrap();
         assert_eq!(heads(&shard.conn).unwrap()[0].commit, repo.head());
+    }
+
+    /// A repair that could not delete everything still owes the repositories that waited:
+    /// their back-off may stand for a config change that no pass has caught up with.
+    #[cfg(unix)]
+    #[test]
+    fn a_repair_that_fails_leaves_a_full_pass_to_do() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut repo = TestRepo::init(tmp.path().join("upstream"));
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a");
+        let id = "example.test/acme/payments";
+        let t = TestRoot::new(tmp.path().join("root"), &[(id, &repo)]);
+        drop(t.lease());
+        let (mut indexer, _shared, _signal) = leased_indexer(&t.root);
+        indexer.tick();
+        let lease = indexer.lease.clone().unwrap();
+        indexer.note_outcome(&RepoSync {
+            repo_id: id.into(),
+            error: Some("it stalls".into()),
+            ..Default::default()
+        });
+        let shard = t.root.shard_path(id);
+        crate::store::db::remove_index_files(&shard).unwrap();
+        std::fs::write(&shard, "no database").unwrap();
+        let mode = |mode| {
+            let dir = shard.parent().unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o500);
+        indexer.repair(&lease);
+        mode(0o700);
+        assert!(shard.exists(), "it could not be deleted");
+        assert!(!indexer.synced && indexer.failing.is_empty());
+        indexer.last_poll = None;
+        indexer.tick();
+        indexer.last_poll = None;
+        indexer.tick();
+        assert!(indexer.synced);
+        assert_eq!(indexed_head(&t.root, id), Some(repo.head()));
     }
 
     /// A pass that lost its lease says nothing about the repositories it was to sync, and
