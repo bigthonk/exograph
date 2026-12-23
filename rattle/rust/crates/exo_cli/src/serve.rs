@@ -94,7 +94,7 @@ impl<W: Write> Write for Prefixed<'_, W> {
 /// cannot be interrupted, so the thread that waits for `shutdown` then ends the process
 /// ([`Shutdown::exit`]).
 ///
-/// `Ok` when the client closed the input. A client that opens with anything but a
+/// `Ok` when the client closed the input, and after any stop. A client that opens with anything but a
 /// request ends the session with `internal: the MCP handshake failed: ...`.
 pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write, D: Shutdown>(
     root_dir: &Path,

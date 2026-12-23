@@ -432,26 +432,57 @@ fn wait_for_lock_waiter(child: &Child) {
     }
 }
 
-/// A second call read in one piece with the first does not run after the signal, and a
-/// client that is gone does not make the stop a failure.
+/// Reads what the server says until it waits for the call that runs, which it says once
+/// it has begun to stop.
+fn wait_for_stop(err: &mut BufReader<std::process::ChildStderr>) {
+    let mut said = String::new();
+    while !said.contains("waiting up to 35 seconds for 1 running tool call(s) to finish") {
+        assert_ne!(err.read_line(&mut said).unwrap(), 0, "{said}");
+    }
+}
+
+/// A second call read in one piece with the first does not run after the signal: it is
+/// answered `refused`.
 #[test]
-fn a_signal_stops_a_stdio_server_whose_client_is_gone() {
-    let sandbox = Sandbox::new("stdio-gone");
+fn a_signal_refuses_the_call_a_stdio_server_has_read_and_not_begun() {
+    let sandbox = Sandbox::new("stdio-both");
     init(&sandbox);
-    let (mut child, out, _err) = serve_stdio(&sandbox);
+    let (mut child, mut out, mut err) = serve_stdio(&sandbox);
     let lock = write_lock(&sandbox.path("r"));
     let both = format!("{}\n{}\n", append(2, "first.md"), append(3, "second.md"));
     child.stdin.as_ref().unwrap().write_all(both.as_bytes()).unwrap();
     wait_for_lock_waiter(&child);
+    assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
+    wait_for_stop(&mut err);
+    drop(lock);
+    let input = child.stdin.take();
+    let mut answers = String::new();
+    out.read_to_string(&mut answers).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    drop(input);
+    let second = answers.lines().find(|line| line.contains(r#""id":3,"#)).unwrap_or_else(|| panic!("{answers}"));
+    assert!(second.contains(r#""code":"refused","message":"the call was cancelled before it ran; nothing was done""#), "{second}");
+    assert!(sandbox.path("r/vaults/person/dan/first.md").exists());
+    assert!(!sandbox.path("r/vaults/person/dan/second.md").exists());
+}
+
+/// A client that is gone does not make the stop a failure.
+#[test]
+fn a_signal_stops_a_stdio_server_whose_client_is_gone() {
+    let sandbox = Sandbox::new("stdio-gone");
+    init(&sandbox);
+    let (mut child, out, mut err) = serve_stdio(&sandbox);
+    let lock = write_lock(&sandbox.path("r"));
+    writeln!(child.stdin.as_ref().unwrap(), "{}", append(2, "first.md")).unwrap();
+    wait_for_lock_waiter(&child);
     drop(out);
     assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
-    std::thread::sleep(Duration::from_millis(200));
+    wait_for_stop(&mut err);
     drop(lock);
     let input = child.stdin.take();
     assert_eq!(child.wait().unwrap().code(), Some(0));
     drop(input);
     assert!(sandbox.path("r/vaults/person/dan/first.md").exists());
-    assert!(!sandbox.path("r/vaults/person/dan/second.md").exists());
 }
 
 #[test]
@@ -466,10 +497,7 @@ fn a_signal_waits_for_the_write_of_a_stdio_server() {
     writeln!(child.stdin.as_ref().unwrap(), "{}", append(3, "later.md")).unwrap();
     std::thread::sleep(Duration::from_millis(200));
     assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
-    let mut said = String::new();
-    while !said.contains("waiting up to 35 seconds for 1 running tool call(s) to finish") {
-        assert_ne!(err.read_line(&mut said).unwrap(), 0, "{said}");
-    }
+    wait_for_stop(&mut err);
     assert!(child.try_wait().unwrap().is_none());
     drop(lock);
     let input = child.stdin.take();

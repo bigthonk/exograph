@@ -339,7 +339,8 @@ What differs, and is accepted:
   call is answered after it, and a cancel comes too late. A call sent behind the running
   one before a SIGTERM or SIGINT does not run, in either program. The reference answers
   it `refused`; here it gets that answer only when it was read in one piece with the
-  running one, and otherwise none. In return the answers come in
+  running one and its arguments are valid (else it is told what is wrong with them), and
+  otherwise none. In return the answers come in
   the order of the requests, which `exograph_rt_vs_rust` relies on.
 - The reference runs at most 28 reads and 4 writes at once over all sessions, to spare its
   runtime's threads. Here a running call has a thread, so the cap on sessions bounds
@@ -393,8 +394,9 @@ Not compared: session caps under real descriptor limits.
    differ in the words, never in the status or code.
 10. **Exchange counting** is checked and counted under one lock; the reference checks,
     then counts.
-11. **A tool that panics** (under cargo; a Rattle panic ends the process) is answered
-   `internal: the call did not finish`; the reference names the tool and the panic.
+11. **A tool that panics** (under cargo; a Rattle panic ends the process): a session's call
+   over HTTP is answered `internal: the call did not finish`; over stdio the panic ends the
+   server without an answer. The reference answers both, and names the tool and the panic.
 12. **Two unanswered requests with one id**, a client's mistake: a cancel means the last one
    of those a session still keeps for replay.
 
