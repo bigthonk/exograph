@@ -9,8 +9,10 @@
 ## Why
 
 A root in use has several `exograph serve` processes, one per connected client. Each read
-`exograph.toml` once, at start. A repository added later was indexed and served only after
-every one of them was restarted, in apps the user may not want to touch.
+`exograph.toml` once, at start. A repository added later was indexed only after the process
+that holds the lease was restarted, or another one that had read the new file took the lease,
+and each other process served it only after its own restart. For every client to have the
+repository, every process had to be restarted, in apps the user may not want to touch.
 
 ## Decision
 

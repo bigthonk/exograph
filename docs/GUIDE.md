@@ -57,8 +57,9 @@ use that instead. The line is stamped with the client's agent and with you.
 To index code as well, give the repositories the first time you run `init`:
 `exograph init --repo .` inside one, or `--repo` with a clone URL. On a memory that exists,
 `init` refuses `--repo`: add a table for each repository to `exograph.toml`, in the folder
-`init` printed (`~/exograph` by default). A running server from a source build follows the
-file without a restart; with release 0.1.0, restart the client.
+`init` printed (`~/exograph` by default). Running servers from a source build follow the
+file without a restart. Release 0.1.0 does not: when any client runs it, restart them all,
+because one server indexes for all of them, and it may be that one.
 
 ```toml
 [[repo]]
