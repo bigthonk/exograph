@@ -35,7 +35,8 @@ nothing was lost.
 - Closing a gap (#348, #349, #350) takes its marks away; the tests fail until it does.
 - The fixtures can be recorded again from the tag at any time
   (`fixtures/compat/README.md`), also after `src/` is gone.
-- `exograph demo` (#365) came to `src/` after the tag, on the same day. The fixtures do
-  not have it, and neither does the rewrite; what becomes of it is still to be decided.
+- `exograph demo` (#365) came to `src/` after the freeze. The tag stays where it is, so
+  the fixtures do not have the command, and the rewrite does not have it yet. The rewrite
+  needs it before the original is removed (#352).
 - The fixtures hold what the original did, its mistakes included. Making the rewrite do better is
   a deliberate difference, written down in the crate's `NOTES.md`.
