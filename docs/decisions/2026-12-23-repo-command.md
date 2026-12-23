@@ -33,7 +33,8 @@ hand, in which the URL, the refs and the id had to be right.
    user name of an http(s) URL, which can be a token, is left out, and so are both of an
    http(s) origin: git's credential helper supplies them. What `repo` prints of an entry
    written by hand is without them too, its id included when it was derived from a URL with
-   a query; `remove` takes the id as it is printed.
+   a query; `remove` takes the id as it is printed, and removes nothing when two entries
+   are printed alike.
 5. **A path inside the root is refused.** Reach (contract 7.3) covers notes only, so a
    vault served as code would show its notes to every caller.
 6. **The file stays the owner's.** An entry is appended as text, or its lines are cut out;

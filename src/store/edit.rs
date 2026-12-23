@@ -78,16 +78,20 @@ pub fn add_repo(
 }
 
 /// Removes the repository `id` from the root's `exograph.toml` and returns its entry. The
-/// id may be given as it is printed ([`shown_id`]) when only one entry is printed so.
+/// id may be given as it is printed ([`shown_id`]). `refused` when that is not one entry.
 pub fn remove_repo(root: &Root, id: &str) -> Result<RepoConfig> {
     let mut removed = None;
     edit(root, |text, config| {
-        let exact = config.repos.iter().position(|repo| repo.id == id);
-        let shown = || {
-            let mut so = (0..config.repos.len()).filter(|&n| shown_id(&config.repos[n]) == id);
-            so.next().filter(|_| so.next().is_none())
-        };
-        let Some(at) = exact.or_else(shown) else {
+        let named = |repo: &RepoConfig| repo.id == id || shown_id(repo) == id;
+        let mut matching = (0..config.repos.len()).filter(|&n| named(&config.repos[n]));
+        let found = matching.next();
+        if matching.next().is_some() {
+            return Err(Error::refused(format!(
+                "more than one repository is printed as {id}, so none was removed; edit \
+                 exograph.toml by hand"
+            )));
+        }
+        let Some(at) = found else {
             let known: Vec<String> = config.repos.iter().map(shown_id).collect();
             return Err(Error::not_found(format!(
                 "no such repository: {id}; exograph.toml has {}",
@@ -327,11 +331,14 @@ pub fn shown_url(url: &str) -> String {
     }
 }
 
-/// The id of an entry as it is printed: one that was derived from a URL with a query holds
-/// the query.
+/// The id of an entry as it is printed: without the query, when it was derived from a URL
+/// that has one.
 pub fn shown_id(repo: &RepoConfig) -> String {
+    let derived = || repo_id_from_url(&repo.url).is_ok_and(|id| id == repo.id);
     match repo.id.split_once('?') {
-        Some((before, _)) if is_http(&repo.url) => format!("{before}?..."),
+        Some((before, _)) if is_http(&repo.url) && repo.url.contains('?') && derived() => {
+            format!("{before}?...")
+        }
         _ => repo.id.clone(),
     }
 }
@@ -756,6 +763,36 @@ mod tests {
         );
         remove_repo(&root, "localhost/srv/b").unwrap();
         assert!(text_of(&root).ends_with("# The second one.\n\n[people.bea]\n"));
+    }
+
+    /// An id is shortened only when it holds the query of its URL, and one that is printed
+    /// for two entries removes neither.
+    #[test]
+    fn an_id_as_it_is_printed_removes_one_entry_or_none() {
+        let blue = "[[repo]]\nurl = \"https://h.test/a?t=blue\"\n";
+        let green = "[[repo]]\nurl = \"https://h.test/a?t=green\"\n";
+        let literal = "[[repo]]\nurl = \"/srv/a\"\nid = \"h.test/a?...\"\n";
+        for other in [green, literal] {
+            let text = format!("{BASE}{blue}{other}");
+            let (_tmp, root) = root_with(&text);
+            let e = remove_repo(&root, "h.test/a?...").unwrap_err();
+            assert_eq!(e.code(), "refused");
+            assert!(!e.to_string().contains("blue"), "{e}");
+            assert_eq!(text_of(&root), text);
+            // The whole id still names one.
+            remove_repo(&root, "h.test/a?t=blue").unwrap();
+            assert_eq!(
+                text_of(&root).trim_end(),
+                format!("{BASE}{other}").trim_end()
+            );
+            remove_repo(&root, "h.test/a?...").unwrap();
+        }
+        let own = RepoConfig {
+            id: "acme/pay?staging".into(),
+            url: "https://h.test/acme/pay.git".into(),
+            refs: vec!["HEAD".into()],
+        };
+        assert_eq!(shown_id(&own), own.id);
     }
 
     /// Entries that are not `[[repo]]` tables, and a header inside a string: the file is
