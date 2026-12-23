@@ -119,12 +119,16 @@ class Broken(unittest.TestCase):
 
     def test_a_write_not_read_back(self):
         real = replay.Client.remember
-
-        def remember(client, item):
-            back = {"provenance": item["line"]["provenance"], "author": {"chain": client.chain}, "text": ""}
-            with mock.patch.object(client, "read_line", lambda loc: dict(back, loc=loc)):
-                return real(client, item)
-        self.assertIn("projects/juniper-tasks.md: written and not read back", self.patched("remember", remember))
+        for reads in ([], [[1, 1]]):        # no read at all, and one of the note's first line
+            def remember(client, item):
+                def read_line(loc):
+                    for lines in reads:
+                        client.open(vault=loc["vault"], note=loc["note"], lines=lines)
+                    return {"provenance": item["line"]["provenance"], "author": {"chain": client.chain}, "text": "", "loc": loc}
+                with mock.patch.object(client, "read_line", read_line):
+                    return real(client, item)
+            with self.subTest(reads=reads):
+                self.assertIn("projects/juniper-tasks.md: written and not read back", self.patched("remember", remember))
 
     def test_an_answer_with_the_wrong_place(self):
         real = replay.Client.read_line
@@ -237,13 +241,32 @@ class Works(unittest.TestCase):
 
     def test_no_write_when_the_search_for_the_same_line_did_not_finish(self):
         self.seed()
+        for more in ({}, {"cursor": "next"}):       # no way to go on, and a page more than may be read
+            with self.subTest(more=more), replay.Client(BINARY, self.root, ALICE) as client:
+                client.identify(ALICE)
+                call = client.call
+                client.call = lambda tool, **args: (
+                    (True, dict(more, hits=[], more=True, vaults=[])) if tool == "search" else call(tool, **args))
+                self.assertIn("not written, could not check", client.remember(SUPPORT)["outcome"])
+                self.assertNotIn("note_append", [x["tool"] for x in client.log])
+
+    def test_the_same_line_on_the_second_page_is_found(self):
+        self.seed()
         with replay.Client(BINARY, self.root, ALICE) as client:
             client.identify(ALICE)
-            call = client.call
-            client.call = lambda tool, **args: (
-                (True, {"hits": [], "more": True, "vaults": []}) if tool == "search" else call(tool, **args))
-            self.assertIn("not written, could not check", client.remember(SUPPORT)["outcome"])
-            self.assertNotIn("note_append", [x["tool"] for x in client.log])
+            self.assertTrue(client.add(SUPPORT["vault"], "decisions/other.md", "Other", SUPPORT["line"])[0])
+            call, cursors = client.call, []
+
+            def second(tool, **args):
+                if tool == "search":
+                    cursors.append(args.pop("cursor", None))
+                    if len(cursors) == 1:
+                        return True, {"hits": [], "more": True, "cursor": "next", "vaults": []}
+                return call(tool, **args)
+            client.call = second
+            told = client.remember(SUPPORT)
+        self.assertEqual((told["outcome"], told["loc"]["note"]), ("already in team/juniper", "decisions/other.md"))
+        self.assertEqual(cursors, [None, "next"])
 
     def test_a_line_replaced_from_a_later_day_is_still_there(self):
         self.seed()
@@ -286,9 +309,15 @@ class Works(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             replay.show(replay.replay(BINARY, FULL)[0], FULL)
-        proposed = [l.strip() for l in out.getvalue().splitlines() if "proposed" in l]
-        self.assertEqual(proposed, ["proposed: Every region gets Juniper on the same day  [inferred, from Juniper sync "
-                                    "2026-12-01 m4, for team/juniper decisions/juniper-launch.md]"] * 2)    # not on the empty root
+        proposed = {session.split("   (")[0]: [l.strip() for l in session.splitlines() if "proposed" in l]
+                    for session in out.getvalue().split("\n\n")[1:]}
+        line = ("proposed: Every region gets Juniper on the same day  [inferred, from Juniper sync 2026-12-01 m4, "
+                "for team/juniper decisions/juniper-launch.md]")
+        self.assertEqual(proposed, {
+            "team root, as person:alice > agent:alice-assistant": [line],
+            "team root, as person:bob > agent:bob-assistant": [line],
+            "empty root, as person:alice > agent:codex": [],
+            "empty root, as person:alice > agent:claude-code": []})
 
     def test_the_command_on_each_clients_page(self):
         subprocess.run([BINARY, "init", "--root", self.root, "--name", "alice", "--no-clients"],

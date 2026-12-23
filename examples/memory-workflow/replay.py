@@ -95,7 +95,7 @@ class Client:
 
     def call(self, tool, **args):
         ok, body, _ = self.server.call(tool, args)
-        self.log.append({"tool": tool, "args": args, "ok": ok, "bytes": len(json.dumps(body))})
+        self.log.append({"tool": tool, "args": args, "ok": ok, "body": body, "bytes": len(json.dumps(body))})
         return ok, body
 
     def call_when_ready(self, tool, **args):
@@ -299,9 +299,15 @@ class Client:
 
 
 def not_read_back(log):
-    """The writes that were not followed by a read of the very line they made."""
-    return [x["args"]["note"] for x, then in zip(log, log[1:] + [None]) if x["tool"] == "note_append" and x["ok"]
-            and not (then and then["tool"] == "read" and then["args"].get("lines") and then["args"]["note"] == x["args"]["note"])]
+    """The notes of the writes whose very next call did not return the line they made."""
+    out = []
+    for x, then in zip(log, log[1:] + [None]):
+        if x["tool"] == "note_append" and x["ok"]:
+            read = then["body"].get("lines") or [] if then and then["tool"] == "read" and then["ok"] else []
+            seen = [(l["loc"]["vault"], l["loc"]["note"], l["loc"]["line_id"]) for l in read]
+            if (x["args"]["vault"], x["args"]["note"], x["body"]["written"][0]["line_id"]) not in seen:
+                out.append(x["args"]["note"])
+    return out
 
 
 def run_task(binary, root, chain, script):
