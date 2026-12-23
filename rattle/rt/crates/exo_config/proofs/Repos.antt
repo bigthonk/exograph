@@ -24,8 +24,8 @@ pub config-impl-Config-from_table-loop-r-preserved : config-impl-Config-from_tab
 config-impl-Config-from_table-loop-r-preserved known =
     let stepped = subst
         (λ result. YieldsFirstRef known.loop-other.other-iterator result known.borrow-next-2.new)
-        known.in-None-next.is known.next-2.ensures.value.lower in
-    let id = known.match-id.id in
+        known.in-None.is known.next-2.ensures.value.lower in
+    let id = known.in-Ok-table_id.field-0 in
     let left_fresh : IdFresh id known.loop-other.other-iterator =
         subst (λ left. IdFresh id left) (sym stepped.0) tt in
     let fresh : IdFresh id known.loop-r.repos = known.loop-other.invariant left_fresh in

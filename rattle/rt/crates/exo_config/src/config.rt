@@ -224,10 +224,36 @@ impl Config {
     #[partial]
     #[unconfined]
     pub fn load(root_dir: &Path) -> Result<Config> {
+        Config::parse(&Config::read(root_dir)?)
+    }
+
+    /// The text of `<root>/exograph.toml`. Only a regular file is read: a server reads
+    /// the file again while it runs, and must not wait at what was put in its place.
+    #[partial]
+    #[unconfined]
+    pub fn read(root_dir: &Path) -> Result<String> {
         let path = root_dir.join(FILE_NAME);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => Config::parse(&text),
-            Err(e) => Err(Error::io(format!("read {}", path.to_string_lossy()), e)),
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        // Opening a named pipe would otherwise wait for a writer, and with it every
+        // session of a server that reads the file again.
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, OPEN_NONBLOCKING);
+        let mut file = match options.open(&path) {
+            Ok(file) => file,
+            Err(e) => return Err(read_failed(&path, e)),
+        };
+        match file.metadata() {
+            Ok(meta) => {
+                if !meta.is_file() {
+                    return Err(read_failed(&path, std::io::Error::other("it is not a regular file")));
+                }
+            }
+            Err(e) => return Err(read_failed(&path, e)),
+        }
+        let mut text = String::new();
+        match std::io::Read::read_to_string(&mut file, &mut text) {
+            Ok(_) => Ok(text),
+            Err(e) => Err(read_failed(&path, e)),
         }
     }
 
@@ -343,16 +369,15 @@ impl Config {
 
         let mut repos: Vec<RepoConfig> = Vec::with_capacity(raw.repo.len());
         for r in raw.repo {
-            let id = match r.id {
-                Some(id) => id,
-                None => repo_id_from_url(&r.url)?,
+            // Each table before this one left an entry, so this is its place in the file.
+            let what = table_name(&r.id, repos.len());
+            let id = match table_id(&what, r.id, &r.url) {
+                Ok(id) => id,
+                Err(e) => return Err(e),
             };
-            validate_repo_id(&id)?;
             for other in &repos {
                 if other.id == id {
-                    return Err(Error::config(format!(
-                        "repository id {id:?} is configured twice"
-                    )));
+                    return Err(bad_table(&what, "its id is configured twice"));
                 }
             }
             let refs = match r.refs {
@@ -366,15 +391,11 @@ impl Config {
                 }
             }
             if blank {
-                return Err(Error::config(format!(
-                    "repository {id:?}: refs must name at least one ref"
-                )));
+                return Err(bad_table(&what, "refs must name at least one ref"));
             }
             for (i, name) in refs.iter().enumerate() {
                 if listed_before(&refs, i, name) {
-                    return Err(Error::config(format!(
-                        "repository {id:?}: ref {name:?} is listed twice"
-                    )));
+                    return Err(bad_table(&what, &format!("ref {name:?} is listed twice")));
                 }
             }
             repos.push(RepoConfig {
@@ -764,14 +785,59 @@ pub fn is_local_path(url: &str) -> bool {
     }
 }
 
-fn no_id(url: &str, why: &str) -> Error {
-    Error::config(format!(
-        "cannot derive a repository id from {url:?}: {why}"
-    ))
+/// `O_NONBLOCK` on Linux, the one system a native program runs on, for x86-64 and
+/// aarch64. Other Linux architectures (mips, sparc, alpha, parisc) number it otherwise;
+/// a program built for one of them would wait at a named pipe.
+const OPEN_NONBLOCKING: i32 = 2048;
+
+fn read_failed(path: &Path, e: std::io::Error) -> Error {
+    let mut context = String::from("read ");
+    context.push_str(&path.to_string_lossy().into_owned());
+    Error::io(context, e)
 }
 
-fn unusable(id: &str, why: &str) -> Error {
-    Error::config(format!("repository id {id:?} is not usable: {why}"))
+/// What a message calls the `[[repo]]` table after `before` others. An id made from the
+/// URL is not shown: it holds what the URL has after its host, which may be a secret,
+/// and `status` and logs show these messages. Nor is one that is unusable, which may be
+/// the URL itself. A usable id of the owner's is shown as written, also where they wrote
+/// an scp-like URL there.
+fn table_name(id: &Option<String>, before: usize) -> String {
+    if let Some(id) = id {
+        if unusable_id(id).is_none() {
+            return format!("repository {id:?}");
+        }
+    }
+    format!("[[repo]] table {} of the file", before.saturating_add(1))
+}
+
+fn bad_table(what: &str, why: &str) -> Error {
+    Error::config(format!("{what}: {why}"))
+}
+
+/// The id of a `[[repo]]` table: its `id` key, else the one made from its `url`.
+fn table_id(what: &str, id: Option<String>, url: &str) -> Result<String> {
+    match id {
+        Some(id) => match unusable_id(&id) {
+            None => Ok(id),
+            Some(why) => Err(bad_table(what, &format!("its id is not usable: {why}"))),
+        },
+        None => {
+            let id = match repo_id_from_url(url) {
+                Ok(id) => id,
+                Err(Error::Config(why)) => return Err(bad_table(what, &why)),
+                Err(e) => return Err(e),
+            };
+            match unusable_id(&id) {
+                None => Ok(id),
+                Some(why) => Err(bad_table(what, &format!("the id made from its url is not usable: {why}"))),
+            }
+        }
+    }
+}
+
+// The URL is not quoted: it may hold a password, and `status` and logs show this.
+fn no_id(why: &str) -> Error {
+    Error::config(format!("cannot derive a repository id from its url: {why}"))
 }
 
 /// The repository id of a clone URL: its host and path, without credentials, port, a
@@ -780,7 +846,7 @@ fn unusable(id: &str, why: &str) -> Error {
 pub fn repo_id_from_url(url: &str) -> Result<String> {
         let trimmed = url.trim();
     if trimmed.is_empty() {
-        return Err(no_id(url, "the url is empty"));
+        return Err(no_id("the url is empty"));
     }
     let (host, path): (String, &str) = if let Some(rest) = trimmed.strip_prefix("file://") {
         let path = match rest.strip_prefix("localhost") {
@@ -824,7 +890,7 @@ pub fn repo_id_from_url(url: &str) -> Result<String> {
         (host.to_ascii_lowercase(), path)
     };
     if host.is_empty() {
-        return Err(no_id(url, "it has no host"));
+        return Err(no_id("it has no host"));
     }
     let mut joined = String::new();
     for segment in path.split('/') {
@@ -840,7 +906,7 @@ pub fn repo_id_from_url(url: &str) -> Result<String> {
         joined = stripped.to_string();
     }
     if joined.is_empty() {
-        return Err(no_id(url, "it has no path"));
+        return Err(no_id("it has no path"));
     }
     Ok(format!("{host}/{joined}"))
 }
@@ -850,21 +916,29 @@ pub fn repo_id_from_url(url: &str) -> Result<String> {
 /// or `..` segment, no backslash, no control character, and no leading `-` in a
 /// segment.
 pub fn validate_repo_id(id: &str) -> Result<()> {
-        if id.is_empty() {
-        return Err(unusable(id, "it is empty"));
+    match unusable_id(id) {
+        None => Ok(()),
+        Some(why) => Err(Error::config(format!("repository id {id:?} is not usable: {why}"))),
+    }
+}
+
+/// Why `id` cannot be a repository id, without quoting it.
+fn unusable_id(id: &str) -> Option<&'static str> {
+    if id.is_empty() {
+        return Some("it is empty");
     }
     for c in id.chars() {
         if c.is_control() || c == '\\' {
-            return Err(unusable(id, "it holds a control character or a backslash"));
+            return Some("it holds a control character or a backslash");
         }
     }
     for segment in id.split('/') {
         if segment.is_empty() || segment == "." || segment == ".." {
-            return Err(unusable(id, "it has an empty, '.' or '..' segment"));
+            return Some("it has an empty, '.' or '..' segment");
         }
         if segment.starts_with('-') {
-            return Err(unusable(id, "a segment starts with '-'"));
+            return Some("a segment starts with '-'");
         }
     }
-    Ok(())
+    None
 }

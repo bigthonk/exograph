@@ -141,13 +141,18 @@ translate only the complete usage suffix, keeping all preceding bytes
 and the exit code.
 
 `bazel test //rt/crates/exograph:exograph_rt_vs_rust` builds both binaries and runs them
-on the same 29 cases (BUILD.bazel, `_CASES`): no arguments, every answered word, usage
+on the same 30 cases (BUILD.bazel, `_CASES`): no arguments, every answered word, usage
 errors with text that `Debug` escapes, arguments that are not UTF-8, a closed and a full
 standard output, `--help`/`-h` among a command's flags, bad flags, a missing root, the
 default root, and, in a fresh root, `init` twice (once as `--root=r`), `credential
 list`/`revoke`/`issue` without `--as`, five `call`s (one after `--`), three `sync`s (one into an `index/` that is there; what
 is under the index is listed with its modes at the end of that case and of the other) and a
-whole stdio MCP session (`initialize`, `tools/list`, three `tools/call`s, `ping`). Each
+whole stdio MCP session (`initialize`, `tools/list`, three `tools/call`s, `ping`). In the
+last case the root's `exograph.toml` is a named pipe (`mkfifo`), and `credential list`,
+`call`, `sync` and `serve` must each refuse it at once: the four run under `timeout`, so a program
+that waited at the pipe would exit 124 where 1 is required, and the report holds what each
+program said (`read r/exograph.toml: it is not a regular file`), since both also exit 1
+for other reasons (with no pipe made, each would say that there is no such file). Each
 binary is copied to the same path and run with an empty environment, so standard output,
 standard error and every exit code are compared byte for byte; the test also pins the
 exit codes that both give. In the three cases that close standard output or send it to
