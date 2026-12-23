@@ -79,7 +79,8 @@ def is_date(date):
 
 
 def said(obs):
-    """What the server says of a line, not in the line itself, wherever it is written."""
+    """What the server says of a line that its text does not, but for the write, and for all
+    of an anchor but its drift. It is the same wherever in its note the line is written."""
     return (obs["author"], obs.get("valid"), obs.get("superseded_by"), obs["pointers"], obs["sources"],
             [(a["anchor"], a["drift"]) for a in obs["anchors"]])
 
@@ -155,7 +156,8 @@ class Line:
         if self.start is None and obs["pointers"] and obs.get("written"):
             self.start = first_day(obs["written"])
         self.end = valid.get("to")
-        spans = [span for span in EFFECTIVE.findall(quote) if all(map(is_date, filter(None, span)))]
+        text = re.sub(r"\[\[.*?\]\]|code://\S+", " ", quote)   # nothing in a link or an anchor is a token
+        spans = [span for span in EFFECTIVE.findall(text) if all(map(is_date, filter(None, span)))]
         self.end_written = bool(spans and spans[-1][2])   # the last one counts (contract 4.2)
         # The line and its links tell the same story twice; both must be whole. (Links name
         # each target once, however often the line does.)

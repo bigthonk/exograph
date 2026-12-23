@@ -21,7 +21,7 @@ POINTS = {"supersedes": "supersedes", "contradiction": "contradicts", "endorsed"
 
 class Line:
     """A line of the note. A dated line may hold an earlier @effective token, which does not
-    count, and text that only looks like a later one."""
+    count, and text, a link and an anchor that only look like a later one."""
 
     def __init__(self, category, words, provenance, kind, start, end, targets, dated=True, stale=False):
         self.category, self.provenance, self.kind, self.dated = category, provenance, kind, dated
@@ -29,6 +29,7 @@ class Line:
         span = "@effective[%s,%s) " % (start, end) if end else ""
         if stale:
             span = "@effective[2026-12-01,2026-12-02) " + (span or "@effective:%s " % start) + "not @effective: this, @effective:20261207 or @effective:2026-13 "
+            span += "[[Plan @effective:2026]] code://a@effective:2026 "
         points = "".join(" [[N#^%s]]" % t.id for t in targets)
         self.text = "- [%s] %s%s%s #%s (by:%s %s)%s" % (
             category, span, words, points, provenance, kind, start, " (%s)" % start if dated else "")

@@ -79,6 +79,8 @@ that line carries its own later `@effective` end date.
 - To settle a dispute, write one `[supersedes]` line that points at both. Replacing only
   the line objected to leaves the objection open, since the client cannot tell whether the
   new line answers it.
+- It answers from the notes the server has indexed. `exograph status` counts those it skipped,
+  such as notes that are too large, and a line in one of them is not seen.
 - A line edited by hand gets a new id, so older lines that point at it no longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.
 
@@ -111,4 +113,5 @@ AI's, so the client gives only its place, as a lead.
 `test_properties.py` checks five rules on random vaults: adding an inference never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements
-aside, leads to a dispute about it, and writing a line twice changes only the places shown.
+aside, leads to a dispute about it when asked for in words only that line holds, and writing
+a line twice changes only the places shown.

@@ -312,10 +312,8 @@ class Trust(unittest.TestCase):
         def another_author(body):   # the root's configuration changed
             daily(body)[1]["author"] = {**daily(body)[1]["author"], "kind": "ai"}
 
-        def drift(body):   # a repository moves apart from the note
-            daily(body)[1]["anchors"] = [{"anchor": "code://a", "drift": "gone"}]
         for change in (without_a_place, another_place, a_place_without_it, no_replacement,
-                       one_replacement, moved, one_line_moved, no_marker, another_indent, drift, another_author):
+                       one_replacement, moved, one_line_moved, no_marker, another_indent, another_author):
             with self.subTest(change.__name__):
                 self.assert_whole_note_refused(change)
 
@@ -323,6 +321,16 @@ class Trust(unittest.TestCase):
             if tool == "read" and "max_lines" not in args and body["text"].startswith("- [rule] The island"):
                 body["text"] = " " + body["text"]
         self.assert_refused("line-written-twice", one_line)
+
+    def test_code_that_changed_between_two_places_is_refused(self):
+        def change(drift):
+            def anchored(tool, args, body):   # a repository moves apart from the note
+                for line in body.get("lines", []) if tool == "read" else []:
+                    last = "max_lines" in args and line["loc"]["lines"][0] == 23
+                    line["anchors"] = [{"anchor": "code://a", "drift": drift if last else "none"}]
+            return anchored
+        self.assert_refused("line-written-twice", change("gone"))
+        self.assertEqual(ask(CASES["line-written-twice"], Changed(change("none")))["state"], "current")
 
     def test_an_endorsement_withdrawn_while_its_note_is_read_again_is_refused(self):
         withdrawal = DOCUMENT["lines"]["mail-1y"]
