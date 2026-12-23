@@ -721,13 +721,18 @@ fn read_stream(
     (status, headers, rx)
 }
 
+fn opening_or_heartbeat(text: &str) -> bool {
+    text.lines()
+        .all(|line| line.is_empty() || line.starts_with(':') || line.starts_with("retry:"))
+}
+
 /// Watches a stream for [`QUIET`]: no call may come, and the stream must stay open (a
 /// stream that ended shows nothing because it is gone, not because it was cut).
 fn quiet_stream(rx: &Receiver<Frame>, what: &str) {
     let deadline = Instant::now() + QUIET;
     loop {
         match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(Some((_, text))) => assert!(!text.contains("event: call\n"), "{what}: {text}"),
+            Ok(Some((_, text))) => assert!(opening_or_heartbeat(&text), "{what}: unexpected event"),
             Ok(None) | Err(RecvTimeoutError::Disconnected) => panic!("{what}: the stream ended"),
             Err(RecvTimeoutError::Timeout) => return,
         }
@@ -745,15 +750,26 @@ fn quiet_subscriber(rx: &Receiver<Received>, what: &str) {
 
 /// The next `event: call` frame within `within`, parsed, with its id and arrival.
 fn next_call(rx: &Receiver<Frame>, within: Duration) -> Option<(Instant, String, Event)> {
+    next_call_as(rx, within)
+}
+
+fn next_call_as<T: serde::de::DeserializeOwned>(
+    rx: &Receiver<Frame>,
+    within: Duration,
+) -> Option<(Instant, String, T)> {
     let deadline = Instant::now() + within;
     loop {
         let frame = rx
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .ok()??;
         let (at, text) = frame;
-        if !text.contains("event: call\n") {
+        if opening_or_heartbeat(&text) {
             continue;
         }
+        assert_eq!(
+            text.lines().find_map(|l| l.strip_prefix("event: ")),
+            Some("call")
+        );
         let id = text
             .lines()
             .find_map(|l| l.strip_prefix("id: "))
@@ -819,7 +835,7 @@ fn the_api_streams_an_agents_calls_to_its_owner_alone_within_the_budget() {
         ("search", json!({"query": "Thursday"})),
         ("read", json!({"note": "handbook.md", "vault": "org"})),
     ] {
-        agent.request("tools/call", json!({"name": tool, "arguments": arguments}));
+        let answer = agent.request("tools/call", json!({"name": tool, "arguments": arguments}));
         let answered = Instant::now();
         let (at, id, event) = next_call(&alice_rx, Duration::from_secs(10))
             .unwrap_or_else(|| panic!("alice's stream shows {tool}"));
@@ -828,6 +844,8 @@ fn the_api_streams_an_agents_calls_to_its_owner_alone_within_the_budget() {
             latency < BUDGET,
             "{tool}: {latency:?} from the answer to /api/events"
         );
+        assert!(event.ok, "{tool}: {answer}");
+        check_event(&event, tool, &answer);
         assert_eq!(
             (event.tool.as_str(), event.transport),
             (tool, Transport::Stdio)
@@ -1211,8 +1229,9 @@ fn a_large_failed_read_at_stdio_eof_replays_on_trace_and_the_stream() {
         "GET",
     );
     assert_eq!(status, 200);
-    let (_, first_id, first) = next_call(&rx, ANSWER).unwrap();
-    assert_eq!(older["events"][0], serde_json::to_value(first).unwrap());
+    // Compare the original JSON, including fields a typed Event would ignore.
+    let (_, first_id, first) = next_call_as::<Value>(&rx, ANSWER).unwrap();
+    assert_eq!(older["events"][0], first);
     connection.shutdown(std::net::Shutdown::Both).unwrap();
     drop(rx);
     let (status, _, resumed) = open_stream(
@@ -1223,13 +1242,11 @@ fn a_large_failed_read_at_stdio_eof_replays_on_trace_and_the_stream() {
         "GET",
     );
     assert_eq!(status, 200);
-    let (_, id, last) = next_call(&resumed, ANSWER).unwrap();
+    let (_, id, last) = next_call_as::<Value>(&resumed, ANSWER).unwrap();
     assert_eq!(page["newest"], id);
     assert_eq!(before, id);
-    assert!(
-        *read == serde_json::to_value(last).unwrap(),
-        "the stream and trace must agree"
-    );
+    assert!(*read == last, "the stream and trace must agree");
+    quiet_stream(&resumed, "a reconnect replays the last call exactly once");
 }
 
 /// A trace page's `newest` is where the stream picks up: the first event of

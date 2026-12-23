@@ -4,14 +4,15 @@
 //! finish time, JSON session string and JSON body separated by tabs, newest
 //! first. JSON escapes tabs and newlines. Pruning never parses the bodies.
 
+use crate::serve::lock as mutex;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use exo_access::{OsRandom, RandomSource};
@@ -31,6 +32,7 @@ const HEADER: usize = 16 + 1 + 20 + 1;
 const EVENTS: &str = "events-v1.rattle";
 const LOCK: &str = "events-v1.lock";
 const NONCE_BYTES: usize = 16;
+const SNAPSHOT_WAIT: Duration = Duration::from_millis(500);
 
 pub(super) fn millis() -> u64 {
     let elapsed = SystemTime::now()
@@ -371,27 +373,99 @@ fn publish(
     result
 }
 
-enum Job {
-    Call { root: PathBuf, payload: String },
-    Barrier(SyncSender<()>),
+struct Job {
+    root: PathBuf,
+    payload: String,
 }
 
-// Bound bytes as well as job count. A slow disk never blocks a tool call.
-static PENDING: AtomicUsize = AtomicUsize::new(0);
+// Only calls occupy the bounded queue. These counters describe its FIFO
+// order, including the batch currently being written. No disk I/O runs
+// under the progress lock.
+#[derive(Default)]
+struct Progress {
+    bytes: usize,
+    submitted: u64,
+    finished: u64,
+    readers: Vec<u64>,
+}
+
+impl Progress {
+    fn batch_size(&self) -> usize {
+        // An active reader need not wait for later calls in the same batch.
+        let end = self
+            .readers
+            .iter()
+            .copied()
+            .filter(|&n| n > self.finished)
+            .min()
+            .unwrap_or(self.submitted);
+        (end - self.finished).min(512) as usize
+    }
+}
+
+struct Recorder {
+    tx: SyncSender<Job>,
+    progress: Arc<Mutex<Progress>>,
+}
+
+impl Recorder {
+    fn new() -> (Self, Receiver<Job>) {
+        let (tx, rx) = sync_channel(4096);
+        (
+            Self {
+                tx,
+                progress: Arc::new(Mutex::new(Progress::default())),
+            },
+            rx,
+        )
+    }
+
+    fn submit(&self, job: Job) -> bool {
+        let size = job.payload.len();
+        let mut p = mutex(&self.progress);
+        if size > QUEUE_BYTES - p.bytes || self.tx.try_send(job).is_err() {
+            return false;
+        }
+        p.bytes += size;
+        p.submitted += 1;
+        true
+    }
+
+    fn wait_for_snapshot(&self, budget: Duration) {
+        let start = Instant::now();
+        let mut p = mutex(&self.progress);
+        let target = p.submitted;
+        if target == p.finished {
+            return;
+        }
+        p.readers.push(target);
+        while p.finished < target && start.elapsed() < budget {
+            drop(p);
+            std::thread::sleep(Duration::from_millis(2));
+            p = mutex(&self.progress);
+        }
+        // Other readers can share this target. Remove only this request
+        // so a timeout never leaves a stale batch boundary.
+        if let Some(i) = p.readers.iter().position(|&n| n == target) {
+            p.readers.swap_remove(i);
+        }
+    }
+}
+
 static DROPPED: AtomicUsize = AtomicUsize::new(0);
-static QUEUE: OnceLock<Option<SyncSender<Job>>> = OnceLock::new();
+static QUEUE: OnceLock<Option<Recorder>> = OnceLock::new();
 
 pub(super) fn enqueue(root: &Path, time: u64, session: &str, body: &Value) {
     let payload = format!("{time}\t{}\t{body}", Value::from(session));
-    let size = payload.len();
-    if size > QUEUE_BYTES {
+    if payload.len() > QUEUE_BYTES {
         DROPPED.fetch_add(1, Ordering::Relaxed);
         return;
     }
-    let Some(tx) = QUEUE.get_or_init(|| {
-        let (tx, rx) = sync_channel(4096);
-        match std::thread::Builder::new().spawn(move || run(rx, &PENDING)) {
-            Ok(_) => Some(tx),
+    let Some(recorder) = QUEUE.get_or_init(|| {
+        let (recorder, rx) = Recorder::new();
+        let progress = recorder.progress.clone();
+        match std::thread::Builder::new().spawn(move || run(rx, &progress)) {
+            Ok(_) => Some(recorder),
             Err(_) => {
                 let _ = std::io::stderr().lock().write_all(
                     b"exograph: could not start live activity recorder, dropping events\n",
@@ -403,37 +477,25 @@ pub(super) fn enqueue(root: &Path, time: u64, session: &str, body: &Value) {
         DROPPED.fetch_add(1, Ordering::Relaxed);
         return;
     };
-    let before = PENDING.fetch_add(size, Ordering::AcqRel);
-    if before > QUEUE_BYTES.saturating_sub(size)
-        || tx
-            .try_send(Job::Call {
-                root: root.to_path_buf(),
-                payload,
-            })
-            .is_err()
-    {
-        PENDING.fetch_sub(size, Ordering::AcqRel);
+    if !recorder.submit(Job {
+        root: root.to_path_buf(),
+        payload,
+    }) {
         DROPPED.fetch_add(1, Ordering::Relaxed);
     }
 }
 
-fn run(rx: Receiver<Job>, pending: &AtomicUsize) {
+fn run(rx: Receiver<Job>, progress: &Mutex<Progress>) {
     let mut warned = BTreeMap::<PathBuf, Instant>::new();
     while let Ok(first) = rx.recv() {
         let mut groups: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
         let mut size = 0usize;
-        let mut barrier = None;
-        for job in std::iter::once(first).chain(rx.try_iter().take(511)) {
-            match job {
-                Job::Call { root, payload } => {
-                    size = size.saturating_add(payload.len());
-                    groups.entry(root).or_default().push(payload);
-                }
-                Job::Barrier(done) => {
-                    barrier = Some(done);
-                    break;
-                }
-            }
+        let mut count = 0;
+        let limit = mutex(progress).batch_size();
+        for job in std::iter::once(first).chain(rx.try_iter()).take(limit) {
+            count += 1;
+            size = size.saturating_add(job.payload.len());
+            groups.entry(job.root).or_default().push(job.payload);
         }
         for (root, batch) in groups {
             if append(&root, &batch).is_err() {
@@ -447,50 +509,26 @@ fn run(rx: Receiver<Job>, pending: &AtomicUsize) {
                 }
             }
         }
-        pending.fetch_sub(size, Ordering::AcqRel);
-        if let Some(done) = barrier {
-            let _ = done.try_send(());
-        }
+        let mut p = mutex(progress);
+        p.bytes -= size;
+        p.finished += count;
     }
 }
 
-/// Publish calls queued before this GET. Calls arriving after the barrier
-/// must not keep a reader waiting for the whole queue to become empty.
 pub(super) fn wait_for_snapshot() {
-    if PENDING.load(Ordering::Acquire) == 0 {
-        return;
-    }
-    if let Some(Some(tx)) = QUEUE.get() {
-        wait_for_writer(tx);
-    }
-}
-
-fn wait_for_writer(tx: &SyncSender<Job>) {
-    let budget = Duration::from_millis(500);
-    let start = Instant::now();
-    let (done, ready) = sync_channel(1);
-    let mut marker = Job::Barrier(done);
-    loop {
-        match tx.try_send(marker) {
-            Ok(()) => {
-                let _ = ready.recv_timeout(budget.saturating_sub(start.elapsed()));
-                return;
-            }
-            Err(TrySendError::Full(job)) if start.elapsed() < budget => {
-                marker = job;
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            Err(_) => return,
-        }
+    if let Some(Some(recorder)) = QUEUE.get() {
+        recorder.wait_for_snapshot(SNAPSHOT_WAIT);
     }
 }
 
 /// Drain the recorder before a short-lived process exits. The index is disposable,
 /// so a broken or locked file must not hold up shutdown indefinitely.
 pub fn flush() {
-    let start = Instant::now();
-    while PENDING.load(Ordering::Acquire) != 0 && start.elapsed() < Duration::from_secs(3) {
-        std::thread::sleep(Duration::from_millis(2));
+    if let Some(Some(recorder)) = QUEUE.get() {
+        let start = Instant::now();
+        while mutex(&recorder.progress).bytes != 0 && start.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 }
 
@@ -499,39 +537,68 @@ mod tests {
     use super::*;
     use crate::events::tests::root;
 
+    fn job(root: &Path) -> Job {
+        Job {
+            root: root.to_path_buf(),
+            payload: format!("{}\t\"session\"\t{{}}", millis()),
+        }
+    }
+
+    #[test]
+    fn timed_out_readers_preserve_channel_capacity_and_batch_size() {
+        let dir = root();
+        let (recorder, _rx) = Recorder::new();
+        // Leave the writer stopped so every wait expires. A marker in
+        // the call queue would steal the last slot and split the batch.
+        for i in 0..4095 {
+            assert!(recorder.submit(job(&dir)));
+            if i < 100 {
+                recorder.wait_for_snapshot(Duration::ZERO);
+            }
+        }
+        recorder.wait_for_snapshot(Duration::ZERO);
+        assert!(recorder.submit(job(&dir)));
+        assert!(!recorder.submit(job(&dir)));
+        let p = mutex(&recorder.progress);
+        assert!(p.readers.is_empty());
+        assert_eq!(p.batch_size(), 512);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_trace_waits_only_for_earlier_calls_and_times_out_with_history_intact() {
         let dir = root();
         let other = root();
         let guard = lock(&other.join("index")).unwrap();
-        let (tx, rx) = sync_channel(4);
-        let (done, ready) = sync_channel(1);
-        let payload = format!("{}\t\"session\"\t{{}}", millis());
-        let call = |root: &Path| Job::Call {
-            root: root.to_path_buf(),
-            payload: payload.clone(),
-        };
+        let (recorder, rx) = Recorder::new();
+        let recorder = Arc::new(recorder);
+        assert!(recorder.submit(job(&dir)));
+        let reader = recorder.clone();
+        let first = std::thread::spawn(move || reader.wait_for_snapshot(Duration::from_secs(3)));
+        let start = Instant::now();
+        while mutex(&recorder.progress).readers.is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(2));
+        }
         // Queue both calls before starting the writer. The second must
         // not enter the first call's batch or hold up its reader.
-        tx.send(call(&dir)).unwrap();
-        tx.send(Job::Barrier(done)).unwrap();
-        tx.send(call(&other)).unwrap();
-        let pending = AtomicUsize::new(2 * payload.len());
-        let writer = std::thread::spawn(move || run(rx, &pending));
-        ready.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(recorder.submit(job(&other)));
+        let progress = recorder.progress.clone();
+        let writer = std::thread::spawn(move || run(rx, &progress));
+        first.join().unwrap();
         assert_eq!(newest(&dir).unwrap().unwrap().seq, 1);
 
-        // A subsequent reader does wait for the second call, but can
-        // still use the published snapshot if that writer stays locked.
+        // The next reader waits for the second call but can still use
+        // the published snapshot if that writer stays locked.
         let start = Instant::now();
-        wait_for_writer(&tx);
+        recorder.wait_for_snapshot(SNAPSHOT_WAIT);
         let elapsed = start.elapsed();
         assert!(elapsed >= Duration::from_millis(500));
         assert!(elapsed < Duration::from_millis(1500));
         assert_eq!(newest(&dir).unwrap().unwrap().seq, 1);
         assert!(newest(&other).unwrap().is_none());
         drop(guard);
-        drop(tx);
+        drop(recorder);
         writer.join().unwrap();
         assert_eq!(newest(&other).unwrap().unwrap().seq, 1);
         fs::remove_dir_all(dir).unwrap();
