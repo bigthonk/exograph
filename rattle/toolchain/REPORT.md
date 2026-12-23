@@ -206,7 +206,44 @@ each. `proof_report_test.py` loads both and compares the text.
 - `runs/interrupted.json`, `runs/interrupted.txt`: the same command, interrupted with
   Ctrl-C (SIGINT) while Bazel was building.
 
-RECORDED
+Both were made on 2026-12-23 at Exograph `f0f950705217c9c139039f0f3c3f8cc15cbae2ac` and
+Rattle `3237c1496bb7566637d2bacf51c67d8c984d4e56`, with Bazel 9.3.1 on x86-64 Linux, by
+
+```sh
+python3 toolchain/proof_report.py run --out REPORT.json \
+  --bazel 'bazel --output_base=OUT' \
+  --bazel-flags='--override_module=rattle=RATTLE --disk_cache=CACHE --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=8 --local_resources=memory=16384 --nocache_test_results'
+```
+
+The interrupted run came first, after a `bazel clean`. The complete run followed it, so
+Bazel still had what the first had built. `--nocache_test_results` makes Bazel run every
+test instead of taking results from its cache. The proofs themselves mostly came from
+the disk cache, as `build.actions` shows.
+
+| | `complete` | `interrupted` |
+|---|---|---|
+| Verdict | `passed with exceptions` | `incomplete` |
+| Exit code of `run` | 4 | 3 |
+| Bazel's exit code | 0 | 8 |
+| Targets built | 522 of 522 | 382 of 522; 140 `not run` |
+| Tests | 74 `passed` | 25 `passed`, 49 `not run` |
+
+The complete run is not all clear for the reasons given above: eight harnesses with proving
+off and four crates that leave test modules unproved. The interrupted run was stopped 54
+seconds in, when 25 tests had passed. Every target Bazel had not finished is in it as
+`not run`, and what had finished keeps its result:
+
+```console
+$ python3 toolchain/proof_report.py cite toolchain/runs/interrupted.json //rt/crates/exo_hash:exo_hash_rt //rt/crates/exo_tools:exo_tools_rt
+report sha256:f7faade8e6e96f9a46bf8796625a5aad37e41351d5f5cfeaeeba8f962e82c50d (interrupted, incomplete)
+exograph f0f950705217c9c139039f0f3c3f8cc15cbae2ac, rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
+//rt/crates/exo_hash:exo_hash_rt: proved
+//rt/crates/exo_tools:exo_tools_rt: not run
+```
+
+That commit is the one before these files were added, so the reports name sources that do
+not hold them. A later commit that changes only `toolchain/` or documents leaves the
+crates as they were.
 
 ## Tests
 
