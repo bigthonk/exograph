@@ -46,9 +46,9 @@ def table(folder, name):
     return keyed
 
 
-def line_at(folder, vault, note, number):
-    if not re.fullmatch(VAULT, vault) or not note or {"", ".", ".."} & set(note.split("/")):
-        raise ValueError("%s/%s is not a note of a vault" % (vault, note))
+def line_at(folder, readable, vault, note, number):
+    if vault not in readable or {"", ".", ".."} & set(note.split("/")):
+        raise ValueError("%s/%s is not a note that the caller may read" % (vault, note))
     with open(os.path.join(folder, "vaults", vault, note), encoding="utf-8") as f:
         lines = f.read().splitlines()
     if not 1 <= number <= len(lines):
@@ -56,9 +56,14 @@ def line_at(folder, vault, note, number):
     return lines[number - 1]
 
 
-def questions(folder):
+def questions(folder, readable):
     """[{id, class, query, pin, outdated}]: (vault, note, line) of the line that answers
-    and of the line it replaced, or None. Not every set pins outdated lines."""
+    and of the line it replaced, or None. Not every set pins outdated lines. No note is
+    opened outside the `readable` vaults."""
+    for here, folders, files in os.walk(os.path.join(folder, "vaults")):
+        # A copy of what a link points to could be in a vault where the original is not.
+        if any(os.path.islink(os.path.join(here, name)) for name in folders + files):
+            raise ValueError("a symbolic link in %s" % here)
     asked, expected = table(folder, "questions.tsv"), table(folder, "expected.tsv")
     if asked.keys() != expected.keys():
         raise ValueError("questions.tsv and expected.tsv have different ids")
@@ -68,7 +73,7 @@ def questions(folder):
         pin = None
         if want["vault"] != "-":
             pin = (want["vault"], want["note"], int(want["line"]))
-            if not want["evidence"] or want["evidence"] not in line_at(folder, *pin):
+            if not want["evidence"] or want["evidence"] not in line_at(folder, readable, *pin):
                 raise ValueError("%s: line %d of %s does not say so" % (ident, pin[2], pin[1]))
         if (pin is None) != (row["class"] == NOWHERE):
             raise ValueError("%s: a pin, or the class %s, not both" % (ident, NOWHERE))
@@ -79,7 +84,7 @@ def questions(folder):
                 raise ValueError("%s: %r is not vault/note:line" % (ident, want["outdated"]))
             vault, note, number = place.groups()
             outdated = vault, note, int(number)
-            line_at(folder, *outdated)
+            line_at(folder, readable, *outdated)
         out.append(dict(row, pin=pin, outdated=outdated))
     return out
 
@@ -240,7 +245,6 @@ def report(rows, each):
 def run(binary, folder, glossary, caller_folder=None, repeat=1):
     """(rows, bodies) of a set, after the checks on copies of its root. `caller_folder` has
     the exograph.toml and the caller.json; the set's own folder unless given."""
-    asked = questions(folder)
     caller_folder = caller_folder or folder
     with open(os.path.join(caller_folder, "caller.json"), encoding="utf-8") as f:
         caller = json.load(f)
@@ -250,13 +254,7 @@ def run(binary, folder, glossary, caller_folder=None, repeat=1):
     hidden = [os.path.join("vaults", *vault.split("/")) for vault in caller["hidden"]]
     if not hidden or not all(os.path.isdir(os.path.join(folder, v)) for v in hidden):
         raise ValueError("the set needs a vault that the caller may not read")
-    for pin in (question[k] for question in asked for k in ("pin", "outdated")):
-        if pin and pin[0] not in caller["readable"]:
-            raise ValueError("the caller may not read %s/%s, which is pinned" % pin[:2])
-    for here, folders, files in os.walk(os.path.join(folder, "vaults")):
-        # A copy of what a link points to could be in a vault where the original is not.
-        if any(os.path.islink(os.path.join(here, name)) for name in folders + files):
-            raise ValueError("a symbolic link in %s" % here)
+    asked = questions(folder, caller["readable"])
     with tempfile.TemporaryDirectory() as tmp:
         root = os.path.join(tmp, "root")
         os.mkdir(root)

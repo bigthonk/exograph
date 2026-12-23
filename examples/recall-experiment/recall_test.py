@@ -253,7 +253,7 @@ class Runner(unittest.TestCase):
             def pinned(line, old):
                 write("expected.tsv", "id\tvault\tnote\tline\tevidence\toutdated\n"
                       "1\torg\tp/a.md\t%s\tnew\t%s\n" % (line, old))
-                return run.questions(folder)[0]
+                return run.questions(folder, ["org"])[0]
 
             write("vaults/org/p/a.md", "old\nnew\n")
             write("vaults/person/sam/b.md", "own\n")
@@ -264,7 +264,7 @@ class Runner(unittest.TestCase):
             for line in ("0", "1", "3"):
                 with self.assertRaises(ValueError):
                     pinned(line, "-")
-            for old in ("org/../person/sam/b.md:1", "org//p/a.md:1", "nowhere/a.md:1"):
+            for old in ("person/sam/b.md:1", "org/../person/sam/b.md:1", "org//p/a.md:1", "nowhere/a.md:1"):
                 with self.assertRaises(ValueError, msg=old):
                     pinned("2", old)
             pinned("2", "-")
@@ -277,8 +277,22 @@ class Runner(unittest.TestCase):
             for hidden in (["person"], ["person/.."], ["../x"], ["org"], ["person/lee"], []):
                 refused(["org"], hidden)
             refused(["person/alex"], ["person/sam"])   # the pin is in org
-            os.symlink("../person/sam/b.md", os.path.join(folder, "vaults/org/c.md"))
-            refused(["org"], ["person/sam"])
+            # A pin on a private note is refused, as itself and as a link, before it is opened.
+            opened = []
+
+            def watched(path, *args, **more):
+                opened.append(os.path.realpath(path))
+                return open(path, *args, **more)
+
+            head = "id\tvault\tnote\tline\tevidence\n"
+            write("expected.tsv", head + "1\tperson/sam\tb.md\t1\town\n")
+            with mock.patch.object(run, "open", watched, create=True):
+                refused(["org"], ["person/sam"])
+                write("expected.tsv", head + "1\torg\tc.md\t1\town\n")
+                os.symlink("../person/sam/b.md", os.path.join(folder, "vaults/org/c.md"))
+                refused(["org"], ["person/sam"])
+            self.assertTrue(opened)
+            self.assertNotIn(os.path.realpath(os.path.join(folder, "vaults/person/sam/b.md")), opened)
 
     def test_the_searches_are_kept_and_not_only_the_answer(self):
         def session(last):
