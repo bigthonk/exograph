@@ -3,58 +3,68 @@
 import { spawn } from 'node:child_process';
 
 const SIGNALS = /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP']);
+/** How long a program that is stopped may take to end what it started itself. */
+const GRACE = 10_000;
 
 /**
  * Runs a program in a process group of its own. At its time limit, and when this process
- * is interrupted, the whole group is ended: the program and all it started.
+ * is interrupted, the whole group is stopped, the program and all it started: first by
+ * SIGINT, on which Playwright closes its browsers, which are in groups of their own; then
+ * what is left by SIGKILL.
  * @param {string} program @param {string[]} args
- * @param {{ timeout: number, cwd?: string, env?: NodeJS.ProcessEnv }} options
+ * @param {{ timeout: number, cwd?: string, env?: NodeJS.ProcessEnv, output?: number }} options
+ *   `output` is an open file for all the program says, instead of `stdout` and `stderr`
  * @returns {Promise<{ status: number | null, stdout: string | null, stderr: string, error?: Error & { code?: string } }>}
  *   no `stdout` for a program that could not be started
  */
-export function runGroup(program, args, { timeout, cwd, env }) {
+export function runGroup(program, args, { timeout, cwd, env, output }) {
   return new Promise((resolve) => {
-    const child = spawn(program, args, {
-      cwd,
-      env,
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const to = output ?? 'pipe';
+    const child = spawn(program, args, { cwd, env, detached: true, stdio: ['ignore', to, to] });
     /** @type {(Error & { code?: string }) | undefined} */
     let error;
+    /** @type {NodeJS.Signals | undefined} */
+    let interruption;
+    /** @type {NodeJS.Timeout | undefined} */
+    let grace;
     let [stdout, stderr] = ['', ''];
-    const end = () => {
+    /** @param {NodeJS.Signals} signal */
+    const send = (signal) => {
       try {
-        if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+        if (child.pid !== undefined) process.kill(-child.pid, signal);
       } catch {
         // Nothing of it is left.
       }
     };
+    const stop = () => {
+      // Asked again, it does not wait.
+      if (grace) return void send('SIGKILL');
+      send('SIGINT');
+      grace = setTimeout(() => send('SIGKILL'), GRACE);
+    };
     const timer = setTimeout(() => {
       error = Object.assign(new Error(`stopped after ${timeout} ms`), { code: 'ETIMEDOUT' });
-      end();
+      stop();
     }, timeout);
     /** @param {NodeJS.Signals} signal */
     const interrupted = (signal) => {
-      end();
-      forget();
-      // With no listener left, the signal does to this process what it does by default.
-      process.kill(process.pid, signal);
-    };
-    const forget = () => {
-      clearTimeout(timer);
-      for (const signal of SIGNALS) process.off(signal, interrupted);
+      interruption = signal;
+      stop();
     };
     for (const signal of SIGNALS) process.on(signal, interrupted);
-    child.stdout.setEncoding('utf8').on('data', (text) => (stdout += text));
-    child.stderr.setEncoding('utf8').on('data', (text) => (stderr += text));
-    child.on('error', (cause) => {
-      forget();
-      resolve({ status: null, stdout: null, stderr, error: cause });
-    });
-    child.on('close', (status) => {
-      forget();
-      resolve({ status, stdout, stderr, ...(error && { error }) });
-    });
+    /** @param {Awaited<ReturnType<typeof runGroup>>} done */
+    const end = (done) => {
+      clearTimeout(timer);
+      clearTimeout(grace);
+      if (grace) send('SIGKILL');
+      for (const signal of SIGNALS) process.off(signal, interrupted);
+      // With no listener left, the signal does to this process what it does by default.
+      if (interruption) process.kill(process.pid, interruption);
+      else resolve(done);
+    };
+    child.stdout?.setEncoding('utf8').on('data', (text) => (stdout += text));
+    child.stderr?.setEncoding('utf8').on('data', (text) => (stderr += text));
+    child.on('error', (cause) => end({ status: null, stdout: null, stderr, error: cause }));
+    child.on('close', (status) => end({ status, stdout, stderr, ...(error && { error }) }));
   });
 }

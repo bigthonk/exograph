@@ -84,6 +84,22 @@
       "areas": ["disposable index"]
     },
     {
+      "file": "first-memory.e2e.ts",
+      "title": "a first-time user goes from an empty root to a decision, why it holds and what it replaced",
+      "mode": "local",
+      "areas": ["editing", "attribution", "graph"]
+    },
+    {
+      "file": "first-memory.e2e.ts",
+      "title": "quick capture holds the keyboard while it loads and while it is open, and gives it back",
+      "areas": ["editing", "keyboard", "accessibility"]
+    },
+    {
+      "file": "first-memory.e2e.ts",
+      "title": "quick capture: Cancel writes nothing, and a stale edit keeps the draft beside what changed",
+      "areas": ["editing"]
+    },
+    {
       "file": "journeys.e2e.ts",
       "title": "one note across the views › the sidebar keeps the note, and Back returns through every step",
       "areas": ["graph", "search"]
@@ -214,6 +230,11 @@
       "file": "permissions.e2e.ts",
       "title": "a person who cannot read a vault sees nothing of it › bob signs in with his own token and is shown only his vaults",
       "areas": ["sign-in", "access"]
+    },
+    {
+      "file": "resume.e2e.ts",
+      "title": "Resume carries the selected project across clients without the transcript",
+      "areas": ["attribution", "accessibility"]
     },
     {
       "file": "review-compose.e2e.ts",

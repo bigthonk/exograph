@@ -199,12 +199,12 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
       expectNoSecret(unasked(api.body, args), `the answer to bob's ${said}`);
     }
     // To alice the same two searches do name what only she may read.
-    for (const [query, vault] of [
-      ['kestrelquill', 'person/alice'],
-      ['platformword', 'team/platform'],
+    for (const [call, vault] of [
+      [calls[0], 'person/alice'],
+      [calls[1], 'team/platform'],
     ] as const) {
-      const { body } = await world.alice.api('search', { query, vault: ALL_VAULTS });
-      expect(JSON.stringify(body)).toContain(vault);
+      const { body } = await world.alice.api(...(call ?? ['', {}]));
+      expect(JSON.stringify(body), JSON.stringify(call)).toContain(vault);
     }
     // A vault bob cannot read answers as a vault that does not exist.
     const hidden = await world.bob.get('graph', { vault: 'person/alice' });

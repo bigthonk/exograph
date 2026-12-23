@@ -283,7 +283,7 @@ const SCENARIO = { timeout: 600_000 };
  * The journeys take minutes, and each has a time limit of its own. Playwright ends them all
  * a while before it would be stopped, so that it stops the servers itself.
  */
-const JOURNEYS = { timeout: 3_600_000, killSignal: /** @type {const} */ ('SIGKILL') };
+const JOURNEYS = { timeout: 3_600_000 };
 const GLOBAL_TIMEOUT = `--global-timeout=${JOURNEYS.timeout - 300_000}`;
 
 /**
@@ -335,11 +335,12 @@ const browserList = await finish('the list of journeys', process.execPath, list,
 let browser = null;
 if (listedJourneys(browserList) !== null) {
   console.error('parity: the browser journeys, local and hosted; this takes minutes');
-  const { status } = spawnSync(process.execPath, [...playwright, GLOBAL_TIMEOUT], {
+  const run = [...playwright, GLOBAL_TIMEOUT];
+  const { status } = await runGroup(process.execPath, run, {
     ...JOURNEYS,
     cwd: UI,
-    stdio: ['ignore', raw, raw],
     env,
+    output: raw,
   });
   let report = null;
   try {

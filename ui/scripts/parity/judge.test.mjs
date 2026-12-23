@@ -572,10 +572,24 @@ describe('a program that the runner supervises', () => {
     const child = JSON.stringify(`setInterval(() => {}, 1000); ${says}`);
     return `require('node:child_process').execFileSync(process.execPath, ['-e', ${child}], { stdio: 'inherit' })`;
   };
+  /** Ended: gone, or on Linux dead and only not yet reaped, as where process 1 reaps none. */
+  const ended = (/** @type {number} */ pid) => {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    if (process.platform !== 'linux') return false;
+    try {
+      return /\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+    } catch {
+      return true;
+    }
+  };
   const gone = async (/** @type {number} */ pid) => {
     expect(pid).toBeGreaterThan(0);
     await vi.waitFor(() => {
-      expect(() => process.kill(pid, 0)).toThrow('ESRCH');
+      expect(ended(pid)).toBe(true);
     });
   };
 
@@ -587,18 +601,25 @@ describe('a program that the runner supervises', () => {
     await gone(Number(done.stdout));
   });
 
-  it.each(/** @type {const} */ (['SIGINT', 'SIGTERM']))(
-    'ends so too on %s',
-    async (signal) => {
+  it.each(
+    /** @type {const} */ ([
+      ['SIGINT', '{ timeout: 60_000 }'],
+      ['SIGTERM', '{ timeout: 60_000 }'],
+      // As the journeys run: what they say goes to a file.
+      ['SIGTERM', '{ timeout: 60_000, output: 2 }'],
+    ]),
+  )(
+    'ends so too on %s, run with %s',
+    async (signal, options) => {
       // Another runner, which is interrupted once the child has written its number.
       const said = join(mkdtempSync(join(tmpdir(), 'exograph-run-')), 'pid');
       const says = `require('node:fs').writeFileSync(${JSON.stringify(said)}, String(process.pid))`;
       const run = pathToFileURL(join(UI, 'scripts', 'parity', 'run.mjs')).href;
       const script = `
       import { runGroup } from ${JSON.stringify(run)};
-      await runGroup(process.execPath, ['-e', ${JSON.stringify(waiting(says))}], { timeout: 60_000 });`;
+      await runGroup(process.execPath, ['-e', ${JSON.stringify(waiting(says))}], ${options});`;
       const runner = spawn(process.execPath, ['--input-type=module', '-e', script]);
-      const ended = new Promise((done) =>
+      const end = new Promise((done) =>
         runner.on('exit', (_, by) => {
           done(by);
         }),
@@ -609,7 +630,7 @@ describe('a program that the runner supervises', () => {
         return Number(text);
       }, 10_000);
       runner.kill(signal);
-      expect(await ended).toBe(signal);
+      expect(await end).toBe(signal);
       await gone(pid);
       rmSync(dirname(said), { recursive: true });
     },

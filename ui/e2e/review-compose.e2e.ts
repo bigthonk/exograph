@@ -127,6 +127,8 @@ function expectHumanLine(
     const rest = [...after];
     rest.splice(rest.indexOf(line), 1);
     expect(rest, 'the rest of the note as it was').toEqual(before);
+    const last = after.filter((l) => l.startsWith('- [')).at(-1);
+    expect(last, 'appended after the note’s observations').toBe(line);
   }
   const stamp = stampOf(line);
   expect(stamp?.name).toBe('alice');
