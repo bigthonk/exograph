@@ -580,13 +580,21 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(2));
             std::thread::sleep(Duration::from_millis(2));
         }
-        // Queue both calls before starting the writer. The second must
-        // not enter the first call's batch or hold up its reader.
+        // Register both readers before starting the writer. The second
+        // call must not enter the first batch or hold up the first reader.
         assert!(recorder.submit(job(&other)));
+        let reader = recorder.clone();
+        let second = std::thread::spawn(move || reader.wait_for_snapshot(Duration::from_secs(3)));
+        let start = Instant::now();
+        while mutex(&recorder.progress).readers.len() != 2 {
+            assert!(start.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(2));
+        }
         let progress = recorder.progress.clone();
         let writer = std::thread::spawn(move || run(rx, &progress));
         first.join().unwrap();
         assert_eq!(newest(&dir).unwrap().unwrap().seq, 1);
+        assert_eq!(mutex(&recorder.progress).readers, vec![2]);
 
         // The next reader waits for the second call but can still use
         // the published snapshot if that writer stays locked.
@@ -594,13 +602,14 @@ mod tests {
         recorder.wait_for_snapshot(SNAPSHOT_WAIT);
         let elapsed = start.elapsed();
         assert!(elapsed >= Duration::from_millis(500));
-        assert!(elapsed < Duration::from_millis(1500));
+        assert!(elapsed < Duration::from_millis(850));
         assert_eq!(newest(&dir).unwrap().unwrap().seq, 1);
         assert!(newest(&other).unwrap().is_none());
         drop(guard);
+        second.join().unwrap();
+        assert_eq!(newest(&other).unwrap().unwrap().seq, 1);
         drop(recorder);
         writer.join().unwrap();
-        assert_eq!(newest(&other).unwrap().unwrap().seq, 1);
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(other).unwrap();
     }

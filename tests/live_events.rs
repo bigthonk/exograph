@@ -313,7 +313,17 @@ impl StdioServer {
     /// Ends the server's input, as a client that is done does, and waits for it to exit.
     fn close(&mut self) -> std::process::ExitStatus {
         self.stdin = None;
-        self.child.wait().unwrap()
+        let deadline = Instant::now() + ANSWER;
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "stdio server did not exit at EOF"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn request(&mut self, method: &str, params: Value) -> Value {
@@ -1188,6 +1198,10 @@ fn a_large_failed_read_at_stdio_eof_replays_on_trace_and_the_stream() {
     let binary = ui_binary::binary();
     let alice = issue(root.dir(), "person:alice");
     let mut agent = StdioServer::spawn(&binary, root.dir(), "agent:alice-assistant", None);
+    // Hold the portable writer until after EOF, so both calls are still
+    // pending at shutdown. The reference SQLite store ignores this lock.
+    let lock = std::fs::File::create(root.dir().join("index/events-v1.lock")).unwrap();
+    lock.try_lock().unwrap();
     agent.request("tools/call", json!({"name": "status", "arguments": {}}));
     let note = format!("{}.md", "n".repeat(270_000));
     let failure = agent.request(
@@ -1195,6 +1209,9 @@ fn a_large_failed_read_at_stdio_eof_replays_on_trace_and_the_stream() {
         json!({"name": "read", "arguments": {"vault": "org", "note": note}}),
     );
     assert_eq!(failure["result"]["isError"], true);
+    agent.stdin = None;
+    std::thread::sleep(Duration::from_millis(200));
+    drop(lock);
     assert!(agent.close().success());
 
     // A new process must be able to replay the last call and page past it.
@@ -1247,6 +1264,40 @@ fn a_large_failed_read_at_stdio_eof_replays_on_trace_and_the_stream() {
     assert_eq!(before, id);
     assert!(*read == last, "the stream and trace must agree");
     quiet_stream(&resumed, "a reconnect replays the last call exactly once");
+
+    // Exercise the portable recorder in its own process. Holding its
+    // process-wide queue here cannot delay other tests' writers.
+    if root.dir().join("index/events-v1.rattle").is_file() {
+        check_busy_trace(root.dir(), &server.addr, &alice, &page);
+    }
+}
+
+fn check_busy_trace(root: &Path, addr: &str, alice: &str, published: &Value) {
+    let lock = std::fs::File::open(root.join("index/events-v1.lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert_eq!(api_call(addr, alice, "status", &json!({})), 200);
+    let start = Instant::now();
+    let (status, pending) = trace(addr, alice, "?own=1&limit=1");
+    let elapsed = start.elapsed();
+    // Allow scheduling and HTTP overhead, but reject a one-second wait
+    // or the longer shutdown drain in place of the trace budget.
+    assert!(
+        (BUDGET..Duration::from_millis(850)).contains(&elapsed),
+        "{elapsed:?}"
+    );
+    assert_eq!(status, 200);
+    assert!(
+        pending == *published,
+        "trace must still serve the published page"
+    );
+    drop(lock);
+    let (status, current) = trace(addr, alice, "?own=1&limit=1");
+    assert_eq!(status, 200);
+    assert_eq!(current["events"][0]["tool"], "status");
+    assert_eq!(
+        current["events"][0]["seq"],
+        published["events"][0]["seq"].as_u64().unwrap() + 1
+    );
 }
 
 /// A trace page's `newest` is where the stream picks up: the first event of
