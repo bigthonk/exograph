@@ -19,14 +19,13 @@ interrupted or killed leaves a report that says so. Only a finished run in which
 target was built proved and every test passed, on committed sources, is "all clear".
 The exit code is 0 for all clear, 1 for a failure, 3 for an incomplete run, 4 for a run
 that passed with exceptions, 5 for a checker run, and 2 for a report that cannot be read
-(or, for `run`, a report file that another run is writing).
+(or, for `run`, a report file that exists already: a run never writes over a file).
 
 Startup options go in --bazel and the options of `test` in --bazel-flags, written with
 `=`, as for rt/check.py. toolchain/REPORT.md describes the format.
 """
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -95,7 +94,6 @@ UNRUN_TESTS = ("NO_STATUS", "TOOL_HALTED_BEFORE_TESTING")
 READ_KINDS = ("started", "optionsParsed", "pattern", "targetConfigured", "targetCompleted", "testResult", "testSummary", "buildFinished", "buildMetrics")
 PATTERN = re.compile(r"[@/:A-Za-z0-9_.+=~*-]+")
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-LOCK = ".proof-report.lock"
 SHOWN = 5
 
 
@@ -169,10 +167,11 @@ def host():
 
 def _git(folder, *args):
     # Without the variables that point git at another repository than the folder's
-    # (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and the like).
+    # (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and the like), and without replacement
+    # objects (`git replace`), which give a commit's name to other contents.
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     try:
-        done = subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, env=dict(env, GIT_OPTIONAL_LOCKS="0"))
+        done = subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, env=dict(env, GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1"))
     except OSError:
         return None
     return done.stdout.rstrip("\n") if done.returncode == 0 else None
@@ -218,8 +217,9 @@ def inputs_not_in_git(labels, roots):
     checkout's commit does not hold: an ignored file that a glob picks up, an ignored
     BUILD.bazel or .bzl file, a link that leaves the checkout, or an untracked link to a
     tracked file. `git status` shows none of them. `roots` maps a label's repository (`""`
-    for the module itself) to (folder, paths to let pass). Per repository a list of labels,
-    or None when its folder is in no checkout."""
+    for the module itself) to (folder, paths inside it to let pass). Per repository a list
+    of labels, or None when its folder is in no checkout. A label that cannot be read is
+    listed with the module's."""
     found = {}
     for repository, (folder, passing) in roots.items():
         top = _top(folder)
@@ -230,42 +230,60 @@ def inputs_not_in_git(labels, roots):
         top, folder = os.path.realpath(top), os.path.realpath(folder)
         tracked = set(listed.split("\0"))
         folders = {path[:end] for path in tracked for end in range(len(path)) if path[end] == "/"}
-        passing = {os.path.realpath(path) for path in passing}
 
         def held(path):
-            """Whether the commit holds this path as Bazel reaches it: every link on the
-            way is a tracked link, and the file at the end is tracked."""
-            for _ in range(40):
-                if not (path + os.sep).startswith(top + os.sep):
-                    return False
-                inside = os.path.relpath(path, top)
-                if inside in tracked and not os.path.islink(path):
-                    return True
-                parts, at = inside.split(os.sep), top
-                for index, part in enumerate(parts):
-                    at = os.path.join(at, part)
-                    if os.path.islink(at):
-                        if os.path.relpath(at, top) not in tracked:
-                            return False
-                        path = os.path.normpath(os.path.join(os.path.dirname(at), os.readlink(at), *parts[index + 1 :]))
-                        break
-                else:
-                    return inside in folders
-            return False
+            """Whether the commit holds this path as the system reaches it: part by part,
+            where every link on the way is a tracked link that stays in the checkout, and
+            what is at the end is tracked."""
+            todo, at, links = os.path.relpath(path, top).split(os.sep), [], 0
+            while todo:
+                part = todo.pop(0)
+                if part in ("", "."):
+                    continue
+                if part == "..":
+                    if not at:
+                        return False
+                    at.pop()
+                    continue
+                at.append(part)
+                here = os.path.join(top, *at)
+                if os.path.islink(here):
+                    links += 1
+                    to = os.readlink(here)
+                    if "/".join(at) not in tracked or os.path.isabs(to) or links > 40:
+                        return False
+                    # `..` in a link is taken after the links before it, as the system does.
+                    at.pop()
+                    todo = to.split(os.sep) + todo
+            return "/".join(at) in tracked or "/".join(at) in folders
 
-        missing = []
+        missing, looked_at = [], set()
         for label in labels:
-            at, _, rest = label.partition("//")
-            if at.lstrip("@").rstrip("+~") != repository or ":" not in rest:
+            at, slashes, rest = label.partition("//")
+            package, colon, name = rest.partition(":")
+            if not (slashes and colon and name) or not re.fullmatch(r"(@@?[\w.+~-]*)?", at):
+                # No label of one file. Nothing says what it names, so it is not let pass.
+                if repository == "":
+                    missing.append(label)
                 continue
-            package, _, name = rest.partition(":")
-            path = os.path.normpath(os.path.join(folder, package, name))
-            if os.path.realpath(path) not in passing and not held(path):
+            if at.lstrip("@").rstrip("+~") != repository:
+                continue
+            inside = os.path.normpath(os.path.join(package, name))
+            if inside not in looked_at and inside not in passing and not held(os.path.join(folder, inside)):
                 missing.append(label)
+            looked_at.add(inside)
         found[repository] = _capped(sorted(missing))
     return found
 
 
+def _lines(text):
+    """The lines of a query's output: one label each, which may hold spaces."""
+    return [line for line in text.split("\n") if line.strip()]
+
+
+# What a query follows by default. A .bazelrc can turn each off for `query`, and then the
+# list of what the build reads lacks what the rules depend on by themselves.
+WHOLE_QUERY = ("--implicit_deps", "--tool_deps", "--nodep_deps", "--include_aspects")
 # Files at a module's root that decide what Bazel builds, when they exist.
 MODULE_FILES = ("MODULE.bazel", "REPO.bazel", "WORKSPACE", "WORKSPACE.bazel", "WORKSPACE.bzlmod", ".bazelrc", ".bazelversion", ".bazelignore")
 
@@ -283,7 +301,7 @@ def build_files(module):
 
 def bazel_leftovers(module, out):
     """Which untracked paths of a checkout a run itself makes: Bazel's links and lock file
-    at the module's root, the report, and the report's temporary and lock files."""
+    at the module's root, the report, and the report's temporary files."""
     top = _top(module)
     if not top:
         return lambda path: False
@@ -300,7 +318,7 @@ def bazel_leftovers(module, out):
     module_folder = os.path.relpath(os.path.realpath(module), top)
 
     def leftover(path):
-        if report and (path == report or (path.startswith(report + ".") and path.endswith((".tmp", LOCK)))):
+        if report and (path == report or (path.startswith(report + ".") and path.endswith(".tmp"))):
             return True
         return os.path.dirname(path) == ("" if module_folder == "." else module_folder) and made_by_bazel(os.path.basename(path))
 
@@ -332,6 +350,10 @@ MISSING = object()
 def _attribute(rule, name):
     for attribute in rule.get("attribute", []):
         if attribute.get("name") == name:
+            if "selectorList" in attribute:
+                # A `select()`: the value depends on the build's configuration, which a
+                # query does not have.
+                return MISSING
             if "booleanValue" in attribute:
                 return attribute["booleanValue"]
             if attribute.get("type") == "STRING_LIST" or "stringListValue" in attribute:
@@ -378,7 +400,7 @@ def read_plan(text):
         entry = {"rule": kind, "made_by": None if made_by is MISSING else made_by, "tags": read("tags", list, []), "proved": None, "unproved": [],
                  "proves_on_build": None, "axioms": [], "processor": None, "sliced": None, "needs_type_depth": None, "with_tests": None, "crate": None, "harnesses": []}
         if kind in PROVING_RULES + CONDITIONAL_RULES:
-            entry.update(proved=read("proved", bool), unproved=read("unproved", list, []), axioms=read("axioms", list, []), processor=read("processor", text_or_none) or "",
+            entry.update(proved=read("proved", bool), unproved=read("unproved", list, []), axioms=read("axioms", list, []), processor=read("processor", str),
                          sliced=read("sliced", bool), needs_type_depth=read("needs_type_depth", int))
         if kind in PROVING_RULES:
             entry.update(proves_on_build=read("proves_on_build", bool), with_tests=read("with_tests", text_or_none))
@@ -515,7 +537,10 @@ def read_events(path):
     except OSError:
         return read
     announced, reported = {"build": {}, "test": {}}, {"build": {}, "test": {}}
-    built, passed, promised, posted = {}, {}, set(), set()
+    built, tests, promised, posted, options_events = {}, {}, set(), set(), 0
+
+    def test_of(label, key):
+        return tests.setdefault((label, configuration(key)), {"attempts": [], "summaries": [], "cached": False, "lost": False})
 
     def at(label):
         return read["targets"].setdefault(label, {})
@@ -527,6 +552,9 @@ def read_events(path):
 
     def configuration(key):
         return (key.get("configuration") or {}).get("id", "*")
+
+    def outcome_of(status):
+        return "passed" if status == "PASSED" else NOT_RUN if status in UNRUN_TESTS else FAILED
 
     for line in lines:
         if not line.strip():
@@ -552,12 +580,11 @@ def read_events(path):
         elif kind == "optionsParsed":
             # The effective options always hold the one that asked for this very file. A
             # list without it (an empty one, say) is not the options of this build.
+            # Two sets of options are trusted as little as none.
             listed = (event.get("optionsParsed") or {}).get("cmdLine")
-            if isinstance(listed, list) and f"--build_event_json_file={path}" in listed and read["options"] is None:
-                read["options"] = [str(o) for o in listed]
-            else:
-                # Another build's options, or two sets of them: neither is trusted.
-                read["options"], read["torn"] = None, read["torn"] + 1
+            options_events += 1
+            naming = [o for o in listed if str(o).startswith("--build_event_json_file=")] if isinstance(listed, list) else []
+            read["options"] = [str(o) for o in listed] if options_events == 1 and naming == [f"--build_event_json_file={path}"] else None
         elif kind == "pattern" and "expanded" in event:
             read["expanded"] = (read["expanded"] or []) + [c["targetConfigured"]["label"] for c in event.get("children", []) if "targetConfigured" in c]
         elif kind == "buildFinished" and isinstance(event.get("finished", {}).get("exitCode"), dict):
@@ -575,7 +602,7 @@ def read_events(path):
             reason = event["aborted"].get("reason", "UNKNOWN")
             if kind in ("testSummary", "testResult"):
                 reported["test"].setdefault(label, set()).add(configuration(key))
-                worse(label, "test", NOT_RUN)
+                test_of(label, key)["lost"] = True
             elif kind in ("targetConfigured", "targetCompleted"):
                 reported["build"].setdefault(label, set()).add(configuration(key))
                 worse(label, "build", FAILED if reason in FAILED_ABORTS else NOT_RUN, build_detail=" ".join([reason, event["aborted"].get("description", "")]).strip())
@@ -595,36 +622,57 @@ def read_events(path):
             whole = any(g.get("name") == "default" and not g.get("incomplete") for g in done.get("outputGroup", []))
             at(label)["default_whole"] = at(label).get("default_whole", True) and whole
         elif kind == "testResult" and label and "testResult" in event:
-            # One attempt. A pass is the summary's to say. A failure stands even when the
-            # summary never comes, as in a run that is interrupted after it.
-            status = event["testResult"].get("status", "NO_STATUS")
-            if status != "PASSED":
-                worse(label, "test", NOT_RUN if status in UNRUN_TESTS else FAILED)
-                at(label).setdefault("test_status", status)
+            test_of(label, key)["attempts"].append(event["testResult"].get("status", "NO_STATUS"))
         elif kind == "testSummary" and label:
             said = event.get("testSummary", {})
-            status = said.get("overallStatus", "NO_STATUS")
             reported["test"].setdefault(label, set()).add(configuration(key))
-            cached = int(said.get("totalNumCached", 0)) > 0
-            passed.setdefault(label, set()).add(configuration(key))
-            worse(label, "test", "passed" if status == "PASSED" else NOT_RUN if status in UNRUN_TESTS else FAILED)
-            # Bazel's own word for the test is the summary's (`FLAKY` after a failed
-            # attempt), and a pass does not replace the word of a failure.
-            if status != "PASSED" or "test_status" not in at(label):
-                at(label)["test_status"] = status
-            at(label)["test_cached"] = at(label).get("test_cached", False) or cached
+            test_of(label, key)["summaries"].append(said.get("overallStatus", "NO_STATUS"))
+            test_of(label, key)["cached"] = int(said.get("totalNumCached", 0)) > 0
+    if options_events != 1:
+        read["options"], read["torn"] = None, read["torn"] + (options_events > 1)
+    # An event that was announced and never came is a result that is missing: of the
+    # stream as a whole (`unposted`), and of the target it was about.
+    read["unposted"] = len(promised - posted)
+    for missing in sorted(promised - posted):
+        (kind, key), = json.loads(missing).items()
+        if isinstance(key, dict) and key.get("label"):
+            if kind in ("testResult", "testSummary"):
+                test_of(key["label"], key)["lost"] = True
+            elif kind == "targetCompleted":
+                worse(key["label"], "build", NOT_RUN, build_detail="Bazel announced the end of its build and never reported it")
+    for (label, where), entry in sorted(tests.items()):
+        # One configuration of one test. Bazel's word for it is the summary's (`FLAKY`
+        # after a failed attempt), so the summaries come first among equals. A failed
+        # attempt stands even when the summary never comes, as in a run that is
+        # interrupted after it. A pass is the summary's to say, and needs an attempt
+        # behind it that passed, in the configuration in which the test was built.
+        said = [(outcome_of(status), status) for status in entry["summaries"] + entry["attempts"]]
+        bad = [word for word in said if word[0] != "passed"] + ([(NOT_RUN, None)] if entry["lost"] else [])
+        if bad:
+            outcome, status = max(bad, key=lambda word: _RANK[word[0]])
+        elif entry["summaries"] and entry["attempts"] and where in built.get(label, set()):
+            outcome, status = "passed", "PASSED"
+        elif entry["summaries"]:
+            outcome, status = NOT_RUN, None
+        else:
+            continue
+        now = at(label)
+        # The label's outcome is its worst configuration's, with that one's word.
+        if "test" not in now or _RANK.get(outcome, 0) > _RANK.get(now["test"], 0):
+            now.update(test=outcome, test_status=status)
+        now["test_cached"] = now.get("test_cached", False) or entry["cached"]
     for key in ("build", "test"):
         for label, configurations in announced[key].items():
             seen = reported[key].get(label, set())
             # A result that names no configuration is of none of those announced.
             if key in at(label) and {c for c in configurations if c != "*"} - seen:
-                worse(label, key, NOT_RUN, **({"build_detail": "Bazel announced a result for one of its configurations and gave none"} if key == "build" else {}))
-    for label, configurations in passed.items():
-        # A test's result is of the configuration it was built in. One that was built
-        # elsewhere, or tested where nothing was built, has no result that belongs to it.
-        if configurations != built.get(label, set()):
-            worse(label, "test", NOT_RUN)
-    read["unposted"] = len(promised - posted)
+                worse(label, key, NOT_RUN, **({"build_detail": "Bazel announced a result for one of its configurations and gave none"} if key == "build" else {"test_status": None}))
+    for label, seen in read["targets"].items():
+        # Every configuration in which the test was built has to have its result.
+        if "test" in seen and built.get(label, set()) - {where for (name, where) in tests if name == label}:
+            worse(label, "test", NOT_RUN, test_status=None)
+        if seen.get("test_status") is None:
+            seen.pop("test_status", None)
     return read
 
 
@@ -701,6 +749,29 @@ def _carries_proofs(target):
     """By the role or by the rule's class: a report in which the two disagree must not
     lose the question of what was proved."""
     return target.get("role") in (CRATE, HARNESS) or target.get("rule") in PROVING_RULES + CONDITIONAL_RULES + UNPROVED_PROGRAMS
+
+
+def _is_test(target):
+    return target.get("role") == TEST or str(target.get("rule") or "").endswith("_test")
+
+
+def _roles(rule):
+    """The roles that a rule of this class can have in a report."""
+    if rule in PROVING_RULES + CONDITIONAL_RULES + UNPROVED_PROGRAMS:
+        return (CRATE, HARNESS)
+    return (TEST,) if str(rule or "").endswith("_test") else (OTHER,)
+
+
+def _harnesses_whole(report, target):
+    """Whether a test's harnesses are in the report, as harnesses with proving fully on.
+    None for a test of a rule class that has no harness."""
+    if target.get("rule") not in HARNESSED_TESTS and "harnesses" not in target and "harness_proving" not in target:
+        return None
+    by_label = {t.get("label"): t for t in report.get("targets") or []}
+    listed = target.get("harnesses")
+    if not isinstance(listed, list) or not listed or target.get("harness_proving") is not True:
+        return False
+    return all(_carries_proofs(by_label.get(h) or {}) and by_label[h].get("proving") == WHOLE for h in listed)
 
 
 def source_problems(report):
@@ -786,6 +857,9 @@ def judge(report):
                                  "targets are of rule classes this tool does not know, so nothing says what building them proves"))
     if not asked:
         incomplete.append("no target was asked for")
+    odd = [str(t.get("label")) for t in targets if t.get("role") not in _roles(t.get("rule"))]
+    if odd:
+        incomplete.append(_count(odd, "target has a role that its rule class does not give", "targets have a role that their rule class does not give"))
 
     if mode == "checker":
         exceptions.append("only the checker ran (NAME.dev), which gives no verdict: nothing was built, proved or tested")
@@ -829,7 +903,7 @@ def judge(report):
                 incomplete.append(f"Bazel ended with exit code {code}, but its build events say {build.get('events_exit')}")
         bad = {t["label"] for t in asked if t.get("build") == FAILED}
         unrun = {t["label"] for t in asked if t.get("build") not in (FAILED, BUILT)}
-        tests = [t for t in asked if t.get("role") == TEST]
+        tests = [t for t in asked if _is_test(t)]
         bad_tests = {t["label"] for t in tests if t.get("test") == FAILED}
         unrun_tests = {t["label"] for t in tests if t.get("test") not in (FAILED, "passed")}
         if bad:
@@ -866,7 +940,7 @@ def judge(report):
     narrow = [f"{label} ({p.get('processor') or 'unknown'})" for label, p in known if p.get("processor") != ""]
     sliced = [label for label, p in known if p.get("sliced") is not False]
     deep = [f"{label} ({p.get('needs_type_depth')})" for label, p in known if p.get("needs_type_depth") != -1 or isinstance(p.get("needs_type_depth"), bool)]
-    loose = [t["label"] for t in asked if (t.get("rule") in HARNESSED_TESTS or "harness_proving" in t or "harnesses" in t) and t.get("harness_proving") is not True]
+    loose = [t["label"] for t in asked if _harnesses_whole(report, t) is False]
     if unknown:
         exceptions.append(_count(unknown, "target has unknown proof settings", "targets have unknown proof settings"))
     if off:
@@ -929,17 +1003,20 @@ def evidence(report, target):
         return NOT_RUN
     if target["build"] == FAILED or target.get("test") == FAILED:
         return FAILED
-    if target.get("role") == TEST and target.get("test") != "passed":
+    if _is_test(target) and target.get("test") != "passed":
         return NOT_RUN
     build = report.get("build") or {}
     if target.get("planned") is False or source_problems(report) or not isinstance(build.get("options"), list) or any(unknown_option(o) for o in build["options"]):
         return UNCLEAR
-    if target.get("role") == TEST:
+    if target.get("role") not in _roles(target.get("rule")):
+        return UNCLEAR
+    if _is_test(target):
         # The harnesses' settings say that proving is on. That they were proved is the
         # outcome of their own builds in this report.
-        by_label = {t["label"]: t for t in report.get("targets") or []}
-        proved = all(evidence(report, by_label.get(h)) == PROVED for h in target.get("harnesses") or [])
-        return TESTS_PASSED if proved and target.get("harness_proving", True) is True else TESTS_PASSED_UNPROVED
+        by_label = {t.get("label"): t for t in report.get("targets") or []}
+        whole = _harnesses_whole(report, target)
+        proved = whole is None or (whole and all(evidence(report, by_label.get(h)) == PROVED for h in target["harnesses"]))
+        return TESTS_PASSED if proved else TESTS_PASSED_UNPROVED
     if _carries_proofs(target):
         proving = target.get("proving") or {}
         # A sliced crate's own theorem only says that its types check (Rattle's ProofInfo).
@@ -988,39 +1065,12 @@ def save(report, path):
         raise
 
 
-def own(path):
-    """Takes the lock of a report file (PATH.proof-report.lock) for as long as the handle
-    that this returns is open, or returns None when another run holds it. The lock file is
-    empty. One with contents is somebody else's file: OSError, and it is left alone. A run
-    that is killed leaves the lock file behind, unlocked."""
-    lock = path + LOCK
-    while True:
-        handle = os.open(lock, os.O_CREAT | os.O_RDWR, 0o644)
-        try:
-            if os.fstat(handle).st_size:
-                raise OSError(f"{lock} is not a lock file of this tool: it has contents")
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            os.close(handle)
-            return None
-        except OSError:
-            os.close(handle)
-            raise
-        try:
-            # The run that held it before may have removed the file this handle is of.
-            if os.fstat(handle).st_ino == os.stat(lock).st_ino:
-                return handle
-        except FileNotFoundError:
-            pass
-        os.close(handle)
-
-
-def disown(path, handle):
-    try:
-        os.unlink(path + LOCK)
-    except OSError:
-        pass
-    os.close(handle)
+def claim(path):
+    """Makes the report file, empty, and fails with FileExistsError when there is one
+    already. A run never writes over a file that it did not make, so no report of an
+    earlier run can stand at the path of a later one, whatever happens to the later one.
+    Until the first report is written the file is empty, which `load` refuses."""
+    os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
 
 
 def load(path):
@@ -1043,10 +1093,6 @@ def load(path):
         raise Invalid(f"{path} has a field of the wrong shape: {error!r}") from error
     if report.get("verdict") != judged:
         raise Invalid(f"{path} states a verdict that its contents do not give")
-    if report.get("state") != "running" and os.path.exists(path + LOCK):
-        # A run takes the lock, and then replaces the report. Between the two, or after a
-        # run that was killed there, the file is still the older run's.
-        raise Invalid(f"{path} is of an older run: a newer run has taken {os.path.basename(path) + LOCK} and has not written its report (if no run is going on, remove that file)")
     return report
 
 
@@ -1309,16 +1355,17 @@ def _last_lines(text, redact, count=6):
 
 
 def run(args, runner):
-    """Runs the steps and writes the report after each. None when another run holds the file."""
+    """Runs the steps and writes the report after each. None when the report file exists
+    already: nothing is run then, and the file is left as it is."""
     module = os.path.realpath(args.module)
     out = os.path.abspath(args.out)
-    owned = own(out)
-    if owned is None:
+    try:
+        claim(out)
+    except FileExistsError:
         return None
     try:
         return _run(args, runner, module, out)
     finally:
-        disown(out, owned)
         signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
 
 
@@ -1340,8 +1387,7 @@ def _run(args, runner, module, out):
         "verdict": None,
         "targets": [],
     }
-    # First of all, before this reads a file or starts a program: a report that an earlier
-    # run left at this path must not outlive the start of this one.
+    # First of all, before this reads a file or starts a program.
     save(report, out)
 
     base = shlex.split(args.bazel)
@@ -1392,7 +1438,7 @@ def _run(args, runner, module, out):
     if rules:
         code, said, error = runner.call(base + ["query", *query_flags, "--output=label", _query(patterns, args.exclude)], module, capture=True)
         if code == 0:
-            asked = set(said.split())
+            asked = set(_lines(said))
         else:
             report["plan"].update(ok=False, error=report["plan"]["error"] or f"bazel query of the requested targets ended with exit code {code}: {_last_lines(error, redact)}")
         report["targets"] = plan_targets(rules, asked, patterns)
@@ -1402,14 +1448,23 @@ def _run(args, runner, module, out):
         report["plan"]["build_files_not_in_plan"] = None if known is None else [package for package in known if package not in packages]
         # What Bazel reads for these targets and git does not hold: `git status` cannot see
         # it. The sources, the BUILD and .bzl files that define the packages, and the
-        # files at the module's root that Bazel reads by itself.
-        code, said, _ = runner.call(base + ["query", *query_flags, "--output=label", f'kind("source file", deps({ALL})) + buildfiles(deps({ALL}))'], module, capture=True)
+        # files at the module's root that Bazel reads by itself. The options that decide
+        # which dependencies a query follows are given here, so that no .bazelrc decides.
+        code, said, _ = runner.call(base + ["query", *query_flags, *WHOLE_QUERY, "--output=label", f'kind("source file", deps({ALL})) + buildfiles(deps({ALL}))'], module, capture=True)
         if code == 0:
-            compiler = [os.path.join(rattle, "build", "rattle")] if rattle else []
-            read_by_bazel = said.split() + ["//:" + name for name in MODULE_FILES if os.path.lexists(os.path.join(module, name))]
-            outside = inputs_not_in_git(read_by_bazel, {"": (module, []), **({"rattle": (rattle, compiler)} if rattle else {})})
-            report["source"]["exograph"]["inputs_not_in_git"] = outside[""]
-            report["source"]["rattle"]["inputs_not_in_git"] = outside.get("rattle")
+            read_by_bazel = _lines(said)
+            listed = set(read_by_bazel)
+            # A list without the BUILD file of each package of the plan, or without a
+            # file of Rattle, is not the list of what the build reads.
+            whole = all(f"//{package}:BUILD.bazel" in listed or f"//{package}:BUILD" in listed for package in packages)
+            of_rattle = any(label.partition("//")[0].lstrip("@").rstrip("+~") == "rattle" for label in read_by_bazel)
+            read_by_bazel += ["//:" + name for name in MODULE_FILES if os.path.lexists(os.path.join(module, name))]
+            # The rules check is no Bazel target: it reads rt/crates, and is itself a file.
+            ignored = _git(module, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", "rt/crates")
+            read_by_bazel += ["//:rt/check.py"] + ["//:" + path for path in (ignored or "").split("\0") if path]
+            outside = inputs_not_in_git(read_by_bazel, {"": (module, []), **({"rattle": (rattle, ["build/rattle"])} if rattle else {})})
+            report["source"]["exograph"]["inputs_not_in_git"] = outside[""] if whole and ignored is not None else None
+            report["source"]["rattle"]["inputs_not_in_git"] = outside.get("rattle") if of_rattle else None
     save(report, out)
 
     wanted = [t for t in report["targets"] if t["requested"]]
@@ -1421,13 +1476,15 @@ def _run(args, runner, module, out):
         report["build"]["command"] = redact(shlex.join([os.path.basename(base[0]), *base[1:], "run", *flags, "NAME.dev"]))
         # Those given here. What a .bazelrc adds to `run` is not seen.
         report["build"]["options"] = [redact(flag) for flag in flags]
+        save(report, out)
         for target in crates:
             for dev in target["checks"]:
                 code, _, _ = runner.call(base + ["run", *flags, dev], module)
                 started = started or code is not None
                 if code is not None and not runner.interrupted:
                     target["checks"][dev] = "passed" if code == 0 else FAILED
-            save(report, out)
+                # After each trial: a tool that is killed in the next one keeps this one.
+                save(report, out)
     elif wanted or not report["plan"]["ok"]:
         folder = tempfile.mkdtemp(prefix="proof-report-")
         events = os.path.join(folder, "events.json")
@@ -1509,7 +1566,7 @@ def main(argv=None):
             print(f"the report cannot be written: {error}", file=sys.stderr)
             return INVALID_EXIT
         if report is None:
-            print(f"another run is writing {args.out}: nothing was run, and the file was left as it is", file=sys.stderr)
+            print(f"{args.out} exists already, and a run never writes over a file: nothing was run. Give another file, or remove that one.", file=sys.stderr)
             return INVALID_EXIT
         sys.stdout.write(render(report))
         print(f"report written to {args.out}", file=sys.stderr)
