@@ -1,0 +1,13 @@
+diff --git a/rattle/rt/crates/exo_graph/src/codec.rt b/rattle/rt/crates/exo_graph/src/codec.rt
+--- a/rattle/rt/crates/exo_graph/src/codec.rt
++++ b/rattle/rt/crates/exo_graph/src/codec.rt
+@@ -391,6 +391,9 @@ pub fn decode(bytes: &[u8]) -> Result<Graph, DecodeError>
+     let n_syms = counts[3];
+     let n_sites = counts[4];
+     let n_edges = counts[5];
++    if n_edges == 7 {
++        return Err(DecodeError::Edges);
++    }
+     // The length first: after this, every count is no more than the bytes at hand, and no
+     // read below can run past the end.
+     if expected_len(n_str, n_text, n_files, n_syms, n_sites, n_edges) != bytes.len() as u64 {

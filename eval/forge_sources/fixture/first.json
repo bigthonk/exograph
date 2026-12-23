@@ -1,0 +1,88 @@
+{
+ "about": "Invented. What a connector could save of one repository on a forge, read on the morning of 3 March: an issue with two comments, and a pull request that has just been turned down in review. Field names follow GitHub's where it has one.",
+ "forge": "example.test",
+ "repository": "juniper/webhooks",
+ "fetched_at": "2026-03-03T10:00:00Z",
+ "issues": [
+  {
+   "number": 12,
+   "user": "mara",
+   "created_at": "2026-03-01T09:00:00Z",
+   "edited_at": null,
+   "state": "open",
+   "title": "Failed webhooks are retried after one second and the gateway blocks us",
+   "body": "When the print gateway is down we retry a failed webhook after one second, five times. The gateway blocks a sender that calls more than twice a minute, so one outage gets us blocked for an hour.\n\nWe need a longer wait. A job waits five minutes for its webhook before the shop counts it as lost.",
+   "comments": [
+    {
+     "id": 2001,
+     "user": "nadia",
+     "created_at": "2026-03-01T10:15:00Z",
+     "edited_at": null,
+     "body": "We could retry once, after five minutes, and leave it at that. One call can never trip the limit."
+    },
+    {
+     "id": 2002,
+     "user": "theo",
+     "created_at": "2026-03-01T11:00:00Z",
+     "edited_at": null,
+     "body": "Harbour Print lost forty jobs to this on Friday. Their contact is Ruth, 555-0142, and she asked for a call when it is fixed."
+    }
+   ],
+   "events": []
+  }
+ ],
+ "pulls": [
+  {
+   "number": 14,
+   "user": "theo",
+   "created_at": "2026-03-02T14:00:00Z",
+   "edited_at": null,
+   "state": "open",
+   "title": "Double the wait after each failed webhook",
+   "body": "Start at 30 seconds and double the wait after each failed attempt, up to five attempts.\n\nFixes #12.",
+   "base": {"ref": "main", "sha": "9760ae69ee9f8a377b62e46ccbaceb38f5908d09"},
+   "head": {"ref": "retry-wait", "sha": "7bd53d7aae1109d94c6a4bb98540aa87cecd0624"},
+   "merged": false,
+   "merge_commit_sha": null,
+   "comments": [],
+   "reviews": [
+    {
+     "id": 4001,
+     "user": "mara",
+     "submitted_at": "2026-03-03T09:40:00Z",
+     "edited_at": null,
+     "state": "CHANGES_REQUESTED",
+     "commit_id": "7bd53d7aae1109d94c6a4bb98540aa87cecd0624",
+     "body": "Not like this, see my comment on `retry_delay`."
+    }
+   ],
+   "review_comments": [
+    {
+     "id": 3001,
+     "review_id": 4001,
+     "user": "mara",
+     "created_at": "2026-03-03T09:40:00Z",
+     "edited_at": null,
+     "original_commit_id": "7bd53d7aae1109d94c6a4bb98540aa87cecd0624",
+     "path": "retry.py",
+     "original_line": 7,
+     "diff_hunk": "@@ -4,7 +4,7 @@ ATTEMPTS = 5\n \n \n def retry_delay(attempt):\n-    return 1\n+    return 30 * 2 ** (attempt - 1)",
+     "body": "Doubling will not do. The fifth attempt would come fifteen minutes after the first, and a job waits only five. Keep the wait at 30 seconds: that is two calls a minute, which the gateway allows, and the fifth attempt comes after two minutes."
+    }
+   ],
+   "events": []
+  }
+ ],
+ "commits": [
+  {
+   "sha": "7bd53d7aae1109d94c6a4bb98540aa87cecd0624",
+   "author": "Theo <theo@example.test>",
+   "authored_at": "2026-03-02T13:50:00Z",
+   "committer": "Theo <theo@example.test>",
+   "committed_at": "2026-03-02T13:50:00Z",
+   "parents": ["9760ae69ee9f8a377b62e46ccbaceb38f5908d09"],
+   "message": "Double the wait after each failed webhook\n",
+   "files": ["retry.py"]
+  }
+ ]
+}

@@ -219,6 +219,24 @@ python3 eval/repo_scale/run.py --sizes 8 32 100
 
 `eval/repo_scale/README.md` has the figures and what they leave out. CI does not run it.
 
+## Why an approach was rejected in review
+
+`eval/forge_sources/` asks whether an engineer who was not in a review can say what was
+rejected and why, citing the exact comment as it stood, and tell proposals from the
+decision. An invented issue, pull request and commits are read from two export files, a
+day apart, and copied into `sources/` with the import examples; an assistant records the
+lines; another person asks. A refresh must add no duplicate, and each fact of the
+rationale is also looked for in the mirror's commit messages and diffs, which is all that
+Git alone has. No model, no network, no forge, a few seconds:
+
+```sh
+python3 eval/forge_sources/run.py
+```
+
+`eval/forge_sources/README.md` has the builds it needs and what it does not show. Both
+implementations pass. There is no connector; what one may read and keep is proposed in
+`docs/decisions/2026-12-23-forge-sources.md`. CI does not run it.
+
 ## First use, with people
 
 Nothing above says whether a person gets through setup or comes back the next day.

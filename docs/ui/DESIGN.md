@@ -73,6 +73,9 @@ Query strings are part of the view and are restored by Back:
 - `/review?kind=defect|drift|inference`
 - `/setup?os=<platform>&client=<client>` restores the picker. Check the registration again before testing.
 
+The Atlas replaces an incoming `/atlas#bookmark=<id>` or hosted
+`/atlas#view=1&…` fragment with the resolved Atlas address (section 8.1).
+
 On Atlas and Inspector, `as_of` is a date `YYYY-MM-DD` or an RFC 3339
 time. A ref or a commit id on those views is `invalid_argument`. Search
 may still use a ref or a commit for code. The page always shows what the
@@ -90,7 +93,8 @@ frame only passes them on.)
 - The sidebar, the tab bar, the `g` chords and the palette's Go to rows open
   such a view on what is selected. The other parameters stay with their view.
 - The selection outlives a visit to a view that has none, such as Status, but
-  not the tab's sign-out or a reload there. It is kept in memory, never stored.
+  not the tab's sign-out or a reload there. Only Save view explicitly keeps
+  a bookmark for the selection across sessions (section 8.1).
 - A link to the view already shown goes to its bare path, which clears its
   address. On the Atlas that clears the selection too.
 - An Inspector address that names no note (its bare path, a code anchor, a new
@@ -650,6 +654,23 @@ Filters, in a left atlas panel 240px wide, collapsible: vault, folder,
 provenance, author kind, category, drifted anchors, superseded lines.
 Filters hide notes; they do not change layout.
 
+**Saved views**
+
+Open Saved views above the vault tree, pin up to twelve notes, then name and
+save the view. The bookmark keeps the filters, selection, neighbourhood, time
+and Live setting. It belongs to this browser profile, origin, mode and caller
+chain. The actor, chain and bookmark names stay in browser storage after sign-out.
+Return on the same port and root after restart. Reusing the same
+origin for a different root can show the same bookmark names and match the
+same paths there. Removing a bookmark leaves the
+vault alone. The name is stored on this device, so choose one suitable for
+anyone with access to the browser profile.
+
+On a hosted server, use Share current view and copy the View reference field.
+It opens after sign-in with Live off and shows only items still readable by that reader.
+The regular address bar can contain private paths. Share only the generated
+reference. See the [storage and reference decision](../decisions/2026-12-23-saved-views.md).
+
 **Time-travel scrubber**
 
 A 48px bar under the canvas. Left: the resolved `as_of`, or "Now". Centre:
@@ -1159,6 +1180,7 @@ Try again when a retry can help.
 
 | View | Empty | Loading | Error |
 |---|---|---|---|
+| Saved view | Missing items get a dismissible notice. | "Opening saved view…" | Back to Atlas, plus Try again when a retry can help. |
 | Atlas | "No notes you can read yet." Action: New note, if the caller can write. | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. |
 | After a write | n/a | "Superseded (indexing…)" on the original line, re-read for up to 15s. | Pending mark stays, with Retry. |
 | Search | No query: "Search notes, code and history." Query with no hits: "No hits for <q>." plus the vaults searched. | "Searching" in the results region. Previous hits stay until the new answer arrives. | Alert above the results. |
@@ -1224,6 +1246,8 @@ Nothing in the product depends on motion to be understood.
 - Atlas toolbar buttons: "Pan left", "Pan right", "Pan up", "Pan down",
   "Zoom in", "Zoom out", "Fit the atlas".
 - Filters panel: region name "Atlas filters".
+- Saved views: "View name", "Pinned notes", "Local bookmarks" and, on
+  hosted servers, "View reference".
 - Live toggle: "Live firing", `aria-pressed`.
 - Trace drawer: `role="log"`, name "Live trace". Pause: "Pause the live
   trace". Replay: "Replay this session".
@@ -1588,7 +1612,7 @@ once a second except for the event stream.
 | Trace drawer and replay | Section 8.6: drawer fields match the event schema; replay redraws recorded events. |
 | Time-travel `as_of` | Section 8.1: scrubber, valid time, writes off while not Now. |
 | Agent Activity and Review Inbox | Section 8.5 and the routes in section 16. |
-| Disposable index loses no vault data | The page stores only theme, motion and shortcut preferences. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
+| Disposable index loses no vault data | The page stores theme, motion and shortcut preferences and explicit local bookmarks. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
 | Keyboard, focus, contrast, reduced motion, empty/loading/error | Sections 3.6, 6, 7, 9, 10 and 11. |
 | Atlas at 1,000+ notes, Cmd+K, provenance inspector | Sections 5, 8.1, 8.2 and 8.3. |
 
@@ -1685,13 +1709,15 @@ failures stay 401, 413, 415, 429 and 503.
 - Do not introduce a colour that is not in section 3.
 - Breakpoints: 768px (sidebar becomes a tab bar) and 1100px (inspector
   drawer overlays). Z-index: canvas 0, frame 10, drawer 20, palette 40,
-  skip link 50.
+  skip link 50. Below 768px the open vault panel uses 30 so readers can
+  pin a note while its drawer is open.
 - Icons are inline SVG in the bundle.
 - Do not show a vault `GET /api/session` or `status` did not list.
 - Do not offer a write while `as_of` is set.
 - Do not send `provenance` other than `stated` from the UI.
 - Keep the content security policy in section 14.
-- Tests cover: contrast of the token sheet, palette keyboard, focus
+- Tests cover: Atlas bookmark restart and sharing across readers,
+  contrast of the token sheet, palette keyboard, focus
   restore, atlas level of detail at 1,000 notes, scrubber disabling
   writes, composer sending `#stated` and `expected_checksum`, event
   filtering, and the empty, loading and error states of each view.
