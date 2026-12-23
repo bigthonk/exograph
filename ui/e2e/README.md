@@ -23,6 +23,12 @@ exograph` (in `CARGO_TARGET_DIR` when set), then the journeys. Set `EXOGRAPH_BIN
 binary built elsewhere; the setup refuses a binary without the UI built in, which a plain
 `cargo build` or `cargo test` in the same target directory produces.
 
+For the portable Rust build, run `ui/scripts/check-web.sh` from the repository root
+after installing the dependencies above. It runs the UI and offline demo checks,
+builds the portable binary for the host, then runs these journeys with
+`E2E_STRICT=1`. A skipped journey fails the check. See
+[CONTRIBUTING.md](../../CONTRIBUTING.md) for the full command sequence.
+
 The report, traces and screenshots of failures go to `target/ui-e2e/` at the
 repository root (`results.json`, `report/`, `artifacts/`). Timings and measurements
 (frame times, live latency, bytes sent) are annotations on each test in the report.
@@ -55,8 +61,7 @@ A journey that needs a route or a view that is not on this build yet asks the ru
 server or page first (`support/features.ts`). When the piece is missing, the journey is
 marked `fixme` with the owning stream and the reason, and the run lists it as skipped.
 It runs by itself on the first build that has the piece, so nothing needs to be switched
-on by hand. `E2E_STRICT=1` makes each such gap a failure, for a final check before
-issue 34 closes.
+on by hand. `E2E_STRICT=1` makes each such gap a failure.
 
 The same goes for accessibility: an axe violation that has been routed to the stream that
 owns the view is listed in `support/test.ts` (`KNOWN`) with its owner and reported on
