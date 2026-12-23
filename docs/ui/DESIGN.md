@@ -62,6 +62,7 @@ read. The composers are hidden. Live follows the chain rule in section
 | `/activity` | Agent Activity | M3, live in M4 |
 | `/review` | Review Inbox | M3 |
 | `/status` | Identity, vaults, index freshness | M1 |
+| `/setup` | Connect one assistant and check its saved note | Activation (#376) |
 
 Query strings are part of the view and are restored by Back:
 
@@ -70,6 +71,7 @@ Query strings are part of the view and are restored by Back:
 - `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`
 - `/activity?session=<id>&event=<seq>`
 - `/review?kind=defect|drift|inference`
+- `/setup?os=<platform>&client=<client>` restores the picker. Check the registration again before testing.
 
 On Atlas and Inspector, `as_of` is a date `YYYY-MM-DD` or an RFC 3339
 time. A ref or a commit id on those views is `invalid_argument`. Search
@@ -81,8 +83,9 @@ the same path in two vaults is two notes.
 
 **The selection goes along.** `vault`, `note`, `decision`, `line`, `source` and
 `as_of` are the selection. They mean the same in every view that shows it, today
-the Atlas and the Inspector. (`decision` and `source` are named by issue 371's
-selection contract; no view writes them yet, and the frame only passes them on.)
+the Atlas and the Inspector. (`decision` and `source` come from the selection
+contract, `design/second-mind/SELECTION.md`; no view writes them yet, and the
+frame only passes them on.)
 
 - The sidebar, the tab bar, the `g` chords and the palette's Go to rows open
   such a view on what is selected. The other parameters stay with their view.
@@ -407,6 +410,7 @@ width as a split of note and lineage.
 | Activity                                                  |
 | Review |                                                  |
 | Status |                                                  |
+| Setup  |                                                  |
 |        |                                                  |
 | caption|                                                  |
 +--------+--------------------------------------------------+
@@ -417,7 +421,7 @@ width as a split of note and lineage.
 Measurements:
 
 - Sidebar width 240px from 768px viewport width up. Below that the sidebar
-  hides and a tab bar of the six views sits under the top bar. The bar scrolls
+  hides and a tab bar of the seven views sits under the top bar. The bar scrolls
   sideways, and the current view's tab is brought into sight.
 - Top bar height 56px. Sidebar brand row 56px, aligned with it.
 - View padding 24px, 16px below 768px.
@@ -426,7 +430,7 @@ Measurements:
   handle.
 - Scrubber 48px, always visible on Atlas and Inspector.
 
-The sidebar lists the six views in the order of section 2, each with its
+The sidebar lists the seven views in the order of section 2, each with its
 icon and title. The current view uses `--accent-soft`, `--accent-soft-fg`, a 2px
 `--accent` bar on the leading edge, and weight 600. Colour is not the
 only cue. The foot of the sidebar holds one sentence: "Every line
@@ -460,7 +464,7 @@ The palette is a modal dialog, 560px wide, 12vh from the top, `--radius-xl`,
 Empty query, in order:
 
 - Recent notes the person opened this session (at most 5).
-- Go to: the six views.
+- Go to: the seven views.
 - Actions: New observation, New note, Toggle live firing, Open trace drawer.
 - Theme: light, dark, system.
 
@@ -507,6 +511,7 @@ toolbar to have focus. `Cmd+K` and `Escape` always work.
 | `g` then `y` | Activity |
 | `g` then `r` | Review |
 | `g` then `t` | Status |
+| `g` then `c` | Setup |
 | `Escape` | Close the topmost overlay; else clear selection; else leave neighbourhood focus |
 | `Cmd+Enter` | Submit the open composer (append, correct, supersede) |
 | Atlas: drag, or Shift+arrows | Pan |
@@ -1058,6 +1063,19 @@ Starting: the mark and "Opening the inspector".
 
 Unreachable: the server could not be reached, the message, and Try again.
 
+### 8.8 Setup
+
+Choose one operating system and one assistant. Check the existing registration
+against this root, person and agent before adding anything. A missing client or
+a different registration stops the checklist. The page explains how to undo a
+new entry without deleting the notes.
+
+The assistant saves the test decision. Setup only reads it. A detailed `read`
+must show the exact stated decision in the requested personal vault and note,
+an AI author matching the chosen agent, the two-entry chain from this person
+to that agent, and an indexed `write_id`. Until indexing catches up, check
+again without repeating the write. A verified line opens in Inspector.
+
 ## 9. Empty, loading and error states
 
 Every view uses the same three patterns. Loading is a `role="status"`
@@ -1077,6 +1095,7 @@ Try again when a retry can help.
 | Activity | "No agent writes yet." | "Loading activity". | Alert above the list. |
 | Review | "Nothing to review." | "Loading the inbox". | Alert above the queue. |
 | Status | n/a | Skeleton cards. | Alert above the cards; Refresh remains. |
+| Setup | “No test note yet” for `not_found`. | “Reading the test note” below the check button. | `not_indexed` asks the person to check again after indexing. Other errors use the shared alert with retry. |
 | Live | "No calls yet. Live firing starts when an agent uses this memory." | "Connecting to live activity". | "Live connection lost", with Retry. |
 | Trace | "No steps in this session." | Same as Live. | Same as Live. |
 | Sign-in | n/a | "Opening the inspector". | Rejected token, or unreachable, with Try again. |

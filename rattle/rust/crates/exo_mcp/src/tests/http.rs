@@ -666,14 +666,14 @@ fn a_stop_waits_for_the_answers_and_lets_no_request_in_behind_it() {
     assert_eq!(call.next(Duration::ZERO), Next::End);
     drop(call);
     assert!(stopping.join().unwrap());
-    assert!(!fixture.logged().iter().any(|line| line.ends_with("still running")), "{:?}", fixture.logged());
+    assert!(!fixture.logged().iter().any(|line| line.contains("still running")), "{:?}", fixture.logged());
 }
 
 /// A call that outlasts the grace is left behind with a line that says so. Another
 /// request is waited for too, but no line calls it a tool call.
 #[test]
 fn a_stop_leaves_a_call_that_outlasts_the_grace() {
-    let lines = &["waiting up to 0 seconds for 1 running tool call(s) to finish", "1 tool call(s) still running"][..];
+    let lines = &["waiting up to 0 seconds for 1 running tool call(s) to finish", "1 tool call(s) still running; a write among them that has not begun will not be made"][..];
     for (method, said) in [("tools/call", lines), ("tools/list", &[][..]), ("server/discover", &[][..])] {
         let fixture = fixture();
         let session = fixture.open();

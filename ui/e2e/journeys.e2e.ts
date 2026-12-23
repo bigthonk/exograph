@@ -145,6 +145,7 @@ test.describe('on a narrow display', () => {
     await expect(tabs).toHaveCount(1);
     // By key, so the bar is not scrolled by the press itself.
     for (const [key, title] of [
+      ['c', 'Setup'],
       ['t', 'Status'],
       ['a', 'Atlas'],
       ['r', 'Review'],

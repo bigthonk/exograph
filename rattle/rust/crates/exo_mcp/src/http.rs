@@ -651,7 +651,9 @@ impl<H: Host> Hosted<H> {
         let finished = self.wait_idle(grace);
         let left = lock(&self.gate.passing).calls;
         if left > 0 {
-            self.host.log(&format!("{left} tool call(s) still running"));
+            self.host.log(&format!(
+                "{left} tool call(s) still running; a write among them that has not begun will not be made"
+            ));
         }
         stopper.stop();
         finished
