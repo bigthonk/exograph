@@ -141,15 +141,34 @@ class CheckTest(unittest.TestCase):
         # No server writes these, for a link that touches an anchor is not read as one. They
         # do not prove that Sam had a record.
         for line in (cited("Check", f"Recipe {anchor} (by:alex@{ALEX} 2026)", "sam", SAM),
+                     cited("Check", f"Recipe {anchor}", "sam", SAM),
+                     cited("Check code://h/o/r/a.rs@abcdef0", "Recipe", "sam", SAM),
                      f"- depends_on [[{anchor}]]", f"- {'a' * check.MAX_LINE} [[Oven]]"):
             self.note(line)
             self.log(self.entry(1, 1, line, author=SAM))
             self.assertEqual(self.found(), ([], ["author_record"]), line[:200])
 
+    def test_a_read_line_still_proves_a_write_next_to_an_unclear_entry(self):
+        line = stamped("Check") + " src:[[About code://foo (by:claude 2026)]]"
+        self.note(line)
+        self.log(self.entry(1, 2, line))
+        self.log(self.read(1, 0, session=OTHER), vault="person/alex", session=OTHER)
+        self.assertEqual(self.found(), (["write_entry"], ["write_entry"]))
+        self.assertEqual((self.report["missing"][0]["writes"], self.report["missing"][0]["orders"]),
+                         ([f"{OTHER}.1"], []))
+        self.assertEqual(self.report["unexplained"][0]["orders"], [[1, 1]])
+
+    def test_more_lines_than_one_write_takes_prove_nothing(self):
+        for count, found in ((50, (["write_entry"], [])), (51, ([], ["write_entry"]))):
+            lines = [f"- depends_on [[Oven {i}]]" for i in range(count)]
+            self.note(*lines)
+            self.log(self.entry(1, 2, *lines))
+            self.assertEqual(self.found(), found, count)
+
     def test_many_anchors_and_links_take_little_time(self):
         # Comparing each link with each anchor would take minutes.
         line = "- [fact] " + "code://h/o/r/a.rs@abcdef0 [[X]] " * 100000
-        self.assertEqual(check.read_line(line), (None, False))
+        self.assertEqual(check.read_line(line), (None, ""))
 
     def test_a_pasted_line_is_unexplained_and_not_missing(self):
         self.note(stamped("pasted", "00000000"))

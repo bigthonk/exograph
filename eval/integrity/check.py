@@ -28,6 +28,7 @@ MAX_LOG_LINE = 2 * MAX_NOTE
 MAX_PIECES = 1 << 18        # of a log line: quotes, commas and opening brackets
 MAX_RECORD = 64 << 10
 MAX_LINE = 64 << 10         # of a line that a server writes to a note
+MAX_LINES = 50              # observations, and as many relations, of one write
 MAX_ENTRIES = 512 << 20     # what the entries of a vault may take (`entry_size`)
 MAX_READS = 128 << 20       # what the read lines of all vaults may take (`read_size`)
 MAX_INVENTORY = 256 << 20
@@ -43,6 +44,7 @@ LINK = re.compile(r"\[\[([^\[\]]+)\]\]")
 RELATION = re.compile(rf"- [a-z][a-z0-9_]* \[\[(?![{SPACE}])(?!.*#\^[0-9a-f]{{12}}\]\])"
                       rf"[^\[\]|\n]{{1,500}}(?<![{SPACE}])\]\]")
 TOKEN = re.compile(f"code://[^{SPACE}]*")
+PINNED = re.compile(r"code://[^@]*@(?:[0-9a-f]{40}|[0-9a-f]{64})(?![0-9A-Fa-f@]).*")
 FENCE = re.compile(rf"[{SPACE}]*(`{{3,}}(?!.*`)|~{{3,}})(.*)")
 AUTHOR = re.compile("[0-9a-f]{8}")
 WRITE = re.compile(r"([0-9a-f]{12})\.([1-9][0-9]{0,18})")
@@ -175,10 +177,11 @@ def stamp_ids(text):
 
 
 def read_line(line):
-    """None when the line is no observation. Else the author id of its last stamp, "" when
-    that has none, None when there is no stamp; and whether that is unclear. It is when a
-    code anchor may touch a stamp or a link with one: the anchor's form then decides what is
-    read. In a line that a server wrote its own stamp is the last outside links."""
+    """None when the line is no observation. Else a pair: the author id of its last stamp,
+    "" when that has none, None when there is no stamp; and what a code anchor may touch:
+    "stamp" for a stamp or a link with one, where the anchor's form decides what is read,
+    "link" for another link, "" for neither. In a line that a server wrote its own stamp is
+    the last outside links."""
     found = OBSERVATION.fullmatch(line)
     if not found:
         return None
@@ -186,22 +189,29 @@ def read_line(line):
     tokens = [token.span() for token in TOKEN.finditer(text)]
     ends = [end for _, end in tokens]
 
-    def touched(link):
+    def shown(link):
         next_one = bisect_right(ends, link.start())
         near = next_one < len(tokens) and tokens[next_one][0] < link.end()
         return link[0] if near else blank(link)
 
-    ids = stamp_ids(LINK.sub(blank, text))
-    unclear = (ids != stamp_ids(LINK.sub(touched, text))
-               or any("(by:" in text[start:end] for start, end in tokens))
-    return ids[-1] if ids else None, unclear
+    masked, partly = LINK.sub(blank, text), LINK.sub(shown, text)
+    ids = stamp_ids(masked)
+    touched = "link" if masked != partly else ""
+    if ids != stamp_ids(partly) or any("(by:" in text[start:end] for start, end in tokens):
+        touched = "stamp"
+    return ids[-1] if ids else None, touched
 
 
-def is_clear(line, author):
-    """Whether a logged line is one that a server wrote for `author`, whatever is a code
-    anchor in it."""
-    return len(line.encode()) <= MAX_LINE and (
-        "code://" not in line if RELATION.fullmatch(line) else read_line(line) == (author, False))
+def is_clear(lines, author):
+    """Whether one write of a server for `author` can hold these lines, whatever is a code
+    anchor in them."""
+    relations = [line for line in lines if RELATION.fullmatch(line)]
+    return (len(relations) <= MAX_LINES and len(lines) - len(relations) <= MAX_LINES
+            and all(len(line.encode()) <= MAX_LINE for line in lines)
+            and not any("code://" in line for line in relations)
+            and all(read_line(line) == (author, "")
+                    and all(map(PINNED.fullmatch, TOKEN.findall(line)))
+                    for line in lines if not RELATION.fullmatch(line)))
 
 
 def text_lines(lines):
@@ -233,7 +243,7 @@ def read_note(data):
         found = read_line(line)
         if found:
             stamps[number] = found[0]
-            if found[1]:
+            if found[1] == "stamp":
                 unclear.add(number)
     return dict(checksum="sha256:" + hashlib.sha256(data).hexdigest(), places=places,
                 stamps=stamps, unclear=unclear)
@@ -415,7 +425,7 @@ def parse(data, vault, log):
             id=line["id"], n=(session, n), order=line.get("order"), time=line["time"],
             # Whether it can prove a loss. An entry from before the vault was recorded may be
             # a copy from another vault.
-            sure="vault" in line and all(is_clear(text, line["author"]) for text in line["lines"]),
+            sure="vault" in line and is_clear(line["lines"], line["author"]),
             author=line["author"], note=line["note"], before=line["before"], after=line["after"],
             lines=line["lines"], redacted=redacted,
             served=len(served["notes"]) + redacted, size=entry_size(line, served))
@@ -612,14 +622,16 @@ def check(root):
             last = order
         ids = {entry["id"] for entry in entries}
         orphans = sorted(write for vault, write in places if vault == name and write not in ids)
-        if gaps or orphans:
-            lost = sum(end - start + 1 for start, end in gaps)
-            # A line that is not understood may be the one that seems to be missing.
-            sure = name not in held or not held[name]["unfamiliar"] and all(
-                entry["sure"] for entry in entries if entry["order"])
-            (missing if sure else unexplained).append(
-                finding("write_entry", name, at_least=max(lost, len(orphans)), orders=gaps,
-                        writes=orphans))
+        # A line that is not understood may be the one that seems to be missing.
+        whole = name not in held or not held[name]["unfamiliar"]
+        sure = whole and all(entry["sure"] for entry in entries if entry["order"])
+        for level, orders, writes in (
+                (missing, gaps if sure else [], orphans if whole else []),
+                (unexplained, [] if sure else gaps, [] if whole else orphans)):
+            if orders or writes:
+                lost = sum(end - start + 1 for start, end in orders)
+                level.append(finding("write_entry", name, at_least=max(lost, len(writes)),
+                                     orders=orders, writes=writes))
 
     if sum(vault["size"]["read"] for vault in held.values()) > MAX_READS:
         unexplained.append(finding("log_limit", None, over="read lines of all vaults"))
