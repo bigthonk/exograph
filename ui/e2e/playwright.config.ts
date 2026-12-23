@@ -14,7 +14,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 import { MODES, REPO } from './support/exograph.ts';
 
-const out = join(REPO, 'target', 'ui-e2e');
+const out = process.env['E2E_OUT'] ?? join(REPO, 'target', 'ui-e2e');
 
 export default defineConfig({
   testDir: '.',
@@ -34,7 +34,12 @@ export default defineConfig({
     ['json', { outputFile: join(out, 'results.json') }],
   ],
   // Every journey runs twice: against `exograph ui`, and signed in to a hosted server.
-  projects: MODES.map((name) => ({ name })),
+  // In each mode the binary first has to serve the UI (mode.setup.ts); a mode that does
+  // not skips its own journeys and leaves the other's alone.
+  projects: MODES.flatMap((name) => [
+    { name: `setup ${name}`, testMatch: 'mode.setup.ts' },
+    { name, dependencies: [`setup ${name}`] },
+  ]),
   use: {
     ...devices['Desktop Chrome'],
     viewport: { width: 1440, height: 900 },

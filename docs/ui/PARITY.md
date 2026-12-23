@@ -22,14 +22,16 @@ npm run parity -- --original                        # the original, built here f
 | `--record` | Also writes the report to `docs/ui/parity/<target>.md`, to commit |
 
 The report is `target/ui-parity/<target>/report.md`, with the same in `report.json`. It
-holds no token and no path of the machine. The raw output, traces and HTML report of a
-failure may (`ui/e2e/README.md`): do not share those.
+keeps the first line of each error, with credentials and file paths taken out. What the
+tests wrote is in `target/ui-parity/run-*`, a folder for each run; its traces, HTML
+report and raw output may hold sign-in tokens (`ui/e2e/README.md`): do not share those.
 
 ## The binary has to say what it is
 
-The runner reads the platform and the commit from the file itself. A build of the rewrite
+The runner reads the file once, takes the platform and the commit from those bytes, and
+runs a private copy of them. A build of the rewrite
 carries its commit when it is built with the feature `revision`, which does not compile
-without the commit:
+without a full commit id:
 
 ```sh
 cd rattle/rust
@@ -51,22 +53,23 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
 - a journey failed, was skipped or did not run;
 - a journey was omitted, unless `--accept-omissions` is given;
 - the matrix is out of date: a journey it does not list, or an omission that is over;
-- the checkout has uncommitted changes, or the binary changed while it was tested.
+- the checkout has uncommitted changes, or Playwright ended in a way no journey explains.
 
 ## The matrix
 
 `ui/e2e/parity.json` lists the targets, every journey with the areas it covers, and:
 
-- **`scenarios`**: tests in `tests/` that run the binary as a process. They get it in
-  `EXOGRAPH_UI_TEST_BIN`. The runner first gives each a binary that does not exist: a
-  test that passes then runs some other program, and counts as not run.
+- **`scenarios`**: tests in `tests/` that run the binary as a process. Each runs by
+  itself, and gets in `EXOGRAPH_UI_TEST_BIN` a launcher that notes its start and becomes
+  the binary. A test that never starts it ran some other program, and counts as not run.
 - **`omissions`**: what a target is known to lack, why, and the issues that track it. An
   omission is removed when its journeys pass; the runner fails until it is.
 - **`missing`**: journeys nobody has written, and the test that covers each meanwhile.
 
 Every journey runs twice. `local` is `exograph ui`, one person's own server. `hosted` is
 `exograph serve --http --ui`, one server where each person is signed in with their own
-credential. A new journey in `ui/e2e/` needs its line in the matrix: `npm test` fails
+credential. Each mode is checked first to serve the page and its assets; a mode that does
+not leaves the other's journeys to run. A new journey in `ui/e2e/` needs its line in the matrix: `npm test` fails
 without it.
 
 ## Where each target stands

@@ -8,14 +8,16 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import {
   MODES,
+  clean,
   journeyKey,
   judge,
   markdown,
   passes,
-  readCargo,
+  playwrightEnd,
   readPlaywright,
   revisionsOf,
   scenarioKey,
+  scenarioOutcome,
   tripleOf,
 } from './judge.mjs';
 
@@ -51,6 +53,8 @@ describe('the evidence in a binary', () => {
     expect(tripleOf(elf(62, '/lib64/ld-linux-x86-64.so.2'))).toBe('x86_64-unknown-linux-gnu');
     expect(tripleOf(elf(62, null))).toBe('x86_64-unknown-linux-musl');
     expect(tripleOf(elf(183, null))).toBe('aarch64-unknown-linux-musl');
+    const still = Buffer.concat([elf(62, null), Buffer.from('glibc.malloc.arena_max')]);
+    expect(tripleOf(still)).toBe('x86_64-unknown-linux-gnu');
     const mac = Buffer.alloc(64);
     mac.writeUInt32LE(0xfeedfacf, 0);
     mac.writeUInt32LE(0x0100000c, 4);
@@ -118,13 +122,17 @@ describe('the verdict', () => {
   it('never passes a run in which nothing passed, whatever is omitted', () => {
     const all = {
       targets: [target],
-      journeys: /** @type {const} */ ('all'),
+      journeys: /** @type {const} */ ('browser'),
       why: 'x',
       issues: [1],
     };
     const verdict = judge({ ...matrix, omissions: [all] }, target, new Map(), []);
-    expect(verdict.failed).toEqual([]);
-    expect(passes(verdict, true)).toBe(false);
+    expect(verdict.failed.map((i) => i.how)).toEqual(['process']);
+    expect(verdict.omitted.map((i) => i.how)).toEqual(['local', 'hosted']);
+    const both = { ...all, journeys: /** @type {const} */ ('process') };
+    const none = judge({ ...matrix, omissions: [all, both] }, target, new Map(), []);
+    expect(none.failed).toEqual([]);
+    expect(passes(none, true)).toBe(false);
   });
 
   it('writes what was omitted and why', () => {
@@ -196,12 +204,52 @@ describe('the reports it reads', () => {
     expect(errors).toEqual(['setup']);
   });
 
-  it('reads the tests cargo ran', () => {
-    const read = readCargo(
-      'ui_x',
-      'running 3 tests\ntest a ... ok\ntest b ... FAILED\ntest c ... ignored\n',
+  it('reports a mode whose setup failed, and lists no setup as a journey', () => {
+    const result = { status: 'failed', error: { message: 'no UI' } };
+    const setup = { projectName: 'setup local', status: 'unexpected', results: [result] };
+    const specs = [{ file: 'mode.setup.ts', title: 'serves', tests: [setup] }];
+    const read = readPlaywright({ suites: [{ title: 'mode.setup.ts', specs }] });
+    expect(read.errors).toEqual(['setup local: no UI']);
+    expect(read.outcomes.size).toBe(0);
+  });
+
+  it('counts a scenario only when it started the binary it was given', () => {
+    const ran = (/** @type {number} */ status, /** @type {string} */ stdout, starts = 1) =>
+      scenarioOutcome('a', { status, stdout }, starts).status;
+    expect(ran(0, 'running 1 test\ntest a ... ok\n')).toBe('passed');
+    expect(ran(0, 'test a ... ok\n', 0)).toBe('not run');
+    expect(ran(101, 'test a ... FAILED\n')).toBe('failed');
+    expect(ran(101, 'test a ... ok\n')).toBe('failed');
+    expect(ran(0, 'running 0 tests\n')).toBe('not run');
+  });
+
+  it('reports an end of Playwright that no journey explains', () => {
+    const item = { key: 'k', name: 'k', areas: [] };
+    /** @type {import('./judge.mjs').Item[]} */
+    const items = [
+      { ...item, how: 'local', status: 'passed' },
+      { ...item, how: 'process', status: 'not run' },
+    ];
+    expect(playwrightEnd({ status: 0, signal: null }, items)).toEqual([]);
+    expect(playwrightEnd({ status: 1, signal: null }, items)).toHaveLength(1);
+    items.push({ ...item, how: 'hosted', status: 'failed' });
+    expect(playwrightEnd({ status: 1, signal: null }, items)).toEqual([]);
+    expect(playwrightEnd({ status: null, signal: 'SIGKILL' }, items)).toHaveLength(1);
+  });
+
+  it('keeps credentials and file paths out of a message', () => {
+    const red = '\u001b[31m';
+    expect(clean(`\n${red}Command failed: /opt/company/build/exograph ui\nmore`)).toBe(
+      'Command failed: <path> ui',
     );
-    expect([...read.values()].map((o) => o.status)).toEqual(['passed', 'failed', 'not run']);
+    expect(clean('Authorization: Bearer sample-credential')).toBe(
+      'Authorization: Bearer <redacted>',
+    );
+    expect(clean('goto http://127.0.0.1:1/atlas#token=abc failed')).toBe(
+      'goto http://127.0.0.1:1/atlas#token=<redacted> failed',
+    );
+    expect(clean('exgui_12ab at file:///x/y and ~/z')).toBe('<redacted> at <path> and <path>');
+    expect(clean('lacks an asset of its own page: /assets/a.js')).toContain('/assets/a.js');
   });
 });
 

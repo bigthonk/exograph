@@ -7,7 +7,7 @@ export const MODES = ['local', 'hosted'];
 
 /**
  * @typedef {{ file: string, title: string, areas: string[] }} Journey
- * @typedef {{ targets: string[], journeys: 'all' | string[], why: string, issues: number[] }} Omission
+ * @typedef {{ targets: string[], journeys: 'browser' | 'process' | string[], why: string, issues: number[] }} Omission
  * @typedef {{
  *   targets: string[],
  *   areas: string[],
@@ -47,8 +47,9 @@ export function tripleOf(bytes) {
   if (bytes.readUInt32BE(0) === 0x7f454c46 && bytes[4] === 2 && bytes[5] === 1) {
     const arch = { 62: 'x86_64', 183: 'aarch64' }[bytes.readUInt16LE(18)];
     if (!arch) return null;
-    // A glibc build asks for its loader by name; the released musl builds are static.
-    let libc = 'musl';
+    // A glibc build asks for its loader by name, or, linked statically, holds the names
+    // of glibc's own settings. The released musl builds are static and have neither.
+    let libc = bytes.includes('glibc.malloc.') ? 'gnu' : 'musl';
     const at = Number(bytes.readBigUInt64LE(32));
     for (let i = 0; i < bytes.readUInt16LE(56); i++) {
       const header = at + i * bytes.readUInt16LE(54);
@@ -73,6 +74,8 @@ export function tripleOf(bytes) {
 export function readPlaywright(report) {
   /** @type {Map<string, Outcome>} */
   const outcomes = new Map();
+  /** @type {string[]} */
+  const errors = [];
   /** @param {any} suite @param {string[]} titles */
   const walk = (suite, titles) => {
     for (const spec of suite.specs ?? []) {
@@ -83,6 +86,11 @@ export function readPlaywright(report) {
         const passed = test.status === 'expected' && result?.status === 'passed';
         const ran = result !== undefined && result.status !== 'skipped';
         const why = result?.error?.message ?? test.annotations?.at(-1)?.description;
+        // `setup <mode>` starts the UI in that mode before its journeys (mode.setup.ts).
+        if (test.projectName.startsWith('setup ')) {
+          if (ran && !passed) errors.push(`${test.projectName}: ${why}`);
+          continue;
+        }
         outcomes.set(`${test.projectName} ${key}`, {
           status: passed ? 'passed' : ran ? 'failed' : 'not run',
           ...(passed || !why ? {} : { reason: String(why) }),
@@ -93,25 +101,65 @@ export function readPlaywright(report) {
   };
   // The outermost suites are the files.
   for (const file of report.suites ?? []) walk(file, []);
-  return {
-    outcomes,
-    errors: (report.errors ?? []).map((/** @type {any} */ e) => String(e.message ?? e.value)),
-  };
+  for (const e of report.errors ?? []) errors.push(String(e.message ?? e.value));
+  return { outcomes, errors };
 }
 
 /**
- * The outcome of every test `cargo test` printed.
- * @param {string} test @param {string} output
+ * The outcome of one test run by itself with `cargo test -- --exact`, given a program
+ * that notes each start. A pass that never started the program says nothing about it.
+ * @param {string} name @param {{ status: number | null, stdout: string }} done
+ * @param {number} starts
+ * @returns {Outcome}
  */
-export function readCargo(test, output) {
-  /** @type {Map<string, Outcome>} */
-  const outcomes = new Map();
-  for (const [, name = '', result = ''] of output.matchAll(/^test (\S+) \.\.\. (\w+)/gm)) {
-    outcomes.set(`process ${scenarioKey(test, name)}`, {
-      status: result === 'ok' ? 'passed' : result === 'FAILED' ? 'failed' : 'not run',
-    });
+export function scenarioOutcome(name, done, starts) {
+  const result = done.stdout
+    .split('\n')
+    .find((l) => l.startsWith(`test ${name} ... `))
+    ?.slice(`test ${name} ... `.length);
+  if (result === undefined) return { status: 'not run', reason: 'cargo test did not run it' };
+  if (starts === 0) {
+    return { status: 'not run', reason: 'it does not run the binary in EXOGRAPH_UI_TEST_BIN' };
   }
-  return outcomes;
+  return { status: result === 'ok' && done.status === 0 ? 'passed' : 'failed' };
+}
+
+/**
+ * What is wrong with how Playwright ended, if its results do not explain it.
+ * @param {{ status: number | null, signal: string | null }} end @param {Item[]} items
+ */
+export function playwrightEnd(end, items) {
+  if (end.status === 0) return [];
+  const missed = items.some((i) => i.how !== 'process' && i.status !== 'passed');
+  if (end.status === 1 && missed) return [];
+  return [
+    `Playwright ended with ${end.signal ?? `status ${end.status}`}, not explained by a journey`,
+  ];
+}
+
+/**
+ * The first line of a message, as a report may hold it: no colours, credentials or file
+ * paths. Paths of the UI's own server stay.
+ * @param {string} text
+ */
+export function clean(text) {
+  const line =
+    text
+      // eslint-disable-next-line no-control-regex -- Playwright colours its messages.
+      .replace(/\u001b\[[0-9;]*m/g, '')
+      .split('\n')
+      .map((l) => l.trim())
+      .find((l) => l !== '') ?? '';
+  const out = line
+    .replace(/token=[^\s"'&]+/gi, 'token=<redacted>')
+    .replace(/\b(bearer|basic)\s+[^\s"']+/gi, '$1 <redacted>')
+    .replace(/\bexg(ui)?_\w+/g, '<redacted>')
+    .replace(/file:\/\/[^\s"']+/g, '<path>')
+    .replace(
+      /(?<![\w:/.<>-])[/~](?!(?:api|assets|mcp|atlas|search|inspect|activity|review|status)\b)[^\s"'`:,;)]+/g,
+      '<path>',
+    );
+  return out.length > 300 ? `${out.slice(0, 300)}…` : out;
 }
 
 /**
@@ -136,7 +184,11 @@ export function judge(matrix, target, outcomes, problems) {
     /** @type {string[]} */ areas,
   ) => {
     const outcome = outcomes.get(`${how} ${key}`) ?? { status: 'not run' };
-    const omission = omissions.find((o) => o.journeys === 'all' || o.journeys.includes(key));
+    const omission = omissions.find((o) =>
+      typeof o.journeys === 'string'
+        ? (o.journeys === 'process') === (how === 'process')
+        : o.journeys.includes(key),
+    );
     items.push({
       ...outcome,
       key: `${how} ${key}`,

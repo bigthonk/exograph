@@ -312,17 +312,20 @@
         "rewrite-aarch64-apple-darwin",
         "rewrite-x86_64-apple-darwin"
       ],
-      "journeys": "all",
+      "journeys": "browser",
       "why": "the rewrite has no `exograph ui` and no `serve --http --ui` yet.",
       "issues": [356, 357, 358, 359, 360, 361, 362, 363]
     },
     {
-      "targets": ["original-x86_64-unknown-linux-gnu"],
-      "journeys": [
-        "tests/ui_acceptance.rs: a_ui_write_and_an_agent_write_survive_deleting_the_index",
-        "tests/ui_acceptance.rs: over_every_api_route_a_vault_bob_cannot_read_answers_as_one_that_does_not_exist",
-        "tests/ui_acceptance.rs: the_api_refuses_a_write_that_is_not_a_persons_stated_line"
+      "targets": [
+        "original-x86_64-unknown-linux-gnu",
+        "rewrite-x86_64-unknown-linux-gnu",
+        "rewrite-x86_64-unknown-linux-musl",
+        "rewrite-aarch64-unknown-linux-musl",
+        "rewrite-aarch64-apple-darwin",
+        "rewrite-x86_64-apple-darwin"
       ],
+      "journeys": "process",
       "why": "`tests/ui_acceptance.rs` runs only the binary cargo builds, not one it is given.",
       "issues": [350]
     }

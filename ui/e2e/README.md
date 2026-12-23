@@ -30,7 +30,7 @@ journey needs its line in `parity.json`.
 
 `npm run e2e` runs `npm run build`, then `cargo build --locked --features ui --bin
 exograph` (in `CARGO_TARGET_DIR` when set), then the journeys. Set `EXOGRAPH_BIN` to test a
-binary built elsewhere; the setup refuses a binary that lacks the UI, which a plain `cargo
+binary built elsewhere; `mode.setup.ts` refuses a binary that lacks the UI, which a plain `cargo
 build` or `cargo test` in the same target directory produces, or an asset its page names.
 
 The report, traces and screenshots of failures go to `target/ui-e2e/` at the
@@ -46,6 +46,7 @@ annotations or a summary of a run, never its traces, report or raw failure outpu
 | `EXOGRAPH_BIN`     | The binary to test, instead of building one                                        |
 | `E2E_WORKERS`      | Parallel workers, each with its own root and servers (default 2)                   |
 | `E2E_STRICT=1`     | A journey whose feature is not on this build fails instead of being marked `fixme` |
+| `E2E_OUT`          | Where the results, report and artifacts go (default `target/ui-e2e`)               |
 | `E2E_FRAME_P95_MS` | The p95 frame budget for atlas pan and zoom (default 16.7, design spec 12)         |
 
 ## Layout
@@ -58,6 +59,7 @@ annotations or a summary of a run, never its traces, report or raw failure outpu
 | `support/features.ts` | Probes for pieces another stream is still building; see below                               |
 | `support/disk.ts`     | Reading a write from the vault files: its line, its author record, its write log entry      |
 | `*.e2e.ts`            | The journeys, one file per area                                                             |
+| `mode.setup.ts`       | Before the journeys of a mode: the binary serves the UI in it, with every asset             |
 | `parity.json`         | Every journey, the areas it covers, and what each target is known to lack                   |
 
 ## Journeys that wait for another stream

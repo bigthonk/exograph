@@ -1,0 +1,57 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { expectBuiltUi, filesOf } from './assets.ts';
+
+const ORIGIN = 'http://127.0.0.1:1';
+const PAGE = `<script src="/app.js"></script><link rel=stylesheet href=/app.css>
+  <link rel='icon' href='./icon.svg'>`;
+
+/** A server that has `files`, and answers any other path with the page, as the UI's does. */
+function serve(files: string[], page = PAGE, policy = "script-src 'self'") {
+  vi.stubGlobal('fetch', (url: string) => {
+    const { pathname } = new URL(url);
+    const found = files.includes(pathname);
+    return Promise.resolve(
+      new Response(found ? 'body' : page, {
+        headers: {
+          'content-type': found ? 'text/plain' : 'text/html',
+          'content-security-policy': policy,
+        },
+      }),
+    );
+  });
+}
+
+describe('the built UI', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('names files in any quoting, relative or not', () => {
+    expect(filesOf(PAGE, `${ORIGIN}/`)).toEqual([
+      `${ORIGIN}/app.js`,
+      `${ORIGIN}/app.css`,
+      `${ORIGIN}/icon.svg`,
+    ]);
+  });
+
+  it('is whole only when each of them is served', async () => {
+    serve(['/app.js', '/app.css', '/icon.svg']);
+    await expect(expectBuiltUi(ORIGIN)).resolves.toBeUndefined();
+    for (const [missing, files] of [
+      ['/icon.svg', ['/app.js', '/app.css']],
+      ['/app.css', ['/app.js', '/icon.svg']],
+      ['/app.js', ['/app.css', '/icon.svg']],
+    ] as const) {
+      serve([...files]);
+      await expect(expectBuiltUi(ORIGIN)).rejects.toThrow(`own page: ${missing}`);
+    }
+  });
+
+  it('is not the page of a build without it, nor one with files from elsewhere', async () => {
+    serve([], '<p>UI not built</p>', "default-src 'none'");
+    await expect(expectBuiltUi(ORIGIN)).rejects.toThrow('does not have the UI built in');
+    serve(['/app.js', '/app.css'], `${PAGE}<img src="https://example.test/a.png">`);
+    await expect(expectBuiltUi(ORIGIN)).rejects.toThrow(/own page|a file of/);
+  });
+});

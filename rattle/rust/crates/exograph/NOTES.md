@@ -49,7 +49,7 @@ their files change. `status` fills `lag_seconds` from what the checks and fetche
 ## The commit in the binary
 
 With the feature `revision`, `src/main.rs` writes `exograph-revision=<commit>;` into the
-program, from `EXOGRAPH_REVISION` at build time; without the variable the build fails. No
+program, from `EXOGRAPH_REVISION` at build time; without a full commit id there the build fails. No
 command prints it, so the output stays the reference's. `ui/scripts/parity.mjs` reads it
 from the file (`docs/ui/PARITY.md`). Off by default, and Bazel builds without it.
 `tests/revision.rs` checks it: `EXOGRAPH_REVISION=$(git rev-parse HEAD) cargo test -p

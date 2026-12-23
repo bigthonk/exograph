@@ -56,16 +56,23 @@ async function seenAt(page: Page, marker: string): Promise<number> {
   return page.evaluate((m) => (window as SeenWindow).__seen?.[m] ?? 0, marker);
 }
 
-/** The time the server recorded as the end of the search for `marker`, from /api/trace. */
+/**
+ * The time the server recorded as the end of the search for `marker`, from /api/trace.
+ * The record is written after the call is answered, so it is asked for until it is there.
+ */
 async function finishedAt(
   get: (route: string, query?: Record<string, string>) => Promise<{ body: unknown }>,
   marker: string,
 ) {
-  const { body } = await get('trace', { limit: '50' });
-  const events = (body as { events?: Array<{ t: string; args_summary?: string }> }).events ?? [];
-  const event = events.find((e) => e.args_summary?.includes(marker));
-  if (!event) throw new Error(`no traced call for ${marker}`);
-  return Date.parse(event.t);
+  let finished = Number.NaN;
+  await expect(async () => {
+    const { body } = await get('trace', { limit: '50' });
+    const events = (body as { events?: Array<{ t: string; args_summary?: string }> }).events ?? [];
+    const event = events.find((e) => e.args_summary?.includes(marker));
+    if (!event) throw new Error(`no traced call for ${marker}`);
+    finished = Date.parse(event.t);
+  }).toPass({ timeout: 10_000 });
+  return finished;
 }
 
 /** Whether an MCP tools/call answer is a result, not an error. */

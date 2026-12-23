@@ -18,26 +18,26 @@ import { createHash } from 'node:crypto';
 import {
   accessSync,
   constants,
-  copyFileSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import {
+  clean,
   judge,
   markdown,
   passes,
-  readCargo,
+  playwrightEnd,
   readPlaywright,
   revisionsOf,
+  scenarioKey,
+  scenarioOutcome,
   tripleOf,
 } from './parity/judge.mjs';
 
@@ -55,30 +55,6 @@ function fail(message) {
 
 /** @param {string[]} args */
 const git = (args) => execFileSync('git', args, { cwd: REPO, encoding: 'utf8' }).trim();
-
-/** @param {string} path */
-const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
-
-/**
- * A message as a report may hold it: one line, no token, no path of this machine.
- * @param {string} text
- */
-function clean(text) {
-  const line = text
-    // eslint-disable-next-line no-control-regex -- Playwright colours its messages.
-    .replace(/\u001b\[[0-9;]*m/g, '')
-    .replaceAll(REPO, '<repository>')
-    .replaceAll(tmpdir(), '<tmp>')
-    .replaceAll(homedir(), '<home>')
-    .replace(/#token=\S+/g, '#token=<redacted>')
-    .replace(/\bexg(ui)?_\w+/g, '<token>')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l !== '')
-    .slice(0, 3)
-    .join(' ');
-  return line.length > 300 ? `${line.slice(0, 300)}…` : line;
-}
 
 function options() {
   try {
@@ -120,57 +96,59 @@ if (opts.revision !== undefined) {
   }
 }
 
-mkdirSync(OUT, { recursive: true });
+/** The original, built from HEAD here: the path cargo says it wrote. */
+function buildOriginal() {
+  // It carries no commit of its own: it is known by being built from a clean checkout.
+  if (!harnessClean) fail('--original needs a checkout without uncommitted changes');
+  execFileSync('npm', ['run', 'build'], { cwd: UI, stdio: ['ignore', 2, 2] });
+  const args = ['build', '--release', '--locked', '--features', 'ui', '--bin', 'exograph'];
+  const said = execFileSync('cargo', [...args, '--message-format=json-render-diagnostics'], {
+    cwd: REPO,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+    maxBuffer: 1 << 28,
+  });
+  const built = said
+    .split('\n')
+    .filter((l) => l.startsWith('{'))
+    .map((l) => JSON.parse(l))
+    .find((m) => m.reason === 'compiler-artifact' && m.executable && m.target.name === 'exograph');
+  return built ? String(built.executable) : fail('cargo names no executable it built');
+}
 
-/** The binary under test: an absolute path. */
-let binary;
-if (opts.binary !== undefined) {
+/** The bytes under test: read once, and everything below is about them. */
+let bytes;
+if (opts.binary === undefined) {
+  bytes = readFileSync(buildOriginal());
+} else {
   // npm runs this in ui/; a relative path is the caller's.
-  binary = resolve(process.env['INIT_CWD'] ?? process.cwd(), opts.binary);
+  const path = resolve(process.env['INIT_CWD'] ?? process.cwd(), opts.binary);
   try {
-    binary = realpathSync(binary);
-    accessSync(binary, constants.X_OK);
+    accessSync(path, constants.X_OK);
+    bytes = readFileSync(path);
   } catch {
     fail(`no program at ${opts.binary}`);
   }
-  if (!statSync(binary).isFile()) fail(`no program at ${opts.binary}`);
-} else {
-  // The original carries no revision: it is known by being built here, from HEAD.
-  if (!harnessClean) fail('--original needs a checkout without uncommitted changes');
-  const run = { cwd: UI, stdio: /** @type {const} */ ('inherit') };
-  execFileSync('npm', ['run', 'build'], run);
-  execFileSync(
-    'cargo',
-    ['build', '--release', '--locked', '--features', 'ui', '--bin', 'exograph'],
-    {
-      ...run,
-      cwd: REPO,
-    },
-  );
-  // A copy: `cargo test` below may link the same path again, without the UI.
-  binary = join(OUT, 'original', 'exograph');
-  mkdirSync(dirname(binary), { recursive: true });
-  copyFileSync(
-    join(resolve(REPO, process.env['CARGO_TARGET_DIR'] ?? 'target'), 'release', 'exograph'),
-    binary,
-  );
 }
-
-const bytes = readFileSync(binary);
-const digest = sha256(binary);
 const triple = tripleOf(bytes);
 if (triple === null) fail('the binary is no 64-bit Linux or macOS program');
 if (opts.binary !== undefined) {
   const built = revisionsOf(bytes);
   if (built.length !== 1) {
     fail(
-      `the binary does not say which commit it was built from: build it with EXOGRAPH_REVISION=<commit> and the feature \`revision\``,
+      'the binary does not say which commit it was built from: build it with EXOGRAPH_REVISION=<commit> and the feature `revision`',
     );
   }
   if (built[0] !== revision) {
     fail(`the binary was built from ${built[0]}, not from ${revision}`);
   }
 }
+// This run's own files: a copy of those bytes, which nothing else replaces, and what the
+// tests write. Two runs at once never read each other's.
+mkdirSync(OUT, { recursive: true });
+const RUN = mkdtempSync(join(OUT, 'run-'));
+const binary = join(RUN, 'exograph');
+writeFileSync(binary, bytes, { mode: 0o755 });
 const target = `${opts.original ? 'original' : 'rewrite'}-${triple}`;
 
 const started = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 30_000 });
@@ -185,89 +163,80 @@ const matrix = JSON.parse(readFileSync(join(UI, 'e2e', 'parity.json'), 'utf8'));
 /** @type {Map<string, import('./parity/judge.mjs').Outcome>} */
 const outcomes = new Map();
 
-/** @param {string} test @param {string} bin */
-function scenarios(test, bin) {
-  const done = spawnSync('cargo', ['test', '--locked', '--no-fail-fast', '--test', test], {
+// Each scenario runs alone, given a launcher that notes that it was started and becomes
+// the binary: the note is the evidence that the scenario ran it.
+const starts = join(RUN, 'starts');
+const launcher = join(RUN, 'launcher');
+writeFileSync(launcher, '#!/bin/sh\necho start >> "$PARITY_STARTS"\nexec "$PARITY_BINARY" "$@"\n', {
+  mode: 0o755,
+});
+for (const { test, name } of matrix.scenarios) {
+  console.error(`parity: tests/${test}.rs: ${name}`);
+  writeFileSync(starts, '');
+  const done = spawnSync('cargo', ['test', '--locked', '--test', test, '--', '--exact', name], {
     cwd: REPO,
     encoding: 'utf8',
-    env: { ...process.env, EXOGRAPH_UI_TEST_BIN: bin },
+    env: {
+      ...process.env,
+      EXOGRAPH_UI_TEST_BIN: launcher,
+      PARITY_BINARY: binary,
+      PARITY_STARTS: starts,
+    },
     maxBuffer: 1 << 28,
   });
-  if (!done.stdout.includes('\ntest result: ')) {
-    console.error(done.stderr);
-    problems.push(`tests/${test}.rs did not run`);
-  }
-  return readCargo(test, done.stdout);
-}
-
-for (const test of new Set(matrix.scenarios.map((s) => s.test))) {
-  console.error(`parity: tests/${test}.rs`);
-  // These tests run cargo's own build unless they read EXOGRAPH_UI_TEST_BIN. One that
-  // passes with no binary there would report on the wrong program, so it counts as not run.
-  const without = scenarios(test, join(OUT, 'no-such-binary'));
-  if ([...without.values()].some((o) => o.status === 'passed')) {
-    const reason = `tests/${test}.rs does not run the binary it is given (EXOGRAPH_UI_TEST_BIN)`;
-    for (const key of without.keys()) outcomes.set(key, { status: 'not run', reason });
-    continue;
-  }
-  for (const [key, outcome] of scenarios(test, binary)) outcomes.set(key, outcome);
+  const outcome = scenarioOutcome(name, done, readFileSync(starts, 'utf8').length);
+  if (outcome.status !== 'passed') console.error(done.stdout, done.stderr);
+  outcomes.set(`process ${scenarioKey(test, name)}`, outcome);
 }
 
 console.error('parity: the browser journeys, local and hosted');
-const results = join(REPO, 'target', 'ui-e2e', 'results.json');
-rmSync(results, { force: true });
-const env = { ...process.env, EXOGRAPH_BIN: binary, E2E_STRICT: '1' };
+/** @type {NodeJS.ProcessEnv} */
+const env = { ...process.env, EXOGRAPH_BIN: binary, E2E_STRICT: '1', E2E_OUT: RUN };
 // The budget of the design spec, whatever the caller's shell loosened it to.
-delete (/** @type {NodeJS.ProcessEnv} */ (env)['E2E_FRAME_P95_MS']);
-const journeys = spawnSync(
-  process.execPath,
-  [
-    join(UI, 'node_modules', '@playwright', 'test', 'cli.js'),
-    'test',
-    '-c',
-    'e2e/playwright.config.ts',
-  ],
-  {
-    cwd: UI,
-    stdio: ['ignore', 'inherit', 'inherit'],
-    env,
-  },
-);
-/** @type {string} */
+delete env['E2E_FRAME_P95_MS'];
+const cli = join(UI, 'node_modules', '@playwright', 'test', 'cli.js');
+const journeys = spawnSync(process.execPath, [cli, 'test', '-c', 'e2e/playwright.config.ts'], {
+  cwd: UI,
+  stdio: ['ignore', 'inherit', 'inherit'],
+  env,
+});
 let playwright = 'no Playwright report';
 try {
-  const report = JSON.parse(readFileSync(results, 'utf8'));
+  const report = JSON.parse(readFileSync(join(RUN, 'results.json'), 'utf8'));
   playwright = `Playwright ${report.config.version}`;
   const read = readPlaywright(report);
   for (const [key, outcome] of read.outcomes) outcomes.set(key, outcome);
-  problems.push(...read.errors.map((/** @type {string} */ e) => `the journeys: ${clean(e)}`));
+  problems.push(...read.errors.map(clean));
 } catch {
   problems.push('the browser journeys left no report');
 }
-if (sha256(binary) !== digest) problems.push('the binary changed while it was tested');
 
 for (const outcome of outcomes.values()) {
   if (outcome.reason !== undefined) outcome.reason = clean(outcome.reason);
 }
 const verdict = judge(matrix, target, outcomes, problems);
-if (journeys.status !== 0 && verdict.items.every((i) => i.status === 'passed')) {
-  verdict.problems.push(`Playwright exited ${journeys.status} although every journey passed`);
-}
+verdict.problems.push(...playwrightEnd(journeys, verdict.items));
 const ok = passes(verdict, opts['accept-omissions']);
 
+const command = [
+  'npm run parity --',
+  opts.original ? '--original' : '--binary <path>',
+  ...(opts.revision === undefined ? [] : [`--revision ${revision}`]),
+  ...(opts['accept-omissions'] ? ['--accept-omissions'] : []),
+].join(' ');
 const run = {
   target,
   when: new Date().toISOString().slice(0, 10),
   file: opts.original ? 'built by this run' : 'given with --binary',
   bytes: bytes.length,
-  sha256: digest,
+  sha256: createHash('sha256').update(bytes).digest('hex'),
   version: clean(started.stdout),
   revision,
   evidence: opts.original ? 'built from it by this run' : 'read from the binary',
   harness: `\`${head}\`${harnessClean ? '' : ' with uncommitted changes'}`,
   host: `${process.platform} ${process.arch}`,
   tools: `Node ${process.version}, ${playwright}`,
-  command: `npm run parity -- ${opts.original ? '--original' : '--binary <path>'}${opts['accept-omissions'] ? ' --accept-omissions' : ''}`,
+  command,
 };
 const dir = join(OUT, target);
 mkdirSync(dir, { recursive: true });
@@ -280,5 +249,8 @@ if (opts.record) {
   writeFileSync(join(kept, `${target}.md`), text);
 }
 console.log(text);
-console.error(`parity: ${ok ? 'passed' : 'NOT passed'}: target/ui-parity/${target}/report.md`);
+rmSync(binary);
+console.error(
+  `parity: ${ok ? 'passed' : 'NOT passed'}: target/ui-parity/${target}/report.md; the raw output: ${relative(REPO, RUN)}`,
+);
 process.exit(ok ? 0 : 1);

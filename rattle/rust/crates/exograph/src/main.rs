@@ -5,6 +5,8 @@
 /// No command prints it: what they print is the reference's.
 #[cfg(feature = "revision")]
 const REVISION: &str = concat!("exograph-revision=", env!("EXOGRAPH_REVISION"), ";");
+#[cfg(feature = "revision")]
+const _: () = assert!(env!("EXOGRAPH_REVISION").len() == 40, "EXOGRAPH_REVISION takes a full commit id");
 
 fn main() -> std::process::ExitCode {
     // Used, so that the linker keeps it.
