@@ -474,6 +474,25 @@
        "Restart a client to load the server, then ask it to remember something.",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Code     not installed",
+        "  Claude Desktop  not installed",
+        "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+        "  Codex           not installed",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
      }
     },
     {
@@ -489,6 +508,22 @@
        "Restart a client to load the server, then ask it to remember something.",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Using the root at {S}/work/r as person:dan; its exograph.toml is unchanged.",
+        "",
+        "Clients:",
+        "  Cursor          already registered ({S}/home/.cursor/mcp.json)",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
      }
     },
     {
@@ -576,6 +611,25 @@
        "Restart a client to load the server, then ask it to remember something.",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Code     not installed",
+        "  Claude Desktop  not installed",
+        "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+        "  Codex           not installed",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
      }
     },
     {
@@ -674,6 +728,25 @@
        "Restart a client to load the server, then ask it to remember something.",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Code     not installed",
+        "  Claude Desktop  not installed",
+        "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+        "  Codex           not installed",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
      }
     },
     {
@@ -769,6 +842,25 @@
        "Restart a client to load the server, then ask it to remember something.",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Code     not installed",
+        "  Claude Desktop  not installed",
+        "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+        "  Codex           not installed",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
      }
     },
     {
@@ -1060,6 +1152,25 @@
        "Restart a client to load the server, then ask it to remember something.",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Code     not installed",
+        "  Claude Desktop  not installed",
+        "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+        "  Codex           not installed",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
      }
     },
     {
@@ -1144,6 +1255,28 @@
        "Restart a client to load the server, then ask it to remember something.",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Code     not installed",
+        "  Claude Desktop  not installed",
+        "  Cursor          already has a server named exograph, left as it is ({S}/home/.cursor/mcp.json)",
+        "      What it runs could not be read.",
+        "      To replace it, remove `exograph` from `mcpServers` in that file, then run `exograph init` again with the same --root and --name, without --repo or --org.",
+        "  Codex           not installed",
+        "",
+        "No client was registered. A client connects by running this, with its own agent",
+        "(claude-code, claude-desktop, cursor, codex) after --as:",
+        "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+        ""
+       ]
+      }
      }
     },
     {
@@ -1207,6 +1340,22 @@
        "Restart a client to load the server, then ask it to remember something.",
        ""
       ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r with space, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Desktop  registered ({S}/home/.config/Claude/claude_desktop_config.json)",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
      }
     },
     {
@@ -1553,29 +1702,52 @@
        ""
       ]
      },
-     "differs": {
-      "why": "exo_cli/5",
-      "only": "skeleton",
-      "rewrite": {
-       "exit": 1,
-       "stdout": [
-        "Made a root at {S}/work/r, with you as person:dan.",
-        "",
-        "Clients:",
-        "  Claude Code     not registered: could not run {S}/bin/claude: this build of exograph cannot start another program",
-        "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
-        "  Claude Desktop  not installed",
-        "  Cursor          not installed",
-        "  Codex           not registered: could not run {S}/bin/codex: this build of exograph cannot start another program",
-        "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:codex --for person:dan",
-        "",
-        "No client was registered. A client connects by running this, with its own agent",
-        "(claude-code, claude-desktop, cursor, codex) after --as:",
-        "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
-        ""
-       ]
+     "differs": [
+      {
+       "why": "exo_cli/15",
+       "rewrite": {
+        "exit": 0,
+        "stdout": [
+         "Made a root at {S}/work/r, with you as person:dan.",
+         "",
+         "Clients:",
+         "  Claude Code     registered (user scope)",
+         "  Claude Desktop  not installed",
+         "  Cursor          not installed",
+         "  Codex           already has a server named exograph, left as it is (~/.codex/config.toml)",
+         "      What it runs could not be read.",
+         "      To replace it, run `codex mcp remove exograph`, then run `exograph init` again with the same --root and --name, without --repo or --org.",
+         "",
+         "Restart a client to load the server, then tell it something, naming Exograph:",
+         "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+         ""
+        ]
+       }
+      },
+      {
+       "why": "exo_cli/5",
+       "only": "skeleton",
+       "rewrite": {
+        "exit": 1,
+        "stdout": [
+         "Made a root at {S}/work/r, with you as person:dan.",
+         "",
+         "Clients:",
+         "  Claude Code     not registered: could not run {S}/bin/claude: this build of exograph cannot start another program",
+         "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         "  Claude Desktop  not installed",
+         "  Cursor          not installed",
+         "  Codex           not registered: could not run {S}/bin/codex: this build of exograph cannot start another program",
+         "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:codex --for person:dan",
+         "",
+         "No client was registered. A client connects by running this, with its own agent",
+         "(claude-code, claude-desktop, cursor, codex) after --as:",
+         "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         ""
+        ]
+       }
       }
-     }
+     ]
     },
     {
      "files": ".",
@@ -1620,46 +1792,92 @@
        ""
       ]
      },
-     "differs": {
-      "why": "exo_cli/5",
-      "only": "skeleton",
-      "rewrite": {
-       "home/": "",
-       "work/": "",
-       "work/r/": "",
-       "work/r/exograph.toml": [
-        "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
-        "# section 7.1, has every key.",
-        "schema       = 2",
-        "organisation = \"dan\"",
-        "",
-        "# You. Your private notes are in vaults/person/dan.",
-        "[people.dan]",
-        "",
-        "# One agent per AI client, owned by you. A client connects as its agent",
-        "# acting for you: --as agent:<name> --for person:dan.",
-        "[agents.claude-code]",
-        "owner = \"person:dan\"",
-        "",
-        "[agents.claude-desktop]",
-        "owner = \"person:dan\"",
-        "",
-        "[agents.cursor]",
-        "owner = \"person:dan\"",
-        "",
-        "[agents.codex]",
-        "owner = \"person:dan\"",
-        "",
-        "# Code to index. Add a [[repo]] table for each repository; a running server",
-        "# fetches them, or run `exograph sync`. Private repositories need the same",
-        "# ssh key or credential helper that `git clone` uses.",
-        "# [[repo]]",
-        "# url  = \"https://github.com/BurntSushi/memchr.git\"",
-        "# refs = [\"HEAD\"]",
-        ""
-       ]
+     "differs": [
+      {
+       "why": "exo_cli/15",
+       "rewrite": {
+        "home/": "",
+        "home/asked": [
+         "{S}/bin/claude mcp add --scope user exograph -- {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         "{S}/bin/codex mcp get exograph --json",
+         ""
+        ],
+        "work/": "",
+        "work/r/": "",
+        "work/r/exograph.toml": [
+         "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+         "# section 7.1, has every key.",
+         "schema       = 2",
+         "organisation = \"dan\"",
+         "",
+         "# You. Your private notes are in vaults/person/dan.",
+         "[people.dan]",
+         "",
+         "# One agent per AI client, owned by you. A client connects as its agent",
+         "# acting for you: --as agent:<name> --for person:dan.",
+         "[agents.claude-code]",
+         "owner = \"person:dan\"",
+         "",
+         "[agents.claude-desktop]",
+         "owner = \"person:dan\"",
+         "",
+         "[agents.cursor]",
+         "owner = \"person:dan\"",
+         "",
+         "[agents.codex]",
+         "owner = \"person:dan\"",
+         "",
+         "# Code to index. Add a [[repo]] table for each repository; a running server",
+         "# fetches them, or run `exograph sync`. Private repositories need the same",
+         "# ssh key or credential helper that `git clone` uses.",
+         "# [[repo]]",
+         "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+         "# refs = [\"HEAD\"]",
+         ""
+        ]
+       }
+      },
+      {
+       "why": "exo_cli/5",
+       "only": "skeleton",
+       "rewrite": {
+        "home/": "",
+        "work/": "",
+        "work/r/": "",
+        "work/r/exograph.toml": [
+         "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+         "# section 7.1, has every key.",
+         "schema       = 2",
+         "organisation = \"dan\"",
+         "",
+         "# You. Your private notes are in vaults/person/dan.",
+         "[people.dan]",
+         "",
+         "# One agent per AI client, owned by you. A client connects as its agent",
+         "# acting for you: --as agent:<name> --for person:dan.",
+         "[agents.claude-code]",
+         "owner = \"person:dan\"",
+         "",
+         "[agents.claude-desktop]",
+         "owner = \"person:dan\"",
+         "",
+         "[agents.cursor]",
+         "owner = \"person:dan\"",
+         "",
+         "[agents.codex]",
+         "owner = \"person:dan\"",
+         "",
+         "# Code to index. Add a [[repo]] table for each repository; a running server",
+         "# fetches them, or run `exograph sync`. Private repositories need the same",
+         "# ssh key or credential helper that `git clone` uses.",
+         "# [[repo]]",
+         "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+         "# refs = [\"HEAD\"]",
+         ""
+        ]
+       }
       }
-     }
+     ]
     }
    ]
   },
@@ -1684,28 +1902,52 @@
        ""
       ]
      },
-     "differs": {
-      "why": "exo_cli/5",
-      "only": "skeleton",
-      "rewrite": {
-       "exit": 1,
-       "stdout": [
-        "Made a root at {S}/work/r, with you as person:dan.",
-        "",
-        "Clients:",
-        "  Claude Code     not registered: could not run {S}/bin/claude: this build of exograph cannot start another program",
-        "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
-        "  Claude Desktop  not installed",
-        "  Cursor          not installed",
-        "  Codex           not installed",
-        "",
-        "No client was registered. A client connects by running this, with its own agent",
-        "(claude-code, claude-desktop, cursor, codex) after --as:",
-        "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
-        ""
-       ]
+     "differs": [
+      {
+       "why": "exo_cli/15",
+       "rewrite": {
+        "exit": 0,
+        "stdout": [
+         "Made a root at {S}/work/r, with you as person:dan.",
+         "",
+         "Clients:",
+         "  Claude Code     already has a server named exograph, left as it is (user scope)",
+         "      What it runs could not be read.",
+         "      To replace it, run `claude mcp remove --scope user exograph`, then run `exograph init` again with the same --root and --name, without --repo or --org.",
+         "  Claude Desktop  not installed",
+         "  Cursor          not installed",
+         "  Codex           not installed",
+         "",
+         "No client was registered. A client connects by running this, with its own agent",
+         "(claude-code, claude-desktop, cursor, codex) after --as:",
+         "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         ""
+        ]
+       }
+      },
+      {
+       "why": "exo_cli/5",
+       "only": "skeleton",
+       "rewrite": {
+        "exit": 1,
+        "stdout": [
+         "Made a root at {S}/work/r, with you as person:dan.",
+         "",
+         "Clients:",
+         "  Claude Code     not registered: could not run {S}/bin/claude: this build of exograph cannot start another program",
+         "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         "  Claude Desktop  not installed",
+         "  Cursor          not installed",
+         "  Codex           not installed",
+         "",
+         "No client was registered. A client connects by running this, with its own agent",
+         "(claude-code, claude-desktop, cursor, codex) after --as:",
+         "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         ""
+        ]
+       }
       }
-     }
+     ]
     },
     {
      "files": ".",
@@ -1769,25 +2011,45 @@
        ""
       ]
      },
-     "differs": {
-      "why": "exo_cli/5",
-      "only": "skeleton",
-      "rewrite": {
-       "exit": 1,
-       "stdout": [
-        "Made a root at {S}/work/r, with you as person:dan.",
-        "",
-        "Clients:",
-        "  Codex           not registered: could not run {S}/bin/codex: this build of exograph cannot start another program",
-        "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:codex --for person:dan",
-        "",
-        "No client was registered. A client connects by running this, with its own agent",
-        "(claude-code, claude-desktop, cursor, codex) after --as:",
-        "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
-        ""
-       ]
+     "differs": [
+      {
+       "why": "exo_cli/15",
+       "rewrite": {
+        "exit": 1,
+        "stdout": [
+         "Made a root at {S}/work/r, with you as person:dan.",
+         "",
+         "Clients:",
+         "  Codex           not registered: `codex mcp get` failed: cannot write the config",
+         "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:codex --for person:dan",
+         "",
+         "No client was registered. A client connects by running this, with its own agent",
+         "(claude-code, claude-desktop, cursor, codex) after --as:",
+         "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         ""
+        ]
+       }
+      },
+      {
+       "why": "exo_cli/5",
+       "only": "skeleton",
+       "rewrite": {
+        "exit": 1,
+        "stdout": [
+         "Made a root at {S}/work/r, with you as person:dan.",
+         "",
+         "Clients:",
+         "  Codex           not registered: could not run {S}/bin/codex: this build of exograph cannot start another program",
+         "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:codex --for person:dan",
+         "",
+         "No client was registered. A client connects by running this, with its own agent",
+         "(claude-code, claude-desktop, cursor, codex) after --as:",
+         "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         ""
+        ]
+       }
       }
-     }
+     ]
     },
     {
      "files": ".",

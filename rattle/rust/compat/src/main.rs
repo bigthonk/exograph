@@ -21,7 +21,7 @@ mod generate;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use exo_compat::{Program, compare, describe, fixtures, load, manifest, places, play};
+use exo_compat::{Program, compare, describe, fixtures, load, manifest, marks, places, play};
 use exo_json::{Map, ObjectBuilder, Value};
 
 fn main() -> ExitCode {
@@ -152,31 +152,43 @@ fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
             continue;
         }
         let node = object(&mut fixture, &at);
-        // A mark is changed only with the program that it is about.
+        // A mark is changed only with the program that it is about; the other's stays.
         let skeleton = program == Program::Skeleton;
-        let theirs = node
-            .get("differs")
-            .map(|d| d["why"].as_str() == Some(why) && d.get("only").is_some() == skeleton);
-        let same = node.get("expect").map(exo_json::to_string) == Some(exo_json::to_string(&value));
-        match theirs {
-            Some(false) => {}
-            Some(true) if same => {
-                node.remove("differs");
-                println!("{place}: no longer differs");
-            }
-            None if same => {}
-            _ => {
-                node.insert(
-                    "differs",
-                    ObjectBuilder::new()
-                        .field("why", why)
-                        .field_if(skeleton, "only", "skeleton")
-                        .field("rewrite", value)
-                        .build(),
-                );
-                println!("{place}: {why}");
+        let (mut own, mut kept) = (None, Vec::new());
+        for mark in marks(&Value::Object(node.clone())) {
+            if mark.get("only").is_some() == skeleton {
+                own = Some(mark.clone());
+            } else {
+                kept.push(mark.clone());
             }
         }
+        if own.as_ref().is_some_and(|m| m["why"].as_str() != Some(why)) {
+            continue;
+        }
+        let text = |value: Option<&Value>| value.map(exo_json::to_string);
+        let found = text(Some(&value));
+        // The skeleton does what the rewrite's mark says, where it has none of its own.
+        let like_rewrite = skeleton && kept.iter().any(|m| text(m.get("rewrite")) == found);
+        if text(node.get("expect")) == found || like_rewrite {
+            if own.is_none() {
+                continue;
+            }
+            println!("{place}: no longer differs");
+        } else {
+            let mark = ObjectBuilder::new()
+                .field("why", why)
+                .field_if(skeleton, "only", "skeleton")
+                .field("rewrite", value)
+                .build();
+            // The rewrite's mark goes first.
+            kept.insert(if skeleton { kept.len() } else { 0 }, mark);
+            println!("{place}: {why}");
+        }
+        match kept.len() {
+            0 => node.remove("differs"),
+            1 => node.insert("differs", kept.remove(0)),
+            _ => node.insert("differs", Value::Array(kept)),
+        };
     }
     write(&format!("{group}.json"), &fixture);
 }
