@@ -70,8 +70,11 @@ indexes in the background.
 `init` prints what it did for each client. One that already has a server named `exograph`
 is left as it is, so it may point at another memory: to connect it to this one, remove that
 server in the client and run `init` again. Running `init` again only registers
-clients: it never rewrites `exograph.toml`. Every command uses `~/exograph` unless `--root`
-or `EXOGRAPH_ROOT` names another root. `exograph init --help` lists the options.
+clients: it never rewrites `exograph.toml`. `exograph init --help` lists the options.
+
+**Which memory a command uses:** the folder given with `--root`, else the one
+`EXOGRAPH_ROOT` names, else `~/exograph`. If yours is in another folder, give the same
+`--root` to every command in this guide, `init` and `ui` included.
 
 ## Read a line
 
@@ -209,8 +212,7 @@ contract 7.4 says what happens to a call that takes longer.
 
 These examples use the root and the person of [Teams and access](#teams-and-access-by-hand).
 With a memory that `exograph init` made, write your own name for `alice` and that memory's
-folder for `myroot`: `init` printed both. In the default folder, `~/exograph`, you can leave
-`--root` out.
+folder for `myroot`: `init` printed both.
 
 A person writes as an assistant does, through `note_append`, and the server stamps the
 line `(by:alice@8f5c015b 2026-12-11)`, with the day's date. With no `vault`, the line
@@ -289,10 +291,10 @@ The Brain Inspector is a web UI for your own memory. It is a preview and is **no
 ```sh
 (cd ui && npm ci && npm run build)
 cargo build --release --features ui
-target/release/exograph ui --open
+target/release/exograph ui --root ~/exograph --open   # or the folder `init` printed
 ```
 
 It serves on `127.0.0.1` to you alone and prints a link to open (`--open` opens it). It
 shows what you may read and nothing more, through the same checks as every MCP client. A
-shared server adds the same UI with `target/release/exograph serve --http <addr> --ui`,
-where each person signs in with their own credential.
+shared server adds the same UI, where each person signs in with their own credential:
+`target/release/exograph serve --root <folder> --http <addr> --ui`.
