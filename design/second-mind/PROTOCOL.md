@@ -74,8 +74,9 @@ address in a new tab, on "After the correction" and with nothing chosen. Let the
 for two minutes, and ask for T5, T6 and T8 again, set up as below. Score nothing here.
 
 Before each task, set the page up as this table says, for everyone, whatever the score of the
-task before. Turn the screen away while you do it, or cover it: closing what they opened
-would show them the way back that T6 asks for. Say "Let us go on from here", and nothing
+task before. Neither show nor sound may reach them while you do it: turn the screen away,
+and mute a screen reader until the page is ready. Closing what they opened would give away
+the way back that T6 asks for. Say "Let us go on from here", and nothing
 about the answer.
 
 | Before | Set the page to |
