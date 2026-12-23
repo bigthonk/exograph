@@ -136,6 +136,8 @@ The correction, with no pointer, in either prototype:
    new line's heading.
 5. `Escape` twice returns to the overview, on the decision.
 
-With reduced motion, from the system or the Motion control, the camera jumps and a new card
-does not fade in. Nothing is lost: "New", "Added, indexing…" and the words on the lines say
+The Motion control decides, and its `system` choice, the default, follows the system. So
+`full` moves on a system that reduces motion, because the person asked for it here, as in
+`ui/src/theme/initial.ts`. With motion reduced, the camera jumps and a new card does not fade
+in. Nothing is lost: "New", "Added, indexing…" and the words on the lines say
 what the motion suggested.
