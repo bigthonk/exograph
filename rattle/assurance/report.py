@@ -204,6 +204,10 @@ The checks below ran on x86-64 Linux with Bazel 9.3.1 and Rattle checkout
 | Does sealing preserve the rows? | **Open.** {seal} is total and the {fits} invariant bounds row counts. No equality with the supplied parts on success. | {seal_test} | {index} | Row preservation {issue(430)} excludes eight derived offsets and four orders. Rejection rules and the active notes codec round trip also remain open. |
 | Does a saved code graph round trip? | {trip} proves decode(encode(g)) = Ok(g) for every native Graph satisfying its invariant, via {complete} completeness and its {proof}. | {graph_test} | {codec} | This concerns in-memory graph bytes. It says nothing about disk durability, note indexes or whether the linker chose the right edges. |
 
+**After this build**, [PR #524]({REPO}/pull/524) closed {issue(429)}.
+Its stronger listing contract covers every matching row of one admitted
+vault in the sealed snapshot. That proof does not transfer to this build.
+
 ### Evidence and reproduction
 
 The proved build and each test target below passed. Bazel reused cached build

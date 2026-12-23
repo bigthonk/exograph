@@ -7,6 +7,10 @@
 | Sealing a note index | Termination and row-count bounds | Preserving the supplied rows on success (#430), then the full index round trip |
 | Saving a code graph | Decoding an encoded native graph gives the same graph | This theorem covers the codec only. It gives no guarantee about disk writes or the note index. |
 
+**After this build**, [PR #524](https://github.com/bigthonk/exograph/pull/524)
+closed #429. It proves that `Gate::notes` lists every matching row for a
+single admitted vault in the sealed snapshot. Search completeness remains separate.
+
 Generate the detailed table locally from the repository root with Python 3.9+
 and Git. It includes the evidence links, commands, assumptions and a failed
 mutation. No vault, credentials, Bazel installation or model calls are needed.
