@@ -151,6 +151,7 @@ it('keeps a same-folder decision relation readable at reveal zoom', () => {
     state({ selected: selected.key }),
   );
   expect(plan.edgeLabels.map((l) => l.text)).toEqual(['depends on']);
+  expect(plan.titles.map((t) => t.note.note.path)).toContain('projects/8.md');
 });
 
 it('keeps the labels of parallel links clear of one another and of titles', () => {

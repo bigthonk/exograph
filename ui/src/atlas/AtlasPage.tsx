@@ -1044,6 +1044,10 @@ function LiveAtlas() {
                   lines={shownLines}
                   asOf={asOf}
                   relations={context.relations}
+                  onSelectNote={(key) => {
+                    select(key);
+                    canvas.current?.revealNote(key);
+                  }}
                   // Graph relations can span vaults (src/mcp/api/graph.rs). Distinguish
                   // incomplete coverage here from other vaults still off screen.
                   partial={

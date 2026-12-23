@@ -10,6 +10,7 @@ import { useRetryAfter } from '../api/useRetryAfter';
 import type { NoteLoc, ObsLine } from '../api/generated';
 import {
   CodeGlyph,
+  CategoryTag,
   LineRow,
   SupersededGlyph,
   SupersededMark,
@@ -194,6 +195,7 @@ export function LineList({
                   {selected && l.raw !== undefined ? (
                     <>
                       <div className="flex flex-wrap gap-1">
+                        <CategoryTag category={l.line.category} />
                         <ProvenanceChip provenance={l.line.provenance} />
                         {count > 0 ? <SupersededMark count={count} /> : null}
                       </div>

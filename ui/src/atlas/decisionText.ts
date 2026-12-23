@@ -20,10 +20,11 @@ export function decisionText({ line, raw }: ShownLine): string {
       break;
     parts.pop();
   }
-  return (
-    parts
-      .map((p) => p.text)
-      .join('')
-      .trimEnd() || body
-  );
+  const statement = parts
+    .map((p) => p.text)
+    .join('')
+    .trimEnd();
+  // A sentence may need the final reference as its object ("replacing [[…]]").
+  // Only detach references appended after a complete statement.
+  return /[.!?。！？]$/u.test(statement) ? statement : body;
 }

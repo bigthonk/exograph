@@ -9,6 +9,7 @@ import { Button } from '../components/Button';
 import { ServerError } from '../components/RetryLater';
 import {
   AuthorChip,
+  CategoryTag,
   DriftChip,
   ProvenanceChip,
   SupersededMark,
@@ -36,6 +37,7 @@ interface FocusProps {
   relations: readonly SceneEdge[];
   partial?: 'vault' | 'other-vaults' | undefined;
   onOverview: () => void;
+  onSelectNote?: (key: string) => void;
   /** The prototype must never open a synthetic reference in a real vault. */
   sample?: {
     sources: ReadonlyMap<string, { path: string; text: string }>;
@@ -120,6 +122,7 @@ function Fact({
     <div className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
       <p className="text-md font-medium text-fg">{decisionText(item)}</p>
       <div className="flex flex-wrap items-center gap-1">
+        <CategoryTag category={line.category} />
         <AuthorChip author={line.author} />
         <ProvenanceChip provenance={line.provenance} />
         {count > 0 ? <SupersededMark count={count} /> : null}
@@ -137,14 +140,17 @@ function Fact({
           {line.date && <span>Observed {line.date}</span>}
         </p>
       ) : null}
-      {line.pointers
-        .filter((p) => p.type === 'supersedes')
-        .map((p, i) => (
-          <p key={i}>
-            Replaces {p.target} #{p.line_id}
-            {p.resolved ? '' : ' (unresolved)'}
-          </p>
-        ))}
+      {line.pointers.map((p, i) => (
+        <p key={i}>
+          {p.type === 'supersedes'
+            ? 'Replaces'
+            : p.type === 'contradicts'
+              ? 'Contradicts'
+              : 'Endorses'}{' '}
+          {p.target} #{p.line_id}
+          {p.resolved ? '' : ' (unresolved)'}
+        </p>
+      ))}
       {line.sources.map((s, i) => (
         <div key={`${s.target}-${i}`}>
           <span className="text-fg-muted">Cites </span>
@@ -165,14 +171,17 @@ function Fact({
       ))}
       {line.unsourced !== undefined ? <p>Unsourced · {line.unsourced}</p> : null}
       {line.anchors.map((a, i) => {
-        const title = describeAnchor(a.anchor)?.place ?? a.anchor;
+        const ref = describeAnchor(a.anchor);
+        const title = ref
+          ? `${ref.place}${ref.fragment ? '#' + ref.fragment : ''}@${ref.commit.slice(0, 12)}`
+          : a.anchor;
         return (
           <div key={i} className="flex flex-wrap items-center gap-1">
             <span className="text-fg-muted">Anchors to</span>
             {sample ? (
-              <code>{title}</code>
+              <code title={a.anchor}>{title}</code>
             ) : (
-              <Link className={LINK} to={codeReaderHref(a.anchor, day)}>
+              <Link className={LINK} title={a.anchor} to={codeReaderHref(a.anchor, day)}>
                 {title}
               </Link>
             )}
@@ -215,6 +224,7 @@ export function DecisionFocus({
   relations,
   partial,
   onOverview,
+  onSelectNote,
   sample,
 }: FocusProps) {
   const { loc, superseded_by: successors = [] } = selection.line;
@@ -267,6 +277,11 @@ export function DecisionFocus({
                 </select>
               ) : null}
             </div>
+            {next.note !== loc.note && !sample ? (
+              <Link className={LINK} to={inspectLineHref(next, asOf ?? undefined)}>
+                {next.note} #{next.line_id}
+              </Link>
+            ) : null}
             {replacement ? (
               <Fact
                 key={next.line_id}
@@ -294,9 +309,18 @@ export function DecisionFocus({
             {relations.map(({ from, name, toNote }, i) => {
               if (!toNote) return null;
               const outgoing = from.note.vault === loc.vault && from.note.path === loc.note;
-              const other = outgoing ? toNote.note : from.note;
+              const target = outgoing ? toNote : from;
+              const other = target.note;
               const title = sample ? (
                 other.title
+              ) : onSelectNote ? (
+                <button
+                  type="button"
+                  className={`min-h-6 text-left ${LINK}`}
+                  onClick={() => onSelectNote(target.key)}
+                >
+                  {other.title}
+                </button>
               ) : (
                 <Link
                   className={LINK}
@@ -323,7 +347,9 @@ export function DecisionFocus({
         </section>
       ) : null}
       {partial === 'other-vaults' ? (
-        <p className="text-fg-muted">Links to other vaults appear as their notes load.</p>
+        <p className="text-fg-muted">
+          Some notes in other vaults are not loaded, so links may be missing.
+        </p>
       ) : null}
     </section>
   );

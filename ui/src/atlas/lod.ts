@@ -280,7 +280,9 @@ export function planFrame(
     }
     return true;
   };
-  const addTitle = (note: PlacedNote, force: boolean) => {
+  const titled = new Set<string>();
+  const addTitle = (note: PlacedNote, force: boolean, endpoint = false) => {
+    if (titled.has(note.key)) return;
     const at = worldToScreen(camera, viewport, note.x, note.y + note.r);
     const label: Label = {
       text: note.note.title,
@@ -289,13 +291,24 @@ export function planFrame(
       width: Math.min(220, note.note.title.length * CHAR.title) + 6,
       height: 16,
     };
-    if (force || (free(label, titleTaken) && clearOfDiscs(label, note.key))) {
+    if (endpoint && !free(label, titleTaken)) label.y -= 2 * (note.r * camera.zoom + 10);
+    if (force || (free(label, titleTaken) && (endpoint || clearOfDiscs(label, note.key)))) {
+      titled.add(note.key);
       titleTaken.push(label);
       plan.titles.push({ note, label });
     }
   };
   if (selected && shown.has(selected.key)) addTitle(selected, true);
   if (hovered && hovered !== selected && shown.has(hovered.key)) addTitle(hovered, true);
+  // At title zoom, name the selected note's neighbours before their links.
+  if (lod >= 2 && selected) {
+    for (const edge of plan.edges) {
+      if (plan.titles.length >= MAX_TITLES) break;
+      const other =
+        edge.from === selected ? edge.toNote : edge.toNote === selected ? edge.from : null;
+      if (other && shown.has(other.key)) addTitle(other, false, true);
+    }
+  }
   // Prefer the arc. For short edges between neighbours, move the label off
   // the curve with a leader. The halo can cover a disc, never another label.
   for (const e of plan.edges) {

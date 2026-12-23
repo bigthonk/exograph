@@ -1,6 +1,6 @@
 // Two entry points for the same synthetic handoff (#365, #371). Keep this route
 // separate from the live Atlas store, reads and writes, even for signed-in users.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
 import type { Author, GraphNote, NoteLoc, ObsLine } from '../api/generated';
@@ -189,6 +189,16 @@ export default function DecisionFixture({ entry }: { entry: 'map' | 'list' }) {
     if (selection) panel.current?.focus();
   }, [selection]);
 
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || overlayOpen || !selection) return;
+    event.preventDefault();
+    const open = panel.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]');
+    if (open) {
+      choose(selection);
+      open.focus();
+    } else close();
+  };
+
   return (
     <Page
       title="Atlas"
@@ -197,6 +207,7 @@ export default function DecisionFixture({ entry }: { entry: 'map' | 'list' }) {
       actions={(['map', 'list'] as const).map((mode) => (
         <Link
           key={mode}
+          onKeyDown={onKeyDown}
           aria-current={mode === entry ? 'page' : undefined}
           className="rounded-md border border-line-control bg-surface px-3 py-2 text-sm text-fg aria-[current=page]:border-accent aria-[current=page]:bg-accent-soft"
           to={{ pathname: `/atlas/fixture/${mode}`, search: params.toString() }}
@@ -206,18 +217,8 @@ export default function DecisionFixture({ entry }: { entry: 'map' | 'list' }) {
       ))}
     >
       <div
+        onKeyDown={onKeyDown}
         className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]"
-        onKeyDown={(event) => {
-          if (event.key !== 'Escape' || event.defaultPrevented || overlayOpen || !selection) return;
-          event.preventDefault();
-          const open = panel.current?.querySelector<HTMLButtonElement>(
-            'button[aria-expanded="true"]',
-          );
-          if (open) {
-            choose(selection);
-            open.focus();
-          } else close();
-        }}
       >
         <section
           aria-label={map ? 'Decision map' : 'Decision list'}

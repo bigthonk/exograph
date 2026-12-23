@@ -26,7 +26,7 @@ it.each(['map', 'list'])(
     );
     expect(focus.getByText('Replaced by')).toBeVisible();
     expect(focus.getAllByText(/alice/i).length).toBeGreaterThan(0);
-    expect(focus.getByText(/launch\.ts/, { selector: 'code' })).toBeVisible();
+    expect(focus.getByText(/launch\.ts#schedule@aaaaaaaaaaaa/, { selector: 'code' })).toBeVisible();
     expect(focus.getByText(/Launch announcement/)).toBeVisible();
     expect(focus.getByText(/Support rota/)).toBeVisible();
     const source = focus.getByText('Release check');
@@ -80,4 +80,17 @@ it.each(['map', 'list'])('keeps the trailing slash %s fixture isolated', async (
   renderApp(client, `/atlas/fixture/${entry}/`);
   expect(await screen.findByRole('button', { name: /Thursday/ })).toBeVisible();
   expect(client.graphCalls).toEqual([]);
+});
+
+it('handles Escape with keyboard focus on the prototype switch', async () => {
+  const user = userEvent.setup();
+  renderApp(graphClient(), '/atlas/fixture/map');
+  await user.click(await screen.findByRole('button', { name: /Thursday/ }));
+  const list = screen.getByRole('link', { name: 'List' });
+  list.focus();
+  await user.keyboard('{Enter}');
+  await screen.findByRole('region', { name: 'Decision list' });
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('region', { name: 'Decision focus' })).toBeNull();
+  expect(screen.getByRole('button', { name: /Thursday/ })).toHaveFocus();
 });

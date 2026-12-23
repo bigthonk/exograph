@@ -193,6 +193,35 @@ describe('a selected note beside the atlas', () => {
     expect(focus).toHaveTextContent(`Replaces Refund window #${FIRST_LINE} (unresolved)`);
   });
 
+  it.each([
+    ['contradicts', 'contradiction', 'Contradicts'],
+    ['endorses', 'endorsed', 'Endorses'],
+  ] as const)('keeps the category and %s target in focus', async (type, category, label) => {
+    const after = must(READ.lines?.[2]);
+    const client = withTools(graphClient({ world }), {
+      read: {
+        ...READ,
+        lines: [
+          {
+            ...after,
+            category,
+            pointers: after.pointers.map((p) => ({ ...p, type })),
+          },
+        ],
+      },
+    });
+    renderApp(
+      client,
+      `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${after.loc.line_id}`,
+    );
+    const focus = await screen.findByRole('region', { name: 'Decision focus' });
+    expect(focus).toHaveTextContent(`[${category}]`);
+    expect(focus).toHaveTextContent(`${label} Refund window #${FIRST_LINE}`);
+    expect(
+      within(screen.getByRole('listbox')).getByRole('option', { selected: true }),
+    ).toHaveTextContent(`[${category}]`);
+  });
+
   it('lists affected work even when filtered off the map, excluding self-links', async () => {
     const user = userEvent.setup();
     const client = withTools(
@@ -212,7 +241,11 @@ describe('a selected note beside the atlas', () => {
     const work = await screen.findByRole('region', { name: 'Related work' });
     await user.click(screen.getByRole('checkbox', { name: 'eng' }));
     expect(within(work).getAllByRole('listitem')).toHaveLength(1);
-    expect(within(work).getByRole('link', { name: second.title })).toBeVisible();
+    const related = within(work).getByRole('button', { name: second.title });
+    expect(related).toBeVisible();
+    await user.click(related);
+    expect(await screen.findByRole('heading', { level: 2, name: second.title })).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: 'eng' })).not.toBeChecked();
   });
 
   it.each([false, true])(
@@ -349,6 +382,10 @@ describe('a selected note beside the atlas', () => {
     const router = renderApp(client, path);
     const focus = within(await screen.findByRole('region', { name: 'Decision focus' }));
     expect(await focus.findByText('New terms')).toBeVisible();
+    expect(focus.getByRole('link', { name: `${second.path} #eeeeeeeeeeee` })).toHaveAttribute(
+      'href',
+      expect.stringContaining('line=eeeeeeeeeeee'),
+    );
     expect(base.toolCalls).toContainEqual([
       'read',
       { vault: 'eng', note: second.path, lines: [12, 12], verbosity: 'detailed' },
