@@ -237,6 +237,9 @@ test('a decision opened from another of its notes is named by the note it began 
   const d = opened.decision;
   assert.ok(d);
   const named = nameIn(d, { vault: VAULT, note: 'b.md' }, three.decisions);
+  // Decisions worked out again from the same lines are the same decisions.
+  assert.equal(nameIn(d, { vault: VAULT, note: 'b.md' }, decisionsOf(all)), named);
+  assert.equal(named, idOf(y));
   const across = step(opened.selection, {
     type: 'line',
     vault: VAULT,

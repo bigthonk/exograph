@@ -38,6 +38,9 @@ const keyOf = (loc) => JSON.stringify([loc.vault, loc.note, loc.line_id]);
 /** Whether two answers hold the same line. @param {ObsLine} a @param {ObsLine} b */
 export const sameLine = (a, b) => keyOf(a.loc) === keyOf(b.loc);
 
+/** Whether two answers hold the same decision. @param {Decision} a @param {Decision} b */
+export const sameDecision = (a, b) => a.vault === b.vault && a.note === b.note && a.id === b.id;
+
 /**
  * The decisions among `lines`, which are whole notes in file order: every set of lines
  * joined by `superseded_by` that began from a line of the category `decision`. What

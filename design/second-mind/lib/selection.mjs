@@ -3,7 +3,7 @@
 // part of it the loaded data can show, what each action does to it, and where focus goes.
 // Pure functions, no DOM. Both prototypes change the selection through this file alone.
 
-import { idOf, sameLine } from './decisions.mjs';
+import { idOf, sameDecision, sameLine } from './decisions.mjs';
 
 /**
  * @import { ObsLine } from '../../../ui/src/api/generated.ts'
@@ -164,7 +164,7 @@ export function nameIn(decision, at, decisions) {
   const ids = [decision.id, ...decision.firsts.map((f) => f.id)];
   const only = ids.find((id) => {
     const [first, second] = namedBy(id, at.note, inNote);
-    return first === decision && !second;
+    return first !== undefined && !second && sameDecision(first, decision);
   });
   return only ?? decision.id;
 }
@@ -291,7 +291,7 @@ function isAbove(from, to, decided) {
     case 'decision':
       if (from.line === null || from.vault !== to.vault) return false;
       return decided.from && decided.to
-        ? decided.from.note === decided.to.note && decided.from.id === decided.to.id
+        ? sameDecision(decided.from, decided.to)
         : from.note === to.note && from.decision === to.decision;
     case 'line':
       return sameSelection({ ...from, source: null, asOf: to.asOf }, to) && from.source !== null;
