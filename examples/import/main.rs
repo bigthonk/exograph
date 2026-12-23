@@ -38,6 +38,12 @@ struct File {
     destination: String,
     size: usize,
     sha256: String,
+    #[serde(flatten)]
+    decision: Decision,
+}
+
+#[derive(Serialize)]
+struct Decision {
     status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
@@ -169,23 +175,16 @@ fn compare(entry: &Entry, note: &Note) -> &'static str {
     }
 }
 
-fn classify(
+fn destination_status(
     path: &str,
     note: &Note,
     root: &Path,
     vault: &Tree,
-    spellings: &Spellings,
 ) -> (&'static str, Option<String>) {
     if vault.contains_key(".") {
         return ("blocked", Some("incomplete vault listing".into()));
     }
     for prefix in prefixes(path) {
-        if let Some(other) = spellings[&fold(prefix)].iter().find(|s| *s != prefix) {
-            return (
-                "case_collision",
-                Some(format!("{prefix} conflicts with {other}")),
-            );
-        }
         match vault.get(prefix) {
             // An absent spelling may still resolve on the destination filesystem.
             // Check one component at a time, never descending through an alias.
@@ -207,6 +206,34 @@ fn classify(
         }
     }
     ("copy", None)
+}
+
+fn classify(path: &str, note: &Note, root: &Path, vault: &Tree, spellings: &Spellings) -> Decision {
+    // Obstructions can stop the filesystem walk early. Check every proposed
+    // prefix independently, and keep any known comparison at the exact path.
+    let (mut status, mut reason) = destination_status(path, note, root, vault);
+    for prefix in prefixes(path) {
+        if let Some(names) = spellings.get(&fold(prefix))
+            && let Some(other) = names.iter().find(|s| *s != prefix)
+        {
+            let collision = format!("{prefix} conflicts with {other}");
+            reason = Some(match (status, reason) {
+                ("blocked", Some(why)) => format!("{collision} ({why})"),
+                _ => collision,
+            });
+            status = "case_collision";
+            break;
+        }
+    }
+    let existing = vault
+        .get(path)
+        .map(|entry| compare(entry, note))
+        .filter(|&value| value != status);
+    Decision {
+        status,
+        reason,
+        existing,
+    }
 }
 
 fn inventory(collection: &Path, root: &Path, name: &str) -> io::Result<Plan> {
@@ -255,19 +282,13 @@ fn inventory(collection: &Path, root: &Path, name: &str) -> io::Result<Plan> {
     }
     let mut files = Vec::new();
     for (source, destination, note) in candidates {
-        let (status, reason) = classify(&destination, &note, root, &vault, &spellings);
-        let existing = match status {
-            "case_collision" => vault.get(&destination).map(|item| compare(item, &note)),
-            _ => None,
-        };
+        let decision = classify(&destination, &note, root, &vault, &spellings);
         files.push(File {
             source,
             destination,
             size: note.size,
             sha256: note.sha256,
-            status,
-            reason,
-            existing,
+            decision,
         });
     }
     ignored.sort_by(|a, b| (&a.source, &a.source_hex).cmp(&(&b.source, &b.source_hex)));
@@ -334,7 +355,9 @@ mod tests {
     #[test]
     fn unreadable_entry_keeps_siblings_and_blocks_a_partial_vault() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("ok.md"), b"").unwrap();
+        fs::create_dir_all(dir.path().join("sources/notes")).unwrap();
+        let path = "sources/notes/ok.md";
+        fs::write(dir.path().join(path), b"").unwrap();
         let (tree, _) = scan_with(dir.path(), |path| {
             Ok(
                 std::iter::once(Err(io::Error::other("listing interrupted")))
@@ -343,11 +366,20 @@ mod tests {
         })
         .unwrap();
         assert!(matches!(tree["."], Entry::Skipped("unreadable_entry")));
-        let Entry::Note(note) = &tree["ok.md"] else {
+        let Entry::Note(note) = &tree[path] else {
             panic!("missing sibling")
         };
-        let status = classify("ok.md", note, dir.path(), &tree, &Spellings::new());
-        assert_eq!(status.0, "blocked");
+        let decision = classify(path, note, dir.path(), &tree, &Spellings::new());
+        assert_eq!(decision.status, "blocked");
+        assert_eq!(decision.existing, Some("identical"));
+        let changed = Note {
+            size: 1,
+            sha256: exograph::util::sha256_hex(b"x"),
+            title: note.title.clone(),
+        };
+        let decision = classify(path, &changed, dir.path(), &tree, &Spellings::new());
+        assert_eq!(decision.status, "blocked");
+        assert_eq!(decision.existing, Some("changed"));
     }
 
     #[test]
@@ -368,6 +400,6 @@ mod tests {
             &Tree::new(),
             &spellings,
         );
-        assert_eq!(status.0, "case_collision");
+        assert_eq!(status.status, "case_collision");
     }
 }

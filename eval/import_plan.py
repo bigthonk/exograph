@@ -110,12 +110,18 @@ class Inventory(unittest.TestCase):
                 self.assertEqual(list(hits), [("sources/notes/field/東京.md",)])
             finally:
                 db.close()
+            read = [BINARY, "call", "--root", root, "--as", "person:alex", "read"]
+            for title in ("Field trip", "field trip"):
+                answer = subprocess.run([*read, json.dumps({"note": title})], capture_output=True)
+                self.assertEqual(answer.returncode, 1)
+                error = json.loads(answer.stdout)["error"]
+                self.assertEqual(error["code"], "ambiguous")
+                paths = [candidate["note"] for candidate in error["candidates"]]
+                self.assertEqual(paths, ["sources/notes/field/東京.md", "sources/notes/return.md"])
+                self.assertIn(paths, plan["ambiguous_titles"])
             # Case-only groups warn conservatively. Each exact spelling still wins.
             for title, path in (("A", "one.md"), ("a", "two.md")):
-                answer = subprocess.check_output([
-                    BINARY, "call", "--root", root, "--as", "person:alex", "read",
-                    json.dumps({"note": title}),
-                ])
+                answer = subprocess.check_output([*read, json.dumps({"note": title})])
                 self.assertEqual(json.loads(answer)["loc"]["note"], "sources/notes/" + path)
             shutil.rmtree(root / "index")
 
@@ -149,6 +155,26 @@ class Inventory(unittest.TestCase):
             self.assertEqual(rows[path]["status"], "case_collision")
         self.assertEqual(rows["both.md"]["existing"], "changed")
         self.assertNotIn("existing", rows["Both.md"])
+        (self.vault / "sources/notes").rename(self.vault / "elsewhere")
+        (self.vault / "sources/notes").touch()
+        rows = {f["source"]: f for f in self.plan()["files"]}
+        for path in ("Both.md", "both.md"):
+            self.assertEqual(rows[path]["status"], "case_collision")
+            self.assertIn("incompatible entry", rows[path]["reason"])
+
+    def test_unreadable_root(self):
+        for root in (self.source, self.vault):
+            mode = root.stat().st_mode
+            root.chmod(0)
+            try:
+                if os.access(root, os.R_OK):
+                    self.skipTest("user can list mode 000 directories")
+                run = subprocess.run([IMPORT / "plan", self.source, self.vault, "notes"],
+                                     capture_output=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stdout, b"")
+            finally:
+                root.chmod(mode)
 
     def test_invalid_roots_and_names(self):
         link = self.base / "linked"

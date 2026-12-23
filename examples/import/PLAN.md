@@ -12,8 +12,8 @@ For example, `notes/trips/log.md` maps to `sources/research/trips/log.md` in the
 vault. Use two existing, separate directories without symbolic links in their
 paths. An empty directory works for a new vault. The name must be one visible
 directory name of at most 255 UTF-8 bytes. The planner reads files directly.
-It creates no files, takes no
-lock and runs no sync. Use stable trees while it runs. A plan is a snapshot,
+It creates no files, takes no lock and runs no sync. Use stable trees while it
+runs. A plan is a snapshot,
 so check the inputs again before copying anything.
 
 ## Reading the JSON
@@ -30,8 +30,9 @@ destination paths, byte size, SHA-256 of the original bytes and one status.
 | `case_collision` | Two spellings conflict in the proposed paths or the vault, possibly at a parent directory. |
 | `blocked` | An incompatible or unreadable entry, such as a symlink, is in the way. |
 
-A case collision takes precedence. If an exact destination also exists,
-`existing` reports `changed`, `identical` or `blocked` alongside the collision.
+A case collision takes precedence. If a collision or obstruction masks a
+known comparison, `existing` reports `changed`, `identical` or `blocked` at
+the exact destination. The reason includes any known obstruction.
 The planner checks Unicode decomposition, case variants and whether a missing
 spelling resolves on disk. It cannot test write permissions or predict every
 filesystem rule.
@@ -40,7 +41,9 @@ filesystem rule.
 `.md` and at most 8 MiB count. A dot file can qualify. Hidden directories and
 symlinks are reported once without descending into them. An `unreadable_entry`
 marks a partial directory listing by its parent path (`.` for the root). An
-incomplete vault listing blocks candidates below it. A non-UTF-8 name has
+incomplete vault listing blocks candidates below it. If either supplied root
+cannot be listed at all, planning fails instead of reporting an empty tree.
+A non-UTF-8 name has
 a lossy display path and the exact relative bytes in `source_hex`. Non-UTF-8
 *contents* are searchable with replacement characters, as in the vault.
 
