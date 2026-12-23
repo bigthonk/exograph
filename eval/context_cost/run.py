@@ -171,7 +171,7 @@ class Reader:
             raise Failed("read was cut short: %s" % compact(body["loc"]))
         loc = body["loc"]
         first = loc.get("lines", [1])[0]
-        for number, line in enumerate(body["text"].split("\n"), first):
+        for number, line in enumerate(body["text"].removesuffix("\n").split("\n"), first):
             self.text[self.key(loc, number)] = line
         for item in body.get("superseded", []):
             self.superseded.add(self.key(loc, item["line"]))
@@ -402,7 +402,7 @@ def main():
         os.environ.update(HOME=tmp, XDG_CONFIG_HOME=tmp, GIT_CONFIG_NOSYSTEM="1")
         try:
             report = run(args.binary.resolve(), Path(tmp).resolve(), args.revision)
-        except Failed as e:
+        except (Failed, OSError, RuntimeError) as e:  # mcp.Server raises the last two
             sys.exit("FAIL\n%s" % e)
     if args.out:
         args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

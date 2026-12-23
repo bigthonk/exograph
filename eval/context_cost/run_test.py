@@ -92,6 +92,14 @@ class FakeServer:
         line = wire or run.compact({"result": {"tools": listed}})
         self.proc = SimpleNamespace(stdout=io.BytesIO(line.encode()))
         self.listed, self.violations, self.code, self.closed = listed, list(violations), code, 0
+        self.answer = None
+
+    def call(self, tool, args):
+        text = run.compact(self.answer)
+        frame = {"result": {"content": [{"type": "text", "text": text}], "structuredContent": self.answer}}
+        self.proc.stdout.stream = io.BytesIO(run.compact(frame).encode())
+        self.proc.stdout.readline()
+        return True, self.answer, 0.0
 
     def handshake(self):
         pass
@@ -134,6 +142,16 @@ class Sessions(unittest.TestCase):
             with self.subTest(name), self.assertRaises(run.Failed):
                 self.session(server)
 
+    def test_a_call_counts_its_arguments_and_the_text_block_once(self):
+        server = FakeServer(self.TOOLS)
+        server.answer = {"text": "café"}
+        with mock.patch.object(run.mcp, "Server", return_value=server):
+            with run.Session("exograph", "root") as session:
+                self.assertEqual(session.ask("read", note="é.md"), server.answer)
+        self.assertEqual(session.calls, [{"tool": "read", "arguments": {"note": "é.md"},
+                                          "argument_bytes": len('{"note":"e.md"}') + 1,
+                                          "returned_bytes": len('{"text":"cafe"}') + 1}])
+
     def test_a_failure_in_a_session_is_the_one_reported(self):
         with self.assertRaisesRegex(run.Failed, "the first"):
             self.session(FakeServer(self.TOOLS, code=1), run.Failed("the first"))
@@ -150,6 +168,12 @@ class Answers(unittest.TestCase):
         reader.search({"hits": [hit(1, "0abfb358e64a")]})
         reader.read({"loc": dict(NOTE, checksum="sha256:2"), "text": NEW, "truncated": False})
         self.assertEqual(reader.answers(), [("14 days", "org/%s#^None" % run.HANDOFF)])
+
+    def test_reading_the_line_above_keeps_a_line_already_served(self):
+        reader = run.Reader(PATTERN)
+        reader.read(served(NEW + "\n", [20, 20]))
+        reader.read(served("- [fact] one\n", [19, 19]))
+        self.assertTrue(reader.was_served("kept for 14 days"))
 
     def test_a_read_that_was_cut_short_fails(self):
         with self.assertRaises(run.Failed):
@@ -230,6 +254,12 @@ class Report(unittest.TestCase):
         code, _, report = self.main(self.rows([]), self.rows([]))
         self.assertIn("expected [('14 days'", code)
         self.assertIsNone(report)
+
+    def test_a_server_that_dies_is_a_failure_and_not_a_traceback(self):
+        for error in (RuntimeError("the server closed its output"), FileNotFoundError("no such binary")):
+            code, _, report = self.main(error)
+            self.assertEqual(code, "FAIL\n%s" % error)
+            self.assertIsNone(report)
 
     def test_a_second_run_that_differs_fails(self):
         code, _, report = self.main(self.rows(), self.rows(returned=6))
