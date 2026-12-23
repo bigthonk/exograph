@@ -87,14 +87,16 @@ pub fn remove_repo(root: &Root, id: &str) -> Result<RepoConfig> {
         let found = matching.next();
         if matching.next().is_some() {
             return Err(Error::refused(format!(
-                "more than one repository is printed as {id}, so none was removed; edit \
-                 exograph.toml by hand"
+                "more than one repository is printed as {}, so none was removed; edit \
+                 exograph.toml by hand",
+                as_typed(id)
             )));
         }
         let Some(at) = found else {
             let known: Vec<String> = config.repos.iter().map(shown_id).collect();
             return Err(Error::not_found(format!(
-                "no such repository: {id}; exograph.toml has {}",
+                "no such repository: {}; exograph.toml has {}",
+                as_typed(id),
                 if known.is_empty() {
                     "none".to_string()
                 } else {
@@ -112,9 +114,9 @@ fn refuse_duplicate(config: &Config, id: &str) -> Result<()> {
     match config.repo(id) {
         None => Ok(()),
         Some(known) => Err(Error::refused(format!(
-            "repository {id} is configured already, from {} with refs {}; to change it, edit \
-             exograph.toml or run `exograph repo remove {id}` first, and to keep both give \
-             this one another id with --id",
+            "repository {} is configured already, from {} with refs {}; to change it, edit \
+             exograph.toml, and to keep both give this one another id with --id",
+            as_typed(id),
             shown_url(&known.url),
             known.refs.join(", ")
         ))),
@@ -304,7 +306,8 @@ fn userinfo(url: &str) -> Option<&str> {
 }
 
 fn is_http(url: &str) -> bool {
-    url.split_once("://").is_some_and(|(scheme, _)| {
+    // As the id is derived: an entry written by hand may have spaces around the URL.
+    url.trim().split_once("://").is_some_and(|(scheme, _)| {
         ["http", "https"]
             .iter()
             .any(|s| scheme.eq_ignore_ascii_case(s))
@@ -324,10 +327,18 @@ fn refuse_query(url: &str) -> Result<()> {
 
 /// A configured URL as it is printed: without what may be a secret in it.
 pub fn shown_url(url: &str) -> String {
-    let bare = without_userinfo(url);
+    let bare = without_userinfo(url.trim());
     match bare.split_once('?') {
         Some((before, _)) if is_http(url) => format!("{before}?..."),
         _ => bare,
+    }
+}
+
+/// An id from the command line in an error: it may be one that holds the query of a URL.
+fn as_typed(id: &str) -> String {
+    match id.split_once('?') {
+        Some((before, _)) => format!("{before}?..."),
+        None => id.to_string(),
     }
 }
 
@@ -780,7 +791,15 @@ mod tests {
             assert!(!e.to_string().contains("blue"), "{e}");
             assert_eq!(text_of(&root), text);
             // The whole id still names one.
-            remove_repo(&root, "h.test/a?t=blue").unwrap();
+            let whole = "h.test/a?t=blue";
+            let twice = add_repo(&root, "https://127.0.0.1:1/x", &[], Some(whole), root.dir());
+            assert!(!twice.unwrap_err().to_string().contains("blue"));
+            remove_repo(&root, whole).unwrap();
+            let e = remove_repo(&root, whole).unwrap_err();
+            assert!(
+                e.code() == "not_found" && !e.to_string().contains("blue"),
+                "{e}"
+            );
             assert_eq!(
                 text_of(&root).trim_end(),
                 format!("{BASE}{other}").trim_end()
@@ -793,6 +812,11 @@ mod tests {
             refs: vec!["HEAD".into()],
         };
         assert_eq!(shown_id(&own), own.id);
+        let spaced = " https://h.test/a?t=blue ";
+        let text = format!("{BASE}[[repo]]\nurl = \"{spaced}\"\n");
+        let entry = Config::parse(&text).unwrap().repos.remove(0);
+        assert_eq!(shown_id(&entry), "h.test/a?...");
+        assert_eq!(shown_url(&entry.url), "https://h.test/a?...");
     }
 
     /// Entries that are not `[[repo]]` tables, and a header inside a string: the file is
