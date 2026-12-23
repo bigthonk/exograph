@@ -472,23 +472,28 @@ class Reader:
         return body
 
     def known(self, tool, args):
-        """A call that follows from an earlier answer: what that named must still be there. A read
-        of lines that is refused, and a path that the server takes for the title of two notes, mean
-        that the notes moved only if the note did change. If not, the tool's error stands."""
+        """A call that follows from an earlier answer: what that named must still be there. If its
+        note is gone, the notes moved. A name that the server does not take as it is written, such as
+        one with a space before it, can be refused with nothing changed: then the tool's error stands."""
+        # The server trims a name, and reads none with a backslash as a path. Any other it looks for as
+        # a path first: the name, or else the name with `.md` after it. Only then as a title.
+        name = args.get("note", "")
+        written = name == name.strip(SPACE) and "\\" not in name
         try:
-            return self.call(tool, args)
+            body = self.call(tool, args)
+            if "lines" in args and body["loc"]["note"] != name and not written:   # if written, the caller finds it moved
+                raise LookupError("the server reads the name %r as the note %s" % (name, body["loc"]["note"]))
+            return body
         except ToolError as error:
+            gone = error.code in ("not_found", "ambiguous")
             if error.code == "invalid_argument" and "lines" in args:
                 # Is the note shorter than it was, or empty? Then it has another checksum than the answer
-                # that named the lines gave, which ask() takes for a move. A name that the server reads
-                # as another note's, such as one with a space before it, is refused with nothing changed.
-                self.known("read", {"vault": args["vault"], "note": args["note"], "max_lines": 1})
-            # The server looks for a title only where no note has the path, so the note is gone: if it
-            # takes the name as written. It trims a name, and reads none with a backslash as a path.
-            name = args.get("note", " ")
-            gone = error.code == "ambiguous" and name == name.strip() and "\\" not in name
-            if gone or error.code in ("not_found", "not_indexed", "cursor_expired"):
-                raise Moved(args.get("note", tool)) from error
+                # that named the lines gave, which ask() takes for a move. And if the note is gone, the
+                # server may read another by its name, which does not have the lines.
+                start = self.known("read", {"vault": args["vault"], "note": name, "max_lines": 1})
+                gone = start["loc"]["note"] != name
+            if gone and written or error.code in ("not_indexed", "cursor_expired"):
+                raise Moved(name or tool) from error
             raise
 
     def same(self, loc):

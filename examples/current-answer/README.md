@@ -96,7 +96,8 @@ that line carries its own later `@effective` end date.
   such as notes that are too large, and a line in one of them is not seen. Nor is a line in a note
   with a backslash in its file name: the Rust build indexes such a note and passes over it in a
   search without saying so, and with the other build the question ends with an error if the
-  client has to read that note.
+  client has to read that note. So it does with either build for a note whose path starts with
+  a space: the server trims a name, so the client cannot ask for that note.
 - **An edit that is indexed late can be missed.** The tools do not say whether an edit is
   indexed yet, so the client cannot check that. It works each answer out twice, 7 seconds
   apart, and answers only if both agree. An edit that takes longer than that to index can
@@ -147,9 +148,11 @@ that line carries its own later `@effective` end date.
 - A line that is no observation, such as `- contradicts [[Note#^id]]`, has no author or
   provenance. If one contradicts or replaces a line that bears on the answer, that is `unknown`,
   even as an example in a code fence, if the client reads it on the way.
-- If the server does not resolve a pointer at a line that bears on the answer, though the
-  line's note has the name it gives, the answer is `unknown`. The title can be too new for the
-  index. A pointer by any other name is no evidence.
+- If a line that the client reads has a pointer that the server did not resolve, at a line that
+  bears on the answer and by a name that this line's note has, the answer is `unknown`. The
+  title can be too new for the index. A pointer by any other name is no evidence. A line with
+  such a pointer that the client does not come to read, because it holds none of your words and
+  no link leads to it, changes nothing.
 - A line whose own dates end before they start, or on the same day, never held. If it bears on
   the answer, that is `unknown`. So is a line replaced on its first day if the client cannot
   tell whether it gives that end itself (see above).

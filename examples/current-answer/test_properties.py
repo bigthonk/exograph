@@ -216,10 +216,11 @@ class Model:
         return {"hits": hits, "more": False, "vaults": ["org"]}
 
     def named(self, name):
-        """The notes with this path, or else with this title, with case ignored if none has it. The
-        server trims the name first (Env::named() in src/vault/query.rs)."""
-        name = name.strip()
-        return ([x for x in (name, name + ".md") if x in self.notes]
+        """The note with this path, or with `.md` after it. If there is neither, the notes with this
+        title, with case ignored if none has it. The server trims the name first (Env::named() in
+        src/vault/query.rs)."""
+        name = name.strip(WHITE)
+        return ([x for x in (name, name + ".md") if x in self.notes][:1]
                 or [x for x, title in self.titles.items() if title == name]
                 or [x for x, title in self.titles.items() if title.lower() == name.lower()])
 
@@ -230,7 +231,8 @@ class Model:
         first, last = args.get("lines") or [1, len(rows)]
         last = min(last, len(rows))
         cut = min(last, first + args.get("max_lines", 400) - 1)
-        return {"loc": {"vault": "org", "note": note, "checksum": self.checksums[note], "lines": [first, cut]},
+        return {"loc": {"vault": "org", "note": note, "checksum": self.checksums[note],
+                        **({"lines": [first, cut]} if rows else {})},   # an empty note has no lines to name
                 "text": "".join(rows[first - 1:cut]), "truncated": cut < last,
                 "superseded": [{"line": at, "by": by} for at, line in enumerate(self.notes[note], 1 + head)
                                for by in self.replaced(line).values() if first <= at <= cut],
@@ -254,7 +256,7 @@ class Model:
         return {"superseded_by": by} if by else {}   # left out if there is none
 
     def links(self, args):
-        line = next(x for x in self.lines if (x.note, x.id) == (args["note"], args["line_id"]))
+        line = next(x for x in self.lines if (x.note, x.id) == (self.named(args["note"])[0], args["line_id"]))
         pairs = [(line, t) for t in line.targets] + [
             (x, line) for x in self.lines if line in x.targets]
         return {"more": False, "vaults": ["org"], "edges": [
@@ -518,15 +520,31 @@ class Properties(unittest.TestCase):
 
     def test_a_note_emptied_or_removed_before_any_call_is_asked_for_again(self):
         """Both builds refuse a read of a line that a note no longer has. And when a note is gone, they
-        look for its path among the titles, which two notes may have."""
-        class Gone(Model):   # two notes without a line have the title `n.md`
-            titles = {"m.md": "m", "o.md": "n.md", "p.md": "n.md"}
+        look for its path with `.md` after it, and then among the titles, which two notes may have."""
+        def without(titles, gone="n.md"):
+            class Gone(Model):
+                pass
+            Gone.titles = {note: title for note, title in titles.items() if note != gone}
+            return Gone
 
-        class There(Model):
-            titles = {"n.md": "n", **Gone.titles}
+        def these(titles):
+            class There(Model):
+                pass
+            There.titles = titles
+            return There, without(titles, next(iter(titles)))
         nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])   # the first line of n.md
         ten = Line("fact", "apple ten", "stated", "ai", "2026-12-02", None, [], note="m.md")
-        for before, after in ((Model([nine, ten]), Model([ten])), (There([nine, ten]), Gone([ten]))):
+        pear, plum = (Line("fact", word, "stated", "ai", "2026-12-01", None, []) for word in ("pear", "plum"))
+        odd = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [], note="\x1cn.md")
+        two, one = these({"n.md": "n", "m.md": "m", "o.md": "n.md", "p.md": "n.md"}), these({"n.md": "n", "m.md": "m", "o.md": "n.md"})
+        path = these({"n.md": "n", "m.md": "m", "n.md.md": "n.md"})   # the other path has no heading, and is empty
+        space = these({"\x1cn.md": "\x1cn", "m.md": "m", "o.md": "\x1cn.md", "p.md": "\x1cn.md"})   # no space to the server
+        for before, after in ((Model([nine, ten]), Model([ten])),         # emptied
+                              (two[0]([nine, ten]), two[1]([ten])),       # two notes have its path as their title
+                              (one[0]([pear, plum, nine, ten]), one[1]([ten])),   # one has, and it is shorter
+                              (one[0]([nine, ten]), one[1]([ten])),               # or as long
+                              (path[0]([nine, ten]), path[1]([ten])),
+                              (space[0]([odd, ten]), space[1]([ten]))):
             answers = [ca.current_answer(model, "apple", ON, waits=(), settle=0) for model in (before, after)]
             self.assertEqual([x["state"] for x in answers], ["disputed", "current"])
             count = Written(before, None, 10 ** 6)
@@ -542,16 +560,34 @@ class Properties(unittest.TestCase):
                 self.assertIn(ca.current_answer(written, "apple", ON, waits=(0,), settle=0), answers)
             self.assertGreater(moved, 0)
 
+    def test_the_model_reads_a_name_as_the_server_does(self):
+        class Both(Model):
+            titles = {"n.md": "Launch", "n.md.md": "n.md", "m.md": "n.md", "\x1cn.md": "o", "o.md": "\x1cn.md"}
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        model = Both([nine])
+        self.assertEqual([model.named(name) for name in ("n.md", " n ", "n.md.md", "\x1cn", "\x1cn.md", "launch", "N.MD", "x")],
+                         [["n.md"], ["n.md"], ["n.md.md"], ["\x1cn.md"], ["\x1cn.md"], ["n.md"], ["n.md.md", "m.md"], []])
+        edges = model.call("links", {"note": "Launch", "line_id": nine.id})
+        self.assertEqual(edges, model.call("links", {"note": "n.md", "line_id": nine.id}))
+        self.assertNotIn("lines", model.call("read", {"note": "n.md.md", "max_lines": 1})[1]["loc"])   # an empty note
+
     def test_a_read_refused_with_nothing_changed_is_no_move(self):
         """The server trims a name, so for a path with a space before it it reads another note, which
-        may not have the line. Asking again does not help, and the tool's error says what is wrong."""
+        may not have the line, or none. Asking again does not help, and the tool's error says what is wrong."""
         class Spaced(Model):
             titles = {" a.md": " a", "a.md": "a"}
+
+        class Alone(Model):
+            titles = {" a.md": " a", "m.md": "m"}
         for first in ([], [Line("fact", "pear", "stated", "ai", "2026-12-01", None, [], note=" a.md")]):   # line 1, and line 2
             nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [], note=" a.md")
-            with self.assertRaises(ca.ToolError) as error:
-                ca.current_answer(Spaced(first + [nine]), "apple", ON, waits=(0,), settle=0)
-            self.assertEqual(error.exception.code, "invalid_argument")
+            for model, code in ((Spaced, "invalid_argument"), (Alone, "not_found")):
+                with self.assertRaises(ca.ToolError) as error:
+                    ca.current_answer(model(first + [nine]), "apple", ON, waits=(0,), settle=0)
+                self.assertEqual(error.exception.code, code)
+            rows = [Line("fact", word, "stated", "ai", "2026-12-02", None, [], note="a.md") for word in ("plum", "apple ten")]
+            with self.assertRaisesRegex(LookupError, "reads the name ' a.md' as the note a.md"):   # the other note has the row
+                ca.current_answer(Spaced(first + [nine] + rows), "apple", ON, waits=(0,), settle=0)
 
     def test_the_same_line_in_two_notes_is_two_lines(self):
         def line(category, words, day, *targets, **more):
@@ -1616,7 +1652,7 @@ class Properties(unittest.TestCase):
         nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
         noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
         one, both = Model([nine, noon]), Model([nine, noon], [noon])
-        one.rows = both.rows   # the text is read as it is now, and the lines and links as they were indexed
+        one.rows = both.rows   # no server: a model that shows the second copy in the text and nowhere else
         for read in ((nine,), (nine, noon)):
             for model, fine in ((both, True), (one, False)):
                 model.checksums = both.checksums

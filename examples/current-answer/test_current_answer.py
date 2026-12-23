@@ -744,26 +744,42 @@ class Trust(unittest.TestCase):
                     return False, {"error": {"code": "invalid_argument", "field": "lines",
                                              "message": 'lines: note "a.md" has 0 lines; line 1 is past its end'}}
                 return True, {"loc": self.now, "text": "", "truncated": False}
-        was = {"vault": "org", "note": " a.md", "checksum": "sha256:1"}
-        for now, error in (({**was, "checksum": "sha256:2"}, ca.Moved),   # emptied since the search found its line
-                           (was, ca.ToolError),                           # as it was: the error stands
-                           ({**was, "note": "a.md", "checksum": "sha256:2"}, ca.ToolError)):   # the server reads another note by this name
-            reader = ca.Reader(Refused(now))
-            reader.same(was)
-            with self.assertRaises(error):
-                reader.known("read", {"vault": "org", "note": " a.md", "lines": [1, 1]})
+        for name, other in ((" a.md", "a.md"), ("old.md", "x.md"), ("old.md", "old.md.md"), ("\x1cold.md", "old.md")):
+            was = {"vault": "org", "note": name, "checksum": "sha256:1"}
+            # A name that the server takes as it is written is read as another note only if its own is gone.
+            gone = ca.ToolError if name == " a.md" else ca.Moved
+            for now, error in (({**was, "checksum": "sha256:2"}, ca.Moved),   # emptied since the search found its line
+                               (was, ca.ToolError),                           # as it was: the error stands
+                               ({**was, "note": other, "checksum": "sha256:2"}, gone)):   # the server reads another note by this name
+                with self.subTest(name=name, now=now):
+                    reader = ca.Reader(Refused(now))
+                    reader.same(was)
+                    with self.assertRaises(error):
+                        reader.known("read", {"vault": "org", "note": name, "lines": [1, 1]})
         with self.assertRaises(ca.ToolError):   # no lines were named, so none can have gone
             ca.Reader(Refused(None)).known("read", {"vault": "org", "note": " a.md"})
 
-    def test_a_path_that_only_titles_answer_to_is_gone(self):
-        class Two:   # as both builds answer for a path that no note has, and that two notes have as their title
+        class Other:   # the note that the server reads instead has the lines
             def call(self, tool, args):
-                return False, {"error": {"code": "ambiguous", "message": "2 notes have the title", "candidates": []}}
-        with self.assertRaises(ca.Moved):
-            ca.Reader(Two()).known("read", {"vault": "org", "note": "old.md", "lines": [1, 1]})
-        for name in (" old.md", "old.md\t", "old\\copy.md"):   # not read as a path as it is written: nothing need have changed
-            with self.assertRaises(ca.ToolError):
-                ca.Reader(Two()).known("read", {"vault": "org", "note": name, "lines": [1, 1]})
+                return True, {"loc": {"vault": "org", "note": "a.md", "checksum": "sha256:2", "lines": [1, 1]}, "text": "", "truncated": False}
+        with self.assertRaisesRegex(LookupError, "reads the name ' a.md' as the note a.md"):
+            ca.Reader(Other()).known("read", {"vault": "org", "note": " a.md", "lines": [1, 1]})
+        for args in ({"note": "a.md.md", "lines": [1, 1]}, {"note": " a.md", "max_lines": 100}):   # the callers tell
+            self.assertEqual(ca.Reader(Other()).known("read", {"vault": "org", **args})["loc"]["note"], "a.md")
+
+    def test_a_path_that_no_note_has_any_more_is_gone(self):
+        """As both builds answer for a path that no note has: `not_found`, or `ambiguous` if two notes
+        have it as their title. A name that they do not read as it is written may never have been one."""
+        for code in ("not_found", "ambiguous"):
+            class Not:
+                def call(self, tool, args):
+                    return False, {"error": {"code": code, "message": "", "candidates": []}}
+            for name in ("old.md", "\x1cold.md", "a b.md"):   # U+001C is no space to the server
+                with self.subTest(code=code, name=name), self.assertRaises(ca.Moved):
+                    ca.Reader(Not()).known("read", {"vault": "org", "note": name, "lines": [1, 1]})
+            for name in (" old.md", "\told.md", "\x85old.md", "\u3000old.md", "old.md\n", "old\\copy.md"):
+                with self.subTest(code=code, name=name), self.assertRaises(ca.ToolError):
+                    ca.Reader(Not()).known("read", {"vault": "org", "note": name, "lines": [1, 1]})
 
     def test_a_title_in_letters_too_new_is_not_compared(self):
         def change(tool, args, body):

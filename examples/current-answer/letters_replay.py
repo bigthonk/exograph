@@ -223,7 +223,9 @@ def check_inside(live):
     """A lone `s` has another spelling, the long s, and is inside a longer word too. A search of the
     index finds that word in neither build. So the client has to look in every line for `s`, also
     with the Rust build, whose index finds the long s for it."""
-    find(live, "s", "inside", [("inside/0.md", "\u017f"), ("inside/1.md", INSIDE)])
+    got, _ = find(live, "s", "inside", [("inside/0.md", "\u017f"), ("inside/1.md", INSIDE)])
+    if got != "s":
+        sys.exit("letters_replay: 's' was meant, and find() got %s" % ascii(got))
 
 
 def check_words(live, some):
@@ -308,8 +310,8 @@ def main():
                 others = sum(got != written for part in alone for got, written in part)   # counted from what was asked and found
                 if not others:
                     sys.exit("letters_replay: no word was asked for where only another spelling is written")
-                print("%d questions about a directory answered with every spelling in it, %d about a single note that has only a spelling "
-                      "that the index does not find" % (len(asked), others))
+                print("Of the words made from the letters: %d questions about a directory answered with every spelling in it, "
+                      "%d about a single note that has only a spelling that the index does not find" % (len(asked), others))
 
 
 if __name__ == "__main__":
