@@ -65,7 +65,8 @@ queries, and search belong to `exo_notes_gate_rt`. This crate does not touch
 
 `Index::seal` is the only way to make an `Index`. It refuses a table that breaks a
 row rule, with the twin's message, and on success stores the parts together with the
-derived offsets. The ghost invariant of `Index` records only that each row array is
+derived offsets. Its contract says that the stored parts are the parts it was given
+(see What is proved). The ghost invariant of `Index` records only that each row array is
 shorter than `2^32 − 1`, which is what `encode` needs to cast a length to `u32`.
 `decode` reads the header, the string section and the nine row arrays, then calls
 `seal`. A row that `seal` refuses is `BadRows`.
@@ -122,6 +123,31 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   index's own parts. `span` returns two values below 2^32. `encode` casts each row
   count to `u32` because the index invariant bounds it. `take` returns exactly `n`
   bytes when it succeeds.
+- **A successful `seal` keeps the rows it is given.** For every `Ok i` that
+  `Index::seal(parts)` returns, `i.parts ≡ parts` (clause `kept`). Clause `each` says
+  the same part by part, as `rows.SameParts i.parts parts` (`specs/Rows.antt`): the
+  string table's text and its ends, and the `vaults`, `notes`, `obs`, `rels`, `links`,
+  `authors`, `writes`, `reads` and `oversize` arrays. Each array is equal as a list of
+  rows, so sealing adds, drops, moves or changes no row and no field of a row.
+  `same_parts` (`specs/Rows.antt`) proves that equal parts are the same part by part,
+  for a proof that goes through the parts one at a time. With `parts`, which returns
+  the index's own parts, the rows read back from a sealed index are the rows that
+  were sealed. The accessors of one array (`strings`, `vaults`, `notes`, `obs`,
+  `rels`, `links`, `authors`, `writes`, `reads`, `oversize`) and `str` have no
+  contract of their own. The default tactic proves both clauses.
+  This is a statement about the eleven supplied arrays only. The twelve arrays that
+  `seal` derives are outside the equality, and nothing is stated of them: the offsets
+  `vault_notes`, `vault_authors`, `vault_writes`, `vault_oversize`, `note_obs`,
+  `note_rels`, `note_links` and `write_reads`, and the orders `rels_in`,
+  `obs_by_write`, `reads_by_target` and `links_by_repo`. It is also a statement about
+  an `Ok` only: it does not say which parts `seal` accepts or refuses. It is the
+  first of the three facts about `seal` that the whole-index round trip needs (open
+  goal 2), and it is not that round trip. `decode` and `Tables::seal` call `seal` and
+  do not state what they give it, so neither has a contract from this clause yet.
+  The clauses were checked against changed rows: with a row of `obs` or of `authors`
+  changed in `seal` before the index is made, with the last note row dropped, and
+  with an empty string table put in place of the given one, the proved build fails
+  at `kept` and `each` (the PR that added the clauses lists the runs).
 - **Drift.** `symbol_bytes` returns `drift.symbol` (the first span with that name,
   clipped to the content), and returns `None` exactly when no span has the name.
   `line_span` returns at most `last − first + 1` lines, and the number of lines it
@@ -310,7 +336,7 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
 
 ## Tests
 
-`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 31 tests. The ported twin
+`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 32 tests. The ported twin
 tests (string tables, refused tables, `from_parts` checks, byte order, line and symbol
 spans, names, integers with the FNV-1a vectors, refused headers) run alongside these
 differential tests against `//rust/crates/exo_notes`:
@@ -476,9 +502,30 @@ These are not claimed. Each one is either a stronger contract that is not proved
 a part not ported yet. No goal is closed by weakening a contract.
 
 1. **`seal`'s rules.** `seal` is total and refuses a broken table, and the differential
-   test checks that a decoded index has the twin's rows. The `Index` invariant does not
-   yet record the row rules themselves (order, references, used strings), and `seal`
-   has no contract that an `Ok` result keeps them.
+   test checks that a decoded index has the twin's rows. An `Ok` result holds the
+   parts it was given (clauses `kept` and `each`, see What is proved). What remains:
+   - **Rejection.** No clause says which parts `seal` refuses, that a broken rule is
+     refused, which message a refusal carries, or that parts keeping every rule are
+     accepted. The differential test compares each refusal's message with the twin's.
+   - **Row rules.** The `Index` invariant does not record the row rules themselves
+     (references that name a row or a string, codes that name a variant, a note's
+     layer and lines, vault names, used strings), and `seal` has no contract that an
+     `Ok` result keeps them. They are checks in the code, not facts a caller can use.
+   - **Ordering.** That the rows of an `Ok` result are in key order (vaults by name,
+     notes by vault and path, and so on) is one of those rules, and is not stated
+     either. Nor is anything about the four derived orders (`rels_in`,
+     `obs_by_write`, `reads_by_target`, `links_by_repo`): that each is a permutation
+     of the rows it should list, or that it is sorted by its key.
+   - **Reading the rows back.** `parts` returns the index's own parts. The accessors
+     of one array (`obs`, `authors` and the rest), `strings` and `str` state nothing,
+     so a caller that reads through them has no contract to cite.
+   - **Offsets.** Nothing is stated of the eight offset arrays of an `Index`: not
+     that they ascend, that span `k` holds exactly the rows of owner `k`, or that
+     the last offset is the row count. The helper `offsets` states only that its
+     result has `owners + 1` entries, and `seal` does not pass that on. `offsets` and the
+     insertion loops return early or give `a derived order names no row` on bounds
+     that the checks before them rule out, and that those branches are dead is not
+     proved.
 2. **The whole-index round trip.** There is no contract `decode (encode i) ≡ Ok i`.
    A round trip up to the rows was proved for `exo_notes_gate_rt`'s own copy of the codec
    (PR #56), which was deleted when the gate moved to this crate. That proof does not
@@ -489,8 +536,9 @@ a part not ported yet. No goal is closed by weakening a contract.
      which also holds eight offset arrays and four sorted orders.
      `decode (encode i) ≡ Ok i` needs three facts about `seal`: it keeps the parts it is
      given, it accepts the parts of every index it made, and it derives the same arrays
-     from them again. `seal` has no contract, and the `Index` invariant records only a
-     bound on each row count (goal 1). The first fact is small. The other two together
+     from them again. The first is proved: `seal`'s clauses `kept` and `each` (see What
+     is proved). The other two are open, and the `Index` invariant records only a
+     bound on each row count (goal 1). Together they
      need a model of all of `seal`: each row rule, the used strings, the offsets and the
      insertion sorts. The invariant would have to carry that model for every `Index`.
      The old proof has no part of it.
