@@ -2,12 +2,12 @@
 
 ## Reporting a vulnerability
 
-Please report security problems **privately**, not in a public issue, pull request or
-discussion.
-
-Use GitHub's private vulnerability reporting: on the repository page, open the
-**Security** tab and choose **Report a vulnerability**. The report is visible only to you
-and the maintainers until a fix is published.
+Sign in to GitHub and
+[report a vulnerability privately](https://github.com/bigthonk/exograph/security/advisories/new).
+You can also choose **Report a vulnerability** on the repository's
+[security page](https://github.com/bigthonk/exograph/security).
+GitHub sends the report privately to the maintainers. Please keep the details out
+of public issues, pull requests and discussions.
 
 Include what you can of:
 
