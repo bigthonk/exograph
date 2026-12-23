@@ -67,7 +67,9 @@ function linkedNoteMessage(vault: VaultState, path: string): string {
   const message = 'The linked note is not on this map.';
   if (vault.partial)
     return `${message} Atlas loads up to ${MEMORY_CAP.toLocaleString()} notes at a time.`;
-  if (vault.folder) return `${message} Only one folder of this vault is loaded.`;
+  if (vault.folder && topFolder(path) !== vault.folder)
+    return `${message} Only one folder of this vault is loaded.`;
+  if (vault.cut) return `${message} The server returned only part of this vault.`;
   return message;
 }
 
