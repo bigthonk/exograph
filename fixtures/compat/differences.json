@@ -114,6 +114,16 @@
    "what": "Exchanges are checked and counted under one lock.",
    "not_recorded": "It takes exchanges that overlap."
   },
+  "exo_mcp/11": {
+   "kind": "deliberate",
+   "what": "A tool panic returns a generic internal error over HTTP and ends the stdio server without a reply.",
+   "not_recorded": "No fixture makes a tool panic."
+  },
+  "exo_mcp/12": {
+   "kind": "deliberate",
+   "what": "Cancellation of a reused request id applies to the last matching request retained for replay.",
+   "not_recorded": "No fixture sends the same request id twice with both requests still outstanding."
+  },
   "exo_tools/1": {
    "kind": "deliberate",
    "what": "The Cargo binary lists refs before cloning and reports the failed Git command with a short reason, keeping URLs and helper output out of the report."
