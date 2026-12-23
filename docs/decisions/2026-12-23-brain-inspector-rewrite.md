@@ -7,17 +7,20 @@ apply to both implementations. No change to the eight MCP tools is required.
 
 ## Build modes
 
-Build the assets once, then compile them into the executable. From the checkout root
-run
+One command builds the assets and compiles them into the executable. From the checkout
+root run
 
 ```sh
-(cd ui && npm ci && npm run build)
-cargo build --manifest-path rattle/rust/Cargo.toml --locked --release -p exograph --features ui
+packaging/build-ui.sh --release   # further arguments, such as --target, go to cargo build
 ```
 
 Distribute `rattle/rust/target/release/exograph`. It needs neither Node nor a
 checkout at runtime. The generated manifest names its files relative to itself, so
-both Cargo products embed the same bytes. Missing files fail a requested UI build.
+both Cargo products embed the same bytes. The command builds the assets twice and fails
+if any byte differs. A requested UI build also fails when a listed file, the list or the
+index page is missing. `cargo test -p exograph --features ui --test ui_package` starts
+the binary alone in an empty folder and checks what it serves; `EXOGRAPH_UI_TEST_BIN`
+names a release binary to check instead.
 Cargo without `ui` and the Rattle build of the dialect serve the API and a page
 explaining how to build the frontend. The separate native implementation under
 `rattle/rt` is outside this decision.
