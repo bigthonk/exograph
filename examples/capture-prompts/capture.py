@@ -86,11 +86,17 @@ def verify(client, body, note, line):
     written = body["written"][0]
     loc = {"vault": VAULT, "note": note, "lines": [written["line"]] * 2, "line_id": written["line_id"]}
     back = client.read_line(loc)
-    expected = replay.rendered(CHAIN, dict(line, date=back["date"]))
+    if not back.get("date") or not back.get("written"):
+        raise replay.Stop("The saved decision is missing a date.")
+    # Compare the literal sentence, including any template variables (contract 4.2).
+    actor = CHAIN[-1].split(":")[1]
+    stamp = f"(by:{actor}@{body['author']['id']} {back['written']})"
+    expected = (f"- [decision] {line['text']} #stated {stamp} "
+                f"(unsourced - owner fiat, {SOURCE}) ({back['date']})")
     if (any(back["loc"].get(k) != v for k, v in loc.items())
-            or back["author"]["chain"] != CHAIN or back["category"] != line["category"]
+            or back["author"] != body["author"] or back["category"] != line["category"]
             or back["provenance"] != line["provenance"] or back.get("unsourced") != SOURCE
-            or back["sources"] or replay.unstamped(back["text"]) != expected):
+            or back["sources"] or back["text"] != expected):
         raise replay.Stop("The line read back differs from the approved decision.")
     return replay.place(loc)
 

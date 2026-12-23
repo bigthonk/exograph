@@ -93,10 +93,14 @@ class Capture(unittest.TestCase):
         self.assertNotIn(EDIT, str(calls))
 
     def check_preview_and_note(self, prompt, text):
-        for field in (text, "person:alice", "agent:codex",
-                      "person/alice", "decisions/juniper/rollback-rehearsal.md", "stated", "unsourced",
-                      "the user, during this task"):
-            self.assertIn(field, prompt)
+        self.assertEqual(prompt.splitlines()[:-1], [
+            "Save this decision?",
+            f"  {text}",
+            "  Author: person:alice > agent:codex",
+            "  Private: person/alice / decisions/juniper/rollback-rehearsal.md",
+            "  Source: unsourced (the user, during this task)",
+            "  Uncertainty: stated",
+        ])
         disk = self.disk()
         self.assertEqual(list(disk), [NOTE])
         normalized = re.sub(r" \(\d{4}-\d\d-\d\d\)\n\Z", " (DAY)\n", disk[NOTE])
@@ -134,6 +138,36 @@ class Capture(unittest.TestCase):
         self.assertEqual(self.offer()[1], [])
         self.assertEqual(self.counts, {})
         self.assertEqual(self.disk(), disk)
+
+    def test_literal_template_variable(self):
+        text = "Keep {old} as the rollback template variable"
+        _, prompts = self.offer("edit", text, accept)
+        self.check_preview_and_note(prompts[-1], text)
+        self.assertEqual(self.counts["saved"], 1)
+
+    def test_missing_read_back_date(self):
+        read = capture.replay.Client.read_line
+
+        def undated(client, loc):
+            line = read(client, loc)
+            del line["date"]
+            return line
+
+        with patch.object(capture.replay.Client, "read_line", undated):
+            with self.assertRaisesRegex(capture.replay.Stop, "date"):
+                self.offer(accept)
+        self.assertEqual(self.counts["saved"], 0)
+
+    def test_confirmation_is_only_for_its_own_preview(self):
+        first = []
+
+        def edit(prompt):
+            first.append(accept(prompt))
+            return "edit"
+
+        self.offer(edit, EDIT, lambda prompt: first[0])
+        self.assertEqual(self.counts, {"shown": 1, "dismissed": 1})
+        self.assertEqual(self.disk(), {})
 
     def test_edit_is_not_consent(self):
         for response in ("dismiss", "", "yes", EOFError(), KeyboardInterrupt()):
