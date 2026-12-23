@@ -388,10 +388,14 @@ class Works(unittest.TestCase):
         out = "\n".join(said)
         heading, wrote = out.index("== Alice gives the reason, and it writes =="), out.index("wrote 9 lines to")
         key = [" ".join(line.split()) for line in run.load("expected.json")["scenario"]["shown"]["preview with the reason"]]
-        shown = [" ".join(line.split()) for line in out[heading:wrote].splitlines()]
-        # The note is new, so the preview names no id of a line that is there: the key's lines are the lines shown.
-        start = shown.index(key[0])
-        self.assertEqual(shown[start:start + len(key)], key)
+        shown = [" ".join(line.split()) for line in out[heading:wrote].splitlines()[1:]]
+        while shown and not shown[0]:
+            del shown[0]
+        while shown and not shown[-1]:
+            del shown[-1]
+        # The note is new, so the preview names no id of a line that is there: the key's lines are
+        # the lines shown, all of them and nothing after them.
+        self.assertEqual(shown, key)
         self.assertIn("- [reason] Thursday is the first day the support lead is back [[Juniper launch#^<id of decision>]] "
                       "#stated (by:codex) (unsourced - owner fiat, call with Alice, 2026-12-02) (2026-12-02)", key)
 
@@ -1036,16 +1040,37 @@ class Edits(unittest.TestCase):
         follows. The preview says so first, so the guard never meets such a line."""
         with written() as where, run.session(BINARY, where, SECOND, may_write=True) as client:
             for text in ("Notify release@effective.example", "Hold it @effective:2027-01-01 for now", "@effective at the start"):
-                a_draft = record.as_draft(record.read_note(client, *NOTE))
+                found = record.read_note(client, *NOTE)
+                a_draft = record.as_draft(found)
                 a_draft["next"].append({"text": text, "sources": [{"title": "Juniper sync 2026-12-01", "at": "m5"}]})
                 problem, = draft.check(client, a_draft)["problems"]
                 self.assertEqual((problem["part"], problem["problem"]), (
                     "next-2", "the text holds @effective, which the server takes from the fields of a call and from no text"))
-                ok, body = client.call("note_append", vault=NOTE[0], note=NOTE[1], observations=[{
-                    "category": "next", "provenance": "stated", "text": text,
-                    "sources": [{"title": "Juniper sync 2026-12-01", "at": "m5"}]}])
+                ok, body = client.call("note_append", vault=NOTE[0], note=NOTE[1], expected_checksum=found["checksum"],
+                                       observations=[{"category": "next", "provenance": "stated", "text": text,
+                                                      "sources": [{"title": "Juniper sync 2026-12-01", "at": "m5"}]}])
                 self.assertEqual((ok, body["error"]["code"]), (False, "invalid_line"), body)
                 self.assertIn("@effective", body["error"]["message"])
+            # A pointer is part of the text the server receives, and names the note by its title. A
+            # note may be titled so; no line can then point into it, and the preview says so
+            # before the question and the options are written without their decision.
+            title = "Notify release@effective.example"
+            a_draft = dict(copy.deepcopy(FIRST["draft"]), note="decisions/mail.md", title=title)
+            checked = draft.check(client, a_draft)
+            self.assertEqual({p["problem"] for p in checked["problems"]},
+                             {"a pointer of this line would hold @effective, from the note's title %r" % title})
+            self.assertEqual([p["part"] for p in checked["problems"]],
+                             [i["key"] for i in checked["items"] if i["points"]])
+            self.assertIn("decision", [p["part"] for p in checked["problems"]])
+            made = client.must("note_append", vault=NOTE[0], note="decisions/mail.md", title=title, type="decision",
+                               observations=[{"category": "question", "provenance": "stated", "text": "Which day?",
+                                              "sources": [{"title": "Juniper sync 2026-12-01", "at": "m1"}]}])
+            ok, body = client.call("note_append", vault=NOTE[0], note="decisions/mail.md", expected_checksum=made["checksum"],
+                                   observations=[{"category": "decision", "provenance": "stated",
+                                                  "text": "Thursday [[%s#^%s]]" % (title, made["written"][0]["line_id"]),
+                                                  "sources": [{"title": "Juniper sync 2026-12-01", "at": "m2"}]}])
+            self.assertEqual((ok, body["error"]["code"]), (False, "invalid_line"), body)
+            self.assertIn("@effective", body["error"]["message"])
 
     def test_days_that_are_no_days_are_refused_before_anything_is_written(self):
         with written() as where, run.session(BINARY, where, SECOND, may_write=True) as client:
@@ -1086,7 +1111,7 @@ class Edits(unittest.TestCase):
                     ("reason-2", "%s says it is stated, and is not borne out: Juniper sync 2026-12-01 m4 is no message to look up"
                      % reason["line"])])
                 shown = draft.render(checked)
-                self.assertIn("In the note already, citing what is gone or names no one place:\n", shown)
+                self.assertIn("In the note already, with a reference to look at again:\n", shown)
                 for key in ("option-2", "reason-2"):
                     self.assertRegex(shown, "  %s: line \\d+ cites Juniper sync 2026-12-01 m4, a message Juniper sync 2026-12-01 "
                                             "does not have" % key)
@@ -1519,7 +1544,8 @@ class Edits(unittest.TestCase):
                 checked = draft.check(client, a_draft)
                 self.assertEqual(checked["problems"], [])
                 self.assertEqual(checked["stale"], ["guess-1: line 18 cites Certificate calendar, which team/juniper does not have any more"])
-                self.assertIn("In the note already, citing what is gone or names no one place.", draft.render(checked))
+                self.assertIn("In the note already, with a reference to look at again. Nothing here rewrites these "
+                              "lines:\n", draft.render(checked))
 
     def test_a_large_note(self):
         """A note of 400 long lines is more than one answer may hold. It is read whole."""

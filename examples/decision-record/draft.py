@@ -581,6 +581,11 @@ class Check:
             self.problem(key, "the text holds @effective, which the server takes from the fields of a call and from no text",
                          "Give a period with \"effective_from\" and \"effective_to\". The server refuses the word in a "
                          "text wherever it stands, so say it another way there.")
+        elif text and "@effective" in observation(item, dict.fromkeys(item["points"], "0" * 12), title or "")["text"]:
+            # The server is sent the text with its pointers, and a pointer names the note by its title.
+            self.problem(key, "a pointer of this line would hold @effective, from the note's title %r" % (title,),
+                         "The server refuses a text that holds the word, and a pointer is part of the text: no line "
+                         "can point into a note with that title. Keep the record in a note with another title.")
         elif not text or NOT_TEXT.search(text) or UNSAFE.search(item["raw"].strip()):
             self.problem(key, "the text must be one line, without pointers, labels, stamps, citations or a closing date",
                          "Name other lines with \"line\" and \"about\", sources with \"sources\" and the day with "
@@ -851,7 +856,7 @@ def render(checked, memory=None):
         for p in checked["problems"]:
             out += ["  %s: %s" % (p["part"], p["problem"]), "      %s" % p["fix"]]
         if checked["stale"]:
-            out += ["", "In the note already, citing what is gone or names no one place:"]
+            out += ["", "In the note already, with a reference to look at again:"]
             out += ["  " + line for line in checked["stale"]]
         return "\n".join(out)
     out.append("%s %s, %s" % (checked["vault"], checked["note"], "a new note titled %r" % checked["title"]
@@ -898,7 +903,7 @@ def render(checked, memory=None):
         out += ["Of these, new in this draft, which --write therefore refuses: %s" % "; ".join(checked["unverified"]),
                 "Cite the numbered message that says it, which can be looked up."]
     if checked["stale"]:
-        out += ["", "In the note already, citing what is gone or names no one place. Nothing here rewrites these lines:"]
+        out += ["", "In the note already, with a reference to look at again. Nothing here rewrites these lines:"]
         out += ["  " + line for line in checked["stale"]]
     return "\n".join(out)
 
