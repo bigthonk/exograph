@@ -526,8 +526,17 @@ fn count_step() {
     let left = GIVE_UP_IN.get();
     GIVE_UP_IN.set(left.saturating_sub(1));
     if left == 1 {
-        GIVE_UP.with(|slot| slot.borrow().as_ref().expect("set above").give_up());
+        GIVE_UP.with(|slot| {
+            if let Some(work) = slot.borrow().as_ref() {
+                work.give_up();
+            }
+        });
     }
+}
+
+/// From now on this thread's work can no longer be given up: it goes on to its end.
+pub(crate) fn see_it_through() {
+    GIVE_UP.with(|slot| *slot.borrow_mut() = None);
 }
 
 /// Runs `step` unless this thread's work was given up: the commit that makes the work

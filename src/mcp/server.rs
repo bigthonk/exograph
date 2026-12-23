@@ -1111,6 +1111,10 @@ struct Indexer {
     shared: Shared,
     signal: Arc<Signal>,
     lease: Option<Arc<Lease>>,
+    /// True once this process, while it held the lease, found its list of repositories
+    /// to be that of the file on disk. Before that another holder may have indexed by a
+    /// newer list, and a pass would delete what this one lacks.
+    confirmed: bool,
     /// True once every repository and the catalog went through a first pass.
     synced: bool,
     last_poll: Option<Instant>,
@@ -1237,19 +1241,15 @@ impl Indexer {
             self.repair(&lease);
         }
         if self.lease.is_none() {
-            if !self.root.config_is_current() {
-                // The holder before may have seen a newer list than this process, and the
-                // first pass deletes what its own does not have: not before the file is
-                // read. A server that starts now would not either.
-                self.caught_up();
-                return;
-            }
             match Lease::try_acquire(&self.root) {
                 Ok(Some(lease)) => {
                     let lease = Arc::new(lease);
                     lock(&self.shared).adopt_lease(lease.clone());
                     self.lease = Some(lease);
                     log("took the indexer lease; this process indexes now");
+                    // Read under the lease: from now on nobody else indexes.
+                    self.confirmed = false;
+                    self.follow_config();
                 }
                 Ok(None) => {
                     // Its holder catches up; a full pass comes first if this process
@@ -1267,6 +1267,11 @@ impl Indexer {
         let Some(lease) = self.lease.clone() else {
             return;
         };
+        self.confirmed |= self.root.config_is_current();
+        if !self.confirmed {
+            self.check_vault(&lease);
+            return;
+        }
         self.collect_retry(&lease);
         if !self.synced {
             // A first pass that failed is tried again at the pace of the poll, not at
@@ -1702,8 +1707,8 @@ impl Indexer {
             .iter()
             .filter_map(|id| root.config.repo(id))
             .collect();
-        // A catalog that could not be written is owed a full pass, at the next poll: the
-        // shards are current by then, so a poll would not find them behind.
+        // A catalog that could not be written is owed a full pass, at the next poll. The
+        // next answer of a remote may be what the catalog still has, and the shard not.
         self.synced = self.sync(lease, &repos);
     }
 
@@ -1813,6 +1818,7 @@ pub(crate) fn start_background(root: Root, ctx: Ctx) -> Result<Background> {
         shared: shared.clone(),
         signal: signal.clone(),
         lease,
+        confirmed: false,
         synced: false,
         last_poll: None,
         at_once: false,
@@ -2528,6 +2534,7 @@ mod tests {
             shared: shared.clone(),
             signal: signal.clone(),
             lease,
+            confirmed: false,
             synced: false,
             last_poll: None,
             at_once: false,
@@ -2677,6 +2684,7 @@ mod tests {
             shared: indexer.shared.clone(),
             signal: indexer.signal.clone(),
             lease: indexer.lease.clone(),
+            confirmed: false,
             synced: false,
             last_poll: None,
             at_once: false,
@@ -3295,21 +3303,24 @@ mod tests {
         indexer.last_poll = None;
         indexer.tick();
         assert!(indexer.synced && indexer.recovered.is_empty());
+        let told: crate::util::Oid = conn
+            .query_row("SELECT indexed_head FROM repo_ref", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(told, repo.head());
     }
 
-    /// A process may not have seen the last good list when the file goes bad, so it does
-    /// not take the lease over, and delete what its own list lacks, before it can read
-    /// the file.
+    /// A process may not have seen the last good list when the file goes bad. With the
+    /// lease, whether it had it from the start or takes it over, it does not index, and
+    /// delete what its own list lacks, before it has read the file.
     #[test]
-    fn a_process_that_cannot_read_the_config_does_not_take_the_lease() {
+    fn a_holder_that_cannot_read_the_config_deletes_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let mut repo = TestRepo::init(tmp.path().join("upstream"));
         repo.write("a.txt", "a\n");
         repo.commit("Add a");
         repo.git(&["branch", "dev"]);
         let t = TestRoot::new(tmp.path().join("root"), &[("x/one", &repo)]);
-        let lease = t.lease();
-        let (mut indexer, _shared, _signal) = indexer_for(&t.root, true);
+        let older = std::fs::read_to_string(t.root.config_path()).unwrap();
         // The holder before saw one repository more, and one more ref.
         let table = |id: &str| {
             let url = repo.url();
@@ -3321,30 +3332,41 @@ mod tests {
             table("x/one"),
             table("x/two")
         );
-        std::fs::write(t.root.config_path(), &newer).unwrap();
-        let root = Root::open(t.root.dir()).unwrap();
-        crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
-        std::fs::write(t.root.config_path(), format!("{newer}[[repo]]\n")).unwrap();
-        drop(lease);
         let refs = |id: &str| {
-            let shard = Shard::open_ro(&t.root, id).unwrap();
-            heads(&shard.conn).unwrap().len()
+            Shard::open_ro(&t.root, id).map_or(0, |shard| heads(&shard.conn).unwrap().len())
         };
-        for _ in 0..3 {
-            indexer.tick();
-            assert!(indexer.lease.is_none() && indexer.root.config.repo("x/two").is_none());
-        }
-        drop(t.lease());
-        std::fs::write(t.root.config_path(), newer).unwrap();
-        for _ in 0..500 {
-            indexer.tick();
-            if indexer.synced {
-                break;
+        for from_the_start in [true, false] {
+            std::fs::write(t.root.config_path(), &older).unwrap();
+            let old = Root::open(t.root.dir()).unwrap();
+            drop(t.lease());
+            let (mut indexer, _shared, _signal) = if from_the_start {
+                leased_indexer(&old)
+            } else {
+                let _held = t.lease();
+                indexer_for(&old, true)
+            };
+            assert_eq!(indexer.lease.is_some(), from_the_start);
+            std::fs::write(t.root.config_path(), &newer).unwrap();
+            let root = Root::open(t.root.dir()).unwrap();
+            let lease = indexer.lease.clone().unwrap_or_else(|| Arc::new(t.lease()));
+            crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
+            drop(lease);
+            std::fs::write(t.root.config_path(), format!("{newer}[[repo]]\n")).unwrap();
+            for _ in 0..500 {
+                indexer.tick();
+                if indexer.lease.is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
             }
-            std::thread::sleep(Duration::from_millis(10));
+            indexer.tick();
+            assert!(indexer.lease.is_some() && !indexer.synced);
+            assert_eq!((refs("x/one"), refs("x/two")), (2, 2));
+            std::fs::write(t.root.config_path(), &newer).unwrap();
+            indexer.tick();
+            assert!(indexer.synced);
+            assert_eq!((refs("x/one"), refs("x/two")), (2, 2));
         }
-        assert!(indexer.synced && indexer.lease.is_some());
-        assert_eq!((refs("x/one"), refs("x/two")), (2, 2));
     }
 
     /// A process without the lease keeps no list of what to catch up with.

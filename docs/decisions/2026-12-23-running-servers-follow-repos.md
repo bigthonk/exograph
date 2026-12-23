@@ -29,7 +29,8 @@ every one of them was restarted, in apps the user may not want to touch.
    ticks the thread waits at most 5 seconds, but the work of a tick, such as a sync that
    is already running, is finished first. A retry that is running for an entry the file
    dropped or replaced is given up: it commits nothing from then on, and the new entry is
-   synced once it has ended.
+   synced once it has ended. The exception is one that had just replaced an index made
+   under other `[index]` settings: it finishes, so that there is one to serve.
 4. **The text is compared, not the modification time.** The file is small, and an edit can
    keep both its size and its time. A changed text counts only when a second read 50 ms
    later finds the same, so a file an editor is still writing does not make repositories
@@ -41,9 +42,9 @@ every one of them was restarted, in apps the user may not want to touch.
    `status` carries the reason as `server.config_error`: one line, at most 500 characters,
    without the lines of the file that the TOML parser quotes. The indexer thread also
    writes a bad file it meets at a tick to standard error. While the file is bad
-   the process that indexes goes on, but no other takes over from it: that one may have
-   missed the last good list, and would delete what its own lacks. A server started then
-   does not run at all.
+   the process that indexes goes on. One that has just taken over from it looks after the
+   notes only until it has read the file: it may have missed the last good list, and
+   would delete what its own lacks.
    The field is an addition to the answer of `status`; the tool file `tools-v2.json`, which
    describes arguments, does not change.
 6. **A hosted server still refuses requests while the file is bad.** It checks each caller

@@ -290,11 +290,17 @@ fn sync_repo_once(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) ->
 
     // Opening replaces a shard that was made under other settings, so it too is not for
     // a pass that lost its lease or was given up.
+    let before = root.shard_path(&repo.id).exists();
     let mut shard = crate::git::keep(|| {
         lease.check()?;
         Shard::open_rw(root, &repo.id, mirror.object_format())
     })
     .ok_or_else(|| Error::internal("the sync was given up"))??;
+    if before && db::heads(&shard.conn)?.is_empty() {
+        // It was replaced just now, and what it held is gone. The index of the old entry
+        // is what is to be served until the new one was synced, so it is made whole.
+        crate::git::see_it_through();
+    }
     let outcome = index_into(root, lease, &mirror, &targets, &mut shard.conn, &mut report);
     if outcome.is_err() {
         release_after_failure(shard, lease);
@@ -1304,6 +1310,29 @@ mod tests {
             steps >= 4,
             "a fetch, a look, the shard, the commit: {steps}"
         );
+
+        // Under other settings the shard is replaced when it is opened. From there on the
+        // sync is not given up, so the repository is never without an index.
+        let mut seen_through = false;
+        for nth in 1.. {
+            let mut other = t.root.clone();
+            other.config.max_text_bytes += u64::from(nth);
+            let (done, reached) = std::thread::scope(|scope| {
+                let pass = scope.spawn(|| {
+                    crate::git::give_up_at(nth);
+                    let done = sync_repo(&other, &lease, entry, true);
+                    (done, crate::git::was_given_up())
+                });
+                pass.join().unwrap()
+            });
+            let heads = RepoView::open(&t.root, &entry.id).unwrap().heads;
+            assert_eq!(heads[0].commit, repo.head(), "step {nth}");
+            seen_through |= done.is_ok() && reached;
+            if !reached {
+                break;
+            }
+        }
+        assert!(seen_through, "no step after the shard was opened");
     }
 
     /// Whenever a pass finds the lease lost, it stops, and what it was about to write or
