@@ -478,6 +478,12 @@ those builds. The two rewrites sit side by side in one Bazel module:
   lists, along with its open goals. The native program and libraries link only native
   crates; the dialect ones appear in their tests, as the twins.
 
+The original, in `src/`, is frozen at the tag `legacy-rust-final`
+([decision](docs/decisions/2026-12-23-freeze-the-original.md)): it takes only fixes that
+comparing the rewrite with it needs. What it does is recorded in
+[`fixtures/compat/`](fixtures/compat/README.md), and the tests of `rattle/rust/` compare
+the rewrite with that.
+
 [`rattle/COMPARISON.md`](rattle/COMPARISON.md) puts the root Rust, the dialect rewrite and
 the native rewrite side by side for `exo_hash` and `exo_graph`. It also covers what each
 version guarantees, sizes and build times, what every native crate proves and leaves

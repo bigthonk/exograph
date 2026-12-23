@@ -1,0 +1,2565 @@
+{
+ "about": "exograph serve over stdio: the handshake, what is and is not a message, and the eight tools in one session, with the files a write leaves.",
+ "scenarios": [
+  {
+   "name": "the eight tools, and what a write leaves",
+   "root": "org",
+   "steps": [
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 23,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 21,
+           "moved": true,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": null,
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":1,"not_utf8":1,"oversize":1}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 13,
+         "refs": [
+          {
+           "files": 13,
+           "moved": true,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {"hold":true},
+    {
+     "stdio": ["--root","r","--as","agent:alex-assistant","--for","person:alex"],
+     "send": [
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"search\",\"description\":\"Ranked hits over code, notes, commit messages and diffs. Parameters other tools share mean the same there. repo: repository ids such as 'github.com/acme/payments'; default all. ref: a tracked ref; default the repository's first. path: path or glob, relative to the repository or, for notes, the vault; '*' matches inside a segment, '**' across; a directory matches everything under it. as_of, since, until: a commit id, a ref ('main', 'refs/tags/v3.2') or a UTC date ('2026-09-30' or RFC 3339); a bare date includes its whole day as either bound; the response states the commit it resolved to. cursor: from the previous page of the same call. verbosity: concise gives locations and typed fields; detailed adds source text.\",\"inputSchema\":{\"properties\":{\"as_of\":{\"description\":\"Commit, ref or date.\",\"type\":\"string\"},\"author\":{\"description\":\"agent: anywhere in a note line's author chain, or a commit's tool. model: 'provider/model', a trailing '*' for a prefix. person: commit author name or email.\",\"properties\":{\"agent\":{\"type\":\"string\"},\"id\":{\"pattern\":\"^[0-9a-f]{8}$\",\"type\":\"string\"},\"kind\":{\"enum\":[\"human\",\"ai\",\"mixed\",\"unknown\"],\"type\":\"string\"},\"model\":{\"type\":\"string\"},\"person\":{\"type\":\"string\"},\"principal\":{\"type\":\"string\"}},\"type\":\"object\"},\"case_sensitive\":{\"default\":false,\"type\":\"boolean\"},\"cursor\":{\"type\":\"string\"},\"group_by\":{\"description\":\"Counts per group instead of hits.\",\"enum\":[\"repo\",\"path\",\"lang\",\"kind\",\"author\"],\"type\":\"string\"},\"kind\":{\"description\":\"Symbol kinds (code) or line categories (notes).\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"lang\":{\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"limit\":{\"default\":20,\"maximum\":200,\"minimum\":1,\"type\":\"integer\"},\"mode\":{\"default\":\"words\",\"description\":\"words: hits holding every word; if none, the notes lines holding the most, marked match: partial. literal: exact substring. regex: matched line by line.\",\"enum\":[\"words\",\"literal\",\"regex\"],\"type\":\"string\"},\"path\":{\"maxLength\":1024,\"type\":\"string\"},\"query\":{\"type\":\"string\"},\"ref\":{\"type\":\"string\"},\"repo\":{\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"scope\":{\"default\":[\"code\",\"notes\"],\"items\":{\"enum\":[\"code\",\"notes\",\"commits\",\"diffs\"],\"type\":\"string\"},\"type\":\"array\"},\"since\":{\"description\":\"Commit, ref or date.\",\"type\":\"string\"},\"until\":{\"description\":\"Commit, ref or date.\",\"type\":\"string\"},\"vault\":{\"description\":\"Vault ids such as 'team/platform' or 'team/*'. Default: every vault the caller may read.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"required\":[\"query\"],\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"read\",\"description\":\"Verbatim text: a file span at any commit, a symbol, a note, or a commit's diff. For a note, superseded lists replaced lines with the lines that replace them (by).\",\"inputSchema\":{\"description\":\"Exactly one target: anchor; repo with path; repo with commit; or note, with vault or found in the one readable vault that holds it.\",\"properties\":{\"anchor\":{\"pattern\":\"^code://\",\"type\":\"string\"},\"as_of\":{\"description\":\"Commit, ref or date.\",\"type\":\"string\"},\"commit\":{\"description\":\"With repo: commit id or ref; its diff against its first parent.\",\"type\":\"string\"},\"lines\":{\"description\":\"[first, last], 1-based, inclusive.\",\"items\":{\"minimum\":1,\"type\":\"integer\"},\"maxItems\":2,\"minItems\":2,\"type\":\"array\"},\"max_lines\":{\"default\":400,\"maximum\":2000,\"minimum\":1,\"type\":\"integer\"},\"note\":{\"description\":\"Vault path, or note title.\",\"type\":\"string\"},\"path\":{\"description\":\"With repo: the file to read. With repo and commit: limit the diff to this path.\",\"type\":\"string\"},\"ref\":{\"type\":\"string\"},\"repo\":{\"type\":\"string\"},\"symbol\":{\"description\":\"With repo and path: read this symbol's span.\",\"type\":\"string\"},\"vault\":{\"pattern\":\"^(org|(team|person|agent)/[a-z0-9][a-z0-9-]*)$\",\"type\":\"string\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"symbol\",\"description\":\"Definitions, references, callers, callees, or the outline of a file.\",\"inputSchema\":{\"properties\":{\"cursor\":{\"type\":\"string\"},\"depth\":{\"default\":1,\"description\":\"callers and callees: how many hops to follow.\",\"maximum\":5,\"minimum\":1,\"type\":\"integer\"},\"kind\":{\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"limit\":{\"default\":20,\"maximum\":200,\"minimum\":1,\"type\":\"integer\"},\"name\":{\"description\":\"Name or qualified name ('PricingClient.price'). Required unless op is outline.\",\"type\":\"string\"},\"op\":{\"description\":\"outline: the symbols of one file, given by one repo and its path.\",\"enum\":[\"definitions\",\"references\",\"callers\",\"callees\",\"outline\"],\"type\":\"string\"},\"path\":{\"maxLength\":1024,\"type\":\"string\"},\"ref\":{\"type\":\"string\"},\"repo\":{\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"required\":[\"op\"],\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"map\",\"description\":\"The whole root, an organisation, a repository or a directory: its children and the notes anchored there.\",\"inputSchema\":{\"properties\":{\"budget_tokens\":{\"default\":2000,\"description\":\"Response size cap: JSON bytes / 4.\",\"maximum\":20000,\"minimum\":200,\"type\":\"integer\"},\"node\":{\"default\":\"\",\"description\":\"'' for the whole root; a host or organisation ('github.com/acme'); a repository id; or a repository id followed by a directory path.\",\"type\":\"string\"},\"ref\":{\"type\":\"string\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"history\",\"description\":\"Commit log for a path, symbol or range; blame for a line span; pickaxe; activity counts.\",\"inputSchema\":{\"properties\":{\"author\":{\"description\":\"As search.author.\",\"properties\":{\"agent\":{\"type\":\"string\"},\"id\":{\"pattern\":\"^[0-9a-f]{8}$\",\"type\":\"string\"},\"kind\":{\"enum\":[\"human\",\"ai\",\"mixed\",\"unknown\"],\"type\":\"string\"},\"model\":{\"type\":\"string\"},\"person\":{\"type\":\"string\"},\"principal\":{\"type\":\"string\"}},\"type\":\"object\"},\"cursor\":{\"type\":\"string\"},\"first_parent\":{\"description\":\"true: first-parent commits only, a merge standing for all it brought in. false: every commit that made a change, with its own author, as git log -- <path>. Default: false for log and pickaxe given path, true otherwise.\",\"type\":\"boolean\"},\"group_by\":{\"description\":\"activity only, and required there.\",\"enum\":[\"repo\",\"path\",\"author\",\"month\",\"kind\"],\"type\":\"string\"},\"limit\":{\"default\":20,\"maximum\":200,\"minimum\":1,\"type\":\"integer\"},\"lines\":{\"description\":\"blame only. Default: the whole file.\",\"items\":{\"minimum\":1,\"type\":\"integer\"},\"maxItems\":2,\"minItems\":2,\"type\":\"array\"},\"mode\":{\"default\":\"literal\",\"description\":\"pickaxe only.\",\"enum\":[\"literal\",\"regex\"],\"type\":\"string\"},\"op\":{\"description\":\"log: commits that changed path or symbol. blame: the last commit to change each line of one file. pickaxe: commits adding or removing a line matching query. activity: counts per group.\",\"enum\":[\"log\",\"blame\",\"pickaxe\",\"activity\"],\"type\":\"string\"},\"path\":{\"maxLength\":1024,\"type\":\"string\"},\"query\":{\"description\":\"pickaxe only.\",\"type\":\"string\"},\"ref\":{\"type\":\"string\"},\"repo\":{\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"since\":{\"description\":\"Exclusive lower bound.\",\"type\":\"string\"},\"symbol\":{\"description\":\"log only: qualified name inside path.\",\"type\":\"string\"},\"until\":{\"description\":\"Inclusive upper bound, and what blame reads. Default: the indexed head.\",\"type\":\"string\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"required\":[\"op\"],\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"links\",\"description\":\"Edges that are not symbol references: between repositories, from notes to code, between notes, and from a note line to what its author was served. Both directions.\",\"inputSchema\":{\"description\":\"Exactly one subject: repo (path and symbol optional) or note (vault and line_id optional; without vault, as in read).\",\"properties\":{\"cursor\":{\"type\":\"string\"},\"depth\":{\"default\":1,\"maximum\":5,\"minimum\":1,\"type\":\"integer\"},\"direction\":{\"default\":\"both\",\"enum\":[\"out\",\"in\",\"both\"],\"type\":\"string\"},\"group_by\":{\"description\":\"Counts per group instead of edges.\",\"enum\":[\"kind\",\"repo\",\"tier\",\"drift\",\"author\"],\"type\":\"string\"},\"kind\":{\"description\":\"package, schema, route: repository to repository. anchor: note line to code. relation: note to note, src citations included. evidence: note line to what its author was served.\",\"items\":{\"enum\":[\"package\",\"schema\",\"route\",\"anchor\",\"relation\",\"evidence\"],\"type\":\"string\"},\"type\":\"array\"},\"limit\":{\"default\":20,\"maximum\":200,\"minimum\":1,\"type\":\"integer\"},\"line_id\":{\"description\":\"With note: one observation line.\",\"pattern\":\"^[0-9a-f]{12}$\",\"type\":\"string\"},\"note\":{\"description\":\"Vault path, or note title.\",\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"repo\":{\"type\":\"string\"},\"symbol\":{\"type\":\"string\"},\"vault\":{\"pattern\":\"^(org|(team|person|agent)/[a-z0-9][a-z0-9-]*)$\",\"type\":\"string\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"note_append\",\"description\":\"The only write: appends observation and relation lines to a note. The server stamps the author and records what this session was served. Existing lines are never edited.\",\"inputSchema\":{\"description\":\"At least one observation or relation. vault defaults to the caller's private vault: person/<name>, or agent/<name> for an agent acting as itself.\",\"properties\":{\"expected_checksum\":{\"description\":\"The note's checksum when last read. Omit only to create a note.\",\"pattern\":\"^sha256:[0-9a-f]{64}$\",\"type\":\"string\"},\"model\":{\"description\":\"Your model as 'provider/model', recorded as client-reported.\",\"maxLength\":200,\"pattern\":\"^[a-z0-9._-]+/[A-Za-z0-9._:-]+$\",\"type\":\"string\"},\"note\":{\"description\":\"Path in the vault; not under sources/ or a dot directory, and no name starting with '-'.\",\"pattern\":\"\\\\.md$\",\"type\":\"string\"},\"observations\":{\"items\":{\"properties\":{\"category\":{\"description\":\"fact, decision, rule and so on. supersedes (replaces), endorsed and contradiction name their line in text as [[Note Title#^<line id>]].\",\"pattern\":\"^[a-z][a-z0-9_-]*$\",\"type\":\"string\"},\"date\":{\"description\":\"When the observation was true or said. Default: today.\",\"pattern\":\"^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$\",\"type\":\"string\"},\"effective_from\":{\"pattern\":\"^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$\",\"type\":\"string\"},\"effective_to\":{\"description\":\"Exclusive. Needs effective_from.\",\"pattern\":\"^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$\",\"type\":\"string\"},\"provenance\":{\"enum\":[\"stated\",\"inferred\",\"hunch\"],\"type\":\"string\"},\"sources\":{\"items\":{\"properties\":{\"at\":{\"description\":\"Message number 'm12', a date, or a page 'p.41'.\",\"pattern\":\"^(m[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}|p\\\\.[0-9]+)$\",\"type\":\"string\"},\"title\":{\"description\":\"Title or path of a note under sources/.\",\"type\":\"string\"}},\"required\":[\"title\"],\"type\":\"object\"},\"maxItems\":20,\"type\":\"array\"},\"text\":{\"description\":\"One line; may hold code:// anchors and [[wiki links]]. No provenance tag, (by:...) stamp, src: citation or closing (date): the server writes those.\",\"maxLength\":2000,\"type\":\"string\"},\"unsourced\":{\"description\":\"Only for a rule or decision the owner states directly, with no source: where it was said.\",\"type\":\"string\"}},\"required\":[\"category\",\"text\",\"provenance\"],\"type\":\"object\"},\"maxItems\":50,\"type\":\"array\"},\"relations\":{\"items\":{\"properties\":{\"target\":{\"description\":\"Title of the target note.\",\"type\":\"string\"},\"type\":{\"pattern\":\"^[a-z][a-z0-9_]*$\",\"type\":\"string\"}},\"required\":[\"type\",\"target\"],\"type\":\"object\"},\"maxItems\":50,\"type\":\"array\"},\"title\":{\"description\":\"Required to create a note; refused otherwise.\",\"type\":\"string\"},\"type\":{\"description\":\"Frontmatter type of a new note. Default: note.\",\"type\":\"string\"},\"vault\":{\"pattern\":\"^(org|(team|person|agent)/[a-z0-9][a-z0-9-]*)$\",\"type\":\"string\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"required\":[\"note\"],\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"idempotentHint\":false,\"openWorldHint\":false}},{\"name\":\"status\",\"description\":\"Indexed commit and lag for each repository, the state of the vault index, and who the caller is: its chain, trust and the vaults it reaches.\",\"inputSchema\":{\"properties\":{\"repo\":{\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}}]}}"
+       ]
+      },
+      {
+       "call": "status",
+       "args": {"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "4d94c45d",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:alex-assistant":"person:alex"}
+         },
+         "repos": [
+          {
+           "blobs": 23,
+           "commits": 20,
+           "indexed": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger",
+           "skipped": {"binary":1,"not_utf8":1,"oversize":1},
+           "symbols": 60,
+           "text_bytes": 6457
+          },
+          {
+           "indexed": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "blobs": 13,
+           "commits": 3,
+           "indexed": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services",
+           "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+           "symbols": 41,
+           "text_bytes": 3521
+          },
+          {"lag_seconds":null,"ref":"HEAD","repo":"example.test/acme/unfetched"},
+          {
+           "blobs": 8,
+           "commits": 4,
+           "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "indexed_at": "{now}",
+           "lag_seconds": null,
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web",
+           "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+           "symbols": 19,
+           "text_bytes": 2366
+          }
+         ],
+         "server": {
+          "agent": "alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["person/alex","org","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 8,
+          "drifted": 12,
+          "lines": 50,
+          "notes": 18,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "search",
+       "args": {"query":"refund"},
+       "expect": {
+        "answer": {
+         "cursor": "eyJ2IjoxLCJ0Ijoic2VhcmNoIiwiYSI6IjdmYTZhMDIwMWNlNjgyZTciLCJoIjoiNDE2MDJhZTQzNDljMGViZSIsIm8iOjIwfQ",
+         "hits": [
+          {
+           "loc": {
+            "checksum": "sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60",
+            "note": "sources/docs/refund-policy.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 1.0
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [4,4],
+            "path": "src/refund.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "refund"
+           },
+           "refs": 1,
+           "scope": "code",
+           "score": 1.0,
+           "tier": 2
+          },
+          {
+           "loc": {
+            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "note": "decisions/refund-window.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.9647
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [4,4],
+            "path": "tests/balance.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "a_refund_brings_the_balance_back"
+           },
+           "scope": "code",
+           "score": 0.6276
+          },
+          {
+           "loc": {
+            "checksum": "sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60",
+            "lines": [2,2],
+            "note": "sources/docs/refund-policy.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.5
+          },
+          {
+           "loc": {
+            "checksum": "sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60",
+            "lines": [5,5],
+            "note": "sources/docs/refund-policy.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.5
+          },
+          {
+           "loc": {
+            "checksum": "sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60",
+            "lines": [7,7],
+            "note": "sources/docs/refund-policy.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.5
+          },
+          {
+           "loc": {
+            "checksum": "sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60",
+            "lines": [8,8],
+            "note": "sources/docs/refund-policy.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.5
+          },
+          {
+           "loc": {
+            "checksum": "sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60",
+            "lines": [9,9],
+            "note": "sources/docs/refund-policy.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.5
+          },
+          {
+           "by": {"actor":"agent:claude-code","kind":"ai"},
+           "loc": {
+            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "line_id": "d7e2abc9b87a",
+            "lines": [12,12],
+            "note": "decisions/refund-window.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.4824,
+           "superseded_by": [
+            {
+             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+             "line_id": "b47920c7d402",
+             "lines": [14,14],
+             "note": "decisions/refund-window.md",
+             "vault": "team/platform"
+            }
+           ]
+          },
+          {
+           "by": {"actor":"agent:claude-code","kind":"ai"},
+           "loc": {
+            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "line_id": "3db758c219f4",
+            "lines": [13,13],
+            "note": "decisions/refund-window.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.4824
+          },
+          {
+           "by": {"actor":"agent:claude-code","kind":"ai"},
+           "loc": {
+            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "line_id": "b47920c7d402",
+            "lines": [14,14],
+            "note": "decisions/refund-window.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.4824
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [6,6],
+            "path": "src/lib.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "refund"
+           },
+           "scope": "code",
+           "score": 0.4188
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "loc": {
+            "checksum": "sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b",
+            "line_id": "0f8ab20f2b06",
+            "lines": [18,18],
+            "note": "projects/payments-platform.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.3937
+          },
+          {
+           "by": {"actor":"person:alex","kind":"human"},
+           "loc": {
+            "checksum": "sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b",
+            "line_id": "2071a90789c5",
+            "lines": [24,24],
+            "note": "projects/payments-platform.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.3937
+          },
+          {
+           "by": {"actor":"agent:research-bot","kind":"ai"},
+           "loc": {
+            "checksum": "sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0",
+            "line_id": "1e13555ee149",
+            "lines": [12,12],
+            "note": "projects/ledger-migration.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.3875
+          },
+          {
+           "by": {"actor":"agent:research-bot","kind":"ai"},
+           "loc": {
+            "checksum": "sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0",
+            "line_id": "908e975c6f84",
+            "lines": [14,14],
+            "note": "projects/ledger-migration.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.3875
+          },
+          {
+           "loc": {
+            "checksum": "sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1",
+            "lines": [8,8],
+            "note": "sources/meetings/payments-sync-2026-09-14.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.3575
+          },
+          {
+           "loc": {
+            "checksum": "sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1",
+            "lines": [11,11],
+            "note": "sources/meetings/payments-sync-2026-09-14.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.3575
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "loc": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "4120ee2f33f5",
+            "lines": [15,15],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "scope": "notes",
+           "score": 0.3561
+          }
+         ],
+         "more": true,
+         "unindexed": {"repos":["example.test/acme/unfetched"]},
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "read",
+       "args": {"repo":"example.test/acme/ledger","path":"src/refund.rs","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "cited_by": [
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "path": "src/refund.rs",
+          "repo": "example.test/acme/ledger"
+         },
+         "outline": [
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [4,7],
+            "path": "src/refund.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "refund"
+           },
+           "name": "refund",
+           "refs": 1,
+           "signature": "pub fn refund(entry: &Entry) -> Result<Entry, EntryError>"
+          }
+         ],
+         "text": "use crate::entry::{Entry, EntryError};\n\n/// Gives money back: the entry with its sign turned.\npub fn refund(entry: &Entry) -> Result<Entry, EntryError> {\n    entry.check()?;\n    Ok(Entry { day: entry.day, cents: -entry.cents, memo: format!(\"Refund of {}\", entry.memo) })\n}\n",
+         "truncated": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Quote.total"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [15,15],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.entry"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,12],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.total"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [20,20],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "total"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,12],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.total"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"},
+          {"bytes":327,"files":1,"kind":"dir","node":"example.test/acme/ledger/tests"},
+          {"bytes":749,"files":2,"kind":"dir","node":"example.test/acme/ledger/tools"}
+         ],
+         "churn": {"authors":4,"commits":16,"days":90},
+         "entry_points": [
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lines": [26,31],
+           "path": "tools/monthly_report.py",
+           "repo": "example.test/acme/ledger",
+           "symbol": "main"
+          }
+         ],
+         "kind": "repo",
+         "languages": [{"bytes":3500,"lang":"rust"},{"bytes":702,"lang":"python"}],
+         "manifests": [
+          {"commit":"e36744bc59d6568198065664ecba391524eb0cc4","path":"Cargo.toml","repo":"example.test/acme/ledger"},
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "path": "tools/requirements.txt",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "node": "example.test/acme/ledger",
+         "notes": [
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "owners": [
+          {"owners":["@acme/platform"],"pattern":"*"},
+          {"owners":["@ada","@ben"],"pattern":"/src/"},
+          {"owners":["@acme/contracts"],"pattern":"/proto/"},
+          {"owners":["cleo@example.test"],"pattern":"docs/*.md"}
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/PostEntry"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/GetBalance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "create_entry"
+           },
+           "method": "POST",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "list_entries"
+           },
+           "method": "GET",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "balance"
+           },
+           "method": "GET",
+           "name": "/api/accounts/{}/balance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "health"
+           },
+           "method": "GET",
+           "name": "/healthz"
+          }
+         ],
+         "top_modules": [
+          {"in_degree":5,"path":"src/entry.rs"},
+          {"in_degree":4,"path":"src/account/mod.rs"},
+          {"in_degree":1,"path":"src/lib.rs"},
+          {"in_degree":1,"path":"src/quote.rs"},
+          {"in_degree":1,"path":"src/refund.rs"}
+         ],
+         "truncated": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "history",
+       "args": {"op":"log","repo":["example.test/acme/ledger"],"path":"src/quote.rs"},
+       "expect": {
+        "answer": {
+         "commits": [
+          {
+           "loc": {"commit":"aee4d5421286ebc99fb148d9f3f02213c6a5a794","repo":"example.test/acme/ledger"},
+           "subject": "Round a quote to the nearest cent",
+           "time": "2026-02-08T15:00:14Z"
+          },
+          {
+           "loc": {"commit":"3bea39860b06f80c1c47f5379a34e3d262fe867e","repo":"example.test/acme/ledger"},
+           "subject": "Quote an order before posting it",
+           "time": "2026-02-05T14:00:13Z"
+          }
+         ],
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "links",
+       "args": {"note":"projects/ledger.md"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "by": {"actor":"agent:alex-assistant","kind":"ai"},
+           "depth": 1,
+           "from": {
+            "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+            "line_id": "d5d68ce13aa2",
+            "lines": [13,13],
+            "note": "decisions/rounding.md",
+            "vault": "team/platform"
+           },
+           "kind": "relation",
+           "name": "supersedes",
+           "to": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "3aab0d578b83",
+            "lines": [17,17],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+            "lines": [18,18],
+            "note": "decisions/rounding.md",
+            "vault": "team/platform"
+           },
+           "kind": "relation",
+           "name": "refines",
+           "to": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "lines": [9,9],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "relation",
+           "name": "mentions",
+           "to": {
+            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "note": "decisions/refund-window.md",
+            "vault": "team/platform"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "lines": [9,9],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "relation",
+           "name": "mentions",
+           "to": {
+            "checksum": "sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b",
+            "note": "projects/payments-platform.md",
+            "vault": "team/platform"
+           }
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "depth": 1,
+           "drift": {
+            "anchor": "code://example.test/acme/ledger/src/account.rs#Account.post@2c30babd47645f7bf81fa48408782bb7a799ef1e",
+            "basis": "symbol",
+            "drift": "gone",
+            "head": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "line": 13
+           },
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "8d040d80f8ee",
+            "lines": [13,13],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "anchor",
+           "to": {
+            "commit": "2c30babd47645f7bf81fa48408782bb7a799ef1e",
+            "path": "src/account.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.post"
+           }
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "depth": 1,
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "8d040d80f8ee",
+            "lines": [13,13],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "relation",
+           "name": "src",
+           "to": {
+            "checksum": "sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15",
+            "note": "sources/meetings/ledger-design-2026-10-30.md",
+            "vault": "team/platform"
+           }
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "depth": 1,
+           "drift": {
+            "anchor": "code://example.test/acme/ledger/src/account/mod.rs#Account.balance@e36744bc59d6568198065664ecba391524eb0cc4",
+            "basis": "symbol",
+            "drift": "none",
+            "head": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "line": 14
+           },
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "28ef0047e1d0",
+            "lines": [14,14],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "anchor",
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.balance"
+           }
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "depth": 1,
+           "drift": {
+            "anchor": "code://example.test/acme/ledger/src/refund.rs#refund@eabb4495ee8fb1ccd1cec3a27faf8ad903b542f7",
+            "basis": "symbol",
+            "drift": "changed",
+            "head": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "line": 15
+           },
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "4120ee2f33f5",
+            "lines": [15,15],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "anchor",
+           "to": {
+            "commit": "eabb4495ee8fb1ccd1cec3a27faf8ad903b542f7",
+            "path": "src/refund.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "refund"
+           }
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "depth": 1,
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "4120ee2f33f5",
+            "lines": [15,15],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "relation",
+           "name": "src",
+           "to": {
+            "checksum": "sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15",
+            "note": "sources/meetings/ledger-design-2026-10-30.md",
+            "vault": "team/platform"
+           }
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "depth": 1,
+           "drift": {
+            "anchor": "code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4",
+            "basis": "blob",
+            "drift": "none",
+            "head": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "line": 16
+           },
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "6a611951a808",
+            "lines": [16,16],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "anchor",
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "path": "src/refund.rs",
+            "repo": "example.test/acme/ledger"
+           }
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "depth": 1,
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "3aab0d578b83",
+            "lines": [17,17],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "relation",
+           "name": "src",
+           "to": {
+            "checksum": "sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15",
+            "note": "sources/meetings/ledger-design-2026-10-30.md",
+            "vault": "team/platform"
+           }
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "depth": 1,
+           "drift": {
+            "anchor": "code://example.test/acme/ledger/src/lib.rs#L10-L12@e36744bc59d6568198065664ecba391524eb0cc4",
+            "basis": "lines",
+            "drift": "none",
+            "head": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "line": 18
+           },
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "2ca0a21f8fe2",
+            "lines": [18,18],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "anchor",
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,12],
+            "path": "src/lib.rs",
+            "repo": "example.test/acme/ledger"
+           }
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "depth": 1,
+           "drift": {
+            "anchor": "code://example.test/acme/ledger/src/lib.rs#L8@2c30babd47645f7bf81fa48408782bb7a799ef1e",
+            "basis": "lines",
+            "drift": "none",
+            "head": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "line": 19
+           },
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "1a8ddd38dc3c",
+            "lines": [19,19],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "anchor",
+           "to": {
+            "commit": "2c30babd47645f7bf81fa48408782bb7a799ef1e",
+            "lines": [8,8],
+            "path": "src/lib.rs",
+            "repo": "example.test/acme/ledger"
+           }
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "depth": 1,
+           "drift": {
+            "anchor": "code://example.test/acme/ledger@e36744bc59d6568198065664ecba391524eb0cc4",
+            "basis": "blob",
+            "drift": "none",
+            "head": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "line": 20
+           },
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "6b622d269799",
+            "lines": [20,20],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "anchor",
+           "to": {"commit":"e36744bc59d6568198065664ecba391524eb0cc4","repo":"example.test/acme/ledger"}
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "depth": 1,
+           "drift": {
+            "anchor": "code://example.test/acme/ledger/tools/report.py#Report.add@8c0b417fe2123e2e64df989a4626ceccf8a65002",
+            "basis": "symbol",
+            "drift": "gone",
+            "head": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "line": 21
+           },
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "7895f18ab1a7",
+            "lines": [21,21],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "anchor",
+           "to": {
+            "commit": "8c0b417fe2123e2e64df989a4626ceccf8a65002",
+            "path": "tools/report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Report.add"
+           }
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "depth": 1,
+           "drift": {
+            "anchor": "code://example.test/acme/web/src/api.ts#LedgerApi.balance@9108db4c16",
+            "basis": "symbol",
+            "drift": "none",
+            "head": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "line": 22
+           },
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "c0945633d76b",
+            "lines": [22,22],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "anchor",
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "path": "src/api.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "LedgerApi.balance"
+           }
+          },
+          {
+           "by": {"actor":"agent:claude","kind":"ai"},
+           "depth": 1,
+           "drift": {
+            "anchor": "code://example.test/acme/ledger/README.md@0123456789abcdef0123456789abcdef01234567",
+            "basis": "blob",
+            "drift": "unresolved",
+            "head": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "line": 23
+           },
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "line_id": "dbbd61ac18d5",
+            "lines": [23,23],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "anchor",
+           "to": {
+            "commit": "0123456789abcdef0123456789abcdef01234567",
+            "path": "README.md",
+            "repo": "example.test/acme/ledger"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "lines": [29,29],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "relation",
+           "name": "depends_on",
+           "to": {
+            "checksum": "sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b",
+            "note": "projects/payments-platform.md",
+            "vault": "team/platform"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "lines": [30,30],
+            "note": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           "kind": "relation",
+           "name": "decided_in",
+           "to": {
+            "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+            "note": "decisions/rounding.md",
+            "vault": "team/platform"
+           }
+          }
+         ],
+         "more": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/fees.md",
+        "title": "Fees",
+        "type": "project",
+        "model": "example/model-1",
+        "observations": [
+         {
+          "category": "fact",
+          "text": "A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4",
+          "provenance": "inferred"
+         },
+         {
+          "category": "rule",
+          "text": "A refund costs 25 cents",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-11-30"
+         }
+        ],
+        "relations": [{"type":"depends_on","target":"Ledger"}],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "472110a1",
+          "identity_trust": "local",
+          "kind": "ai",
+          "model": "example/model-1",
+          "model_trust": "client-reported",
+          "origin": "record",
+          "owners": {"agent:alex-assistant":"person:alex"}
+         },
+         "checksum": "sha256:{hash of person/alex/projects/fees.md}",
+         "note": "projects/fees.md",
+         "served": {
+          "code": [
+           "code://example.test/acme/ledger/src/lib.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/tests/balance.rs#a_refund_brings_the_balance_back@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/src/quote.rs#Quote.entry@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/src/quote.rs#total@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/Cargo.toml@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/proto/ledger.proto#L10@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/proto/ledger.proto#L9@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/src/server.rs#balance@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/src/server.rs#create_entry@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/src/server.rs#health@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/src/server.rs#list_entries@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/tools/monthly_report.py#main@e36744bc59d6568198065664ecba391524eb0cc4",
+           "code://example.test/acme/ledger/tools/requirements.txt@e36744bc59d6568198065664ecba391524eb0cc4"
+          ],
+          "commits": [
+           "code://example.test/acme/ledger@3bea39860b06f80c1c47f5379a34e3d262fe867e",
+           "code://example.test/acme/ledger@aee4d5421286ebc99fb148d9f3f02213c6a5a794"
+          ],
+          "notes": [
+           {
+            "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+            "path": "decisions/refund-window.md",
+            "vault": "team/platform"
+           },
+           {
+            "checksum": "sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0",
+            "path": "projects/ledger-migration.md",
+            "vault": "team/platform"
+           },
+           {
+            "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+            "path": "projects/ledger.md",
+            "vault": "team/platform"
+           },
+           {
+            "checksum": "sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b",
+            "path": "projects/payments-platform.md",
+            "vault": "team/platform"
+           },
+           {
+            "checksum": "sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60",
+            "path": "sources/docs/refund-policy.md",
+            "vault": "team/platform"
+           },
+           {
+            "checksum": "sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1",
+            "path": "sources/meetings/payments-sync-2026-09-14.md",
+            "vault": "team/platform"
+           },
+           {
+            "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+            "path": "decisions/rounding.md",
+            "vault": "team/platform"
+           },
+           {
+            "checksum": "sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15",
+            "path": "sources/meetings/ledger-design-2026-10-30.md",
+            "vault": "team/platform"
+           }
+          ],
+          "tools": {"history":1,"links":1,"map":1,"read":1,"search":1,"status":1,"symbol":1}
+         },
+         "text": [
+          "- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@472110a1 {today}) ({today})",
+          "- [rule] A refund costs 25 cents #stated (by:alex-assistant@472110a1 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)",
+          "- depends_on [[Ledger]]"
+         ],
+         "vault": "person/alex",
+         "write_id": "{session1}.1",
+         "written": [
+          {"line":12,"line_id":"{line id of person/alex/projects/fees.md:12}"},
+          {"line":13,"line_id":"{line id of person/alex/projects/fees.md:13}"},
+          {"line":17,"line_id":"003a7ed54b0d"}
+         ]
+        }
+       }
+      },
+      {
+       "call": "read",
+       "args": {"note":"projects/fees.md","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "drift": [],
+         "lines": [
+          {
+           "anchors": [
+            {
+             "anchor": "code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4",
+             "basis": "symbol",
+             "drift": "none",
+             "head": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "line": 12
+            }
+           ],
+           "author": {
+            "actor": "agent:alex-assistant",
+            "chain": ["person:alex","agent:alex-assistant"],
+            "harness": "compat 1",
+            "harness_trust": "client-reported",
+            "id": "472110a1",
+            "identity_trust": "local",
+            "kind": "ai",
+            "model": "example/model-1",
+            "model_trust": "client-reported",
+            "origin": "record",
+            "owners": {"agent:alex-assistant":"person:alex"}
+           },
+           "category": "fact",
+           "date": "{today}",
+           "loc": {
+            "checksum": "sha256:{hash of person/alex/projects/fees.md}",
+            "line_id": "{line id of person/alex/projects/fees.md:12}",
+            "lines": [12,12],
+            "note": "projects/fees.md",
+            "vault": "person/alex"
+           },
+           "pointers": [],
+           "provenance": "inferred",
+           "sources": [],
+           "valid": {"from":"{today}"},
+           "written": "{today}"
+          },
+          {
+           "anchors": [],
+           "author": {
+            "actor": "agent:alex-assistant",
+            "chain": ["person:alex","agent:alex-assistant"],
+            "harness": "compat 1",
+            "harness_trust": "client-reported",
+            "id": "472110a1",
+            "identity_trust": "local",
+            "kind": "ai",
+            "model": "example/model-1",
+            "model_trust": "client-reported",
+            "origin": "record",
+            "owners": {"agent:alex-assistant":"person:alex"}
+           },
+           "category": "rule",
+           "date": "2026-11-30",
+           "loc": {
+            "checksum": "sha256:{hash of person/alex/projects/fees.md}",
+            "line_id": "{line id of person/alex/projects/fees.md:13}",
+            "lines": [13,13],
+            "note": "projects/fees.md",
+            "vault": "person/alex"
+           },
+           "pointers": [],
+           "provenance": "stated",
+           "sources": [],
+           "unsourced": "owner fiat, chat",
+           "valid": {"from":"2026-11-30"},
+           "written": "{today}"
+          }
+         ],
+         "loc": {
+          "checksum": "sha256:{hash of person/alex/projects/fees.md}",
+          "note": "projects/fees.md",
+          "vault": "person/alex"
+         },
+         "text": "---\ntitle: Fees\ntype: project\nderived: true\nauthor: alex-assistant\ncreated: {today}\n---\n# Fees\n\n## Observations\n\n- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@472110a1 {today}) ({today})\n- [rule] A refund costs 25 cents #stated (by:alex-assistant@472110a1 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)\n\n## Relations\n\n- depends_on [[Ledger]]\n",
+         "truncated": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       },
+       "differs": {
+        "why": "exo_tools/3",
+        "rewrite": {
+         "answer": {
+          "drift": [],
+          "lines": [
+           {
+            "anchors": [
+             {
+              "anchor": "code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4",
+              "basis": "symbol",
+              "drift": "none",
+              "head": "e36744bc59d6568198065664ecba391524eb0cc4",
+              "line": 12
+             }
+            ],
+            "author": {
+             "actor": "agent:alex-assistant",
+             "chain": ["person:alex","agent:alex-assistant"],
+             "harness": "compat 1",
+             "harness_trust": "client-reported",
+             "id": "472110a1",
+             "identity_trust": "local",
+             "kind": "ai",
+             "model": "example/model-1",
+             "model_trust": "client-reported",
+             "origin": "record",
+             "owners": {"agent:alex-assistant":"person:alex"}
+            },
+            "category": "fact",
+            "date": "{today}",
+            "loc": {
+             "checksum": "sha256:{hash of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "pointers": [],
+            "provenance": "inferred",
+            "sources": [],
+            "valid": {"from":"{today}"},
+            "write_id": "{session1}.1",
+            "written": "{today}"
+           },
+           {
+            "anchors": [],
+            "author": {
+             "actor": "agent:alex-assistant",
+             "chain": ["person:alex","agent:alex-assistant"],
+             "harness": "compat 1",
+             "harness_trust": "client-reported",
+             "id": "472110a1",
+             "identity_trust": "local",
+             "kind": "ai",
+             "model": "example/model-1",
+             "model_trust": "client-reported",
+             "origin": "record",
+             "owners": {"agent:alex-assistant":"person:alex"}
+            },
+            "category": "rule",
+            "date": "2026-11-30",
+            "loc": {
+             "checksum": "sha256:{hash of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:13}",
+             "lines": [13,13],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [],
+            "unsourced": "owner fiat, chat",
+            "valid": {"from":"2026-11-30"},
+            "write_id": "{session1}.1",
+            "written": "{today}"
+           }
+          ],
+          "loc": {
+           "checksum": "sha256:{hash of person/alex/projects/fees.md}",
+           "note": "projects/fees.md",
+           "vault": "person/alex"
+          },
+          "text": "---\ntitle: Fees\ntype: project\nderived: true\nauthor: alex-assistant\ncreated: {today}\n---\n# Fees\n\n## Observations\n\n- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@472110a1 {today}) ({today})\n- [rule] A refund costs 25 cents #stated (by:alex-assistant@472110a1 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)\n\n## Relations\n\n- depends_on [[Ledger]]\n",
+          "truncated": false,
+          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+         }
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/fees.md",
+        "expected_checksum": "sha256:{hash of work/r/vaults/person/alex/projects/fees.md}",
+        "observations": [
+         {
+          "category": "supersedes",
+          "text": "A refund costs 30 cents [[Fees#^{line id of work/r/vaults/person/alex/projects/fees.md:13}]]",
+          "provenance": "stated",
+          "unsourced": "owner fiat, chat",
+          "date": "2026-12-01"
+         }
+        ]
+       },
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "harness": "compat 1",
+          "harness_trust": "client-reported",
+          "id": "4d94c45d",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:alex-assistant":"person:alex"}
+         },
+         "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+         "note": "projects/fees.md",
+         "vault": "person/alex",
+         "write_id": "{session1}.2",
+         "written": [{"line":14,"line_id":"{line id of person/alex/projects/fees.md:14}"}]
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/fees.md",
+        "expected_checksum": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "observations": [{"category":"fact","text":"Late","provenance":"hunch","unsourced":"x"}]
+       },
+       "expect": {
+        "error": {
+         "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+         "code": "stale_checksum",
+         "message": "note \"projects/fees.md\" changed since it was read; read it again and retry"
+        }
+       }
+      },
+      {
+       "call": "note_append",
+       "args": {
+        "note": "projects/fees.md",
+        "title": "Fees",
+        "observations": [{"category":"fact","text":"No checksum","provenance":"hunch","unsourced":"x"}]
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "title",
+         "message": "title: note \"projects/fees.md\" exists; title is only for creating a note"
+        }
+       }
+      },
+      {
+       "call": "read",
+       "args": {"note":"projects/fees.md"},
+       "expect": {
+        "answer": {
+         "drift": [],
+         "loc": {
+          "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+          "note": "projects/fees.md",
+          "vault": "person/alex"
+         },
+         "text": "---\ntitle: Fees\ntype: project\nderived: true\nauthor: alex-assistant\ncreated: {today}\n---\n# Fees\n\n## Observations\n\n- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@472110a1 {today}) ({today})\n- [rule] A refund costs 25 cents #stated (by:alex-assistant@472110a1 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)\n- [supersedes] A refund costs 30 cents [[Fees#^{line id of person/alex/projects/fees.md:13}]] #stated (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) (2026-12-01)\n\n## Relations\n\n- depends_on [[Ledger]]\n",
+         "truncated": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       },
+       "differs": {
+        "why": "exo_tools/3",
+        "rewrite": {
+         "answer": {
+          "drift": [],
+          "loc": {
+           "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+           "note": "projects/fees.md",
+           "vault": "person/alex"
+          },
+          "superseded": [
+           {
+            "by": [
+             {
+              "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+              "line_id": "{line id of person/alex/projects/fees.md:14}",
+              "lines": [14,14],
+              "note": "projects/fees.md",
+              "vault": "person/alex"
+             }
+            ],
+            "line": 13
+           }
+          ],
+          "text": "---\ntitle: Fees\ntype: project\nderived: true\nauthor: alex-assistant\ncreated: {today}\n---\n# Fees\n\n## Observations\n\n- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@472110a1 {today}) ({today})\n- [rule] A refund costs 25 cents #stated (by:alex-assistant@472110a1 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)\n- [supersedes] A refund costs 30 cents [[Fees#^{line id of person/alex/projects/fees.md:13}]] #stated (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) (2026-12-01)\n\n## Relations\n\n- depends_on [[Ledger]]\n",
+          "truncated": false,
+          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+         }
+        }
+       }
+      },
+      {
+       "call": "links",
+       "args": {"note":"projects/fees.md","kind":["evidence","anchor","relation"]},
+       "expect": {"error":{"code":"not_indexed","message":"note \"projects/fees.md\" is not in the index yet"}},
+       "differs": {
+        "why": "exo_tools/3",
+        "rewrite": {
+         "answer": {
+          "cursor": "eyJ2IjoxLCJ0IjoibGlua3MiLCJhIjoiMTZjOTY5ZDk1MWU2ZDIyNiIsImgiOiJlNTgxNDYyNjNlOTliYzkwIiwibyI6MjB9",
+          "edges": [
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "drift": {
+             "anchor": "code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4",
+             "basis": "symbol",
+             "drift": "none",
+             "head": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "line": 12
+            },
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "anchor",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/refund.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "refund"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8",
+             "note": "decisions/refund-window.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+             "note": "decisions/rounding.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0",
+             "note": "projects/ledger-migration.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+             "note": "projects/ledger.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b",
+             "note": "projects/payments-platform.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60",
+             "note": "sources/docs/refund-policy.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15",
+             "note": "sources/meetings/ledger-design-2026-10-30.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "checksum": "sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1",
+             "note": "sources/meetings/payments-sync-2026-09-14.md",
+             "vault": "team/platform"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {"commit":"3bea39860b06f80c1c47f5379a34e3d262fe867e","repo":"example.test/acme/ledger"}
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {"commit":"aee4d5421286ebc99fb148d9f3f02213c6a5a794","repo":"example.test/acme/ledger"}
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "Cargo.toml",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "lines": [9,9],
+             "path": "proto/ledger.proto",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "lines": [10,10],
+             "path": "proto/ledger.proto",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/lib.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "refund"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/quote.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "Quote.entry"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/quote.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "Quote.total"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/quote.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "total"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/refund.rs",
+             "repo": "example.test/acme/ledger"
+            }
+           },
+           {
+            "by": {"actor":"agent:alex-assistant","kind":"ai"},
+            "depth": 1,
+            "from": {
+             "checksum": "sha256:{hash 2 of person/alex/projects/fees.md}",
+             "line_id": "{line id of person/alex/projects/fees.md:12}",
+             "lines": [12,12],
+             "note": "projects/fees.md",
+             "vault": "person/alex"
+            },
+            "kind": "evidence",
+            "to": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "path": "src/refund.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "refund"
+            }
+           }
+          ],
+          "more": true,
+          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {},
+       "expect": {
+        "answer": {
+         "repos": [{"lag_seconds":null,"ref":"HEAD","repo":"example.test/acme/unfetched"}],
+         "server": {
+          "agent": "alex-assistant",
+          "chain": ["person:alex","agent:alex-assistant"],
+          "identity_trust": "local",
+          "principal": "larkspur",
+          "role": "reader",
+          "schema": 1,
+          "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"],
+          "version": "0.1.0",
+          "write_vaults": ["person/alex","org","team/platform"]
+         },
+         "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+         "vault": {
+          "defects": 8,
+          "drifted": 12,
+          "lines": 50,
+          "notes": 18,
+          "rejected_authors": 1,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       },
+       "differs": {
+        "why": "exo_tools/3",
+        "rewrite": {
+         "answer": {
+          "repos": [{"lag_seconds":null,"ref":"HEAD","repo":"example.test/acme/unfetched"}],
+          "server": {
+           "agent": "alex-assistant",
+           "chain": ["person:alex","agent:alex-assistant"],
+           "identity_trust": "local",
+           "principal": "larkspur",
+           "role": "reader",
+           "schema": 1,
+           "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"],
+           "version": "0.1.0",
+           "write_vaults": ["person/alex","org","team/platform"]
+          },
+          "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+          "vault": {
+           "defects": 8,
+           "drifted": 12,
+           "lines": 53,
+           "notes": 19,
+           "rejected_authors": 1,
+           "skipped": {"oversize":0,"unreadable":0}
+          }
+         }
+        }
+       }
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "files": "work/r/vaults/person/alex",
+     "expect": {
+      ".exograph/authors/472110a1.md (private)": [
+       "---",
+       "type: author",
+       "id: 472110a1",
+       "kind: ai",
+       "actor: agent:alex-assistant",
+       "chain: person:alex > agent:alex-assistant",
+       "owners: agent:alex-assistant=person:alex",
+       "identity_trust: local",
+       "model: example/model-1",
+       "model_trust: client-reported",
+       "harness: compat 1",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      ".exograph/authors/4d94c45d.md (private)": [
+       "---",
+       "type: author",
+       "id: 4d94c45d",
+       "kind: ai",
+       "actor: agent:alex-assistant",
+       "chain: person:alex > agent:alex-assistant",
+       "owners: agent:alex-assistant=person:alex",
+       "identity_trust: local",
+       "harness: compat 1",
+       "harness_trust: client-reported",
+       "created: {today}",
+       "---",
+       ""
+      ],
+      ".exograph/writes/{month}/{session1}.jsonl (private)": [
+       "{\"v\":1,\"id\":\"{session1}.1\",\"order\":1,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"472110a1\",\"vault\":\"person/alex\",\"note\":\"projects/fees.md\",\"before\":null,\"after\":\"sha256:{hash of person/alex/projects/fees.md}\",\"lines\":[\"- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@472110a1 {today}) ({today})\",\"- [rule] A refund costs 25 cents #stated (by:alex-assistant@472110a1 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)\",\"- depends_on [[Ledger]]\"],\"served\":{\"code\":[\"code://example.test/acme/ledger/src/lib.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tests/balance.rs#a_refund_brings_the_balance_back@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/Cargo.toml@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L10@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L9@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#balance@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#create_entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#health@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#list_entries@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/monthly_report.py#main@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/requirements.txt@e36744bc59d6568198065664ecba391524eb0cc4\"],\"commits\":[\"code://example.test/acme/ledger@3bea39860b06f80c1c47f5379a34e3d262fe867e\",\"code://example.test/acme/ledger@aee4d5421286ebc99fb148d9f3f02213c6a5a794\"],\"notes\":[{\"vault\":\"team/platform\",\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger.md\",\"checksum\":\"sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc\"},{\"vault\":\"team/platform\",\"path\":\"projects/payments-platform.md\",\"checksum\":\"sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b\"},{\"vault\":\"team/platform\",\"path\":\"sources/docs/refund-policy.md\",\"checksum\":\"sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/payments-sync-2026-09-14.md\",\"checksum\":\"sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1\"},{\"vault\":\"team/platform\",\"path\":\"decisions/rounding.md\",\"checksum\":\"sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/ledger-design-2026-10-30.md\",\"checksum\":\"sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15\"}],\"tools\":{\"history\":1,\"links\":1,\"map\":1,\"read\":1,\"search\":1,\"status\":1,\"symbol\":1}}}",
+       "{\"v\":1,\"id\":\"{session1}.2\",\"order\":2,\"time\":\"{now}\",\"session\":\"{session1}\",\"author\":\"4d94c45d\",\"vault\":\"person/alex\",\"note\":\"projects/fees.md\",\"before\":\"sha256:{hash of person/alex/projects/fees.md}\",\"after\":\"sha256:{hash 2 of person/alex/projects/fees.md}\",\"lines\":[\"- [supersedes] A refund costs 30 cents [[Fees#^{line id of person/alex/projects/fees.md:13}]] #stated (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) (2026-12-01)\"],\"served\":{\"code\":[\"code://example.test/acme/ledger/src/lib.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tests/balance.rs#a_refund_brings_the_balance_back@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/refund.rs@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#Quote.total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/quote.rs#total@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/Cargo.toml@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L10@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/proto/ledger.proto#L9@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#balance@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#create_entry@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#health@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/src/server.rs#list_entries@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/monthly_report.py#main@e36744bc59d6568198065664ecba391524eb0cc4\",\"code://example.test/acme/ledger/tools/requirements.txt@e36744bc59d6568198065664ecba391524eb0cc4\"],\"commits\":[\"code://example.test/acme/ledger@3bea39860b06f80c1c47f5379a34e3d262fe867e\",\"code://example.test/acme/ledger@aee4d5421286ebc99fb148d9f3f02213c6a5a794\"],\"notes\":[{\"vault\":\"team/platform\",\"path\":\"decisions/refund-window.md\",\"checksum\":\"sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger-migration.md\",\"checksum\":\"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0\"},{\"vault\":\"team/platform\",\"path\":\"projects/ledger.md\",\"checksum\":\"sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc\"},{\"vault\":\"team/platform\",\"path\":\"projects/payments-platform.md\",\"checksum\":\"sha256:9f91ef6faa2bc71f977f8628428d6287f076ff862d06aae25d822828378bb75b\"},{\"vault\":\"team/platform\",\"path\":\"sources/docs/refund-policy.md\",\"checksum\":\"sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/payments-sync-2026-09-14.md\",\"checksum\":\"sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1\"},{\"vault\":\"team/platform\",\"path\":\"decisions/rounding.md\",\"checksum\":\"sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a\"},{\"vault\":\"team/platform\",\"path\":\"sources/meetings/ledger-design-2026-10-30.md\",\"checksum\":\"sha256:de026a284c28bc3f22d8ac9b4f74fbd8c80862a6c1262ca5d4dc36a3dda1bf15\"},{\"vault\":\"person/alex\",\"path\":\"projects/fees.md\",\"checksum\":\"sha256:{hash of person/alex/projects/fees.md}\"}],\"tools\":{\"history\":1,\"links\":1,\"map\":1,\"note_append\":1,\"read\":2,\"search\":1,\"status\":1,\"symbol\":1}}}",
+       ""
+      ],
+      "journal.md": [
+       "---",
+       "title: Journal",
+       "author: alex",
+       "---",
+       "# Journal",
+       "",
+       "- [idea] Teach the report to read refunds #hunch (by:alex 2026-11-20) (2026-11-20)",
+       "- [todo] Ask Priya about [[Month end]] (by:alex 2026-11-20)",
+       ""
+      ],
+      "projects/fees.md (private)": [
+       "---",
+       "title: Fees",
+       "type: project",
+       "derived: true",
+       "author: alex-assistant",
+       "created: {today}",
+       "---",
+       "# Fees",
+       "",
+       "## Observations",
+       "",
+       "- [fact] A refund is built in code://example.test/acme/ledger/src/refund.rs#refund@e36744bc59d6568198065664ecba391524eb0cc4 #inferred (by:alex-assistant@472110a1 {today}) ({today})",
+       "- [rule] A refund costs 25 cents #stated (by:alex-assistant@472110a1 {today}) (unsourced - owner fiat, owner fiat, chat) (2026-11-30)",
+       "- [supersedes] A refund costs 30 cents [[Fees#^{line id of person/alex/projects/fees.md:13}]] #stated (by:alex-assistant@4d94c45d {today}) (unsourced - owner fiat, owner fiat, chat) (2026-12-01)",
+       "",
+       "## Relations",
+       "",
+       "- depends_on [[Ledger]]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a new root, as the indexer",
+   "steps": [
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "stdio": ["--root","r","--as","agent:cursor","--for","person:dan"],
+     "open": false,
+     "send": [
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+       ]
+      },
+      {"line":"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}","expect":[]},
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tools\":[{\"name\":\"search\",\"description\":\"Ranked hits over code, notes, commit messages and diffs. Parameters other tools share mean the same there. repo: repository ids such as 'github.com/acme/payments'; default all. ref: a tracked ref; default the repository's first. path: path or glob, relative to the repository or, for notes, the vault; '*' matches inside a segment, '**' across; a directory matches everything under it. as_of, since, until: a commit id, a ref ('main', 'refs/tags/v3.2') or a UTC date ('2026-09-30' or RFC 3339); a bare date includes its whole day as either bound; the response states the commit it resolved to. cursor: from the previous page of the same call. verbosity: concise gives locations and typed fields; detailed adds source text.\",\"inputSchema\":{\"properties\":{\"as_of\":{\"description\":\"Commit, ref or date.\",\"type\":\"string\"},\"author\":{\"description\":\"agent: anywhere in a note line's author chain, or a commit's tool. model: 'provider/model', a trailing '*' for a prefix. person: commit author name or email.\",\"properties\":{\"agent\":{\"type\":\"string\"},\"id\":{\"pattern\":\"^[0-9a-f]{8}$\",\"type\":\"string\"},\"kind\":{\"enum\":[\"human\",\"ai\",\"mixed\",\"unknown\"],\"type\":\"string\"},\"model\":{\"type\":\"string\"},\"person\":{\"type\":\"string\"},\"principal\":{\"type\":\"string\"}},\"type\":\"object\"},\"case_sensitive\":{\"default\":false,\"type\":\"boolean\"},\"cursor\":{\"type\":\"string\"},\"group_by\":{\"description\":\"Counts per group instead of hits.\",\"enum\":[\"repo\",\"path\",\"lang\",\"kind\",\"author\"],\"type\":\"string\"},\"kind\":{\"description\":\"Symbol kinds (code) or line categories (notes).\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"lang\":{\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"limit\":{\"default\":20,\"maximum\":200,\"minimum\":1,\"type\":\"integer\"},\"mode\":{\"default\":\"words\",\"description\":\"words: hits holding every word; if none, the notes lines holding the most, marked match: partial. literal: exact substring. regex: matched line by line.\",\"enum\":[\"words\",\"literal\",\"regex\"],\"type\":\"string\"},\"path\":{\"maxLength\":1024,\"type\":\"string\"},\"query\":{\"type\":\"string\"},\"ref\":{\"type\":\"string\"},\"repo\":{\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"scope\":{\"default\":[\"code\",\"notes\"],\"items\":{\"enum\":[\"code\",\"notes\",\"commits\",\"diffs\"],\"type\":\"string\"},\"type\":\"array\"},\"since\":{\"description\":\"Commit, ref or date.\",\"type\":\"string\"},\"until\":{\"description\":\"Commit, ref or date.\",\"type\":\"string\"},\"vault\":{\"description\":\"Vault ids such as 'team/platform' or 'team/*'. Default: every vault the caller may read.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"required\":[\"query\"],\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"read\",\"description\":\"Verbatim text: a file span at any commit, a symbol, a note, or a commit's diff. For a note, superseded lists replaced lines with the lines that replace them (by).\",\"inputSchema\":{\"description\":\"Exactly one target: anchor; repo with path; repo with commit; or note, with vault or found in the one readable vault that holds it.\",\"properties\":{\"anchor\":{\"pattern\":\"^code://\",\"type\":\"string\"},\"as_of\":{\"description\":\"Commit, ref or date.\",\"type\":\"string\"},\"commit\":{\"description\":\"With repo: commit id or ref; its diff against its first parent.\",\"type\":\"string\"},\"lines\":{\"description\":\"[first, last], 1-based, inclusive.\",\"items\":{\"minimum\":1,\"type\":\"integer\"},\"maxItems\":2,\"minItems\":2,\"type\":\"array\"},\"max_lines\":{\"default\":400,\"maximum\":2000,\"minimum\":1,\"type\":\"integer\"},\"note\":{\"description\":\"Vault path, or note title.\",\"type\":\"string\"},\"path\":{\"description\":\"With repo: the file to read. With repo and commit: limit the diff to this path.\",\"type\":\"string\"},\"ref\":{\"type\":\"string\"},\"repo\":{\"type\":\"string\"},\"symbol\":{\"description\":\"With repo and path: read this symbol's span.\",\"type\":\"string\"},\"vault\":{\"pattern\":\"^(org|(team|person|agent)/[a-z0-9][a-z0-9-]*)$\",\"type\":\"string\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"symbol\",\"description\":\"Definitions, references, callers, callees, or the outline of a file.\",\"inputSchema\":{\"properties\":{\"cursor\":{\"type\":\"string\"},\"depth\":{\"default\":1,\"description\":\"callers and callees: how many hops to follow.\",\"maximum\":5,\"minimum\":1,\"type\":\"integer\"},\"kind\":{\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"limit\":{\"default\":20,\"maximum\":200,\"minimum\":1,\"type\":\"integer\"},\"name\":{\"description\":\"Name or qualified name ('PricingClient.price'). Required unless op is outline.\",\"type\":\"string\"},\"op\":{\"description\":\"outline: the symbols of one file, given by one repo and its path.\",\"enum\":[\"definitions\",\"references\",\"callers\",\"callees\",\"outline\"],\"type\":\"string\"},\"path\":{\"maxLength\":1024,\"type\":\"string\"},\"ref\":{\"type\":\"string\"},\"repo\":{\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"required\":[\"op\"],\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"map\",\"description\":\"The whole root, an organisation, a repository or a directory: its children and the notes anchored there.\",\"inputSchema\":{\"properties\":{\"budget_tokens\":{\"default\":2000,\"description\":\"Response size cap: JSON bytes / 4.\",\"maximum\":20000,\"minimum\":200,\"type\":\"integer\"},\"node\":{\"default\":\"\",\"description\":\"'' for the whole root; a host or organisation ('github.com/acme'); a repository id; or a repository id followed by a directory path.\",\"type\":\"string\"},\"ref\":{\"type\":\"string\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"history\",\"description\":\"Commit log for a path, symbol or range; blame for a line span; pickaxe; activity counts.\",\"inputSchema\":{\"properties\":{\"author\":{\"description\":\"As search.author.\",\"properties\":{\"agent\":{\"type\":\"string\"},\"id\":{\"pattern\":\"^[0-9a-f]{8}$\",\"type\":\"string\"},\"kind\":{\"enum\":[\"human\",\"ai\",\"mixed\",\"unknown\"],\"type\":\"string\"},\"model\":{\"type\":\"string\"},\"person\":{\"type\":\"string\"},\"principal\":{\"type\":\"string\"}},\"type\":\"object\"},\"cursor\":{\"type\":\"string\"},\"first_parent\":{\"description\":\"true: first-parent commits only, a merge standing for all it brought in. false: every commit that made a change, with its own author, as git log -- <path>. Default: false for log and pickaxe given path, true otherwise.\",\"type\":\"boolean\"},\"group_by\":{\"description\":\"activity only, and required there.\",\"enum\":[\"repo\",\"path\",\"author\",\"month\",\"kind\"],\"type\":\"string\"},\"limit\":{\"default\":20,\"maximum\":200,\"minimum\":1,\"type\":\"integer\"},\"lines\":{\"description\":\"blame only. Default: the whole file.\",\"items\":{\"minimum\":1,\"type\":\"integer\"},\"maxItems\":2,\"minItems\":2,\"type\":\"array\"},\"mode\":{\"default\":\"literal\",\"description\":\"pickaxe only.\",\"enum\":[\"literal\",\"regex\"],\"type\":\"string\"},\"op\":{\"description\":\"log: commits that changed path or symbol. blame: the last commit to change each line of one file. pickaxe: commits adding or removing a line matching query. activity: counts per group.\",\"enum\":[\"log\",\"blame\",\"pickaxe\",\"activity\"],\"type\":\"string\"},\"path\":{\"maxLength\":1024,\"type\":\"string\"},\"query\":{\"description\":\"pickaxe only.\",\"type\":\"string\"},\"ref\":{\"type\":\"string\"},\"repo\":{\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"since\":{\"description\":\"Exclusive lower bound.\",\"type\":\"string\"},\"symbol\":{\"description\":\"log only: qualified name inside path.\",\"type\":\"string\"},\"until\":{\"description\":\"Inclusive upper bound, and what blame reads. Default: the indexed head.\",\"type\":\"string\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"required\":[\"op\"],\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"links\",\"description\":\"Edges that are not symbol references: between repositories, from notes to code, between notes, and from a note line to what its author was served. Both directions.\",\"inputSchema\":{\"description\":\"Exactly one subject: repo (path and symbol optional) or note (vault and line_id optional; without vault, as in read).\",\"properties\":{\"cursor\":{\"type\":\"string\"},\"depth\":{\"default\":1,\"maximum\":5,\"minimum\":1,\"type\":\"integer\"},\"direction\":{\"default\":\"both\",\"enum\":[\"out\",\"in\",\"both\"],\"type\":\"string\"},\"group_by\":{\"description\":\"Counts per group instead of edges.\",\"enum\":[\"kind\",\"repo\",\"tier\",\"drift\",\"author\"],\"type\":\"string\"},\"kind\":{\"description\":\"package, schema, route: repository to repository. anchor: note line to code. relation: note to note, src citations included. evidence: note line to what its author was served.\",\"items\":{\"enum\":[\"package\",\"schema\",\"route\",\"anchor\",\"relation\",\"evidence\"],\"type\":\"string\"},\"type\":\"array\"},\"limit\":{\"default\":20,\"maximum\":200,\"minimum\":1,\"type\":\"integer\"},\"line_id\":{\"description\":\"With note: one observation line.\",\"pattern\":\"^[0-9a-f]{12}$\",\"type\":\"string\"},\"note\":{\"description\":\"Vault path, or note title.\",\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"repo\":{\"type\":\"string\"},\"symbol\":{\"type\":\"string\"},\"vault\":{\"pattern\":\"^(org|(team|person|agent)/[a-z0-9][a-z0-9-]*)$\",\"type\":\"string\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"note_append\",\"description\":\"The only write: appends observation and relation lines to a note. The server stamps the author and records what this session was served. Existing lines are never edited.\",\"inputSchema\":{\"description\":\"At least one observation or relation. vault defaults to the caller's private vault: person/<name>, or agent/<name> for an agent acting as itself.\",\"properties\":{\"expected_checksum\":{\"description\":\"The note's checksum when last read. Omit only to create a note.\",\"pattern\":\"^sha256:[0-9a-f]{64}$\",\"type\":\"string\"},\"model\":{\"description\":\"Your model as 'provider/model', recorded as client-reported.\",\"maxLength\":200,\"pattern\":\"^[a-z0-9._-]+/[A-Za-z0-9._:-]+$\",\"type\":\"string\"},\"note\":{\"description\":\"Path in the vault; not under sources/ or a dot directory, and no name starting with '-'.\",\"pattern\":\"\\\\.md$\",\"type\":\"string\"},\"observations\":{\"items\":{\"properties\":{\"category\":{\"description\":\"fact, decision, rule and so on. supersedes (replaces), endorsed and contradiction name their line in text as [[Note Title#^<line id>]].\",\"pattern\":\"^[a-z][a-z0-9_-]*$\",\"type\":\"string\"},\"date\":{\"description\":\"When the observation was true or said. Default: today.\",\"pattern\":\"^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$\",\"type\":\"string\"},\"effective_from\":{\"pattern\":\"^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$\",\"type\":\"string\"},\"effective_to\":{\"description\":\"Exclusive. Needs effective_from.\",\"pattern\":\"^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$\",\"type\":\"string\"},\"provenance\":{\"enum\":[\"stated\",\"inferred\",\"hunch\"],\"type\":\"string\"},\"sources\":{\"items\":{\"properties\":{\"at\":{\"description\":\"Message number 'm12', a date, or a page 'p.41'.\",\"pattern\":\"^(m[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}|p\\\\.[0-9]+)$\",\"type\":\"string\"},\"title\":{\"description\":\"Title or path of a note under sources/.\",\"type\":\"string\"}},\"required\":[\"title\"],\"type\":\"object\"},\"maxItems\":20,\"type\":\"array\"},\"text\":{\"description\":\"One line; may hold code:// anchors and [[wiki links]]. No provenance tag, (by:...) stamp, src: citation or closing (date): the server writes those.\",\"maxLength\":2000,\"type\":\"string\"},\"unsourced\":{\"description\":\"Only for a rule or decision the owner states directly, with no source: where it was said.\",\"type\":\"string\"}},\"required\":[\"category\",\"text\",\"provenance\"],\"type\":\"object\"},\"maxItems\":50,\"type\":\"array\"},\"relations\":{\"items\":{\"properties\":{\"target\":{\"description\":\"Title of the target note.\",\"type\":\"string\"},\"type\":{\"pattern\":\"^[a-z][a-z0-9_]*$\",\"type\":\"string\"}},\"required\":[\"type\",\"target\"],\"type\":\"object\"},\"maxItems\":50,\"type\":\"array\"},\"title\":{\"description\":\"Required to create a note; refused otherwise.\",\"type\":\"string\"},\"type\":{\"description\":\"Frontmatter type of a new note. Default: note.\",\"type\":\"string\"},\"vault\":{\"pattern\":\"^(org|(team|person|agent)/[a-z0-9][a-z0-9-]*)$\",\"type\":\"string\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"required\":[\"note\"],\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"idempotentHint\":false,\"openWorldHint\":false}},{\"name\":\"status\",\"description\":\"Indexed commit and lag for each repository, the state of the vault index, and who the caller is: its chain, trust and the vaults it reaches.\",\"inputSchema\":{\"properties\":{\"repo\":{\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"verbosity\":{\"default\":\"concise\",\"enum\":[\"concise\",\"detailed\"],\"type\":\"string\"}},\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}}]}}"
+       ]
+      },
+      {
+       "call": "status",
+       "args": {"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "author": {
+          "actor": "agent:cursor",
+          "chain": ["person:dan","agent:cursor"],
+          "harness": "t 1",
+          "harness_trust": "client-reported",
+          "id": "a9146118",
+          "identity_trust": "local",
+          "kind": "ai",
+          "origin": "record",
+          "owners": {"agent:cursor":"person:dan"}
+         },
+         "repos": [],
+         "server": {
+          "agent": "cursor",
+          "chain": ["person:dan","agent:cursor"],
+          "identity_trust": "local",
+          "principal": "dan",
+          "role": "indexer",
+          "schema": 1,
+          "vaults": ["agent/claude-code","agent/claude-desktop","agent/codex","agent/cursor","org","person/dan"],
+          "version": "0.1.0",
+          "write_vaults": ["person/dan","org"]
+         },
+         "totals": {"behind":0,"max_lag_seconds":0,"repos":0},
+         "vault": {
+          "defects": 0,
+          "drifted": 0,
+          "lines": 0,
+          "notes": 0,
+          "rejected_authors": 0,
+          "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       }
+      },
+      {
+       "call": "status",
+       "args": {"nope":1},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "nope",
+         "message": "nope: is not a known parameter; the parameters are: repo, verbosity"
+        }
+       }
+      },
+      {
+       "call": "nosuch",
+       "args": {},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "tool",
+         "message": "tool: no tool named \"nosuch\"; the tools are search, read, symbol, map, history, links, note_append, status"
+        }
+       }
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":\"six\",\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":\"six\",\"result\":{}}"]
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as indexer",""]}
+    }
+   ]
+  },
+  {
+   "name": "each protocol version",
+   "root": "org",
+   "steps": [
+    {"hold":true},
+    {
+     "stdio": ["--root","r"],
+     "open": false,
+     "send": [
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+       ]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}"]
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r"],
+     "open": false,
+     "send": [
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+       ]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}"]
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r"],
+     "open": false,
+     "send": [
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+       ]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}"]
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r"],
+     "open": false,
+     "send": [
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+       ]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}"]
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r"],
+     "open": false,
+     "send": [
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"1999-01-01\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}"
+       ]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}"]
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    }
+   ]
+  },
+  {
+   "name": "without a handshake",
+   "root": "org",
+   "steps": [
+    {"hold":true},
+    {
+     "stdio": ["--root","r"],
+     "open": false,
+     "send": [
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"request _meta is missing or has malformed required fields: io.modelcontextprotocol/protocolVersion, io.modelcontextprotocol/clientCapabilities\"}}"
+       ]
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r"],
+     "open": false,
+     "send": [
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{},\"io.modelcontextprotocol/clientInfo\":{\"name\":\"t\",\"version\":\"2\"}}}}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2024-11-05\",\"2025-03-26\",\"2025-06-18\",\"2025-11-25\",\"2026-07-28\"],\"capabilities\":{\"tools\":{}},\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"exograph\",\"version\":\"0.1.0\"}}}}"
+       ]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"map\",\"arguments\":{},\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{},\"io.modelcontextprotocol/clientInfo\":{\"name\":\"t\",\"version\":\"2\"}}}}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"error\\\":{\\\"code\\\":\\\"not_indexed\\\",\\\"message\\\":\\\"the catalog has not been built yet, so the notes anchored at a node cannot be listed; status reports what is indexed\\\"}}\"}],\"structuredContent\":{\"error\":{\"code\":\"not_indexed\",\"message\":\"the catalog has not been built yet, so the notes anchored at a node cannot be listed; status reports what is indexed\"}},\"isError\":true}}"
+       ],
+       "differs": {
+        "why": "exo_tools/3",
+        "rewrite": [
+         "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"children\\\":[{\\\"bytes\\\":0,\\\"files\\\":0,\\\"kind\\\":\\\"group\\\",\\\"node\\\":\\\"example.test\\\"}],\\\"kind\\\":\\\"root\\\",\\\"node\\\":\\\"\\\",\\\"notes\\\":[],\\\"truncated\\\":false,\\\"vaults\\\":[]}\"}],\"structuredContent\":{\"children\":[{\"bytes\":0,\"files\":0,\"kind\":\"group\",\"node\":\"example.test\"}],\"kind\":\"root\",\"node\":\"\",\"notes\":[],\"truncated\":false,\"vaults\":[]},\"isError\":false}}"
+        ]
+       }
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{},\"io.modelcontextprotocol/clientInfo\":{\"name\":\"t\",\"version\":\"2\"}}}}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32601,\"message\":\"ping\"}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\"}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":-32602,\"message\":\"request _meta is missing or has malformed required fields: io.modelcontextprotocol/protocolVersion, io.modelcontextprotocol/clientCapabilities\"}}"
+       ]
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r"],
+     "open": false,
+     "send": [{"line":"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}","expect":[]}],
+     "expect": {
+      "exit": 1,
+      "stderr": [
+       "exograph: serving {S}/work/r as reader",
+       "exograph: internal: the MCP handshake failed: expect initialized request, but received: Some(Notification(JsonRpcNotification { jsonrpc: JsonRpcVersion2_0, notification: InitializedNotification(NotificationNoParam { method: InitializedNotificationMethod, extensions: Extensions }) }))",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_mcp/5",
+      "rewrite": {
+       "exit": 1,
+       "stderr": [
+        "exograph: serving {S}/work/r as reader",
+        "exograph: internal: the MCP handshake failed: expect initialized request, but received the notification \"notifications/initialized\"",
+        ""
+       ]
+      }
+     }
+    },
+    {
+     "stdio": ["--root","r"],
+     "open": false,
+     "send": [{"line":"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}","expect":[]}],
+     "expect": {
+      "exit": 1,
+      "stderr": [
+       "exograph: serving {S}/work/r as reader",
+       "exograph: internal: the MCP handshake failed: expect initialized request, but received: Some(Response(JsonRpcResponse { jsonrpc: JsonRpcVersion2_0, id: Number(1), result: EmptyResult(EmptyObject) }))",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_mcp/5",
+      "rewrite": {
+       "exit": 1,
+       "stderr": [
+        "exograph: serving {S}/work/r as reader",
+        "exograph: internal: the MCP handshake failed: expect initialized request, but received a response",
+        ""
+       ]
+      }
+     }
+    },
+    {
+     "stdio": ["--root","r"],
+     "open": false,
+     "send": [{"line":"","expect":[]}],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    }
+   ]
+  },
+  {
+   "name": "messages in an open session that are not well formed",
+   "root": "org",
+   "steps": [
+    {"hold":true},
+    {
+     "stdio": ["--root","r"],
+     "send": [
+      {"line":"not JSON","expect":[]},
+      {
+       "line": "[]",
+       "answers": 1,
+       "expect": ["{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid request\"}}"]
+      },
+      {
+       "line": "{}",
+       "answers": 1,
+       "expect": ["{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid request\"}}"]
+      },
+      {
+       "line": "3",
+       "answers": 1,
+       "expect": ["{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid request\"}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"1.0\",\"id\":2,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid request\"}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"ping\"}",
+       "answers": 1,
+       "expect": ["{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid request\"}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":{},\"method\":\"ping\"}",
+       "answers": 1,
+       "expect": ["{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid request\"}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":2.0,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"nosuch\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32601,\"message\":\"nosuch\"}}"]
+      },
+      {"line":"{\"jsonrpc\":\"2.0\",\"method\":\"nosuch\"}","expect":[]},
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\"}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"content\":[{\"text\":\"{\\\"error\\\":{\\\"code\\\":\\\"invalid_argument\\\",\\\"field\\\":\\\"tool\\\",\\\"message\\\":\\\"tool: a tools/call request needs params with a tool name\\\"}}\",\"type\":\"text\"}],\"isError\":true,\"resultType\":\"complete\",\"structuredContent\":{\"error\":{\"code\":\"invalid_argument\",\"field\":\"tool\",\"message\":\"tool: a tools/call request needs params with a tool name\"}}}}"
+       ]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{}}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"content\":[{\"text\":\"{\\\"error\\\":{\\\"code\\\":\\\"invalid_argument\\\",\\\"field\\\":\\\"tool\\\",\\\"message\\\":\\\"tool: a tools/call request needs the name of a tool\\\"}}\",\"type\":\"text\"}],\"isError\":true,\"resultType\":\"complete\",\"structuredContent\":{\"error\":{\"code\":\"invalid_argument\",\"field\":\"tool\",\"message\":\"tool: a tools/call request needs the name of a tool\"}}}}"
+       ]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":3}}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{\"content\":[{\"text\":\"{\\\"error\\\":{\\\"code\\\":\\\"invalid_argument\\\",\\\"field\\\":\\\"tool\\\",\\\"message\\\":\\\"tool: the tool name must be a string\\\"}}\",\"type\":\"text\"}],\"isError\":true,\"resultType\":\"complete\",\"structuredContent\":{\"error\":{\"code\":\"invalid_argument\",\"field\":\"tool\",\"message\":\"tool: the tool name must be a string\"}}}}"
+       ]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"status\",\"arguments\":[]}}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"text\":\"{\\\"error\\\":{\\\"code\\\":\\\"invalid_argument\\\",\\\"field\\\":\\\"arguments\\\",\\\"message\\\":\\\"arguments: arguments must be a JSON object of the tool's parameters\\\"}}\",\"type\":\"text\"}],\"isError\":true,\"resultType\":\"complete\",\"structuredContent\":{\"error\":{\"code\":\"invalid_argument\",\"field\":\"arguments\",\"message\":\"arguments: arguments must be a JSON object of the tool's parameters\"}}}}"
+       ]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"status\",\"name\":\"map\"}}",
+       "expect": [
+        "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"content\":[{\"text\":\"{\\\"error\\\":{\\\"code\\\":\\\"invalid_argument\\\",\\\"field\\\":\\\"arguments\\\",\\\"message\\\":\\\"arguments: the request could not be read as a tool call\\\"}}\",\"type\":\"text\"}],\"isError\":true,\"resultType\":\"complete\",\"structuredContent\":{\"error\":{\"code\":\"invalid_argument\",\"field\":\"arguments\",\"message\":\"arguments: the request could not be read as a tool call\"}}}}"
+       ]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\",\"params\":[]}",
+       "answers": 1,
+       "expect": ["{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid request\"}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"resources/list\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":10,\"error\":{\"code\":-32601,\"message\":\"resources/list\"}}"]
+      },
+      {"line":"{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"ping\"} trailing","expect":[]},
+      {"line":"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":3}}","expect":[]},
+      {"line":"{\"jsonrpc\":\"2.0\",\"id\":12,\"result\":{}}","expect":[]},
+      {
+       "line": "﻿{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"ping\"}",
+       "answers": 1,
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":13,\"result\":{}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":14,\"result\":{}}"]
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r"],
+     "send": [
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":9007199254740991,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":9007199254740991,\"result\":{}}"]
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":9007199254740991.0,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":9007199254740990,\"result\":{}}"],
+       "differs": {"why":"exo_mcp/4","rewrite":["{\"jsonrpc\":\"2.0\",\"id\":9007199254740991,\"result\":{}}"]}
+      },
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":-1.5,\"method\":\"ping\"}",
+       "answers": 1,
+       "expect": ["{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid request\"}}"]
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r"],
+     "send": [
+      {"line":"aaaaaaaaaaaaaaaa","times":1048577,"expect":[]},
+      {
+       "line": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}",
+       "expect": ["{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}"]
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]},
+     "differs": {
+      "why": "exo_mcp/6",
+      "rewrite": {
+       "exit": 0,
+       "stderr": [
+        "exograph: serving {S}/work/r as reader",
+        "exograph: an incoming line was longer than 16777216 bytes and was dropped",
+        ""
+       ]
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

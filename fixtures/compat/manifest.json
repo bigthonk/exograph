@@ -1,0 +1,23 @@
+{
+ "groups": {
+  "call": 41,
+  "credential": 23,
+  "http": 104,
+  "init": 63,
+  "platform": 21,
+  "sources": 18,
+  "status": 29,
+  "stdio": 93,
+  "sync": 45,
+  "tools-history": 205,
+  "tools-links": 165,
+  "tools-map": 85,
+  "tools-note_append": 86,
+  "tools-read": 205,
+  "tools-search": 205,
+  "tools-status": 29,
+  "tools-symbol": 165,
+  "ui": 172,
+  "usage": 65
+ }
+}

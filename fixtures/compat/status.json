@@ -1,0 +1,647 @@
+{
+ "about": "exograph call status, on roots whose repositories are not indexed: callers, repo globs, unknown tools and bad arguments.",
+ "scenarios": [
+  {
+   "name": "a new root",
+   "steps": [
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["call","--root","r","status"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "repos": [],
+       "server": {"principal":"dan","role":"reader","schema":1,"vaults":[],"version":"0.1.0","write_vaults":[]},
+       "totals": {"behind":0,"max_lag_seconds":0,"repos":0},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","agent:cursor","--for","person:dan","status"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "repos": [],
+       "server": {
+        "agent": "cursor",
+        "chain": ["person:dan","agent:cursor"],
+        "identity_trust": "local",
+        "principal": "dan",
+        "role": "reader",
+        "schema": 1,
+        "vaults": ["agent/claude-code","agent/claude-desktop","agent/codex","agent/cursor","org","person/dan"],
+        "version": "0.1.0",
+        "write_vaults": ["person/dan","org"]
+       },
+       "totals": {"behind":0,"max_lag_seconds":0,"repos":0},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","agent:cursor","--for","person:dan","status","{\"verbosity\":\"detailed\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "author": {
+        "actor": "agent:cursor",
+        "chain": ["person:dan","agent:cursor"],
+        "id": "a518e00e",
+        "identity_trust": "local",
+        "kind": "ai",
+        "origin": "record",
+        "owners": {"agent:cursor":"person:dan"}
+       },
+       "repos": [],
+       "server": {
+        "agent": "cursor",
+        "chain": ["person:dan","agent:cursor"],
+        "identity_trust": "local",
+        "principal": "dan",
+        "role": "reader",
+        "schema": 1,
+        "vaults": ["agent/claude-code","agent/claude-desktop","agent/codex","agent/cursor","org","person/dan"],
+        "version": "0.1.0",
+        "write_vaults": ["person/dan","org"]
+       },
+       "totals": {"behind":0,"max_lag_seconds":0,"repos":0},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--agent","cursor","status","{\"verbosity\":\"detailed\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "author": {
+        "actor": "agent:cursor",
+        "chain": ["agent:cursor"],
+        "id": "2b4cedb3",
+        "identity_trust": "local",
+        "kind": "ai",
+        "origin": "record",
+        "owners": {"agent:cursor":"person:dan"}
+       },
+       "repos": [],
+       "server": {
+        "agent": "cursor",
+        "chain": ["agent:cursor"],
+        "identity_trust": "local",
+        "principal": "dan",
+        "role": "reader",
+        "schema": 1,
+        "vaults": ["agent/cursor","org"],
+        "version": "0.1.0",
+        "write_vaults": ["agent/cursor","org"]
+       },
+       "totals": {"behind":0,"max_lag_seconds":0,"repos":0},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:dan","status","{\"verbosity\":\"detailed\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "author": {
+        "actor": "person:dan",
+        "chain": ["person:dan"],
+        "id": "d1d35707",
+        "identity_trust": "local",
+        "kind": "human",
+        "origin": "record",
+        "owners": {}
+       },
+       "repos": [],
+       "server": {
+        "agent": "dan",
+        "chain": ["person:dan"],
+        "identity_trust": "local",
+        "principal": "dan",
+        "role": "reader",
+        "schema": 1,
+        "vaults": ["agent/claude-code","agent/claude-desktop","agent/codex","agent/cursor","org","person/dan"],
+        "version": "0.1.0",
+        "write_vaults": ["person/dan","org"]
+       },
+       "totals": {"behind":0,"max_lag_seconds":0,"repos":0},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:nobody","status"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "refused",
+        "message": "cannot start as person:nobody: person:nobody is not under [people] in exograph.toml"
+       }
+      },
+      "stderr": ["exograph: cannot start as person:nobody: person:nobody is not under [people] in exograph.toml",""]
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","agent:cursor","--for","person:nobody","status"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "refused",
+        "message": "cannot start as agent:cursor: person:nobody is not under [people] in exograph.toml"
+       }
+      },
+      "stderr": ["exograph: cannot start as agent:cursor: person:nobody is not under [people] in exograph.toml",""]
+     }
+    },
+    {
+     "run": ["call","--root","r","--agent","ghost","status"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "refused",
+        "message": "cannot start as agent:ghost: agent \"ghost\" is not listed under [agents] in exograph.toml, so it cannot act"
+       }
+      },
+      "stderr": [
+       "exograph: cannot start as agent:ghost: agent \"ghost\" is not listed under [agents] in exograph.toml, so it cannot act",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","nonsense","status"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "refused",
+        "message": "cannot start as nonsense: identity: \"nonsense\" is not an identity: write person:<name>, agent:<name> or team:<name>"
+       }
+      },
+      "stderr": [
+       "exograph: cannot start as nonsense: identity: \"nonsense\" is not an identity: write person:<name>, agent:<name> or team:<name>",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["call","--root","r","status","{\"repo\":[\"a/b\"]}"],
+     "expect": {
+      "exit": 1,
+      "json": {"error":{"code":"not_found","message":"no such repository: a/b"}},
+      "stderr": ["exograph: no such repository: a/b",""]
+     }
+    },
+    {
+     "run": ["call","--root","r","status","{\"repo\":[\"*\"]}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "repos": [],
+       "server": {"principal":"dan","role":"reader","schema":1,"vaults":[],"version":"0.1.0","write_vaults":[]},
+       "totals": {"behind":0,"max_lag_seconds":0,"repos":0},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","status","{\"repo\":[]}"],
+     "expect": {
+      "exit": 1,
+      "json": {"error":{"code":"invalid_argument","field":"repo","message":"repo: must have at least 1 item(s)"}},
+      "stderr": ["exograph: repo: must have at least 1 item(s)",""]
+     }
+    },
+    {
+     "run": ["call","--root","r","status","{\"nope\":1}"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "nope",
+        "message": "nope: is not a known parameter; the parameters are: repo, verbosity"
+       }
+      },
+      "stderr": ["exograph: nope: is not a known parameter; the parameters are: repo, verbosity",""]
+     }
+    },
+    {
+     "run": ["call","--root","r","status","{\"verbosity\":\"loud\"}"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "verbosity",
+        "message": "verbosity: must be one of \"concise\", \"detailed\""
+       }
+      },
+      "stderr": ["exograph: verbosity: must be one of \"concise\", \"detailed\"",""]
+     }
+    },
+    {
+     "run": ["call","--root","r","status","[]"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "arguments",
+        "message": "arguments: tool arguments must be a JSON object"
+       }
+      },
+      "stderr": ["exograph: arguments: tool arguments must be a JSON object",""]
+     }
+    },
+    {
+     "run": ["call","--root","r","status","3"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "arguments",
+        "message": "arguments: tool arguments must be a JSON object"
+       }
+      },
+      "stderr": ["exograph: arguments: tool arguments must be a JSON object",""]
+     }
+    },
+    {
+     "run": ["call","--root","r","nosuch","[]"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "tool",
+        "message": "tool: no tool named \"nosuch\"; the tools are search, read, symbol, map, history, links, note_append, status"
+       }
+      },
+      "stderr": [
+       "exograph: tool: no tool named \"nosuch\"; the tools are search, read, symbol, map, history, links, note_append, status",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["call","--root","r","nosuch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "invalid_argument",
+        "field": "tool",
+        "message": "tool: no tool named \"nosuch\"; the tools are search, read, symbol, map, history, links, note_append, status"
+       }
+      },
+      "stderr": [
+       "exograph: tool: no tool named \"nosuch\"; the tools are search, read, symbol, map, history, links, note_append, status",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "two repositories, not indexed",
+   "steps": [
+    {
+     "run": [
+      "init",
+      "--root",
+      "r",
+      "--repo",
+      "https://github.com/a/b.git",
+      "--repo",
+      "https://github.com/c/d.git",
+      "--no-clients"
+     ],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       "A running server clones and indexes the 2 repositories in the background; `exograph sync` does it now.",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["call","--root","r","status"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "repos": [
+        {"lag_seconds":null,"ref":"HEAD","repo":"github.com/a/b"},
+        {"lag_seconds":null,"ref":"HEAD","repo":"github.com/c/d"}
+       ],
+       "server": {"principal":"dan","role":"reader","schema":1,"vaults":[],"version":"0.1.0","write_vaults":[]},
+       "totals": {"behind":2,"max_lag_seconds":0,"repos":2},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","status","{\"verbosity\":\"detailed\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "repos": [
+        {"lag_seconds":null,"ref":"HEAD","repo":"github.com/a/b"},
+        {"lag_seconds":null,"ref":"HEAD","repo":"github.com/c/d"}
+       ],
+       "server": {"principal":"dan","role":"reader","schema":1,"vaults":[],"version":"0.1.0","write_vaults":[]},
+       "totals": {"behind":2,"max_lag_seconds":0,"repos":2},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","status","{\"repo\":[\"github.com/a/*\"]}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "repos": [{"lag_seconds":null,"ref":"HEAD","repo":"github.com/a/b"}],
+       "server": {"principal":"dan","role":"reader","schema":1,"vaults":[],"version":"0.1.0","write_vaults":[]},
+       "totals": {"behind":2,"max_lag_seconds":0,"repos":2},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","status","{\"repo\":[\"github.com/c/d\",\"*/*/b\"],\"verbosity\":\"detailed\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "repos": [
+        {"lag_seconds":null,"ref":"HEAD","repo":"github.com/a/b"},
+        {"lag_seconds":null,"ref":"HEAD","repo":"github.com/c/d"}
+       ],
+       "server": {"principal":"dan","role":"reader","schema":1,"vaults":[],"version":"0.1.0","write_vaults":[]},
+       "totals": {"behind":2,"max_lag_seconds":0,"repos":2},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","status","{\"repo\":[\"github.com/x/y\"]}"],
+     "expect": {
+      "exit": 1,
+      "json": {"error":{"code":"not_found","message":"no such repository: github.com/x/y"}},
+      "stderr": ["exograph: no such repository: github.com/x/y",""]
+     }
+    },
+    {
+     "run": ["call","--root","r","status","{\"repo\":[\"nomatch/*\"]}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "repos": [],
+       "server": {"principal":"dan","role":"reader","schema":1,"vaults":[],"version":"0.1.0","write_vaults":[]},
+       "totals": {"behind":2,"max_lag_seconds":0,"repos":2},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a team's agent with a pinned model",
+   "steps": [
+    {"dir":"work/r"},
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"o\"",
+      "[people.a]",
+      "teams=[\"t\"]",
+      "[agents.bot]",
+      "owner=\"team:t\"",
+      "kind=\"ai\"",
+      "model=\"m1\"",
+      "harness=\"h 1\"",
+      "[[repo]]",
+      "url=\"https://h/x/y.git\"",
+      "refs=[\"main\",\"dev\"]",
+      ""
+     ]
+    },
+    {
+     "run": ["call","--root","r","--as","agent:bot","--for","person:a","status","{\"verbosity\":\"detailed\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "author": {
+        "actor": "agent:bot",
+        "chain": ["person:a","agent:bot"],
+        "harness": "h 1",
+        "harness_trust": "configured",
+        "id": "c7fc3f72",
+        "identity_trust": "local",
+        "kind": "ai",
+        "model": "m1",
+        "model_trust": "configured",
+        "origin": "record",
+        "owners": {"agent:bot":"team:t"}
+       },
+       "repos": [{"lag_seconds":null,"ref":"main","repo":"h/x/y"},{"lag_seconds":null,"ref":"dev","repo":"h/x/y"}],
+       "server": {
+        "agent": "bot",
+        "chain": ["person:a","agent:bot"],
+        "identity_trust": "local",
+        "principal": "o",
+        "role": "reader",
+        "schema": 1,
+        "vaults": ["agent/bot","org","person/a","team/t"],
+        "version": "0.1.0",
+        "write_vaults": ["person/a","org","team/t"]
+       },
+       "totals": {"behind":1,"max_lag_seconds":0,"repos":1},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","agent:bot","status","{\"verbosity\":\"detailed\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "author": {
+        "actor": "agent:bot",
+        "chain": ["agent:bot"],
+        "harness": "h 1",
+        "harness_trust": "configured",
+        "id": "e7616e9f",
+        "identity_trust": "local",
+        "kind": "ai",
+        "model": "m1",
+        "model_trust": "configured",
+        "origin": "record",
+        "owners": {"agent:bot":"team:t"}
+       },
+       "repos": [{"lag_seconds":null,"ref":"main","repo":"h/x/y"},{"lag_seconds":null,"ref":"dev","repo":"h/x/y"}],
+       "server": {
+        "agent": "bot",
+        "chain": ["agent:bot"],
+        "identity_trust": "local",
+        "principal": "o",
+        "role": "reader",
+        "schema": 1,
+        "vaults": ["agent/bot","org"],
+        "version": "0.1.0",
+        "write_vaults": ["agent/bot","org"]
+       },
+       "totals": {"behind":1,"max_lag_seconds":0,"repos":1},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:a","status","{\"repo\":[\"h/x/y\"]}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "repos": [{"lag_seconds":null,"ref":"main","repo":"h/x/y"},{"lag_seconds":null,"ref":"dev","repo":"h/x/y"}],
+       "server": {
+        "agent": "a",
+        "chain": ["person:a"],
+        "identity_trust": "local",
+        "principal": "o",
+        "role": "reader",
+        "schema": 1,
+        "vaults": ["agent/bot","org","person/a","team/t"],
+        "version": "0.1.0",
+        "write_vaults": ["person/a","org","team/t"]
+       },
+       "totals": {"behind":1,"max_lag_seconds":0,"repos":1},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

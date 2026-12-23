@@ -264,7 +264,8 @@ with `--override_module=rattle=/path/to/rattle/rattle`, after the verb.
 - `exo_mcp/tests/contract.rs` is a new cargo-only integration test. It fails if it cannot
   read `docs/contract/tools-v2.json`, where the unit test it replaces passed when it found
   no file. `exograph/tests/reference.rs`, added with the indexer (issue #8), is the other
-  cargo-only test that the list above lacks.
+  cargo-only test that the list above lacks. It and `exo_cli/tests/reference.rs` read
+  `fixtures/compat/` since issue #347.
 
 ## Unknowns until the compiler exists
 

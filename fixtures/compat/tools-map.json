@@ -1,0 +1,4459 @@
+{
+ "about": "Calls of map made by `compat generate`, by an agent for a person, a person, an agent as itself and nobody.",
+ "scenarios": [
+  {
+   "name": "map",
+   "root": "org",
+   "steps": [
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 23,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 21,
+           "moved": true,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": null,
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":1,"not_utf8":1,"oversize":1}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 13,
+         "refs": [
+          {
+           "files": 13,
+           "moved": true,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {"hold":true},
+    {
+     "stdio": ["--root","r","--as","agent:alex-assistant","--for","person:alex"],
+     "send": [
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/unfetched","ref":"main","budget_tokens":1850},
+       "expect": {
+        "error": {"code":"not_indexed","message":"repository example.test/acme/unfetched has not been fetched yet"}
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/web","ref":"dev","budget_tokens":650},
+       "expect": {"error":{"code":"not_found","message":"repository example.test/acme/web does not track ref dev"}}
+      },
+      {
+       "call": "map",
+       "args": {"node":"","budget_tokens":200,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [{"bytes":21640,"files":41,"kind":"group","node":"example.test"}],
+         "entry_points": [],
+         "kind": "root",
+         "languages": [],
+         "manifests": [],
+         "node": "",
+         "notes": [
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "7e212fcf6b07",
+           "lines": [8,8],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "3b52e81e3977",
+           "lines": [9,9],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          }
+         ],
+         "routes": [],
+         "truncated": true,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"","ref":"main"},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "ref",
+         "message": "ref: a ref applies to one repository; give a repository id, or a path inside one, as node"
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test"},
+       "expect": {
+        "answer": {
+         "children": [{"bytes":21640,"files":41,"kind":"group","node":"example.test/acme"}],
+         "kind": "group",
+         "node": "example.test",
+         "notes": [
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "7e212fcf6b07",
+           "lines": [8,8],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "3b52e81e3977",
+           "lines": [9,9],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "c0945633d76b",
+           "lines": [22,22],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","ref":"main","budget_tokens":950},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"},
+          {"bytes":327,"files":1,"kind":"dir","node":"example.test/acme/ledger/tests"},
+          {"bytes":749,"files":2,"kind":"dir","node":"example.test/acme/ledger/tools"}
+         ],
+         "kind": "repo",
+         "node": "example.test/acme/ledger",
+         "notes": [
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"nosuch.test","ref":"dev"},
+       "expect": {
+        "error": {
+         "code": "not_found",
+         "message": "no such node: \"nosuch.test\" is not a host, an organisation, a configured repository or a path inside one"
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/web","ref":"nosuch"},
+       "expect": {"error":{"code":"not_found","message":"repository example.test/acme/web does not track ref nosuch"}}
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","repo":7},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "repo",
+         "message": "repo: is not a known parameter; the parameters are: budget_tokens, node, ref, verbosity"
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","budget_tokens":1400},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"},
+          {"bytes":327,"files":1,"kind":"dir","node":"example.test/acme/ledger/tests"},
+          {"bytes":749,"files":2,"kind":"dir","node":"example.test/acme/ledger/tools"}
+         ],
+         "kind": "repo",
+         "node": "example.test/acme/ledger",
+         "notes": [
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/unfetched","budget_tokens":1100},
+       "expect": {
+        "error": {"code":"not_indexed","message":"repository example.test/acme/unfetched has not been fetched yet"}
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/web"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":85,"files":1,"kind":"dir","node":"example.test/acme/web/.github"},
+          {"bytes":383,"files":1,"kind":"dir","node":"example.test/acme/web/bin"},
+          {"bytes":303,"files":1,"kind":"file","node":"example.test/acme/web/package.json"},
+          {"bytes":1595,"files":5,"kind":"dir","node":"example.test/acme/web/src"}
+         ],
+         "kind": "repo",
+         "node": "example.test/acme/web",
+         "notes": [
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "c0945633d76b",
+           "lines": [22,22],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "commit_time": "2026-02-10T03:00:03Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":422,"files":2,"kind":"dir","node":"example.test/acme/services/c"},
+          {"bytes":395,"files":1,"kind":"dir","node":"example.test/acme/services/cpp"},
+          {"bytes":550,"files":2,"kind":"dir","node":"example.test/acme/services/csharp"},
+          {"bytes":650,"files":2,"kind":"dir","node":"example.test/acme/services/go"},
+          {"bytes":818,"files":2,"kind":"dir","node":"example.test/acme/services/java"},
+          {"bytes":104,"files":1,"kind":"dir","node":"example.test/acme/services/proto"},
+          {"bytes":582,"files":3,"kind":"dir","node":"example.test/acme/services/ruby"}
+         ],
+         "churn": {"authors":3,"commits":3,"days":90},
+         "entry_points": [
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "lines": [26,29],
+           "path": "go/main.go",
+           "repo": "example.test/acme/services",
+           "symbol": "main"
+          }
+         ],
+         "kind": "repo",
+         "languages": [
+          {"bytes":582,"lang":"ruby"},
+          {"bytes":516,"lang":"go"},
+          {"bytes":505,"lang":"java"},
+          {"bytes":422,"lang":"c"},
+          {"bytes":395,"lang":"cpp"},
+          {"bytes":339,"lang":"c_sharp"}
+         ],
+         "manifests": [
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "path": "csharp/Billing.csproj",
+           "repo": "example.test/acme/services"
+          },
+          {"commit":"ff334e6c5564c57adb37ee0ca1617c120c075c98","path":"go/go.mod","repo":"example.test/acme/services"},
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "path": "java/pom.xml",
+           "repo": "example.test/acme/services"
+          },
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "path": "ruby/acme_mailer.gemspec",
+           "repo": "example.test/acme/services"
+          }
+         ],
+         "node": "example.test/acme/services",
+         "notes": [
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "7e212fcf6b07",
+           "lines": [8,8],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "3b52e81e3977",
+           "lines": [9,9],
+           "note": "handbook.md",
+           "vault": "org"
+          }
+         ],
+         "owners": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          }
+         ],
+         "routes": [
+          {
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [27,27],
+            "path": "go/main.go",
+            "repo": "example.test/acme/services",
+            "symbol": "health"
+           },
+           "name": "/status"
+          },
+          {
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [11,11],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.one"
+           },
+           "method": "GET",
+           "name": "/statements/{}"
+          }
+         ],
+         "top_modules": [{"in_degree":1,"path":"c/checksum.h"},{"in_degree":1,"path":"ruby/lib/template.rb"}],
+         "truncated": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","budget_tokens":1700},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"},
+          {"bytes":327,"files":1,"kind":"dir","node":"example.test/acme/ledger/tests"},
+          {"bytes":749,"files":2,"kind":"dir","node":"example.test/acme/ledger/tools"}
+         ],
+         "kind": "repo",
+         "node": "example.test/acme/ledger",
+         "notes": [
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/docs","budget_tokens":1250,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":9549,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/big-table.csv"},
+          {"bytes":139,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/fees.md"},
+          {"bytes":28,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/latin1.txt"},
+          {"bytes":12,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/readme-link.md"}
+         ],
+         "churn": {"authors":2,"commits":2,"days":90},
+         "entry_points": [],
+         "kind": "dir",
+         "languages": [],
+         "manifests": [],
+         "node": "example.test/acme/ledger/docs",
+         "notes": [],
+         "owners": [{"owners":["@acme/platform"],"pattern":"*"},{"owners":["cleo@example.test"],"pattern":"docs/*.md"}],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [],
+         "top_modules": [],
+         "truncated": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/unfetched","ref":"dev","verbosity":"detailed"},
+       "expect": {
+        "error": {"code":"not_indexed","message":"repository example.test/acme/unfetched has not been fetched yet"}
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/tools","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":702,"files":1,"kind":"file","node":"example.test/acme/ledger/tools/monthly_report.py"},
+          {"bytes":47,"files":1,"kind":"file","node":"example.test/acme/ledger/tools/requirements.txt"}
+         ],
+         "churn": {"authors":1,"commits":3,"days":90},
+         "entry_points": [
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lines": [26,31],
+           "path": "tools/monthly_report.py",
+           "repo": "example.test/acme/ledger",
+           "symbol": "main"
+          }
+         ],
+         "kind": "dir",
+         "languages": [{"bytes":702,"lang":"python"}],
+         "manifests": [
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "path": "tools/requirements.txt",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "node": "example.test/acme/ledger/tools",
+         "notes": [
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "owners": [{"owners":["@acme/platform"],"pattern":"*"}],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [],
+         "top_modules": [],
+         "truncated": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test","budget_tokens":200},
+       "expect": {
+        "answer": {
+         "children": [{"bytes":21640,"files":41,"kind":"group","node":"example.test/acme"}],
+         "kind": "group",
+         "node": "example.test",
+         "notes": [
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "7e212fcf6b07",
+           "lines": [8,8],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "3b52e81e3977",
+           "lines": [9,9],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          }
+         ],
+         "truncated": true,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/src/account","ref":"dev","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":170,"files":1,"kind":"file","node":"example.test/acme/ledger/src/account/history.rs"},
+          {"bytes":811,"files":1,"kind":"file","node":"example.test/acme/ledger/src/account/mod.rs"}
+         ],
+         "churn": {"authors":1,"commits":1,"days":90},
+         "entry_points": [],
+         "kind": "dir",
+         "languages": [{"bytes":981,"lang":"rust"}],
+         "manifests": [],
+         "node": "example.test/acme/ledger/src/account",
+         "notes": [
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "owners": [{"owners":["@acme/platform"],"pattern":"*"},{"owners":["@ada","@ben"],"pattern":"/src/"}],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "commit_time": "2026-02-17T18:00:17Z",
+           "input": "dev",
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [],
+         "top_modules": [{"in_degree":5,"path":"src/account/mod.rs"}],
+         "truncated": false,
+         "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/nosuch","ref":"nosuch","budget_tokens":950},
+       "expect": {
+        "error": {"code":"not_found","message":"repository example.test/acme/ledger does not track ref nosuch"}
+       }
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r","--as","person:priya"],
+     "send": [
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","verbosity":"loud"},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "verbosity",
+         "message": "verbosity: must be one of \"concise\", \"detailed\""
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"},
+          {"bytes":327,"files":1,"kind":"dir","node":"example.test/acme/ledger/tests"},
+          {"bytes":749,"files":2,"kind":"dir","node":"example.test/acme/ledger/tools"}
+         ],
+         "churn": {"authors":4,"commits":16,"days":90},
+         "entry_points": [
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lines": [26,31],
+           "path": "tools/monthly_report.py",
+           "repo": "example.test/acme/ledger",
+           "symbol": "main"
+          }
+         ],
+         "kind": "repo",
+         "languages": [{"bytes":3500,"lang":"rust"},{"bytes":702,"lang":"python"}],
+         "manifests": [
+          {"commit":"e36744bc59d6568198065664ecba391524eb0cc4","path":"Cargo.toml","repo":"example.test/acme/ledger"},
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "path": "tools/requirements.txt",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "node": "example.test/acme/ledger",
+         "notes": [
+          {
+           "checksum": "sha256:d95d16c7784941f0a10abdce1f0202310471244977174edb3cc3f8f92bddc2ed",
+           "line_id": "d6255466651a",
+           "lines": [11,11],
+           "note": "decisions/month-end.md",
+           "vault": "team/finance"
+          },
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "owners": [
+          {"owners":["@acme/platform"],"pattern":"*"},
+          {"owners":["@ada","@ben"],"pattern":"/src/"},
+          {"owners":["@acme/contracts"],"pattern":"/proto/"},
+          {"owners":["cleo@example.test"],"pattern":"docs/*.md"}
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/PostEntry"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/GetBalance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "create_entry"
+           },
+           "method": "POST",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "list_entries"
+           },
+           "method": "GET",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "balance"
+           },
+           "method": "GET",
+           "name": "/api/accounts/{}/balance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "health"
+           },
+           "method": "GET",
+           "name": "/healthz"
+          }
+         ],
+         "top_modules": [
+          {"in_degree":5,"path":"src/entry.rs"},
+          {"in_degree":4,"path":"src/account/mod.rs"},
+          {"in_degree":1,"path":"src/lib.rs"},
+          {"in_degree":1,"path":"src/quote.rs"},
+          {"in_degree":1,"path":"src/refund.rs"}
+         ],
+         "truncated": false,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":""},
+       "expect": {
+        "answer": {
+         "children": [{"bytes":21640,"files":41,"kind":"group","node":"example.test"}],
+         "kind": "root",
+         "node": "",
+         "notes": [
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "7e212fcf6b07",
+           "lines": [8,8],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "3b52e81e3977",
+           "lines": [9,9],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:d95d16c7784941f0a10abdce1f0202310471244977174edb3cc3f8f92bddc2ed",
+           "line_id": "d6255466651a",
+           "lines": [11,11],
+           "note": "decisions/month-end.md",
+           "vault": "team/finance"
+          },
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "c0945633d76b",
+           "lines": [22,22],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","budget_tokens":1550,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"},
+          {"bytes":327,"files":1,"kind":"dir","node":"example.test/acme/ledger/tests"},
+          {"bytes":749,"files":2,"kind":"dir","node":"example.test/acme/ledger/tools"}
+         ],
+         "churn": {"authors":4,"commits":16,"days":90},
+         "entry_points": [
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lines": [26,31],
+           "path": "tools/monthly_report.py",
+           "repo": "example.test/acme/ledger",
+           "symbol": "main"
+          }
+         ],
+         "kind": "repo",
+         "languages": [{"bytes":3500,"lang":"rust"},{"bytes":702,"lang":"python"}],
+         "manifests": [
+          {"commit":"e36744bc59d6568198065664ecba391524eb0cc4","path":"Cargo.toml","repo":"example.test/acme/ledger"},
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "path": "tools/requirements.txt",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "node": "example.test/acme/ledger",
+         "notes": [
+          {
+           "checksum": "sha256:d95d16c7784941f0a10abdce1f0202310471244977174edb3cc3f8f92bddc2ed",
+           "line_id": "d6255466651a",
+           "lines": [11,11],
+           "note": "decisions/month-end.md",
+           "vault": "team/finance"
+          },
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "owners": [
+          {"owners":["@acme/platform"],"pattern":"*"},
+          {"owners":["@ada","@ben"],"pattern":"/src/"},
+          {"owners":["@acme/contracts"],"pattern":"/proto/"},
+          {"owners":["cleo@example.test"],"pattern":"docs/*.md"}
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/PostEntry"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/GetBalance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "create_entry"
+           },
+           "method": "POST",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "list_entries"
+           },
+           "method": "GET",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "balance"
+           },
+           "method": "GET",
+           "name": "/api/accounts/{}/balance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "health"
+           },
+           "method": "GET",
+           "name": "/healthz"
+          }
+         ],
+         "top_modules": [
+          {"in_degree":5,"path":"src/entry.rs"},
+          {"in_degree":4,"path":"src/account/mod.rs"},
+          {"in_degree":1,"path":"src/lib.rs"},
+          {"in_degree":1,"path":"src/quote.rs"},
+          {"in_degree":1,"path":"src/refund.rs"}
+         ],
+         "truncated": false,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/tools","budget_tokens":1850,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":702,"files":1,"kind":"file","node":"example.test/acme/ledger/tools/monthly_report.py"},
+          {"bytes":47,"files":1,"kind":"file","node":"example.test/acme/ledger/tools/requirements.txt"}
+         ],
+         "churn": {"authors":1,"commits":3,"days":90},
+         "entry_points": [
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lines": [26,31],
+           "path": "tools/monthly_report.py",
+           "repo": "example.test/acme/ledger",
+           "symbol": "main"
+          }
+         ],
+         "kind": "dir",
+         "languages": [{"bytes":702,"lang":"python"}],
+         "manifests": [
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "path": "tools/requirements.txt",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "node": "example.test/acme/ledger/tools",
+         "notes": [
+          {
+           "checksum": "sha256:d95d16c7784941f0a10abdce1f0202310471244977174edb3cc3f8f92bddc2ed",
+           "line_id": "d6255466651a",
+           "lines": [11,11],
+           "note": "decisions/month-end.md",
+           "vault": "team/finance"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "owners": [{"owners":["@acme/platform"],"pattern":"*"}],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [],
+         "top_modules": [],
+         "truncated": false,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services","budget_tokens":1550},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":422,"files":2,"kind":"dir","node":"example.test/acme/services/c"},
+          {"bytes":395,"files":1,"kind":"dir","node":"example.test/acme/services/cpp"},
+          {"bytes":550,"files":2,"kind":"dir","node":"example.test/acme/services/csharp"},
+          {"bytes":650,"files":2,"kind":"dir","node":"example.test/acme/services/go"},
+          {"bytes":818,"files":2,"kind":"dir","node":"example.test/acme/services/java"},
+          {"bytes":104,"files":1,"kind":"dir","node":"example.test/acme/services/proto"},
+          {"bytes":582,"files":3,"kind":"dir","node":"example.test/acme/services/ruby"}
+         ],
+         "kind": "repo",
+         "node": "example.test/acme/services",
+         "notes": [
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "7e212fcf6b07",
+           "lines": [8,8],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "3b52e81e3977",
+           "lines": [9,9],
+           "note": "handbook.md",
+           "vault": "org"
+          }
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":422,"files":2,"kind":"dir","node":"example.test/acme/services/c"},
+          {"bytes":395,"files":1,"kind":"dir","node":"example.test/acme/services/cpp"},
+          {"bytes":550,"files":2,"kind":"dir","node":"example.test/acme/services/csharp"},
+          {"bytes":650,"files":2,"kind":"dir","node":"example.test/acme/services/go"},
+          {"bytes":818,"files":2,"kind":"dir","node":"example.test/acme/services/java"},
+          {"bytes":104,"files":1,"kind":"dir","node":"example.test/acme/services/proto"},
+          {"bytes":582,"files":3,"kind":"dir","node":"example.test/acme/services/ruby"}
+         ],
+         "kind": "repo",
+         "node": "example.test/acme/services",
+         "notes": [
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "7e212fcf6b07",
+           "lines": [8,8],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "3b52e81e3977",
+           "lines": [9,9],
+           "note": "handbook.md",
+           "vault": "org"
+          }
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services/go"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":134,"files":1,"kind":"file","node":"example.test/acme/services/go/go.mod"},
+          {"bytes":516,"files":1,"kind":"file","node":"example.test/acme/services/go/main.go"}
+         ],
+         "kind": "dir",
+         "node": "example.test/acme/services/go",
+         "notes": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/web/bin"},
+       "expect": {
+        "answer": {
+         "children": [{"bytes":383,"files":1,"kind":"file","node":"example.test/acme/web/bin/serve.js"}],
+         "kind": "dir",
+         "node": "example.test/acme/web/bin",
+         "notes": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "commit_time": "2026-02-10T03:00:03Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/web","budget_tokens":1700,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":85,"files":1,"kind":"dir","node":"example.test/acme/web/.github"},
+          {"bytes":383,"files":1,"kind":"dir","node":"example.test/acme/web/bin"},
+          {"bytes":303,"files":1,"kind":"file","node":"example.test/acme/web/package.json"},
+          {"bytes":1595,"files":5,"kind":"dir","node":"example.test/acme/web/src"}
+         ],
+         "churn": {"authors":2,"commits":4,"days":90},
+         "entry_points": [
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"bin/serve.js","repo":"example.test/acme/web"},
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"src/index.ts","repo":"example.test/acme/web"}
+         ],
+         "kind": "repo",
+         "languages": [{"bytes":1154,"lang":"typescript"},{"bytes":513,"lang":"javascript"},{"bytes":311,"lang":"tsx"}],
+         "manifests": [
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"package.json","repo":"example.test/acme/web"}
+         ],
+         "node": "example.test/acme/web",
+         "notes": [
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "c0945633d76b",
+           "lines": [22,22],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "owners": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "commit_time": "2026-02-10T03:00:03Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "routes": [
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [6,6],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web"
+           },
+           "method": "GET",
+           "name": "/"
+          },
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,7],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web",
+            "symbol": "showReport"
+           },
+           "method": "GET",
+           "name": "/reports/{}"
+          },
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [8,8],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web"
+           },
+           "method": "POST",
+           "name": "/hooks/ledger"
+          }
+         ],
+         "top_modules": [
+          {"in_degree":2,"path":"src/api.ts"},
+          {"in_degree":1,"path":"src/index.ts"},
+          {"in_degree":1,"path":"src/lib/money.ts"},
+          {"in_degree":1,"path":"src/render.js"}
+         ],
+         "truncated": false,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services/ruby/lib","ref":"nosuch","verbosity":"detailed"},
+       "expect": {
+        "error": {"code":"not_found","message":"repository example.test/acme/services does not track ref nosuch"}
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","budget_tokens":650,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"}
+         ],
+         "churn": {"authors":4,"commits":16,"days":90},
+         "entry_points": [],
+         "kind": "repo",
+         "languages": [],
+         "manifests": [],
+         "node": "example.test/acme/ledger",
+         "notes": [
+          {
+           "checksum": "sha256:d95d16c7784941f0a10abdce1f0202310471244977174edb3cc3f8f92bddc2ed",
+           "line_id": "d6255466651a",
+           "lines": [11,11],
+           "note": "decisions/month-end.md",
+           "vault": "team/finance"
+          },
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "owners": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [],
+         "top_modules": [],
+         "truncated": true,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/docs","budget_tokens":350,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":9549,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/big-table.csv"},
+          {"bytes":139,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/fees.md"},
+          {"bytes":28,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/latin1.txt"},
+          {"bytes":12,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/readme-link.md"}
+         ],
+         "churn": {"authors":2,"commits":2,"days":90},
+         "entry_points": [],
+         "kind": "dir",
+         "languages": [],
+         "manifests": [],
+         "node": "example.test/acme/ledger/docs",
+         "notes": [],
+         "owners": [{"owners":["@acme/platform"],"pattern":"*"},{"owners":["cleo@example.test"],"pattern":"docs/*.md"}],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [],
+         "top_modules": [],
+         "truncated": false,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/unfetched","verbosity":"detailed"},
+       "expect": {
+        "error": {"code":"not_indexed","message":"repository example.test/acme/unfetched has not been fetched yet"}
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services","budget_tokens":200,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [{"bytes":422,"files":2,"kind":"dir","node":"example.test/acme/services/c"}],
+         "churn": {"authors":3,"commits":3,"days":90},
+         "entry_points": [],
+         "kind": "repo",
+         "languages": [],
+         "manifests": [],
+         "node": "example.test/acme/services",
+         "notes": [
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "7e212fcf6b07",
+           "lines": [8,8],
+           "note": "handbook.md",
+           "vault": "org"
+          }
+         ],
+         "owners": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          }
+         ],
+         "routes": [],
+         "top_modules": [],
+         "truncated": true,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","budget_tokens":1850,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"},
+          {"bytes":327,"files":1,"kind":"dir","node":"example.test/acme/ledger/tests"},
+          {"bytes":749,"files":2,"kind":"dir","node":"example.test/acme/ledger/tools"}
+         ],
+         "churn": {"authors":4,"commits":16,"days":90},
+         "entry_points": [
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lines": [26,31],
+           "path": "tools/monthly_report.py",
+           "repo": "example.test/acme/ledger",
+           "symbol": "main"
+          }
+         ],
+         "kind": "repo",
+         "languages": [{"bytes":3500,"lang":"rust"},{"bytes":702,"lang":"python"}],
+         "manifests": [
+          {"commit":"e36744bc59d6568198065664ecba391524eb0cc4","path":"Cargo.toml","repo":"example.test/acme/ledger"},
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "path": "tools/requirements.txt",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "node": "example.test/acme/ledger",
+         "notes": [
+          {
+           "checksum": "sha256:d95d16c7784941f0a10abdce1f0202310471244977174edb3cc3f8f92bddc2ed",
+           "line_id": "d6255466651a",
+           "lines": [11,11],
+           "note": "decisions/month-end.md",
+           "vault": "team/finance"
+          },
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "owners": [
+          {"owners":["@acme/platform"],"pattern":"*"},
+          {"owners":["@ada","@ben"],"pattern":"/src/"},
+          {"owners":["@acme/contracts"],"pattern":"/proto/"},
+          {"owners":["cleo@example.test"],"pattern":"docs/*.md"}
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/PostEntry"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/GetBalance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "create_entry"
+           },
+           "method": "POST",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "list_entries"
+           },
+           "method": "GET",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "balance"
+           },
+           "method": "GET",
+           "name": "/api/accounts/{}/balance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "health"
+           },
+           "method": "GET",
+           "name": "/healthz"
+          }
+         ],
+         "top_modules": [
+          {"in_degree":5,"path":"src/entry.rs"},
+          {"in_degree":4,"path":"src/account/mod.rs"},
+          {"in_degree":1,"path":"src/lib.rs"},
+          {"in_degree":1,"path":"src/quote.rs"},
+          {"in_degree":1,"path":"src/refund.rs"}
+         ],
+         "truncated": false,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/src/account"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":170,"files":1,"kind":"file","node":"example.test/acme/ledger/src/account/history.rs"},
+          {"bytes":811,"files":1,"kind":"file","node":"example.test/acme/ledger/src/account/mod.rs"}
+         ],
+         "kind": "dir",
+         "node": "example.test/acme/ledger/src/account",
+         "notes": [
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/unfetched"},
+       "expect": {
+        "error": {"code":"not_indexed","message":"repository example.test/acme/unfetched has not been fetched yet"}
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/unfetched","budget_tokens":350},
+       "expect": {
+        "error": {"code":"not_indexed","message":"repository example.test/acme/unfetched has not been fetched yet"}
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/docs","ref":"dev","budget_tokens":1400,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":9549,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/big-table.csv"},
+          {"bytes":139,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/fees.md"},
+          {"bytes":28,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/latin1.txt"},
+          {"bytes":12,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/readme-link.md"}
+         ],
+         "churn": {"authors":2,"commits":2,"days":90},
+         "entry_points": [],
+         "kind": "dir",
+         "languages": [],
+         "manifests": [],
+         "node": "example.test/acme/ledger/docs",
+         "notes": [],
+         "owners": [{"owners":["@acme/platform"],"pattern":"*"},{"owners":["cleo@example.test"],"pattern":"docs/*.md"}],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "commit_time": "2026-02-17T18:00:17Z",
+           "input": "dev",
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [],
+         "top_modules": [],
+         "truncated": false,
+         "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+        }
+       }
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r","--as","agent:juno"],
+     "send": [
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/web/src/lib","ref":"dev","verbosity":"loud"},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "verbosity",
+         "message": "verbosity: must be one of \"concise\", \"detailed\""
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"},
+          {"bytes":327,"files":1,"kind":"dir","node":"example.test/acme/ledger/tests"},
+          {"bytes":749,"files":2,"kind":"dir","node":"example.test/acme/ledger/tools"}
+         ],
+         "kind": "repo",
+         "node": "example.test/acme/ledger",
+         "notes": [
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/juno","org","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/web","budget_tokens":1700},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":85,"files":1,"kind":"dir","node":"example.test/acme/web/.github"},
+          {"bytes":383,"files":1,"kind":"dir","node":"example.test/acme/web/bin"},
+          {"bytes":303,"files":1,"kind":"file","node":"example.test/acme/web/package.json"},
+          {"bytes":1595,"files":5,"kind":"dir","node":"example.test/acme/web/src"}
+         ],
+         "kind": "repo",
+         "node": "example.test/acme/web",
+         "notes": [
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "c0945633d76b",
+           "lines": [22,22],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "commit_time": "2026-02-10T03:00:03Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/juno","org","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/tools","budget_tokens":1250},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":702,"files":1,"kind":"file","node":"example.test/acme/ledger/tools/monthly_report.py"},
+          {"bytes":47,"files":1,"kind":"file","node":"example.test/acme/ledger/tools/requirements.txt"}
+         ],
+         "kind": "dir",
+         "node": "example.test/acme/ledger/tools",
+         "notes": [
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/juno","org","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [{"bytes":21640,"files":41,"kind":"group","node":"example.test"}],
+         "entry_points": [
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lines": [26,31],
+           "path": "tools/monthly_report.py",
+           "repo": "example.test/acme/ledger",
+           "symbol": "main"
+          },
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "lines": [26,29],
+           "path": "go/main.go",
+           "repo": "example.test/acme/services",
+           "symbol": "main"
+          },
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"bin/serve.js","repo":"example.test/acme/web"},
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"src/index.ts","repo":"example.test/acme/web"}
+         ],
+         "kind": "root",
+         "languages": [
+          {"bytes":3500,"lang":"rust"},
+          {"bytes":1154,"lang":"typescript"},
+          {"bytes":702,"lang":"python"},
+          {"bytes":582,"lang":"ruby"},
+          {"bytes":516,"lang":"go"},
+          {"bytes":513,"lang":"javascript"},
+          {"bytes":505,"lang":"java"},
+          {"bytes":422,"lang":"c"},
+          {"bytes":395,"lang":"cpp"},
+          {"bytes":339,"lang":"c_sharp"},
+          {"bytes":311,"lang":"tsx"}
+         ],
+         "manifests": [
+          {"commit":"e36744bc59d6568198065664ecba391524eb0cc4","path":"Cargo.toml","repo":"example.test/acme/ledger"},
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "path": "tools/requirements.txt",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "path": "csharp/Billing.csproj",
+           "repo": "example.test/acme/services"
+          },
+          {"commit":"ff334e6c5564c57adb37ee0ca1617c120c075c98","path":"go/go.mod","repo":"example.test/acme/services"},
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "path": "java/pom.xml",
+           "repo": "example.test/acme/services"
+          },
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "path": "ruby/acme_mailer.gemspec",
+           "repo": "example.test/acme/services"
+          },
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"package.json","repo":"example.test/acme/web"}
+         ],
+         "node": "",
+         "notes": [
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "7e212fcf6b07",
+           "lines": [8,8],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "3b52e81e3977",
+           "lines": [9,9],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "c0945633d76b",
+           "lines": [22,22],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "routes": [
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/PostEntry"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/GetBalance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "create_entry"
+           },
+           "method": "POST",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "list_entries"
+           },
+           "method": "GET",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "balance"
+           },
+           "method": "GET",
+           "name": "/api/accounts/{}/balance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "health"
+           },
+           "method": "GET",
+           "name": "/healthz"
+          },
+          {
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [27,27],
+            "path": "go/main.go",
+            "repo": "example.test/acme/services",
+            "symbol": "health"
+           },
+           "name": "/status"
+          },
+          {
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [11,11],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.one"
+           },
+           "method": "GET",
+           "name": "/statements/{}"
+          },
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [6,6],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web"
+           },
+           "method": "GET",
+           "name": "/"
+          },
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,7],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web",
+            "symbol": "showReport"
+           },
+           "method": "GET",
+           "name": "/reports/{}"
+          },
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [8,8],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web"
+           },
+           "method": "POST",
+           "name": "/hooks/ledger"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/juno","org","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","verbosity":"detailed","cursor":"bm90IGEgY3Vyc29y"},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "cursor",
+         "message": "cursor: is not a known parameter; the parameters are: budget_tokens, node, ref, verbosity"
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","budget_tokens":650},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"}
+         ],
+         "kind": "repo",
+         "node": "example.test/acme/ledger",
+         "notes": [
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "truncated": true,
+         "vaults": ["agent/juno","org","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services/java/src","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [{"bytes":505,"files":1,"kind":"dir","node":"example.test/acme/services/java/src/main"}],
+         "churn": {"authors":1,"commits":1,"days":90},
+         "entry_points": [],
+         "kind": "dir",
+         "languages": [{"bytes":505,"lang":"java"}],
+         "manifests": [],
+         "node": "example.test/acme/services/java/src",
+         "notes": [],
+         "owners": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          }
+         ],
+         "routes": [
+          {
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [11,11],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.one"
+           },
+           "method": "GET",
+           "name": "/statements/{}"
+          }
+         ],
+         "top_modules": [],
+         "truncated": false,
+         "vaults": ["agent/juno","org","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/src/account","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":170,"files":1,"kind":"file","node":"example.test/acme/ledger/src/account/history.rs"},
+          {"bytes":811,"files":1,"kind":"file","node":"example.test/acme/ledger/src/account/mod.rs"}
+         ],
+         "churn": {"authors":1,"commits":1,"days":90},
+         "entry_points": [],
+         "kind": "dir",
+         "languages": [{"bytes":981,"lang":"rust"}],
+         "manifests": [],
+         "node": "example.test/acme/ledger/src/account",
+         "notes": [
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "owners": [{"owners":["@acme/platform"],"pattern":"*"},{"owners":["@ada","@ben"],"pattern":"/src/"}],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [],
+         "top_modules": [{"in_degree":4,"path":"src/account/mod.rs"}],
+         "truncated": false,
+         "vaults": ["agent/juno","org","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/unfetched","ref":"dev"},
+       "expect": {
+        "error": {"code":"not_indexed","message":"repository example.test/acme/unfetched has not been fetched yet"}
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","limit":2.5},
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "limit",
+         "message": "limit: is not a known parameter; the parameters are: budget_tokens, node, ref, verbosity"
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","budget_tokens":1250},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"},
+          {"bytes":327,"files":1,"kind":"dir","node":"example.test/acme/ledger/tests"},
+          {"bytes":749,"files":2,"kind":"dir","node":"example.test/acme/ledger/tools"}
+         ],
+         "kind": "repo",
+         "node": "example.test/acme/ledger",
+         "notes": [
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/juno","org","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","budget_tokens":950,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"},
+          {"bytes":327,"files":1,"kind":"dir","node":"example.test/acme/ledger/tests"},
+          {"bytes":749,"files":2,"kind":"dir","node":"example.test/acme/ledger/tools"}
+         ],
+         "churn": {"authors":4,"commits":16,"days":90},
+         "entry_points": [
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lines": [26,31],
+           "path": "tools/monthly_report.py",
+           "repo": "example.test/acme/ledger",
+           "symbol": "main"
+          }
+         ],
+         "kind": "repo",
+         "languages": [{"bytes":3500,"lang":"rust"}],
+         "manifests": [
+          {"commit":"e36744bc59d6568198065664ecba391524eb0cc4","path":"Cargo.toml","repo":"example.test/acme/ledger"}
+         ],
+         "node": "example.test/acme/ledger",
+         "notes": [
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "owners": [{"owners":["@acme/platform"],"pattern":"*"}],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/PostEntry"
+          }
+         ],
+         "top_modules": [{"in_degree":5,"path":"src/entry.rs"}],
+         "truncated": true,
+         "vaults": ["agent/juno","org","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"nosuch.test","verbosity":"detailed"},
+       "expect": {
+        "error": {
+         "code": "not_found",
+         "message": "no such node: \"nosuch.test\" is not a host, an organisation, a configured repository or a path inside one"
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test","budget_tokens":1100,"verbosity":"detailed","limit":0},
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "limit",
+         "message": "limit: is not a known parameter; the parameters are: budget_tokens, node, ref, verbosity"
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/nosuch","ref":"dev","budget_tokens":1700,"verbosity":"detailed"},
+       "expect": {"error":{"code":"not_found","message":"no such path in example.test/acme/ledger: nosuch"}}
+      },
+      {
+       "call": "map",
+       "args": {"node":"","budget_tokens":800},
+       "expect": {
+        "answer": {
+         "children": [{"bytes":21640,"files":41,"kind":"group","node":"example.test"}],
+         "kind": "root",
+         "node": "",
+         "notes": [
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "7e212fcf6b07",
+           "lines": [8,8],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:c7992f229ca0322db3e639b30721736c5b4184a49ea2f35974956bec32a905b4",
+           "line_id": "3b52e81e3977",
+           "lines": [9,9],
+           "note": "handbook.md",
+           "vault": "org"
+          },
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "c0945633d76b",
+           "lines": [22,22],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/juno","org","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","ref":"main","budget_tokens":1100},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"},
+          {"bytes":327,"files":1,"kind":"dir","node":"example.test/acme/ledger/tests"},
+          {"bytes":749,"files":2,"kind":"dir","node":"example.test/acme/ledger/tools"}
+         ],
+         "kind": "repo",
+         "node": "example.test/acme/ledger",
+         "notes": [
+          {
+           "checksum": "sha256:bf03e21ff9a89eda110a0e8d2b93e76732027587714038c60dfa9558fdd82d3a",
+           "line_id": "34c4915b48dc",
+           "lines": [12,12],
+           "note": "decisions/rounding.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "8d040d80f8ee",
+           "lines": [13,13],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "4120ee2f33f5",
+           "lines": [15,15],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6a611951a808",
+           "lines": [16,16],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "2ca0a21f8fe2",
+           "lines": [18,18],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "1a8ddd38dc3c",
+           "lines": [19,19],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "6b622d269799",
+           "lines": [20,20],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "7895f18ab1a7",
+           "lines": [21,21],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          },
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "dbbd61ac18d5",
+           "lines": [23,23],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "truncated": false,
+         "vaults": ["agent/juno","org","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services/ruby/lib","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":312,"files":1,"kind":"file","node":"example.test/acme/services/ruby/lib/mailer.rb"},
+          {"bytes":153,"files":1,"kind":"file","node":"example.test/acme/services/ruby/lib/template.rb"}
+         ],
+         "churn": {"authors":2,"commits":2,"days":90},
+         "entry_points": [],
+         "kind": "dir",
+         "languages": [{"bytes":465,"lang":"ruby"}],
+         "manifests": [],
+         "node": "example.test/acme/services/ruby/lib",
+         "notes": [],
+         "owners": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          }
+         ],
+         "routes": [],
+         "top_modules": [{"in_degree":1,"path":"ruby/lib/template.rb"}],
+         "truncated": false,
+         "vaults": ["agent/juno","org","team/platform"]
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/src/account","budget_tokens":500,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":170,"files":1,"kind":"file","node":"example.test/acme/ledger/src/account/history.rs"},
+          {"bytes":811,"files":1,"kind":"file","node":"example.test/acme/ledger/src/account/mod.rs"}
+         ],
+         "churn": {"authors":1,"commits":1,"days":90},
+         "entry_points": [],
+         "kind": "dir",
+         "languages": [{"bytes":981,"lang":"rust"}],
+         "manifests": [],
+         "node": "example.test/acme/ledger/src/account",
+         "notes": [
+          {
+           "checksum": "sha256:f88edb075b8dfd8016757065d97abbe68c577023f07def53a3ec5bc616d74cfc",
+           "line_id": "28ef0047e1d0",
+           "lines": [14,14],
+           "note": "projects/ledger.md",
+           "vault": "team/platform"
+          }
+         ],
+         "owners": [{"owners":["@acme/platform"],"pattern":"*"},{"owners":["@ada","@ben"],"pattern":"/src/"}],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [],
+         "top_modules": [{"in_degree":4,"path":"src/account/mod.rs"}],
+         "truncated": false,
+         "vaults": ["agent/juno","org","team/platform"]
+        }
+       }
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r"],
+     "send": [
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services/go","ref":"main"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":134,"files":1,"kind":"file","node":"example.test/acme/services/go/go.mod"},
+          {"bytes":516,"files":1,"kind":"file","node":"example.test/acme/services/go/main.go"}
+         ],
+         "kind": "dir",
+         "node": "example.test/acme/services/go",
+         "notes": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          }
+         ],
+         "truncated": false,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/web/src","budget_tokens":1700},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":311,"files":1,"kind":"file","node":"example.test/acme/web/src/BalanceView.tsx"},
+          {"bytes":609,"files":1,"kind":"file","node":"example.test/acme/web/src/api.ts"},
+          {"bytes":362,"files":1,"kind":"file","node":"example.test/acme/web/src/index.ts"},
+          {"bytes":183,"files":1,"kind":"dir","node":"example.test/acme/web/src/lib"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/web/src/render.js"}
+         ],
+         "kind": "dir",
+         "node": "example.test/acme/web/src",
+         "notes": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "commit_time": "2026-02-10T03:00:03Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "truncated": false,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services/ruby/lib","ref":"dev"},
+       "expect": {"error":{"code":"not_found","message":"repository example.test/acme/services does not track ref dev"}}
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":15753,"files":20,"kind":"repo","node":"example.test/acme/ledger"},
+          {"bytes":3521,"files":13,"kind":"repo","node":"example.test/acme/services"},
+          {"bytes":0,"files":0,"kind":"repo","node":"example.test/acme/unfetched"},
+          {"bytes":2366,"files":8,"kind":"repo","node":"example.test/acme/web"}
+         ],
+         "entry_points": [
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lines": [26,31],
+           "path": "tools/monthly_report.py",
+           "repo": "example.test/acme/ledger",
+           "symbol": "main"
+          },
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "lines": [26,29],
+           "path": "go/main.go",
+           "repo": "example.test/acme/services",
+           "symbol": "main"
+          },
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"bin/serve.js","repo":"example.test/acme/web"},
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"src/index.ts","repo":"example.test/acme/web"}
+         ],
+         "kind": "group",
+         "languages": [
+          {"bytes":3500,"lang":"rust"},
+          {"bytes":1154,"lang":"typescript"},
+          {"bytes":702,"lang":"python"},
+          {"bytes":582,"lang":"ruby"},
+          {"bytes":516,"lang":"go"},
+          {"bytes":513,"lang":"javascript"},
+          {"bytes":505,"lang":"java"},
+          {"bytes":422,"lang":"c"},
+          {"bytes":395,"lang":"cpp"},
+          {"bytes":339,"lang":"c_sharp"},
+          {"bytes":311,"lang":"tsx"}
+         ],
+         "manifests": [
+          {"commit":"e36744bc59d6568198065664ecba391524eb0cc4","path":"Cargo.toml","repo":"example.test/acme/ledger"},
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "path": "tools/requirements.txt",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "path": "csharp/Billing.csproj",
+           "repo": "example.test/acme/services"
+          },
+          {"commit":"ff334e6c5564c57adb37ee0ca1617c120c075c98","path":"go/go.mod","repo":"example.test/acme/services"},
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "path": "java/pom.xml",
+           "repo": "example.test/acme/services"
+          },
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "path": "ruby/acme_mailer.gemspec",
+           "repo": "example.test/acme/services"
+          },
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"package.json","repo":"example.test/acme/web"}
+         ],
+         "node": "example.test/acme",
+         "notes": [],
+         "routes": [
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/PostEntry"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/GetBalance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "create_entry"
+           },
+           "method": "POST",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "list_entries"
+           },
+           "method": "GET",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "balance"
+           },
+           "method": "GET",
+           "name": "/api/accounts/{}/balance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "health"
+           },
+           "method": "GET",
+           "name": "/healthz"
+          },
+          {
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [27,27],
+            "path": "go/main.go",
+            "repo": "example.test/acme/services",
+            "symbol": "health"
+           },
+           "name": "/status"
+          },
+          {
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [11,11],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.one"
+           },
+           "method": "GET",
+           "name": "/statements/{}"
+          },
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [6,6],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web"
+           },
+           "method": "GET",
+           "name": "/"
+          },
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,7],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web",
+            "symbol": "showReport"
+           },
+           "method": "GET",
+           "name": "/reports/{}"
+          },
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [8,8],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web"
+           },
+           "method": "POST",
+           "name": "/hooks/ledger"
+          }
+         ],
+         "truncated": false,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","budget_tokens":200},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"}
+         ],
+         "kind": "repo",
+         "node": "example.test/acme/ledger",
+         "notes": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "truncated": true,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services/java/src","ref":"dev","verbosity":"detailed"},
+       "expect": {"error":{"code":"not_found","message":"repository example.test/acme/services does not track ref dev"}}
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/web","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":85,"files":1,"kind":"dir","node":"example.test/acme/web/.github"},
+          {"bytes":383,"files":1,"kind":"dir","node":"example.test/acme/web/bin"},
+          {"bytes":303,"files":1,"kind":"file","node":"example.test/acme/web/package.json"},
+          {"bytes":1595,"files":5,"kind":"dir","node":"example.test/acme/web/src"}
+         ],
+         "churn": {"authors":2,"commits":4,"days":90},
+         "entry_points": [
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"bin/serve.js","repo":"example.test/acme/web"},
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"src/index.ts","repo":"example.test/acme/web"}
+         ],
+         "kind": "repo",
+         "languages": [{"bytes":1154,"lang":"typescript"},{"bytes":513,"lang":"javascript"},{"bytes":311,"lang":"tsx"}],
+         "manifests": [
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"package.json","repo":"example.test/acme/web"}
+         ],
+         "node": "example.test/acme/web",
+         "notes": [],
+         "owners": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "commit_time": "2026-02-10T03:00:03Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "routes": [
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [6,6],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web"
+           },
+           "method": "GET",
+           "name": "/"
+          },
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,7],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web",
+            "symbol": "showReport"
+           },
+           "method": "GET",
+           "name": "/reports/{}"
+          },
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [8,8],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web"
+           },
+           "method": "POST",
+           "name": "/hooks/ledger"
+          }
+         ],
+         "top_modules": [
+          {"in_degree":2,"path":"src/api.ts"},
+          {"in_degree":1,"path":"src/index.ts"},
+          {"in_degree":1,"path":"src/lib/money.ts"},
+          {"in_degree":1,"path":"src/render.js"}
+         ],
+         "truncated": false,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services/go","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":134,"files":1,"kind":"file","node":"example.test/acme/services/go/go.mod"},
+          {"bytes":516,"files":1,"kind":"file","node":"example.test/acme/services/go/main.go"}
+         ],
+         "churn": {"authors":1,"commits":1,"days":90},
+         "entry_points": [
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "lines": [26,29],
+           "path": "go/main.go",
+           "repo": "example.test/acme/services",
+           "symbol": "main"
+          }
+         ],
+         "kind": "dir",
+         "languages": [{"bytes":516,"lang":"go"}],
+         "manifests": [
+          {"commit":"ff334e6c5564c57adb37ee0ca1617c120c075c98","path":"go/go.mod","repo":"example.test/acme/services"}
+         ],
+         "node": "example.test/acme/services/go",
+         "notes": [],
+         "owners": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          }
+         ],
+         "routes": [
+          {
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [27,27],
+            "path": "go/main.go",
+            "repo": "example.test/acme/services",
+            "symbol": "health"
+           },
+           "name": "/status"
+          }
+         ],
+         "top_modules": [],
+         "truncated": false,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/nosuch"},
+       "expect": {
+        "error": {
+         "code": "not_found",
+         "message": "no such node: \"example.test/acme/nosuch\" is not a host, an organisation, a configured repository or a path inside one"
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/docs","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":9549,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/big-table.csv"},
+          {"bytes":139,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/fees.md"},
+          {"bytes":28,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/latin1.txt"},
+          {"bytes":12,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/readme-link.md"}
+         ],
+         "churn": {"authors":2,"commits":2,"days":90},
+         "entry_points": [],
+         "kind": "dir",
+         "languages": [],
+         "manifests": [],
+         "node": "example.test/acme/ledger/docs",
+         "notes": [],
+         "owners": [{"owners":["@acme/platform"],"pattern":"*"},{"owners":["cleo@example.test"],"pattern":"docs/*.md"}],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [],
+         "top_modules": [],
+         "truncated": false,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [{"bytes":21640,"files":41,"kind":"group","node":"example.test/acme"}],
+         "entry_points": [
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lines": [26,31],
+           "path": "tools/monthly_report.py",
+           "repo": "example.test/acme/ledger",
+           "symbol": "main"
+          },
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "lines": [26,29],
+           "path": "go/main.go",
+           "repo": "example.test/acme/services",
+           "symbol": "main"
+          },
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"bin/serve.js","repo":"example.test/acme/web"},
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"src/index.ts","repo":"example.test/acme/web"}
+         ],
+         "kind": "group",
+         "languages": [
+          {"bytes":3500,"lang":"rust"},
+          {"bytes":1154,"lang":"typescript"},
+          {"bytes":702,"lang":"python"},
+          {"bytes":582,"lang":"ruby"},
+          {"bytes":516,"lang":"go"},
+          {"bytes":513,"lang":"javascript"},
+          {"bytes":505,"lang":"java"},
+          {"bytes":422,"lang":"c"},
+          {"bytes":395,"lang":"cpp"},
+          {"bytes":339,"lang":"c_sharp"},
+          {"bytes":311,"lang":"tsx"}
+         ],
+         "manifests": [
+          {"commit":"e36744bc59d6568198065664ecba391524eb0cc4","path":"Cargo.toml","repo":"example.test/acme/ledger"},
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "path": "tools/requirements.txt",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "path": "csharp/Billing.csproj",
+           "repo": "example.test/acme/services"
+          },
+          {"commit":"ff334e6c5564c57adb37ee0ca1617c120c075c98","path":"go/go.mod","repo":"example.test/acme/services"},
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "path": "java/pom.xml",
+           "repo": "example.test/acme/services"
+          },
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "path": "ruby/acme_mailer.gemspec",
+           "repo": "example.test/acme/services"
+          },
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"package.json","repo":"example.test/acme/web"}
+         ],
+         "node": "example.test",
+         "notes": [],
+         "routes": [
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/PostEntry"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/GetBalance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "create_entry"
+           },
+           "method": "POST",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "list_entries"
+           },
+           "method": "GET",
+           "name": "/api/entries"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "balance"
+           },
+           "method": "GET",
+           "name": "/api/accounts/{}/balance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "health"
+           },
+           "method": "GET",
+           "name": "/healthz"
+          },
+          {
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [27,27],
+            "path": "go/main.go",
+            "repo": "example.test/acme/services",
+            "symbol": "health"
+           },
+           "name": "/status"
+          },
+          {
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [11,11],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.one"
+           },
+           "method": "GET",
+           "name": "/statements/{}"
+          },
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [6,6],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web"
+           },
+           "method": "GET",
+           "name": "/"
+          },
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,7],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web",
+            "symbol": "showReport"
+           },
+           "method": "GET",
+           "name": "/reports/{}"
+          },
+          {
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [8,8],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web"
+           },
+           "method": "POST",
+           "name": "/hooks/ledger"
+          }
+         ],
+         "truncated": false,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/web/src","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":311,"files":1,"kind":"file","node":"example.test/acme/web/src/BalanceView.tsx"},
+          {"bytes":609,"files":1,"kind":"file","node":"example.test/acme/web/src/api.ts"},
+          {"bytes":362,"files":1,"kind":"file","node":"example.test/acme/web/src/index.ts"},
+          {"bytes":183,"files":1,"kind":"dir","node":"example.test/acme/web/src/lib"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/web/src/render.js"}
+         ],
+         "churn": {"authors":2,"commits":3,"days":90},
+         "entry_points": [
+          {"commit":"9108db4c160e407fe4195da14b4ac187904b628d","path":"src/index.ts","repo":"example.test/acme/web"}
+         ],
+         "kind": "dir",
+         "languages": [{"bytes":1154,"lang":"typescript"},{"bytes":311,"lang":"tsx"},{"bytes":130,"lang":"javascript"}],
+         "manifests": [],
+         "node": "example.test/acme/web/src",
+         "notes": [],
+         "owners": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "commit_time": "2026-02-10T03:00:03Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "routes": [],
+         "top_modules": [
+          {"in_degree":2,"path":"src/api.ts"},
+          {"in_degree":1,"path":"src/index.ts"},
+          {"in_degree":1,"path":"src/lib/money.ts"},
+          {"in_degree":1,"path":"src/render.js"}
+         ],
+         "truncated": false,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/tools","budget_tokens":950},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":702,"files":1,"kind":"file","node":"example.test/acme/ledger/tools/monthly_report.py"},
+          {"bytes":47,"files":1,"kind":"file","node":"example.test/acme/ledger/tools/requirements.txt"}
+         ],
+         "kind": "dir",
+         "node": "example.test/acme/ledger/tools",
+         "notes": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "truncated": false,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger","ref":"main","budget_tokens":650,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":56,"files":1,"kind":"file","node":"example.test/acme/ledger/.mailmap"},
+          {"bytes":130,"files":1,"kind":"file","node":"example.test/acme/ledger/CODEOWNERS"},
+          {"bytes":179,"files":1,"kind":"file","node":"example.test/acme/ledger/Cargo.toml"},
+          {"bytes":121,"files":1,"kind":"file","node":"example.test/acme/ledger/README.md"},
+          {"bytes":768,"files":1,"kind":"dir","node":"example.test/acme/ledger/assets"},
+          {"bytes":9728,"files":4,"kind":"dir","node":"example.test/acme/ledger/docs"},
+          {"bytes":522,"files":1,"kind":"dir","node":"example.test/acme/ledger/proto"},
+          {"bytes":3173,"files":7,"kind":"dir","node":"example.test/acme/ledger/src"},
+          {"bytes":327,"files":1,"kind":"dir","node":"example.test/acme/ledger/tests"},
+          {"bytes":749,"files":2,"kind":"dir","node":"example.test/acme/ledger/tools"}
+         ],
+         "churn": {"authors":4,"commits":16,"days":90},
+         "entry_points": [
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "lines": [26,31],
+           "path": "tools/monthly_report.py",
+           "repo": "example.test/acme/ledger",
+           "symbol": "main"
+          }
+         ],
+         "kind": "repo",
+         "languages": [{"bytes":3500,"lang":"rust"},{"bytes":702,"lang":"python"}],
+         "manifests": [
+          {"commit":"e36744bc59d6568198065664ecba391524eb0cc4","path":"Cargo.toml","repo":"example.test/acme/ledger"},
+          {
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "path": "tools/requirements.txt",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "node": "example.test/acme/ledger",
+         "notes": [],
+         "owners": [
+          {"owners":["@acme/platform"],"pattern":"*"},
+          {"owners":["@ada","@ben"],"pattern":"/src/"},
+          {"owners":["@acme/contracts"],"pattern":"/proto/"}
+         ],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "routes": [
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/PostEntry"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,10],
+            "path": "proto/ledger.proto",
+            "repo": "example.test/acme/ledger"
+           },
+           "name": "acme.ledger.v1.Ledger/GetBalance"
+          },
+          {
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "create_entry"
+           },
+           "method": "POST",
+           "name": "/api/entries"
+          }
+         ],
+         "top_modules": [
+          {"in_degree":5,"path":"src/entry.rs"},
+          {"in_degree":4,"path":"src/account/mod.rs"},
+          {"in_degree":1,"path":"src/lib.rs"}
+         ],
+         "truncated": true,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services/java/src","repo":7},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "repo",
+         "message": "repo: is not a known parameter; the parameters are: budget_tokens, node, ref, verbosity"
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"/example.test/","budget_tokens":800},
+       "expect": {
+        "answer": {
+         "children": [{"bytes":21640,"files":41,"kind":"group","node":"example.test/acme"}],
+         "kind": "group",
+         "node": "example.test",
+         "notes": [],
+         "truncated": false,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/docs"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":9549,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/big-table.csv"},
+          {"bytes":139,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/fees.md"},
+          {"bytes":28,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/latin1.txt"},
+          {"bytes":12,"files":1,"kind":"file","node":"example.test/acme/ledger/docs/readme-link.md"}
+         ],
+         "kind": "dir",
+         "node": "example.test/acme/ledger/docs",
+         "notes": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "truncated": false,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/web/bin","ref":"dev","verbosity":"detailed"},
+       "expect": {"error":{"code":"not_found","message":"repository example.test/acme/web does not track ref dev"}}
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/services/go","budget_tokens":1850,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "children": [
+          {"bytes":134,"files":1,"kind":"file","node":"example.test/acme/services/go/go.mod"},
+          {"bytes":516,"files":1,"kind":"file","node":"example.test/acme/services/go/main.go"}
+         ],
+         "churn": {"authors":1,"commits":1,"days":90},
+         "entry_points": [
+          {
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "lines": [26,29],
+           "path": "go/main.go",
+           "repo": "example.test/acme/services",
+           "symbol": "main"
+          }
+         ],
+         "kind": "dir",
+         "languages": [{"bytes":516,"lang":"go"}],
+         "manifests": [
+          {"commit":"ff334e6c5564c57adb37ee0ca1617c120c075c98","path":"go/go.mod","repo":"example.test/acme/services"}
+         ],
+         "node": "example.test/acme/services/go",
+         "notes": [],
+         "owners": [],
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "HEAD",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          }
+         ],
+         "routes": [
+          {
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [27,27],
+            "path": "go/main.go",
+            "repo": "example.test/acme/services",
+            "symbol": "health"
+           },
+           "name": "/status"
+          }
+         ],
+         "top_modules": [],
+         "truncated": false,
+         "vaults": []
+        }
+       }
+      },
+      {
+       "call": "map",
+       "args": {"node":"example.test/acme/ledger/Cargo.toml","verbosity":"detailed"},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "node",
+         "message": "node: example.test/acme/ledger/Cargo.toml is a file; map describes a repository or a directory (read returns a file's text, symbol its outline)"
+        }
+       }
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,207 @@
+//! Records and checks the compatibility fixtures (`fixtures/compat/README.md`).
+//!
+//! ```text
+//! cargo run --release -p exograph --example compat -- <command> --binary <exograph> [<group>]...
+//!
+//!   record     play the groups against the original and write down what it does
+//!   check      say where a binary does something else; --original: marks do not count
+//!   mark       record what the rewrite does instead, as the difference --why <id>, at
+//!              the unmarked places that differ and whose description holds --only
+//!              <text>; and take the marks <id> away where nothing differs any more
+//!   generate   write new calls of the eight tools (tools-*.json), and record them
+//! ```
+//!
+//! Without a group, every group of `manifest.json`. `--binary` for `record` and
+//! `generate` is the original, built from its tag.
+
+#[path = "../../tests/compat/mod.rs"]
+#[allow(dead_code, reason = "the tests use the parts this program does not")]
+mod compat;
+mod generate;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use compat::{Program, compare, describe, expecting, fixtures, load, manifest, play};
+use exo_json::{Map, ObjectBuilder, Value};
+
+fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    let command = args.next().unwrap_or_default();
+    let (mut binary, mut why, mut only, mut original) = (None, None, String::new(), false);
+    let mut groups = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--binary" => binary = args.next().map(PathBuf::from),
+            "--why" => why = args.next(),
+            "--only" => only = args.next().unwrap_or_default(),
+            "--original" => original = true,
+            _ => groups.push(arg),
+        }
+    }
+    let Some(binary) = binary else {
+        eprintln!(
+            "--binary <exograph> is needed; the top of examples/compat/main.rs says how this is used"
+        );
+        return ExitCode::from(2);
+    };
+    if command == "generate" {
+        generate::write_groups();
+        groups = generate::group_names();
+    }
+    if groups.is_empty() {
+        groups = manifest().into_iter().map(|(name, _)| name).collect();
+    }
+    let mut wrong = 0;
+    for group in &groups {
+        match command.as_str() {
+            "record" | "generate" => record(&binary, group),
+            "check" => {
+                let program = if original {
+                    Program::Original
+                } else {
+                    Program::Rewrite
+                };
+                let places = compare(&binary, program, group);
+                places.iter().for_each(|place| println!("{place}"));
+                println!("{group}: {} differ", places.len());
+                wrong += places.len();
+            }
+            "mark" => mark(&binary, group, why.as_deref().expect("--why <id>"), &only),
+            _ => panic!("no command {command:?}"),
+        }
+    }
+    if wrong == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn play_all(binary: &Path, fixture: &Value) -> play::Seen {
+    let mut seen = Vec::new();
+    for (n, scenario) in play::items(fixture, "scenarios").iter().enumerate() {
+        seen.extend(play::play(
+            binary,
+            &fixtures().join("inputs"),
+            scenario,
+            &format!("/scenarios/{n}"),
+        ));
+    }
+    seen
+}
+
+fn record(binary: &Path, group: &str) {
+    let mut fixture = load(&format!("{group}.json"));
+    let seen = play_all(binary, &fixture);
+    let mut changed = 0;
+    for old in expecting(&fixture) {
+        if !seen.iter().any(|(at, _)| *at == old) {
+            println!("{}: no longer seen", describe(&fixture, group, &old));
+            object(&mut fixture, &old).remove("expect");
+        }
+    }
+    for (at, value) in &seen {
+        let node = object(&mut fixture, at);
+        if node.get("expect").map(exo_json::to_string) != Some(exo_json::to_string(value)) {
+            changed += 1;
+            node.insert("expect", value.clone());
+        }
+    }
+    write(&format!("{group}.json"), &fixture);
+    let mut listed = if fixtures().join("manifest.json").is_file() {
+        load("manifest.json")
+    } else {
+        Value::Null
+    };
+    if listed.is_null() {
+        listed = ObjectBuilder::new().field("groups", Map::new()).build();
+    }
+    object(&mut listed, "/groups").insert(group, seen.len());
+    object(&mut listed, "/groups").sort_keys();
+    write("manifest.json", &listed);
+    println!(
+        "{group}: {} recorded, {changed} of them new or changed",
+        seen.len()
+    );
+}
+
+fn mark(binary: &Path, group: &str, why: &str, only: &str) {
+    assert!(
+        load("differences.json")["differences"].get(why).is_some(),
+        "differences.json has no {why:?}"
+    );
+    let mut fixture = load(&format!("{group}.json"));
+    for (at, value) in play_all(binary, &fixture) {
+        let place = describe(&fixture, group, &at);
+        let node = object(&mut fixture, &at);
+        let theirs = node.get("differs").map(|d| d["why"].as_str() == Some(why));
+        let same = node.get("expect").map(exo_json::to_string) == Some(exo_json::to_string(&value));
+        match theirs {
+            Some(false) => {}
+            Some(true) if same => {
+                node.remove("differs");
+                println!("{place}: no longer differs");
+            }
+            None if same || !place.contains(only) => {}
+            _ => {
+                node.insert(
+                    "differs",
+                    ObjectBuilder::new()
+                        .field("why", why)
+                        .field("rewrite", value)
+                        .build(),
+                );
+                println!("{place}: {why}");
+            }
+        }
+    }
+    write(&format!("{group}.json"), &fixture);
+}
+
+fn object<'a>(value: &'a mut Value, at: &str) -> &'a mut Map {
+    value
+        .pointer_mut(at)
+        .and_then(Value::as_object_mut)
+        .unwrap_or_else(|| panic!("no object at {at}"))
+}
+
+fn write(name: &str, value: &Value) {
+    let mut out = String::new();
+    layout(value, 0, 0, &mut out);
+    out.push('\n');
+    std::fs::write(fixtures().join(name), out).unwrap_or_else(|e| panic!("write {name}: {e}"));
+}
+
+/// JSON with one space a level, and on one line whatever fits in 120 columns.
+fn layout(value: &Value, depth: usize, used: usize, out: &mut String) {
+    let compact = exo_json::to_string(value);
+    let parts: Vec<(String, &Value)> = match value {
+        _ if depth + used + compact.chars().count() <= 120 => Vec::new(),
+        Value::Array(items) => items.iter().map(|v| (String::new(), v)).collect(),
+        Value::Object(map) => map
+            .iter()
+            .map(|(k, v)| (exo_json::to_string(&Value::from(&k[..])) + ": ", v))
+            .collect(),
+        _ => Vec::new(),
+    };
+    if parts.is_empty() {
+        out.push_str(&compact);
+        return;
+    }
+    let (open, close) = if matches!(value, Value::Array(_)) {
+        ('[', ']')
+    } else {
+        ('{', '}')
+    };
+    out.push(open);
+    for (n, (key, item)) in parts.iter().enumerate() {
+        out.push_str(if n == 0 { "\n" } else { ",\n" });
+        out.push_str(&" ".repeat(depth + 1));
+        out.push_str(key);
+        layout(item, depth + 1, key.chars().count(), out);
+    }
+    out.push('\n');
+    out.push_str(&" ".repeat(depth));
+    out.push(close);
+}

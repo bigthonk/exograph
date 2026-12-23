@@ -12,5 +12,11 @@ path = "src/main.rs"
 exo_cli = { path = "../exo_cli" }
 exo_tools = { path = "../exo_tools" }
 
+# For the compatibility suite alone (tests/compat/, examples/compat/), which only cargo
+# builds.
+[dev-dependencies]
+exo_hash = { path = "../exo_hash" }
+exo_json = { path = "../exo_json" }
+
 [lints]
 workspace = true

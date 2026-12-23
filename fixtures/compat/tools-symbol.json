@@ -1,0 +1,3977 @@
+{
+ "about": "Calls of symbol made by `compat generate`, by an agent for a person, a person, an agent as itself and nobody.",
+ "scenarios": [
+  {
+   "name": "symbol",
+   "root": "org",
+   "steps": [
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 23,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 21,
+           "moved": true,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": null,
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":1,"not_utf8":1,"oversize":1}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 13,
+         "refs": [
+          {
+           "files": 13,
+           "moved": true,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {"hold":true},
+    {
+     "stdio": ["--root","r","--as","agent:alex-assistant","--for","person:alex"],
+     "send": [
+      {
+       "call": "symbol",
+       "args": {
+        "op": "callers",
+        "name": "LedgerApi.balance",
+        "repo": ["example.test/acme/web"],
+        "depth": 5,
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [8,8],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "text": "  const balance: Balance = await api.balance(account);",
+           "tier": 3,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [16,19],
+            "path": "src/api.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "LedgerApi.balance"
+           }
+          },
+          {
+           "depth": 2,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,7],
+            "path": "src/BalanceView.tsx",
+            "repo": "example.test/acme/web",
+            "symbol": "BalanceView"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "import",
+           "text": "    show(account).then(setText);",
+           "tier": 2,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,10],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"LedgerApi.balance","repo":["example.test/acme/services"],"verbosity":"detailed"},
+       "expect": {
+        "error": {"code":"not_found","message":"no symbol named \"LedgerApi.balance\" in the 1 selected repository"}
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"step","depth":1,"limit":7},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [10,10],
+            "path": "c/checksum.c",
+            "repo": "example.test/acme/services",
+            "symbol": "checksum"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [3,5],
+            "path": "c/checksum.c",
+            "repo": "example.test/acme/services",
+            "symbol": "step"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"router"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [6,11],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "router"
+           },
+           "name": "router"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {
+        "op": "callees",
+        "name": "LedgerApi.balance",
+        "repo": ["example.test/acme/unfetched","example.test/acme/web"],
+        "depth": 3,
+        "limit": 7
+       },
+       "pages": 4,
+       "expect": {
+        "error": {"code":"not_indexed","message":"repository example.test/acme/unfetched has not been fetched yet"}
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/unfetched"],"path":"assets/logo.bin"},
+       "expect": {
+        "error": {"code":"not_indexed","message":"repository example.test/acme/unfetched has not been fetched yet"}
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"acme.Pool.put","limit":7},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [18,18],
+            "path": "cpp/pool.cpp",
+            "repo": "example.test/acme/services",
+            "symbol": "acme.fingerprint"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [9,9],
+            "path": "cpp/pool.cpp",
+            "repo": "example.test/acme/services",
+            "symbol": "acme.Pool.put"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Account","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "struct",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,13],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account"
+           },
+           "name": "Account",
+           "refs": 8,
+           "signature": "pub struct Account"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"format","kind":["method"],"limit":6},
+       "pages": 4,
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {
+        "op": "references",
+        "name": "Entry",
+        "repo": ["example.test/acme/services","example.test/acme/web"],
+        "path": "projects/*",
+        "limit": 7
+       },
+       "pages": 4,
+       "expect": {"error":{"code":"not_found","message":"no symbol named \"Entry\" in the 2 selected repositories"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/*"],"path":"tools/monthly_report.py","verbosity":"detailed"},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "repo",
+         "message": "repo: op outline reads one file: give exactly one repository id, without '*'"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Printer","depth":3},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [9,9],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [16,20],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.Printer"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"step","kind":["nosuch"],"limit":5},
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "kind",
+         "message": "kind: \"nosuch\" is not a symbol kind; the kinds are function, method, class, struct, enum, interface, trait, module, type, const, var, field, macro"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Statements.one","repo":["example.test/acme/services"],"depth":1,"limit":2},
+       "pages": 4,
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"balance"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [22,22],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "balance"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [28,30],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.balance"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [8,8],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [16,19],
+            "path": "src/api.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "LedgerApi.balance"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {
+        "op": "definitions",
+        "name": "Printer",
+        "repo": ["example.test/acme/ledger","*/*/web"],
+        "kind": ["function"],
+        "limit": 5
+       },
+       "pages": 4,
+       "expect": {"error":{"code":"not_found","message":"no symbol named \"Printer\" in the 2 selected repositories"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Client.Post","limit":3},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [18,20],
+            "path": "go/main.go",
+            "repo": "example.test/acme/services",
+            "symbol": "Client.Post"
+           },
+           "name": "Post"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/services"],"path":"java/src/main/java/acme/Statements.java"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "class",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [7,21],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements"
+           },
+           "name": "Statements"
+          },
+          {
+           "kind": "field",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [9,9],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.printer"
+           },
+           "name": "printer"
+          },
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [11,14],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.one"
+           },
+           "name": "one"
+          },
+          {
+           "kind": "class",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [16,20],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.Printer"
+           },
+           "name": "Printer"
+          },
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [17,19],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.Printer.print"
+           },
+           "name": "print"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"LedgerApi.balance"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [8,8],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [16,19],
+            "path": "src/api.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "LedgerApi.balance"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"Entry.nosuch","limit":1},
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "not_indexed",
+         "message": "no symbol named \"Entry.nosuch\" in what is indexed, and 1 selected repository is not indexed yet (example.test/acme/unfetched): it may be there; status lists what is indexed, and repo can name the repositories that are"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"/src/lib.rs","limit":5},
+       "pages": 4,
+       "expect": [
+        {
+         "answer": {
+          "cursor": "eyJ2IjoxLCJ0Ijoic3ltYm9sIiwiYSI6ImJiYTRlNWU4ZmQyMzc3OTAiLCJoIjoiNmNkZTYwYTY2MjA4OTdjMyIsIm8iOjV9",
+          "exhaustive": false,
+          "more": true,
+          "symbols": [
+           {
+            "kind": "module",
+            "loc": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "lines": [3,3],
+             "path": "src/lib.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "account"
+            },
+            "name": "account"
+           },
+           {
+            "kind": "module",
+            "loc": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "lines": [4,4],
+             "path": "src/lib.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "entry"
+            },
+            "name": "entry"
+           },
+           {
+            "kind": "module",
+            "loc": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "lines": [5,5],
+             "path": "src/lib.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "quote"
+            },
+            "name": "quote"
+           },
+           {
+            "kind": "module",
+            "loc": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "lines": [6,6],
+             "path": "src/lib.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "refund"
+            },
+            "name": "refund"
+           },
+           {
+            "kind": "module",
+            "loc": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "lines": [7,7],
+             "path": "src/lib.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "server"
+            },
+            "name": "server"
+           }
+          ]
+         }
+        },
+        {
+         "answer": {
+          "exhaustive": false,
+          "more": false,
+          "symbols": [
+           {
+            "kind": "const",
+            "loc": {
+             "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+             "lines": [13,13],
+             "path": "src/lib.rs",
+             "repo": "example.test/acme/ledger",
+             "symbol": "MAX_CENTS"
+            },
+            "name": "MAX_CENTS"
+           }
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Account.post","depth":5},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [7,7],
+            "path": "tests/balance.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "a_refund_brings_the_balance_back"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [21,26],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.post"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "tests/balance.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "a_refund_brings_the_balance_back"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [21,26],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.post"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Entry.nosuch"},
+       "expect": {
+        "error": {
+         "code": "not_indexed",
+         "message": "no symbol named \"Entry.nosuch\" in what is indexed, and 1 selected repository is not indexed yet (example.test/acme/unfetched): it may be there; status lists what is indexed, and repo can name the repositories that are"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"nosuch","repo":["example.test/acme/*"],"limit":2},
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "not_indexed",
+         "message": "no symbol named \"nosuch\" in what is indexed, and 1 selected repository is not indexed yet (example.test/acme/unfetched): it may be there; status lists what is indexed, and repo can name the repositories that are"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Statements.one","ref":"dev","limit":4},
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "not_indexed",
+         "message": "no symbol named \"Statements.one\" in what is indexed, and 1 selected repository is not indexed yet (example.test/acme/unfetched): it may be there; status lists what is indexed, and repo can name the repositories that are"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"docs/readme-link.md"},
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"Entry.check","ref":"dev"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [22,22],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.post"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [19,27],
+            "path": "src/entry.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Entry.check"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [5,5],
+            "path": "src/refund.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "refund"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [19,27],
+            "path": "src/entry.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Entry.check"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false,
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "commit_time": "2026-02-17T18:00:17Z",
+           "input": "dev",
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Account.post","ref":"nosuch","verbosity":"detailed"},
+       "expect": {
+        "error": {
+         "code": "not_indexed",
+         "message": "none of the 4 selected repositories can answer yet: 1 not indexed, 3 without the ref asked for"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {
+        "op": "definitions",
+        "name": "router",
+        "repo": ["example.test/acme/ledger"],
+        "path": "/src",
+        "limit": 2,
+        "verbosity": "detailed"
+       },
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [6,11],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "router"
+           },
+           "name": "router",
+           "refs": 0,
+           "signature": "pub fn router() -> Router"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"../secret"},
+       "expect": {
+        "error": {"code":"not_found","message":"example.test/acme/ledger has no file ../secret at refs/heads/main"}
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"balance"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [22,22],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "balance"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [28,30],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.balance"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [8,8],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [16,19],
+            "path": "src/api.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "LedgerApi.balance"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {
+        "op": "outline",
+        "repo": ["example.test/acme/ledger"],
+        "path": "src/entry.rs",
+        "verbosity": "detailed",
+        "nosuch": 1
+       },
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "nosuch",
+         "message": "nosuch: is not a known parameter; the parameters are: cursor, depth, kind, limit, name, op, path, ref, repo, verbosity"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"Account","limit":4,"repo":7},
+       "pages": 4,
+       "expect": {"error":{"code":"invalid_argument","field":"repo","message":"repo: must be an array"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Report.add"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [30,30],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "main"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [14,15],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Report.add"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"assets/logo.bin","ref":"main","limit":6},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "symbols": []
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"show","path":"docs/**","verbosity":"detailed"},
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"Account","verbosity":"detailed"},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/services"],"path":"ruby/lib/template.rb","ref":"dev"},
+       "expect": {"error":{"code":"not_found","message":"repository example.test/acme/services does not track ref dev"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"checksum","depth":5,"verbosity":"detailed"},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "depth",
+         "message": "depth: applies to op callers and op callees only"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/web"],"path":"src/index.ts"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "const",
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [4,4],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "api"
+           },
+           "name": "api"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,10],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           },
+           "name": "show"
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r","--as","person:priya"],
+     "send": [
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"docs/big-table.csv","verbosity":"detailed"},
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"nosuch","depth":2,"verbosity":"detailed"},
+       "expect": {
+        "error": {
+         "code": "not_indexed",
+         "message": "no symbol named \"nosuch\" in what is indexed, and 1 selected repository is not indexed yet (example.test/acme/unfetched): it may be there; status lists what is indexed, and repo can name the repositories that are"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"step","limit":3,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [3,5],
+            "path": "c/checksum.c",
+            "repo": "example.test/acme/services",
+            "symbol": "step"
+           },
+           "name": "step",
+           "refs": 1,
+           "signature": "static unsigned step(unsigned sum, char c)"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"Report.add"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [30,30],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "main"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [14,15],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Report.add"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {
+        "op": "outline",
+        "repo": ["example.test/acme/ledger"],
+        "path": "src/entry.rs",
+        "ref": "dev",
+        "limit": 2,
+        "verbosity": "loud"
+       },
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "verbosity",
+         "message": "verbosity: must be one of \"concise\", \"detailed\""
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/web"],"path":"src/lib","limit":7},
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "path",
+         "message": "path: op outline reads one file: \"src/lib\" is a directory of example.test/acme/web"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Account","path":"nosuch/**","limit":3},
+       "pages": 4,
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {
+        "op": "callees",
+        "name": "Account.post",
+        "repo": ["example.test/acme/ledger"],
+        "path": "nosuch/**",
+        "depth": 4,
+        "limit": 2,
+        "verbosity": "loud"
+       },
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "verbosity",
+         "message": "verbosity: must be one of \"concise\", \"detailed\""
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"Account.post","limit":2,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [7,7],
+            "path": "tests/balance.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "a_refund_brings_the_balance_back"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "text": "    cash.post(&entry).unwrap();",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [21,26],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.post"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,9],
+            "path": "tests/balance.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "a_refund_brings_the_balance_back"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "text": "    assert_eq!(cash.post(&back), Ok(0));",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [21,26],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.post"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"render","path":"nosuch/**","verbosity":"detailed"},
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"MAX_CENTS","ref":"main","limit":2.5},
+       "pages": 4,
+       "expect": {
+        "error": {"code":"invalid_argument","field":"limit","message":"limit: must be a whole number in range"}
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Quote.total","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,12],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.total"
+           },
+           "name": "total",
+           "parent": "Quote",
+           "refs": 2,
+           "signature": "pub fn total(&self) -> i64"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"render","ref":"main","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          },
+          {
+           "as": "ref",
+           "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "commit_time": "2026-02-10T03:00:03Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [7,9],
+            "path": "ruby/lib/template.rb",
+            "repo": "example.test/acme/services",
+            "symbol": "Acme.Template.render"
+           },
+           "name": "render",
+           "parent": "Acme.Template",
+           "refs": 1,
+           "signature": "def render(name)"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [1,3],
+            "path": "src/render.js",
+            "repo": "example.test/acme/web",
+            "symbol": "render"
+           },
+           "name": "render",
+           "refs": 3,
+           "signature": "function render(page, detail)"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/services"],"path":"c/checksum.h","limit":7},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "macro",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [2,2],
+            "path": "c/checksum.h",
+            "repo": "example.test/acme/services",
+            "symbol": "CHECKSUM_H"
+           },
+           "name": "CHECKSUM_H"
+          },
+          {
+           "kind": "macro",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [4,4],
+            "path": "c/checksum.h",
+            "repo": "example.test/acme/services",
+            "symbol": "CHECKSUM_SEED"
+           },
+           "name": "CHECKSUM_SEED"
+          },
+          {
+           "kind": "type",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [6,8],
+            "path": "c/checksum.h",
+            "repo": "example.test/acme/services",
+            "symbol": "checksum_t"
+           },
+           "name": "checksum_t"
+          },
+          {
+           "kind": "var",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [7,7],
+            "path": "c/checksum.h",
+            "repo": "example.test/acme/services",
+            "symbol": "value"
+           },
+           "name": "value"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [10,10],
+            "path": "c/checksum.h",
+            "repo": "example.test/acme/services",
+            "symbol": "checksum"
+           },
+           "name": "checksum"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"nosuch","repo":["example.test/acme/web","example.test/acme/ledger"],"limit":7},
+       "pages": 4,
+       "expect": {"error":{"code":"not_found","message":"no symbol named \"nosuch\" in the 2 selected repositories"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Report.add","ref":"main"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          },
+          {
+           "as": "ref",
+           "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "commit_time": "2026-02-10T03:00:03Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [14,15],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Report.add"
+           },
+           "name": "add"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Client.Post","path":"docs/**"},
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Statements.one","verbosity":"loud"},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "verbosity",
+         "message": "verbosity: must be one of \"concise\", \"detailed\""
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"show","repo":["example.test/acme/ledger"],"limit":7},
+       "pages": 4,
+       "expect": {"error":{"code":"not_found","message":"no symbol named \"show\" in the 1 selected repository"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Printer","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [9,9],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "text": "    private final Printer printer = new Printer();",
+           "tier": 3,
+           "to": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [16,20],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.Printer"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"refund","limit":6},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "tests/balance.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "a_refund_brings_the_balance_back"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "import",
+           "tier": 2,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [4,7],
+            "path": "src/refund.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "refund"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"show","repo":["example.test/acme/services"]},
+       "expect": {"error":{"code":"not_found","message":"no symbol named \"show\" in the 1 selected repository"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Report.add","ref":"main","path":"/src"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          },
+          {
+           "as": "ref",
+           "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "commit_time": "2026-02-10T03:00:03Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "symbols": []
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Account.post","path":"tools","limit":4,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/services"],"path":"go","limit":2,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "path",
+         "message": "path: op outline reads one file: \"go\" is a directory of example.test/acme/services"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"render","limit":5},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [7,9],
+            "path": "ruby/lib/template.rb",
+            "repo": "example.test/acme/services",
+            "symbol": "Acme.Template.render"
+           },
+           "name": "render"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [1,3],
+            "path": "src/render.js",
+            "repo": "example.test/acme/web",
+            "symbol": "render"
+           },
+           "name": "render"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"Acme.Mailer.deliver","limit":6},
+       "pages": 4,
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"checksum","repo":["example.test/acme/ledger"],"depth":3,"verbosity":"detailed"},
+       "expect": {"error":{"code":"not_found","message":"no symbol named \"checksum\" in the 1 selected repository"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Entry.nosuch","verbosity":"detailed","repo":7},
+       "expect": {"error":{"code":"invalid_argument","field":"repo","message":"repo: must be an array"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"Entry","depth":3},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"show"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,10],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           },
+           "name": "show"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"Printer","repo":["example.test/acme/services"],"depth":4},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"render","cursor":"bm90IGEgY3Vyc29y"},
+       "expect": {
+        "error": {"code":"invalid_argument","field":"cursor","message":"cursor: is not a cursor this server issued"}
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"router","depth":3,"limit":2,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {
+        "op": "callees",
+        "name": "Entry.check",
+        "repo": ["*/*/web"],
+        "kind": ["struct"],
+        "depth": 3,
+        "verbosity": "detailed",
+        "limit": 0
+       },
+       "pages": 4,
+       "expect": {"error":{"code":"invalid_argument","field":"limit","message":"limit: must be at least 1"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"router"},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"Printer","repo":["example.test/acme/*"]},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [9,9],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements"
+           },
+           "kind": "type",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [16,20],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.Printer"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [9,9],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [16,20],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.Printer"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"step","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [3,5],
+            "path": "c/checksum.c",
+            "repo": "example.test/acme/services",
+            "symbol": "step"
+           },
+           "name": "step",
+           "refs": 1,
+           "signature": "static unsigned step(unsigned sum, char c)"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"month_of","depth":3,"verbosity":"detailed"},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"Cargo.toml","limit":6},
+       "pages": 4,
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r","--as","agent:juno"],
+     "send": [
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/services"],"path":"csharp/Billing.cs","limit":2},
+       "pages": 4,
+       "expect": [
+        {
+         "answer": {
+          "cursor": "eyJ2IjoxLCJ0Ijoic3ltYm9sIiwiYSI6Ijg2NWFmMzFhOTJlNzA1OWIiLCJoIjoiYTQ0ZjBhMjE2M2JkNTRiMCIsIm8iOjJ9",
+          "exhaustive": false,
+          "more": true,
+          "symbols": [
+           {
+            "kind": "module",
+            "loc": {
+             "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+             "lines": [3,16],
+             "path": "csharp/Billing.cs",
+             "repo": "example.test/acme/services",
+             "symbol": "Acme.Billing"
+            },
+            "name": "Acme.Billing"
+           },
+           {
+            "kind": "interface",
+            "loc": {
+             "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+             "lines": [5,5],
+             "path": "csharp/Billing.cs",
+             "repo": "example.test/acme/services",
+             "symbol": "Acme.Billing.IInvoice"
+            },
+            "name": "IInvoice"
+           }
+          ]
+         }
+        },
+        {
+         "answer": {
+          "cursor": "eyJ2IjoxLCJ0Ijoic3ltYm9sIiwiYSI6Ijg2NWFmMzFhOTJlNzA1OWIiLCJoIjoiYTQ0ZjBhMjE2M2JkNTRiMCIsIm8iOjR9",
+          "exhaustive": false,
+          "more": true,
+          "symbols": [
+           {
+            "kind": "field",
+            "loc": {
+             "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+             "lines": [5,5],
+             "path": "csharp/Billing.cs",
+             "repo": "example.test/acme/services",
+             "symbol": "Acme.Billing.IInvoice.Total"
+            },
+            "name": "Total"
+           },
+           {
+            "kind": "class",
+            "loc": {
+             "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+             "lines": [7,10],
+             "path": "csharp/Billing.cs",
+             "repo": "example.test/acme/services",
+             "symbol": "Acme.Billing.Invoice"
+            },
+            "name": "Invoice"
+           }
+          ]
+         }
+        },
+        {
+         "answer": {
+          "cursor": "eyJ2IjoxLCJ0Ijoic3ltYm9sIiwiYSI6Ijg2NWFmMzFhOTJlNzA1OWIiLCJoIjoiYTQ0ZjBhMjE2M2JkNTRiMCIsIm8iOjZ9",
+          "exhaustive": false,
+          "more": true,
+          "symbols": [
+           {
+            "kind": "field",
+            "loc": {
+             "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+             "lines": [9,9],
+             "path": "csharp/Billing.cs",
+             "repo": "example.test/acme/services",
+             "symbol": "Acme.Billing.Invoice.Total"
+            },
+            "name": "Total"
+           },
+           {
+            "kind": "class",
+            "loc": {
+             "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+             "lines": [12,15],
+             "path": "csharp/Billing.cs",
+             "repo": "example.test/acme/services",
+             "symbol": "Acme.Billing.Printer"
+            },
+            "name": "Printer"
+           }
+          ]
+         }
+        },
+        {
+         "answer": {
+          "exhaustive": false,
+          "more": false,
+          "symbols": [
+           {
+            "kind": "method",
+            "loc": {
+             "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+             "lines": [14,14],
+             "path": "csharp/Billing.cs",
+             "repo": "example.test/acme/services",
+             "symbol": "Acme.Billing.Printer.Print"
+            },
+            "name": "Print"
+           }
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"router"},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Account"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "struct",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [9,13],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account"
+           },
+           "name": "Account"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"show","kind":["method"]},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"docs/fees.md","limit":4},
+       "pages": 4,
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/web"],"path":"package.json","limit":1,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"month_of","limit":5},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [15,15],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Report.add"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [22,23],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "month_of"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"show","kind":["const","method"],"depth":5},
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "depth",
+         "message": "depth: applies to op callers and op callees only"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"Client.Post","verbosity":"detailed"},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"render","repo":["example.test/acme/*"]},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [7,9],
+            "path": "ruby/lib/template.rb",
+            "repo": "example.test/acme/services",
+            "symbol": "Acme.Template.render"
+           },
+           "name": "render"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [1,3],
+            "path": "src/render.js",
+            "repo": "example.test/acme/web",
+            "symbol": "render"
+           },
+           "name": "render"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"src/entry.rs","ref":"main"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "symbols": [
+          {
+           "kind": "struct",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [5,9],
+            "path": "src/entry.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Entry"
+           },
+           "name": "Entry"
+          },
+          {
+           "kind": "field",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [6,6],
+            "path": "src/entry.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Entry.day"
+           },
+           "name": "day"
+          },
+          {
+           "kind": "field",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [7,7],
+            "path": "src/entry.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Entry.cents"
+           },
+           "name": "cents"
+          },
+          {
+           "kind": "field",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "src/entry.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Entry.memo"
+           },
+           "name": "memo"
+          },
+          {
+           "kind": "enum",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [12,16],
+            "path": "src/entry.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "EntryError"
+           },
+           "name": "EntryError"
+          },
+          {
+           "kind": "const",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [13,13],
+            "path": "src/entry.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "EntryError.Zero"
+           },
+           "name": "Zero"
+          },
+          {
+           "kind": "const",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [14,14],
+            "path": "src/entry.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "EntryError.TooLarge"
+           },
+           "name": "TooLarge"
+          },
+          {
+           "kind": "const",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [15,15],
+            "path": "src/entry.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "EntryError.FutureDay"
+           },
+           "name": "FutureDay"
+          },
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [19,27],
+            "path": "src/entry.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Entry.check"
+           },
+           "name": "check"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"refund"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "tests/balance.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "a_refund_brings_the_balance_back"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "import",
+           "tier": 2,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [4,7],
+            "path": "src/refund.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "refund"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Report.add","repo":["example.test/acme/*"],"kind":["const","struct"]},
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"Client.Post","path":"**/lib*"},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Quote.total"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,12],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.total"
+           },
+           "name": "total"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Quote.total","kind":["class"],"depth":2,"verbosity":"detailed"},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"balance","path":"*","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [22,22],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "balance"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "text": "    Account::new(\"cash\").balance().to_string()",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [28,30],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.balance"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [8,8],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "text": "  const balance: Balance = await api.balance(account);",
+           "tier": 3,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [16,19],
+            "path": "src/api.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "LedgerApi.balance"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"render"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [10,10],
+            "path": "ruby/lib/mailer.rb",
+            "repo": "example.test/acme/services",
+            "symbol": "Acme.Mailer.deliver"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "import",
+           "tier": 2,
+           "to": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [7,9],
+            "path": "ruby/lib/template.rb",
+            "repo": "example.test/acme/services",
+            "symbol": "Acme.Template.render"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [3,3],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web"
+           },
+           "kind": "import",
+           "provenance": "extracted",
+           "resolver": "import",
+           "tier": 2,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [1,3],
+            "path": "src/render.js",
+            "repo": "example.test/acme/web",
+            "symbol": "render"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [6,6],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "import",
+           "tier": 2,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [1,3],
+            "path": "src/render.js",
+            "repo": "example.test/acme/web",
+            "symbol": "render"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [11,11],
+            "path": "bin/serve.js",
+            "repo": "example.test/acme/web",
+            "symbol": "showReport"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "import",
+           "tier": 2,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [1,3],
+            "path": "src/render.js",
+            "repo": "example.test/acme/web",
+            "symbol": "render"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"total","repo":["*/*/web","example.test/acme/*"]},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,12],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.total"
+           },
+           "name": "total"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [19,21],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "total"
+           },
+           "name": "total"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"LedgerApi.balance","depth":1,"verbosity":"detailed"},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"Client.Post"},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Entry.check","kind":["function"],"depth":4,"limit":5},
+       "pages": 4,
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Account.post","limit":3,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [21,26],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.post"
+           },
+           "name": "post",
+           "parent": "Account",
+           "refs": 2,
+           "signature": "pub fn post(&mut self, entry: &Entry) -> Result<i64, EntryError>"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Report.add","ref":"dev","depth":4},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [30,30],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "main"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [14,15],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Report.add"
+           }
+          },
+          {
+           "depth": 2,
+           "from": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [35,35],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [26,31],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "main"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false,
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "commit_time": "2026-02-17T18:00:17Z",
+           "input": "dev",
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"proto/ledger.proto","verbosity":"detailed"},
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"show","limit":4,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [2,2],
+            "path": "src/BalanceView.tsx",
+            "repo": "example.test/acme/web"
+           },
+           "kind": "import",
+           "provenance": "extracted",
+           "resolver": "import",
+           "text": "import { show } from \"./index\";",
+           "tier": 2,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,10],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,7],
+            "path": "src/BalanceView.tsx",
+            "repo": "example.test/acme/web",
+            "symbol": "BalanceView"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "import",
+           "text": "    show(account).then(setText);",
+           "tier": 2,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,10],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"router","repo":["example.test/acme/unfetched"],"limit":7,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {
+        "error": {"code":"not_indexed","message":"repository example.test/acme/unfetched has not been fetched yet"}
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"total","repo":["example.test/acme/*"],"limit":3},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [15,15],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.entry"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,12],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.total"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [20,20],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "total"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,12],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.total"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"checksum","repo":["*/*/web","example.test/acme/ledger"],"limit":2.5},
+       "pages": 4,
+       "expect": {
+        "error": {"code":"invalid_argument","field":"limit","message":"limit: must be a whole number in range"}
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"balance","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "field",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [11,11],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.balance"
+           },
+           "name": "balance",
+           "parent": "Account",
+           "refs": 0,
+           "signature": "balance: i64"
+          },
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [28,30],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.balance"
+           },
+           "name": "balance",
+           "parent": "Account",
+           "refs": 1,
+           "signature": "pub fn balance(&self) -> i64"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [21,23],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "balance"
+           },
+           "name": "balance",
+           "refs": 0,
+           "signature": "async fn balance() -> String"
+          },
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [16,19],
+            "path": "src/api.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "LedgerApi.balance"
+           },
+           "name": "balance",
+           "parent": "LedgerApi",
+           "refs": 1,
+           "signature": "async balance(account: string): Promise<Balance>"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"acme.Pool.put","depth":1,"limit":3},
+       "pages": 4,
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/services"],"path":"c/checksum.c"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [3,5],
+            "path": "c/checksum.c",
+            "repo": "example.test/acme/services",
+            "symbol": "step"
+           },
+           "name": "step"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [7,13],
+            "path": "c/checksum.c",
+            "repo": "example.test/acme/services",
+            "symbol": "checksum"
+           },
+           "name": "checksum"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {
+        "op": "references",
+        "name": "render",
+        "repo": ["example.test/acme/web","example.test/acme/ledger"],
+        "path": "decisions/**"
+       },
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"month_of","depth":1},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"refund","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "module",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [6,6],
+            "path": "src/lib.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "refund"
+           },
+           "name": "refund",
+           "refs": 0,
+           "signature": "pub mod refund;"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [4,7],
+            "path": "src/refund.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "refund"
+           },
+           "name": "refund",
+           "refs": 1,
+           "signature": "pub fn refund(entry: &Entry) -> Result<Entry, EntryError>"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Printer","repo":["example.test/acme/*"],"limit":3},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "class",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [12,15],
+            "path": "csharp/Billing.cs",
+            "repo": "example.test/acme/services",
+            "symbol": "Acme.Billing.Printer"
+           },
+           "name": "Printer"
+          },
+          {
+           "kind": "class",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [16,20],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.Printer"
+           },
+           "name": "Printer"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"Acme.Mailer.deliver","repo":["*/*/web"],"kind":["method"],"depth":5},
+       "expect": {
+        "error": {"code":"not_found","message":"no symbol named \"Acme.Mailer.deliver\" in the 1 selected repository"}
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"Statements.one","kind":["struct"],"limit":7,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"docs/latin1.txt","verbosity":"detailed"},
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"acme.Pool.put","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [9,9],
+            "path": "cpp/pool.cpp",
+            "repo": "example.test/acme/services",
+            "symbol": "acme.Pool.put"
+           },
+           "name": "put",
+           "parent": "acme.Pool",
+           "refs": 1,
+           "signature": "void put(T item)"
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    },
+    {
+     "stdio": ["--root","r"],
+     "send": [
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"checksum","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [19,19],
+            "path": "cpp/pool.cpp",
+            "repo": "example.test/acme/services",
+            "symbol": "acme.fingerprint"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "import",
+           "text": "    return checksum(name) + pool.size();",
+           "tier": 2,
+           "to": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [10,10],
+            "path": "c/checksum.h",
+            "repo": "example.test/acme/services",
+            "symbol": "checksum"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/services"],"path":"go/go.mod","limit":3},
+       "pages": 4,
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {
+        "op": "outline",
+        "repo": ["example.test/acme/ledger"],
+        "path": "src/quote.rs",
+        "ref": "dev",
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "commit_time": "2026-02-17T18:00:17Z",
+           "input": "dev",
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "symbols": [
+          {
+           "kind": "struct",
+           "loc": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [4,7],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote"
+           },
+           "name": "Quote",
+           "refs": 2,
+           "signature": "pub struct Quote"
+          },
+          {
+           "kind": "field",
+           "loc": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [5,5],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.base"
+           },
+           "name": "base",
+           "parent": "Quote",
+           "refs": 0,
+           "signature": "pub base: i64"
+          },
+          {
+           "kind": "field",
+           "loc": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [6,6],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.rate_percent"
+           },
+           "name": "rate_percent",
+           "parent": "Quote",
+           "refs": 0,
+           "signature": "pub rate_percent: i64"
+          },
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [10,12],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.total"
+           },
+           "name": "total",
+           "parent": "Quote",
+           "refs": 2,
+           "signature": "pub fn total(&self) -> i64"
+          },
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [14,16],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.entry"
+           },
+           "name": "entry",
+           "parent": "Quote",
+           "refs": 1,
+           "signature": "pub fn entry(&self, day: u32) -> Entry"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "lines": [19,21],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "total"
+           },
+           "name": "total",
+           "refs": 0,
+           "signature": "pub fn total(quotes: &[Quote]) -> i64"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"docs/latin1.txt","limit":3},
+       "pages": 4,
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"month_of","limit":3,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [15,15],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Report.add"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "text": "        self.totals[month_of(day)] += cents",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [22,23],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "month_of"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Account","repo":["*/*/web"]},
+       "expect": {"error":{"code":"not_found","message":"no symbol named \"Account\" in the 1 selected repository"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"total","path":"*","limit":6,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,12],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.total"
+           },
+           "name": "total",
+           "parent": "Quote",
+           "refs": 2,
+           "signature": "pub fn total(&self) -> i64"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [19,21],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "total"
+           },
+           "name": "total",
+           "refs": 0,
+           "signature": "pub fn total(quotes: &[Quote]) -> i64"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"format","repo":["example.test/acme/nosuch"],"ref":"main","path":"projects/*"},
+       "expect": {"error":{"code":"not_found","message":"no such repository: example.test/acme/nosuch"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Entry.check","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [19,27],
+            "path": "src/entry.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Entry.check"
+           },
+           "name": "check",
+           "parent": "Entry",
+           "refs": 2,
+           "signature": "pub fn check(&self) -> Result<(), EntryError>"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"render"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [7,9],
+            "path": "ruby/lib/template.rb",
+            "repo": "example.test/acme/services",
+            "symbol": "Acme.Template.render"
+           },
+           "name": "render"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [1,3],
+            "path": "src/render.js",
+            "repo": "example.test/acme/web",
+            "symbol": "render"
+           },
+           "name": "render"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {
+        "op": "callers",
+        "name": "show",
+        "repo": ["example.test/acme/web","example.test/acme/services"],
+        "verbosity": "detailed"
+       },
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,7],
+            "path": "src/BalanceView.tsx",
+            "repo": "example.test/acme/web",
+            "symbol": "BalanceView"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "import",
+           "text": "    show(account).then(setText);",
+           "tier": 2,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,10],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"month_of"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [22,23],
+            "path": "tools/monthly_report.py",
+            "repo": "example.test/acme/ledger",
+            "symbol": "month_of"
+           },
+           "name": "month_of"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"format","kind":["class"],"depth":2,"verbosity":"detailed"},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"refund","repo":["example.test/acme/ledger"],"limit":5},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [8,8],
+            "path": "tests/balance.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "a_refund_brings_the_balance_back"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "import",
+           "tier": 2,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [4,7],
+            "path": "src/refund.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "refund"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"balance","depth":3,"verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [22,22],
+            "path": "src/server.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "balance"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "text": "    Account::new(\"cash\").balance().to_string()",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [28,30],
+            "path": "src/account/mod.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Account.balance"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [8,8],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "text": "  const balance: Balance = await api.balance(account);",
+           "tier": 3,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [16,19],
+            "path": "src/api.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "LedgerApi.balance"
+           }
+          },
+          {
+           "depth": 2,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,7],
+            "path": "src/BalanceView.tsx",
+            "repo": "example.test/acme/web",
+            "symbol": "BalanceView"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "import",
+           "text": "    show(account).then(setText);",
+           "tier": 2,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,10],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"Quote.total","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [15,15],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.entry"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "text": "        Entry { day, cents: self.total(), memo: String::from(\"quote\") }",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,12],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.total"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [20,20],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "total"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "text": "    quotes.iter().map(|q| q.total()).sum()",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,12],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.total"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/web"],"path":"src/index.ts","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "const",
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [4,4],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "api"
+           },
+           "name": "api",
+           "refs": 0,
+           "signature": "export const api = new LedgerApi(\"http://localhost:8080\");"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [7,10],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           },
+           "name": "show",
+           "refs": 2,
+           "signature": "export async function show(account: string): Promise<string>"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"Quote.total","kind":["struct"],"limit":1,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"references","name":"Acme.Mailer.deliver","cursor":"bm90IGEgY3Vyc29y"},
+       "expect": {
+        "error": {"code":"invalid_argument","field":"cursor","message":"cursor: is not a cursor this server issued"}
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"assets/logo.bin","ref":"dev","limit":3},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "commit_time": "2026-02-17T18:00:17Z",
+           "input": "dev",
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "symbols": []
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Entry","repo":["example.test/acme/*"],"limit":1},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "struct",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [5,9],
+            "path": "src/entry.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Entry"
+           },
+           "name": "Entry"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"proto/ledger.proto"},
+       "expect": {"answer":{"exhaustive":false,"more":false,"symbols":[]}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Client.Post","limit":4,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"Entry.check","kind":["method"],"depth":2,"limit":5,"verbosity":"loud"},
+       "pages": 4,
+       "expect": {
+        "error": {
+         "code": "invalid_argument",
+         "field": "verbosity",
+         "message": "verbosity: must be one of \"concise\", \"detailed\""
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"show","repo":["example.test/acme/ledger"],"limit":7,"verbosity":"detailed"},
+       "pages": 4,
+       "expect": {"error":{"code":"not_found","message":"no symbol named \"show\" in the 1 selected repository"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Statements.one","limit":6},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [11,14],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.one"
+           },
+           "name": "one"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"MAX_CENTS"},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Statements.one","ref":"main","verbosity":"detailed"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "commit_time": "2026-02-11T16:00:15Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/ledger"
+          },
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          },
+          {
+           "as": "ref",
+           "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "commit_time": "2026-02-10T03:00:03Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [11,14],
+            "path": "java/src/main/java/acme/Statements.java",
+            "repo": "example.test/acme/services",
+            "symbol": "Statements.one"
+           },
+           "name": "one",
+           "parent": "Statements",
+           "refs": 0,
+           "signature": "@GetMapping(\"/statements/{id}\") public String one(String id)"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"src/account.rs","limit":6},
+       "pages": 4,
+       "expect": {
+        "error": {"code":"not_found","message":"example.test/acme/ledger has no file src/account.rs at refs/heads/main"}
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/nosuch"],"path":"docs/fees.md"},
+       "expect": {"error":{"code":"not_found","message":"no such repository: example.test/acme/nosuch"}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/ledger"],"path":"docs/readme-link.md","ref":"dev","limit":3},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "commit_time": "2026-02-17T18:00:17Z",
+           "input": "dev",
+           "ref": "refs/heads/dev",
+           "repo": "example.test/acme/ledger"
+          }
+         ],
+         "symbols": []
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Account.post","repo":["example.test/acme/services"]},
+       "expect": {
+        "error": {"code":"not_found","message":"no symbol named \"Account.post\" in the 1 selected repository"}
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"MAX_CENTS"},
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"Entry.nosuch","ref":"main"},
+       "expect": {
+        "error": {
+         "code": "not_indexed",
+         "message": "no symbol named \"Entry.nosuch\" in what is indexed, and 1 selected repository is not indexed yet (example.test/acme/unfetched): it may be there; status lists what is indexed, and repo can name the repositories that are"
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"format","depth":1},
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [9,9],
+            "path": "src/index.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "show"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "import",
+           "tier": 2,
+           "to": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [1,3],
+            "path": "src/lib/money.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "format"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"outline","repo":["example.test/acme/web"],"path":"src/lib/money.ts"},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [1,3],
+            "path": "src/lib/money.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "format"
+           },
+           "name": "format"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "lines": [5,5],
+            "path": "src/lib/money.ts",
+            "repo": "example.test/acme/web",
+            "symbol": "parse"
+           },
+           "name": "parse"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callees","name":"Account","kind":["const"],"limit":7},
+       "pages": 4,
+       "expect": {"answer":{"edges":[],"exhaustive":false,"more":false}}
+      },
+      {
+       "call": "symbol",
+       "args": {
+        "op": "definitions",
+        "name": "Client.Post",
+        "repo": ["example.test/acme/services","example.test/acme/web"],
+        "ref": "main"
+       },
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "resolved": [
+          {
+           "as": "ref",
+           "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "commit_time": "2026-02-22T02:00:02Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/services"
+          },
+          {
+           "as": "ref",
+           "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "commit_time": "2026-02-10T03:00:03Z",
+           "input": "main",
+           "ref": "refs/heads/main",
+           "repo": "example.test/acme/web"
+          }
+         ],
+         "symbols": [
+          {
+           "kind": "method",
+           "loc": {
+            "commit": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "lines": [18,20],
+            "path": "go/main.go",
+            "repo": "example.test/acme/services",
+            "symbol": "Client.Post"
+           },
+           "name": "Post"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"callers","name":"Quote.total","limit":7},
+       "pages": 4,
+       "expect": {
+        "answer": {
+         "edges": [
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [15,15],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.entry"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,12],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.total"
+           }
+          },
+          {
+           "depth": 1,
+           "from": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [20,20],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "total"
+           },
+           "kind": "call",
+           "provenance": "extracted",
+           "resolver": "unique-name",
+           "tier": 3,
+           "to": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [10,12],
+            "path": "src/quote.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "Quote.total"
+           }
+          }
+         ],
+         "exhaustive": false,
+         "more": false
+        }
+       }
+      },
+      {
+       "call": "symbol",
+       "args": {"op":"definitions","name":"refund","repo":["example.test/acme/web","example.test/acme/*"]},
+       "expect": {
+        "answer": {
+         "exhaustive": false,
+         "more": false,
+         "symbols": [
+          {
+           "kind": "module",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [6,6],
+            "path": "src/lib.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "refund"
+           },
+           "name": "refund"
+          },
+          {
+           "kind": "function",
+           "loc": {
+            "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "lines": [4,7],
+            "path": "src/refund.rs",
+            "repo": "example.test/acme/ledger",
+            "symbol": "refund"
+           },
+           "name": "refund"
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "expect": {"exit":0,"stderr":["exograph: serving {S}/work/r as reader",""]}
+    }
+   ]
+  }
+ ]
+}

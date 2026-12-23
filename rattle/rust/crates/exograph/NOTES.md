@@ -20,7 +20,7 @@ output, standard error and exit code are the same (`gaps_work/harness/cli_sync.s
 
 This crate builds the one binary named `exograph` (the complete program). `exo_cli`'s
 own skeleton (no tools; `status` only) is now the binary `exograph-skeleton`, kept
-because `exo_cli/tests/reference.rs` compares it with the reference; no two targets of
+because `exo_cli/tests/reference.rs` compares it with what the reference did; no two targets of
 the workspace share a name, and cargo gives no output-collision warning. Bazel:
 `//rust/crates/exograph:exograph` and `//rust/crates/exo_cli/skeleton:exograph_skeleton`.
 
@@ -33,6 +33,11 @@ the workspace share a name, and cargo gives no output-collision warning. Bazel:
   leave. A repository at another URL (a local path, ssh) is indexed as its mirror is on
   disk, with a note on standard error, or reported as having no mirror if it has
   none. Credentials come from the URL only (no credential helpers).
+- **There is no web UI**: no `exograph ui`, no `serve --http --ui`, no `/api/*` (issue
+  #350).
+
+`fixtures/compat/differences.json` lists these and the differences the other crates'
+notes number.
 
 ## The indexer
 
@@ -54,9 +59,10 @@ their files change. `status` fills `lag_seconds` from what the checks and fetche
 ## Tests
 
 `cargo test -p exograph`: that `exo_tools::Source` satisfies the seam's trait, and
-(`tests/reference.rs`, cargo only, skipped without `<repository>/target/release/exograph`)
-that one stdio session gives the reference's answers line for line, `server.role`
-`indexer` included, with the same first line on standard error. The
+(`tests/reference.rs`, cargo only) that the program does what the original did, as
+recorded in `fixtures/compat/`: command lines, `sync`, stdio and HTTP sessions, and calls
+of the eight tools. `examples/compat/` records those fixtures, and
+`fixtures/compat/README.md` says how. The
 seam itself is tested in `exo_cli` (`sync_goes_through_the_seam`), `sync` in
 `exo_tools`.
 

@@ -1,0 +1,1941 @@
+{
+ "about": "exograph sync: the report, over mirrors that are there, and over HTTP from a git server.",
+ "scenarios": [
+  {
+   "name": "mirrors on disk, one of them missing",
+   "root": "org",
+   "git": true,
+   "steps": [
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 23,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 21,
+           "moved": true,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": null,
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":1,"not_utf8":1,"oversize":1}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 13,
+         "refs": [
+          {
+           "files": 13,
+           "moved": true,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": ["sync","--root","r","--no-fetch","--repo","example.test/acme/web"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": ["sync","--root","r","--no-fetch","--repo","example.test/acme/unfetched"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": ["sync","--root","r","--no-fetch","--repo","example.test/acme/nosuch"],
+     "expect": {"exit":1,"stderr":["exograph: no such repository: example.test/acme/nosuch",""]}
+    },
+    {
+     "run": ["sync","--root","r","--no-fetch","--repo","not an id"],
+     "expect": {"exit":1,"stderr":["exograph: no such repository: not an id",""]}
+    }
+   ]
+  },
+  {
+   "name": "a mirror moves back and on, a tracked ref goes",
+   "root": "org",
+   "git": true,
+   "steps": [
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 23,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 21,
+           "moved": true,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": null,
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":1,"not_utf8":1,"oversize":1}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 13,
+         "refs": [
+          {
+           "files": 13,
+           "moved": true,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "git": ["update-ref","refs/heads/main","e36744bc59d6568198065664ecba391524eb0cc4~3"],
+     "in": "work/r/mirrors/example.test/acme/ledger.git",
+     "expect": ""
+    },
+    {"git":["update-ref","-d","refs/heads/dev"],"in":"work/r/mirrors/example.test/acme/ledger.git","expect":""},
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": ["dev"],
+         "new_blobs": 2,
+         "refs": [
+          {
+           "files": 19,
+           "moved": true,
+           "new_head": "6c8eb345d6acaf1ccee1e350113adfcf16acc554",
+           "old_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 6,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":0,"not_utf8":1,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":16,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","status"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "repos": [
+        {
+         "indexed": "6c8eb345d6acaf1ccee1e350113adfcf16acc554",
+         "lag_seconds": null,
+         "ref": "refs/heads/main",
+         "repo": "example.test/acme/ledger"
+        },
+        {"lag_seconds":null,"ref":"dev","repo":"example.test/acme/ledger"},
+        {"lag_seconds":null,"ref":"HEAD","repo":"example.test/acme/unfetched"}
+       ],
+       "server": {"principal":"larkspur","role":"reader","schema":1,"vaults":[],"version":"0.1.0","write_vaults":[]},
+       "totals": {"behind":2,"max_lag_seconds":0,"repos":4},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "git": ["update-ref","refs/heads/main","e36744bc59d6568198065664ecba391524eb0cc4"],
+     "in": "work/r/mirrors/example.test/acme/ledger.git",
+     "expect": ""
+    },
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": ["dev"],
+         "new_blobs": 3,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": "6c8eb345d6acaf1ccee1e350113adfcf16acc554",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 2,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":0,"not_utf8":1,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "the vault changes",
+   "root": "org",
+   "git": true,
+   "steps": [
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 23,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 21,
+           "moved": true,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": null,
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":1,"not_utf8":1,"oversize":1}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 13,
+         "refs": [
+          {
+           "files": 13,
+           "moved": true,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "file": "work/r/vaults/org/new.md",
+     "text": ["# New","","- [fact] A line nobody indexed yet #stated (2026-11-30)","- [idea] No evidence for this",""]
+    },
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":12,"drifted":12,"lines":57,"notes":22,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {"remove":"work/r/vaults/org/new.md"},
+    {"remove":"work/r/vaults/team/finance"},
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":52,"notes":20,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "the index is deleted and built again",
+   "root": "org",
+   "git": true,
+   "steps": [
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 23,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 21,
+           "moved": true,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": null,
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":1,"not_utf8":1,"oversize":1}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 13,
+         "refs": [
+          {
+           "files": 13,
+           "moved": true,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:priya","search","{\"query\":\"quote cents\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "hits": [
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [4,4],
+          "path": "src/quote.rs",
+          "repo": "example.test/acme/ledger",
+          "symbol": "Quote"
+         },
+         "refs": 2,
+         "scope": "code",
+         "score": 1.0,
+         "tier": 3
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [5,5],
+          "path": "src/lib.rs",
+          "repo": "example.test/acme/ledger",
+          "symbol": "quote"
+         },
+         "scope": "code",
+         "score": 0.8042
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [13,13],
+          "path": "src/lib.rs",
+          "repo": "example.test/acme/ledger",
+          "symbol": "MAX_CENTS"
+         },
+         "refs": 1,
+         "scope": "code",
+         "score": 0.5362,
+         "tier": 2
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [15,15],
+          "path": "src/quote.rs",
+          "repo": "example.test/acme/ledger",
+          "symbol": "Quote.entry"
+         },
+         "refs": 1,
+         "scope": "code",
+         "score": 0.1778,
+         "tier": 3
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [9,9],
+          "path": "src/quote.rs",
+          "repo": "example.test/acme/ledger"
+         },
+         "scope": "code",
+         "score": 0.1
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [12,12],
+          "path": "src/lib.rs",
+          "repo": "example.test/acme/ledger"
+         },
+         "scope": "code",
+         "score": 0.0804
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [19,19],
+          "path": "src/quote.rs",
+          "repo": "example.test/acme/ledger",
+          "symbol": "total"
+         },
+         "scope": "code",
+         "score": 0.08
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [20,20],
+          "path": "src/quote.rs",
+          "repo": "example.test/acme/ledger",
+          "symbol": "total"
+         },
+         "scope": "code",
+         "score": 0.0667
+        }
+       ],
+       "more": false,
+       "unindexed": {"repos":["example.test/acme/unfetched"]},
+       "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+      }
+     }
+    },
+    {"remove":"work/r/index"},
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 23,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 21,
+           "moved": true,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": null,
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":1,"not_utf8":1,"oversize":1}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 13,
+         "refs": [
+          {
+           "files": 13,
+           "moved": true,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:priya","search","{\"query\":\"quote cents\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "hits": [
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [4,4],
+          "path": "src/quote.rs",
+          "repo": "example.test/acme/ledger",
+          "symbol": "Quote"
+         },
+         "refs": 2,
+         "scope": "code",
+         "score": 1.0,
+         "tier": 3
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [5,5],
+          "path": "src/lib.rs",
+          "repo": "example.test/acme/ledger",
+          "symbol": "quote"
+         },
+         "scope": "code",
+         "score": 0.8042
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [13,13],
+          "path": "src/lib.rs",
+          "repo": "example.test/acme/ledger",
+          "symbol": "MAX_CENTS"
+         },
+         "refs": 1,
+         "scope": "code",
+         "score": 0.5362,
+         "tier": 2
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [15,15],
+          "path": "src/quote.rs",
+          "repo": "example.test/acme/ledger",
+          "symbol": "Quote.entry"
+         },
+         "refs": 1,
+         "scope": "code",
+         "score": 0.1778,
+         "tier": 3
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [9,9],
+          "path": "src/quote.rs",
+          "repo": "example.test/acme/ledger"
+         },
+         "scope": "code",
+         "score": 0.1
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [12,12],
+          "path": "src/lib.rs",
+          "repo": "example.test/acme/ledger"
+         },
+         "scope": "code",
+         "score": 0.0804
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [19,19],
+          "path": "src/quote.rs",
+          "repo": "example.test/acme/ledger",
+          "symbol": "total"
+         },
+         "scope": "code",
+         "score": 0.08
+        },
+        {
+         "loc": {
+          "commit": "e36744bc59d6568198065664ecba391524eb0cc4",
+          "lines": [20,20],
+          "path": "src/quote.rs",
+          "repo": "example.test/acme/ledger",
+          "symbol": "total"
+         },
+         "scope": "code",
+         "score": 0.0667
+        }
+       ],
+       "more": false,
+       "unindexed": {"repos":["example.test/acme/unfetched"]},
+       "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "the size limit changes",
+   "root": "org",
+   "git": true,
+   "steps": [
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 23,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 21,
+           "moved": true,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": null,
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":1,"not_utf8":1,"oversize":1}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 13,
+         "refs": [
+          {
+           "files": 13,
+           "moved": true,
+           "new_head": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/services",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": false,
+         "error": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/unfetched",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":12,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "[index]",
+      "max_text_bytes = 400",
+      "[[repo]]",
+      "url = \"https://example.test/acme/ledger.git\"",
+      "[people.alex]",
+      "teams = [\"platform\"]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 20,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":0,"not_utf8":1,"oversize":8}
+        }
+       ],
+       "vault": {"defects":10,"drifted":14,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "history",
+      "{\"op\":\"log\",\"repo\":[\"example.test/acme/ledger\"],\"path\":\"src/quote.rs\",\"symbol\":\"Quote.total\"}"
+     ],
+     "expect": {"exit":0,"json":{"commits":[],"more":false}}
+    },
+    {
+     "run": ["call","--root","r","search","{\"query\":\"fn\",\"scope\":[\"code\"],\"group_by\":\"path\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "groups": [
+        {"count":1,"key":"src/account/history.rs"},
+        {"count":1,"key":"src/refund.rs"},
+        {"count":1,"key":"tests/balance.rs"}
+       ],
+       "more": false
+      }
+     }
+    },
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":10,"drifted":14,"lines":55,"notes":21,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "nothing configured",
+   "steps": [
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "files": "work/r",
+     "expect": {
+      "exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "cloned over HTTP, fetched, moved",
+   "git": true,
+   "steps": [
+    {"upstream":"web"},
+    {"git":["update-ref","refs/heads/main","9108db4c160e407fe4195da14b4ac187904b628d~1"],"in":"up/web.git","expect":""},
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "",
+      "[fetch]",
+      "poll_seconds = 3600",
+      "",
+      "[[repo]]",
+      "url = \"{git}/web.git\"",
+      "id  = \"example.test/acme/web\"",
+      "",
+      "[people.dan]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": true,
+         "error": null,
+         "fetched": true,
+         "missing_refs": [],
+         "new_blobs": 7,
+         "refs": [
+          {
+           "files": 7,
+           "moved": true,
+           "new_head": "1373fc81f1556fe4587b811a5d31b4e4ad1ba09a",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": true,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "1373fc81f1556fe4587b811a5d31b4e4ad1ba09a",
+           "old_head": "1373fc81f1556fe4587b811a5d31b4e4ad1ba09a",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "read",
+      "{\"repo\":\"example.test/acme/web\",\"path\":\"package.json\",\"lines\":[1,3]}"
+     ],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "loc": {
+        "commit": "1373fc81f1556fe4587b811a5d31b4e4ad1ba09a",
+        "lines": [1,3],
+        "path": "package.json",
+        "repo": "example.test/acme/web"
+       },
+       "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.4.0\",\n",
+       "truncated": false
+      }
+     }
+    },
+    {"git":["update-ref","refs/heads/main","9108db4c160e407fe4195da14b4ac187904b628d"],"in":"up/web.git","expect":""},
+    {
+     "run": ["sync","--root","r","--no-fetch"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "1373fc81f1556fe4587b811a5d31b4e4ad1ba09a",
+           "old_head": "1373fc81f1556fe4587b811a5d31b4e4ad1ba09a",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": true,
+         "missing_refs": [],
+         "new_blobs": 2,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": "1373fc81f1556fe4587b811a5d31b4e4ad1ba09a",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 1,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "read",
+      "{\"repo\":\"example.test/acme/web\",\"path\":\"package.json\",\"lines\":[1,3]}"
+     ],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "loc": {
+        "commit": "9108db4c160e407fe4195da14b4ac187904b628d",
+        "lines": [1,3],
+        "path": "package.json",
+        "repo": "example.test/acme/web"
+       },
+       "text": "{\n  \"name\": \"@acme/web\",\n  \"version\": \"1.5.0\",\n",
+       "truncated": false
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:dan","status","{\"verbosity\":\"detailed\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "author": {
+        "actor": "person:dan",
+        "chain": ["person:dan"],
+        "id": "d1d35707",
+        "identity_trust": "local",
+        "kind": "human",
+        "origin": "record",
+        "owners": {}
+       },
+       "repos": [
+        {
+         "blobs": 8,
+         "checked_at": "{now}",
+         "commits": 4,
+         "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+         "indexed_at": "{now}",
+         "lag_seconds": 0,
+         "ref": "refs/heads/main",
+         "remote": "9108db4c160e407fe4195da14b4ac187904b628d",
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+         "symbols": 19,
+         "text_bytes": 2366
+        }
+       ],
+       "server": {
+        "agent": "dan",
+        "chain": ["person:dan"],
+        "identity_trust": "local",
+        "principal": "larkspur",
+        "role": "reader",
+        "schema": 1,
+        "vaults": ["org","person/dan"],
+        "version": "0.1.0",
+        "write_vaults": ["person/dan","org"]
+       },
+       "totals": {"behind":0,"max_lag_seconds":0,"repos":1},
+       "vault": {
+        "defects": 0,
+        "drifted": 0,
+        "lines": 0,
+        "notes": 0,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     }
+    },
+    {
+     "git": ["rev-parse","HEAD","refs/heads/main"],
+     "in": "work/r/mirrors/example.test/acme/web.git",
+     "expect": ["9108db4c160e407fe4195da14b4ac187904b628d","9108db4c160e407fe4195da14b4ac187904b628d",""]
+    }
+   ]
+  },
+  {
+   "name": "upstream deletes a branch and adds a tag",
+   "git": true,
+   "steps": [
+    {"upstream":"ledger"},
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "[[repo]]",
+      "url = \"{git}/ledger.git\"",
+      "id = \"example.test/acme/ledger\"",
+      "refs = [\"HEAD\", \"dev\"]",
+      "[people.dan]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": true,
+         "error": null,
+         "fetched": true,
+         "missing_refs": [],
+         "new_blobs": 23,
+         "refs": [
+          {
+           "files": 20,
+           "moved": true,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          },
+          {
+           "files": 21,
+           "moved": true,
+           "new_head": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+           "old_head": null,
+           "ref": "refs/heads/dev"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":1,"not_utf8":1,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {"git":["update-ref","-d","refs/heads/dev"],"in":"up/ledger.git","expect":""},
+    {"git":["tag","v9","v0.2.0"],"in":"up/ledger.git","expect":""},
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [
+        {
+         "cloned": false,
+         "error": null,
+         "fetched": true,
+         "missing_refs": ["dev"],
+         "new_blobs": 0,
+         "refs": [
+          {
+           "files": 0,
+           "moved": false,
+           "new_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "old_head": "e36744bc59d6568198065664ecba391524eb0cc4",
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 3,
+         "repo": "example.test/acme/ledger",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "git": ["for-each-ref","--format=%(refname) %(objectname)"],
+     "in": "work/r/mirrors/example.test/acme/ledger.git",
+     "expect": [
+      "refs/heads/main e36744bc59d6568198065664ecba391524eb0cc4",
+      "refs/tags/v0.1.0 4ed5de6df4c681b08518f5696b93ff80d32b64cd",
+      "refs/tags/v0.2.0 e36744bc59d6568198065664ecba391524eb0cc4",
+      "refs/tags/v9 e36744bc59d6568198065664ecba391524eb0cc4",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a remote that has no such repository",
+   "git": true,
+   "steps": [
+    {"upstream":"web"},
+    {
+     "file": "work/r/exograph.toml",
+     "text": [
+      "schema = 2",
+      "organisation = \"larkspur\"",
+      "",
+      "[fetch]",
+      "poll_seconds = 3600",
+      "",
+      "[[repo]]",
+      "url = \"{git}/none.git\"",
+      "id  = \"example.test/acme/none\"",
+      "",
+      "[[repo]]",
+      "url = \"{git}/web.git\"",
+      "id  = \"example.test/acme/web\"",
+      "",
+      "[people.dan]",
+      ""
+     ]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "ok": false,
+       "repos": [
+        {
+         "cloned": false,
+         "error": "git: git clone failed (exit status: 128): fatal: repository 'http://{git host}/none.git/' not found",
+         "fetched": false,
+         "missing_refs": [],
+         "new_blobs": 0,
+         "refs": [],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/none",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        },
+        {
+         "cloned": true,
+         "error": null,
+         "fetched": true,
+         "missing_refs": [],
+         "new_blobs": 8,
+         "refs": [
+          {
+           "files": 8,
+           "moved": true,
+           "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+           "old_head": null,
+           "ref": "refs/heads/main"
+          }
+         ],
+         "removed_blobs": 0,
+         "repo": "example.test/acme/web",
+         "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+        }
+       ],
+       "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     },
+     "differs": {
+      "why": "exo_tools/1",
+      "rewrite": {
+       "exit": 1,
+       "json": {
+        "ok": false,
+        "repos": [
+         {
+          "cloned": false,
+          "error": "git: HTTP 404: no repository at http://{git host}/none.git",
+          "fetched": false,
+          "missing_refs": [],
+          "new_blobs": 0,
+          "refs": [],
+          "removed_blobs": 0,
+          "repo": "example.test/acme/none",
+          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+         },
+         {
+          "cloned": true,
+          "error": null,
+          "fetched": true,
+          "missing_refs": [],
+          "new_blobs": 8,
+          "refs": [
+           {
+            "files": 8,
+            "moved": true,
+            "new_head": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "old_head": null,
+            "ref": "refs/heads/main"
+           }
+          ],
+          "removed_blobs": 0,
+          "repo": "example.test/acme/web",
+          "skipped": {"binary":0,"not_utf8":0,"oversize":0}
+         }
+        ],
+        "vault": {"defects":0,"drifted":0,"lines":0,"notes":0,"skipped":{"oversize":0,"unreadable":0}}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","read","{\"repo\":\"example.test/acme/none\",\"path\":\"x\"}"],
+     "expect": {
+      "exit": 1,
+      "json": {"error":{"code":"not_indexed","message":"repository example.test/acme/none has not been fetched yet"}},
+      "stderr": ["exograph: repository example.test/acme/none has not been fetched yet",""]
+     }
+    }
+   ]
+  }
+ ]
+}
