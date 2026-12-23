@@ -79,13 +79,14 @@ pub fn run(args: &[OsString], out: &mut dyn Write) -> Result<bool, String> {
     } else {
         false
     };
-    let survey = survey::survey(&plan, &work, &collection, &vault);
+    let limit = if options.full { usize::MAX } else { 20 };
+    let survey = survey::survey(&plan, &work, &collection, &vault, limit);
     let state = report::State {
         asked_to_copy: options.copy,
         wrote: write,
         manifest_changed: written,
         skip_refused: options.skip_refused,
-        limit: if options.full { usize::MAX } else { 20 },
+        limit,
     };
     out.write_all(report::report(&plan, &work, &survey, &state).as_bytes())
         .map_err(|e| format!("cannot print the report: {e}"))?;

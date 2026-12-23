@@ -8,7 +8,7 @@ use exograph::util::unsafe_in_a_line;
 
 use super::copy::{MANIFEST, Outcome, Work};
 use super::plan::Plan;
-use super::survey::{Construct, Link, Place, Survey, Trouble};
+use super::survey::{Construct, Listed, Survey, Trouble};
 
 pub struct State {
     pub asked_to_copy: bool,
@@ -65,19 +65,19 @@ pub fn report(plan: &Plan, work: &Work, survey: &Survey, state: &State) -> Strin
     links(&mut out, &survey.links);
     constructs(&mut out, plan, &survey.constructs);
 
-    if !plan.ambiguous_titles.is_empty() {
+    if survey.titles.total > 0 {
         out.heading(
             "Notes that share a title",
             "Ask for these by path; the title alone does not say which is meant.",
         );
-        out.list(plan.ambiguous_titles.iter().map(|paths| list_of(paths)));
+        out.listed(&survey.titles);
     }
-    if !survey.unread.is_empty() {
+    if survey.unread.total > 0 {
         out.heading(
             "Not checked for links",
             "These changed or went away while the report was made.",
         );
-        out.list(survey.unread.iter().map(|source| shown(source)));
+        out.listed(&survey.unread);
     }
 
     out.heading("Next", "");
@@ -108,10 +108,15 @@ fn exclusions(out: &mut Out, plan: &Plan) {
         "Left out",
         "Exograph would not read these, so they are not copied.",
     );
-    let mut by_reason: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut by_reason: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for ignored in &plan.ignored {
         let sources = by_reason.entry(&ignored.reason).or_default();
-        sources.push(&ignored.source);
+        // Two names that are not UTF-8 can read the same; their bytes do not.
+        let bytes = ignored
+            .source_hex
+            .as_ref()
+            .map(|hex| format!(" (bytes {})", shown(hex)));
+        sources.push(shown(&ignored.source) + &bytes.unwrap_or_default());
     }
     for (reason, sources) in by_reason {
         let words = match reason {
@@ -127,11 +132,11 @@ fn exclusions(out: &mut Out, plan: &Plan) {
             other => other,
         };
         out.line(&format!("{} ({}):", shown(words), sources.len()));
-        out.list(sources.into_iter().map(shown));
+        out.list(sources.into_iter());
     }
 }
 
-fn links(out: &mut Out, links: &[Link]) {
+fn links(out: &mut Out, links: &BTreeMap<Trouble, Listed>) {
     if links.is_empty() {
         return;
     }
@@ -139,41 +144,19 @@ fn links(out: &mut Out, links: &[Link]) {
         "Links that need care",
         "The text is copied as it is. These links lead to no note, or not where they did.",
     );
-    type Kind = fn(&Trouble) -> bool;
-    let kinds: [(&str, Kind); 4] = [
-        (
-            "Nothing in the collection or the vault has this name",
-            |t| matches!(t, Trouble::Nothing),
-        ),
-        ("The file is not copied", |t| {
-            matches!(t, Trouble::LeftOut(_))
-        }),
-        (
-            "The note is copied, but its name for Exograph is another",
-            |t| matches!(t, Trouble::OtherName(_)),
-        ),
-        ("Several notes have this name; the first is taken", |t| {
-            matches!(t, Trouble::Several(_))
-        }),
-    ];
-    for (words, is_kind) in kinds {
-        let these: Vec<&Link> = links.iter().filter(|l| is_kind(&l.trouble)).collect();
-        if these.is_empty() {
-            continue;
-        }
-        out.line(&format!("{words} ({}):", these.len()));
-        out.list(these.into_iter().map(|link| {
-            let rest = match &link.trouble {
-                Trouble::Nothing => String::new(),
-                Trouble::LeftOut(path) | Trouble::OtherName(path) => format!(" -> {}", shown(path)),
-                Trouble::Several(paths) => format!(" -> {}", list_of(paths)),
-            };
-            format!("{} {}{rest}", at(&link.place), shown(&link.text))
-        }));
+    for (trouble, listed) in links {
+        let words = match trouble {
+            Trouble::Nothing => "Nothing in the collection or the vault has this name",
+            Trouble::LeftOut => "The file is not copied",
+            Trouble::OtherName => "The note is there, but its name for Exograph is another",
+            Trouble::Several => "Several notes have this name; the first is taken",
+        };
+        out.line(&format!("{words} ({}):", listed.total));
+        out.listed(listed);
     }
 }
 
-fn constructs(out: &mut Out, plan: &Plan, found: &BTreeMap<Construct, Vec<Place>>) {
+fn constructs(out: &mut Out, plan: &Plan, found: &BTreeMap<Construct, Listed>) {
     let boards: Vec<&str> = plan
         .ignored
         .iter()
@@ -187,7 +170,7 @@ fn constructs(out: &mut Out, plan: &Plan, found: &BTreeMap<Construct, Vec<Place>
         "Obsidian features that do not work here",
         "Every note keeps them, byte for byte, as plain text you can search.",
     );
-    for (construct, places) in found {
+    for (construct, listed) in found {
         let words = match construct {
             Construct::Embed => {
                 "Embeds ![[...]]: the embedded note or picture is not shown in place"
@@ -205,8 +188,8 @@ fn constructs(out: &mut Out, plan: &Plan, found: &BTreeMap<Construct, Vec<Place>
             Construct::Field => "Dataview fields key:: value: no meaning beyond their text",
             Construct::Callout => "Callouts > [!note]: an ordinary quotation",
         };
-        out.line(&format!("{words} ({}):", places.len()));
-        out.list(places.iter().map(at));
+        out.line(&format!("{words} ({}):", listed.total));
+        out.listed(listed);
     }
     if !boards.is_empty() {
         out.line(&format!(
@@ -217,18 +200,9 @@ fn constructs(out: &mut Out, plan: &Plan, found: &BTreeMap<Construct, Vec<Place>
     }
 }
 
-fn at(place: &Place) -> String {
-    format!("{}:{}", shown(&place.source), place.line)
-}
-
-fn list_of(paths: &[String]) -> String {
-    let paths: Vec<String> = paths.iter().map(|path| shown(path)).collect();
-    paths.join(", ")
-}
-
 /// Names and links come from files: what could move the cursor or reorder the line is
 /// written as an escape.
-fn shown(text: &str) -> String {
+pub fn shown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if unsafe_in_a_line(c) {
@@ -258,6 +232,13 @@ impl Out {
         }
     }
 
+    fn listed(&mut self, listed: &Listed) {
+        for entry in &listed.first {
+            self.line(&format!("  - {entry}"));
+        }
+        self.more(listed.total - listed.first.len());
+    }
+
     fn list(&mut self, entries: impl Iterator<Item = String>) {
         let mut left_out = 0;
         for (i, entry) in entries.enumerate() {
@@ -267,6 +248,10 @@ impl Out {
                 left_out += 1;
             }
         }
+        self.more(left_out);
+    }
+
+    fn more(&mut self, left_out: usize) {
         if left_out > 0 {
             self.line(&format!("  ... and {left_out} more; --full lists them"));
         }

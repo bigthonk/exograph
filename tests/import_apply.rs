@@ -14,6 +14,14 @@ use exograph::store::testkit::{AGENT, TestRoot};
 use exograph::util::sha256_hex;
 use serde_json::{Value, json};
 
+// The steps of the example, for what happens between them.
+#[path = "../examples/import/apply/copy.rs"]
+#[expect(dead_code, reason = "these tests use only part of it")]
+mod copy;
+#[path = "../examples/import/apply/plan.rs"]
+#[expect(dead_code, reason = "these tests use only part of it")]
+mod plan;
+
 const PARAGRAPH: &str = "The heron counts at Quillmere doubled after the sluice was repaired.";
 
 /// A collection of an invented notebook and a root whose vault `person/alex` is empty.
@@ -97,6 +105,21 @@ impl Desk {
         assert_eq!(before, snapshot(&self.vault));
     }
 
+    /// Runs the example, expecting it to stop with `why` and write nothing.
+    fn fails(&self, why: &str) {
+        let before = snapshot(&self.vault);
+        let error = self.apply(&["--copy"]).unwrap_err();
+        assert!(error.contains(why), "{why:?} is not in:\n{error}");
+        assert_eq!(before, snapshot(&self.vault));
+    }
+
+    /// Where the copy of a file is until it is whole.
+    fn temporary(&self, rel: &str) -> PathBuf {
+        let sum = sha256_hex(&fs::read(self.collection.join(rel)).unwrap());
+        self.imported(rel)
+            .with_file_name(format!(".import-{}.tmp", &sum[..16]))
+    }
+
     fn imported(&self, rel: &str) -> PathBuf {
         self.vault.join("sources/notebook").join(rel)
     }
@@ -158,7 +181,7 @@ fn write(path: &Path, text: &str) {
 }
 
 /// Everything about the entries under `dir` that a write could change.
-fn snapshot(dir: &Path) -> BTreeMap<PathBuf, (u64, u32, i64, i64, Vec<u8>)> {
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, (u64, u32, [i64; 4], Vec<u8>)> {
     let mut found = BTreeMap::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(path) = pending.pop() {
@@ -169,8 +192,9 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, (u64, u32, i64, i64, Vec<u8>)> {
         } else if meta.is_file() {
             bytes = fs::read(&path).unwrap();
         }
-        let times = (meta.mtime_nsec(), meta.ctime_nsec());
-        found.insert(path, (meta.ino(), meta.mode(), times.0, times.1, bytes));
+        let modified = [meta.mtime(), meta.mtime_nsec()];
+        let times = [modified[0], modified[1], meta.ctime(), meta.ctime_nsec()];
+        found.insert(path, (meta.ino(), meta.mode(), times, bytes));
     }
     found
 }
@@ -289,7 +313,11 @@ fn a_retry_ends_as_an_import_that_was_not_stopped() {
             let text = fs::read_to_string(desk.collection.join(source)).unwrap();
             write(&desk.imported(source), &text);
         }
-        write(&desk.imported("field/.import-apply.tmp"), "half a no");
+        // What was being written, or had just been put in place.
+        let last = sources[done.min(sources.len() - 1)];
+        let text = fs::read_to_string(desk.collection.join(last)).unwrap();
+        let written = if done == sources.len() { text.len() } else { 7 };
+        write(&desk.temporary(last), &text[..written]);
         desk.copy();
         assert_eq!(contents(&whole.vault), contents(&desk.vault), "{done} done");
     }
@@ -369,11 +397,33 @@ fn a_link_in_the_vault_is_not_followed() {
     desk.plan();
     let outside = desk.root.with_file_name("outside");
     fs::create_dir(&outside).unwrap();
-    symlink(&outside, desk.vault.join("sources")).unwrap();
-    desk.refuses("\"sources\" in the vault is not a plain directory");
-    let (_, accepted) = desk.apply(&["--copy", "--skip-refused"]).unwrap();
-    assert!(!accepted);
-    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    // What a run removes from a directory of its own must stay in this one.
+    let mine = desk.temporary("index.md");
+    write(
+        &outside.join("notebook").join(mine.file_name().unwrap()),
+        "",
+    );
+    write(&outside.join("notebook/import-manifest.json"), "not one");
+    let before = snapshot(&outside);
+    for (link, target) in [
+        ("sources", outside.clone()),
+        ("sources/notebook", outside.join("notebook")),
+    ] {
+        let link = desk.vault.join(link);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(&target, &link).unwrap();
+        desk.refuses("in the vault is not a plain directory");
+        let (_, accepted) = desk.apply(&["--copy", "--skip-refused"]).unwrap();
+        assert!(!accepted);
+        assert_eq!(before, snapshot(&outside));
+        fs::remove_file(&link).unwrap();
+    }
+    // The vault itself is not reached through one either.
+    let alias = desk.root.with_file_name("alias");
+    symlink(&desk.root, &alias).unwrap();
+    let mut desk = desk;
+    desk.vault = alias.join("vaults/person/alex");
+    desk.fails("reached without symbolic links");
 }
 
 #[test]
@@ -490,7 +540,7 @@ fn the_report_names_links_that_lead_nowhere() {
     );
     let moved = "sources/notebook/field/";
     assert_eq!(
-        section(&report, "The note is copied, but"),
+        section(&report, "The note is there, but"),
         [
             format!("index.md:2 [[field/Sluice log]] -> {moved}Sluice log.md"),
             format!("links.md:2 [[field/Herons]] -> {moved}Herons.md"),
@@ -558,4 +608,219 @@ fn a_long_list_is_cut_unless_asked_for() {
     );
     let (full, _) = desk.apply(&["--full"]).unwrap();
     assert_eq!(section(&full, "Nothing in the collection").len(), 26);
+}
+
+#[test]
+fn a_file_with_the_name_of_a_temporary_one_is_not_removed() {
+    let desk = Desk::new();
+    desk.plan();
+    let temp = desk.temporary("index.md");
+    write(&temp, "somebody's own");
+    desk.refuses("a file this program did not write");
+    let (_, accepted) = desk.apply(&["--copy", "--skip-refused"]).unwrap();
+    assert!(!accepted);
+    assert_eq!(fs::read_to_string(&temp).unwrap(), "somebody's own");
+    assert!(!desk.imported("index.md").exists());
+    // Nor beside a note that is already in place.
+    fs::copy(desk.collection.join("index.md"), desk.imported("index.md")).unwrap();
+    desk.copy();
+    assert_eq!(fs::read_to_string(&temp).unwrap(), "somebody's own");
+}
+
+#[test]
+fn a_manifest_of_another_kind_stops_the_import() {
+    let desk = Desk::new();
+    desk.plan();
+    desk.copy();
+    desk.write("new.md", "# New\n");
+    desk.plan();
+    let path = desk.imported("import-manifest.json");
+    let good = fs::read_to_string(&path).unwrap();
+    for (bad, why) in [
+        (
+            good.replace("\"version\": 1", "\"version\": 2"),
+            "version 2",
+        ),
+        (
+            good.replace("\"sources/notebook\"", "\"sources/x\""),
+            "sources/x",
+        ),
+        ("{".to_string(), "not a manifest"),
+    ] {
+        assert_ne!(bad, good);
+        fs::write(&path, bad).unwrap();
+        desk.fails(why);
+    }
+    // A good one, but reached through a link; a directory; a pipe, which is not waited on.
+    fs::remove_file(&path).unwrap();
+    let away = desk.root.with_file_name("away.json");
+    fs::write(&away, &good).unwrap();
+    symlink(&away, &path).unwrap();
+    desk.fails("something other than a file");
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    desk.fails("something other than a file");
+    fs::remove_dir(&path).unwrap();
+    let made = Command::new("mkfifo").arg(&path).status().unwrap();
+    assert!(made.success());
+    desk.fails("something other than a file");
+}
+
+#[test]
+fn a_directory_cannot_take_the_name_of_the_manifest() {
+    for name in ["import-manifest.json", "Import-Manifest.JSON"] {
+        let desk = Desk::new();
+        desk.write(&format!("{name}/chapter.md"), "# Chapter\n");
+        desk.plan();
+        desk.refuses("is the name of the import's own record");
+        for _ in 0..2 {
+            let (report, _) = desk.apply(&["--copy", "--skip-refused"]).unwrap();
+            assert!(report.starts_with("IMPORTED"), "{report}");
+            assert!(desk.imported("import-manifest.json").is_file());
+        }
+    }
+}
+
+#[test]
+fn an_edited_plan_does_not_bring_two_spellings_of_a_name() {
+    let desk = Desk::new();
+    desk.write("Field/other.md", "# Other\n");
+    if desk.collection.join("Field/Herons.md").exists() {
+        return; // This file system holds the two to be one.
+    }
+    let mut plan = desk.plan();
+    for file in plan["files"].as_array_mut().unwrap() {
+        file["status"] = json!("copy");
+        file.as_object_mut().unwrap().remove("reason");
+    }
+    fs::write(&desk.plan, plan.to_string()).unwrap();
+    desk.refuses("Field/other.md: its name differs only in letter case");
+    desk.refuses("field/Herons.md: its name differs only in letter case");
+}
+
+#[test]
+fn a_file_in_place_of_a_directory_is_refused_in_the_report() {
+    let desk = Desk::new();
+    write(&desk.vault.join("sources"), "a file");
+    // The planner calls these blocked; an older plan does not.
+    let mut plan = desk.plan();
+    desk.refuses("index.md: something else is in the way");
+    for file in plan["files"].as_array_mut().unwrap() {
+        file["status"] = json!("copy");
+    }
+    fs::write(&desk.plan, plan.to_string()).unwrap();
+    desk.refuses("index.md: \"sources\" in the vault is not a plain directory");
+}
+
+/// Between the check and the copy, an original changes and a file appears in the vault.
+#[test]
+fn both_sides_are_looked_at_again_while_copying() {
+    let desk = Desk::new();
+    desk.plan();
+    let text = fs::read_to_string(&desk.plan).unwrap();
+    let plan = plan::Plan::parse(&text).unwrap();
+    let (collection, vault) = copy::directories(&desk.collection, &desk.vault).unwrap();
+    let work = copy::check(&plan, &collection, &vault).unwrap();
+    assert_eq!(work.refused(), 0);
+
+    write(&desk.imported("index.md"), "# Mine\n");
+    let error = copy::copy(&plan, &work, &collection, &vault).unwrap_err();
+    assert!(error.contains("a file appeared in the vault"), "{error}");
+    let mine = fs::read_to_string(desk.imported("index.md")).unwrap();
+    assert_eq!(mine, "# Mine\n");
+    assert!(!desk.temporary("index.md").exists());
+    fs::remove_file(desk.imported("index.md")).unwrap();
+
+    desk.write("index.md", "# Index\nChanged meanwhile.\n");
+    let work = copy::check(&plan, &collection, &vault).unwrap();
+    assert_eq!(work.refused(), 1);
+    let desk = Desk::new();
+    desk.plan();
+    let (collection, vault) = copy::directories(&desk.collection, &desk.vault).unwrap();
+    let work = copy::check(&plan, &collection, &vault).unwrap();
+    desk.write("index.md", "# Index\nChanged meanwhile.\n");
+    let error = copy::copy(&plan, &work, &collection, &vault).unwrap_err();
+    assert!(
+        error.contains("it changed since the plan was made"),
+        "{error}"
+    );
+    assert!(!desk.imported("index.md").exists());
+    // Planning again goes on from there.
+    desk.plan();
+    desk.copy();
+    assert_eq!(
+        fs::read(desk.imported("index.md")).unwrap(),
+        fs::read(desk.collection.join("index.md")).unwrap()
+    );
+}
+
+#[test]
+fn the_report_tells_an_old_version_from_an_imported_note() {
+    let desk = Desk::new();
+    write(
+        &desk.imported("field/Herons.md"),
+        "# Heron survey\nAn older one.\n",
+    );
+    desk.write(
+        "links.md",
+        "[[Herons|Quillmere gossip]] [[field/Herons]] [a](field/Herons.md)\n\
+         [[sluice LOG]] ![[Nobody|more gossip]]\n",
+    );
+    desk.plan();
+    let (report, _) = desk.apply(&["--skip-refused"]).unwrap();
+    assert_eq!(
+        section(&report, "The file is not copied"),
+        [
+            "index.md:2 [[Herons]] -> field/Herons.md",
+            "links.md:1 [[Herons]] -> field/Herons.md",
+            "links.md:1 [[field/Herons]] -> field/Herons.md",
+            "links.md:1 field/Herons.md -> field/Herons.md",
+        ]
+    );
+    let sluice = "sources/notebook/field/Sluice log.md";
+    assert_eq!(
+        section(&report, "The note is there, but"),
+        [
+            format!("index.md:2 [[field/Sluice log]] -> {sluice}"),
+            format!("links.md:2 [[sluice LOG]] -> {sluice}"),
+        ]
+    );
+    assert_eq!(
+        section(&report, "Nothing in the collection"),
+        ["links.md:2 ![[Nobody]]"]
+    );
+    assert!(!report.contains("gossip"), "a note is quoted:\n{report}");
+}
+
+#[test]
+fn a_title_that_differs_only_in_case_is_found() {
+    let desk = Desk::new();
+    desk.write("links.md", "[[heron SURVEY]]\n");
+    desk.plan();
+    let (report, _) = desk.apply(&[]).unwrap();
+    assert!(
+        section(&report, "The note is there, but")
+            .contains(&"links.md:1 [[heron SURVEY]] -> sources/notebook/field/Herons.md"),
+        "{report}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn names_that_are_not_utf_8_are_told_apart() {
+    use std::os::unix::ffi::OsStrExt;
+    let desk = Desk::new();
+    for name in [b"\xff.md", b"\xfe.md"] {
+        let path = desk.collection.join(std::ffi::OsStr::from_bytes(name));
+        fs::write(path, "").unwrap();
+    }
+    desk.plan();
+    let (report, _) = desk.apply(&[]).unwrap();
+    assert_eq!(
+        section(&report, "The name is not UTF-8"),
+        [
+            "\u{fffd}.md (bytes fe2e6d64)",
+            "\u{fffd}.md (bytes ff2e6d64)"
+        ]
+    );
 }

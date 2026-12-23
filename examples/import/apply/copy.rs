@@ -18,9 +18,6 @@ pub const MAX_NOTE_BYTES: u64 = 8 * 1024 * 1024;
 /// and no note of a collection can have its name.
 pub const MANIFEST: &str = "import-manifest.json";
 
-/// What a file is called until it is whole. The server does not read it either.
-const TEMPORARY: &str = ".import-apply.tmp";
-
 /// What happens to one file of the plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -69,15 +66,22 @@ fn at(path: &Path, e: &io::Error) -> String {
     format!("{}: {e}", path.display())
 }
 
-/// The two directories, as absolute paths without links, when they can be used together.
+/// The two directories, as absolute paths, when they can be used together. A link
+/// anywhere in either is refused, as the planner refuses it.
 pub fn directories(collection: &Path, vault: &Path) -> Result<(PathBuf, PathBuf), String> {
     let plain = |path: &Path| {
-        let absolute = std::path::absolute(path).map_err(|e| at(path, &e))?;
-        let meta = fs::symlink_metadata(&absolute).map_err(|e| at(path, &e))?;
-        if !meta.is_dir() {
-            return Err(format!("{} is not a plain directory", path.display()));
+        let mut dir = PathBuf::new();
+        for part in path.components() {
+            dir.push(part);
+            let meta = fs::symlink_metadata(&dir).map_err(|e| at(path, &e))?;
+            if !meta.is_dir() {
+                return Err(format!(
+                    "{} is not a plain directory, reached without symbolic links",
+                    path.display()
+                ));
+            }
         }
-        absolute.canonicalize().map_err(|e| at(path, &e))
+        dir.canonicalize().map_err(|e| at(path, &e))
     };
     let (collection, vault) = (plain(collection)?, plain(vault)?);
     if collection.starts_with(&vault) || vault.starts_with(&collection) {
@@ -112,28 +116,47 @@ pub fn lock(vault: &Path) -> Result<File, String> {
 /// Decides what happens to each file, from the files as they are now. The plan's word
 /// that a file can be copied is not taken: both sides may have changed since.
 pub fn check(plan: &Plan, collection: &Path, vault: &Path) -> Result<Work, String> {
-    let manifest = read_manifest(plan, vault)?;
     let mut listings = Listings::default();
+    let manifest = read_manifest(plan, vault, &mut listings)?;
+    let mut spellings: HashMap<String, BTreeSet<&str>> = HashMap::new();
+    for prefix in plan.files.iter().flat_map(|f| prefixes(&f.destination)) {
+        spellings.entry(fold(prefix)).or_default().insert(prefix);
+    }
     let mut outcomes = Vec::with_capacity(plan.files.len());
     for file in &plan.files {
-        outcomes.push(match file.status {
-            Status::CaseCollision => refused(format!(
-                "its name differs only in letter case or accents from another file ({}); rename one of them and plan again",
-                file.reason.as_deref().unwrap_or("see the plan")
-            )),
-            Status::Blocked => refused(format!(
+        // The planner says so too, unless its plan was edited.
+        let twice = prefixes(&file.destination).any(|p| spellings[&fold(p)].len() > 1);
+        let first = file.source.split('/').next().unwrap_or_default();
+        let takes_manifest = fold(first) == fold(MANIFEST);
+        outcomes.push(if twice || file.status == Status::CaseCollision {
+            refused(format!(
+                "its name differs only in letter case or Unicode form from another ({}); rename one of them and plan again",
+                file.reason.as_deref().unwrap_or("both are in the plan")
+            ))
+        } else if file.status == Status::Blocked {
+            refused(format!(
                 "something else is in the way ({})",
                 file.reason.as_deref().unwrap_or("see the plan")
-            )),
-            Status::Copy | Status::Identical | Status::Changed => {
-                match read_source(file, collection) {
-                    Ok(_) => destination(file, vault, &manifest, &mut listings)?,
-                    Err(why) => refused(why),
-                }
+            ))
+        } else if takes_manifest {
+            refused(format!(
+                "{MANIFEST} is the name of the import's own record; rename the directory and plan again"
+            ))
+        } else {
+            match read_source(file, collection) {
+                Ok(bytes) => destination(file, &bytes, vault, &manifest, &mut listings)?,
+                Err(why) => refused(why),
             }
         });
     }
     Ok(Work { outcomes, manifest })
+}
+
+/// Each directory of a path, from the top, and then the path itself.
+fn prefixes(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/')
+        .map(|(i, _)| &path[..i])
+        .chain([path])
 }
 
 fn refused(why: impl Into<String>) -> Outcome {
@@ -173,9 +196,10 @@ pub fn read_source(file: &PlannedFile, collection: &Path) -> Result<Vec<u8>, Str
     Ok(bytes)
 }
 
-/// What the vault holds where `file` would go.
+/// What the vault holds where `file`, whose bytes are given, would go.
 fn destination(
     file: &PlannedFile,
+    bytes: &[u8],
     vault: &Path,
     manifest: &Manifest,
     listings: &mut Listings,
@@ -187,37 +211,74 @@ fn destination(
             "an earlier import copied another version of it, and sources never change; to keep both, plan under another name",
         ));
     }
+    let path = vault.join(&file.destination);
+    match spot(vault, &file.destination, listings)? {
+        Spot::Taken(why) | Spot::NoWay(why) => Ok(refused(why)),
+        Spot::File(size) => {
+            // The size first, so that a huge file is not read to be refused.
+            if size == file.size && fs::read(&path).map_err(|e| at(&path, &e))? == bytes {
+                Ok(Outcome::Present)
+            } else {
+                Ok(refused(
+                    "the vault already has a file there with other content, and sources never change; to keep both, plan under another name",
+                ))
+            }
+        }
+        Spot::Free => {
+            let temp = temporary(&path, &file.sha256);
+            match leftover(&temp, bytes) {
+                Ok(_) => Ok(Outcome::Copy),
+                Err(e) => Ok(refused(at(&temp, &e))),
+            }
+        }
+    }
+}
+
+/// What is at a path of the vault.
+enum Spot {
+    Free,
+    /// An ordinary file of this size, reached through ordinary directories.
+    File(u64),
+    /// Something else, and what.
+    Taken(String),
+    /// A directory on the way is not one, or is spelled another way.
+    NoWay(String),
+}
+
+fn spot(vault: &Path, rel: &str, listings: &mut Listings) -> Result<Spot, String> {
     let mut path = vault.to_path_buf();
-    let mut parts = file.destination.split('/').peekable();
+    let mut parts = rel.split('/').peekable();
     while let Some(part) = parts.next() {
         if let Some(other) = listings.other_spelling(&path, part)? {
-            return Ok(refused(format!(
-                "the vault has {other:?} where this needs {part:?}: the names differ only in letter case or accents"
-            )));
+            let why = format!(
+                "the vault has {other:?} where this needs {part:?}: the names differ only in letter case or Unicode form"
+            );
+            return Ok(if parts.peek().is_none() {
+                Spot::Taken(why)
+            } else {
+                Spot::NoWay(why)
+            });
         }
         path.push(part);
         let meta = match fs::symlink_metadata(&path) {
             Ok(meta) => meta,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Outcome::Copy),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Spot::Free),
             Err(e) => return Err(at(&path, &e)),
         };
-        if parts.peek().is_some() {
-            if !meta.is_dir() {
-                return Ok(refused(format!(
-                    "{part:?} in the vault is not a plain directory"
-                )));
-            }
-        } else if !meta.is_file() {
-            return Ok(refused("the vault has something other than a file there"));
-        } else if meta.len() != file.size
-            || sha256_hex(&fs::read(&path).map_err(|e| at(&path, &e))?) != file.sha256
-        {
-            return Ok(refused(
-                "the vault already has a file there with other content, and sources never change; to keep both, plan under another name",
-            ));
+        if parts.peek().is_none() {
+            return Ok(if meta.is_file() {
+                Spot::File(meta.len())
+            } else {
+                Spot::Taken("the vault has something other than a file there".to_string())
+            });
+        }
+        if !meta.is_dir() {
+            return Ok(Spot::NoWay(format!(
+                "{part:?} in the vault is not a plain directory"
+            )));
         }
     }
-    Ok(Outcome::Present)
+    Ok(Spot::Free)
 }
 
 /// The names in the directories of the vault, by [`fold`], each directory read once.
@@ -266,68 +327,56 @@ fn fold(name: &str) -> String {
 /// when the manifest changed.
 ///
 /// Stopped at any moment, it leaves whole notes and at most one temporary file, which
-/// the server does not read. The next run removes that file, finds the notes in place,
-/// copies the rest and ends with the same files as a run that was never stopped.
+/// the server does not read. The next run of the same plan removes that file, finds the
+/// notes in place, copies the rest and ends with the same files as a run that was never
+/// stopped.
 pub fn copy(plan: &Plan, work: &Work, collection: &Path, vault: &Path) -> Result<bool, String> {
-    clear_leftovers(plan, work, vault)?;
     let mut done = 0;
     for (file, outcome) in plan.files.iter().zip(&work.outcomes) {
-        if *outcome == Outcome::Copy {
-            copy_one(file, collection, vault).map_err(|why| {
-                format!(
-                    "stopped at {:?}: {why}\n{done} files were copied before it. They are whole; run the same command again to go on.",
-                    file.source
-                )
-            })?;
-            done += 1;
-        }
+        let result = match outcome {
+            Outcome::Refused(_) => continue,
+            Outcome::Present => tidy(file, collection, vault),
+            Outcome::Copy => copy_one(file, collection, vault).inspect(|()| done += 1),
+        };
+        result.map_err(|why| {
+            format!(
+                "stopped at {:?}: {why}\n{done} files were copied before it, and they are whole. Run the same command again to go on; if a file of the collection changed, plan again first.",
+                file.source
+            )
+        })?;
     }
     write_manifest(plan, work, vault)
-}
-
-/// Removes the temporary file of a stopped run from every directory this run may write
-/// to. The vault is locked, so no other run is using one.
-fn clear_leftovers(plan: &Plan, work: &Work, vault: &Path) -> Result<(), String> {
-    let mut dirs = BTreeSet::from([vault.join(&plan.subtree)]);
-    for (file, outcome) in plan.files.iter().zip(&work.outcomes) {
-        // The directories of a refused file may be links to elsewhere.
-        if !matches!(outcome, Outcome::Refused(_)) {
-            let path = vault.join(&file.destination);
-            dirs.extend(path.parent().map(Path::to_path_buf));
-        }
-    }
-    for dir in dirs {
-        let temp = dir.join(TEMPORARY);
-        clear(&temp).map_err(|e| at(&temp, &e))?;
-    }
-    Ok(())
-}
-
-fn clear(temp: &Path) -> io::Result<()> {
-    match fs::remove_file(temp) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
 }
 
 fn copy_one(file: &PlannedFile, collection: &Path, vault: &Path) -> Result<(), String> {
     // Read and compared again: the file may have changed since it was checked.
     let bytes = read_source(file, collection)?;
     let target = vault.join(&file.destination);
-    let dir = make_dirs(vault, &file.destination)?;
+    make_dirs(vault, &file.destination)?;
     // Linking fails when anything is at the target, so no file is ever replaced.
-    let result = with_temporary(&dir, &bytes, |temp| fs::hard_link(temp, &target));
-    match result {
+    let place = |temp: &Path| fs::hard_link(temp, &target);
+    match with_temporary(&target, &file.sha256, &bytes, place) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            Err("a file appeared at its place in the vault".to_string())
+            Err(format!("a file appeared in the vault: {e}"))
         }
         other => other.map_err(|e| at(&target, &e)),
     }
 }
 
-/// The directory `destination` goes into, made where it is missing. A link on the way is
-/// refused, as it could lead out of the vault.
-fn make_dirs(vault: &Path, destination: &str) -> Result<PathBuf, String> {
+/// Removes the temporary file of a run that was stopped after it had placed `file`.
+fn tidy(file: &PlannedFile, collection: &Path, vault: &Path) -> Result<(), String> {
+    let temp = temporary(&vault.join(&file.destination), &file.sha256);
+    if fs::symlink_metadata(&temp).is_ok()
+        && let Ok(true) = leftover(&temp, &read_source(file, collection)?)
+    {
+        fs::remove_file(&temp).map_err(|e| at(&temp, &e))?;
+    }
+    Ok(())
+}
+
+/// Makes the directories `destination` goes into where they are missing. A link on the
+/// way is refused, as it could lead out of the vault.
+fn make_dirs(vault: &Path, destination: &str) -> Result<(), String> {
     let mut dir = vault.to_path_buf();
     let (parents, _) = destination.rsplit_once('/').unwrap_or_default();
     for part in parents.split('/') {
@@ -343,27 +392,58 @@ fn make_dirs(vault: &Path, destination: &str) -> Result<PathBuf, String> {
             Err(e) => return Err(at(&dir, &e)),
         }
     }
-    Ok(dir)
+    Ok(())
 }
 
-/// Writes `bytes` to a temporary file in `dir`, lets `place` put it where it belongs,
-/// and flushes both to disk. One name serves every file, because the vault is locked: a
-/// file by that name is what a stopped run left.
+/// What the file for `target` is called until it is whole: a name beside it that the
+/// server does not read, made from the checksum of what it will hold.
+fn temporary(target: &Path, sha256: &str) -> PathBuf {
+    target.with_file_name(format!(".import-{}.tmp", &sha256[..16]))
+}
+
+/// Whether a stopped run left `temp`. A name is no proof of that, so its content is
+/// looked at: it is ours when it is the beginning of `bytes`, and then removing it loses
+/// nothing. Anything else with the name is an error, and stays.
+fn leftover(temp: &Path, bytes: &[u8]) -> io::Result<bool> {
+    let meta = match fs::symlink_metadata(temp) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if meta.is_file() && meta.len() <= bytes.len() as u64 && bytes.starts_with(&fs::read(temp)?) {
+        return Ok(true);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "a file this program did not write has the name it needs for a temporary file",
+    ))
+}
+
+/// Writes `bytes`, whose checksum is `sha256`, to a temporary file beside `target`, lets
+/// `place` put it there, and flushes both to disk. The vault is locked, so a file left
+/// by another run is not in use.
 fn with_temporary(
-    dir: &Path,
+    target: &Path,
+    sha256: &str,
     bytes: &[u8],
     place: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    let temp = dir.join(TEMPORARY);
-    clear(&temp)?;
+    let temp = temporary(target, sha256);
+    if leftover(&temp, bytes)? {
+        fs::remove_file(&temp)?;
+    }
     let mut file = new_private_file(&temp)?;
     let result = file
         .write_all(bytes)
         .and_then(|()| file.sync_all())
         .and_then(|()| place(&temp));
-    clear(&temp)?;
+    match fs::remove_file(&temp) {
+        // Renamed into place.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        removed => removed?,
+    }
     result?;
-    sync(dir)
+    target.parent().map_or(Ok(()), sync)
 }
 
 fn sync(dir: &Path) -> io::Result<()> {
@@ -375,25 +455,26 @@ fn sync(dir: &Path) -> io::Result<()> {
 // ---------------------------------------------------------------------------
 
 /// The manifest of the subtree, empty when there is none.
-fn read_manifest(plan: &Plan, vault: &Path) -> Result<Manifest, String> {
-    let path = vault.join(&plan.subtree).join(MANIFEST);
-    match fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Ok(Manifest {
-                version: 1,
-                subtree: plan.subtree.clone(),
-                files: BTreeMap::new(),
-            });
-        }
-        Err(e) => return Err(at(&path, &e)),
-        Ok(_) => {}
-    }
+fn read_manifest(plan: &Plan, vault: &Path, listings: &mut Listings) -> Result<Manifest, String> {
+    let empty = Manifest {
+        version: 1,
+        subtree: plan.subtree.clone(),
+        files: BTreeMap::new(),
+    };
+    let rel = format!("{}/{MANIFEST}", plan.subtree);
+    let path = vault.join(&rel);
     let unusable = |why: String| {
         format!(
             "{} is not a manifest this program wrote ({why}); move it away or plan under another name",
             path.display()
         )
     };
+    match spot(vault, &rel, listings)? {
+        // Every file is refused for the same reason, and says so.
+        Spot::Free | Spot::NoWay(_) => return Ok(empty),
+        Spot::Taken(why) => return Err(unusable(why)),
+        Spot::File(_) => {}
+    }
     let bytes = fs::read(&path).map_err(|e| at(&path, &e))?;
     let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|e| unusable(e.to_string()))?;
     if manifest.version != 1 || manifest.subtree != plan.subtree {
@@ -427,7 +508,8 @@ fn write_manifest(plan: &Plan, work: &Work, vault: &Path) -> Result<bool, String
     bytes.push(b'\n');
     let destination = format!("{}/{MANIFEST}", plan.subtree);
     let path = vault.join(&destination);
-    let dir = make_dirs(vault, &destination)?;
-    with_temporary(&dir, &bytes, |temp| fs::rename(temp, &path)).map_err(|e| at(&path, &e))?;
+    make_dirs(vault, &destination)?;
+    let place = |temp: &Path| fs::rename(temp, &path);
+    with_temporary(&path, &sha256_hex(&bytes), &bytes, place).map_err(|e| at(&path, &e))?;
     Ok(true)
 }

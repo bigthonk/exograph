@@ -14,8 +14,6 @@ pub struct Plan {
     pub subtree: String,
     pub files: Vec<PlannedFile>,
     pub ignored: Vec<Ignored>,
-    /// Vault paths of notes that would share a title.
-    pub ambiguous_titles: Vec<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,6 +43,8 @@ pub enum Status {
 pub struct Ignored {
     pub source: String,
     pub reason: String,
+    /// The bytes of a name that is not UTF-8, which `source` cannot give.
+    pub source_hex: Option<String>,
 }
 
 impl Plan {

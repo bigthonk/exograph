@@ -4,7 +4,7 @@
 //! This is a line scanner for a report, not a Markdown parser. It skips fenced and
 //! inline code, and knows wiki-links, inline links and link definitions.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -14,6 +14,7 @@ use regex::Regex;
 
 use super::copy::{MAX_NOTE_BYTES, Outcome, Work, read_source};
 use super::plan::Plan;
+use super::report::shown;
 
 static WIKI: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(!?)\[\[([^\[\]]+)\]\]").expect("the wiki-link pattern"));
@@ -51,88 +52,136 @@ pub enum Construct {
 }
 
 /// Why a link leads to no note, or not to the one it did.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Trouble {
     /// Nothing in the vault or the collection has the name.
     Nothing,
     /// It names a file of the collection that is not copied.
-    LeftOut(String),
-    /// Exograph finds the note only by this path.
-    OtherName(String),
+    LeftOut,
+    /// Exograph finds the note only by its path.
+    OtherName,
     /// Several notes have the name.
-    Several(Vec<String>),
+    Several,
 }
 
-/// A line of a note of the collection.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Place {
-    pub source: String,
-    pub line: usize,
-}
-
-pub struct Link {
-    pub place: Place,
-    /// As the note writes it.
-    pub text: String,
-    pub trouble: Trouble,
-}
-
+/// How many there are of something, and the first of them, as the report lists them: a
+/// large collection can have more than are worth keeping in memory.
 #[derive(Default)]
-pub struct Survey {
-    pub links: Vec<Link>,
-    pub constructs: BTreeMap<Construct, Vec<Place>>,
-    /// Files that could not be read again, so their links are not in the lists.
-    pub unread: Vec<String>,
+pub struct Listed {
+    pub total: usize,
+    pub first: Vec<String>,
 }
 
-/// Reads the notes the plan puts, or finds, in the vault.
-pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path) -> Survey {
-    let mut survey = Survey::default();
-    let mut names = Names::default();
-    names.add_vault(vault);
-    let mut notes = Vec::new();
-    for (file, outcome) in plan.files.iter().zip(&work.outcomes) {
-        if matches!(outcome, Outcome::Refused(_)) {
-            names.left_out.push(file.source.clone());
-            continue;
-        }
-        match read_source(file, collection) {
-            Ok(bytes) => {
-                names.add(&file.destination, &bytes);
-                notes.push((file, String::from_utf8_lossy(&bytes).into_owned()));
-            }
-            Err(_) => survey.unread.push(file.source.clone()),
+impl Listed {
+    fn push(&mut self, limit: usize, entry: impl FnOnce() -> String) {
+        self.total += 1;
+        if self.first.len() < limit {
+            self.first.push(entry());
         }
     }
-    names
-        .left_out
-        .extend(plan.ignored.iter().map(|i| i.source.clone()));
-    for (file, text) in &notes {
-        let found = scan(text);
+}
+
+/// Entries read `file:line`, and for a link its target and where that leads now.
+#[derive(Default)]
+pub struct Survey {
+    pub links: BTreeMap<Trouble, Listed>,
+    pub constructs: BTreeMap<Construct, Listed>,
+    /// Vault paths of notes that share a title, one of them imported.
+    pub titles: Listed,
+    /// Files that could not be read again, so their links are not in the lists.
+    pub unread: Listed,
+}
+
+/// Reads the notes the plan puts, or finds, in the vault, one at a time. At most `limit`
+/// entries of a kind are kept.
+pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path, limit: usize) -> Survey {
+    let mut survey = Survey::default();
+    let mut names = Names::default();
+    for (file, outcome) in plan.files.iter().zip(&work.outcomes) {
+        if matches!(outcome, Outcome::Refused(_)) {
+            names.leave_out(&file.source);
+            // The vault may hold an older version of it at this path.
+            names
+                .refused
+                .insert(file.destination.clone(), file.source.clone());
+        } else if let Ok(bytes) = read_source(file, collection) {
+            names.add(&file.destination, &bytes);
+            names.add_imported(&file.destination, &file.source);
+        } else {
+            survey.unread.push(limit, || shown(&file.source));
+        }
+    }
+    names.add_vault(vault);
+    for ignored in &plan.ignored {
+        names.leave_out(&ignored.source);
+    }
+    for paths in names.folded_titles.values() {
+        if paths.len() > 1 && paths.iter().any(|path| names.imported.contains(path)) {
+            survey.titles.push(limit, || list_of(paths, usize::MAX));
+        }
+    }
+    for file in &plan.files {
+        if !names.imported.contains(&file.destination) {
+            continue;
+        }
+        let Ok(bytes) = read_source(file, collection) else {
+            survey.unread.push(limit, || shown(&file.source));
+            continue;
+        };
+        let at = |line: usize| format!("{}:{line}", shown(&file.source));
+        let found = scan(&String::from_utf8_lossy(&bytes));
         for (line, construct) in found.constructs {
-            survey.constructs.entry(construct).or_default().push(Place {
-                source: file.source.clone(),
-                line,
-            });
+            let listed = survey.constructs.entry(construct).or_default();
+            listed.push(limit, || at(line));
         }
         for link in found.links {
-            let trouble = match &link.target {
-                Target::Wiki(target) => names.wiki(target, &plan.subtree),
+            let lead = match &link.target {
+                Target::Wiki(target) => names.wiki(target),
                 Target::Path(target) => names.path(target, &file.source, &plan.subtree),
             };
-            if let Some(trouble) = trouble {
-                survey.links.push(Link {
-                    place: Place {
-                        source: file.source.clone(),
-                        line: link.line,
-                    },
-                    text: link.text,
-                    trouble,
-                });
-            }
+            let (trouble, paths): (_, Vec<&String>) = match lead {
+                Lead::Note => continue,
+                Lead::Nothing => (Trouble::Nothing, Vec::new()),
+                Lead::LeftOut(source) => (Trouble::LeftOut, vec![source]),
+                Lead::OtherName(path) => (Trouble::OtherName, vec![path]),
+                Lead::Several(paths) => {
+                    // One entry of the report names a few of them.
+                    survey
+                        .links
+                        .entry(Trouble::Several)
+                        .or_default()
+                        .push(limit, || {
+                            format!(
+                                "{} {} -> {}",
+                                at(link.line),
+                                shown(&link.text),
+                                list_of(paths, 5)
+                            )
+                        });
+                    continue;
+                }
+            };
+            survey.links.entry(trouble).or_default().push(limit, || {
+                let mut entry = format!("{} {}", at(link.line), shown(&link.text));
+                for path in paths {
+                    entry += &format!(" -> {}", shown(path));
+                }
+                entry
+            });
         }
     }
     survey
+}
+
+fn list_of(paths: &BTreeSet<String>, most: usize) -> String {
+    let some: Vec<String> = paths.iter().take(most).map(|path| shown(path)).collect();
+    let more = paths.len() - some.len();
+    let rest = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    some.join(", ") + &rest
 }
 
 // ---------------------------------------------------------------------------
@@ -144,26 +193,59 @@ pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path) -> Surv
 #[derive(Default)]
 struct Names {
     paths: BTreeSet<String>,
-    titles: BTreeMap<String, BTreeSet<String>>,
-    stems: BTreeMap<String, BTreeSet<String>>,
-    /// Paths in the collection of what is not copied. A directory stands for all in it.
-    left_out: Vec<String>,
+    titles: HashMap<String, BTreeSet<String>>,
+    stems: HashMap<String, BTreeSet<String>>,
+    /// Titles in lower case. The `read` tool ignores case when no title matches exactly.
+    folded_titles: BTreeMap<String, BTreeSet<String>>,
+    /// The notes of `paths` that this import puts, or finds, in the vault.
+    imported: BTreeSet<String>,
+    /// The source of each refused file, by the path it would have had.
+    refused: HashMap<String, String>,
+    /// What Obsidian finds an imported note by: its path in the collection or the end of
+    /// one, with or without `.md`, in lower case. The value is its path in the vault.
+    by_obsidian: HashMap<String, String>,
+    /// The same for what is not copied; the value is the path in the collection.
+    left_out: HashMap<String, String>,
+}
+
+/// Where a link leads.
+enum Lead<'a> {
+    Note,
+    Nothing,
+    LeftOut(&'a String),
+    OtherName(&'a String),
+    Several(&'a BTreeSet<String>),
 }
 
 impl Names {
     fn add(&mut self, path: &str, bytes: &[u8]) {
         // The title rule is the same for both layers; as a source, no lines are parsed.
         let title = parse_note(&format!("sources/{path}"), bytes, &[]).title;
-        self.titles
-            .entry(title)
-            .or_default()
-            .insert(path.to_string());
         let stem = without_md(path.rsplit('/').next().unwrap_or(path));
-        self.stems
-            .entry(stem.to_string())
-            .or_default()
-            .insert(path.to_string());
-        self.paths.insert(path.to_string());
+        let path = path.to_string();
+        let folded = self.folded_titles.entry(title.to_lowercase()).or_default();
+        folded.insert(path.clone());
+        self.titles.entry(title).or_default().insert(path.clone());
+        let stems = self.stems.entry(stem.to_string()).or_default();
+        stems.insert(path.clone());
+        self.paths.insert(path);
+    }
+
+    fn add_imported(&mut self, path: &str, source: &str) {
+        self.imported.insert(path.to_string());
+        for name in obsidian_names(source) {
+            self.by_obsidian
+                .entry(name)
+                .or_insert_with(|| path.to_string());
+        }
+    }
+
+    fn leave_out(&mut self, source: &str) {
+        for name in obsidian_names(source) {
+            self.left_out
+                .entry(name)
+                .or_insert_with(|| source.to_string());
+        }
     }
 
     /// The notes already in the vault, by the server's file rules. What cannot be read
@@ -181,6 +263,7 @@ impl Names {
                     pending.push((entry.path(), format!("{rel}/")));
                 } else if kind.is_file()
                     && name.ends_with(".md")
+                    && !self.paths.contains(&rel)
                     && entry.metadata().is_ok_and(|m| m.len() <= MAX_NOTE_BYTES)
                     && let Ok(bytes) = std::fs::read(entry.path())
                 {
@@ -190,85 +273,106 @@ impl Names {
         }
     }
 
-    fn wiki(&self, target: &str, subtree: &str) -> Option<Trouble> {
+    /// A note found by a name: the version the collection has, or an older one in the
+    /// place of a refused file?
+    fn found(&self, path: &str) -> Lead<'_> {
+        self.refused.get(path).map_or(Lead::Note, Lead::LeftOut)
+    }
+
+    fn by_path(&self, path: &str) -> Option<Lead<'_>> {
+        let with_md = format!("{path}.md");
+        [path, &with_md]
+            .into_iter()
+            .find(|path| self.paths.contains(*path))
+            .map(|path| self.found(path))
+    }
+
+    fn wiki(&self, target: &str) -> Lead<'_> {
         let target = target.strip_prefix("./").unwrap_or(target);
         let target = target.strip_prefix('/').unwrap_or(target);
         // A title may hold a '#', so the whole target is tried before the part ahead of it.
         let before = target.split_once('#').map(|(before, _)| before.trim());
         let targets = || [Some(target), before].into_iter().flatten();
         for name in targets() {
-            if self.paths.contains(name) || self.paths.contains(&format!("{name}.md")) {
-                return None;
+            if let Some(lead) = self.by_path(name) {
+                return lead;
             }
             if let Some(notes) = self.titles.get(name).or_else(|| self.stems.get(name)) {
-                return (notes.len() > 1)
-                    .then(|| Trouble::Several(notes.iter().cloned().collect()));
+                return match notes.first() {
+                    Some(only) if notes.len() == 1 => self.found(only),
+                    _ => Lead::Several(notes),
+                };
             }
         }
         targets()
-            .find_map(|name| self.by_obsidian(name, subtree))
-            .or(Some(Trouble::Nothing))
+            .find_map(|name| self.other_name(name))
+            .unwrap_or(Lead::Nothing)
     }
 
-    /// Where a link of Obsidian led: to a path from the top of the collection or the end
-    /// of one, whatever the case of its letters.
-    fn by_obsidian(&self, name: &str, subtree: &str) -> Option<Trouble> {
-        let wanted = name.to_lowercase();
-        let is_it = |path: &str| {
-            let path = path.to_lowercase();
-            [path.as_str(), without_md(&path)].iter().any(|path| {
-                path.strip_suffix(&wanted)
-                    .is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
-            })
-        };
-        let prefix = format!("{subtree}/");
-        let copied = |path: &&String| path.strip_prefix(&prefix).is_some_and(is_it);
-        if let Some(path) = self.paths.iter().find(copied) {
-            return Some(Trouble::OtherName(path.clone()));
+    /// Where a link led in Obsidian, or leads when the case of its letters is ignored.
+    fn other_name(&self, name: &str) -> Option<Lead<'_>> {
+        let name = name.to_lowercase();
+        if let Some(path) = self.by_obsidian.get(&name) {
+            return Some(Lead::OtherName(path));
         }
-        self.left_out(|path| is_it(path) || inside(&wanted, &path.to_lowercase()))
-    }
-
-    fn left_out(&self, is_it: impl Fn(&str) -> bool) -> Option<Trouble> {
-        let path = self.left_out.iter().find(|path| is_it(path))?;
-        Some(Trouble::LeftOut(path.clone()))
+        if let Some(notes) = self.folded_titles.get(&name) {
+            return match notes.first() {
+                Some(only) if notes.len() == 1 => Some(match self.found(only) {
+                    Lead::Note => Lead::OtherName(only),
+                    lead => lead,
+                }),
+                _ => Some(Lead::Several(notes)),
+            };
+        }
+        // Itself, or a directory it is in.
+        let ends = name.match_indices('/').map(|(i, _)| i).chain([name.len()]);
+        ends.rev()
+            .find_map(|end| self.left_out.get(&name[..end]))
+            .map(Lead::LeftOut)
     }
 
     /// A link by path, from the directory of the note that holds it.
-    fn path(&self, target: &str, source: &str, subtree: &str) -> Option<Trouble> {
+    fn path(&self, target: &str, source: &str, subtree: &str) -> Lead<'_> {
         let target = percent_decoded(target.split(['#', '?']).next().unwrap_or(target));
         if target.is_empty() {
-            return None;
+            return Lead::Note;
         }
         let (dir, target) = match target.strip_prefix('/') {
             Some(target) => ("", target),
             None => (source.rsplit_once('/').map_or("", |(dir, _)| dir), &*target),
         };
         let Some(path) = joined(&format!("{subtree}/{dir}"), target) else {
-            return Some(Trouble::Nothing);
+            return Lead::Nothing;
         };
-        if self.paths.contains(&path) || self.paths.contains(&format!("{path}.md")) {
-            return None;
+        if let Some(lead) = self.by_path(&path) {
+            return lead;
         }
-        if let Some(path) = path.strip_prefix(&format!("{subtree}/"))
-            && let Some(trouble) =
-                self.left_out(|p| p == path || without_md(p) == path || inside(path, p))
-        {
-            return Some(trouble);
-        }
+        let inside = path.strip_prefix(&format!("{subtree}/"));
         // Obsidian also takes such a link for a path from the top of the collection.
-        self.by_obsidian(target.trim_end_matches('/'), subtree)
-            .or(Some(Trouble::Nothing))
+        [inside, Some(target.trim_end_matches('/'))]
+            .into_iter()
+            .flatten()
+            .find_map(|name| self.other_name(name))
+            .unwrap_or(Lead::Nothing)
     }
+}
+
+/// The path, and every end of it that starts after a `/`, with and without `.md`.
+fn obsidian_names(source: &str) -> Vec<String> {
+    let source = source.to_lowercase();
+    let starts = source.match_indices('/').map(|(i, _)| i + 1);
+    let mut names = Vec::new();
+    for end in [0].into_iter().chain(starts).map(|start| &source[start..]) {
+        names.push(end.to_string());
+        if let Some(name) = end.strip_suffix(".md") {
+            names.push(name.to_string());
+        }
+    }
+    names
 }
 
 fn without_md(path: &str) -> &str {
     path.strip_suffix(".md").unwrap_or(path)
-}
-
-fn inside(path: &str, dir: &str) -> bool {
-    path.strip_prefix(dir)
-        .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// `target` followed from `dir`; `None` when it leaves the vault.
@@ -455,7 +559,8 @@ fn wiki_links(line: &str, number: usize, found: &mut Found) {
         if !target.is_empty() && !target.starts_with('#') {
             found.links.push(RawLink {
                 line: number,
-                text: caps[0].to_string(),
+                // Without the shown text, which is the note's own and not a target.
+                text: format!("{}[[{target}]]", &caps[1]),
                 target: Target::Wiki(target.to_string()),
             });
         }

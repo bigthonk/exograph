@@ -25,18 +25,22 @@ read the vault can read the copies, so choose the vault with that in mind.
 - **It copies; it never syncs.** Notes land in `sources/<name>/`, byte for byte, where
   Exograph treats them as immutable. The originals are only read. Nothing flows back,
   and a later edit of an original does not reach the vault.
-- **It replaces nothing.** A file with other content at the place, or a name that differs
-  from a neighbour's only in letter case or accents, is refused.
+- **It replaces none of your files.** A file with other content at the place is refused,
+  and so is a name that differs from a neighbour's only in letter case, or in how Unicode
+  spells the same letter. The one file it ever rewrites is its own manifest.
 - **It copies what was planned.** Every file is compared with its checksum in the plan
   when it is checked, and again when it is copied. A file that changed or went away since
   is refused. A file added since is not in the plan and not in the report: plan again.
-- **One refusal stops the whole copy**, before anything is written. With `--skip-refused`
-  the other files are copied and the report lists the refused ones.
+- **One refusal stops the whole copy.** Every file is checked before the first is
+  written. With `--skip-refused` the other files are copied and the report lists the
+  refused ones.
 - **Running it again is safe.** Files already there with the same content are left alone,
   so a second run changes nothing, and a run that was stopped is finished by the same
   command. There are never duplicates.
+- **An original that changes during the copy** stops it there. The notes copied before it
+  are whole and stay. Plan again and run the command again to go on.
 - **It keeps a manifest**, `sources/<name>/import-manifest.json`: each imported file with
-  its size and checksum, and no time or path of your machine. A file the manifest lists
+  its size and checksum, and no time or path of your machine. A note the manifest lists
   is refused when the plan has another version of it, even if the copy was deleted.
 - **It does not commit.** The copies are new files in the vault's git repository.
 
@@ -64,20 +68,22 @@ what the text does:
 | `key:: value`, callouts | Plain text |
 | `.canvas`, `.base`, `.obsidian/` | Not copied |
 
-The report names files, line numbers and link targets, and quotes no other text. It scans
+The report names files, line numbers and link targets, and quotes no other text of a note. It scans
 line by line and is not a Markdown parser: a link over two lines is missed.
 
 ## Limits
 
-Linux and macOS, on a file system with hard links. The vault must exist.
+Linux and macOS, on a file system with hard links. The vault must exist, and
+neither directory may be named through a symbolic link.
 
 ## Tests
 
 ```sh
 cargo build --example import --example import-apply
 cargo test --test import_apply
+cargo build --bin exograph && python3 eval/import_apply.py
 ```
 
-They use invented notes in temporary directories. The question the example answers is
-`a_new_session_finds_an_imported_paragraph`: a new MCP session finds nothing about the
-herons before the import, and the paragraph after it.
+They use invented notes in temporary directories. `eval/import_apply.py` asks the question
+the example answers: a new MCP session is asked when a sluice was repaired, finds nothing
+before the import, and finds the paragraph after it.
