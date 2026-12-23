@@ -50,27 +50,31 @@ class Turnover(unittest.TestCase):
         server = Mock()
         missing = False, {"error": {"code": "not_found", "message": "no note"}}, 0
         server.call.return_value = missing
-        run.read(server, private, False)
+        run.read(server, private, set())
         for ok, body in [(True, {}), (False, {"error": {"code": "refused"}})]:
             server.call.return_value = ok, body, 0
             with self.assertRaises(AssertionError):
-                run.read(server, private, False)
+                run.read(server, private, set())
         leak = False, {"error": {"code": "not_found", "message": "agent/draft is sealed"}}, 0
         server.call.side_effect = [leak, missing]
         with self.assertRaisesRegex(AssertionError, "hidden vault"):
-            run.read(server, private, False)
+            run.read(server, private, set())
 
     def test_unqualified_decision_cannot_leak(self):
         decision = next(n for n in self.notes if n.path == "decision.md")
         server = Mock()
         server.call.side_effect = [(False, {}, 0), (True, {}, 0)]
         with self.assertRaisesRegex(AssertionError, "unqualified decision"):
-            run.read(server, decision, False)
+            run.read(server, decision, set())
         leak = False, {"error": {"code": "not_found", "message": "outside team/platform"}}, 0
         missing = False, {"error": {"code": "not_found", "message": "no note"}}, 0
         server.call.side_effect = [missing, leak, missing]
         with self.assertRaisesRegex(AssertionError, "hidden note"):
-            run.read(server, decision, False)
+            run.read(server, decision, set())
+        server.call.side_effect = [(True, {"vaults": ["team/platform"]}, 0),
+                                   (True, {"vaults": ["agent/draft", "team/platform"]}, 0)]
+        with self.assertRaisesRegex(AssertionError, "unqualified decision response"):
+            run.read(server, decision, {"team/platform"})
 
     def test_rebuild_compares_the_actual_refusal(self):
         chain = ("cara", "relay", "scout")

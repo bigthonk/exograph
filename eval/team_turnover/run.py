@@ -116,7 +116,8 @@ def check_hidden(server, args, body, field, missing):
           absent["error"]["message"].replace(missing, args[field]))
 
 
-def read(server, note, allowed):
+def read(server, note, vaults):
+    allowed = note.vault in vaults
     args = {"vault": note.vault, "note": note.path, "verbosity": "detailed"}
     ok, body, _ = server.call("read", args)
     check(note.path + " readable", ok, allowed)
@@ -128,8 +129,7 @@ def read(server, note, allowed):
         found, plain, _ = server.call("read", unqualified)
         check("unqualified decision", found, allowed)
         if found:
-            for key in ("loc", "text", "lines"):
-                check("unqualified decision " + key, plain[key], body[key])
+            check("unqualified decision response", plain, dict(body, vaults=sorted(vaults)))
         else:
             check_hidden(server, unqualified, plain, "note", "absent.md")
     if not allowed:
@@ -182,9 +182,15 @@ def answers(server, root, org, chain, notes):
     check("search", sorted((h["loc"]["vault"], h["loc"]["note"], h["by"]["actor"],
                             h["by"]["kind"]) for h in page["hits"]),
           sorted((n.vault, n.path, n.author["actor"], n.author["kind"]) for n in expected.values()))
-    reads = {n.path: read(server, n, n.path in expected) for n in notes}
-    refusals = {v: check_refused_write(server, root, v) for v in sorted({n.vault for n in notes})
-                if vaults.get(v) != "rw"}
+    reads = {n.path: read(server, n, vaults) for n in notes}
+    # Contract 7.8 row 36: the same refusal whether the vault exists or not.
+    missing = "team/nowhere"
+    refusals = {missing: check_refused_write(server, root, missing)}
+    for vault in sorted({n.vault for n in notes}):
+        if vaults.get(vault) != "rw":
+            refusals[vault] = check_refused_write(server, root, vault)
+            check(vault + " refusal", refusals[vault]["error"]["message"],
+                  refusals[missing]["error"]["message"].replace(missing, vault))
     check("response shapes", server.violations, [])
     return caller, page, reads, refusals
 
