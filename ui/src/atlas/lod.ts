@@ -55,7 +55,7 @@ export interface Label {
 
 export interface IslandPlan {
   island: Island;
-  /** Null when the name gives way to an earlier vault's (spec 8.1). */
+  /** Null when the name gives way to one placed before it (spec 8.1). */
   label: Label | null;
   /** Hidden by the vault filter: drawn faint, no discs. */
   muted: boolean;
@@ -123,15 +123,15 @@ export function planFrame(
     y + r >= view.minY - pad &&
     y - r <= view.maxY + pad;
 
-  // Islands and their names, in vault-id order: a later name that would overlap an
-  // earlier one is hidden. The focused and the hovered vault are named whatever they
-  // overlap, so their names are placed first and the others give way to them: no two
-  // names are drawn over each other. A name near the side of the canvas moves inwards.
+  // Islands and their names. The hovered vault's name is placed first, then the focused
+  // vault's, then the others in vault-id order, and a name that would overlap one placed
+  // before it is hidden: no two names are drawn over each other. A name near the side of
+  // the canvas moves inwards.
   const taken: Label[] = [];
   const islands: IslandPlan[] = [];
   const visibleVaults: string[] = [];
   const hoveredVault = state.hovered ? (scene.notes.get(state.hovered)?.note.vault ?? null) : null;
-  const named: Array<{ island: Island; label: Label; priority: boolean }> = [];
+  const rank = (id: string) => (id === hoveredVault ? 0 : id === state.focusedVault ? 1 : 2);
   for (const island of scene.world.islands) {
     if (!inView(island.cx, island.cy, island.r)) continue;
     visibleVaults.push(island.id);
@@ -150,18 +150,12 @@ export function planFrame(
       width,
       height: 20,
     };
-    const priority = island.id === state.focusedVault || island.id === hoveredVault;
-    if (priority) taken.push(label);
-    named.push({ island, label, priority });
+    islands.push({ island, label, muted: state.filters.hiddenVaults.has(island.id) });
   }
-  for (const { island, label, priority } of named) {
-    const shown = priority || free(label, taken);
-    if (shown && !priority) taken.push(label);
-    islands.push({
-      island,
-      label: shown ? label : null,
-      muted: state.filters.hiddenVaults.has(island.id),
-    });
+  // A stable sort: within a rank the order stays the vault-id order of the islands.
+  for (const planned of [...islands].sort((a, b) => rank(a.island.id) - rank(b.island.id))) {
+    if (planned.label && free(planned.label, taken)) taken.push(planned.label);
+    else planned.label = null;
   }
 
   const visible = (n: PlacedNote) => passes(state.filters, n, state.focusedVault);

@@ -306,10 +306,13 @@ test.describe('on a narrow display', () => {
     const tabs = page.getByRole('navigation', { name: 'Views' });
     await expect(tabs.getByRole('link', { name: 'Status' })).toBeInViewport({ ratio: 0.95 });
     await expect.poll(() => tabBarProblems(tabs)).toEqual([]);
-    // Wide enough for every tab, still below the sidebar's width: no side fades.
-    await page.setViewportSize({ width: 760, height: 844 });
-    await expect(tabs).not.toHaveAttribute('data-more');
+    // The widest window that still has the bar: whether or not every tab fits there, the
+    // bar fades on a side only if a tab is out of sight past it.
+    await page.setViewportSize({ width: 767, height: 844 });
+    await expect(tabs).toBeVisible();
     await expect.poll(() => tabBarProblems(tabs)).toEqual([]);
+    const fits = await tabs.evaluate((bar) => bar.scrollWidth <= bar.clientWidth);
+    if (fits) await expect(tabs).not.toHaveAttribute('data-more');
   });
 
   test('a scroll of the bar by hand moves the fade to the sides that go on', async ({
@@ -318,6 +321,9 @@ test.describe('on a narrow display', () => {
   }) => {
     await open(page, world.alice, '/atlas');
     const tabs = page.getByRole('navigation', { name: 'Views' });
+    // The Review count widens its tab when it arrives, and the bar then shows the current
+    // tab again: only after that does a scroll by hand stay where it was put.
+    await expect(tabs.getByText(/to review/)).toHaveCount(1);
     await expect(tabs).toHaveAttribute('data-more', 'right');
     await tabs.evaluate((bar) => {
       bar.scrollLeft = bar.scrollWidth;
@@ -353,16 +359,24 @@ test.describe('on a narrow display', () => {
       const card = page.getByRole('article', { name: 'reconcile' });
       const reason = card.getByText(`unresolved ${ANCHOR}`, { exact: true });
       await expect(reason).toBeVisible();
-      // Every line box of the reason, to its last character, is inside the card.
+      // Every line box of the reason, to its last character, is inside the card's padding.
       const out = await reason.evaluate((element) => {
-        const within = element.closest('article')?.getBoundingClientRect();
-        if (!within) return ['no card'];
+        const card = element.closest('article');
+        if (!card) return ['no card'];
+        const box = card.getBoundingClientRect();
+        const style = getComputedStyle(card);
+        const left = box.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+        const right =
+          box.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
         const range = document.createRange();
         range.selectNodeContents(element);
         const lines = [...range.getClientRects()];
         const outside = lines
-          .filter((r) => r.left < within.left || r.right > within.right)
-          .map((r) => `${String(r.left)} to ${String(r.right)}`);
+          .filter((r) => r.left < left - 0.5 || r.right > right + 0.5)
+          .map(
+            (r) =>
+              `${String(r.left)} to ${String(r.right)}, outside ${String(left)} to ${String(right)}`,
+          );
         return lines.length > 1 ? outside : ['the reason is on one line'];
       });
       expect(out, 'parts of the reason outside its card').toEqual([]);

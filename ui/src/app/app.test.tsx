@@ -110,10 +110,11 @@ describe('the app shell', () => {
     expect(bar).toHaveAttribute('data-more', 'left right');
     scrollTo(330);
     expect(bar).toHaveAttribute('data-more', 'left');
-    // Only the bar's own padding is out of sight, or a fraction of a pixel: no tab is.
-    scrollTo(8);
+    // Only the bar's own padding is out of sight, and half a pixel of a tab: a scroll
+    // position is that far off at some zoom levels.
+    scrollTo(8.5);
     expect(bar).toHaveAttribute('data-more', 'right');
-    scrollTo(322.5);
+    scrollTo(321.5);
     expect(bar).toHaveAttribute('data-more', 'left');
     // A bar that shows every tab has no side to mark.
     tabs = 382;

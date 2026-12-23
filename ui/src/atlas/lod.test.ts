@@ -190,9 +190,33 @@ describe('level of detail', () => {
     expect(focused.islands[0]?.label).toBeNull();
   });
 
-  it('draws no two vault names over each other on a phone, whichever vault the camera is on', () => {
+  it('names the hovered vault before the focused one, never the two over each other', () => {
+    const ids = ['team/a-very-long-vault-name', 'team/b-another-long-vault-name'] as const;
+    const fixture = makeFixtureWorld(ids, 6);
+    const world = buildWorld(
+      fixture.vaults.map((v) => ({ id: v.id, notes: v.notes.length })),
+      [],
+    );
+    const scene = buildScene(world, loadedFrom(fixture));
+    const camera = { ...fitBounds(world.bounds, viewport), zoom: 0.15 };
+    const noteIn = (vault: string) => {
+      const found = [...scene.notes].find(([, placed]) => placed.note.vault === vault);
+      if (!found) throw new Error(`no note in ${vault}`);
+      return found[0];
+    };
+    const named = (patch: Partial<FrameState>) =>
+      planFrame(scene, camera, viewport, state(patch)).islands.map((i) => i.label !== null);
+    // The two names overlap here: with neither vault preferred the later one hides.
+    expect(named({})).toEqual([true, false]);
+    expect(named({ hovered: noteIn(ids[1]) })).toEqual([false, true]);
+    expect(named({ focusedVault: ids[0], hovered: noteIn(ids[1]) })).toEqual([false, true]);
+    expect(named({ focusedVault: ids[1], hovered: noteIn(ids[0]) })).toEqual([true, false]);
+    expect(named({ focusedVault: ids[1], hovered: noteIn(ids[1]) })).toEqual([false, true]);
+  });
+
+  it('draws no two vault names over each other on a phone, whichever vault is focused', () => {
     // The demo's five vaults: at 390px the long name on the left reached into `org`,
-    // the vault under the camera, whose name is shown whatever it overlaps.
+    // which the engine takes as focused at the fit, being under the middle of the canvas.
     const world = buildWorld(
       [
         { id: 'agent/amara-assistant', notes: 0 },
