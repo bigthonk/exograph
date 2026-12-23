@@ -1,4 +1,4 @@
-Rattle proof report sha256:4fb32bdb92078d17df9c1a2337ae821bfaa05e7e7a61449c0965088e15ff430f
+Rattle proof report sha256:b81fc476ba45df43ab1215bf3e862274223ec77613fba12e96bae39f6fc2761c
 Format: exograph-rattle-proof-report/1
 
 Verdict: PASSED WITH EXCEPTIONS
@@ -7,15 +7,15 @@ Verdict: PASSED WITH EXCEPTIONS
   - 4 tests run on a harness whose proving is not fully on: //rust/crates/exo_config:exo_config_test, //rust/crates/exo_graph:exo_graph_test, //rust/crates/exo_notes:exo_notes_test, //rust/crates/exo_syntax:exo_syntax_test
 
 What ran:    the proved build and the tests (bazel test)
-Run:         started 2026-12-23T11:14:24Z, finished 2026-12-23T11:21:42Z
-Exograph:    69fdf2b7e8fee2bf3cc94298684133957b14beea (legacy-rust-final-574-g69fdf2b7e), no uncommitted changes
+Run:         started 2026-12-23T11:44:54Z, finished 2026-12-23T11:52:12Z
+Exograph:    9af2721925adf501d26299df68e4efb8d83527db (legacy-rust-final-576-g9af272192), no uncommitted changes
 Rattle:      3237c1496bb7566637d2bacf51c67d8c984d4e56, no uncommitted changes
 Compiler:    build/rattle, SHA-256 f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
 Bazel:       9.3.1 (.bazelversion 9.3.1), exit code 0 SUCCESS
 Machine:     Linux x86_64, AVX2 yes
 Asked for:   //...
 Options:     --incompatible_strict_action_env --nosandbox_default_allow_network --keep_going --test_output=errors --test_timeout=600,1800,10800,10800 --override_module=rattle=$RATTLE --disk_cache=~/.cache/bazel-disk-cache --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=8 --local_resources=memory=16384 --cache_test_results=0 --override_module=rattle=$RATTLE
-Actions:     467 executed. Bazel's counts by runner, which are not parts of that number: 365 disk cache hit, 93 internal, 83 processwrapper-sandbox
+Actions:     155 executed. Bazel's counts by runner, which are not parts of that number: 123 disk cache hit, 25 internal, 81 processwrapper-sandbox
 Rules check: 37 native crates, 0 problems (rt/check.py reads the BUILD files; it proves nothing)
 
 Not in this report: what cargo builds and tests (ordinary CI). A proved Rattle build
