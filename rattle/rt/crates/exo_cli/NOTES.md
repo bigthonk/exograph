@@ -468,6 +468,15 @@ tests check it.
   checks both Inspector hunks, the demo entry and the clarified default root.
 - The scripted `demo` command is part of the distributed Rust rewrite (#469).
   Native Rattle keeps the underlying tools and has no demo command.
+- `exograph repo add`, `remove` and `list` are part of the distributed Rust rewrite
+  (#352), as the original has them since its #503. Native Rattle has no such command:
+  `repo` is an unknown command here, as at the reference tag, and the flags `--ref`
+  and `--id` are unknown options, where the twin says that they do not apply to the
+  command they were given to. The seam has neither `Runner::git` nor
+  `ToolSource::remote_refs`, which only that command uses. `exograph.toml` is edited
+  by hand, as the comment that the native `init` writes says (`exo_config_rt`'s
+  NOTES.md). `differential_repo_is_the_twins_alone` pins each of these answers on
+  both sides, and the executable comparison pins the help lines.
 - `ROOT_ENV` is the string `"EXOGRAPH_ROOT"`, written in `args.rt`, so the parser does
   not call `exo_config`. The twin reads `exo_config::init::ROOT_ENV`, which holds the
   same name.
@@ -537,7 +546,7 @@ sync's report has `ok: true`.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 5,700 |
-| Tests (`tests.rt`, `differential.rt` and `twin_values.rt`) | 3,441 |
+| Tests (`tests.rt`, `differential.rt` and `twin_values.rt`) | 3,702 |
 | Specs (`specs/*.antt`) | 2,110 |
 | Proofs (`proofs/*.antt`) | 10,999 |
 

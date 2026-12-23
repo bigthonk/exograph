@@ -383,6 +383,43 @@ fn prefixes_naming(short: &str, out: &mut Vec<String>) {
     }
 }
 
+/// Asks the remote at `url` about `names`, each a ref as the config writes one: for
+/// each, whether the remote has a ref it names ([`names_ref`]), and the branch its
+/// `HEAD` names. `exograph repo add` warns with it. `Ok(None)` and `Err` as
+/// [`Lister::list`] gives them.
+pub fn asked<L: Lister>(
+    lister: &mut L,
+    url: &str,
+    names: &[&str],
+) -> core::result::Result<Option<exo_cli::RemoteRefs>, String> {
+    let mut prefixes: Vec<String> = Vec::new();
+    for name in names {
+        prefixes_naming(name, &mut prefixes);
+    }
+    let mut asked: Vec<&str> = Vec::with_capacity(prefixes.len());
+    for prefix in &prefixes {
+        asked.push(prefix.as_str());
+    }
+    let listing = match lister.list(url, &asked)? {
+        Some(listing) => listing,
+        None => return Ok(None),
+    };
+    let mut has = Vec::with_capacity(names.len());
+    for name in names {
+        let mut found = false;
+        for (full, _) in &listing.refs {
+            if names_ref(name, full) {
+                found = true;
+            }
+        }
+        has.push(found);
+    }
+    Ok(Some(exo_cli::RemoteRefs {
+        has,
+        default_branch: listing.head,
+    }))
+}
+
 /// What one round of asking the remotes found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Polled {

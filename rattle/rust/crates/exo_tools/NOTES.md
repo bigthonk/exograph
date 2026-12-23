@@ -17,7 +17,7 @@ reference's `src/mcp/tools/*.rs`, `src/mcp/{support,cursor,readset,views}.rs` an
 | where the index lives; a repository opened for reading | `store.rs` (`RepoView`, `Views`, `RepoState`) | exo_git `Repo`, exo_code (`index_commit` through the facts cache, read only), exo_graph `decode`, exo_history `decode` + `Lookup`, exo_text `TrigramDir`, exo_search (`CodeIndex`, `RepoSource`) |
 | the indexer of a server: the lease, polls, passes | `indexer.rs` (`start`, `Indexer`, `Background`) | `sync.rs`, `remote.rs`; `store::Lease` |
 | commits of hosted writes, the end of writing | `commits.rs` (`start`, `Hosting`, `Pending`, `VaultGit`) | exo_write (`Root`, `RootState`, `WriteLock`), exo_notes `vaults_on_disk` |
-| what the remotes were seen at; asking them | `remote.rs` (`RemoteState`, `record_sync`, `poll`, `Lister`) | exo_smart (`Remote::ls_refs`), exo_git (`resolve_ref`, `head`) |
+| what the remotes were seen at; asking them | `remote.rs` (`RemoteState`, `record_sync`, `poll`, `Lister`, `asked`) | exo_smart (`Remote::ls_refs`), exo_git (`resolve_ref`, `head`) |
 | `sync` | `sync.rs` | exo_code (`CacheDir`, `index_commit`, `build`), exo_graph `encode`, exo_search `sync_text_dir`, exo_history (`build`, `extend`, `encode`, `SyntaxExtractor`), exo_notes (`load_root`, `World::index`, `codec::encode`) |
 | the notes of a session | `notes.rs` (`NotesState`) | exo_notes (`codec::decode`, `load_root`, `Snapshot::bind`), exo_write (`Root`, `walk_notes`) |
 | arguments, `resolved`, `When` arguments, paging | `call.rs`, `support.rs` | exo_history (`resolve_when`, `WhenDate`), exo_git (`resolve_rev`, `is_ancestor`, `resolve_ref`) |
@@ -463,6 +463,10 @@ The indexer (issue #8): `remote.rs` has unit tests of its file (round trip, ever
 proper prefix and malformed lines refused), the lag arithmetic ported from the
 reference's `lag_arithmetic`, the ref-name rules and the listing. In `src/tests.rs`,
 with a fake remote (`FakeRemote`, a `remote::Lister`):
+`a_remote_is_asked_about_refs_as_the_config_writes_them` (`remote::asked`, which
+`exograph repo add` warns with through `Source::remote_refs`: one question with every
+prefix a name may stand for, and a name is there when a ref of the answer is one that
+`names_ref` takes for it),
 `a_poll_records_what_the_remote_says_and_status_reports_the_lag` (equal, ahead, a new
 default branch, a failure, a skipped repository, a remote that cannot be asked and a
 mirror another program moved), `a_sync_records_its_fetches_and_failures_for_status`,

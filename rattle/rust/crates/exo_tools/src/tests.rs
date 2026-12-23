@@ -1060,6 +1060,90 @@ fn tiny_listing(main: exo_git::Oid, feature: exo_git::Oid, default: &str) -> cra
     }
 }
 
+/// `exograph repo add` asks a remote about refs as the config writes them: one question
+/// with every prefix such a name may stand for, and each name is there when a ref of
+/// the answer is one that it names.
+#[test]
+fn a_remote_is_asked_about_refs_as_the_config_writes_them() {
+    let (main, feature) = (
+        exo_git::Oid::from_hex(&"1a".repeat(20)).unwrap(),
+        exo_git::Oid::from_hex(&"2b".repeat(20)).unwrap(),
+    );
+    let mut listing = tiny_listing(main, feature, "main");
+    listing.refs.push(("refs/tags/v1".to_string(), main));
+    let mut remote = FakeRemote {
+        answer: Ok(Some(listing)),
+        asked: Vec::new(),
+    };
+    let names = [
+        "HEAD",
+        "refs/heads/feature",
+        "feature",
+        "v1",
+        "heads/main",
+        "nope",
+        "refs/heads/fea",
+        "main/x",
+    ];
+    let answer =
+        crate::remote::asked(&mut remote, "https://example.test/acme/tiny.git", &names).unwrap();
+    assert_eq!(
+        answer,
+        Some(exo_cli::RemoteRefs {
+            has: vec![true, true, true, true, true, false, false, false],
+            default_branch: Some("main".to_string()),
+        })
+    );
+    assert_eq!(remote.asked.len(), 1);
+    let (url, prefixes) = &remote.asked[0];
+    assert_eq!(url, "https://example.test/acme/tiny.git");
+    // `HEAD` is always listed, so it is no prefix; a full name is asked as it is, and
+    // a short one under each place git looks for it. None twice.
+    assert!(!prefixes.iter().any(|p| p == "HEAD"), "{prefixes:?}");
+    for wanted in [
+        "refs/heads/feature",
+        "refs/tags/feature",
+        "refs/feature",
+        "refs/remotes/feature",
+        "refs/heads/heads/main",
+        "refs/tags/v1",
+        "refs/heads/nope",
+    ] {
+        assert_eq!(
+            prefixes.iter().filter(|p| *p == wanted).count(),
+            1,
+            "{wanted} in {prefixes:?}"
+        );
+    }
+    // No name: the default branch alone is asked for.
+    let mut remote = FakeRemote {
+        answer: Ok(Some(tiny_listing(main, feature, "trunk"))),
+        asked: Vec::new(),
+    };
+    assert_eq!(
+        crate::remote::asked(&mut remote, "u", &[]),
+        Ok(Some(exo_cli::RemoteRefs {
+            has: Vec::new(),
+            default_branch: Some("trunk".to_string()),
+        }))
+    );
+    assert_eq!(remote.asked, [("u".to_string(), Vec::new())]);
+    // A remote that cannot be asked here, and one that fails, come back as they are.
+    let mut remote = FakeRemote {
+        answer: Ok(None),
+        asked: Vec::new(),
+    };
+    assert_eq!(crate::remote::asked(&mut remote, "u", &names), Ok(None));
+    let mut remote = FakeRemote {
+        answer: Err("no route".to_string()),
+        asked: Vec::new(),
+    };
+    assert_eq!(
+        crate::remote::asked(&mut remote, "u", &names),
+        Err("no route".to_string())
+    );
+}
+
 fn status_of(root: &TestRoot, args: &str) -> Value {
     let mut tools = Tools::new();
     call(&mut tools, root, "status", args).unwrap()

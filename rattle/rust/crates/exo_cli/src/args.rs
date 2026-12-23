@@ -54,6 +54,20 @@ Usage:
   exograph sync --root <dir> [--no-fetch] [--repo <id>]
       Fetch the configured repositories and bring the index up to date.
       Prints a JSON report. --no-fetch indexes what the mirrors already hold.
+  exograph repo add [--root <dir>] <url or path> [--ref <ref>]... [--id <id>]
+      Add a repository to exograph.toml, and print its entry. Running servers take it
+      up without a restart, within seconds or after the sync they are in; with none
+      running, run `exograph sync`.
+      Give a clone URL, or the path of a local repository, such as `.`: its origin is
+      tracked when that is a remote that answers, and otherwise the local repository
+      itself. Standard error says which, and why. Without --ref: the default branch,
+      and the branch a checkout is on when its origin has it. --id names the
+      repository when the id made from the URL is taken or does not suit.
+  exograph repo remove [--root <dir>] <id>
+      Take a repository out of exograph.toml, with the comments inside its table.
+      Its index goes, its mirror stays.
+  exograph repo list [--root <dir>]
+      Print the repositories of exograph.toml. The `status` tool says how far each is.
   exograph call --root <dir> [--as <identity> [--for <identity>]... | --agent <name>] <tool> ['<json arguments>']
       Run one tool and print its JSON result.
   exograph --version
@@ -136,6 +150,22 @@ pub enum Command {
     CredentialList {
         root: PathBuf,
     },
+    RepoAdd {
+        root: PathBuf,
+        /// A clone URL, or the path of a local repository.
+        source: String,
+        /// `--ref`, in order; empty for the default ones.
+        refs: Vec<String>,
+        /// `--id`.
+        id: Option<String>,
+    },
+    RepoRemove {
+        root: PathBuf,
+        id: String,
+    },
+    RepoList {
+        root: PathBuf,
+    },
     Init {
         root: PathBuf,
         /// `--name`: the person, on a new root the one person.
@@ -203,7 +233,8 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
         Some(first) => first.as_str(),
         None => return Err("no command given".to_string()),
     };
-    // `credential issue` is parsed as the command `credential-issue`.
+    // `credential issue` is parsed as the command `credential-issue`, and `repo add` as
+    // `repo-add`.
     let mut start = 1usize;
     let command: String = match first {
         "--version" | "-V" => return Ok(Command::Version),
@@ -236,6 +267,17 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
             },
             None => return Err("`credential` needs issue, revoke or list".to_string()),
         },
+        "repo" => match args.get(1) {
+            Some(sub) => match sub.as_str() {
+                "add" | "remove" | "list" => {
+                    start = 2;
+                    format!("repo-{sub}")
+                }
+                "--help" | "-h" => return Ok(Command::Help),
+                _ => return Err(format!("unknown repo command {sub:?}")),
+            },
+            None => return Err("`repo` needs add, remove or list".to_string()),
+        },
         other => return Err(format!("unknown command {other:?}")),
     };
     let command = command.as_str();
@@ -256,6 +298,8 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
     let mut init_repos: Vec<String> = Vec::new();
     let mut clients: Vec<String> = Vec::new();
     let mut no_clients = false;
+    let mut refs: Vec<String> = Vec::new();
+    let mut id: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
 
     let mut at = start;
@@ -292,6 +336,14 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
                     allowed(flag, command, &["sync"])?;
                     repo = Some(value_of("--repo", &inline, args, &mut at)?);
                 }
+            }
+            "--ref" => {
+                allowed(flag, command, &["repo-add"])?;
+                refs.push(value_of("--ref", &inline, args, &mut at)?);
+            }
+            "--id" => {
+                allowed(flag, command, &["repo-add"])?;
+                id = Some(value_of("--id", &inline, args, &mut at)?);
             }
             "--name" => {
                 allowed(flag, command, &["init"])?;
@@ -365,7 +417,10 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
             _ => {
                 if command == "call" && (!arg.starts_with("--") || !positional.is_empty()) {
                     positional.push(arg.to_string());
-                } else if command == "credential-revoke" && !arg.starts_with('-') && positional.is_empty() {
+                } else if matches!(command, "credential-revoke" | "repo-add" | "repo-remove")
+                    && !arg.starts_with('-')
+                    && positional.is_empty()
+                {
                     positional.push(arg.to_string());
                 } else if arg.starts_with('-') {
                     return Err(format!("unknown option {arg:?}"));
@@ -433,6 +488,20 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
             None => Err("`credential revoke` needs the credential's id".to_string()),
         },
         "credential-list" => Ok(Command::CredentialList { root }),
+        "repo-add" => match positional.pop() {
+            Some(source) => Ok(Command::RepoAdd {
+                root,
+                source,
+                refs,
+                id,
+            }),
+            None => Err("`repo add` needs a clone URL or a path, such as `.`".to_string()),
+        },
+        "repo-remove" => match positional.pop() {
+            Some(id) => Ok(Command::RepoRemove { root, id }),
+            None => Err("`repo remove` needs the repository's id".to_string()),
+        },
+        "repo-list" => Ok(Command::RepoList { root }),
         _ => {
             if positional.is_empty() {
                 return Err("`call` needs a tool name".to_string());

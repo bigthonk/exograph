@@ -56,7 +56,10 @@ pub trait ToolSource: Send + Sync + 'static {
         -> Option<Result<SyncDone, ToolError>> { None }               // `exograph sync`
     fn start_serving(&self, root_dir: &Path, config: &Config) {}     // `serve` starts
     fn stop_serving(&self) {}                                         // `serve` is over
+    fn remote_refs(&self, url: &str, names: &[&str])
+        -> Option<Result<RemoteRefs, String>> { None }                // `exograph repo add`
 }
+pub struct RemoteRefs { pub has: Vec<bool>, pub default_branch: Option<String> }
 pub struct SyncDone { pub report: Value, pub notes: Vec<String> }
 pub struct SessionInfo<'a> { pub root_dir: &'a Path, pub config: &'a Config }
 ```
@@ -168,6 +171,7 @@ pub type BrowserOpener = fn(&Path) -> std::io::Result<()>;
 pub trait Runner {
     fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>;
     fn browser_opener(&self) -> Option<BrowserOpener> { None }
+    fn git(&mut self, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> { Err(NO_RUNNER) }
 }
 ```
 
@@ -187,6 +191,14 @@ only the path of a private redirect page so the link stays out of process argume
 `Programs` starts the opener and waits for it on a separate thread. The page stays
 available until shutdown unless the opener fails at startup (difference 16).
 
+`exograph repo add` looks at a local repository with the system's git, through
+`Runner::git`: whether git takes the directory for a repository, its origin as git
+would fetch from it, and the branch it is on. `Programs` runs it as `exo_platform`
+runs git for a vault (an environment of its own, no hooks, no prompt, a time limit, and
+no repository above the directory), and in `/` when no directory is given, where only
+the user's own configuration counts. With `NoRunner` a path cannot be added
+(difference 18).
+
 ## Other duties from exo_mcp's NOTES.md
 
 | Duty | Here |
@@ -202,23 +214,24 @@ available until shutdown unless the opener fails at startup (difference 16).
 
 ## Layout
 
-About 7,600 lines without tests, where the conventions ask for about 1,000. It splits
+About 7,900 lines without tests, where the conventions ask for about 1,000. It splits
 into three crates, the first two without IO:
 
 | Would-be crate | Modules | Lines | IO |
 |---|---|---|---|
-| arguments and clients | `args`, `clients` | 1,074 | `clients`: the JSON config files, at the edge |
+| arguments and clients | `args`, `clients` | 1,152 | `clients`: the JSON config files, at the edge |
 | answers | `fit`, `status`, `tools` | 1,100 | `tools::root_texts` resolves one path |
-| program | `api`, `demo`, `events`, `init`, `serve`, `run`, `lib`, `main` | about 5,400 | everything |
+| program | `api`, `demo`, `events`, `init`, `repo`, `serve`, `run`, `lib`, `main` | about 5,700 | everything |
 
 ## Public API
 
 ```
 parse_args(&[String], default_root) -> Result<Command, String>     USAGE     utf8_args
-Command::{Demo, Serve, ServeHttp, Ui, Sync, Call, CredentialIssue, CredentialRevoke, CredentialList, Init, Version, Help}
+Command::{Demo, Serve, ServeHttp, Ui, Sync, Call, CredentialIssue, CredentialRevoke, CredentialList, Init,
+          RepoAdd, RepoRemove, RepoList, Version, Help}
 Who { agent, as_, for_ }
 clients::{Client, Launch::{serve, shell_line, json_entry}, shell_quote, Env, find_on_path, stable_exe,
-          Outcome, Runner, BrowserOpener, RunOutput, NoRunner, installed, register, command_args, command_outcome,
+          Outcome, Runner (run, git), BrowserOpener, RunOutput, NoRunner, installed, register, command_args, command_outcome,
           codex_outcome, server_entry, existing_outcome,
           json_config_place, json_config_path, add_server(old text, launch) -> Result<Option<new text>, String>,
           write_replacing, json_error_text}
@@ -226,7 +239,10 @@ init::{InitOptions, InitEnv, InitReport{text, failed}, init, open_root -> OpenRo
        new_person, existing_person}
 fit::{fit_answer(&mut Value, cap) -> bool, fit_or_size, ANSWER_MAX_BYTES}
 status::{status, run, Session, expand_repos, repo_glob_match, readable_vaults, writable_vaults, VERSION}
-tools::{ToolSet, ToolSource, SyncDone, SessionInfo, NoTools, SessionTools, not_built, tool_error,
+repo::{add_repo(root, value, refs, id, cwd, tools, runner) -> Added{repo, notes}, remove_repo, repo_json, list_json,
+       ADDED, NO_REMOTES}
+tools::{ToolSet, ToolSource (remote_refs -> RemoteRefs{has, default_branch}), SyncDone, SessionInfo, NoTools,
+        SessionTools, not_built, tool_error,
         root_texts, without_root, public_error}
 serve::{serve_stdio, serve_http, HttpServer::{bind, local_addr, stopper, run}, HttpStopper::stop,
         CliHost, Log, StderrLog, Shutdown, NoSignals, bind_addresses, allowed_hosts, now_unix, Prefixed}
@@ -328,6 +344,38 @@ which the skeleton never is.
     The command itself is checked by `exograph/tests/demo.rs`. A tool panic
     runs cleanup in Cargo builds that unwind. Rattle aborts on a panic,
     which can leave the temporary vault behind.
+18. **`exograph repo add`, `remove` and `list` (#352).** The reference tag has no such
+    command and answers `unknown command "repo"`; the original has it since its #503.
+    The help lines are recorded in `fixtures/compat/usage.json`, and the comment that
+    `init` writes above the `[[repo]]` tables, which names the command now, is marked
+    wherever a fixture shows a new `exograph.toml`. `--ref` or `--id` given to another
+    command is answered `--ref does not apply to ...`, as the original answers now,
+    where the tag says `unknown option`. The command is the original's:
+    `repo.rs` is its `add_repo`, `source` and `look_at_refs`, and `exo_config::edit`
+    its change of the file, with the same entry on standard output and the same notes
+    and refusals on standard error. Against the original on `main` it differs in what
+    this program has no way to do alike:
+    - A remote is asked as the next sync will fetch from it (`ToolSource::remote_refs`),
+      not by `git ls-remote`. The reason that follows `does not answer` is therefore
+      this program's own, where the original repeats what git wrote.
+    - Whether a remote has a ref given with `--ref` is decided as the fetch decides it
+      (`exo_tools::remote::names_ref`: the full name, or the name under `refs/`,
+      `refs/tags/`, `refs/heads/` or `refs/remotes/`). The original takes any ref that
+      ends with `/<name>`, as `git ls-remote` matches a pattern, so it is silent about
+      `--ref x` when the remote has only `refs/heads/a/x`, which no sync would index.
+      Here that is said: `<url> has no ref x now`.
+    - With `NoRunner` (the Rattle build, and the skeleton) there is no git to look at a
+      directory with: a path is refused with `git: this build of exograph cannot start
+      another program`. The Rattle build asks a remote over http and https in process
+      and says of any other URL that `this build of exograph asks a remote over http
+      and https only`; with `NoTools` (the skeleton) no remote is asked (`this build of
+      exograph asks no remote`). Either is a note after `does not answer now`, and the
+      URL is added. `remove` and `list` are complete in every build.
+    `repo_tests.rs` has the original's unit tests with git and the remote played by
+    fakes; `exograph/tests/repo_command.rs` runs the program with the system's git,
+    as the original's `tests/repo_command.rs` does. Its first test starts the server
+    after the change, where the original's keeps three running: a running server of
+    this program reads `exograph.toml` at its start.
 
 ## std APIs
 

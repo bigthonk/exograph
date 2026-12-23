@@ -75,10 +75,21 @@ fn drain(mut pipe: impl std::io::Read + Send + 'static) -> Receiver<Vec<u8>> {
 /// Runs git in the vault at `dir`, for its own repository only, with no hook, no
 /// file-system monitor, no prompt and nothing on standard input; its standard output.
 pub fn vault_git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    run(Some(dir), args, LIMIT)
+}
+
+/// Runs git for `exograph repo add`, which looks at a local repository before it is
+/// configured: in `dir`, for the repository there only, or, with no `dir`, in a
+/// directory that is no repository, where only the user's own configuration counts.
+/// As [`vault_git`] otherwise. `exo_cli`'s `Runner::git`.
+pub fn local_git(dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
     run(dir, args, LIMIT)
 }
 
-fn run(dir: &Path, args: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
+/// Where a command given no directory runs: one that is in no repository.
+const NEUTRAL_DIR: &str = "/";
+
+fn run(dir: Option<&Path>, args: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
     let shown = shown(args);
     let mut command = Command::new("git");
     command.env_clear();
@@ -87,12 +98,20 @@ fn run(dir: &Path, args: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
             command.env(name, value);
         }
     }
-    if let Some(ceiling) = ceiling_above(dir)? {
+    let start = match dir {
+        Some(dir) => {
+            command.arg("-C").arg(dir);
+            dir
+        }
+        None => {
+            command.current_dir(NEUTRAL_DIR);
+            Path::new(NEUTRAL_DIR)
+        }
+    };
+    if let Some(ceiling) = ceiling_above(start)? {
         command.env("GIT_CEILING_DIRECTORIES", ceiling);
     }
     let spawned = command
-        .arg("-C")
-        .arg(dir)
         .args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -294,13 +313,45 @@ mod tests {
         assert_eq!(git(&dir, &["rev-list", "--count", "HEAD"]).trim(), "1");
     }
 
+    /// `exograph repo add` looks at a directory and at no repository above it; with no
+    /// directory, the configuration of no repository counts.
+    #[test]
+    fn a_local_command_sees_the_repository_it_runs_in_or_none() {
+        let temp = Temp::new("local");
+        let dir = temp.repository("code");
+        git(
+            &dir,
+            &[
+                "config",
+                "url.https://example.test/fork/.insteadOf",
+                "acme-fork/",
+            ],
+        );
+        let sent = |dir: Option<&Path>| {
+            let args = ["ls-remote", "--get-url", "--", "acme-fork/x.git"];
+            String::from_utf8(local_git(dir, &args).unwrap()).unwrap()
+        };
+        assert_eq!(sent(Some(&dir)), "https://example.test/fork/x.git\n");
+        assert_eq!(sent(None), "acme-fork/x.git\n");
+        // A directory inside a repository is none itself.
+        let inside = dir.join("src");
+        std::fs::create_dir(&inside).unwrap();
+        assert!(local_git(Some(&dir), &["rev-parse", "--git-dir"]).is_ok());
+        assert!(local_git(Some(&inside), &["rev-parse", "--git-dir"]).is_err());
+        // git cannot be told to stop above a directory whose path reads as two.
+        let odd = temp.0.join("team:work/code");
+        std::fs::create_dir_all(&odd).unwrap();
+        let refused = local_git(Some(&odd), &["rev-parse", "--git-dir"]).unwrap_err();
+        assert!(refused.contains("the separator of path lists"), "{refused}");
+    }
+
     #[test]
     fn a_git_that_does_not_end_is_stopped() {
         let temp = Temp::new("slow");
         let dir = temp.repository("vault");
         git(&dir, &["config", "alias.nap", "!sleep 20"]);
         let started = Instant::now();
-        let ended = run(&dir, &["nap"], Duration::from_millis(200));
+        let ended = run(Some(&dir), &["nap"], Duration::from_millis(200));
         assert_eq!(ended, Err("git nap did not finish within 0 seconds and was stopped".to_string()));
         assert!(started.elapsed() < Duration::from_secs(10));
     }

@@ -6,8 +6,8 @@
 
 use crate::args::{parse_args, Command, Who};
 
-// Only the dialect twin has the demo and Inspector. The executable comparison
-// pins all four exact help hunks. Here the complete usage suffix must be present,
+// Only the dialect twin has the demo, the Inspector and `exograph repo`. The executable
+// comparison pins all five exact help hunks. Here the complete usage suffix must be present,
 // and every byte before it (including usage diagnostics) must still match.
 #[unconfined]
 fn native_usage(bytes: Vec<u8>) -> Vec<u8> {
@@ -381,6 +381,52 @@ fn run_theirs(args: &[&str]) -> (u8, Vec<u8>, Vec<u8>) {
         &mut err,
     );
     (code, out, err)
+}
+
+/// Only the dialect twin has `exograph repo add`, `remove` and `list` (#352), with the
+/// flags `--ref` and `--id`. Here `repo` is an unknown command and the two are unknown
+/// options, as at the reference tag; the twin reads them as the original does now.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_repo_is_the_twins_alone() {
+    let commands: &[&[&str]] = &[
+        &["repo"],
+        &["repo", "list"],
+        &["repo", "add", "."],
+        &["repo", "remove", "a/b"],
+        &["repo", "zap"],
+    ];
+    for args in commands {
+        let (code, out, err) = run_ours(args);
+        assert!(code == 2 && out.is_empty());
+        assert!(err == format!("exograph: unknown command \"repo\"\n\n{}", crate::USAGE).into_bytes());
+    }
+    let said: &[(&[&str], &str)] = &[
+        (&["repo"], "`repo` needs add, remove or list"),
+        (&["repo", "zap"], "unknown repo command \"zap\""),
+        (&["repo", "add", "--root", "/r"], "`repo add` needs a clone URL or a path, such as `.`"),
+        (&["repo", "remove", "--root", "/r"], "`repo remove` needs the repository's id"),
+    ];
+    for (args, message) in said {
+        let (code, out, err) = run_theirs(args);
+        assert!(code == 2 && out.is_empty());
+        assert!(err == format!("exograph: {message}\n\n{}", exo_cli::USAGE).into_bytes());
+    }
+    // The flags of `repo add`, given to a command that both programs have.
+    let flags: &[(&[&str], &str, &str)] = &[
+        (&["sync", "--ref", "x", "--root", "/r"], "--ref", "sync"),
+        (&["serve", "--id", "x", "--root", "/r"], "--id", "serve"),
+        (&["credential", "list", "--id"], "--id", "credential-list"),
+    ];
+    for (args, flag, command) in flags {
+        let (code, out, err) = run_ours(args);
+        assert!(code == 2 && out.is_empty());
+        assert!(err == format!("exograph: unknown option {flag:?}\n\n{}", crate::USAGE).into_bytes());
+        let (code, out, err) = run_theirs(args);
+        assert!(code == 2 && out.is_empty());
+        assert!(err == format!("exograph: {flag} does not apply to `{command}`\n\n{}", exo_cli::USAGE).into_bytes());
+    }
 }
 
 /// Commands that open a root, and `init` again on the root it made. Each side gets its

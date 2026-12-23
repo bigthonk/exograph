@@ -104,7 +104,7 @@ changed, and the file holds the new text.
 
 ## Layout: several crates in one
 
-About 5,100 lines without tests, where the conventions ask for about 1,000. It splits
+About 5,800 lines without tests, where the conventions ask for about 1,000. It splits
 along the passes, each depending only on those above it:
 
 | Would-be crate | Modules | Lines | IO |
@@ -112,8 +112,9 @@ along the passes, each depending only on those above it:
 | toml text | `error`, `lexer`, `events` | 1,445 | none |
 | toml values | `strings`, `scalar`, `datetime`, `value` | 1,604 | none |
 | toml document | `document`, `plain` | 577 | none |
-| config | `raw`, `config` | 1,187 | `Config::load` reads one file |
+| config | `raw`, `config` | 1,271 | `Config::load` reads one file |
 | init | `init` | 326 | writes one file, reads the environment |
+| edit | `edit` | 530 | replaces one file under the root's write lock |
 
 ## Public API
 
@@ -128,6 +129,9 @@ AgentConfig { kind, owner, teams, ceiling, model, harness }
 is_agent_name, is_local_path, repo_id_from_url, validate_repo_id
 init::{NewRoot{organisation, person, agents, repos}::config_text, toml_string, repo_url,
        write_config, default_root, default_root_from, login_name, name_from_login}
+edit::{add(root_dir, &RepoConfig, random), remove(root_dir, id, random) -> RepoConfig,
+       table, with_blank_line, without_table, refuse_duplicate, shown_id, shown_url, as_typed,
+       is_http, refuse_query, has_password, without_userinfo, git_decodes, local_dir}
 ```
 
 ## Deliberate differences
@@ -163,6 +167,23 @@ init::{NewRoot{organisation, person, agents, repos}::config_text, toml_string, r
    the case `config-is-a-pipe` of `//rt/crates/exograph:exograph_rt_vs_rust` checks it
    for the program Bazel builds from this crate: `credential list`, `call`, `sync` and
    `serve`.
+9. **An `exograph.toml` that exists is changed, and `init`'s comment says how (#352).**
+   The tag wrote a config once, in `init`; the original has `exograph repo add` and
+   `remove` since its #503, and `edit.rs` is its `src/store/edit.rs` without the part
+   that asks git (`exo_cli::repo`, its difference 18). The file is the owner's: an
+   entry is added as text at the end, or its table is cut out with the comments
+   inside it, and everything else stays byte for byte, line endings included. The
+   result must parse to the old config with exactly that change, or the file is left
+   and the owner is told to edit it. It replaces the file by a rename under the
+   root's write lock, with the mode and the owner of the old file, through a link if
+   the file is one, after a last look that the file is still the text that was read
+   (`a_file_saved_while_the_command_runs_is_left_as_it_was_saved`, a test the original
+   has not: the test's random source saves the file when the name of the temporary
+   file is asked for).
+   What `repo` prints of a URL or an id never holds a query or a password
+   (`shown_url`, `shown_id`). The comment `init` writes above the `[[repo]]` tables
+   names the command, as the original's does now; the fixtures that show a new
+   `exograph.toml` are marked with this number.
 
 ## std APIs
 
@@ -177,7 +198,11 @@ number by `OS` at run time: 0o4000 on Linux and Android, 4 elsewhere (macOS and 
 BSDs). That is right for the targets exograph is built for (x86-64 and aarch64, Linux
 and macOS). Linux on mips, sparc, alpha and parisc numbers the flag otherwise, and
 there the pipe would be waited at, as at the tag; a port to one of them must add its
-number. It is behind `#[cfg(unix)]`, which the dialect takes as true. `%` is used
+number. It is behind `#[cfg(unix)]`, which the dialect takes as true. `edit` adds
+`fs::{canonicalize, metadata, rename, remove_file}`, `io::Write::write_all`,
+`File::{metadata, set_permissions, sync_all}`, `Metadata::permissions`,
+`os::unix::fs::MetadataExt::{uid, gid}` and `os::unix::fs::fchown`, all found too (the
+crate's Bazel test runs its tests). `%` is used
 rather than `is_multiple_of` (which exists too,
 `library/core/src/num/unsigned/dividing.rt:143`). `Debug for str` (`{:?}`), once
 listed here as not found, exists as `impl Debug for &str`
