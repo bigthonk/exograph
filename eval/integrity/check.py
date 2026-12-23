@@ -12,6 +12,7 @@ Records and log lines are taken only in the exact form a server writes (docs/CON
 """
 
 import argparse
+from bisect import bisect_right
 from collections import Counter, defaultdict
 import datetime
 import hashlib
@@ -26,6 +27,7 @@ MAX_NOTE = 8 << 20          # a larger note is not indexed; `status` counts it a
 MAX_LOG_LINE = 2 * MAX_NOTE
 MAX_PIECES = 1 << 18        # of a log line: quotes, commas and opening brackets
 MAX_RECORD = 64 << 10
+MAX_LINE = 64 << 10         # of a line that a server writes to a note
 MAX_ENTRIES = 512 << 20     # what the entries of a vault may take (`entry_size`)
 MAX_READS = 128 << 20       # what the read lines of all vaults may take (`read_size`)
 MAX_INVENTORY = 256 << 20
@@ -182,15 +184,24 @@ def read_line(line):
         return None
     text = found[1]
     tokens = [token.span() for token in TOKEN.finditer(text)]
+    ends = [end for _, end in tokens]
 
     def touched(link):
-        near = any(start < link.end() and link.start() < end for start, end in tokens)
+        next_one = bisect_right(ends, link.start())
+        near = next_one < len(tokens) and tokens[next_one][0] < link.end()
         return link[0] if near else blank(link)
 
     ids = stamp_ids(LINK.sub(blank, text))
     unclear = (ids != stamp_ids(LINK.sub(touched, text))
                or any("(by:" in text[start:end] for start, end in tokens))
     return ids[-1] if ids else None, unclear
+
+
+def is_clear(line, author):
+    """Whether a logged line is one that a server wrote for `author`, whatever is a code
+    anchor in it."""
+    return len(line.encode()) <= MAX_LINE and (
+        "code://" not in line if RELATION.fullmatch(line) else read_line(line) == (author, False))
 
 
 def text_lines(lines):
@@ -402,7 +413,9 @@ def parse(data, vault, log):
         numbers([line.get("order", 1), served.get("redacted", 1), *served["tools"].values()])
         return "entry", dict(
             id=line["id"], n=(session, n), order=line.get("order"), time=line["time"],
-            placed="vault" in line,
+            # Whether it can prove a loss. An entry from before the vault was recorded may be
+            # a copy from another vault.
+            sure="vault" in line and all(is_clear(text, line["author"]) for text in line["lines"]),
             author=line["author"], note=line["note"], before=line["before"], after=line["after"],
             lines=line["lines"], redacted=redacted,
             served=len(served["notes"]) + redacted, size=entry_size(line, served))
@@ -414,7 +427,7 @@ def other_size(data):
     """What the server may count a line as that `parse` does not take: ("entry" | "read",
     size). It reads forms that it never writes, and those take room too."""
     try:
-        line = json.loads(data.decode())
+        line = json.loads(data.decode().strip(SPACE))
         if "write" in line:
             return "read", read_size(line)
         return "entry", entry_size(line, line["served"] if "served" in line else line["read_set"])
@@ -549,8 +562,7 @@ def check(root):
         stamps = Counter(author for note in vault["notes"].values()
                          for author in note["stamps"].values())
         logged = Counter(entry["author"] for entry in vault["entries"])
-        # An entry from before the vault was recorded may be a copy from another vault.
-        proved = {entry["author"] for entry in vault["entries"] if entry["placed"]}
+        proved = {entry["author"] for entry in vault["entries"] if entry["sure"]}
         for author in sorted({*filter(None, stamps), *logged, *vault["records"]}):
             facts = dict(author=author, entries=logged[author], lines=stamps[author],
                          file=f"vaults/{name}/.exograph/authors/{author}.md")
@@ -604,7 +616,7 @@ def check(root):
             lost = sum(end - start + 1 for start, end in gaps)
             # A line that is not understood may be the one that seems to be missing.
             sure = name not in held or not held[name]["unfamiliar"] and all(
-                entry["placed"] for entry in entries if entry["order"])
+                entry["sure"] for entry in entries if entry["order"])
             (missing if sure else unexplained).append(
                 finding("write_entry", name, at_least=max(lost, len(orphans)), orders=gaps,
                         writes=orphans))

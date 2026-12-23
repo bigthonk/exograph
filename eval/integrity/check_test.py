@@ -124,13 +124,32 @@ class CheckTest(unittest.TestCase):
             self.assertIn("unclear_stamp", self.found()[1], line)
         self.note(stamped("a") + " [[barcode://h/o/r/a.rs@abcdef0|(by:claude 2026)]]")
         self.assertEqual(self.found(), ([], ["unlogged_lines", "unclear_stamp"]))
-        # A server's own stamp is the last outside links. A source title may look like one.
-        for line in (stamped("At code://h/o/r/a.rs@abcdef0 and [[Example]]."),
-                     stamped("At code://h/o/r/a.rs@abcdef0") + " src:[[Recipe (by:claude 2026)]]",
-                     stamped("At noon") + " src:[[About code://foo (by:claude 2026)]]"):
+
+    def test_a_source_title_may_look_like_a_stamp(self):
+        # As real servers wrote these: their own stamp is the last outside links.
+        def cited(text, title, name="alex", author=ALEX):
+            return (f"- [fact] {text} #stated (by:{name}@{author} 2026-12-02) src:[[{title}]] "
+                    "(2026-12-02)")
+
+        anchor = "code://h/o/r/a.rs@" + "a" * 40
+        for line in (cited(f"Check the timer {anchor}", "Recipe (by:claude 2026)"),
+                     cited(f"Check the timer {anchor}", "About code://foo (by:claude 2026)"),
+                     cited("No anchor here", "About code://foo (by:claude 2026)")):
             self.note(line)
             self.log(self.entry(1, 1, line))
             self.assertEqual(self.found(), ([], []), line)
+        # No server writes these, for a link that touches an anchor is not read as one. They
+        # do not prove that Sam had a record.
+        for line in (cited("Check", f"Recipe {anchor} (by:alex@{ALEX} 2026)", "sam", SAM),
+                     f"- depends_on [[{anchor}]]", f"- {'a' * check.MAX_LINE} [[Oven]]"):
+            self.note(line)
+            self.log(self.entry(1, 1, line, author=SAM))
+            self.assertEqual(self.found(), ([], ["author_record"]), line[:200])
+
+    def test_many_anchors_and_links_take_little_time(self):
+        # Comparing each link with each anchor would take minutes.
+        line = "- [fact] " + "code://h/o/r/a.rs@abcdef0 [[X]] " * 100000
+        self.assertEqual(check.read_line(line), (None, False))
 
     def test_a_pasted_line_is_unexplained_and_not_missing(self):
         self.note(stamped("pasted", "00000000"))
@@ -413,7 +432,7 @@ class CheckTest(unittest.TestCase):
         self.log(self.entry(1, 1, stamped("a"), redacted=1),
                  self.entry(2, 2, stamped("b"), before=SUM, redacted=1))
         size = check.read_size(self.read(1, 0))
-        for again in (self.read(1, 0), compact(self.read(1, 0)) + "\r"):
+        for again in (self.read(1, 0), compact(self.read(1, 0)) + "\u00a0\r"):
             self.log(self.read(1, 0), again, self.read(2, 0), vault="person/alex")
             for room, found in ((3 * size, []), (3 * size - 1, ["log_limit"])):
                 with mock.patch.object(check, "MAX_READS", room):

@@ -60,7 +60,7 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 | --- | --- |
 | An entry with a line in its note counts more left-out notes (`redacted`) than read lines name. The checker gives both numbers | The write was interrupted before the read line, or the note's vault was already gone |
 | A line stamped with an author id that no write entry holds, or whose record is absent when no entry names it | Someone edited or pasted the line |
-| The same two things in a log whose entries are older and do not name their vault | The log was copied from another vault |
+| The same two things, when an entry is older and does not name its vault, or a code anchor touches a stamp or relation in its lines | The log was copied from another vault, or edited |
 | A line without an entry, in which a code anchor touches a stamp or a link with a stamp. The checker does not decide which stamp counts | Someone edited the line |
 | A number missing from a session. Sessions number their writes across vaults | The server skipped a number after a failed write |
 | A record or log line that is not as a server writes it, a write logged twice, or a log in another vault's folder | An append was cut short and lost no write, or someone reformatted the file |
