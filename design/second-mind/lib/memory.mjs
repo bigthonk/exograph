@@ -87,6 +87,8 @@ export class Memory {
     this.sources = vault?.sources ?? [];
     /** @type {Map<string, string>} */
     this.raw = new Map();
+    /** The words of the lines written here, as they were typed. @type {Map<string, string>} */
+    this.typed = new Map();
     /** @type {ObsLine[]} */
     this.lines = [];
     for (const read of Object.values(answers.reads)) {
@@ -111,7 +113,8 @@ export class Memory {
 
   /** @param {ObsLine} line */
   words(line) {
-    return wordsOf(this.raw.get(this.key(line)) ?? '');
+    const key = this.key(line);
+    return this.typed.get(key) ?? wordsOf(this.raw.get(key) ?? '');
   }
 
   /** @param {string} path */
@@ -209,6 +212,7 @@ export class Memory {
       superseded_by: [...(old.superseded_by ?? []), loc],
     };
     this.lines.push(line);
+    this.typed.set(this.key(line), c.text.trim());
     this.raw.set(this.key(line), `- ${lineText(c, this.title(c.note), this.stamp)}`);
   }
 }

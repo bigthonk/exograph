@@ -220,6 +220,9 @@ export function sceneOf(memory, shown, { others, fresh }) {
         const path = memory.sourcePath(memory.vault, cite.target);
         const key = path ? `source:${path}` : `gone:${cite.target}`;
         if (!nodes.some((n) => n.key === key)) {
+          // Under the line that cites it, and under any other source already there.
+          let below = y + 215;
+          while (nodes.some((n) => n.x === node.x && n.y === below)) below += 100;
           nodes.push({
             ...plain,
             key,
@@ -228,7 +231,7 @@ export function sceneOf(memory, shown, { others, fresh }) {
             meta: path ? 'Source' : 'Source, not available',
             chosen: path !== undefined && shown.selection.source === path,
             x: node.x,
-            y: y + 215,
+            y: below,
           });
           focus.push(key);
         }

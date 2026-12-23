@@ -26,7 +26,10 @@ as "phone, emulated". A real phone works only where the page is at a loopback ad
 over HTTPS, because a correction needs `crypto.subtle`. For Android, that is
 `adb reverse tcp:4371 tcp:4371` over USB and the address in `README.md`.
 
-Press Start again before each person. It forgets the corrections of every story. Ask those who use a screen
+Press Start again before each person. It forgets the corrections of every story, and sets
+theme and motion back to the person's system. Open the prototype itself, `map.html` or
+`list.html`, before they sit down. Do not show them this file, `README.md` or `SPEC.md`:
+they hold the answers. Ask those who use a screen
 reader, the keyboard alone or reduced motion to keep their own settings. Record the
 revision, the browser, the window and the order.
 

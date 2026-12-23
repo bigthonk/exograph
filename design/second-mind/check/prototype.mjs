@@ -97,7 +97,9 @@ async function axe(page, what) {
   );
 }
 const still = async (page, name) => {
-  if (stills) await page.screenshot({ path: join(stills, `${name}.png`) });
+  if (!stills) return;
+  await page.waitForTimeout(600); // the camera has arrived
+  await page.screenshot({ path: join(stills, `${name}.png`) });
 };
 
 const checks = [];
@@ -149,62 +151,69 @@ for (const view of ['map', 'list']) {
     }),
   );
 
-  for (const motion of ['reduce', 'no-preference']) {
-    check(`${view}: keyboard alone, motion ${motion}: correct Thursday to Friday, and back`, () =>
-      visit(view, '?story=before', { reducedMotion: motion }, async (page) => {
-        const press = (key) => page.keyboard.press(key);
-        await tabTo(page, THURSDAY);
-        const decision = await focused(page);
-        await press('Enter');
-        assert.equal(await level(page), 'decision');
-        // Beside the surface, focus stays; Enter again goes in.
-        const stayed = await page.evaluate(() =>
-          Boolean(document.activeElement.closest('.surface')),
-        );
-        assert.ok(stayed);
-        await press('Enter');
-        if ((await level(page)) === 'decision') {
-          assert.equal(await focused(page), 'panel-heading');
+  for (const [size, motion] of [
+    ['wide', 'reduce'],
+    ['wide', 'no-preference'],
+    ['phone', 'reduce'],
+  ]) {
+    const viewport = size === 'wide' ? WIDE : PHONE;
+    check(
+      `${view}: keyboard alone, ${size}, motion ${motion}: correct Thursday to Friday, and back`,
+      () =>
+        visit(view, '?story=before', { viewport, reducedMotion: motion }, async (page) => {
+          const press = (key) => page.keyboard.press(key);
           await tabTo(page, THURSDAY);
+          const decision = await focused(page);
           await press('Enter');
-        }
-        assert.equal(await level(page), 'line');
-        if (!(await page.evaluate(() => document.activeElement.closest('.panel')))) {
+          assert.equal(await level(page), 'decision');
+          // Beside the surface, focus stays; Enter again goes in.
+          const stayed = await page.evaluate(() =>
+            Boolean(document.activeElement.closest('.surface')),
+          );
+          assert.ok(stayed);
           await press('Enter');
-        }
-        await tabTo(page, /^Correct$/);
-        await press('Enter');
-        assert.equal(await focused(page), 'draft-text');
-        // Nothing is written without a source; the error takes the person to the field.
-        await page.keyboard.type('The launch is Friday.');
-        await press('Control+Enter');
-        assert.equal(await focused(page), 'draft-source');
-        await page.keyboard.type('Release');
-        await press('Control+Enter');
-        await until('the new line is open', async () =>
-          /Friday/.test(await heading(page).innerText()),
-        );
-        assert.equal(await focused(page), 'panel-heading');
-        assert.equal(await level(page), 'line');
-        await panel(page).getByText('Replaces', { exact: true }).waitFor();
-        await still(page, `${view}-corrected-${motion}`);
-        // The new line's own source, and back to the line.
-        await tabTo(page, /Release check/);
-        await press('Enter');
-        assert.equal(await level(page), 'source');
-        await panel(page).getByText('Nobody gave a reason in this meeting.').waitFor();
-        await press('Escape');
-        assert.equal(await level(page), 'line');
-        assert.equal(await focused(page), 'source:sources/release-check.md');
-        // The way back: the line, the decision, the overview.
-        await press('Escape');
-        assert.equal(await level(page), 'decision');
-        await press('Escape');
-        assert.equal(await level(page), 'overview');
-        assert.equal(await focused(page), decision);
-        const card = await surface(page).getByRole('button', { name: FRIDAY }).innerText();
-        assert.match(card, /Was: The launch is Thursday/);
-      }),
+          if ((await level(page)) === 'decision') {
+            assert.equal(await focused(page), 'panel-heading');
+            await tabTo(page, THURSDAY);
+            await press('Enter');
+          }
+          assert.equal(await level(page), 'line');
+          if (!(await page.evaluate(() => document.activeElement.closest('.panel')))) {
+            await press('Enter');
+          }
+          await tabTo(page, /^Correct$/);
+          await press('Enter');
+          assert.equal(await focused(page), 'draft-text');
+          // Nothing is written without a source; the error takes the person to the field.
+          await page.keyboard.type('The launch is Friday.');
+          await press('Control+Enter');
+          assert.equal(await focused(page), 'draft-source');
+          await page.keyboard.type('Release');
+          await press('Control+Enter');
+          await until('the new line is open', async () =>
+            /Friday/.test(await heading(page).innerText()),
+          );
+          assert.equal(await focused(page), 'panel-heading');
+          assert.equal(await level(page), 'line');
+          await panel(page).getByText('Replaces', { exact: true }).waitFor();
+          await still(page, `${view}-corrected-${size}-${motion}`);
+          // The new line's own source, and back to the line.
+          await tabTo(page, /Release check/);
+          await press('Enter');
+          assert.equal(await level(page), 'source');
+          await panel(page).getByText('Nobody gave a reason in this meeting.').waitFor();
+          await press('Escape');
+          assert.equal(await level(page), 'line');
+          assert.equal(await focused(page), 'source:sources/release-check.md');
+          // The way back: the line, the decision, the overview.
+          await press('Escape');
+          assert.equal(await level(page), 'decision');
+          await press('Escape');
+          assert.equal(await level(page), 'overview');
+          assert.equal(await focused(page), decision);
+          const card = await surface(page).getByRole('button', { name: FRIDAY }).innerText();
+          assert.match(card, /Was: The launch is Thursday/);
+        }),
     );
   }
 
@@ -311,6 +320,42 @@ for (const view of ['map', 'list']) {
     }),
   );
 
+  check(`${view}: a source opened on an earlier day is cited by a line of that day`, () =>
+    visit(view, '', {}, async (page) => {
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      await panel(page).getByRole('button', { name: FRIDAY }).last().click();
+      await correct(page, 'The launch is Saturday.', 'Launch plan');
+      await page.getByLabel('View as of').selectOption('2026-12-16');
+      await page.getByRole('button', { name: 'Overview' }).click();
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      await page
+        .locator('.graph')
+        .getByRole('button', { name: /Launch plan/ })
+        .click();
+      await panel(page).getByText('Cited by “The launch is Thursday.”').waitFor();
+    }),
+  );
+
+  check(`${view}: what was typed is what is shown, and no source hides another`, () =>
+    visit(view, '', {}, async (page) => {
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      await panel(page).getByRole('button', { name: FRIDAY }).last().click();
+      const words = 'The launch is Friday. #stated In the afternoon.';
+      await correct(page, words, 'Release check');
+      await panel(page)
+        .getByRole('button', { name: /Back to the decision/ })
+        .click();
+      await panel(page)
+        .getByRole('button', { name: /accessibility review/ })
+        .click();
+      const cards = page.locator('.graph [data-item^="source:"]');
+      const boxes = await Promise.all((await cards.all()).map((c) => c.boundingBox()));
+      assert.ok(boxes.length >= 2);
+      const at = boxes.map((b) => `${Math.round(b.x)},${Math.round(b.y)}`);
+      assert.equal(new Set(at).size, at.length, at.join(' '));
+    }),
+  );
+
   check(`${view}: Start again forgets the corrections of every story`, () =>
     visit(view, '?story=before', {}, async (page) => {
       await surface(page).getByRole('button', { name: THURSDAY }).last().click();
@@ -321,10 +366,12 @@ for (const view of ['map', 'list']) {
         await page.waitForURL(`**?story=${story}`);
         await page.locator('html[data-ready]').waitFor();
       };
+      await page.getByLabel('Motion').selectOption('reduce');
       await to('after');
       await page.getByRole('button', { name: 'Start again' }).click();
       await page.waitForLoadState();
       await page.locator('html[data-ready]').waitFor();
+      assert.equal(await page.getByLabel('Motion').inputValue(), 'system');
       await to('before');
       await surface(page).getByRole('button', { name: THURSDAY }).first().waitFor();
       assert.equal(await surface(page).getByRole('button', { name: FRIDAY }).count(), 0);
@@ -344,7 +391,7 @@ for (const view of ['map', 'list']) {
     }),
   );
 
-  for (const bad of ['2026-02-30', '2026-12-15garbage'])
+  for (const bad of ['2026-02-30', '2026-12-15garbage', '2026-12-15T24:00:00Z'])
     check(`${view}: ${bad} is not a day, and leaves the last good one in place`, () =>
       visit(view, `?as_of=${bad}`, {}, async (page) => {
         await page.locator('.notice').getByText(`“${bad}” is not a date.`).waitFor();
@@ -390,6 +437,11 @@ for (const view of ['map', 'list']) {
     }),
   );
 }
+
+check('the page that opens the prototypes does not give the answers away', async () => {
+  const html = readFileSync(new URL('../prototype/index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /Thursday|Friday|Alice|Scout|launch/i);
+});
 
 check('both: the other view opens on the same selection', () =>
   visit('map', '', {}, async (page) => {

@@ -54,7 +54,8 @@ const answers = /** @type {Answers} */ (states[story]);
 
 let memory = new Memory(answers, corrections);
 /** A date, or an RFC 3339 time (docs/ui/DESIGN.md, section 3). */
-const WHEN = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2}))?$/i;
+const WHEN =
+  /^\d{4}-\d{2}-\d{2}(T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d))?$/i;
 
 /** The day the address asks for that does not exist, as the server would refuse it. */
 let refused = '';
@@ -172,7 +173,10 @@ function bar() {
         type: 'button',
         onclick: () => {
           // Every story: the next person must not meet a correction made in another one.
-          for (const name of Object.keys(STORIES)) sessionStorage.removeItem(keptFor(name));
+          // Theme and motion go too, back to what the person's own system asks for.
+          for (const name of [...Object.keys(STORIES), 'theme', 'motion']) {
+            sessionStorage.removeItem(keptFor(name));
+          }
           location.assign(`?story=${story}`);
         },
       },
@@ -194,13 +198,13 @@ function preference(name, choices, query, system) {
   const key = `second-mind.${name}`;
   const media = matchMedia(query);
   const select = h('select', {}, ...choices.map((c) => h('option', { value: c }, c)));
-  select.value = localStorage.getItem(key) ?? 'system';
+  select.value = sessionStorage.getItem(key) ?? 'system';
   const apply = () => {
     document.documentElement.dataset[name] =
       select.value === 'system' ? system[media.matches ? 0 : 1] : select.value;
   };
   select.addEventListener('change', () => {
-    localStorage.setItem(key, select.value);
+    sessionStorage.setItem(key, select.value);
     apply();
   });
   media.addEventListener('change', apply);
@@ -233,7 +237,7 @@ function choose(item, where) {
       shown.line && cites(shown.line)
         ? shown.line
         : (shown.decision && currentOf(shown.decision, day(), memory.lines).find(cites)) ||
-          own.filter(cites).pop();
+          own.filter((l) => cites(l) && standingOf(l, day(), memory.lines) !== 'later').pop();
     if (!line) return;
     const at = s.line === idOf(line) ? s : step(s, toLine(line));
     move(step(at, { type: 'source', source: id }), 'source');
@@ -272,6 +276,10 @@ function move(next, type) {
 }
 
 addEventListener('popstate', () => update());
+// The browser can bring a page back as it was left, with corrections since forgotten.
+addEventListener('pageshow', (event) => {
+  if (event.persisted) location.reload();
+});
 narrow.addEventListener('change', () => draw(false));
 
 /**
@@ -314,10 +322,18 @@ function update(type) {
   // A narrow page shows the decision in place of what was there: start at its top.
   if (narrow.matches && shown.level === 'decision' && from.line === null) scrollTo(0, 0);
   // The control used is gone, as a panel button is: the panel's heading stands for it.
-  if (had !== document.body && document.activeElement === document.body) {
-    // With the list gone from a narrow page, so is the row used: the page's heading.
+  // A browser takes focus from a hidden element only at its next frame.
+  const now = document.activeElement;
+  if (had !== document.body && (now === document.body || !now?.checkVisibility())) {
+    // With the list gone from a narrow page, so is the row used: the card that stands for
+    // the same decision, so that the next Enter does what it does beside the list.
     const inPanel = wasInPanel || covered();
-    (inPanel && shown.level !== 'overview' ? panelHeading() : title)?.focus();
+    const card = /** @type {HTMLElement | null} */ (
+      graph.el.querySelector('[aria-pressed="true"]')
+    );
+    if (inPanel && shown.level !== 'overview') panelHeading()?.focus();
+    else if (shown.level === 'decision' && card?.checkVisibility()) card.focus();
+    else title.focus();
   }
   announce();
 }
