@@ -492,6 +492,7 @@ toolbar to have focus. `Cmd+K` and `Escape` always work.
 | `g` then `y` | Activity |
 | `g` then `r` | Review |
 | `g` then `t` | Status |
+| `g` then `c` | Setup |
 | `Escape` | Close the topmost overlay; else clear selection; else leave neighbourhood focus |
 | `Cmd+Enter` | Submit the open composer (append, correct, supersede) |
 | Atlas: drag, or Shift+arrows | Pan |

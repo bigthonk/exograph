@@ -17,6 +17,19 @@ exograph serve --http 127.0.0.1:8080 --ui   # a shared server: each person signs
 token in the tab's session storage and takes it out of the address bar. On a shared
 server, paste the token of your own credential (`exograph credential issue`).
 
+## Connect just one assistant
+
+For a fresh local root, start with `exograph init --no-clients`. For an existing
+root, skip initialization. Run `exograph ui --open` with the same `--root` and
+choose **Setup** (`g`, then `c`). This requires a build with the UI embedded.
+
+1. Choose your OS and client. Check the existing server entry before registering.
+   Codex can overwrite a same-name entry even if it points to another root.
+2. Keep Setup open and send its test prompt once in a new conversation. The
+   assistant writes a real decision in your personal vault.
+3. Choose **Check saved note**. Open the result in Inspector to see the saved line.
+   Removing the registration leaves the note, author record and write log in the vault.
+
 ## Develop it
 
 Node 22.12 or later. Everything stays in this folder; nothing is installed globally.
@@ -50,7 +63,7 @@ Open `http://localhost:5173/#token=<the token>` to sign the dev page in.
 | `src/command/`    | The command palette (Cmd+K or Ctrl+K): ranking, keyboard, built-in commands                                                   |
 | `src/theme/`      | Light and dark design tokens (`tokens.css`) and the theme switch                                                              |
 | `src/components/` | Shared pieces: buttons, icons, page frame, empty, loading and error states                                                    |
-| `src/<view>/`     | One folder per view: `atlas`, `search`, `inspector`, `activity`, `review`, `status`                                           |
+| `src/<view>/`     | One folder per view: `atlas`, `search`, `inspector`, `activity`, `review`, `status`, `setup`                                  |
 
 **Adding a view** touches its own folder and one line of `src/app/features.ts`. A view's
 `index.ts` exports a `Feature` (`src/app/feature.ts`): its path, title, icon, lazily
