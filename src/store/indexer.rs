@@ -235,7 +235,7 @@ pub fn sync_repo(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) -> 
     }
 }
 
-fn sync_repo_once(root: &Root, _lease: &Lease, repo: &RepoConfig, fetch: bool) -> Result<RepoSync> {
+fn sync_repo_once(root: &Root, lease: &Lease, repo: &RepoConfig, fetch: bool) -> Result<RepoSync> {
     let url = repo.clone_url(root.dir());
     let mirror_path = root.mirror_path(&repo.id);
     let mut report = RepoSync {
@@ -279,7 +279,7 @@ fn sync_repo_once(root: &Root, _lease: &Lease, repo: &RepoConfig, fetch: bool) -
     let mut shard = Shard::open_rw(root, &repo.id, mirror.object_format())?;
     let outcome = index_into(root, &mirror, &targets, &mut shard.conn, &mut report);
     if outcome.is_err() {
-        release_after_failure(shard);
+        release_after_failure(shard, lease);
     }
     outcome?;
     Ok(report)
@@ -290,15 +290,16 @@ fn sync_repo_once(root: &Root, _lease: &Lease, repo: &RepoConfig, fetch: bool) -
 /// The transaction was rolled back, but its pages are still in the write-ahead log,
 /// which SQLite does not shrink by itself; on a full disk that log then kept every
 /// other repository from being indexed. The log is truncated. A shard that describes
-/// no ref yet (a first index that failed) is deleted with its log: it holds nothing.
-fn release_after_failure(shard: Shard) {
+/// no ref yet (a first index that failed) is deleted with its log: it holds nothing. Not
+/// when `index/` was deleted meanwhile: the file at that path is then the next holder's.
+fn release_after_failure(shard: Shard, lease: &Lease) {
     let empty = db::heads(&shard.conn).map_or(true, |heads| heads.is_empty());
     let _ = shard
         .conn
         .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
     let path = shard.path.clone();
     drop(shard);
-    if empty {
+    if empty && lease.still_held() {
         let _ = db::remove_index_files(&path);
     }
 }
@@ -328,10 +329,9 @@ fn index_into(
             history_shrank = true;
         }
     }
-    let mut next_ref_id: i64 =
-        tx.query_row("SELECT coalesce(max(ref_id), 0) + 1 FROM head", [], |r| {
-            r.get(0)
-        })?;
+    // Counted with the refs that were just dropped: a reader that picked one of them a
+    // moment ago finds nothing under its id, never the files of another ref.
+    let mut next_ref_id = existing.iter().map(|h| h.ref_id).max().unwrap_or(0) + 1;
 
     for (position, target) in targets.iter().enumerate() {
         let known = existing.iter().find(|h| h.ref_name == target.name);
@@ -1042,6 +1042,25 @@ mod tests {
         (tmp, repo, root)
     }
 
+    /// A reader that holds the head of a ref the config just dropped must not be given
+    /// the files of the ref that came instead.
+    #[test]
+    fn a_ref_that_replaces_another_does_not_take_its_id() {
+        let (_tmp, repo, t) = fixture();
+        repo.git(&["branch", "dev"]);
+        let id = "example.test/acme/payments";
+        let lease = t.lease();
+        let mut entry = t.root.config.repo(id).unwrap().clone();
+        sync_repo(&t.root, &lease, &entry, true).unwrap();
+        let head = || RepoView::open(&t.root, id).unwrap().default_head().clone();
+        let before = head();
+        entry.refs = vec!["dev".into()];
+        sync_repo(&t.root, &lease, &entry, true).unwrap();
+        let after = head();
+        assert_eq!(after.ref_name, "refs/heads/dev");
+        assert_ne!(after.ref_id, before.ref_id);
+    }
+
     /// A shard transaction that failed must not keep disk space: on a full disk the
     /// left-over log of one repository kept every other from being indexed.
     #[test]
@@ -1061,17 +1080,25 @@ mod tests {
             names.sort();
             names
         };
+        let lease = t.lease();
         // A shard that describes no ref: what a first index that failed leaves.
         let shard = Shard::open_rw(&t.root, id, crate::git::ObjectFormat::Sha1).unwrap();
         assert!(!files(&t.root).is_empty());
-        release_after_failure(shard);
+        release_after_failure(shard, &lease);
         assert_eq!(files(&t.root), Vec::<String>::new());
+        // The same after `index/` was deleted: what is there now is another holder's.
+        let shard = Shard::open_rw(&t.root, id, crate::git::ObjectFormat::Sha1).unwrap();
+        std::fs::remove_dir_all(t.root.index_dir()).unwrap();
+        let theirs = t.lease();
+        sync_all(&t.root, &theirs, &SyncOptions::default()).unwrap();
+        release_after_failure(shard, &lease);
+        assert!(!files(&t.root).is_empty());
 
         // A shard that describes a ref is kept, and its log is cut to nothing.
-        let lease = t.lease();
+        let lease = theirs;
         sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
         let shard = Shard::open_rw(&t.root, id, crate::git::ObjectFormat::Sha1).unwrap();
-        release_after_failure(shard);
+        release_after_failure(shard, &lease);
         assert!(files(&t.root).contains(&"payments-v1.sqlite".to_string()));
         let mut wal = t.root.shard_path(id).into_os_string();
         wal.push("-wal");

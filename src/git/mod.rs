@@ -819,6 +819,7 @@ mod tests {
         give_up_when(work.clone());
         let (said, heard) = std::sync::mpsc::channel();
         let giving_up = keep(|| {
+            assert!(work.0.try_lock().is_err(), "held for as long as this runs");
             let work = work.clone();
             let thread = std::thread::spawn(move || {
                 work.give_up();

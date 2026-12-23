@@ -1409,7 +1409,8 @@ impl Indexer {
             // The poll finds a repository whose shard is current in order, so a full
             // pass brings the catalog up to date.
             self.synced = false;
-            self.last_poll = Some(Instant::now());
+            let waits = self.changed.is_empty() && !self.unlisted;
+            self.last_poll = waits.then(Instant::now);
             if e.is_damaged_index() {
                 self.signal.report_damage();
             }
@@ -2861,7 +2862,7 @@ mod tests {
             })
             .unwrap();
         indexer.tick();
-        assert!(!indexer.synced);
+        assert!(!indexer.synced && !indexer.poll_due());
         std::fs::remove_dir(&catalog).unwrap();
         std::fs::rename(&aside, &catalog).unwrap();
         write(format!("{head}{more}{second}"));
