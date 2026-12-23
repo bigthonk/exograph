@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import run
 
@@ -38,7 +39,53 @@ class Scale(unittest.TestCase):
         loc = dict(vault=run.VAULT, note=run.note(0), checksum="old")
         hit = dict(loc=loc, text=["receipt000000"], scope="notes")
         with self.assertRaisesRegex(ValueError, "checksum"):
-            run.check_hit(dict(hits=[hit], more=False), run.note(0), "receipt000000", "new")
+            run.check_hit(dict(hits=[hit], more=False), run.note(0), "receipt000000",
+                          b"new", "Dispatch 0", "m2")
+
+    def test_hit_needs_exact_evidence_and_a_complete_match(self):
+        data = b"receipt000000 issued\n"
+        loc = dict(vault=run.VAULT, note=run.note(0), checksum=run.checksum(data), lines=[1, 1])
+        source = dict(target="Dispatch 0", at="m2", resolved=True)
+        hit = dict(loc=loc, text=data.decode().splitlines(), scope="notes", line=dict(sources=[source]))
+        body = dict(hits=[hit], more=False)
+        args = run.note(0), "receipt000000", data, "Dispatch 0", "m2"
+        run.check_hit(body, *args)
+        with self.assertRaisesRegex(ValueError, "complete hit"):
+            run.check_hit(dict(body, match="partial"), *args)
+        for wrong in (dict(source, at="m1"), dict(source, target="Dispatch 1")):
+            hit["line"]["sources"] = [wrong]
+            with self.assertRaisesRegex(ValueError, "evidence"):
+                run.check_hit(body, *args)
+
+    def test_writer_cannot_confirm_its_own_wrong_line(self):
+        line = ("- [fact] receipt000000 issued #stated (by:alice@12345678 2026-12-01) "
+                "src:[[Dispatch 0]] @m2 (2026-12-01)")
+        before = b"Original\n"
+
+        def check(text, number):
+            after = before + text.encode() + b"\n"
+            body = dict(vault=run.VAULT, note=run.note(0), text=[text],
+                        checksum=run.checksum(after), written=[dict(line=number)])
+            run.check_append(body, run.note(0), before, after, "receipt000000", "Dispatch 0")
+
+        check(line, 2)
+        for wrong, number in [(line, 1), (line.replace("issued", "cancelled"), 2),
+                              (line.replace("Dispatch 0", "Dispatch 1"), 2),
+                              (line.replace("m2", "m1"), 2)]:
+            with self.assertRaisesRegex(ValueError, "wrong append"):
+                check(wrong, number)
+
+    def test_fallback_after_damaged_rebuild_fails(self):
+        sync = run.sync
+
+        def damage(binary, root, count, lines):
+            sample = sync(binary, root, count, lines)
+            if lines == 17:  # The rebuild after the first append.
+                (root / "index/rattle-v1/vault/index").write_bytes(b"truncated")
+            return sample
+
+        with patch.object(run, "sync", damage), self.assertRaisesRegex(ValueError, "stored index"):
+            run.measure(BINARY.resolve(), 20, 20, 1)
 
     def test_smoke(self):
         result = subprocess.check_output([sys.executable, str(Path(run.__file__)),

@@ -12,6 +12,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import signal
 import subprocess
@@ -136,15 +137,53 @@ def index_bytes(root):
     return size
 
 
-def check_hit(body, path, token, expected):
-    require(not body["more"] and not body.get("partial") and len(body["hits"]) == 1,
+@contextmanager
+def mask_write(root, write_id):
+    """Keep the synthetic write's ID available only through the stored index.
+
+    The rattle-v1 stamp checks path, length and mtime. Temporarily substitute
+    a blank log with those attributes so a fallback parse loses the write ID.
+    Keep the original file intact outside vaults/ and restore it before reuse.
+    """
+    logs = root / "vaults" / VAULT / ".exograph/writes"
+    require(re.fullmatch(r"[0-9a-f]{12}\.1", write_id), "expected one write from this session")
+    session_id, _ = write_id.split(".")
+    log = next(logs.glob(f"*/{session_id}.jsonl"))
+    require(json.loads(log.read_bytes())["id"] == write_id, "wrong write in log")
+    info = log.stat()
+    saved = log.rename(root / "saved-log")
+    try:
+        log.write_bytes(b" " * info.st_size)
+        os.utime(log, ns=(info.st_atime_ns, info.st_mtime_ns))
+        yield
+    finally:
+        saved.replace(log)
+
+
+def check_hit(body, path, token, data, source, at):
+    require(not body["more"] and not body.get("partial") and body.get("match") != "partial"
+            and len(body["hits"]) == 1,
             f"expected one complete hit for {token}: {body}")
     hit = body["hits"][0]
     loc = hit["loc"]
-    require(loc["checksum"] == expected, f"wrong checksum for {token}")
+    require(loc["checksum"] == checksum(data), f"wrong checksum for {token}")
+    lines = data.decode().splitlines()
+    number, = [i for i, line in enumerate(lines, 1) if token in line]
     require(hit["scope"] == "notes" and loc["vault"] == VAULT and loc["note"] == path
-            and token in hit["text"][0] and hit["line"]["sources"][0]["resolved"],
+            and loc["lines"] == [number, number] and hit["text"] == [lines[number - 1]]
+            and hit["line"]["sources"] == [dict(target=source, at=at, resolved=True)],
             f"wrong note or evidence for {token}: {hit}")
+
+
+def check_append(body, path, before, after, token, source):
+    line = after[len(before):].decode()
+    pattern = (rf"- \[fact\] {token} issued #stated \(by:alice@[0-9a-f]{{8}} \d{{4}}-\d\d-\d\d\) "
+               rf"src:\[\[{source}\]\] @m2 \(2026-12-01\)\n")
+    require(body["vault"] == VAULT and body["note"] == path and len(body["written"]) == 1
+            and body["written"][0]["line"] == len(before.splitlines()) + 1
+            and body["checksum"] == checksum(after) and after.startswith(before)
+            and re.fullmatch(pattern, line) and body["text"] == [line.rstrip("\n")],
+            f"wrong append: {body}")
 
 
 def trial(binary, root, pool, mode, i, count, sources, rows):
@@ -152,13 +191,14 @@ def trial(binary, root, pool, mode, i, count, sources, rows):
     file = root / "vaults" / VAULT / path
     before = file.read_bytes()
     old, new = f"parcel{i:06}", f"receipt{i:06}"
+    source = f"Dispatch {i % sources}"
     size = index_bytes(root)
 
     def search(client, token):
         return call(binary, root, client, "search",
                     dict(query=token, scope=["notes"], verbosity="detailed"))
 
-    def query(phase, token, expected):
+    def query(phase, token, data):
         # Both readers issue a request against the same version of the vault.
         barrier = threading.Barrier(2, timeout=TIMEOUT)
 
@@ -168,8 +208,9 @@ def trial(binary, root, pool, mode, i, count, sources, rows):
 
         answers = []
         for body, sample in pool.map(read, readers):
-            check_hit(body, path, token, expected)
-            rows[phase].append(dict(sample, index_bytes=size))
+            check_hit(body, path, token, data, source, "m1" if token == old else "m2")
+            if phase:
+                rows[phase].append(dict(sample, index_bytes=size))
             answers.append(body)
         require(answers[0] == answers[1], f"readers disagree at {phase}")
         return answers[0]
@@ -184,31 +225,35 @@ def trial(binary, root, pool, mode, i, count, sources, rows):
         if mode == "persistent":
             readers = [stack.enter_context(session(binary, root)) for _ in range(2)]
             writer = stack.enter_context(session(binary, root))
-        first = query("first", old, checksum(before))
-        require(query("repeat", old, checksum(before)) == first, "repeat changed the answer")
+        first = query("first", old, before)
+        require(query("repeat", old, before) == first, "repeat changed the answer")
 
         obs = dict(category="fact", text=f"{new} issued", provenance="stated",
-                   date="2026-12-01", sources=[dict(title=f"Dispatch {i % sources}", at="m2")])
+                   date="2026-12-01", sources=[dict(title=source, at="m2")])
         body, sample = call(binary, root, writer, "note_append",
                             dict(vault=VAULT, note=path, expected_checksum=checksum(before),
                                  observations=[obs], verbosity="detailed"))
         after = file.read_bytes()
-        require(body["vault"] == VAULT and body["note"] == path and len(body["written"]) == 1
-                and body["checksum"] == checksum(after) and after.startswith(before)
-                and after[len(before):].decode().strip() == body["text"][0]
-                and after.count(new.encode()) == 1, f"wrong append: {body}")
+        check_append(body, path, before, after, new, source)
         rows["append"].append(dict(sample, index_bytes=size))
 
-        changed = query("changed", new, checksum(after))
+        changed = query("changed", new, after)
         require(changed["hits"][0]["loc"]["line_id"] == body["written"][0]["line_id"],
                 "search missed the appended line")
-        require(query("repeat_changed", new, checksum(after)) == changed,
-                "changed answer did not persist")
+        require(changed["hits"][0]["line"].get("write_id") == body["write_id"],
+                "search missed the write ID")
+        require(query("repeat_changed", new, after) == changed, "changed answer did not persist")
+        query(None, old, after)  # The original observation must still be searchable.
 
     shutil.rmtree(root / "index")
     sample = sync(binary, root, count, count - sources + i + 1)
+    # The ordinary replay must match. A separate control catches the silent
+    # in-memory fallback when a fresh call cannot decode the stored index.
     rebuilt, _ = search(None, new)
     require(rebuilt == changed, "rebuild changed the answer")
+    with mask_write(root, body["write_id"]):
+        rebuilt, _ = search(None, new)
+    require(rebuilt == changed, "stored index did not supply the rebuilt answer")
     rows["rebuild"].append(dict(sample, index_bytes=index_bytes(root)))
 
 
