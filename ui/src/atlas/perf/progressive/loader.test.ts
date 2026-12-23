@@ -395,6 +395,30 @@ describe('the progressive loader', () => {
     expect(source.queries.slice(from)).toEqual([{ vault: B }]);
   });
 
+  it('leaves a vault whose listing failed part-way to the person too', async () => {
+    const source = world({ [A]: 450 });
+    const store = new ProgressiveStore(source, [A]);
+    await store.load();
+    source.before = (query) => {
+      if (query.vault === A && query.cursor !== undefined) {
+        throw new ApiError(500, 'internal', 'Broken.');
+      }
+    };
+    store.focus(A);
+    const kept = await settled(store, A);
+    // The first page stays, with the failure named beside it.
+    expect(kept).toMatchObject({ status: 'ready', loaded: 50, stale: true });
+    expect(kept.error?.message).toBe('Broken.');
+    const from = source.queries.length;
+    await store.refresh();
+    await store.refresh();
+    // Each look reads the overview, having no cursor to ask with, and lists nothing.
+    expect(source.queries.slice(from)).toEqual([{}, {}]);
+    source.before = () => undefined;
+    await store.refresh(true);
+    expect(await settled(store, A)).toMatchObject({ loaded: 450, stale: false, error: null });
+  });
+
   it('shows a failed look and asks nothing more', async () => {
     const source = world({ [A]: 120 });
     const { store } = await open(source, A);

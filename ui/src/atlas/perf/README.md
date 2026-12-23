@@ -59,13 +59,17 @@ the page is the production build it embeds, and the browser is headless Chromium
 - **p50 and p95** are by nearest rank (`stats.ts`), so each is a sample that was
   measured; with fewer than 20 samples the p95 is the slowest.
 - A **frame** counts when the engine planned and painted it. While the camera moves the
-  engine may only move its last picture (it does after a frame whose script took more
-  than 8 ms); such a frame draws nothing new and ends no timing here. The benchmark's page script (`probe` in `bench.mjs`) tells the two apart
-  by watching the arrays of the engine's own probe (`?perf`) as the engine fills them,
-  and counts the discs a frame painted by counting the disc-sized circles put on a
-  path. It changes nothing the page draws. It costs a counter for each disc, one
-  callback in the browser's next frame for each frame of the engine, and an observer of
-  the count of notes held.
+  engine may only move its last picture (it keeps one after a frame that took more than
+  8 ms to plan and paint, and drops it when the page hands it new inputs); such a frame
+  draws nothing new and ends no timing here. The benchmark's page script (`probe` in
+  `bench.mjs`) tells the two apart by watching the arrays of the engine's own probe
+  (`?perf`) as the engine fills them, and counts the discs a frame painted by counting
+  the disc-sized circles put on a path. Which frame ends a timing is decided by
+  `frames.ts`, which has its own tests. The script changes nothing the page draws. Its
+  cost: a counter for each arc put on a path; three wrapped `push` calls and one
+  callback in the browser's next frame for each frame of the engine; an observer of
+  every change of the document's elements, which looks up four selectors each time; a
+  listener of clicks and focus; and a larger buffer of resource timings.
 - A timing that ends when the map **settles** ends with the first such frame at or after
   the last thing the step brought: an answer of `/api/graph`, or a change of the count of
   notes the page holds. Times are from the navigation, or from the input.
@@ -78,10 +82,14 @@ the page is the production build it embeds, and the browser is headless Chromium
   held against, and the end of the frame's script. The camera's flight to the vault goes
   on after that frame.
 - **A frame of the map while the camera moves** is taken from the frame's start to when
-  the browser's next frame ran, so it holds the drawing as well as the script. Only the
-  browser's frames in which the engine ran are counted. The zoom is driven from inside
-  the page with a wheel step on every frame, so a slow frame delays the next; the drag
-  is driven from outside it, about one step in three frames.
+  the browser's next frame ran. That holds the script, the browser's drawing, and
+  whatever else the page did between the two frames (its own render when the engine
+  reports a new zoom, for one); the benchmark does not tell these apart. Only the
+  frames the engine ran while the camera was driven are counted: not its frames at rest
+  after each leg, and not the browser's frames in which the map did nothing. The zoom
+  is driven from inside the page with a wheel step on every frame, so a slow frame
+  delays the next; the drag is driven from outside it, about one step in three frames,
+  and the report gives the two apart.
 - The **revision** in the report is that of the checkout the benchmark ran from. The
   binary names its version, not its revision, so the report also gives its digest and
   build time, and says whether the page it serves is the build in the checkout's
@@ -167,8 +175,10 @@ Its limits, which a production change would have to settle:
 - A folder gets room for at least eight notes, while the island's ground is sized for
   the vault's notes. A vault of many small top folders (200 notes in 200 folders, say)
   therefore has far more places than its ground was sized for, and its discs are drawn
-  closer than their own width. The seeded root has four or five folders to a vault and
-  does not show this; a test in `stable-layout.test.ts` holds the figure.
+  closer than their own width. The seeded root, with nine top folders to a vault, shows
+  little of this: the places of its most crowded vault (6,000 notes) are 20 px apart
+  where the production layout's are 22, still wider than a disc. A test in
+  `stable-layout.test.ts` holds the crowded case.
 - It has no filters, time scrubber, note panel or tree; its list stands in for the tree.
 
 ## What a production change would take

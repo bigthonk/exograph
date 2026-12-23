@@ -341,7 +341,11 @@ export class ProgressiveStore {
     if (looked === 'failed') return;
     // A vault whose listing failed waits for the person, as in production: `focus`, or
     // a look asked for with `all`. The timer's look does not try it again.
-    const failed = (id: string) => this.snapshot.vaults.get(id)?.status === 'error';
+    // Failed: with nothing to show, or part-way with what it had kept.
+    const failed = (id: string) => {
+      const state = this.snapshot.vaults.get(id);
+      return state?.status === 'error' || (state !== undefined && state.error !== null);
+    };
     if (looked === 'changed') {
       if (!(await this.load())) return;
       await Promise.all(

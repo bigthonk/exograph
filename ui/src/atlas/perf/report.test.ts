@@ -116,7 +116,10 @@ function size(notes: number, scale: number, patch: Partial<Scenarios> = {}): Siz
             all: stat(1, 1.5),
             crisp: stat(1, 1.5),
             interval: stat(16.7, 16.8),
+            dragInterval: stat(16.7, 16.7),
+            zoomInterval: stat(33.3, 50),
             paintedInterval: stat(33.3, 50),
+            afterSlow: { slow: 3, reused: 1, afterUpdate: 2, other: 0 },
           },
         ],
       },
@@ -350,7 +353,7 @@ describe('the report', () => {
       '| 1,000 | 150 (3 requests) | 60 (1 request) | 18 / 30 | 2.0 / 3.0 | 5 | 0 | 800 |',
     );
     expect(text).toContain(
-      '| 1,000 | discs | 0.40 to 0.65 | 1,000 | 412 | 1.0 / 1.5 | 17 / 17 (5) | 33 / 50 (5) | 17 |',
+      '| 1,000 | discs | 0.40 to 0.65 | 1,000 | 412 | 1.0 / 1.5 | 1.5 | 17 / 17 (5) | 33 / 50 (5) | 17 |',
     );
     expect(text).toContain('| 9.0 / 10 | 35 / 43 | 140 / 170 (the overview and 3 pages) |');
     expect(text).toContain(
@@ -437,7 +440,10 @@ describe('the report', () => {
             all: stat(1, 2),
             crisp: stat(1, 2),
             interval: stat(16.7, 33.4),
+            dragInterval: stat(16.7, 16.7),
+            zoomInterval: stat(33.3, 50),
             paintedInterval: stat(33.3, 50),
+            afterSlow: { slow: 0, reused: 0, afterUpdate: 0, other: 0 },
           },
           // Within a millisecond of the budget: the display's own rounding, not a missed frame.
           {
@@ -449,7 +455,10 @@ describe('the report', () => {
             all: stat(1, 2),
             crisp: stat(1, 2),
             interval: stat(16.7, 17.6),
+            dragInterval: stat(16.7, 17.6),
+            zoomInterval: stat(16.7, 17.6),
             paintedInterval: stat(16.7, 17.6),
+            afterSlow: { slow: 0, reused: 0, afterUpdate: 0, other: 0 },
           },
         ],
       },
@@ -595,10 +604,12 @@ describe('the report', () => {
     expect(lines[6]).toContain(
       "with 590 of 600 held notes in view on a 1,000-note root, 1.4 ms on the engine's clock and 69 ms once the browser has drawn it",
     );
-    // Each size's one level ran five frames and painted them all.
+    // Each size's one level ran five frames and painted them all, and says what
+    // followed its three slow frames.
     expect(lines[6]).toContain(
-      'in the drives of the frame table it painted 10 of 10 frames afresh.',
+      'in the drives of the frame table it painted 10 of 10 frames afresh. On that clock 6 frames of the drives and of the rests between them took more than 8 ms. The frame after was a moved picture 2 times; it was painted afresh 4 times after the page had handed the engine new inputs, which drops the kept picture',
     );
+    expect(lines[6]).toContain('and 0 times otherwise (the camera at rest, or no frame followed).');
     expect(
       bottlenecks(
         results([
@@ -606,6 +617,22 @@ describe('the report', () => {
         ]),
       ),
     ).toEqual([]);
+  });
+
+  it('says so when no frame was slow enough for the engine to keep its picture', () => {
+    const small = size(1000, 1);
+    const levels = (small.scenarios.frames?.levels ?? []).map((level) => ({
+      ...level,
+      afterSlow: { slow: 0, reused: 0, afterUpdate: 0, other: 0 },
+    }));
+    const lines = bottlenecks(
+      results([
+        { ...small, scenarios: { ...small.scenarios, frames: { budgetMs: 16.7, levels } } },
+      ]),
+    );
+    expect(lines.at(-1)).toContain(
+      'it painted 5 of 5 frames afresh. On that clock no frame of the drives or of the rests between them took more than 8 ms, so it kept no picture. This browser draws in software',
+    );
   });
 
   it('says so when a written note is past the cap, instead of comparing nothing', () => {

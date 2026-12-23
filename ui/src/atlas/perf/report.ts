@@ -4,6 +4,7 @@
 // write-report.mjs writes what this returns to RESULTS.md.
 
 import type { Displacement } from './displacement';
+import type { AfterSlow } from './frames';
 import type { Arrival } from './placement';
 import type { Summary } from './stats';
 
@@ -119,7 +120,12 @@ export interface Scenarios {
        * in the drive, and of those it planned and painted.
        */
       interval: Stat;
+      /** The same, of the frames of the drag and of the zoom apart. */
+      dragInterval: Stat;
+      zoomInterval: Stat;
       paintedInterval: Stat;
+      /** What followed each frame slow enough for the engine to keep its picture. */
+      afterSlow: AfterSlow;
     }>;
   };
   write?: Failed & {
@@ -579,18 +585,29 @@ export function bottlenecks(results: Results): string[] {
   });
   if (raster) {
     // The engine keeps a picture to move while the camera moves only after a frame
-    // whose script took more than 8 ms (engine.ts, SLOW_FRAME_MS).
+    // whose plan and paint took more than 8 ms (engine.ts, SLOW_FRAME_MS), and drops it
+    // when the page hands it new inputs.
     let ran = 0;
     let painted = 0;
+    const kept: AfterSlow = { slow: 0, reused: 0, afterUpdate: 0, other: 0 };
     for (const size of sizes) {
       for (const level of size.scenarios.frames?.levels ?? []) {
         ran += level.interval?.n ?? 0;
         painted += level.paintedInterval?.n ?? 0;
+        kept.slow += level.afterSlow.slow;
+        kept.reused += level.afterSlow.reused;
+        kept.afterUpdate += level.afterSlow.afterUpdate;
+        kept.other += level.afterSlow.other;
       }
     }
+    const times = (count: number) => (count === 1 ? 'once' : `${int(count)} times`);
+    const followed =
+      kept.slow === 0
+        ? 'On that clock no frame of the drives or of the rests between them took more than 8 ms, so it kept no picture.'
+        : `On that clock ${kept.slow === 1 ? 'one frame' : `${int(kept.slow)} frames`} of the drives and of the rests between them took more than 8 ms. The frame after was a moved picture ${times(kept.reused)}; it was painted afresh ${times(kept.afterUpdate)} after the page had handed the engine new inputs, which drops the kept picture (\`update\` in \`engine.ts\`; the canvas hands them over with every render of the page, and the page renders when the engine reports a new whole percent of zoom or other vaults in view), and ${times(kept.other)} otherwise (the camera at rest, or no frame followed).`;
     const reuse =
       ran > 0
-        ? ` The engine goes by the same clock when it decides whether to move its last picture instead of painting while the camera moves (it does after a frame whose script took more than 8 ms): in the drives of the frame table it painted ${int(painted)} of ${int(ran)} frames afresh.`
+        ? ` The engine goes by the same clock when it decides whether to move its last picture instead of painting while the camera moves (it keeps one after a frame that took more than 8 ms to plan and paint): in the drives of the frame table it painted ${int(painted)} of ${int(ran)} frames afresh. ${followed}`
         : '';
     lines.push(
       `- **The engine's frame clock stops before the browser draws.** One frame with titles and edges, the camera on the middle of the island: ${raster}. The frame probe (\`?perf\`) therefore reads far under what such a frame costs; the frame table's times to the browser's next frame hold the drawing too.${reuse} This browser draws in software, so a machine with a GPU will draw faster.`,
@@ -778,8 +795,9 @@ function frames(results: Results): string[] {
         int(level.held),
         int(level.discs),
         pair(level.all),
-        `${pair(level.interval)} (${String(level.interval?.n ?? 0)})`,
-        `${pair(level.paintedInterval)} (${String(level.paintedInterval?.n ?? 0)})`,
+        ms(level.all?.max),
+        `${pair(level.dragInterval)} (${String(level.dragInterval?.n ?? 0)})`,
+        `${pair(level.zoomInterval)} (${String(level.zoomInterval?.n ?? 0)})`,
         ms(level.interval?.max),
       ]);
     }
@@ -787,7 +805,7 @@ function frames(results: Results): string[] {
   return [
     '## Frames while the camera moves',
     '',
-    `Dragging and zooming at each level of detail. Each level starts from the fit view, wheeled to a zoom that leaves room inside the level (the first level stays as far out as the camera goes, or at 0.20 on a small world). The camera is dragged there and back, then zoomed in by a factor of 1.62 and back out with a wheel step on every frame, so that a slow frame delays the next; the run fails if the zoom leaves the level. The Zoom column gives the zooms it went between, and the next the most discs one frame painted. The engine's clock is the production probe (\`?perf\`): the time the frame's script took. A frame's whole cost is taken from its start to the start of the browser's next frame, which holds the drawing too, for every frame the engine ran in the drive (browser frames in which the map did nothing are not counted) and for those it planned and painted; the number of frames is in brackets. The engine moves its last picture instead of painting only after a frame whose script took more than 8 ms; where no frame did, the two columns hold the same frames. The budget is ${String(BUDGETS.frame)} ms on every frame the engine ran, and a p95 within ${String(FRAME_SLACK)} ms of it is not listed as over. The drag is driven from outside the page, about one step in three frames.`,
+    `Dragging and zooming at each level of detail. Each level starts from the fit view, wheeled to a zoom that leaves room inside the level (the first level stays as far out as the camera goes, or at 0.20 on a small world). The camera is dragged there and back, then zoomed in by a factor of 1.62 and back out; the run fails if the zoom leaves the level. The Zoom column gives the zooms it went between, and the next the most discs one frame painted. The zoom is driven from inside the page with a wheel step on every frame, so that a slow frame delays the next; the drag is driven from outside the page, about one step in three frames, so its frames do not follow each other so closely. The engine's clock is the time a frame's script took, with the slowest beside it. A frame's whole cost is taken from its start to when the browser's next frame ran, for every frame the engine ran while the camera was driven (the engine's frames at rest after each leg, and browser frames in which the map did nothing, are not counted); the number of frames is in brackets. That holds the browser's drawing, and whatever else the page did between the two frames, such as its own render when the engine reports a new zoom: the benchmark does not tell these apart. The budget is ${String(BUDGETS.frame)} ms on the frames of both drives together, and a p95 within ${String(FRAME_SLACK)} ms of it is not listed as over.`,
     '',
     ...table(
       [
@@ -797,8 +815,9 @@ function frames(results: Results): string[] {
         'Notes held',
         'Most discs in a frame',
         "Engine's clock",
-        'A frame, to the next (frames)',
-        'A painted frame, to the next (frames)',
+        "Engine's clock, slowest",
+        'A frame while dragging, to the next (frames)',
+        'A frame while zooming, to the next (frames)',
         'Longest',
       ],
       rows,

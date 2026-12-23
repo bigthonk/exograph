@@ -82,11 +82,15 @@ export function Prototype({ api, readable, initialVault, pollSeconds }: Prototyp
       store.dispose();
     };
   }, [store]);
-  // The focused vault is listed, and listed again if it was dropped to make room.
+  // The focused vault is listed once the overview names it, and listed again if it was
+  // dropped to make room. Not when the overview is only read again: a vault whose
+  // listing failed would be tried again with every look, and it waits for the person.
   const focusedHeld = focused !== null && snapshot.vaults.has(focused);
+  const focusedNamed =
+    focused !== null && (overview?.vaults.some((v) => v.id === focused) ?? false);
   useEffect(() => {
-    if (focused !== null && overview) store.focus(focused);
-  }, [focused, focusedHeld, overview, store]);
+    if (focused !== null && focusedNamed) store.focus(focused);
+  }, [focused, focusedHeld, focusedNamed, store]);
   useEffect(() => {
     if (pollSeconds <= 0) return;
     const timer = window.setInterval(

@@ -85,6 +85,10 @@ const placement = await modules.load('/src/atlas/perf/placement.ts');
 const { displacement } = await modules.load('/src/atlas/perf/displacement.ts');
 const { MEMORY_CAP } = await modules.load('/src/atlas/data.ts');
 const { capacity } = await modules.load('/src/atlas/perf/progressive/stable-layout.ts');
+// Which frame ends a timing (frames.ts, with its tests).
+const frameLog = await modules.load('/src/atlas/perf/frames.ts');
+/** The engine keeps a picture to move after a frame whose plan and paint took longer (engine.ts). */
+const SLOW_FRAME_MS = 8;
 const { BIG_VAULT: BIG, OTHER_VAULT: OTHER, PERSON, AGENT } = plan;
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -104,8 +108,14 @@ const log = (text) => console.error(`[bench] ${text}`);
  *   that while the camera moves). The engine records a cost for a painted frame only,
  *   so the probe's arrays are watched as the engine fills them;
  * - a note's disc is a whole circle of radius 8 to 22 put on a `Path2D` (`discRadius`
- *   in layout.ts, the painter in render.ts; a vault's ground, the only other circle put
- *   on a path, is wider), so the discs a frame painted are counted there.
+ *   in layout.ts, the painter in render.ts), so the discs a frame painted are counted
+ *   there. The other circles put on a path are wider (a vault's ground, 30 and up) or
+ *   smaller (the mark of a line of the selected note, under 5).
+ *
+ * Its cost: a counter for each arc put on a path, three wrapped `push` calls and one
+ * callback in the browser's next frame for each frame of the engine, an observer of
+ * every change of the document's elements that looks up four selectors each time, a
+ * listener of clicks and focus, and a larger buffer of resource timings.
  */
 function probe() {
   const bench = { marks: {}, held: [], states: [], inputs: [], frames: [] };
@@ -114,7 +124,7 @@ function probe() {
   let discs = 0;
   const arc = Path2D.prototype.arc;
   Path2D.prototype.arc = function (x, y, r, ...rest) {
-    if (r <= 22) discs += 1;
+    if (r >= 8 && r <= 22) discs += 1;
     return arc.call(this, x, y, r, ...rest);
   };
   let perf;
@@ -125,9 +135,11 @@ function probe() {
       perf = value;
       if (!value) return;
       let painted = false;
+      let script = null;
       const cost = value.crisp.push.bind(value.crisp);
       value.crisp.push = (...args) => {
         painted = true;
+        script = args[0];
         return cost(...args);
       };
       const ended = value.ends.push.bind(value.ends);
@@ -138,6 +150,8 @@ function probe() {
           end: args[0],
           // Planned and painted, not a moved copy of the last picture.
           painted,
+          // What planning and painting cost, as the engine recorded it.
+          script: painted ? script : null,
           discs: painted ? discs : 0,
           // How many updates the page had handed over when the frame drew.
           drawn: value.updates.length,
@@ -151,6 +165,7 @@ function probe() {
           frame.next = performance.now();
         });
         painted = false;
+        script = null;
         discs = 0;
         return ended(...args);
       };
@@ -215,19 +230,14 @@ function probe() {
   }
 }
 
-/** What a page load came to, in milliseconds from the navigation. */
-function gather(page) {
-  return page.evaluate(() => {
+/**
+ * What a page load came to, in milliseconds from the navigation. The page gives the
+ * moments and its record of frames; which frame ends each timing is decided here, by
+ * frames.ts.
+ */
+async function gather(page) {
+  const { frames, at, ...rest } = await page.evaluate(() => {
     const bench = window.__bench;
-    // The first frame the map planned and painted that finished at or after `at`. The
-    // canvas hands the page's inputs to the engine in the same commit that changes the
-    // document, so such a frame has them.
-    const frame = (at) =>
-      at === null || at === undefined
-        ? null
-        : (bench.frames.find((f) => f.painted && f.end >= at)?.end ?? null);
-    // The first frame that painted a note's disc.
-    const firstDiscs = bench.frames.find((f) => f.discs > 0) ?? null;
     const graph = performance
       .getEntriesByType('resource')
       .filter((e) => e.name.includes('/api/graph'));
@@ -241,24 +251,24 @@ function gather(page) {
     const ready = [...bench.states].reverse().find((s) => ended.includes(s.state));
     const root = document.querySelector('[data-progressive-held]');
     return {
+      frames: bench.frames,
+      at: {
+        text: bench.marks.text?.seen ?? null,
+        panel: bench.marks.panel?.seen ?? null,
+        // The last thing the load brought: an answer (a refusal too) or a change of
+        // the notes held.
+        settled:
+          lastHeld && lastHeld.held > 0
+            ? Math.max(lastHeld.at, ...graph.map((e) => e.responseEnd))
+            : null,
+        ready: ready?.at ?? null,
+      },
       shell: bench.marks.shell?.painted ?? null,
       text: bench.marks.text?.painted ?? null,
-      fit: frame(bench.marks.text?.seen),
       panel: bench.marks.panel?.painted ?? null,
-      panelDrawn: frame(bench.marks.panel?.seen),
       panelTitle: document.querySelector('#atlas-note-title')?.textContent ?? null,
-      // When the page first held notes (the text names them from then on), and the
-      // first frame that painted discs, with how many it painted.
+      // When the page first held notes: the text names them from then on.
       firstHeld: firstHeld?.at ?? null,
-      firstNotes: firstDiscs?.end ?? null,
-      firstDiscs: firstDiscs?.discs ?? null,
-      // Settled: the first painted frame after the last thing the load brought, an
-      // answer (a refusal too) or a change of the notes held.
-      settled:
-        lastHeld && lastHeld.held > 0
-          ? frame(Math.max(lastHeld.at, ...graph.map((e) => e.responseEnd)))
-          : null,
-      ready: ready ? frame(ready.at) : null,
       held: lastHeld?.held ?? 0,
       requests: graph.length,
       bytes: graph.reduce((sum, e) => sum + e.transferSize, 0),
@@ -273,6 +283,22 @@ function gather(page) {
       state: root ? root.getAttribute('data-progressive-state') : null,
     };
   });
+  // The first frame the map planned and painted that finished at or after a moment.
+  // The canvas hands the page's inputs to the engine in the same commit that changes
+  // the document, so such a frame has them.
+  const drawn = (moment) => frameLog.paintedFrom(frames, moment)?.end ?? null;
+  // The first frame that painted a note's disc, and how many it painted.
+  const discs = frameLog.firstWithDiscs(frames);
+  return {
+    ...rest,
+    fit: drawn(at.text),
+    panelDrawn: drawn(at.panel),
+    firstNotes: discs?.end ?? null,
+    firstDiscs: discs?.discs ?? null,
+    // Settled: the first painted frame after the last thing the load brought.
+    settled: drawn(at.settled),
+    ready: drawn(at.ready),
+  };
 }
 
 /** What the production page says about notes it does not draw. */
@@ -500,7 +526,7 @@ async function focusVault(tab, vault) {
   await row.focus();
   await quiet(tab.page, tab.net, 350);
   await tab.page.waitForTimeout(150);
-  return tab.page.evaluate(
+  const got = await tab.page.evaluate(
     ([from, id]) => {
       const bench = window.__bench;
       const start = bench.inputs[from.inputs];
@@ -510,18 +536,16 @@ async function focusVault(tab, vault) {
         .slice(from.graph)
         .filter((e) => e.name.includes('/api/graph'));
       const held = bench.held.filter((h) => h.at >= start);
-      // The last thing the switch brought: an answer, or a change of the notes held.
-      const last = Math.max(start, ...graph.map((e) => e.responseEnd), ...held.map((h) => h.at));
-      // The first painted frame that drew an update made after the input, at or after `last`.
-      const drew = bench.frames.find((f) => f.painted && f.drawn > from.updates && f.end >= last);
       // What the tree says of the vault now: its row's name holds its counts.
       const label =
         [...document.querySelectorAll('[role="treeitem"][aria-level="1"]')]
           .map((item) => item.getAttribute('aria-label') ?? '')
           .find((name) => name.startsWith(`${id}, `)) ?? null;
       return {
-        ms: drew && drew.next !== null ? drew.next - start : null,
-        engineMs: drew ? drew.end - start : null,
+        start,
+        // The last thing the switch brought: an answer, or a change of the notes held.
+        last: Math.max(start, ...graph.map((e) => e.responseEnd), ...held.map((h) => h.at)),
+        frames: bench.frames,
         // Whether the page handed the map anything new at all.
         updates: window.__exographAtlasPerf.updates.length - from.updates,
         requests: graph.length,
@@ -532,6 +556,15 @@ async function focusVault(tab, vault) {
     },
     [before, vault],
   );
+  if (!got) return null;
+  const { start, last, frames, ...rest } = got;
+  // The first painted frame that drew an update made after the input, at or after `last`.
+  const drew = frameLog.drewSince(frames, before.updates, last);
+  return {
+    ms: drew && drew.next !== null ? drew.next - start : null,
+    engineMs: drew ? drew.end - start : null,
+    ...rest,
+  };
 }
 
 async function scenarioSwitch(env) {
@@ -613,6 +646,23 @@ async function scenarioFrames(env) {
       );
       return text ? Number.parseInt(text.textContent ?? '0', 10) / 100 : 0;
     });
+  const now = () => page.evaluate(() => performance.now());
+  /** The page's clock in the browser's next frame: the last input's frame has begun. */
+  const nextFrame = () =>
+    page.evaluate(
+      () =>
+        new Promise((done) => {
+          requestAnimationFrame(() => {
+            done(performance.now());
+          });
+        }),
+    );
+  /** Runs one leg of a drive and gives the span of the page's clock it took. */
+  const leg = async (drive) => {
+    const from = await now();
+    await drive();
+    return [from, await nextFrame()];
+  };
   /** A wheel event on the canvas on each of `frames` frames, `deltaY` each. */
   const wheelEveryFrame = (frames, deltaY) =>
     page.evaluate(
@@ -682,38 +732,30 @@ async function scenarioFrames(env) {
     [1.3, 1.2, Infinity, 'above 1.20: glyphs'],
   ]) {
     const zoom = await zoomTo(start);
-    const from = await page.evaluate(() => {
-      const perf = window.__exographAtlasPerf;
-      perf.frames.length = 0;
-      perf.crisp.length = 0;
-      perf.ends.length = 0;
-      perf.drawn.length = 0;
-      return window.__bench.frames.length;
-    });
+    const first = await page.evaluate(() => window.__bench.frames.length);
     // Dragged there and back, then zoomed in by SWEEP and back out, a step every frame.
-    await drag(400, 200, 90);
-    await drag(-400, -200, 90);
+    // The pause after each leg lets the engine draw its frame at rest (130 ms after the
+    // last move); the legs' spans leave those frames out.
+    const dragged = [];
+    dragged.push(await leg(() => drag(400, 200, 90)));
+    await page.waitForTimeout(300);
+    dragged.push(await leg(() => drag(-400, -200, 90)));
+    await page.waitForTimeout(300);
     const each = Math.log(SWEEP) / WHEEL / LEG;
-    await wheelEveryFrame(LEG, -each);
+    const zoomed = [];
+    zoomed.push(await leg(() => wheelEveryFrame(LEG, -each)));
     await page.waitForTimeout(300);
     const turned = await zoomNow();
-    await wheelEveryFrame(LEG, each);
+    zoomed.push(await leg(() => wheelEveryFrame(LEG, each)));
     await page.waitForTimeout(300);
     const ended = await zoomNow();
-    const got = await page.evaluate((first) => {
-      // Every frame the engine ran in the drive, from its start to the browser's next
-      // frame: what one frame of the map cost, drawing included.
-      const ran = window.__bench.frames.slice(first).filter((f) => f.next !== null);
-      const cost = (f) => f.next - f.began;
-      return {
-        frames: window.__exographAtlasPerf.frames,
-        crisp: window.__exographAtlasPerf.crisp,
-        interval: ran.map(cost),
-        paintedInterval: ran.filter((f) => f.painted).map(cost),
-        // The most discs one frame of the drive painted: what the level had in view.
-        discs: Math.max(0, ...ran.map((f) => f.discs)),
-      };
-    }, from);
+    // Every frame the engine ran from the first leg on, the rests between legs too.
+    const all = await page.evaluate((from) => window.__bench.frames.slice(from), first);
+    const within = (spans) => spans.flatMap(([from, to]) => frameLog.ranWithin(all, from, to));
+    const whileDragging = within(dragged);
+    const whileZooming = within(zoomed);
+    const moving = [...whileDragging, ...whileZooming];
+    const painted = moving.filter((f) => f.painted);
     // The readout is in whole percent: half a percent of slack at each end.
     const swept = [Math.min(zoom, turned, ended), Math.max(zoom, turned, ended)];
     if (swept[0] < low - 0.005 || swept[1] > high + 0.005) {
@@ -721,17 +763,27 @@ async function scenarioFrames(env) {
         `${label}: the camera went from ${String(swept[0])} to ${String(swept[1])}, out of its level`,
       );
     }
+    if (whileDragging.length === 0 || whileZooming.length === 0) {
+      throw new Error(`${label}: the engine ran no frame while the camera was driven`);
+    }
     levels.push({
       label,
       zoom,
       swept,
       held: (await truncation(page)).held,
-      discs: got.discs,
-      all: stats(got.frames),
-      crisp: stats(got.crisp),
-      // Of every frame the engine ran, and of those it planned and painted.
-      interval: stats(got.interval),
-      paintedInterval: stats(got.paintedInterval),
+      // The most discs one frame of the drive painted: what the level had in view.
+      discs: Math.max(0, ...moving.map((f) => f.discs)),
+      // The engine's clock: each frame's script, and of the painted ones the plan and paint.
+      all: stats(moving.map((f) => f.end - f.began)),
+      crisp: stats(painted.map((f) => f.script)),
+      // From a frame's start to the browser's next frame: of every frame the engine ran
+      // while the camera was driven, of each drive, and of the frames planned and painted.
+      interval: stats(moving.map(frameLog.toNext)),
+      dragInterval: stats(whileDragging.map(frameLog.toNext)),
+      zoomInterval: stats(whileZooming.map(frameLog.toNext)),
+      paintedInterval: stats(painted.map(frameLog.toNext)),
+      // What followed each frame slow enough for the engine to keep its picture.
+      afterSlow: frameLog.afterSlow(all, SLOW_FRAME_MS),
     });
   }
   return { budgetMs: 16.7, levels };
