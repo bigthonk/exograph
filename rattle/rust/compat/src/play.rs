@@ -309,17 +309,12 @@ impl Player {
                 continue;
             }
             let path = file.strip_prefix(&base).expect("under it");
-            let path = path.display().to_string();
-            let mut name = self.normal.text(&path);
+            let mut name = self.normal.text(&own_braces(&path.display().to_string()));
             if let (Some(month), Some((writes, _))) = (month, name.rsplit_once('/')) {
                 name = format!("{writes}/{month}");
             }
             if kind.is_dir() {
                 name.push('/');
-            }
-            if path.contains('{') {
-                // Not to be taken for the name of something that varies.
-                name.push_str(" (its own braces)");
             }
             if kind.is_symlink() {
                 let to = std::fs::read_link(&file).expect("read the link");
@@ -363,7 +358,7 @@ impl Player {
         let is_new = |log: &PathBuf| self.normal.text(&name(log)).starts_with("{session");
         let logs = names(month);
         if logs.is_empty() || !logs.iter().all(is_new) || !self.normal.is_this_month(&name(month)) {
-            return Some(name(month));
+            return Some(own_braces(&name(month)));
         }
         let older = names(month.parent().expect("under writes/"))
             .iter()
@@ -808,6 +803,11 @@ impl Player {
 }
 
 const INITIALIZE: &str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"compat\",\"version\":\"1\"}}}";
+
+/// A name on disk with its braces doubled: one alone starts a name for what varies.
+fn own_braces(name: &str) -> String {
+    name.replace('{', "{{").replace('}', "}}")
+}
 
 /// The headers of an answer of `/mcp` that is a stream, in a session.
 const USUAL_HEADERS: &str =

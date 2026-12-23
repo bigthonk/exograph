@@ -70,7 +70,10 @@ pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::i
         loop {
             let mut size = String::new();
             reader.read_line(&mut size)?;
-            let digits = size.strip_suffix("\r\n").unwrap_or("not ended by CRLF");
+            let digits = size
+                .strip_suffix("\r\n")
+                .filter(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or_else(|| std::io::Error::other(format!("no size: {size:?}")))?;
             let size = usize::from_str_radix(digits, 16).map_err(std::io::Error::other)?;
             let mut chunk = vec![0; size + 2];
             reader.read_exact(&mut chunk)?;
@@ -145,7 +148,10 @@ fn read_headers(reader: &mut impl BufRead) -> std::io::Result<Vec<(String, Strin
         let Some((name, value)) = line.strip_suffix("\r\n").and_then(|l| l.split_once(':')) else {
             return Err(std::io::Error::other(format!("no header: {line:?}")));
         };
-        headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
+        headers.push((
+            name.to_ascii_lowercase(),
+            value.trim_matches([' ', '\t']).to_string(),
+        ));
     }
 }
 
@@ -275,6 +281,9 @@ mod tests {
             "HTTP/1.1 200 OK\r\ncontent-length: 4, 0\r\n\r\ntest",
             "HTTP/1.1 200 OK\r\ncontent-length: +4\r\n\r\ntest",
             "HTTP/1.1 200 OK\r\ncontent-length:\r\n\r\ntest",
+            "HTTP/1.1 200 OK\r\ncontent-length: 4\r\r\n\r\ntest",
+            "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\r\n\r\n4\r\ntest\r\n0\r\n\r\n",
+            "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n+4\r\ntest\r\n0\r\n\r\n",
             "HTTP/1.1 200 OK\r\ntransfer-encoding: gzip\r\n\r\ntest",
             "HTTP/1.1 200 OK\r\ncontent-length: 4\r\ntransfer-encoding: chunked\r\n\r\n4\r\ntest\r\n0\r\n\r\n",
             "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n4\ntest\r\n0\r\n\r\n",
