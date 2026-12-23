@@ -1,0 +1,21 @@
+# What the Cargo-built `exograph` can do and Rattle's standard library cannot: start
+# another program and wait for a signal. Cargo only: there is no BUILD.bazel here, no
+# Bazel target depends on it, and it is the one package of the workspace that may use a
+# crate from crates.io (docs/DEPENDENCIES.md). Unix only, as exo_access, exo_write and
+# exo_tools are.
+[package]
+name = "exo_platform"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+exo_access = { path = "../crates/exo_access" }
+exo_cli = { path = "../crates/exo_cli" }
+signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
+
+[lints]
+workspace = true
