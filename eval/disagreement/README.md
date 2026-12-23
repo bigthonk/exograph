@@ -8,9 +8,9 @@ keeps both current claims visible until a writer explicitly replaces one.
 From the repository root, with Python 3 and the portable Rust build:
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-mkdir -p target
-python3 eval/disagreement/run.py --binary rattle/rust/target/debug/exograph --out target/disagreement.json
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph &&
+mkdir -p target &&
+python3 eval/disagreement/run.py --binary rattle/rust/target/debug/exograph --out target/disagreement.json &&
 python3 eval/disagreement/controls.py target/disagreement.json
 ```
 
@@ -18,6 +18,7 @@ The same commands work with `--binary target/debug/exograph` after
 `cargo build --locked`. The evaluation uses a temporary root, the Python
 standard library and local stdio. It needs no model, credentials or network.
 A mismatch exits nonzero. Only a successful run writes the optional report.
+The commands stop on failure so the controls cannot replay a previous report by mistake.
 
 ## Measured cases for [#381](https://github.com/bigthonk/exograph/issues/381)
 

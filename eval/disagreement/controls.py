@@ -1,5 +1,6 @@
 """Replay a scored report with one deliberate mistake at a time."""
 
+import argparse
 import json
 from pathlib import Path
 import sys
@@ -76,5 +77,10 @@ class Controls(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    REPORT = Path(sys.argv.pop(1))
-    unittest.main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path, help="JSON report from run.py --out")
+    args, test_args = parser.parse_known_args()
+    REPORT = args.report
+    if not REPORT.is_file():
+        parser.error(f"no report at {REPORT}")
+    unittest.main(argv=[sys.argv[0], *test_args])
