@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Checks the example: that it passes, and that it fails when something is wrong.
+
+    python3 examples/team/run_test.py        # needs target/release/exograph
+
+`Broken` changes one thing at a time and expects the run to say so. `Works` runs what
+README.md says: its output, its edits to a root that `exograph init` made, and the other
+ways to leave. EXOGRAPH_BINARY names another binary.
+"""
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+import run as example
+from run import ALICE, ALICES, ALICE_READS, BOB, BOB_READS, BOT_FOR_ALICE, LINES, SCRATCH, Session
+
+BINARY = example.find_binary(os.environ.get("EXOGRAPH_BINARY"))
+with open(os.path.join(example.HERE, "README.md")) as f:
+    README = f.read()
+
+
+class Root(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+
+    def play(self, say=lambda _: None):
+        return example.run(BINARY, self.root, say)
+
+
+class Broken(Root):
+    def problems(self, at_departure=None, **line):
+        """What the run finds when a line is written another way, or when more happens as
+        Alice leaves."""
+        real = example.configure
+
+        def configure(root, name):
+            real(root, name)
+            if at_departure and name.startswith("3"):
+                at_departure()
+        lines = {name: tuple(line.get(name.replace(" ", "_"), was)) for name, was in LINES.items()}
+        with mock.patch.object(example, "configure", configure), mock.patch.object(example, "LINES", lines):
+            return "\n".join(self.play())
+
+    def edit(self, path, old, new):
+        path = os.path.join(self.root, path)
+        with open(path) as f:
+            text = f.read()
+        self.assertIn(old, text)
+        with open(path, "w") as f:
+            f.write(text.replace(old, new))
+
+    def given(self, name, vault):
+        """The same line, with another vault in the call."""
+        was = LINES[name]
+        return was[:2] + (vault,) + was[3:]
+
+    def test_a_decision_nobody_shared(self):
+        found = self.problems(the_decision=self.given("the decision", None))
+        self.assertIn("the decision: the vault: got 'person/alice', expected 'team/platform'", found)
+
+    def test_a_private_note_shared(self):
+        found = self.problems(the_bot_for_bob=self.given("the bot for bob", "team/platform"))
+        self.assertIn("the bot for bob: the vault: got 'team/platform', expected 'person/bob'", found)
+        self.assertRegex(found, r"person:alice: what it searches and finds: got .*notes/reminder.md in team/platform")
+
+    def test_a_person_who_did_not_leave(self):
+        found = self.problems(lambda: example.shutil.copyfile(
+            os.path.join(example.HERE, "config", "2-team.toml"), os.path.join(self.root, "exograph.toml")))
+        for chain in (ALICE, ALICES, SCRATCH, BOT_FOR_ALICE):
+            self.assertIn("%s: must not start" % chain, found)
+
+    def test_an_author_record_changed_by_the_departure(self):
+        record = "vaults/team/platform/.exograph/authors/%s.md" % example.author(ALICES)["id"]
+        found = self.problems(lambda: self.edit(record, "=person:alice", "=person:bob"))
+        self.assertIn("the decision after she left: got", found)
+        self.assertIn("files changed by her leaving: got ['team/platform/.exograph/authors/", found)
+
+    def test_a_line_changed_by_the_departure(self):
+        found = self.problems(lambda: self.edit("vaults/person/alice/notes/plans.md", "Ask Bob", "Ask Eve"))
+        self.assertIn("files changed by her leaving: got ['person/alice/notes/plans.md']", found)
+
+
+class Works(Root):
+    def config(self, change=lambda text: text):
+        with open(os.path.join(example.HERE, "config", "2-team.toml")) as f:
+            text = f.read()
+        changed = change(text)
+        with open(os.path.join(self.root, "exograph.toml"), "w") as f:
+            f.write(changed)
+        return changed != text
+
+    def sees(self, chain):
+        """What a caller sees once the example has run. Bob's replacement is where the decision is."""
+        with Session(BINARY, self.root, chain) as s:
+            by_search, by_read = example.seen(s)
+        self.assertEqual(by_search, by_read)
+        self.assertEqual("the decision" in by_read, "bob's replacement" in by_read)
+        return by_read - {"bob's replacement"}
+
+    def test_the_run_and_the_output_in_the_readme(self):
+        said = []
+        self.assertEqual(self.play(said.append), [])
+        self.assertIn("```text\n%s\n\nPASS\n```" % "\n".join(said), README)
+
+    def test_the_other_ways_to_leave(self):
+        self.assertEqual(self.play(), [])
+        team = {"the decision", "bob's addition"}
+
+        with self.subTest("the same name again gets the old notes back"):
+            self.config()
+            self.assertEqual(self.sees(ALICE), ALICE_READS)
+
+        with self.subTest("leaving the team only"):
+            self.assertTrue(self.config(lambda t: t.replace('[people.alice]\nteams = ["platform"]', "[people.alice]")))
+            for chain in (ALICE, ALICES):
+                self.assertEqual(self.sees(chain), {"alice's own", "assistant's own"})
+            self.assertIn("person:alice is not in team platform", example.refusal(BINARY, self.root, BOT_FOR_ALICE))
+
+        gone = '[people.alice]\nteams = ["platform"]\n\n'
+        with self.subTest("an agent that is in a team passes to it"):
+            self.assertTrue(self.config(lambda t: t.replace(gone, "").replace(
+                'owner = "person:alice"', 'owner = "person:alice"\nteams = ["platform"]')))
+            self.assertEqual(self.sees(SCRATCH), team | {"assistant's own"})
+            self.assertEqual(self.sees(BOB), BOB_READS | {"assistant's own"})
+
+        with self.subTest("an agent given a new owner"):
+            self.assertTrue(self.config(lambda t: t.replace(gone, "").replace("person:alice", "person:bob")))
+            self.assertEqual(self.sees(BOB), BOB_READS | {"assistant's own"})
+            self.assertEqual(self.sees(example.WRONG), BOB_READS | {"assistant's own"})
+
+        with self.subTest("a team agent kept out of private notes"):
+            self.assertTrue(self.config(lambda t: t + 'ceiling = ["org", "team"]\n'))
+            self.assertEqual(self.sees(BOT_FOR_ALICE), team)
+
+    def test_the_edits_on_a_root_that_init_made(self):
+        root = os.path.join(self.root, "mine")
+        subprocess.run([BINARY, "init", "--root", root, "--name", "alice", "--no-clients"],
+                       check=True, capture_output=True)
+        mine, theirs = re.findall(r"```toml\n(.*?)```", README, re.S)
+        path = os.path.join(root, "exograph.toml")
+        with open(path) as f:
+            text = f.read()
+        self.assertIn("[people.alice]\n", text)
+        with open(path, "w") as f:
+            f.write(text.replace("[people.alice]\n", mine) + "\n" + theirs)
+        chain = "person:alice > agent:claude-code"
+        with mock.patch.dict(example.WRITES, {chain: ["person/alice"]}), Session(BINARY, root, chain) as s:
+            for vault, note in ((None, "notes/mine.md"), ("team/platform", "decisions/ours.md")):
+                self.assertTrue(example.write(s, chain, vault, note, "Deploys")[0])
+        with Session(BINARY, root, BOB) as s:
+            self.assertTrue(s.call("read", vault="team/platform", note="decisions/ours.md")[0])
+            self.assertEqual(s.call("read", vault="person/alice", note="notes/mine.md")[1]["error"]["code"], "not_found")
+
+
+if __name__ == "__main__":
+    unittest.main()

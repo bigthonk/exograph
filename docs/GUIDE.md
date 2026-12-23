@@ -115,7 +115,10 @@ means finding its line and the lines that cite it, not reconstructing a rewritte
 ## Teams and access, by hand
 
 `exograph init` makes a root for one person. The steps below build one by hand, with two
-people, a team and an agent, to show what the access rules do. To build from a checkout
+people, a team and an agent, to show what the access rules do.
+[examples/team](../examples/team/README.md) is a script that adds a person and a team to
+one person's memory, lets one of them leave, and checks what each identity sees; it also
+says what to add to a memory that `init` made. To build from a checkout
 instead of installing, you need Rust 1.100 or later, a C compiler (the build compiles
 SQLite and the tree-sitter grammars) and `git`:
 

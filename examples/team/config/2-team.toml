@@ -1,0 +1,15 @@
+schema       = 2
+organisation = "acme"
+
+[people.alice]
+teams = ["platform"]
+
+[people.bob]
+teams = ["platform"]
+
+[agents.alice-assistant]
+owner = "person:alice"
+
+[agents.release-bot]
+owner = "team:platform"
+teams = ["platform"]

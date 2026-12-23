@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""Two people, a team and two agents share one memory, and then one person leaves.
+
+    python3 examples/team/run.py [--binary <exograph>] [--keep <new folder>]
+
+No model takes part: the script makes the calls an assistant would make, against a real
+`exograph serve`. Every session is a server process of its own that knows only the identity
+it was started with. Between the three stages the script changes nothing but exograph.toml
+(config/1-alone.toml, 2-team.toml, 3-alice-left.toml).
+
+What each identity must see is written out below, from docs/CONTRACT.md 7.1 and 7.3 (and
+7.8 row 36 for a refused write), and not taken from the server. Exits 1 if anything differs.
+
+Python 3.9 or later, standard library only. No network and no account. The root is
+temporary unless --keep names a folder for it.
+"""
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, "eval"))
+import mcp  # noqa: E402
+
+START_WAIT = 10     # seconds a new root may answer `not_indexed`
+SESSION = 60        # seconds before a server that does not answer is killed
+
+# The callers: who the work is for, then who does it (contract 7.3).
+ALICE = "person:alice"
+ALICES = "person:alice > agent:alice-assistant"
+SCRATCH = "agent:alice-assistant"               # the same agent, started without --for
+BOB = "person:bob"
+BOT = "agent:release-bot"
+BOT_FOR_ALICE = "person:alice > agent:release-bot"
+BOT_FOR_BOB = "person:bob > agent:release-bot"
+WRONG = "person:bob > agent:alice-assistant"    # Bob with Alice's own assistant
+
+# Every line written: the stage, the writer, the vault the call names (None: it names none),
+# the vault the line must land in, the note, and the text.
+LINES = {
+    "alice's own": (1, ALICES, None, "person/alice", "notes/plans.md", "Ask Bob before proposing a day for deploys"),
+    "bob's own": (2, BOB, None, "person/bob", "notes/plans.md", "Keep a checklist of my own for deploys"),
+    "the decision": (2, ALICES, "team/platform", "team/platform", "decisions/deploys.md", "Deploys happen on Thursdays"),
+    "bob's addition": (2, BOB, "team/platform", "team/platform", "decisions/deploys.md", "Deploys stop in the last week of a quarter"),
+    "the bot's own": (2, BOT, None, "agent/release-bot", "notes/plans.md", "List the deploys of the week on Mondays"),
+    "the bot for bob": (2, BOT_FOR_BOB, None, "person/bob", "notes/reminder.md", "Remind Bob of deploys on Wednesdays"),
+    "assistant's own": (2, SCRATCH, None, "agent/alice-assistant", "notes/plans.md", "Check the calendar before suggesting deploys"),
+    "bob's replacement": (4, BOB, "team/platform", "team/platform", "decisions/deploys.md", "Deploys move to Tuesdays"),
+}
+
+ALICE_READS = {"alice's own", "the decision", "bob's addition", "the bot's own", "assistant's own"}
+BOB_READS = {"bob's own", "the bot for bob", "the decision", "bob's addition", "the bot's own"}
+BOT_READS = {"the decision", "bob's addition", "the bot's own"}
+
+NOT_A_PERSON = "person:alice is not under [people]"
+SUSPENDED = "agent:alice-assistant is suspended"
+
+# What each caller sees with the team, and after Alice has left: a set of lines, or the
+# reason its server does not start.
+SEES = {
+    ALICE: (ALICE_READS, NOT_A_PERSON),
+    ALICES: (ALICE_READS, NOT_A_PERSON),
+    SCRATCH: ({"assistant's own"}, SUSPENDED),
+    BOB: (BOB_READS, BOB_READS),
+    BOT: (BOT_READS, BOT_READS),
+    BOT_FOR_ALICE: (ALICE_READS, NOT_A_PERSON),
+    BOT_FOR_BOB: (BOB_READS, BOB_READS),
+    WRONG: ("an agent owned by a person acts only for that person", SUSPENDED),
+}
+
+# The default vault of each caller's writes, and the others it may write to.
+WRITES = {
+    ALICE: ["person/alice", "org", "team/platform"],
+    ALICES: ["person/alice", "org", "team/platform"],
+    SCRATCH: ["agent/alice-assistant", "org"],
+    BOB: ["person/bob", "org", "team/platform"],
+    BOT: ["agent/release-bot", "org", "team/platform"],
+    BOT_FOR_ALICE: ["person/alice", "org", "team/platform"],
+    BOT_FOR_BOB: ["person/bob", "org", "team/platform"],
+}
+
+OWNERS = {"agent:alice-assistant": "person:alice", "agent:release-bot": "team:platform"}
+CLIENT = ("simulated-client", "1")
+
+
+def flags(chain):
+    """How `exograph serve` is told who is calling."""
+    *earlier, actor = chain.split(" > ")
+    return ["--as", actor] + [x for who in earlier for x in ("--for", who)]
+
+
+class Session:
+    """One server process, started as one caller."""
+
+    def __init__(self, binary, root, chain):
+        self.server = mcp.Server(binary, root, flags(chain))
+        self.timer = threading.Timer(SESSION, self.server.proc.kill)
+        self.timer.start()
+
+    def __enter__(self):
+        try:
+            self.server.handshake(*CLIENT)
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        self.server.close()
+        self.server.proc.stdout.close()
+        self.timer.cancel()
+
+    def call(self, tool, **args):
+        deadline = time.monotonic() + START_WAIT
+        while True:
+            ok, body, _ = self.server.call(tool, args)
+            if ok or body["error"]["code"] != "not_indexed" or time.monotonic() > deadline:
+                return ok, body
+            time.sleep(0.1)
+
+    def must(self, tool, **args):
+        ok, body = self.call(tool, **args)
+        if not ok:
+            raise RuntimeError("%s %s: %s" % (tool, args, body["error"]["message"]))
+        return body
+
+
+def refusal(binary, root, chain):
+    """Why the server does not start for a caller. None when it does."""
+    done = subprocess.run([binary, "serve", "--root", root] + flags(chain), stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=SESSION)
+    return done.stderr.strip() if done.returncode else None
+
+
+def write(session, chain, vault, note, text, category="decision"):
+    """Adds one line to a note, making the note if this caller finds none there."""
+    line = {"category": category, "text": text, "provenance": "stated", "unsourced": "invented for this example"}
+    args = {"note": note, "observations": [line]}
+    if vault:
+        args["vault"] = vault
+    ok, there = session.call("read", note=note, vault=vault or WRITES[chain][0])
+    if ok:
+        args["expected_checksum"] = there["loc"]["checksum"]
+    else:
+        args["title"] = os.path.basename(note)[:-3].capitalize()
+    return session.call("note_append", **args)
+
+
+def seen(session):
+    """The lines a caller finds, by one search of all it may read, and by asking for each note
+    by its vault and path. A line found where none should be is named by its place."""
+    found = session.must("search", query="deploys", scope=["notes"], limit=50, verbosity="detailed")
+    if found["more"] or found.get("partial") or found.get("unindexed") or found.get("cut"):
+        raise RuntimeError("the search was not complete")
+    places = {(vault, note, text): name for name, (_, _, _, vault, note, text) in LINES.items()}
+    by_search, by_read = set(), set()
+    for loc, line in ((h["loc"], h["text"][0]) for h in found["hits"] if "line_id" in h["loc"]):
+        here = [n for (vault, note, text), n in places.items() if (vault, note) == (loc["vault"], loc["note"]) and text in line]
+        by_search.add(here[0] if here else "%s in %s" % (loc["note"], loc["vault"]))
+    for (vault, note, text), name in places.items():
+        ok, body = session.call("read", vault=vault, note=note)
+        if ok and text in body["text"]:
+            by_read.add(name)
+        elif not ok and body["error"]["code"] != "not_found":
+            raise RuntimeError("%s: %s" % (note, body["error"]["message"]))
+    return by_search, by_read
+
+
+def decision(session):
+    """The shared decision as a caller reads it: its line, with the author's whole record.
+    None when it is not where it should be."""
+    _, _, _, vault, note, text = LINES["the decision"]
+    body = session.must("read", vault=vault, note=note, verbosity="detailed")
+    here = [l for l in body["lines"] if text in body["text"].splitlines()[l["loc"]["lines"][0] - 1]]
+    return here[0] if len(here) == 1 else None
+
+
+def author(chain):
+    """The record the server must keep of a writer, and its id (contract 7.5)."""
+    actor = chain.split(" > ")[-1]
+    kind = "ai" if actor.startswith("agent:") else "human"
+    owners = {a: OWNERS[a] for a in chain.split(" > ") if a in OWNERS}
+    harness = " ".join(CLIENT)
+    fields = ["exograph-author/2", "kind=" + kind, "chain=" + chain,
+              "owners=" + "; ".join("%s=%s" % pair for pair in owners.items()), "identity_trust=local",
+              "model=", "model_trust=", "harness=" + harness, "harness_trust=client-reported"]
+    ident = hashlib.sha256("".join(f + "\n" for f in fields).encode()).hexdigest()[:8]
+    return {"id": ident, "kind": kind, "actor": actor, "chain": chain.split(" > "), "owners": owners,
+            "identity_trust": "local", "harness": harness, "harness_trust": "client-reported", "origin": "record"}
+
+
+def on_disk(root):
+    """Every file of every vault but git's own, the server's records included."""
+    files = {}
+    for folder, folders, names in os.walk(os.path.join(root, "vaults")):
+        if ".git" in folders:
+            folders.remove(".git")
+        for name in names:
+            path = os.path.join(folder, name)
+            with open(path, "rb") as f:
+                files[os.path.relpath(path, os.path.join(root, "vaults"))] = f.read()
+    return files
+
+
+def configure(root, name):
+    shutil.copyfile(os.path.join(HERE, "config", name), os.path.join(root, "exograph.toml"))
+
+
+def show(found):
+    return ", ".join([n for n in LINES if n in found] + sorted(found - set(LINES))) or "nothing"
+
+
+def run(binary, root, say=print):
+    """Plays the three stages on an empty folder. Returns what differs from the expected."""
+    problems = []
+
+    def check(what, got, expected):
+        if got != expected:
+            problems.append("%s: got %s, expected %s" % (what, show(got), show(expected)) if isinstance(expected, set)
+                            else "%s: got %r, expected %r" % (what, got, expected))
+
+    def check_seen(chain, found, expected):
+        for how, lines in zip(("searches and finds", "reads"), found):
+            check("%s: what it %s" % (chain, how), lines, expected)
+
+    def write_stage(number):
+        for name, (stage, chain, vault, lands, note, text) in LINES.items():
+            if stage != number:
+                continue
+            with Session(binary, root, chain) as s:
+                ok, body = write(s, chain, vault, note, text)
+            if not ok:
+                problems.append("%s: not written: %s" % (name, body["error"]["message"]))
+                continue
+            check("%s: the vault" % name, body["vault"], lands)
+            check("%s: the author" % name, body["author"], author(chain))
+            say("  %-16s %-38s %-12s -> %s" % (name, chain, "vault given" if vault else "no vault", body["vault"]))
+
+    def look(stage):
+        """Every caller in turn, each with a server of its own."""
+        say("  %-38s sees" % "caller")
+        for chain, expected in SEES.items():
+            why = refusal(binary, root, chain)
+            if isinstance(expected[stage], str):
+                if expected[stage] not in (why or ""):
+                    problems.append("%s: must not start (%s), got %s" % (chain, expected[stage], why or "a running server"))
+                say("  %-38s %s" % (chain, "refused: " + expected[stage] if why else "STARTED"))
+                continue
+            if why:
+                problems.append("%s: did not start: %s" % (chain, why))
+                say("  %-38s refused" % chain)
+                continue
+            with Session(binary, root, chain) as s:
+                me = s.must("status")["server"]
+                found = seen(s)
+            check("%s: who it is" % chain, me["chain"], chain.split(" > "))
+            check("%s: trust" % chain, me["identity_trust"], "local")
+            check("%s: where it may write" % chain, me["write_vaults"], WRITES[chain])
+            check_seen(chain, found, expected[stage])
+            say("  %-38s %s" % (chain, show(found[0])))
+
+    say("1. Alice alone")
+    configure(root, "1-alone.toml")
+    write_stage(1)
+    with Session(binary, root, ALICES) as s:
+        ok, body = write(s, ALICES, "team/platform", "decisions/deploys.md", "Too early")
+    check("a team vault before there is a team", (ok, body.get("error", {}).get("code")), (False, "refused"))
+    say("  a write to team/platform: %s" % ("WRITTEN" if ok else body["error"]["code"]))
+
+    say("\n2. Bob, the team and its agent are added; every server is started again")
+    configure(root, "2-team.toml")
+    write_stage(2)
+    say("")
+    look(0)
+
+    say("\n3. Alice leaves")
+    before = on_disk(root)
+    with Session(binary, root, BOB) as s:
+        shared = decision(s)
+    if not shared:
+        return problems + ["the decision is not in the team's note, so the rest was not run"]
+    check("the decision's author", shared["author"], author(ALICES))
+    with Session(binary, root, ALICES) as s:
+        configure(root, "3-alice-left.toml")
+        still = seen(s)
+    check_seen("a server started before she left", still, ALICE_READS)
+    say("  a server started before she left, until it is closed:")
+    say("  %-38s %s" % (ALICES, show(still[0])))
+    say("  every server is started again:")
+    look(1)
+    with Session(binary, root, BOB) as s:
+        after = decision(s)
+    check("the decision after she left", after, shared)
+    if not after:
+        return problems
+    now = on_disk(root)
+    check("files changed by her leaving", [p for p in sorted(set(before) | set(now)) if before.get(p) != now.get(p)], [])
+
+    say("\n4. Bob replaces the decision")
+    _, _, vault, _, note, text = LINES["bob's replacement"]
+    with Session(binary, root, BOB) as s:
+        ok, body = write(s, BOB, vault, note, "%s; replaces [[Deploys#^%s]]" % (text, shared["loc"]["line_id"]), "supersedes")
+    if not ok:
+        return problems + ["bob cannot replace the decision: %s" % body["error"]["message"]]
+    check("the replacement's author", body["author"], author(BOB))
+    with Session(binary, root, BOT) as s:
+        old = decision(s)
+        check_seen(BOT, seen(s), BOT_READS | {"bob's replacement"})
+    check("the replaced decision's author", old["author"], author(ALICES))
+    check("the replaced decision's line", old["loc"]["line_id"], shared["loc"]["line_id"])
+    check("lines that replace it", len(old.get("superseded_by") or []), 1)
+    record = "team/platform/.exograph/authors/%s.md" % author(ALICES)["id"]
+    check("the file of her author record", on_disk(root).get(record), before.get(record))
+    say("  the old line is still there, by %s, owned by %s" % (" > ".join(old["author"]["chain"]),
+                                                              ", ".join(old["author"]["owners"].values())))
+    return problems
+
+
+def find_binary(given=None):
+    path = given or os.path.join(REPO, "target", "release", "exograph")
+    if not os.path.isfile(path):
+        sys.exit("no exograph at %s: run `cargo build --release`, or give --binary" % path)
+    return os.path.abspath(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--binary", help="default: target/release/exograph of this checkout")
+    parser.add_argument("--keep", metavar="FOLDER", help="make the root here, a folder that does not exist, and leave it")
+    args = parser.parse_args()
+    binary = find_binary(args.binary)
+    if args.keep:
+        os.mkdir(args.keep)
+        problems = run(binary, os.path.abspath(args.keep))
+    else:
+        with tempfile.TemporaryDirectory() as root:
+            problems = run(binary, root)
+    print("\n%s" % ("FAIL\n" + "\n".join(problems) if problems else "PASS"))
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
