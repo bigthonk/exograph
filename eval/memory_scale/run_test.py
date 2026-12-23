@@ -47,7 +47,8 @@ class Scale(unittest.TestCase):
         loc = dict(vault=run.VAULT, note=run.note(0), checksum=run.checksum(data), lines=[1, 1])
         source = dict(target="Dispatch 0", at="m2", resolved=True)
         hit = dict(loc=loc, text=data.decode().splitlines(), scope="notes",
-                   line=dict(loc=loc, sources=[source]))
+                   line=dict(loc=loc, sources=[source], category="fact", provenance="stated",
+                             date="2026-12-01", author=dict(actor="person:alice")))
         body = dict(hits=[hit], more=False)
         args = run.note(0), "receipt000000", data, "Dispatch 0", "m2"
         run.check_hit(body, *args)
@@ -62,6 +63,22 @@ class Scale(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "evidence"):
                 run.check_hit(body, *args)
 
+    def test_original_observation_cannot_inherit_the_new_write(self):
+        data = b"parcel000000 arrived\n"
+        loc = dict(vault=run.VAULT, note=run.note(0), checksum=run.checksum(data), lines=[1, 1])
+        line = dict(loc=loc, category="fact", provenance="stated", author=dict(actor="person:alice"),
+                    date="2026-12-01", written="2026-12-01",
+                    sources=[dict(target="Dispatch 0", at="m1", resolved=True)])
+        hit = dict(loc=loc, text=data.decode().splitlines(), scope="notes", line=line)
+        body = dict(hits=[hit], more=False)
+        args = run.note(0), "parcel000000", data, "Dispatch 0", "m1"
+        run.check_hit(body, *args)
+        for field, value in (("provenance", "inferred"), ("category", "decision"),
+                             ("date", "2026-12-02"), ("write_id", "123456789abc.1")):
+            hit["line"] = dict(line, **{field: value})
+            with self.assertRaisesRegex(ValueError, "metadata|attribution"):
+                run.check_hit(body, *args)
+
     def test_writer_cannot_confirm_its_own_wrong_line(self):
         line = ("- [fact] receipt000000 issued #stated (by:alice@12345678 2026-12-01) "
                 "src:[[Dispatch 0]] @m2 (2026-12-01)")
@@ -72,13 +89,16 @@ class Scale(unittest.TestCase):
             body = dict(vault=run.VAULT, note=run.note(0), text=[text],
                         author=dict(actor=actor, id="12345678"),
                         checksum=run.checksum(after), written=[dict(line=number)])
-            run.check_append(body, run.note(0), before, after, "receipt000000", "Dispatch 0")
+            run.check_append(body, run.note(0), before, after, "receipt000000", "Dispatch 0",
+                             {"2026-12-01", "2026-12-02"})
 
         check(line, 2)
+        check(line.replace("2026-12-01", "2026-12-02", 1), 2)
         with self.assertRaisesRegex(ValueError, "wrong append author"):
             check(line, 2, "person:bob")
         for wrong, number in [(line, 1), (line.replace("issued", "cancelled"), 2),
                               (line.replace("12345678", "deadbeef"), 2),
+                              (line.replace("2026-12-01", "1970-01-01", 1), 2),
                               (line.replace("Dispatch 0", "Dispatch 1"), 2),
                               (line.replace("m2", "m1"), 2)]:
             with self.assertRaisesRegex(ValueError, "wrong append"):

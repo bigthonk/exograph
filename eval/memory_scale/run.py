@@ -5,6 +5,7 @@ import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from datetime import date
 import fcntl
 import hashlib
 import json
@@ -159,9 +160,11 @@ def check_stored_index(binary, root):
         source.write_bytes(b" " * info.st_size)
         os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns))
         body, _ = search(binary, root, None, "parcel000000")
-        require(len(body["hits"]) == 1 and body["hits"][0]["line"]["sources"] == [
-            dict(target="Dispatch 0", at="m1", resolved=True)],
-            "stored index did not resolve Dispatch 0")
+        data = (root / "vaults" / VAULT / note(0)).read_bytes()
+        try:
+            check_hit(body, note(0), "parcel000000", data, "Dispatch 0", "m1")
+        except ValueError as error:
+            raise ValueError(f"stored index check failed: {error}") from error
     finally:
         saved.replace(source)
 
@@ -180,20 +183,30 @@ def check_hit(body, path, token, data, source, at):
             and loc["lines"] == [number, number] and hit["text"] == [lines[number - 1]]
             and hit["line"]["sources"] == [dict(target=source, at=at, resolved=True)],
             f"wrong note or evidence for {token}: {hit}")
+    line = hit["line"]
+    require(line["category"] == "fact" and line["provenance"] == "stated"
+            and line["date"] == "2026-12-01" and line["author"]["actor"] == "person:alice",
+            f"wrong metadata for {token}")
+    if at == "m1":
+        require("write_id" not in line and line["written"] == "2026-12-01",
+                "wrong attribution for original observation")
 
 
-def check_append(body, path, before, after, token, source):
+def check_append(body, path, before, after, token, source, dates):
     line = after[len(before):].decode()
     author = body["author"]
     require(author["actor"] == "person:alice" and re.fullmatch("[0-9a-f]{8}", author["id"]),
             "wrong append author")
-    pattern = (rf"- \[fact\] {token} issued #stated \(by:alice@{author['id']} \d{{4}}-\d\d-\d\d\) "
-               rf"src:\[\[{source}\]\] @m2 \(2026-12-01\)\n")
+    expected = {
+        f"- [fact] {token} issued #stated (by:alice@{author['id']} {day}) "
+        f"src:[[{source}]] @m2 (2026-12-01)\n": day for day in dates
+    }
     require(body["vault"] == VAULT and body["note"] == path and len(body["written"]) == 1
             and body["written"][0]["line"] == len(before.splitlines()) + 1
             and body["checksum"] == checksum(after) and after.startswith(before)
-            and re.fullmatch(pattern, line) and body["text"] == [line.rstrip("\n")],
+            and line in expected and body["text"] == [line.rstrip("\n")],
             f"wrong append: {body}")
+    return expected[line]
 
 
 def trial(binary, root, pool, mode, i, count, sources, rows):
@@ -236,11 +249,13 @@ def trial(binary, root, pool, mode, i, count, sources, rows):
 
         obs = dict(category="fact", text=f"{new} issued", provenance="stated",
                    date="2026-12-01", sources=[dict(title=source, at="m2")])
+        start_day = date.today().isoformat()
         body, sample = call(binary, root, writer, "note_append",
                             dict(vault=VAULT, note=path, expected_checksum=checksum(before),
                                  observations=[obs], verbosity="detailed"))
+        dates = {start_day, date.today().isoformat()}
         after = file.read_bytes()
-        check_append(body, path, before, after, new, source)
+        written = check_append(body, path, before, after, new, source, dates)
         write_id = body["write_id"]
         require(re.fullmatch(r"[0-9a-f]{12}\.1", write_id), "expected one write from this session")
         logs = root / "vaults" / VAULT / ".exograph/writes"
@@ -252,10 +267,13 @@ def trial(binary, root, pool, mode, i, count, sources, rows):
         require(changed["hits"][0]["loc"]["line_id"] == body["written"][0]["line_id"],
                 "search missed the appended line")
         line = changed["hits"][0]["line"]
-        require(line.get("write_id") == write_id and line["author"] == body["author"],
-                "search missed the write ID or author")
+        require(line.get("write_id") == write_id and line["author"] == body["author"]
+                and line["written"] == written, "search missed the write ID, date or author")
         require(query("repeat_changed", new, after) == changed, "changed answer did not persist")
         original = query(None, old, after)  # The original observation must still be searchable.
+        prior = first["hits"][0]["line"]
+        require(original["hits"][0]["line"] == dict(prior, loc=dict(prior["loc"], checksum=checksum(after))),
+                "append changed the original observation")
 
     shutil.rmtree(root / "index")
     sample = sync(binary, root, count, count - sources + i + 1)

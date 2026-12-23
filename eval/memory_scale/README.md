@@ -50,19 +50,21 @@ query has exactly one expected version.
 
 1. **first** starts from a synced index. Both readers must find the one parcel
    token in the right note, with its on-disk checksum, exact line, source and
-   message number. Check both locations in detailed hits and the search
-   response shape. Partial responses and partial matches fail.
+   message number. Check both locations, the structured category, provenance,
+   date and author, and the search response shape. Partial responses and
+   partial matches fail.
 2. **repeat** asks the identical question and requires identical answers.
 3. **append** calls `note_append` with the old checksum and one new receipt.
    Check that the old bytes survive, the receipt occurs once and the returned
    line number and checksum match disk. Check the requested text, provenance,
    author stamp, date and citation against the actual appended bytes. Verify
    the caller and author ID against the response and the write ID against the
-   session log.
+   session log. The stamp must carry the local date at the start or end of
+   the write, to allow for a midnight rollover.
 4. **changed** searches for the new receipt. Both readers must find that line ID
    and new checksum with the source resolved. **repeat_changed** must give
    identical answers again. An untimed search checks that both readers still
-   find the original observation with the updated checksum.
+   find the original observation with only its note checksum changed.
 5. **rebuild** closes the processes, releases the lock, removes only the temporary
    root's `index/` and times `sync --no-fetch`. Verify exact note and observation
    counts, no skips or defects, then compare the complete answers for both
@@ -72,9 +74,9 @@ query has exactly one expected version.
 An untimed fresh call after every sync, including the initial one, checks that
 the stored index is usable. A broken index could otherwise pass replay because
 the rewrite silently rebuilds in memory. In the temporary fixture only, move
-the first dispatch log aside, put a
-blank file with the same path, length and modification time in its place, and
-restore the original after the call. This preserves the current `rattle-v1`
+the first dispatch log aside, put a blank file with the same path, length and
+modification time in its place, and restore the original after the call.
+This preserves the current `rattle-v1`
 stamp. Only the stored index can now resolve the citation to the missing title
 `Dispatch 0`. The smoke suite truncates the initial and rebuilt indexes in
 separate runs and requires both controls to fail.
