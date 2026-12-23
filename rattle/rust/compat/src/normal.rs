@@ -72,6 +72,11 @@ impl Normal {
         }
     }
 
+    /// Whether `YYYY-MM` is the month of this run, or one of its two.
+    pub fn is_this_month(&self, month: &str) -> bool {
+        self.today.iter().any(|day| day[..7] == *month)
+    }
+
     fn holds_today(&self, text: &str) -> bool {
         self.today.iter().any(|d| text.contains(d.as_str()))
     }

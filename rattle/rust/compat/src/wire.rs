@@ -28,6 +28,10 @@ pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::i
     let mut reader = BufReader::new(stream);
     let mut status = String::new();
     reader.read_line(&mut status)?;
+    let status = status
+        .strip_suffix("\r\n")
+        .ok_or_else(|| std::io::Error::other(format!("no status line: {status:?}")))?
+        .to_string();
     let headers = read_headers(&mut reader)?;
     let find = |name: &str| {
         headers
@@ -35,8 +39,11 @@ pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::i
             .find(|(n, _)| n == name)
             .map(|(_, v)| v.as_str())
     };
-    if find("transfer-encoding").is_some() && find("content-length").is_some() {
-        return Err(std::io::Error::other("a length twice, and by chunks"));
+    let lengths = |(name, _): &&(String, String)| {
+        matches!(name.as_str(), "transfer-encoding" | "content-length")
+    };
+    if headers.iter().filter(lengths).count() > 1 {
+        return Err(std::io::Error::other("more than one header for the length"));
     }
     let mut answer = Vec::new();
     // Where the event that `until` waits for ends.
@@ -74,7 +81,7 @@ pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::i
         reader.read_to_end(&mut answer)?;
     }
     Ok(Answer {
-        status: status.trim_end().to_string(),
+        status,
         headers,
         body: answer,
     })
@@ -220,4 +227,44 @@ fn answer_git(stream: TcpStream, dir: &Path) -> std::io::Result<()> {
     out.push_str("\r\n");
     stream.write_all(out.as_bytes())?;
     stream.write_all(&rest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The body of an answer sent as it is given here, if it is taken.
+    fn taken(answer: &'static str) -> Option<String> {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("the port").port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let _ = stream.read(&mut [0; 1024]);
+            let _ = stream.write_all(answer.as_bytes());
+        });
+        let answer = request(port, "GET / HTTP/1.1\r\n\r\n", "", None);
+        server.join().expect("the server");
+        Some(String::from_utf8(answer.ok()?.body).expect("text"))
+    }
+
+    #[test]
+    fn an_answer_is_taken_only_when_its_framing_is_right() {
+        for right in [
+            "HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\ntest",
+            "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n4\r\ntest\r\n0\r\n\r\n",
+        ] {
+            assert_eq!(taken(right).as_deref(), Some("test"), "{right:?}");
+        }
+        for wrong in [
+            "HTTP/1.1 200 OK\ncontent-length: 4\r\n\r\ntest",
+            "HTTP/1.1 200 OK\r\ncontent-length: 4\n\r\ntest",
+            "HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\ntest",
+            "HTTP/1.1 200 OK\r\ncontent-length: 4\r\ncontent-length: 0\r\n\r\ntest",
+            "HTTP/1.1 200 OK\r\ncontent-length: 4\r\ntransfer-encoding: chunked\r\n\r\n4\r\ntest\r\n0\r\n\r\n",
+            "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n4\ntest\r\n0\r\n\r\n",
+            "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n4\r\ntestXX0\r\n\r\n",
+        ] {
+            assert_eq!(taken(wrong), None, "{wrong:?}");
+        }
+    }
 }

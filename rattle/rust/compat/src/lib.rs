@@ -183,7 +183,12 @@ fn fits(key: &str, value: &Value) -> bool {
         "text" => value.as_str().is_some() || words(),
         "times" | "pages" | "body_times" => value.as_i64().is_some_and(|n| n >= 1),
         "answers" | "wait" => value.as_i64().is_some_and(|n| n >= 0),
-        "headers" | "save" | "args" | "differs" => value.as_object().is_some(),
+        "differs" => value.as_object().is_some_and(|d| {
+            // A mark about one program names the only one there is a name for.
+            d.get("only")
+                .is_none_or(|only| only.as_str() == Some("skeleton"))
+        }),
+        "headers" | "save" | "args" => value.as_object().is_some(),
         "body" | "expect" => true,
         _ => value.as_str().is_some(),
     }
@@ -391,6 +396,7 @@ mod tests {
             r#"{"scenarios":[{"name":"a","steps":[{"wait":0}]}]}"#,
             r#"{"scenarios":[{"name":"a","steps":[{"run":"x"}]}]}"#,
             r#"{"scenarios":[{"name":"a","steps":[{"stdio":[],"send":[{"call":"read","args":{},"pages":0}]}]}]}"#,
+            r#"{"scenarios":[{"name":"a","steps":[{"run":["x"],"differs":{"why":"a/1","only":"rewrite"}}]}]}"#,
             r#"{"scenarios":[{"name":"a","step":[{"run":["x"]}]}]}"#,
             r#"{"scenarios":[{"name":"a","steps":[{"runs":["x"]}]}]}"#,
             r#"{"scenarios":[{"name":"a","steps":[{"stdio":[],"sends":[{"line":"x"}]}]}]}"#,

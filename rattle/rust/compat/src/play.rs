@@ -56,12 +56,19 @@ pub fn play(binary: &Path, inputs: &Path, scenario: &Value, at: &str) -> Seen {
     }
     // The program's own usage text ends every usage error; it is compared once, in the
     // answer to `--help`, and named everywhere else.
-    let (exit, usage, _) = output(player.start(&["--help".to_string()], Stdio::null()));
-    if broken(&exit) || usage.contains(BROKEN) {
-        return vec![(format!("{at}/steps/0"), exit)];
+    let help = output(player.start(&["--help".to_string()], Stdio::null()));
+    let (exit, usage, errors) = &help;
+    let whole = Value::Array(vec![
+        exit.clone(),
+        usage.as_str().into(),
+        errors.as_str().into(),
+    ]);
+    if broken(&whole) {
+        let _ = std::fs::remove_dir_all(&dir);
+        return vec![(format!("{at}/steps/0"), whole)];
     }
     for (n, step) in items(scenario, "steps").iter().enumerate() {
-        player.step(step, &format!("{at}/steps/{n}"), &usage);
+        player.step(step, &format!("{at}/steps/{n}"), usage);
         if player.gave_up() {
             break;
         }
@@ -297,7 +304,8 @@ impl Player {
         let mut entries = Vec::new();
         for (file, kind) in found {
             let is_month = kind.is_dir() && file.parent().is_some_and(|p| p.ends_with(LOGS));
-            if is_month && self.has_older_logs(&file) {
+            let month = if is_month { self.month(&file) } else { None };
+            if is_month && month.is_none() {
                 continue;
             }
             let mut name = self.normal.text(
@@ -307,8 +315,8 @@ impl Player {
                     .display()
                     .to_string(),
             );
-            if is_month && let Some((writes, _)) = name.rsplit_once('/') {
-                name = format!("{writes}/{{month}}");
+            if let (Some(month), Some((writes, _))) = (month, name.rsplit_once('/')) {
+                name = format!("{writes}/{month}");
             }
             if kind.is_dir() {
                 name.push('/');
@@ -333,25 +341,34 @@ impl Player {
         }
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         // Two months of a run that went on past the end of one are one entry.
-        entries.dedup();
+        entries.dedup_by(|a, b| a == b && a.0.contains("/{month}/"));
         Value::Object(exo_json::Map::from_entries(entries))
     }
 
-    /// Whether the `writes/` that `month` is under has logs from before this run. Whether
-    /// there is a directory of this month then hangs on the month.
-    fn has_older_logs(&self, month: &Path) -> bool {
+    /// The name a directory under a vault's `writes/` is shown by: its own, and `{month}`
+    /// for this month's when all its logs are of this run. `None` for such a one beside
+    /// older logs: whether they are under another month hangs on the month.
+    fn month(&self, month: &Path) -> Option<String> {
         let names = |dir: &Path| -> Vec<PathBuf> {
             std::fs::read_dir(dir)
                 .and_then(|entries| entries.map(|e| Ok(e?.path())).collect())
                 .unwrap_or_else(|e| panic!("list {}: {e}", dir.display()))
         };
-        let is_new = |log: &PathBuf| {
-            let name = log.file_name().unwrap_or_default().to_string_lossy();
-            self.normal.text(&name).starts_with("{session")
+        let name = |path: &Path| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
         };
-        names(month.parent().expect("under writes/"))
+        let is_new = |log: &PathBuf| self.normal.text(&name(log)).starts_with("{session");
+        let logs = names(month);
+        if logs.is_empty() || !logs.iter().all(is_new) || !self.normal.is_this_month(&name(month)) {
+            return Some(name(month));
+        }
+        let older = names(month.parent().expect("under writes/"))
             .iter()
-            .any(|month| !names(month).iter().all(is_new))
+            .any(|other| !names(other).iter().all(is_new));
+        (!older).then(|| "{month}".to_string())
     }
 
     // ------------------------------------------------------------ running things
