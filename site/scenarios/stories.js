@@ -3,6 +3,7 @@ const next = find('#next');
 const copy = find('#copy');
 const link = find('input');
 const statusText = find('[role=status]');
+let clearStatus;
 
 for (const [id, story] of scenarios) {
   const anchor = document.createElement('a');
@@ -20,6 +21,7 @@ function selectStory() {
   find('#notice').hidden = Boolean(story);
   find('#notice').textContent = 'Unknown sample. Choose a public story above.';
   find('article').hidden = !story;
+  clearTimeout(clearStatus);
   statusText.textContent = '';
   link.hidden = true;
   link.value = '';
@@ -36,6 +38,7 @@ function selectStory() {
   }
   showStep();
   next.onclick = event => {
+    // A double click should not skip the evidence or jump back to the start.
     if (event.detail > 1) return;
     index = (index + 1) % story.steps.length;
     showStep();
@@ -54,12 +57,18 @@ function selectStory() {
 
 copy.onclick = async () => {
   const value = link.value;
+  clearTimeout(clearStatus);
+  statusText.textContent = '';
   try {
     await navigator.clipboard.writeText(value);
-    if (value === link.value) statusText.textContent = 'Copied';
+    if (value !== link.value) return;
+    link.hidden = true;
+    statusText.textContent = 'Copied';
+    clearStatus = setTimeout(() => { statusText.textContent = ''; }, 3500);
   } catch {
     if (value !== link.value) return;
     link.hidden = false;
+    link.focus();
     link.select();
     statusText.textContent = 'Select and copy the link below.';
   }

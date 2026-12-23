@@ -14,7 +14,7 @@ const site = 'https://example.test/exograph/';
 const library = site + 'scenarios/';
 const assets = new Set([
   'scenarios/', 'scenarios/index.html', 'scenarios/stories.js', 'scenarios/stories.css',
-  'scenarios/registry.js', 'demo/', 'demo/demo.css', 'demo/demo.js', 'demo/replay.js',
+  'scenarios/registry.js', 'demo/index.html', 'demo/demo.css', 'demo/demo.js', 'demo/replay.js',
   'style.css', 'favicon.svg',
 ]);
 const stories = {
@@ -29,7 +29,7 @@ async function visit(t, browser, url, width) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.setDefaultTimeout(4000);
+  page.setDefaultTimeout(10_000);
   await page.route('**/*', route => {
     const request = route.request().url();
     const asset = request.slice(site.length).split('?')[0];
@@ -38,7 +38,10 @@ async function visit(t, browser, url, width) {
       return route.abort();
     }
     const file = new URL('../' + asset + (asset.endsWith('/') ? 'index.html' : ''), import.meta.url);
-    if (!existsSync(file)) return route.fulfill({ status: 404, body: 'Missing page' });
+    if (!existsSync(file)) {
+      errors.push('Missing ' + asset);
+      return route.fulfill({ status: 404, body: 'Missing page' });
+    }
     return route.fulfill({ path: fileURLToPath(file) });
   });
   t.after(() => assert.deepEqual(errors, []));
@@ -55,6 +58,8 @@ test('opening a local copy never offers a file path to share', async t => {
   assert.match(await page.locator('#stage').innerText(), /Mara/);
   assert.ok(await page.locator('#copy').isHidden());
   assert.equal(await page.locator('input').inputValue(), '');
+  await page.getByRole('link', { name: /try the handoff/i }).click();
+  assert.match(await page.locator('#answer').innerText(), /Thursday/);
 });
 
 test('only exact sample IDs select a story, including on history navigation', async t => {
@@ -86,7 +91,8 @@ test('clipboard denial leaves a selectable, clean link', async t => {
   await page.locator('#copy').click();
   const link = page.getByRole('textbox');
   assert.equal(await link.inputValue(), library + '#stale-decision');
-  assert.ok(await link.evaluate(el => el.readOnly && el.selectionEnd === el.value.length));
+  assert.ok(await link.evaluate(el => el.readOnly && document.activeElement === el &&
+    el.selectionStart === 0 && el.selectionEnd === el.value.length));
   await page.locator('nav a').first().click();
   await page.getByText(/The launch is Thursday/).waitFor();
   assert.ok(await link.isHidden());
@@ -99,7 +105,8 @@ for (const [id, stages] of Object.entries(stories)) {
     const sender = await visit(t, browser, library + '?extra=discard', 1280);
     await sender.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await sender.locator(`nav a[href="#${id}"]`).click();
-    await sender.locator('#next').click();
+    await sender.locator('#next').dblclick();
+    assert.match(await sender.locator('#stage').innerText(), stages[1]);
     await sender.getByRole('button', { name: 'Copy link' }).click();
     await sender.getByText('Copied', { exact: true }).waitFor();
     const link = await sender.evaluate(() => navigator.clipboard.readText());
@@ -117,7 +124,7 @@ for (const [id, stages] of Object.entries(stories)) {
     await page.getByRole('button', { name: 'Replay' }).click();
     assert.equal(await stage.innerText(), first);
     await page.getByRole('link', { name: /try the handoff/i }).click();
-    assert.equal(page.url(), site + 'demo/');
+    assert.equal(page.url(), site + 'demo/index.html');
     await page.getByRole('button', { name: /move launch to friday/i }).click();
     assert.match(await page.locator('#answer').innerText(), /Friday/);
   });

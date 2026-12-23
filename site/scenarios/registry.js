@@ -7,19 +7,19 @@ const scenarios = new Map([
     steps: [
       {
         by: 'Alice · Original decision',
-        evidence: replay.events[0].text,
+        evidence: 'The launch is Thursday.',
         detail: 'Alice shared the date with Scout. Relay will join later, without the chat.',
         next: 'Read Scout’s guess',
       },
       {
         by: 'Scout · AI inference',
-        evidence: replay.events[1].text,
+        evidence: 'The launch may depend on the accessibility review.',
         detail: 'The checklist says the review is pending. It doesn’t say whether the launch depends on it.',
         next: 'See what Relay finds',
       },
       {
         by: 'Alice · Correction',
-        evidence: replay.events[2].text,
+        evidence: 'The launch is Friday.',
         detail: 'Relay can trace Friday back to Alice. Thursday is history. The reason is still unconfirmed.',
       },
     ],
@@ -31,7 +31,7 @@ const scenarios = new Map([
       {
         by: 'triage-bot · AI inference',
         evidence: 'Heron launches on 2027-02-03, to match the release calendar',
-        detail: 'An agent moved Heron’s launch forward by four months. The payments team’s plan depends on it.',
+        detail: 'An agent moved Heron’s launch four months earlier. The payments team’s plan depends on it.',
         next: 'Check the citation',
       },
       {
