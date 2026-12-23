@@ -5,21 +5,26 @@ an index rebuild and answer the published access questions? The weekly
 [evaluation](../../docs/EVAL.md) builds the original by default. Its scores
 alone cannot answer this question.
 
-## Reproduce offline
+## Run the checks offline
 
-Use Python 3.9+ (standard library), Git 2.28+ and a trusted local build. From
-the repository root, with Cargo's default target directory for the rewrite:
+Use Python 3.9+ (standard library), Git 2.28+ and a trusted local build.
+The measured Linux build used the following commands from the repository
+root. Building may download crates. With a binary already on disk, set
+`bin` to its path and run just the Python commands.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --release --locked -p exograph
-bin=rattle/rust/target/release/exograph
+CARGO_TARGET_DIR="$PWD/target" cargo build --manifest-path rattle/rust/Cargo.toml \
+  --release --locked --target x86_64-unknown-linux-gnu -p exograph
+bin=target/x86_64-unknown-linux-gnu/release/exograph
 python3 eval/rewrite/run.py --binary "$bin" --revision "$(git rev-parse HEAD)" > rewrite.json
-python3 eval/rewrite/run_test.py --binary "$bin"  # includes another full run
+python3 eval/rewrite/run_test.py --binary "$bin"  # add --original PATH for a negative control
 python3 eval/rewrite/run_test.py                  # runner checks alone
 ```
 
 The JSON report includes the resolved path, version, SHA-256, platform and
 source revision **as supplied**. The binary does not attest its Git revision.
+The runner records the evaluation checkout's HEAD separately when available,
+along with hashes of the file fixtures and tool contract.
 Keep reports local or redact absolute paths before sharing. A class marked
 `pass` met its own expectations. A `skip` gives the reason. An `error` makes
 the command exit nonzero. The script writes no scores to the comparison tree.
@@ -36,23 +41,18 @@ does internally. Pass the binary itself.
 
 ## Measured on Linux x86_64
 
-Portable release build of `17560a35cbb21d2a6066e60c64f08545851f4f74`,
+Measured on 2026-12-23 with Python 3.12.3 and Git 2.43.0. Portable release
+build of `17560a35cbb21d2a6066e60c64f08545851f4f74`,
 `exograph 0.1.0`, at `target/x86_64-unknown-linux-gnu/release/exograph`
 with SHA-256 `798fa8043d87f59670a0c7e25bb5e631b6434fc0af2baadfa6190436a93f2594`.
-The measured build used the following command at the repository root.
-
-```sh
-CARGO_TARGET_DIR="$PWD/target" cargo build --manifest-path rattle/rust/Cargo.toml \
-  --release --locked --target x86_64-unknown-linux-gnu -p exograph
-```
 
 | Check | Result |
 |---|---|
 | Source read | All 674 bytes of the [export review](../context_cost/fixture/vaults/org/sources/export-review-2026-12-08.md) matched. The synthetic timer read at its first commit matched Git (12 minutes, head 15). |
 | Write | One line read back with matching checksum, line ID and write ID. Author and write log checked. The existing `session.KNOWN` exception for `note_append.vault` occurred once. |
-| Rebuild | All three final reads identical after deleting the index and running offline sync. |
+| Rebuild | Five identical answers after deleting the index and running offline sync. Three reads, a search for the write and its evidence links. |
 | [Current answers](../current/README.md) | Exact citations for 4/14 first hits, 10/14 dated searches and 14/14 traversals. Same after rebuild. |
-| [Time axes](../time_axes/README.md) | The 10 observation and effective date cases matched across four phases. Both write-time questions remain unsupported. |
+| [Time axes](../time_axes/README.md) | The 10 answerable cases matched across four phases. Both write-time questions remain unsupported. |
 | Set 2 seed | 529 events written from the committed synthetic organisation. |
 | Set 2 access | Person 12/12, autonomous 12/12, delegated 12/12. |
 | Set 2 attribution | Chain 10/10, owner 8/8. |

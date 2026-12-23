@@ -1,6 +1,7 @@
 """The small, offline part of the product session. Run through run.py."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,10 +13,8 @@ import mcp  # noqa: E402
 import oracle  # noqa: E402
 import session  # noqa: E402
 import setup_root  # noqa: E402
-from restore.run import commit, git  # noqa: E402
 
 REPO = "example.test/kitchen/timer"
-SOURCE = "sources/export-review-2026-12-08.md"
 CONFIG = f"""schema = 2
 organisation = "example"
 [people.alex]
@@ -39,22 +38,28 @@ def sync(binary, root):
         raise RuntimeError("sync did not build the rewrite index")
 
 
-def setup(binary, root):
-    source = (EVAL / "context_cost/fixture/vaults/org" / SOURCE).read_bytes()
-    path = root / "vaults/org" / SOURCE
+def setup(binary, root, source_file):
+    source = source_file.read_bytes()
+    path = root / "vaults/org/sources" / source_file.name
     path.parent.mkdir(parents=True)
     path.write_bytes(source)
     (root / "exograph.toml").write_text(CONFIG)
     upstream = root.parent / "upstream"
     upstream.mkdir()
-    git(upstream, "init", "-q", "-b", "main")
-    (upstream / "timer.py").write_text("minutes = 12\n")
-    pin = commit(upstream)
-    (upstream / "timer.py").write_text("minutes = 15\n")
-    head = commit(upstream)
-    git(upstream, "clone", "-q", "--mirror", ".", setup_root.mirror_of(root, REPO))
+    git = ["git", "-C", upstream]
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+    commits = []
+    for minutes in (12, 15):
+        (upstream / "timer.py").write_text(f"minutes = {minutes}\n")
+        subprocess.run([*git, "add", "timer.py"], check=True)
+        stamp = f"2026-01-01T00:{minutes}:00Z"
+        subprocess.run([*git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                        "commit", "-qm", "Fixture snapshot"], check=True,
+                       env=dict(os.environ, GIT_AUTHOR_DATE=stamp, GIT_COMMITTER_DATE=stamp))
+        commits.append(subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip())
+    subprocess.run([*git, "clone", "-q", "--mirror", ".", setup_root.mirror_of(root, REPO)], check=True)
     sync(binary, root)
-    return pin, head, source
+    return commits, source_file
 
 
 def require(condition, message):
@@ -62,7 +67,8 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def capture(binary, root, pin, head, source, rows):
+def capture(binary, root, commits, source, rows):
+    pin, head = commits
     server = mcp.Server(binary, root, setup_root.CALLER)
     try:
         info = server.handshake()
@@ -75,10 +81,10 @@ def capture(binary, root, pin, head, source, rows):
         expected = oracle.git(repo.mirror, "show", f"{pin}:timer.py")
         require(repo.head == head and head != pin and code["loc"]["commit"] == pin
                 and code["text"] == expected, "pinned read differs from Git")
-        note = s.ask("source", "read", {"vault": "org", "note": SOURCE})
-        require(note["text"].encode() == source, "source bytes differ")
+        note = s.ask("source", "read", {"vault": "org", "note": "sources/" + source.name})
+        require(note["text"].encode() == source.read_bytes(), "source bytes differ")
         require(not s.problems, s.problems)
-        rows["source_read"] = dict(status="pass", source_bytes=len(source), pin=pin, head=head)
+        rows["source_read"] = dict(status="pass", source_bytes=source.stat().st_size, pin=pin, head=head)
 
         target = dict(vault="org", note="timer.md")
         write = s.ask("write", "note_append", dict(
@@ -94,6 +100,11 @@ def capture(binary, root, pin, head, source, rows):
                 and saved["lines"][0]["loc"]["line_id"] == write["written"][0]["line_id"]
                 and saved["text"].encode() == (root / "vaults/org/timer.md").read_bytes(),
                 "write was not served intact")
+        hits = s.ask("find the write", "search", dict(query="earlier timer", scope=["notes"]))
+        require(any(hit["loc"].get("note") == target["note"] for hit in hits["hits"]), "missing hit")
+        edges = s.ask("served evidence", "links", dict(target, kind=["evidence"], direction="out"))
+        require([edge["to"] for edge in edges["edges"]] == [note["loc"], code["loc"]],
+                "missing or incorrect source evidence")
         require(not s.problems, s.problems)
         known = {message: n for (tool, message, _), n in zip(session.KNOWN, s.known)
                  if tool == "note_append"}
@@ -103,10 +114,11 @@ def capture(binary, root, pin, head, source, rows):
         # As in session.py, replay answers from the final state of the vault.
         final = []
         for record in s.records:
-            if record["tool"] == "read":
-                ok, body, _ = server.call("read", record["args"])
-                require(ok and body["text"] == record["body"]["text"], record["label"])
-                s.shape(record["label"], "read", record["args"], ok, body)
+            tool = record["tool"]
+            if tool != "note_append":
+                ok, body, _ = server.call(tool, record["args"])
+                require(ok and body == record["body"], record["label"])
+                s.shape(record["label"], tool, record["args"], ok, body)
                 final.append(dict(record, body=body))
         require(not s.problems, s.problems)
     finally:
@@ -115,13 +127,13 @@ def capture(binary, root, pin, head, source, rows):
     return final
 
 
-def main(binary, work):
+def main(binary, work, source_file):
     root = work / "session"
     rows = {}
     try:
-        pin, head, source = setup(binary, root)
+        commits, source = setup(binary, root, source_file)
         rows["setup"] = dict(status="pass")
-        final = capture(binary, root, pin, head, source, rows)
+        final = capture(binary, root, commits, source, rows)
         (work / "answers.json").write_text(json.dumps({"final": final}))
         shutil.rmtree(root / "index")
         sync(binary, root)
@@ -130,4 +142,4 @@ def main(binary, work):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], Path(sys.argv[2]))
+    main(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]))

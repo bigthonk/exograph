@@ -13,11 +13,10 @@ import subprocess
 import sys
 import tempfile
 
-from local import SOURCE
-
 HERE = Path(__file__).resolve().parent
 EVAL = HERE.parent
 SETS = EVAL / "compare/sets"
+SOURCE = EVAL / "context_cost/fixture/vaults/org/sources/export-review-2026-12-08.md"
 ACCESS = {"access-person", "access-autonomous", "access-delegated", "chain", "owner"}
 
 
@@ -28,8 +27,7 @@ def skipped(reason):
 def environment(work):
     # No inherited Git overrides, API keys, user configuration or persistent roots.
     return dict(PATH=os.environ.get("PATH", os.defpath), HOME=str(work), TMPDIR=str(work),
-                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file",
-                GIT_AUTHOR_DATE="2026-01-01T00:00:00Z", GIT_COMMITTER_DATE="2026-01-01T00:00:00Z")
+                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file")
 
 
 def checked(work, binary, script, *args):
@@ -46,7 +44,7 @@ def failure(done):
 
 
 def local(work, binary, rows):
-    done = checked(work, binary, "rewrite/local.py", binary, work)
+    done = checked(work, binary, "rewrite/local.py", binary, work, SOURCE)
     path = work / "session.json"
     if path.exists():
         rows.update(json.loads(path.read_text()))
@@ -82,8 +80,8 @@ def access_results(done, counts):
 
 
 def fixture_hashes():
-    files = [EVAL / "context_cost/fixture/vaults/org" / SOURCE,
-             EVAL / "current/cases.json", EVAL / "time_axes/case.json"]
+    files = [SOURCE, EVAL / "current/cases.json", EVAL / "time_axes/case.json",
+             EVAL / "time_axes/expected.py"]
     for suite in ("current", "time_axes"):
         files.extend(p for p in (EVAL / suite / "root").rglob("*") if p.is_file())
     return {str(p.relative_to(EVAL)): sha256(p.read_bytes()).hexdigest() for p in files}
@@ -125,8 +123,12 @@ def evaluate(binary, revision):
     try:
         info["sha256"] = sha256(binary.read_bytes()).hexdigest()
         report["inputs"] = fixture_hashes()
+        report["tools_sha256"] = sha256((EVAL.parent / "docs/contract/tools-v2.json").read_bytes()).hexdigest()
         with tempfile.TemporaryDirectory(prefix="rewrite-") as temp:
             work = Path(temp).resolve()
+            checkout = subprocess.run(["git", "-C", EVAL, "rev-parse", "HEAD"], env=environment(work),
+                                      capture_output=True, text=True)
+            report["evaluation_revision"] = checkout.stdout.strip() if checkout.returncode == 0 else None
             counts = prepare_set2(work, rows, report["inputs"])
             info["version"] = subprocess.check_output(
                 [binary, "--version"], cwd=work, env=environment(work), text=True, timeout=15).strip()

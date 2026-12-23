@@ -13,6 +13,7 @@ import run
 
 HERE = Path(__file__).resolve().parent
 BINARY = None
+ORIGINAL = None
 
 
 class Runner(unittest.TestCase):
@@ -48,10 +49,26 @@ try:
 except RuntimeError:
     print("PASS")
 """)
-            done = subprocess.run([sys.executable, HERE / "checked.py", sys.executable, script],
-                                  capture_output=True, text=True)
+            done = run.checked(path, sys.executable, script)
             self.assertFalse(marker.exists())
             self.assertIn("PASS", done.stdout)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("unexpected executable", done.stderr)
+            self.assertEqual(run.failure(done)["status"], "error")
+
+    def test_replaced_executable_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            selected = path / "selected"
+            selected.write_text("#!/bin/sh\nexit 0\n")
+            selected.chmod(0o755)
+            script = path / "check.py"
+            script.write_text("""import subprocess, sys
+with open(sys.argv[1], "a") as f:
+    f.write("# changed\\n")
+subprocess.run([sys.argv[1]])
+""")
+            done = run.checked(path, selected, script, selected)
             self.assertNotEqual(done.returncode, 0)
             self.assertIn("unexpected executable", done.stderr)
 
@@ -60,7 +77,7 @@ except RuntimeError:
             path = Path(tmp) / "fake"
             path.write_text("""#!/bin/sh
 case "$1" in
-    --version) echo "exograph 0.1.0" ;;
+    --version) echo "exograph 0.1.0"; echo '# changed' >> "$0" ;;
     sync) echo '{"ok":true}' ;;
 esac
 """)
@@ -70,6 +87,14 @@ esac
             setup = json.loads(done.stdout)["classes"]["setup"]
             self.assertEqual(setup["status"], "error")
             self.assertIn("did not build the rewrite index", setup["detail"])
+            self.assertIn("changed during evaluation", json.loads(done.stdout)["classes"]["runner"]["detail"])
+
+    def test_original_is_rejected(self):
+        if ORIGINAL is None:
+            self.skipTest("supply --original for the negative control")
+        done = self.invoke("--binary", ORIGINAL)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("did not build the rewrite index", json.loads(done.stdout)["classes"]["setup"]["detail"])
 
     def test_partial_access_results_cannot_pass(self):
         output = "owner  8 ok  0 wrong\nchain  9 ok  0 wrong\naccess-person 11 ok 1 wrong\n"
@@ -94,7 +119,7 @@ esac
         rows = report["classes"]
         for name in ("source_read", "write", "rebuild", "current", "time_axes"):
             self.assertEqual(rows[name]["status"], "pass")
-        self.assertGreater(rows["rebuild"]["identical"], 0)
+        self.assertEqual(rows["rebuild"]["identical"], 5)
         self.assertEqual(rows["write"]["known_shape_counts"], {"note_append: unknown field 'vault'": 1})
         self.assertEqual(rows["set2/seed"]["writes"], 529)
         self.assertEqual(sum(row["correct"] for row in rows.values() if "correct" in row), 54)
@@ -104,7 +129,10 @@ esac
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--binary", type=Path)
+    parser.add_argument("--original", type=Path)
     options, tests = parser.parse_known_args()
     if options.binary:
         BINARY = options.binary.resolve()
+    if options.original:
+        ORIGINAL = options.original.resolve()
     unittest.main(argv=[sys.argv[0], *tests])
