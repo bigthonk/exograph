@@ -12,8 +12,7 @@
 //! relation and an unreviewed `#hunch`. `person/carol` holds [`MANY`] more notes, so a
 //! vault takes two pages.
 
-#[path = "../ui_binary/mod.rs"]
-mod ui_binary;
+use crate::ui_binary;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
