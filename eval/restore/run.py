@@ -225,6 +225,7 @@ def files(root):
 def run(binary, work):
     root, upstream = work / "original", work / "upstream"
     private, shared, anchor, head = seed(binary, root, upstream)
+    expect(sync(binary, root), head, "baseline head")
     before = observe(binary, root, anchor)
     check_baseline(root, before, private, shared, anchor, head)
     original = files(root)
@@ -242,7 +243,9 @@ def run(binary, work):
     rebuild(binary, clones, head)
     expect(call(binary, clones, "read", SOURCE), before["source"], "committed source")
     call(binary, clones, "read", SHARED, missing=True)
-    print("CONTROL  Vault clones kept the source but lost the untracked note.")
+    session = shared["write_id"].split(".")[0]
+    expect(list((clones / "vaults").rglob(f"{session}.jsonl")), [], "uncommitted logs")
+    print("CONTROL  Vault clones kept the source but lost the untracked note and both logs.")
 
     without_write = work / "without-write"
     shutil.copytree(snapshot, without_write)

@@ -29,10 +29,10 @@ and a line pinned to the first of two commits. Scout writes a decision in
 counts one redacted note. The matching read entry lives in Alice's vault
 ([contract §§5.2, 7.5 and 7.7](../../docs/CONTRACT.md)).
 
-The drill stops the server, records answers via one-shot calls and copies
-the files. It removes its original root and local upstream before rebuilding
-each destination. A successful run prints three controls and `PASS`. A
-mismatch exits nonzero.
+The drill stops the server, refreshes the index offline, records answers via
+one-shot calls and copies the files. It removes its original root and local
+upstream before rebuilding each destination. A successful run prints three
+controls and `PASS`. A mismatch exits nonzero.
 
 | Restore input | Expected result after `sync --no-fetch` |
 | --- | --- |
@@ -48,10 +48,23 @@ Git repositories and complete bare mirrors. Check for external Git directories,
 object alternates or omitted objects first. A copy cannot supply objects that
 were never in the root. Use the same Exograph revision on both machines.
 
-1. Stop every server, sync, editor and other writer. Keep them stopped while
-   copying all vaults together. A single write can touch several vaults.
-   Save the results of the read checks below for comparison.
-2. Set `ROOT` to the stopped root and `BACKUP` to a **new** path outside it.
+**Credentials are separate.** Check config and Git remotes for embedded
+secrets before copying. Local identities need no token. The root's
+`credentials/` holds hosted credential state, including revocations. Keep it
+out of this backup and provision credentials separately if hosting later.
+Configure Git credentials separately before resuming fetches.
+
+1. Set `ROOT` to the original root. Stop every server, sync, editor and other
+   writer. Keep them stopped while copying all vaults together. A single write
+   can touch several vaults. Refresh the index from disk so the baseline
+   reflects the current files and mirror heads. Check the sync report and
+   save the results of the read checks in step 4 with `CHECK="$ROOT"`.
+
+   ```sh
+   exograph sync --root "$ROOT" --no-fetch
+   ```
+
+2. Set `BACKUP` to a **new** path outside the root.
    Protect this copy like the most private vault. Preserve permissions and all
    hidden files, including each vault's `.git`, `.exograph/authors` and
    `.exograph/writes`. Copy the working trees including `sources/`, ignored
@@ -90,16 +103,13 @@ were never in the root. Use the same Exograph revision on both machines.
    exograph call --root "$CHECK" --as person:alice read '{"vault":"org","note":"timing.md","verbosity":"detailed"}'
    exograph call --root "$CHECK" --as person:alice links '{"vault":"org","note":"timing.md","kind":["evidence"],"direction":"out"}'
    exograph call --root "$CHECK" --as person:alice read "{\"anchor\":\"$PIN\"}"
+   exograph call --root "$CHECK" --as person:bob read '{"vault":"org","note":"timing.md","verbosity":"detailed"}'
+   exograph call --root "$CHECK" --as person:bob links '{"vault":"org","note":"timing.md","kind":["evidence"],"direction":"out"}'
    exograph call --root "$CHECK" --as person:bob read '{"vault":"person/alice","note":"trial.md"}'
    ```
 
-   The last command should fail with `not_found`. Check the complete author
-   (including ID, chain, owners and trust), write ID, checksums, evidence
+   Bob should see the same decision as Alice, with only the recipe and code
+   as evidence. The last command should fail with `not_found`. Check the
+   complete author (including ID, chain, owners and trust), write ID, checksums, evidence
    targets and pinned text before resuming writes. If anything differs, keep
    the backup intact and repeat into another empty directory.
-
-**Credentials are separate.** Local identities need no token. The root's
-`credentials/` holds hosted credential state, including revocations. Keep it
-out of this backup and provision credentials separately if hosting later.
-Check config and Git remotes for embedded secrets before copying. Configure
-Git credentials separately before resuming fetches.
