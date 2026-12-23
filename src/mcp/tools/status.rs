@@ -81,6 +81,31 @@ pub struct Session<'a> {
 pub type AuthorOf<'a> = &'a dyn Fn(&Root, Option<&Caller>, Option<&str>) -> Result<Author>;
 
 pub(crate) fn run(ctx: &mut Ctx, call: &Call<'_>) -> Result<StatusResult> {
+    let answer = answer(ctx, call);
+    // There is no `config_error` in a failure of the index. Its rebuild may be waiting for
+    // the config, so its message says that this is not in force.
+    answer.map_err(|e| match ctx.root.config_refused() {
+        Some(refused) => with_note(e, &format!("the config is not in force: {refused}")),
+        None => e,
+    })
+}
+
+/// A failure of the index with `note` after its message; its code, and whether it tells of
+/// damage, stay. Any other error as it is.
+fn with_note(e: Error, note: &str) -> Error {
+    match e {
+        Error::NotIndexed(why) => Error::NotIndexed(format!("{why}; {note}")),
+        Error::Sqlite(rusqlite::Error::SqliteFailure(failure, why)) => {
+            let why = why.unwrap_or_else(|| failure.to_string());
+            let why = Some(format!("{why}; {note}"));
+            Error::Sqlite(rusqlite::Error::SqliteFailure(failure, why))
+        }
+        e if e.is_contract_code() => e,
+        e => Error::Internal(format!("{e}; {note}")),
+    }
+}
+
+fn answer(ctx: &mut Ctx, call: &Call<'_>) -> Result<StatusResult> {
     let patterns = call.strings("repo");
     let session = Session {
         role: ctx.role,
@@ -93,13 +118,6 @@ pub(crate) fn run(ctx: &mut Ctx, call: &Call<'_>) -> Result<StatusResult> {
     let catalog = match ctx.views.catalog(&ctx.root) {
         Ok(conn) => Some(conn),
         Err(e) if not_built_yet(&ctx.root, &e) => None,
-        // The rebuild may be waiting for the config, and there is no answer to say so in.
-        Err(Error::NotIndexed(why)) => {
-            return Err(Error::NotIndexed(match ctx.root.config_refused() {
-                Some(refused) => format!("{why}; the config is not in force: {refused}"),
-                None => why,
-            }));
-        }
         Err(e) => return Err(e),
     };
     let mut result = status(

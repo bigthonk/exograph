@@ -44,7 +44,7 @@ every one of them was restarted, in apps the user may not want to touch.
    writes a bad file it meets at a tick to standard error. While the file is bad
    the process that indexes goes on. One that would take over from it does not begin
    until it has read the file: it may have missed the last good list, and would delete
-   what its own lacks.
+   what its own lacks. Until then it leaves the lease to one that has.
    The field is an addition to the answer of `status`; the tool file `tools-v2.json`, which
    describes arguments, does not change.
 6. **A hosted server still refuses requests while the file is bad.** It checks each caller
@@ -66,6 +66,11 @@ every one of them was restarted, in apps the user may not want to touch.
    deleted by the next pass that succeeds; listed again before that, or before the lease
    holder has looked, it is the same repository still, and its index is served as above.
    Another repository should get another id.
+
+8. **`exograph sync` repairs as the indexer does.** Both use `remove_damaged`, which now
+   goes on past a file it cannot delete or look at. `sync` therefore builds again what was
+   deleted, reports the other file as the catalog's error, and keeps the first error of a
+   repository (a failed fetch) when its index could be built again from the mirror.
 
 ## Where to change it
 

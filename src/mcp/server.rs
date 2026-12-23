@@ -43,7 +43,7 @@
 //! not answered, and a client that stops reading standard output when it closes
 //! standard input can get a cut answer. A client keeps reading until the process exits.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -1124,9 +1124,9 @@ struct Indexer {
     at_once: bool,
     /// Repositories whose last sync or remote check failed.
     failing: HashMap<String, Failing>,
-    /// Repositories that were synced and the catalog was not told yet: the pass could
-    /// not write it.
-    recovered: BTreeSet<String>,
+    /// Repositories that were synced and the catalog was not told yet, because the pass
+    /// could not write it, and when their remotes were asked, in Unix seconds.
+    recovered: BTreeMap<String, Option<i64>>,
     /// The failing repository that is being tried again right now, on a thread of its
     /// own, and where its result will arrive.
     retrying: Option<(String, std::sync::mpsc::Receiver<RepoSync>)>,
@@ -1213,7 +1213,7 @@ impl Indexer {
             last_poll: None,
             at_once: false,
             failing: HashMap::new(),
-            recovered: BTreeSet::new(),
+            recovered: BTreeMap::new(),
             retrying: None,
             given_up: Arc::default(),
             changed: BTreeSet::new(),
@@ -1270,7 +1270,6 @@ impl Indexer {
             match Lease::try_acquire(&self.root) {
                 Ok(Some(lease)) => {
                     self.lease = Some(Arc::new(lease));
-                    log("took the indexer lease; this process indexes now");
                     // Read under the lease: from now on nobody else indexes.
                     self.confirmed = false;
                     self.follow_config();
@@ -1292,9 +1291,15 @@ impl Indexer {
             return;
         };
         // Not even a repair or a vault pass before that: each may delete an index file,
-        // which could not be built again yet.
-        if !self.confirmed && !self.confirm_for(&lease) {
-            return;
+        // which could not be built again yet. Another process may be able to read the
+        // file, so the lease is free until the next tick.
+        if !self.confirmed {
+            if !self.confirm_for(&lease) {
+                self.lease = None;
+                self.caught_up();
+                return;
+            }
+            log("took the indexer lease; this process indexes now");
         }
         if self.signal.take_damage() {
             self.repair(&lease);
@@ -1324,10 +1329,13 @@ impl Indexer {
     /// Confirms the list under `lease`. Only then do the sessions have the lease too, and
     /// index what they write.
     fn confirm_for(&mut self, lease: &Arc<Lease>) -> bool {
-        // Lost in the pause, it is given up at the next tick.
-        self.confirmed = self.confirm(|| std::thread::sleep(CONFIG_SETTLE)) && lease.still_held();
-        if self.confirmed {
-            lock(&self.shared).adopt_lease(lease.clone());
+        if self.confirm(|| std::thread::sleep(CONFIG_SETTLE)) {
+            // The pause, and a call that has the session, leave time to lose it.
+            let mut session = lock(&self.shared);
+            if lease.still_held() {
+                session.adopt_lease(lease.clone());
+                self.confirmed = true;
+            }
         }
         self.confirmed
     }
@@ -1555,7 +1563,8 @@ impl Indexer {
         let repo_id = &done.repo_id;
         let Some(error) = &done.error else {
             self.failing.remove(repo_id);
-            self.recovered.insert(repo_id.clone());
+            let asked_at = done.fetched.then(crate::util::now_unix);
+            self.recovered.insert(repo_id.clone(), asked_at);
             return;
         };
         self.recovered.remove(repo_id);
@@ -1657,11 +1666,12 @@ impl Indexer {
                 }),
             }
         }
-        for repo_id in &self.recovered {
+        for (repo_id, asked_at) in &self.recovered {
             if synced.iter().all(|done| done.repo_id != *repo_id) {
                 synced.push(RepoSync {
                     repo_id: repo_id.clone(),
                     recovered: true,
+                    asked_at: *asked_at,
                     ..Default::default()
                 });
             }
@@ -2703,7 +2713,7 @@ mod tests {
             last_poll: None,
             at_once: false,
             failing: HashMap::new(),
-            recovered: BTreeSet::new(),
+            recovered: BTreeMap::new(),
             retrying: None,
             given_up: Arc::default(),
             changed: BTreeSet::new(),
@@ -3100,6 +3110,12 @@ mod tests {
         indexer.tick();
         assert!(indexer.failing.is_empty());
         assert_eq!(indexed_head(&t.root, "x/one"), Some(two.head()));
+        // And so does the session, which had the other one open.
+        let read = call("read", json!({"repo": "x/one", "path": "b.txt"})).to_string();
+        assert!(read.contains(&two.head().to_string()), "{read}");
+        let old = json!({"repo": "x/one", "path": "a.txt"});
+        let old = run_tool_prepared(&shared, "read", &old, Ctx::follow_repos);
+        assert_eq!(old.unwrap_err().code(), "not_found");
     }
 
     /// A repository that failed while the catalog could not be written: the next pass that
@@ -3182,10 +3198,26 @@ mod tests {
             conn.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
                 .unwrap()
         };
+        // It also says what the remote answered then, and when that was, unless a later
+        // answer is there already.
+        let now = crate::util::now_unix();
+        let set_checked = |at: i64| {
+            let conn = crate::store::Catalog::open_rw(&t.root).unwrap().conn;
+            conn.execute("UPDATE repo_ref SET checked_at = ?1", [at])
+                .unwrap();
+        };
         let before: (Option<crate::util::Oid>, Option<i64>) = asked();
+        assert_ne!(before.0, Some(repo.head()));
+        let recovered = indexer.recovered.clone();
+        assert!(recovered[id].is_some_and(|at| at <= now));
+        set_checked(now + 100);
         indexer.write_catalog(&lease, Vec::new()).unwrap();
         assert_eq!(recorded(), None);
-        assert_eq!(asked(), before, "the remote was not asked again");
+        assert_eq!(asked(), (before.0, Some(now + 100)));
+        set_checked(1000);
+        indexer.recovered = recovered.clone();
+        indexer.write_catalog(&lease, Vec::new()).unwrap();
+        assert_eq!(asked(), (Some(repo.head()), recovered[id]));
         assert!(indexer.recovered.is_empty());
     }
 
@@ -3388,12 +3420,14 @@ mod tests {
             assert_eq!(indexer.lease.is_some(), from_the_start);
             for _ in 0..500 {
                 indexer.tick();
-                if indexer.lease.is_some() {
+                if refs("x/two") == 2 {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
-            assert!(indexer.lease.is_some() && !indexer.synced);
+            // It leaves the lease to a process that can.
+            assert!(indexer.lease.is_none() && !indexer.synced);
+            drop(t.lease());
             assert_eq!((refs("x/one"), refs("x/two")), (2, 2));
             // Nor does it delete a damaged shard, which it could not build again, or a
             // catalog another version made.
@@ -3430,11 +3464,22 @@ mod tests {
                 .query_row("SELECT count(*) FROM repo", [], |r| r.get(0))
                 .unwrap();
             assert_eq!(rows, 2);
-            // `status` cannot count what is in it, and says what the rebuild waits for.
-            let e =
-                run_tool_prepared(&shared, "status", &json!({}), Ctx::follow_repos).unwrap_err();
-            assert_eq!(e.code(), "not_indexed");
-            assert!(e.to_string().contains("exograph.toml: "), "{e}");
+            // `status` cannot count what is in it, and says what the rebuild waits for; so
+            // it does when the catalog cannot be opened at all.
+            let status_fails = |code: &str| {
+                let e = run_tool_prepared(&shared, "status", &json!({}), Ctx::follow_repos)
+                    .unwrap_err();
+                assert_eq!(e.code(), code, "{e}");
+                assert!(e.to_string().contains("exograph.toml: "), "{e}");
+            };
+            status_fails("not_indexed");
+            let catalog = t.root.catalog_path();
+            let aside = catalog.with_extension("aside");
+            std::fs::rename(&catalog, &aside).unwrap();
+            std::fs::create_dir(&catalog).unwrap();
+            status_fails("internal");
+            std::fs::remove_dir(&catalog).unwrap();
+            std::fs::rename(&aside, &catalog).unwrap();
             // An editor saves the file, and what this process knew is all of it so far.
             std::fs::write(t.root.config_path(), &older).unwrap();
             assert!(!indexer.confirm(|| std::fs::write(t.root.config_path(), &newer).unwrap()));
@@ -3445,10 +3490,39 @@ mod tests {
             assert!(!indexer.confirm(|| std::fs::write(t.root.config_path(), &older).unwrap()));
             std::fs::write(t.root.config_path(), &newer).unwrap();
             assert_eq!(refs("x/two"), 2);
-            indexer.tick();
+            for _ in 0..500 {
+                indexer.tick();
+                if indexer.synced {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
             assert!(indexer.synced);
             assert_eq!((refs("x/one"), refs("x/two")), (2, 2));
         }
+    }
+
+    /// A lease that is lost while a call has the session is not handed to it afterwards.
+    #[cfg(unix)]
+    #[test]
+    fn a_lease_lost_before_the_session_is_free_is_not_adopted() {
+        let (_tmp, t) = bare_root();
+        let holder = t.lease();
+        let (mut indexer, shared, _signal) = indexer_for(&t.root, true);
+        drop(holder);
+        let lease = Arc::new(t.lease());
+        let call = lock(&shared);
+        let adopted = std::thread::scope(|scope| {
+            let confirming = scope.spawn(|| indexer.confirm_for(&lease));
+            std::thread::sleep(CONFIG_SETTLE * 6);
+            let new = t.root.lease_path().with_extension("new");
+            std::fs::write(&new, "").unwrap();
+            std::fs::rename(&new, t.root.lease_path()).unwrap();
+            drop(call);
+            confirming.join().unwrap()
+        });
+        assert!(!adopted && !indexer.confirmed);
+        assert!(lock(&shared).lease().is_none());
     }
 
     /// A process without the lease keeps no list of what to catch up with.

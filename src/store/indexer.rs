@@ -138,6 +138,8 @@ pub struct RepoSync {
     /// It was synced in an earlier run, whose catalog could not be written: a failure
     /// recorded before that is over. Says nothing of the remote as it is now.
     pub recovered: bool,
+    /// When that earlier run asked the remote, in Unix seconds, if it did.
+    pub asked_at: Option<i64>,
 }
 
 /// What a whole run did.
@@ -754,9 +756,11 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
             Err(Error::NotIndexed(_)) => Vec::new(),
             Err(e) => return Err(e),
         };
-        let contacted = synced
+        let done = synced
             .iter()
-            .any(|s| s.repo_id == repo.id && s.fetched && s.error.is_none());
+            .find(|s| s.repo_id == repo.id && s.error.is_none());
+        let contacted = done.is_some_and(|s| s.fetched);
+        let asked_at = done.and_then(|s| if s.fetched { Some(now) } else { s.asked_at });
         let kept: Vec<String> = {
             let mut stmt = tx.prepare("SELECT ref_name FROM repo_ref WHERE repo_id = ?1")?;
             stmt.query_map([repo_row], |r| r.get(0))?
@@ -778,12 +782,14 @@ fn sync_catalog_once(root: &Root, lease: &Lease, synced: &[RepoSync]) -> Result<
                      indexed_head = excluded.indexed_head, indexed_at = excluded.indexed_at",
                 (repo_row, &head.ref_name, &head.commit, head.indexed_at),
             )?;
-            if contacted {
-                // The mirror was just fetched, so the remote's head is the indexed one.
+            if let Some(asked_at) = asked_at {
+                // The mirror was fetched then, so the remote's head was the indexed one. A
+                // poll since may have seen another.
                 tx.execute(
                     "UPDATE repo_ref SET remote_head = indexed_head, checked_at = ?3, behind_since = NULL
-                     WHERE repo_id = ?1 AND ref_name = ?2",
-                    (repo_row, &head.ref_name, now),
+                     WHERE repo_id = ?1 AND ref_name = ?2
+                       AND (?4 OR checked_at IS NULL OR checked_at < ?3)",
+                    (repo_row, &head.ref_name, asked_at, contacted),
                 )?;
             }
         }
