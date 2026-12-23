@@ -60,7 +60,9 @@ every one of them was restarted, in apps the user may not want to touch.
    code until the new URL answers would cost more than it saves. If that sync fails,
    `status` shows the repository as behind. The same holds for refs: until
    the entry with the new `refs` has been synced, the refs of the old one are served, the
-   first of them as the default. An id that was removed is hidden at once, and its index is
+   first of them as the default. This holds while the old index can be used: one made by
+   another version or under other `[index]` settings is deleted when the next sync opens
+   it, and if that sync then fails (a full disk), there is none until one succeeds. An id that was removed is hidden at once, and its index is
    deleted by the next pass that succeeds; listed again before that, or before the lease
    holder has looked, it is the same repository still, and its index is served as above.
    Another repository should get another id.

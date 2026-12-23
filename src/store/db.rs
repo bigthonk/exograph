@@ -435,20 +435,23 @@ pub fn remove_damaged(root: &Root, lease: &Lease) -> (Removed, Result<()>) {
     let catalog = root.catalog_path();
     let mut done = Ok(());
     let mut remove = |path: &Path| {
-        if !path.exists() {
-            return false;
-        }
-        let looked = is_damaged(path).and_then(|damaged| {
-            if damaged {
+        let there = || {
+            path.try_exists()
+                .map_err(|e| Error::io(format!("look for {}", path.display()), e))
+        };
+        let mut found = false;
+        let mut look = || {
+            found = there()?;
+            if found && is_damaged(path)? {
                 lease.check()?;
                 remove_index_file(path)?;
             }
             Ok(())
-        });
-        if let Err(e) = looked {
+        };
+        if let Err(e) = look() {
             done = Err(e);
         }
-        !path.exists()
+        found && !there().unwrap_or(true)
     };
     removed.catalog = remove(&catalog);
     for repo in &root.config.repos {

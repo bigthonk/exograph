@@ -93,6 +93,13 @@ pub(crate) fn run(ctx: &mut Ctx, call: &Call<'_>) -> Result<StatusResult> {
     let catalog = match ctx.views.catalog(&ctx.root) {
         Ok(conn) => Some(conn),
         Err(e) if not_built_yet(&ctx.root, &e) => None,
+        // The rebuild may be waiting for the config, and there is no answer to say so in.
+        Err(Error::NotIndexed(why)) => {
+            return Err(Error::NotIndexed(match ctx.root.config_refused() {
+                Some(refused) => format!("{why}; the config is not in force: {refused}"),
+                None => why,
+            }));
+        }
         Err(e) => return Err(e),
     };
     let mut result = status(

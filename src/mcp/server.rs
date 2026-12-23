@@ -1324,7 +1324,8 @@ impl Indexer {
     /// Confirms the list under `lease`. Only then do the sessions have the lease too, and
     /// index what they write.
     fn confirm_for(&mut self, lease: &Arc<Lease>) -> bool {
-        self.confirmed = self.confirm(|| std::thread::sleep(CONFIG_SETTLE));
+        // Lost in the pause, it is given up at the next tick.
+        self.confirmed = self.confirm(|| std::thread::sleep(CONFIG_SETTLE)) && lease.still_held();
         if self.confirmed {
             lock(&self.shared).adopt_lease(lease.clone());
         }
@@ -3058,7 +3059,10 @@ mod tests {
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         indexer.given_up = Arc::default();
         indexer.retrying = Some(("x/one".into(), done_rx));
-        write(format!("{head}{}", table("x/one", gone, "[\"HEAD\"]")));
+        write(format!(
+            "{head}{}",
+            table("x/one", gone.clone(), "[\"HEAD\"]")
+        ));
         indexer.tick();
         assert_eq!(refs("x/one"), 2);
         done_tx
@@ -3080,10 +3084,15 @@ mod tests {
         let view = crate::store::RepoView::open(&now, "x/one").unwrap();
         assert_eq!(view.default_head().commit, dev);
         // So do the tools of a session that was open all the time, and say it is behind.
-        let read = run_tool(&shared, "read", &json!({"repo": "x/one", "path": "a.txt"}));
-        let read = read.unwrap().to_string();
+        let call = |tool: &str, arguments: Value| {
+            run_tool_prepared(&shared, tool, &arguments, Ctx::follow_repos).unwrap()
+        };
+        let read = call("read", json!({"repo": "x/one", "path": "a.txt"})).to_string();
+        let session = lock(&shared).root.config.repo("x/one").unwrap().clone();
+        assert_eq!((session.url, session.refs), (gone, vec!["HEAD".into()]));
+        assert!(read.contains(&dev.to_string()), "{read}");
         assert!(!read.contains("and more"), "{read}");
-        let status = run_tool(&shared, "status", &json!({"repo": ["x/one"]})).unwrap();
+        let status = call("status", json!({"repo": ["x/one"]}));
         assert_eq!(status["totals"]["behind"], 1, "{status}");
 
         // Another repository under the same id: the next tick serves that one.
@@ -3421,6 +3430,11 @@ mod tests {
                 .query_row("SELECT count(*) FROM repo", [], |r| r.get(0))
                 .unwrap();
             assert_eq!(rows, 2);
+            // `status` cannot count what is in it, and says what the rebuild waits for.
+            let e =
+                run_tool_prepared(&shared, "status", &json!({}), Ctx::follow_repos).unwrap_err();
+            assert_eq!(e.code(), "not_indexed");
+            assert!(e.to_string().contains("exograph.toml: "), "{e}");
             // An editor saves the file, and what this process knew is all of it so far.
             std::fs::write(t.root.config_path(), &older).unwrap();
             assert!(!indexer.confirm(|| std::fs::write(t.root.config_path(), &newer).unwrap()));
