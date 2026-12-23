@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from copy import deepcopy
+import hashlib
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -141,8 +142,44 @@ def open_thursday(root, actor, tool, args, body):
             line["valid"].pop("to", None)
 
 
+def disclose_in_both(root, actor, tool, args, body):
+    if actor == "person:carol" and tool == "read" and "error" in body:
+        path = root / "vaults/person/alice/projects/launch.md"
+        if path.exists():
+            body["error"]["message"] += " The launch may depend on"
+
+
+def wrong_title(root, actor, tool, args, body):
+    if actor == "person:bob" and tool == "note_append":
+        path = root / "vaults" / run.TEAM / args["note"]
+        data = path.read_bytes().replace(b"Launch\n", b"Launch 2\n")
+        path.write_bytes(data)
+        body["checksum"] = "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def omit_vault(root, actor, tool, args, body):
+    if actor == "person:carol" and tool == "search":
+        body["vaults"] = [run.TEAM]
+
+
+def check_transcript(output, want):
+    # Damage only the displayed event. The answer and JSON stay correct.
+    display(output, want)
+    altered = output.replace("agent:scout (inferred)", "person:alice (stated)", 1)
+    try:
+        display(altered, want)
+    except ValueError as error:
+        if str(error) != "wrong displayed handoff":
+            raise
+        return
+    raise AssertionError("gate accepted incorrect displayed attribution")
+
+
 if __name__ == "__main__":
-    run.main()
+    display = run.check_display
+    with patch.object(run, "check_display", check_transcript):
+        run.main()
+    print("rejected incorrect displayed attribution")
     with tempfile.TemporaryDirectory() as tmp, patch.object(run, "REPLAY", Path(tmp) / "absent.json"):
         try:
             run.main()
@@ -170,3 +207,6 @@ if __name__ == "__main__":
     reject("extra vault on stale error", extra_vault, "contract violations")
     reject("partial negative probe", partial_match, "incomplete search")
     reject("contradictory validity", open_thursday, "wrong validity interval")
+    reject("identical private fragments in both errors", disclose_in_both, "denial changed with vault data")
+    reject("renamed team title", wrong_title, "wrong persisted title")
+    reject("omitted reachable vault", omit_vault, "incomplete search reach")

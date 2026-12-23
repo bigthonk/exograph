@@ -4,6 +4,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from copy import copy
 import hashlib
 import json
 import os
@@ -70,7 +71,13 @@ def check_display(output, want):
     answer = want["answer"]
     current = answer["current"]
     reason, = answer["unconfirmed"]
-    expected = [f"Current {events[current]} Stated by Alice [{current}]"]
+    expected = [f"{want['client_label']} · offline · temporary root removed"]
+    expected.extend(f"{e['actor']} ({e['provenance']}) {e['text']}" for e in want["events"])
+    expected.extend([
+        f"Fresh session for {want['reader']} · no transcript",
+        want["question"],
+        f"Current {events[current]} Stated by Alice [{current}]",
+    ])
     for old in answer["history"]:
         expected.append(f"History {events[old]} [{old}] Replaced by [{current}]")
     source = want["source"]
@@ -79,10 +86,8 @@ def check_display(output, want):
         f"Source {want['vault']}/{want['note']}",
         f"Evidence {source['title']} — “{source['text'].splitlines()[-1]}” Alice gave no reason.",
     ])
-    lines = [" ".join(line.split()) for line in output.splitlines()]
-    require(lines[-len(expected):] == expected and want["client_label"] in output
-            and f"Fresh session for {want['reader']} · no transcript" in lines
-            and (answer["history"] or "Friday" not in output), "wrong displayed handoff")
+    lines = [" ".join(line.split()) for line in output.splitlines() if line.strip()]
+    require(lines == expected, "wrong displayed handoff")
 
 
 def demo(machine, story):
@@ -141,6 +146,8 @@ def ordered(notes):
 def check_file(root, args, body):
     """Use the requested path, never a path supplied by a response."""
     data = (root / "vaults" / args["vault"] / args["note"]).read_bytes()
+    if "title" in args:
+        check_title(data.decode(), args["title"])
     checksum = "sha256:" + hashlib.sha256(data).hexdigest()
     if "loc" in body:
         loc = dict(vault=args["vault"], note=args["note"], checksum=checksum)
@@ -149,6 +156,14 @@ def check_file(root, args, body):
     else:
         require(body["note"] == args["note"] and body["checksum"] == checksum
                 and body.get("vault", args["vault"]) == args["vault"], "incorrect append receipt")
+
+
+def check_title(text, title):
+    # Both vaults must really contain an identically titled document.
+    front, _, content = text.partition("\n---\n")
+    titles = [line for line in front.splitlines() if line.startswith("title:")]
+    require(titles == ["title: " + title] and content.startswith("# " + title + "\n"),
+            "wrong persisted title")
 
 
 def invoke(server, tool, args):
@@ -173,6 +188,7 @@ def invoke(server, tool, args):
                         tools={"read": len(server.reads)} if server.reads else {})
         require(dict(served, notes=ordered(served["notes"])) == expected, "unexpected writer read-set")
     if ok and tool == "search":
+        require(set(body["vaults"]) == server.allowed, "incomplete search reach")
         require(not body["more"] and "match" not in body and "words" not in body
                 and not body.get("unindexed") and not body.get("partial")
                 and not body.get("cut") and not body.get("skipped"), "incomplete search")
@@ -204,6 +220,17 @@ def denied(server, note, hidden):
     return baseline
 
 
+def empty_denials(machine, story, note):
+    """Get each build's wording before exposing its readers to any vault data."""
+    clean = copy(machine)
+    with tempfile.TemporaryDirectory(dir=machine.home) as directory:
+        clean.root = Path(directory)
+        shutil.copy2(machine.root / "exograph.toml", clean.root)
+        with client(clean, "person:carol") as carol, client(clean, story["reader"]) as relay:
+            return {"person:carol": denied(carol, note, note["vault"]),
+                    story["reader"]: denied(relay, note, TEAM)}
+
+
 def append(note, event, **options):
     obs = {k: event[k] for k in ("category", "text", "provenance", "sources", "unsourced") if k in event}
     return dict(note, observations=[obs], verbosity="detailed", **options)
@@ -218,6 +245,7 @@ def seed(machine, story, note):
     machine.run(machine.bin, "init", "--name", "alice", "--no-clients")
     with (machine.root / "exograph.toml").open("a", encoding="utf-8") as f:
         f.write(CONFIG)
+    baseline = empty_denials(machine, story, note)
     first, reason, _ = story["events"]
     with client(machine, first["actor"]) as alice:
         thursday = call(alice, "note_append", append(note, first, title=story["title"]))
@@ -232,7 +260,7 @@ def seed(machine, story, note):
     with client(machine, TEAM_EVENT["actor"]) as bob:
         team = call(bob, "note_append", append(dict(note, vault=TEAM), TEAM_EVENT, title=story["title"]))
     sync(machine)
-    return [thursday, inference], team
+    return [thursday, inference], team, baseline
 
 
 def race(machine, note, story, receipts):
@@ -346,7 +374,7 @@ def check_edges(links, lines, writes):
             and all(edge in actual for edge in expected), "wrong evidence edges")
 
 
-def recall(machine, story, note, receipts, team):
+def recall(machine, story, note, receipts, team, baseline):
     """Fresh clients get a query, no earlier session or line IDs."""
     snapshots = []
     for actor, visible, hidden, events, writes in [
@@ -361,8 +389,10 @@ def recall(machine, story, note, receipts, team):
                     f"wrong search scope for {actor}")
             found = dict(vault=hits[0]["loc"]["vault"], note=hits[0]["loc"]["note"])
             read = call(reader, "read", dict(found, verbosity="detailed"))
+            check_title(read["text"], story["title"])
             lines = check_lines(read, hits, events, writes, story["title"])
             denial = denied(reader, note, hidden)
+            require(denial == baseline[actor], "denial changed with vault data")
             probes = []
             for term, vault in [("marigold", TEAM), ("thursday", note["vault"])]:
                 probe = call(reader, "search", dict(scope=["notes"], query=term))
@@ -401,14 +431,15 @@ def recall(machine, story, note, receipts, team):
 def exercise(machine, story, new, old=None):
     machine.install(old or new)
     note = dict(vault=story["vault"], note=story["note"])
-    receipts, team = seed(machine, story, note)
-    control = recall(machine, story, note, receipts, team)
+    receipts, team, baseline = seed(machine, story, note)
+    control = recall(machine, story, note, receipts, team, baseline)
     if old:
         original = machine.digest()
         machine.install(new)
         require(machine.digest() != original, "still running the original")
         sync(machine)
-        upgraded = recall(machine, story, note, receipts, team)
+        baseline = empty_denials(machine, story, note)
+        upgraded = recall(machine, story, note, receipts, team, baseline)
         # Both releases already passed the same search and evidence checks.
         # Scores and hit order can change between versions.
         for before, after in zip(control, upgraded):
@@ -417,7 +448,7 @@ def exercise(machine, story, new, old=None):
         control = upgraded
     race(machine, note, story, receipts)
     sync(machine)
-    before = recall(machine, story, note, receipts, team)
+    before = recall(machine, story, note, receipts, team, baseline)
     require(before[0] == control[0], "private edits affected the team reader")
 
     # All processes stopped. Restore the entire working trees, including
@@ -430,7 +461,7 @@ def exercise(machine, story, new, old=None):
     shutil.rmtree(root)
     machine.root = restored
     sync(machine)
-    require(recall(machine, story, note, receipts, team) == before, "changed citations on restore")
+    require(recall(machine, story, note, receipts, team, baseline) == before, "changed citations on restore")
 
 
 def check_target(machine, target):

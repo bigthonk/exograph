@@ -63,14 +63,15 @@ SHA-256, original version and replay version.
 1. Install the native archive through its actual installer in a disposable
    home and compare executable bytes. Run the [demo](../memory.md) in
    plain text and with `--json`, also with `--same-client` and with
-   `--without-correction`. Check the displayed answer and the whole JSON
+   `--without-correction`. Check the displayed events, answer and whole JSON
    replay against the fixture. A build without the demo command cannot pass.
 2. Replay the story through separate stdio processes. Start with Thursday
    and Scout's inference from the checklist. In a different team, Bob
-   writes a Tuesday plan with the same title and path. Carol and Alice's
+   writes a Tuesday plan with the same title and path, verified on disk. Carol and Alice's
    Relay each find only their own launch, and an explicit read of the
-   other vault must fail exactly as for an absent vault. Probe both vaults'
-   distinctive terms with both readers. Check this before the correction
+   other vault must fail exactly as for an absent vault and on an empty
+   root with the same configuration. Check each search's complete vault
+   list and probe both vaults' distinctive terms. Do this before the correction
    as a control. Alice's private edits must leave Carol's answers, including
    scores, unchanged.
 3. Race Alice's Friday correction against Scout's invitation update on
