@@ -45,6 +45,18 @@ pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::i
     if headers.iter().filter(lengths).count() > 1 {
         return Err(std::io::Error::other("more than one header for the length"));
     }
+    let length = match find("content-length") {
+        Some(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => {
+            Some(v.parse().map_err(std::io::Error::other)?)
+        }
+        Some(v) => return Err(std::io::Error::other(format!("no length: {v:?}"))),
+        None => None,
+    };
+    let chunked = match find("transfer-encoding") {
+        Some("chunked") => true,
+        Some(v) => return Err(std::io::Error::other(format!("no such encoding: {v:?}"))),
+        None => false,
+    };
     let mut answer = Vec::new();
     // Where the event that `until` waits for ends.
     let end = |answer: &[u8]| {
@@ -54,7 +66,7 @@ pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::i
     };
     if head.starts_with("HEAD ") {
         // Its content-length is that of a body that is not sent.
-    } else if find("transfer-encoding") == Some("chunked") {
+    } else if chunked {
         loop {
             let mut size = String::new();
             reader.read_line(&mut size)?;
@@ -74,7 +86,7 @@ pub fn request(port: u16, head: &str, body: &str, until: Option<&str>) -> std::i
                 break;
             }
         }
-    } else if let Some(length) = find("content-length").and_then(|v| v.parse().ok()) {
+    } else if let Some(length) = length {
         answer.resize(length, 0);
         reader.read_exact(&mut answer)?;
     } else {
@@ -260,6 +272,10 @@ mod tests {
             "HTTP/1.1 200 OK\r\ncontent-length: 4\n\r\ntest",
             "HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\ntest",
             "HTTP/1.1 200 OK\r\ncontent-length: 4\r\ncontent-length: 0\r\n\r\ntest",
+            "HTTP/1.1 200 OK\r\ncontent-length: 4, 0\r\n\r\ntest",
+            "HTTP/1.1 200 OK\r\ncontent-length: +4\r\n\r\ntest",
+            "HTTP/1.1 200 OK\r\ncontent-length:\r\n\r\ntest",
+            "HTTP/1.1 200 OK\r\ntransfer-encoding: gzip\r\n\r\ntest",
             "HTTP/1.1 200 OK\r\ncontent-length: 4\r\ntransfer-encoding: chunked\r\n\r\n4\r\ntest\r\n0\r\n\r\n",
             "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n4\ntest\r\n0\r\n\r\n",
             "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n4\r\ntestXX0\r\n\r\n",

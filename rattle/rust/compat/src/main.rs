@@ -145,6 +145,7 @@ fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
         "differences.json has no {why:?}"
     );
     let mut fixture = load(&format!("{group}.json"));
+    exo_compat::validate(&fixture, group);
     for (at, value) in play_all(binary, group, &fixture) {
         let place = describe(&fixture, group, &at);
         if !place.contains(only) {

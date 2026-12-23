@@ -308,18 +308,18 @@ impl Player {
             if is_month && month.is_none() {
                 continue;
             }
-            let mut name = self.normal.text(
-                &file
-                    .strip_prefix(&base)
-                    .expect("under it")
-                    .display()
-                    .to_string(),
-            );
+            let path = file.strip_prefix(&base).expect("under it");
+            let path = path.display().to_string();
+            let mut name = self.normal.text(&path);
             if let (Some(month), Some((writes, _))) = (month, name.rsplit_once('/')) {
                 name = format!("{writes}/{month}");
             }
             if kind.is_dir() {
                 name.push('/');
+            }
+            if path.contains('{') {
+                // Not to be taken for the name of something that varies.
+                name.push_str(" (its own braces)");
             }
             if kind.is_symlink() {
                 let to = std::fs::read_link(&file).expect("read the link");

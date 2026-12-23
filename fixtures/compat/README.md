@@ -115,7 +115,7 @@ directory `work/`. A scenario has a `name`, its `steps`, and may have `user` (de
 | `stdio`: arguments of `serve` | a session; `send` holds the messages | the answer to the handshake (`opened`), each answer, then the exit code (or `signal 15`) and stderr |
 | `http`: arguments of `serve` | a server; `headers` for every request, and `requests` | each answer; then its first line, or with `stop` (a signal) its exit code and stderr |
 | `ui`: arguments of `ui` | the same for `exograph ui`; `{UI}` is the token in its link | the same |
-| `files`: a directory | | everything under it: files with their text, directories (`name/`), links, and what only its owner may read (`(private)`); not `index/`, `mirrors/` and `.git/`, nor this month's directory under `writes/` where a vault had older logs |
+| `files`: a directory | | everything under it: files with their text, directories (`name/`), links, and what only its owner may read (`(private)`); not `index/`, `mirrors/` and `.git/`, nor this month's directory under `writes/` when all its logs are of this run and the vault has older ones |
 | `git`: arguments, `in` | runs git there | its output |
 | `file` and `text`, `dir`, `remove` | writes, makes, removes; `runs: true` makes a program | |
 | `upstream`: a repository, `at` | puts it up for fetching, at `{git}/<at>.git`; one under `private/` wants a password | |
