@@ -5,11 +5,20 @@
 // Issue 34: "Every UI write flows exclusively through `note_append` with verified human
 // provenance (`kind: human`, `#stated`)."
 
+import { createHash } from 'node:crypto';
+
 import type { Locator, Page } from '@playwright/test';
 
 import { authorRecord, noteLines, stampOf, vaultDigest, writeLog } from './support/disk.ts';
-import { issue, makeFixtureRoot, removeRoot, startHosted, startUi } from './support/exograph.ts';
-import type { Server, UiServer } from './support/exograph.ts';
+import {
+  identityTrust,
+  issue,
+  makeFixtureRoot,
+  removeRoot,
+  startForAgent,
+  startUi,
+} from './support/exograph.ts';
+import type { UiServer } from './support/exograph.ts';
 import { AI_LINES, DEFECT, HANDBOOK } from './support/vaults.ts';
 import { expect, open, test } from './support/test.ts';
 
@@ -92,37 +101,49 @@ async function expectWriteSession(server: UiServer, seen: Sessions, route: strin
   expect(after.status, 'the session ends with its write').toBe(404);
 }
 
+/** The marker of a line without a source, which names where its owner stated it. */
+const unsourced = (where: string) => `(unsourced - owner fiat, ${where})`;
+
 /**
- * Checks the one line the UI appended to a note: `#stated`, stamped with alice's author
- * id, whose record says a human wrote it through the UI, and whose write log entry is a
- * `note_append` of that line after the UI read the note.
+ * Checks the one line the UI appended to a note's observations: what the person `wrote`,
+ * `#stated`, stamped with alice's author id, whose record says a human wrote it through the
+ * UI, and whose write log entry is a `note_append` of that line after the UI read the note.
  */
 function expectHumanLine(
   root: string,
   vault: string,
   path: string,
   before: string[],
-  category: string,
+  wrote: { category: string; text: string; evidence: string },
   browsed: string[] = [],
   made = false,
 ) {
   const after = noteLines(root, vault, path);
   const added = after.filter((line) => !before.includes(line));
   expect(added, 'exactly one new line, and no line edited').toHaveLength(1);
-  for (const line of before.filter((l) => l.startsWith('- ['))) expect(after).toContain(line);
   const line = added[0] ?? '';
-  expect(line).toMatch(new RegExp(`^- \\[${category}\\] `));
-  expect(line).toContain(' #stated ');
-  expect(line).not.toMatch(/#inferred|#hunch/);
+  if (!made) {
+    // Without its one occurrence, the note is as it was, line for line.
+    const rest = [...after];
+    rest.splice(rest.indexOf(line), 1);
+    expect(rest, 'the rest of the note as it was').toEqual(before);
+    const section = after.slice(after.indexOf('## Observations') + 1);
+    const next = section.findIndex((l) => l.startsWith('## '));
+    const own = section.slice(0, next < 0 ? undefined : next).filter((l) => l.startsWith('- ['));
+    expect(own.at(-1), 'the last of the note’s observations').toBe(line);
+  }
   const stamp = stampOf(line);
   expect(stamp?.name).toBe('alice');
+  expect(line, 'the line holds what the person wrote').toBe(
+    `- [${wrote.category}] ${wrote.text} #stated (by:alice@${stamp?.id ?? ''} ${stamp?.date ?? ''}) ${wrote.evidence} (${stamp?.date ?? ''})`,
+  );
   const record = authorRecord(root, vault, stamp?.id ?? '');
   expect(record).toMatchObject({
     type: 'author',
     kind: 'human',
     actor: 'person:alice',
     chain: 'person:alice',
-    identity_trust: 'local',
+    identity_trust: identityTrust(),
   });
   expect(record['harness']).toMatch(/^exograph-ui /);
   expect(record['model']).toBeUndefined();
@@ -135,9 +156,15 @@ function expectHumanLine(
     expect(entry?.served.notes ?? [], 'the write session served no note').toEqual([]);
   } else {
     expect(
-      entry?.served.notes.map((n) => n.path),
-      'the write session read the note first',
-    ).toContain(path);
+      entry?.served.notes.filter((n) => n.path === path),
+      'the write session read the note as it was before the write',
+    ).toEqual([
+      {
+        vault,
+        path,
+        checksum: `sha256:${createHash('sha256').update(before.join('\n')).digest('hex')}`,
+      },
+    ]);
   }
   for (const other of browsed) {
     expect(
@@ -235,15 +262,18 @@ test.describe('human writes from the browser', () => {
       const source = dialog.getByRole('checkbox', { name: /Vendor call 2026-12-04/ });
       await expect(source).not.toBeChecked();
       await source.check();
-      await text.fill(`Kestrelquill is the second cheapest, per the call ${pointer}`);
+      const correction = `Kestrelquill is the second cheapest, per the call ${pointer}`;
+      await text.fill(correction);
       await text.press('ControlOrMeta+Enter');
       await expect(dialog).toHaveCount(0);
       await expect(page.getByText('Appended 1 line to Vendor shortlist.')).toBeAttached();
 
-      const line = expectHumanLine(desk.root, vault, path, before, 'supersedes');
+      expectHumanLine(desk.root, vault, path, before, {
+        category: 'supersedes',
+        text: correction,
+        evidence: 'src:[[Vendor call 2026-12-04]]',
+      });
       await expectWriteSession(desk.alice, sessions, '/api/review/correct');
-      expect(line).toContain(pointer);
-      expect(line).toContain('src:[[Vendor call 2026-12-04]]');
       // The original stays, and leaves the queue once the index has the pointer.
       expect(noteLines(desk.root, vault, path)).toContain(original);
       await expect(card(page, AI_LINES.vendor)).toHaveCount(0, { timeout: 20_000 });
@@ -261,6 +291,8 @@ test.describe('human writes from the browser', () => {
       const dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible();
       const append = dialog.getByRole('button', { name: 'Append' });
+      const draft = await dialog.getByRole('textbox', { name: /^Text/ }).inputValue();
+      expect(draft).toMatch(/\[\[On-call rota#\^[0-9a-f]{12}\]\]$/);
       // No evidence yet: Append stays aria-disabled, with its reason, and in the tab order.
       await expect(append).toHaveAttribute('aria-disabled', 'true');
       await dialog.getByRole('radio', { name: 'Unsourced' }).focus();
@@ -273,9 +305,14 @@ test.describe('human writes from the browser', () => {
       await page.keyboard.type('on-call handover, 2026-12-21');
       await page.keyboard.press('ControlOrMeta+Enter');
       await expect(dialog).toHaveCount(0);
-      const line = expectHumanLine(desk.root, DEFECT.vault, DEFECT.path, before, 'supersedes');
+      expectHumanLine(desk.root, DEFECT.vault, DEFECT.path, before, {
+        category: 'supersedes',
+        text: draft,
+        evidence: unsourced('on-call handover, 2026-12-21'),
+      });
+      // It was that line: it leaves the queue.
+      await expect(card(page, DEFECT.line)).toHaveCount(0, { timeout: 20_000 });
       await expectWriteSession(desk.alice, sessions, '/api/review/correct');
-      expect(line).toMatch(/\(unsourced - (owner fiat, )?on-call handover, 2026-12-21\)/);
     },
   );
 
@@ -289,18 +326,24 @@ test.describe('human writes from the browser', () => {
       await card(page, AI_LINES.train).getByRole('button', { name: 'Endorse' }).click();
       const dialog = page.getByRole('dialog', { name: /^Endorse line [0-9a-f]{12}$/ });
       await expect(dialog).toContainText('Writing as person:alice');
-      await expect(dialog.getByRole('textbox', { name: 'Text' })).toHaveValue(
-        /^Accepted \[\[Release train#\^[0-9a-f]{12}\]\]/,
-      );
+      const text = dialog.getByRole('textbox', { name: 'Text' });
+      await expect(text).toHaveValue(/^Accepted \[\[Release train#\^[0-9a-f]{12}\]\]/);
+      const draft = await text.inputValue();
       await expect(dialog.getByRole('radio', { name: 'Unsourced' })).toBeChecked();
       await dialog
         .getByRole('textbox', { name: 'Where the owner stated it' })
         .fill('release planning, 2026-12-21');
       await dialog.getByRole('button', { name: 'Append' }).click();
       await expect(dialog).toHaveCount(0);
-      const line = expectHumanLine(desk.root, 'org', path, before, 'endorsed');
+      expectHumanLine(desk.root, 'org', path, before, {
+        category: 'endorsed',
+        text: draft,
+        evidence: unsourced('release planning, 2026-12-21'),
+      });
+      // It was that line: it leaves the queue, and the note's other guess stays in it.
+      await expect(card(page, AI_LINES.train)).toHaveCount(0, { timeout: 20_000 });
+      await expect(card(page, AI_LINES.rollbacks)).toBeVisible();
       await expectWriteSession(desk.alice, sessions, '/api/review/accept');
-      expect(line).toContain('Accepted [[Release train#^');
     },
   );
 
@@ -313,9 +356,9 @@ test.describe('human writes from the browser', () => {
       await open(page, desk.alice, '/review?kind=inference');
       await card(page, AI_LINES.rollbacks).getByRole('button', { name: 'Dismiss' }).click();
       const dialog = page.getByRole('dialog', { name: /^Dismiss line [0-9a-f]{12}$/ });
-      await expect(dialog.getByRole('textbox', { name: 'Text' })).toHaveValue(
-        /^Dismissed \[\[Release train#\^[0-9a-f]{12}\]\]/,
-      );
+      const text = dialog.getByRole('textbox', { name: 'Text' });
+      await expect(text).toHaveValue(/^Dismissed \[\[Release train#\^[0-9a-f]{12}\]\]/);
+      const draft = await text.inputValue();
       await dialog
         .getByRole('textbox', { name: 'Where the owner stated it' })
         .fill('release review, 2026-12-21');
@@ -323,9 +366,12 @@ test.describe('human writes from the browser', () => {
         .getByRole('textbox', { name: 'Where the owner stated it' })
         .press('ControlOrMeta+Enter');
       await expect(dialog).toHaveCount(0);
-      const line = expectHumanLine(desk.root, 'org', path, before, 'endorsed');
+      expectHumanLine(desk.root, 'org', path, before, {
+        category: 'endorsed',
+        text: draft,
+        evidence: unsourced('release review, 2026-12-21'),
+      });
       await expectWriteSession(desk.alice, sessions, '/api/review/dismiss');
-      expect(line).toContain('Dismissed [[Release train#^');
       await expect(card(page, AI_LINES.rollbacks)).toHaveCount(0, { timeout: 20_000 });
     },
   );
@@ -356,11 +402,13 @@ test.describe('human writes from the browser', () => {
         .fill('on-call handover, 2026-12-21');
       await page.keyboard.press('ControlOrMeta+Enter');
       await expect(dialog).toHaveCount(0);
-      const line = expectHumanLine(desk.root, DEFECT.vault, DEFECT.path, before, 'fact', [
-        HANDBOOK.path,
-      ]);
+      const wrote = {
+        category: 'fact',
+        text: 'The rota handover is at nine',
+        evidence: unsourced('on-call handover, 2026-12-21'),
+      };
+      expectHumanLine(desk.root, DEFECT.vault, DEFECT.path, before, wrote, [HANDBOOK.path]);
       await expectWriteSession(desk.alice, sessions, '/api/note_append');
-      expect(line).toContain('The rota handover is at nine #stated');
       // The page shows the new line, provisionally, until the index has it.
       await expect(page.getByRole('listbox').first()).toContainText('The rota handover is at nine');
     },
@@ -408,9 +456,13 @@ test.describe('human writes from the browser', () => {
       expect(made).toContain('title: Palette notes');
       // A new note: its frontmatter and headings, and one observation line.
       const frame = made.filter((l) => !l.startsWith('- ['));
-      const line = expectHumanLine(desk.root, 'person/alice', path, frame, 'decision', [], true);
+      const wrote = {
+        category: 'decision',
+        text: 'New notes start from the palette',
+        evidence: unsourced('design review, 2026-12-21'),
+      };
+      expectHumanLine(desk.root, 'person/alice', path, frame, wrote, [], true);
       await expectWriteSession(desk.alice, sessions, '/api/note_append');
-      expect(line).toContain('New notes start from the palette #stated');
     },
   );
 });
@@ -419,11 +471,11 @@ test.describe('the write rule on the server', () => {
   test('refuses a write the UI must never make: another provenance, or an agent', async () => {
     const root = makeFixtureRoot('refuse', { atlasNotes: 3 });
     const before = vaultDigest(root);
-    const servers: Server[] = [];
+    const servers: { stop(): Promise<void> }[] = [];
     try {
       const alice = await startUi(root, 'person:alice');
       servers.push(alice);
-      const hosted = await startHosted(root);
+      const hosted = await startForAgent(root, alice);
       servers.push(hosted);
       const guess = {
         vault: 'person/alice',

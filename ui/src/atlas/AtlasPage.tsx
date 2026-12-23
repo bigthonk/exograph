@@ -116,7 +116,8 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
     [location.search],
   );
   const locRef = useRef(loc);
-  useEffect(() => {
+  // Before the screen shows it: a key pressed right then starts from what is shown.
+  useLayoutEffect(() => {
     locRef.current = loc;
   }, [loc]);
   // A trace step clicked on another view opens the atlas with this state; naming its
@@ -492,7 +493,8 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
   // dialog takes it first.
   const { overlayOpen } = useKeyboard();
   const escape = useRef<() => boolean>(() => false);
-  useEffect(() => {
+  // Before the screen shows the change: the next Escape acts on what is shown.
+  useLayoutEffect(() => {
     escape.current = () => {
       if (selectedKey && loc.line !== null) {
         const panel = document.activeElement?.closest('aside[aria-labelledby="atlas-note-title"]');
