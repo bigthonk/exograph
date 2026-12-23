@@ -26,6 +26,9 @@ from fixtures import seed  # noqa: E402
 
 READER = {"current": ("agent:reader", "person:alex"), "disagreement": ("agent:reader", "person:dee")}
 DISAGREEMENT_DAY = "2026-11-04"
+DAYS = {"rota": ["2026-02-28", "2026-03-01", "2026-03-02"],
+        "pager": ["2026-01-31", "2026-02-01", "2026-02-28", "2026-03-01", "2026-03-02"],
+        "drill": ["2026-12-31", "2027-01-01", "2027-01-02"], "briefing": ["2026-01-31", "2026-02-01", "2026-03-01"]}
 FERRIES = ["Alder", "Birch", "Cedar", "Drift", "Elm"]
 LISTS = ("current", "previous", "upcoming", "unconfirmed", "undated")
 
@@ -57,7 +60,7 @@ def check_lists(label, answer, on, state, reason, want):
 
 def ask_current(session):
     """Every date of eval/current/cases.json. Its `valid` dates every line of a question."""
-    root, asked = EVAL / "current" / "root" / "vaults", 0
+    root, asked = EVAL / "current" / "root" / "vaults", []
     for case in json.loads((EVAL / "current" / "cases.json").read_text(encoding="utf-8")):
         for row in case["dates"]:
             on, want = row["as_of"], {"current": [], "previous": [], "upcoming": []}
@@ -85,9 +88,9 @@ def ask_current(session):
                                             for x in receipts if x["replaced_by"]}, case["superseded_by"])
             check(label + " replaced", sorted((place[old], place[x["id"]]) for x in receipts for old in x["replaces"]),
                   sorted((old, new) for old, by in case["superseded_by"].items() for new in by))
-            asked += 1
-    check("dated questions asked", asked, 14)
-    return asked
+            asked.append((case["query"], on))
+    check("dated questions asked", sorted(asked), sorted((query, on) for query, days in DAYS.items() for on in days))
+    return len(asked)
 
 
 def source_lines(root, word):

@@ -59,8 +59,9 @@ def holds(word, text):
 
 def indexed(word, text):
     """Whether the full-text index has `word`: its parts in a row, the last of them a start."""
-    def tokens(text):   # without accents, unlike the comparison that follows
-        text = unicodedata.normalize("NFD", text.lower().replace("\u017f", "s"))
+    def tokens(text):   # without accents, unlike the comparison that follows, and with an old idea of case
+        text = "".join(c.lower() if unicodedata.ucd_3_2_0.category(c) == unicodedata.category(c) else c for c in text)
+        text = unicodedata.normalize("NFD", text)
         return re.findall(r"[^\W_]+", re.sub("[\u0300-\u036f]", "", text))
     has, parts = tokens(text), tokens(word)
     return not parts or any(has[at:at + len(parts) - 1] == parts[:-1] and has[at + len(parts) - 1].startswith(parts[-1])
@@ -114,6 +115,8 @@ class Model:
     def search(self, args):
         """Every line that holds a word, of the notes that hold them all; if there is none, the
         lines that hold at least half the words, as partial matches."""
+        if args.get("mode") == "regex":
+            return self.matching(re.compile(args["query"]), args)
         words, hits, partial = args["query"].split(), [], []
         for note, rows in self.notes.items():
             title = self.titles[note]
@@ -140,6 +143,22 @@ class Model:
                     partial.append({**hit, "matched": held})
         if not hits and partial:
             return {"hits": partial, "more": False, "vaults": ["org"], "match": "partial", "words": len(words)}
+        return {"hits": hits, "more": False, "vaults": ["org"]}
+
+    def matching(self, pattern, args):
+        """Every line and title that the expression matches: no index is asked."""
+        hits = []
+        for note, rows in self.notes.items():
+            if "path" not in args or args["path"] == note:
+                if "as_of" not in args and pattern.search(self.titles[note]):
+                    hits.append({"loc": {"vault": "org", "note": note, "checksum": self.checksums[note]}})
+                for at, line in enumerate(rows, 1 + len(self.head(note))):
+                    valid = self.valid(line)
+                    if pattern.search(line.text) and ("as_of" not in args or (
+                            valid and valid["from"] <= args["as_of"] < valid.get("to", "9"))):
+                        hits.append({"loc": self.loc(line, at), "text": [line.text], "line": self.observation(at, line),
+                                     "by": {"actor": line.kind, "kind": line.kind},
+                                     "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]})
         return {"hits": hits, "more": False, "vaults": ["org"]}
 
     def named(self, name):
@@ -563,14 +582,18 @@ class Properties(unittest.TestCase):
     def test_the_server_is_asked_in_the_words_of_the_query(self):
         """Its index does not know every pair of letters that its own comparison takes as one."""
         class Named(Model):
-            titles, asked = {"n.md": "\ufb05op", "m.md": "m"}, set()
+            titles, asked, where = {"n.md": "\ufb05op", "m.md": "m"}, set(), set()
 
             def search(self, args):
-                self.asked.add(args["query"])
+                self.asked.add((args.get("mode"), args["query"]))
+                self.where.add((args.get("mode"), args.get("path"), args.get("as_of")))
                 return super().search(args)
         nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
         ca.current_answer(Named([nine]), "apple \ufb05op", ON, waits=(), settle=0)
-        self.assertEqual(Named.asked, {"apple \ufb05op", "\ufb05op"})
+        self.assertEqual(Named.asked, {(None, "apple \ufb05op"), (None, "\ufb05op"), ("regex", "\ufb06[Oo][Pp]")})
+        Named.where.clear()
+        ca.current_answer(Named([nine]), "apple \ufb05op", ON, project="n.md", waits=(), settle=0)
+        self.assertEqual(Named.where, {(mode, "n.md", on) for mode in (None, "regex") for on in (None, ON)})
 
     def test_a_replacement_not_yet_among_the_links_is_not_missed(self):
         """The server reads files as they are, and links as they were indexed."""
@@ -639,12 +662,103 @@ class Properties(unittest.TestCase):
                 ca.current_answer(Written(Behind([*lines, noon]), None, 10 ** 6), "apple", ON, waits=(), settle=0)
 
     def test_letters_the_index_keeps_apart_do_not_hide_a_rival(self):
-        """The two notes hold the same word to the comparison, so the question stays open."""
-        nine = Line("fact", "\ufb05op nine", "stated", "ai", "2026-12-01", None, [])
-        ten = Line("fact", "\ufb06op ten", "stated", "ai", "2026-12-02", None, [], note="m.md")
-        self.assertEqual(ca.fold("\ufb05"), ca.fold("\ufb06"))
-        for query in ("\ufb05op", "\ufb06op"):
-            self.assertEqual(ask([nine, ten], query)["reason"], "incomplete")
+        """The two notes hold the same word to the comparison, and not to the index."""
+        for one, other in (("\ufb05op", "\ufb06op"), ("\u10d0", "\u1c90"), ("\u13ad\u13a0", "\uab7d\uab70"),
+                           ("\u10d0b\u10d1", "\u10d0b\u1c91"), ("stop", "\u017ftop"), ("\u0432\u043e\u0434\u0430", "\u0432\u1c82\u0434\u0430"),
+                           ("\u03c3\u03bf\u03c6\u03bf\u03c2", "\u03a3\u039f\u03a6\u039f\u03a3"), ("\u0264", "\ua7cb")):
+            nine = Line("fact", one + " nine", "stated", "ai", "2026-12-01", None, [])
+            ten = Line("fact", other + " ten", "stated", "ai", "2026-12-02", None, [], note="m.md")
+            self.assertFalse(indexed(one, ten.text) and indexed(other, nine.text), one)
+            for query in (one, other):
+                self.assertEqual(ask([nine, ten], query)["state"], "unknown" if ca.uncased(query) else "disputed", ascii(query))
+
+    def test_a_line_in_another_spelling_is_searched_for_by_date_too(self):
+        nine = Line("fact", "\u10d0 nine", "stated", "ai", "2026-12-01", None, [])
+        over = Line("fact", "\u1c90 ten", "stated", "ai", "2026-12-02", "2026-12-04", [], note="m.md")
+        answer = ask([nine, over], "\u10d0")
+        self.assertEqual((answer["state"], [x["id"] for x in answer["previous"]]), ("current", [over.key]))
+
+    def test_a_title_spelled_as_the_index_cannot_find_leaves_the_matter_open(self):
+        nine = Line("fact", "apple \u10d0 nine", "stated", "ai", "2026-12-01", None, [])
+        ten = Line("fact", "apple ten", "stated", "ai", "2026-12-02", None, [], note="m.md")
+        for title, state, reason in (("\u1c90", "unknown", "incomplete"), ("m", "current", None),
+                                     ("\u10d0", "disputed", "no_replacement")):
+            class Named(Model):
+                titles = {"n.md": "n", "m.md": title}
+            answer = ca.current_answer(Named([nine, ten]), "apple \u10d0", ON, waits=(), settle=0)
+            self.assertEqual((answer["state"], answer["reason"]), (state, reason))
+            self.assertEqual(ca.current_answer(Named([nine, ten]), "\u10d0", ON, waits=(), settle=0)["state"], "current")
+
+    def test_a_replacement_by_a_title_too_new_for_the_server_is_not_passed_over(self):
+        """The line that names it is read, and its pointer is not resolved. Nor is one that means
+        another note, or a note there never was, and those do not matter."""
+        nine = Line("fact", "apple ferry", "stated", "ai", "2026-12-01", None, [])
+        for note, words in (("n.md", "pear"), ("m.md", "apple")):   # seen in the whole note, and in a search hit
+            for target, state in (("New", "unknown"), ("Newer", "current"), ("n", "unknown"), (" New\x1c", "unknown")):
+                noon = Line("supersedes", words, "stated", "ai", "2026-12-02", None, [], note=note)
+                prose = Line("fact", "ferry", "hunch", "ai", "2026-12-30", None, [], note="m.md")
+
+                class Behind(Model):
+                    titles = {"n.md": "New", "m.md": "m"}
+
+                    def named(self, name):
+                        return super().named({"New": "nowhere"}.get(name, name))   # as it was indexed
+
+                    def observation(self, at, line):
+                        pointer = {"type": "supersedes", "target": target, "line_id": nine.id, "resolved": False}
+                        return {**super().observation(at, line), **({"pointers": [pointer]} if line is noon else {})}
+                self.assertEqual(ca.current_answer(Behind([nine, noon, prose]), "apple ferry", ON, waits=(), settle=0)["state"], state)
+
+    def test_an_endorsement_by_a_title_too_new_for_the_server_is_not_passed_over(self):
+        """Of two lines, and only the pointer at the first is resolved. Its note is not read whole."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        guess = Line("reason", "apple pie", "inferred", "ai", "2026-12-01", None, [])
+        both = Line("endorsed", "fig", "stated", "human", "2026-12-02", None, [nine], note="m.md")
+        for target, state in (("New", "unknown"), ("Newer", "current")):
+            class Behind(Model):
+                titles = {"n.md": "New", "m.md": "m"}
+
+                def observation(self, at, line):
+                    made = super().observation(at, line)
+                    if line is both:
+                        made["pointers"].append({"type": "endorses", "target": target, "line_id": guess.id, "resolved": False})
+                    return made
+            self.assertEqual(ca.current_answer(Behind([nine, guess, both]), "apple", ON, waits=(), settle=0)["state"], state)
+
+    def test_a_line_that_ends_before_it_starts_is_no_history(self):
+        for end, state in (("2026-12-01", "unknown"), ("2026-12-05", "unknown"), ("2026-12-06", "previous")):
+            line = Line("fact", "apple", "stated", "ai", "2026-12-05", end, [])
+            answer = ask([line])
+            self.assertEqual((answer["state"], len(answer["previous"])), (state, state == "previous"))
+            nine = Line("fact", "pear", "stated", "ai", "2026-12-01", None, [])
+            noon = Line("supersedes", "apple", "stated", "ai", "2026-12-05", end, [nine])
+            self.assertEqual(ask([nine, noon], "pear")["state"], state)
+
+    def test_a_plain_objection_counts_for_the_line_it_names(self):
+        """It is not indexed yet, so only the note read whole has it."""
+        here = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        there = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [], note="m.md")
+        other = "0" * 12
+        for row, state in (("[[n#^%s]]", "unknown"), ("[[n#^%s|see #^" + other + "]]", "unknown"), ("[[ n #^%s |x]]", "unknown"),
+                           ("[[n.md#dock#^%s]]", "unknown"), ("[[ |x]] [[n#^%s]]", "unknown"),
+                           ("[[code://a.b/c/d@abcdef0]] [[n#^%s]]", "unknown"),
+                           ("[[n#^" + other + "|#^%s]]", "current"), ("[[m#^%s]]", "current"), ("[[n#^%s0]]", "current"),
+                           ("[[n#^%s", "current"), ("[[n#^%s] ]", "current"), ("[[#^%s]]", "current"), ("[[#^" + other + "]] [[n#^%s]]", "unknown"),
+                           ("[[#^x]] [[n#^%s]]", "current"), ("[[" + other + "]] [[n#^%s]]", "current"), ("see [[n#^%s]]", "current"),
+                           ("[[n]] [[n#^%s]]", "current")):
+            plain = Line("fact", "", "stated", "ai", "2026-12-01", None, [])
+            plain.text = "- contradicts " + row % here.id
+
+            class Behind(Model):
+                def observation(self, at, line):
+                    return None if line is plain else super().observation(at, line)
+
+                def read(self, args):
+                    body = super().read(args)
+                    return {**body, **({"lines": [x for x in body["lines"] if x]} if "lines" in body else {})}
+            for lines in ([here, plain], [here, there, plain]):
+                answer = ca.current_answer(Behind(lines), "apple", ON, project="n.md", waits=(), settle=0)
+                self.assertEqual(answer["state"], state, row)
 
     def test_an_edit_not_yet_indexed_can_be_missed(self):
         """A limit that the README names, for no tool says that the links are older than the text.
@@ -781,12 +895,21 @@ class Properties(unittest.TestCase):
         for names, want in ((["ab.md"], False), (["ab.md", "a*.md"], True)):
             self.assertIs(ca.Reader(Both()).in_title(loc, "north"), want)
 
+    def test_a_note_whose_title_is_not_settled_can_be_the_one_a_pointer_names(self):
+        for text, want in (("# New\n", False), ("```\n# New\n", True)):
+            class One:
+                def call(self, tool, args):
+                    return True, {"loc": {**loc, "lines": [1, 1]}, "text": text, "truncated": False}
+            loc = {"vault": "org", "note": "n.md", "checksum": "x"}
+            self.assertIs(ca.Reader(One()).may_mean("Newer", loc), want)
+
     def test_a_letter_this_python_does_not_know_is_not_judged(self):
-        known = Line("fact", "apple \u0378", "stated", "ai", "2026-12-01", None, [])
+        known = Line("fact", "apple \u0378", "stated", "ai", "2026-12-01", None, [])   # with a rival, perhaps
         for word, query in (("\u0379", "\u0378"), ("zz", "\u0378"), ("\u0378", "zz")):
             lines = [Line("fact", "apple " + x, "stated", "ai", "2026-12-01", None, []) for x in (query, word)]
             self.assertEqual(ask(lines, "apple " + query)["reason"], "incomplete")
-        self.assertEqual(ask([known], "apple \u0378")["state"], "current")
+        self.assertEqual(ask([known], "apple \u0378")["reason"], "incomplete")
+        self.assertEqual(ask([known], "apple")["state"], "current")
 
     def test_only_a_replacement_starts_when_it_was_written(self):
         guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])

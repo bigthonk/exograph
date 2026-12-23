@@ -132,7 +132,8 @@ def said(obs):
             obs.get("valid"), obs.get("superseded_by"), obs["pointers"], obs["sources"], [(a["anchor"], a["drift"]) for a in obs["anchors"]])
 
 
-FOLDED = {"\u1fd3": "\u0390", "\u1fe3": "\u03b0", "\ufb05": "\ufb06"}
+# Pairs that Python's case mappings do not join, or not before Unicode 16.
+FOLDED = {"\u1fd3": "\u0390", "\u1fe3": "\u03b0", "\ufb05": "\ufb06", "\ua7cb": "\u0264", "\ua7dc": "\u019b"}
 
 
 def fold(text):
@@ -145,6 +146,57 @@ def fold(text):
 def uncased(text):
     """True if `text` holds a letter newer than this Python, whose other case it does not know."""
     return any(unicodedata.category(c) == "Cn" for c in text)
+
+
+@functools.lru_cache(None)
+def spellings():
+    """The letters that the search takes for one, by what they fold to."""
+    out = {}
+    for c in map(chr, range(0x20000)):   # none beyond has another case
+        out.setdefault(fold(c), []).append(c)
+    return out
+
+
+def one_of(letters):
+    return "[%s]" % "".join(letters) if len(letters) > 1 else re.escape(letters[0])
+
+
+def kept_apart(c):
+    """The spellings of the letter `c` that a `words` search can miss when asked for `c`. Its
+    index knows less of case than its comparison: two spellings surely share an entry only if
+    they have one lower case, and were letters already in the old Unicode that such an index has.
+    It finds each letter in the spelling asked for, but not a sign that has case, such as `ⓐ`."""
+    def entry(x):
+        old, new = unicodedata.ucd_3_2_0.category(x), unicodedata.category(x)
+        return x.lower() if old == new and x.isalpha() else None
+    same = spellings().get(fold(c), [c])
+    return [x for x in same if len(same) > 1 and (entry(x) is None or entry(x) != entry(c))
+            and (x != c or not c.isalpha())]
+
+
+def other_spellings(words):
+    """A regular expression for the words with a letter in a spelling that a `words` search
+    can miss, or None if they have no such letter."""
+    found = {}   # in order, without repeats
+    for word in words:
+        letters = [one_of(spellings().get(fold(c), [c])) for c in word]
+        for at, c in enumerate(word):
+            if kept_apart(c):
+                found["".join(letters[:at] + [one_of(kept_apart(c))] + letters[at + 1:])] = True
+    return "|".join(found) or None
+
+
+def plain_pointers(row):
+    """The name and line id of what a line that is no observation replaces or contradicts, read
+    as the server does: the first link that has a name counts, and its text after a bar is not the target."""
+    if not re.match(r"\s*- (?:supersed(?:es|ed)|contradicts) \[\[[^\[\]]+\]\]", row):
+        return
+    for link in re.findall(r"\[\[([^\[\]]+)\]\]", row):
+        target = re.fullmatch(r"(.*?)(?:#\^([0-9a-f]{12}))?", link.split("|")[0].strip())
+        if target[1].strip():
+            yield target[1], target[2]
+            if "code://" not in row:   # a link inside an anchor is none, and the next counts
+                return
 
 
 def words_of(query):
@@ -227,7 +279,7 @@ class Line:
         self.key = key_of(obs["loc"])
         self.source_notes = []
         # The links leave out a citation of a line (`#^`) that its file does not hold.
-        self.cites_line = bool(re.search(r"(?<!\w)src:\[\[[^\[\]|]*#\^[0-9a-f]{12}\s*(?:\||\]\])", quote))
+        self.cites_line = bool(re.search(r"(?<!\w)src:\[\[[^\[\]|]*#\^[0-9a-f]{12}\s*(?:\|[^\[\]]*)?\]\]", quote))
         out = {"supersedes": [], "contradicts": [], "endorses": []}
         into = {"supersedes": [], "contradicts": [], "endorses": []}
         self.about_by_text = False   # another line than an observation replaces or contradicts it
@@ -342,6 +394,21 @@ class Reader:
                     raise Moved(key)
         return hits
 
+    def find(self, query, where, on=None):
+        """The hits of a `words` search, and the lines it can miss for how a word is spelled in
+        them. A `regex` search looks into every note, without the index."""
+        hits, words = self.search(query, where, on), words_of(query)
+        spelled = other_spellings(words)
+        if uncased(query):   # nor can its other spelling be looked for
+            self.full = True
+        if spelled is None:
+            return hits
+        more = self.search(spelled, {**where, "mode": "regex", "case_sensitive": True}, on)
+        if len(words) > 1 and any("lines" not in hit["loc"] for hit in more):
+            self.full = True   # a title holds the word, so any line with another word can match
+        known = {(note_of(hit["loc"]), *hit["loc"].get("lines", [])) for hit in more}
+        return [h for h in hits if (note_of(h["loc"]), *h["loc"].get("lines", [])) not in known] + more
+
     def line(self, loc):
         """The line at `loc`, or None past the limit on lines."""
         key = key_of(loc)
@@ -442,16 +509,17 @@ class Reader:
         for line in self.lines.values():
             by_id.setdefault((line.obs["loc"]["vault"], line.obs["loc"]["line_id"]), []).append(line)
         whole = [o for _, found in filter(None, self.notes.values()) for o in found.values()]
-        for o in list(self.told.values()) + whole:
+        for o in list(self.told.values()) + [x.obs for x in self.lines.values()] + whole:
             for pointer in o["pointers"]:
-                same_id = by_id.get((o["loc"]["vault"], pointer["line_id"]), [])
-                for line in same_id if pointer["resolved"] else []:
-                    if key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
+                for line in by_id.get((o["loc"]["vault"], pointer["line_id"]), []):
+                    if not pointer["resolved"]:   # its name can be too new for the server to know
+                        self.full |= self.may_mean(pointer["target"], line.obs["loc"])
+                    elif key_of(o["loc"]) not in map(key_of, line.into[pointer["type"]]):
                         self.line(o["loc"])   # its own links say whether another note's line is meant
         for name, note in self.notes.items():   # a plain line can be too new to be among the links
-            for row in note[0].values() if note else []:
-                found = re.match(r"\s*- (?:supersed(?:es|ed)|contradicts) \[\[[^\[\]]*#\^([0-9a-f]{12})", row)
-                self.full |= bool(found) and (name.split(":")[0], found[1]) in by_id
+            for target, at in (x for row in (note[0].values() if note else []) for x in plain_pointers(row)):
+                self.full |= any(self.may_mean(target, line.obs["loc"])
+                                 for line in by_id.get((name.split(":")[0], at), []))
         for line in self.lines.values():
             for key, by in line.told_by:
                 if key in self.lines and by != {k: self.lines[key].obs["author"][k] for k in by}:
@@ -500,6 +568,10 @@ class Reader:
         if {target, target.split("#")[0].strip()} & {loc["note"], path, path.rsplit("/", 1)[-1], title}:
             return True
         return None if title is None else False
+
+    def may_mean(self, name, loc):
+        """Whether a pointer at a line of this note can mean it by `name`, as the note is now."""
+        return self.has_name(loc, name) is not False
 
     def named(self, name, locs):
         """The one of the notes `locs` that a link means by `name`, or None if that is not sure.
@@ -559,13 +631,11 @@ class Answer:
 
     def __init__(self, reader, query, where, on, note=None):
         self.reader, self.on, self.known = reader, on, {}
-        hits, dated = reader.search(query, where), reader.search(query, where, on)
+        hits, dated = reader.find(query, where), reader.find(query, where, on)
         if note:   # a path is matched as a pattern, so keep only the note itself
             hits = [h for h in hits if note_of(h["loc"]) == note]
             dated = [h for h in dated if note_of(h["loc"]) == note]
         words = words_of(query)
-        if any(c in query for c in "\ufb05\ufb06"):   # one letter to the search, and two to its index
-            reader.full = True
         self.leads = [h for h in hits if not reader.matches(h, words)]
         dated = [h for h in dated if reader.matches(h, words)]
         self.seeds = reader.read_all(each_once([h["loc"] for h in hits if h not in self.leads]
@@ -707,6 +777,8 @@ class Answer:
     def _sort(self):
         self.leads += [{"loc": x.obs["loc"]} for x in self.seeds if x.obs["category"] == "endorsed"]
         related = self.related(self.seeds)
+        if any(x.start and (self.end(x) or "9") <= x.start for x in related.values()):
+            self.reader.full = True   # by its own dates it never held, and is no history either
         lines = {k: x for k, x in related.items()
                  if x.obs["category"] != "endorsed"}   # a review of a line, not an answer
         holding = {k: x for k, x in lines.items() if self.holds(x)}

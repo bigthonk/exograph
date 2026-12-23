@@ -85,7 +85,9 @@ class Answers(unittest.TestCase):
                                 text = f.read()
                             self.assertIn("\ntitle: %s\n" % source["target"], text)
                             self.assertIn("\n%s " % source["at"], text)
-                    self.assertEqual(receipt["has_source"], any(x["file"] for x in receipt["sources"]))
+                    self.assertEqual(receipt["has_source"], any(
+                        x["file"] and x["file"]["note"].startswith("sources/") for x in receipt["sources"])
+                        or any(x["drift"] in ("none", "changed") for x in receipt["anchors"]))
                     seen.add(receipt["id"])
         self.assertEqual(seen, {x for name, x in DOCUMENT["lines"].items() if name not in NOT_LISTED})
 
@@ -628,7 +630,9 @@ class Trust(unittest.TestCase):
         for quote, fits in (("- [fact] x src:[[Radio#^0123456789ab]]", True), ("- [fact] x src:[[Radio#^dock#^0123456789ab]]", True),
                             ("- [fact] x src:[[Radio]]", False), ("- [fact] nosrc:[[A#^0123456789ab]] src:[[Radio]]", False),
                             ("- [fact] x src:[[Radio|#^0123456789ab]]", False),
-                            ("- [fact] x src:[[draft#^unfinished src:[[Radio]]", False), ("- [fact] x src:[[A#^0123456789ab|b]]", True)):
+                            ("- [fact] x src:[[draft#^unfinished src:[[Radio]]", False), ("- [fact] x src:[[A#^0123456789ab|b]]", True),
+                            ("- [fact] x src:[[draft#^0123456789ab|unfinished src:[[Radio]] @m1", False),
+                            ("- [fact] x src:[[A#^0123456789ab|b] src:[[Radio]]", False)):
             made = ca.Line({**line, "pointers": [], "superseded_by": []}, quote, [])
             self.assertEqual((made.edges_agree, made.cites_line), (fits, fits))
 
@@ -868,7 +872,8 @@ class Trust(unittest.TestCase):
 
         class Renamed:   # the server is asked as before, and answers for the words
             def call(self, tool, args):
-                return Replay(RESPONSES).call(tool, {**args, "query": case["query"]} if "query" in args else args)
+                asked = {"query": case["query"]} if "query" in args and "mode" not in args else {}
+                return Replay(RESPONSES).call(tool, {**args, **asked})
         case = CASES["conflicting-lines"]
         query = case["query"].replace(" ", "\x01")
         self.assertNotEqual(query, case["query"])
