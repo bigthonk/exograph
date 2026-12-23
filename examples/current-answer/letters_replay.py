@@ -94,6 +94,7 @@ def words():
             else:
                 together.append(pair)
     out += [[c] for c in LETTERS_BUT_IN_THE_INDEX]
+    out += [[word] for word in ("\u19b0\u19b1", "\u19b0\u19b0", "\u19c8\u1cf2\u19c8", LETTERS_BUT_IN_THE_INDEX)]
     for some in parts(together, TOGETHER):
         one, other = map("".join, zip(*some))
         same = [one, other] + [one[:n] + other[n] + one[n + 1:] for n in range(len(one)) if len(one) > 1]
@@ -214,6 +215,7 @@ def main():
                 pairs = set().union(*pairs)
                 missing = [pair for same in spelled() for pair in itertools.permutations(
                     [c for c in same if not refused(c)], 2) if pair not in pairs]
+                missing += {(c,) for c in LETTERS_BUT_IN_THE_INDEX} - {tuple(word) for _, some in words() for word in some}
                 if missing:
                     sys.exit("letters_replay: not asked for: %.300s" % ascii(missing))
                 print("%d words found in every spelling" % sum(counts))

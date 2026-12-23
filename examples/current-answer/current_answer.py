@@ -31,7 +31,7 @@ MAX_SAME = 50      # notes of one name
 MAX_PROBES = 8    # searches for other spellings of the words, before all is searched for in every one
 MAX_QUERY = 4096   # bytes of a query that the server takes
 RETRY_WAITS = (0.5, 1, 2, 4)   # the index follows a write within about 5 seconds
-SETTLE = 7   # seconds; the server looks for edited files at least every 5
+SETTLE = 7   # seconds; the server looks for edited files 5 at most after it finished what it did last
 
 STATES = {
     "current": "One recorded line holds.",
@@ -449,7 +449,11 @@ class Reader:
         loc, rows = body["loc"], body["text"].split("\n")
         self.texts.setdefault(note_of(loc), {}).update((row, loc) for row in rows if "#^" in row)
         replaced = {line["line"]: line["by"] for line in body.get("superseded") or []}
-        for at, row in enumerate(rows, (loc.get("lines") or [1])[0]):
+        first = (loc.get("lines") or [1])[0]
+        if (len(replaced) != len(body.get("superseded") or [])   # one list for a line, and no other row can have one
+                or any(not 0 <= at - first < len(rows) or not re.match(MARKER, rows[at - first]) for at in replaced)):
+            raise Moved(note_of(loc))
+        for at, row in enumerate(rows, first):
             if re.match(MARKER, row):
                 self.ids[note_of(loc), at] = key_of({**loc, "line_id": line_id(row)})
                 self.tell_replaced(loc, at, replaced.get(at))
@@ -689,7 +693,10 @@ class Reader:
 
     def known_places(self):
         """The line at each place, note and row, that any answer showed to hold one."""
-        known = {(note_of(loc), at): key for (key, at), loc in self.seen.items()}
+        known = {}
+        for (key, at), loc in self.seen.items():
+            if known.setdefault((note_of(loc), at), key) != key or self.ids.get((note_of(loc), at), key) != key:
+                raise Moved(key)   # there is one line at a place, and its text gives its id
         for note, at, by in self.replaced:
             if by:   # what looks like a line can be in a code fence, but not if it is replaced
                 known.setdefault((note, at), self.ids.get((note, at)))

@@ -159,7 +159,8 @@ class Model:
         for note, rows in self.notes.items():
             title = self.titles[note]
             everywhere = all(holds(word, title) or any(holds(word, x.text) for x in rows) for word in words)
-            held_by_index = [indexed(word, "\n".join([title] + [x.text for x in rows])) for word in words if for_index(word)]
+            held_by_index = [any(indexed(word, column) for column in (title, "".join(self.rows(note))))
+                             for word in words if for_index(word)]
             everywhere &= all(held_by_index)
             some = any(held_by_index) or not held_by_index   # of the note, as the server does it
             if args.get("path", note) != note:
@@ -1084,8 +1085,7 @@ class Properties(unittest.TestCase):
         nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
         ten = Line("fact", "apple ten", "stated", "ai", "2026-12-01", None, [], note="m.md")
         typed = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [])
-        plain = Line("fact", "", "stated", "ai", "2026-12-01", None, [])
-        plain.text = "- contradicts [[same#^%s]]" % ten.id
+        plain = with_text(Line("fact", "", "stated", "ai", "2026-12-01", None, []), "- contradicts [[same#^%s]]" % ten.id)
         rest = [Line("fact", "fig %d" % n, "stated", "ai", "2026-12-01", None, []) for n in range(60)]
 
         class Same(Model):
@@ -1371,7 +1371,8 @@ class Properties(unittest.TestCase):
 
     def test_the_index_never_has_a_sign_that_it_is_asked_for(self):
         for sign, found in (("\u24d0", False), ("\U0001f170", False), ("\u0345", False), ("\u093e", False), ("\u0e4d", False), ("\u05b0", False),
-                            *((chr(c), False) for c in [*range(0x19b0, 0x19c1), 0x19c8, 0x19c9, 0x1cf2, 0x1cf3]), ("\u1cf3\u093e", False), ("\u0301", True), ("\u2603", True), ("q\u24d0q", True), ("\u1980\u19b0", True)):
+                            *((chr(c), False) for c in [*range(0x19b0, 0x19c1), 0x19c8, 0x19c9, 0x1cf2, 0x1cf3]), ("\u1cf3\u093e", False), ("\u0301", True), ("\u2603", True), ("q\u24d0q", True), ("\u1980\u19b0", True),
+                            ("\u19b0\u19b1", False), ("\u19b0\u19b0", False), ("\u19c8\u1cf2\u19c8", False)):
             line = Line("fact", sign, "stated", "ai", "2026-12-01", None, [])
             model = Model([line])
             self.assertEqual([hit["loc"] for hit in model.search({"query": sign})["hits"]], [model.loc(line)] * found, ascii(sign))
@@ -1384,7 +1385,13 @@ class Properties(unittest.TestCase):
         self.assertEqual((body["match"], [(hit["loc"], hit["matched"]) for hit in body["hits"]]), ("partial", [(model.loc(x), 1) for x in lines]))
         for query in ("apple apple stop", "stop Apple STOP"):   # a word counts once
             self.assertEqual([model.search({"query": query})["words"]] + [hit["matched"] for hit in model.search({"query": query})["hits"]], [2, 1, 1])
-        self.assertEqual(model.search({"query": "\u2603 fig"})["hits"], [])   # nor does a sign make a note one to look in
+        snow = Line("fact", "\u2603 nine", "stated", "ai", "2026-12-01", None, [])
+        for more, found in ((lines, 0), ([*lines, Line("reason", "fig", "stated", "ai", "2026-12-01", None, [])], 2)):
+            hits = Model([snow, *more]).search({"query": "\u2603 fig"})["hits"]   # a sign makes no note one to look in
+            self.assertEqual(len(hits), found)
+        for query, found in (("n-fact fig", 0), ("xn-fact fig", 1)):   # nor do the title `n` and the text together
+            hits = Model([Line("fact", "xn-fact nine", "stated", "ai", "2026-12-01", None, [])]).search({"query": query})["hits"]
+            self.assertEqual(len(hits), found, query)
         for title, found in (("pineapple", 0), ("apple", 1)):   # of a note without lines
             model = Model([])
             model.titles = {"n.md": title, "m.md": "m"}
@@ -1441,6 +1448,45 @@ class Properties(unittest.TestCase):
             for after in (", y", "@x y", "@abcdef y"):
                 row = "x code://a/b/c@%s%s" % (commit, after)
                 self.assertEqual([(row[at:end], ok) for at, end, ok in ca.anchors_in(row)], [("code://a/b/c@" + commit, sure)])
+
+    def test_nothing_told_of_a_row_is_passed_over(self):
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine])
+        model = Model([nine, noon])
+        body = model.read({"note": "n.md"})
+        body["text"] += "\n"   # and a row with nothing on it
+        by = body["superseded"][0]["by"]
+        for lists, fine in (([(1, by)], True), ([(1, by), (3, by)], False), ([(1, by), (9, by)], False), ([(0, by), (1, by)], False),
+                            ([(1, []), (1, by)], False)):
+            for text in (body["text"], body["text"].rstrip("\n")):   # which ends with a line or without
+                told = {**body, "text": text, "superseded": [{"line": at, "by": one} for at, one in lists]}
+                reader = ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told)})())
+                if fine:
+                    reader.ask("read", {})
+                else:
+                    self.assertRaises(ca.Moved, reader.ask, "read", {})
+        other = {**model.loc(noon), "line_id": "0" * 12}   # a place has one line
+        fig = Line("fact", "fig", "stated", "ai", "2026-12-01", None, [])
+        third = {**Model([nine, noon, fig]).loc(fig), "line_id": "0" * 12}
+        for locs, read, fine in (([model.loc(noon)], True, True), ([model.loc(noon), other], False, False), ([third], True, False)):
+            reader = ca.Reader(Model([nine, noon, fig]))
+            for loc in locs:
+                reader.same({**loc, "checksum": reader.client.checksums["n.md"]})
+            if read:   # its text alone
+                reader.ask("read", {"note": "n.md"})
+            if fine:
+                self.assertEqual(reader.known_places()["org:n.md", 2], noon.key)
+            else:
+                self.assertRaises(ca.Moved, reader.known_places)
+        for told, fine in (([model.loc(noon)], True), ([model.loc(noon), other], False), ([other, model.loc(noon)], False), ([other], False)):
+            reader = ca.Reader(model)
+            for loc in told:
+                reader.same(loc)
+            reader.whole(model.loc(nine))
+            if fine:
+                reader.check_whole()
+            else:
+                self.assertRaises(ca.Moved, reader.check_whole)
 
     def test_a_whole_note_has_each_line_that_a_list_shows(self):
         """One copy is missing from the lines of the note, and not from its text or from the list."""

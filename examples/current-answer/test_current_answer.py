@@ -444,6 +444,9 @@ class Trust(unittest.TestCase):
                     body.update(truncated=True, next=[last + 1, len(rows)])
                 body.update(text="".join(rows[first - 1:last]), lines=[
                     x for x in body["lines"] if first <= x["loc"]["lines"][0] <= last])
+                body["loc"] = {**body["loc"], "lines": [first, min(last, len(rows))]}
+                if "superseded" in body:   # of the lines in the span (contract 3)
+                    body["superseded"] = [x for x in body["superseded"] if first <= x["line"] <= last]
                 return ok, body
         case = CASES["line-written-twice"]
         self.assertEqual(ask(case, Paged(12)), ask(case))
@@ -709,7 +712,7 @@ class Trust(unittest.TestCase):
     def test_titles_that_cannot_be_read_do_not_split_an_answer(self):
         def change(tool, args, body):
             if tool == "read" and args.get("max_lines") == 100 and not args["note"].startswith("sources/"):
-                body["text"] = "---\ntitle: >\n  North\n---\n"
+                body.update(text="---\ntitle: >\n  North\n---\n", superseded=[])
         answer = ask(CASES["same-name-projects"] if not CASES["same-name-projects"].get("project")
                      else CASES["same-line-in-two-notes"], Changed(change))
         self.assert_incomplete(answer)
@@ -770,7 +773,7 @@ class Trust(unittest.TestCase):
     def test_a_title_that_was_not_read_whole_is_not_trusted(self):
         def cut(tool, args, body):
             if tool == "read" and args.get("max_lines") == 100:
-                body.update(text="---\n", truncated=True)
+                body.update(text="---\n", truncated=True, superseded=[])
 
         def mistaken(tool, args, body):
             if tool == "read" and args.get("max_lines") == 100:
@@ -904,7 +907,7 @@ class Trust(unittest.TestCase):
     def test_a_note_known_by_its_path_does_not_prove_its_title(self):
         def wrapped(tool, args, body):   # the real title holds more words
             if tool == "read" and args.get("max_lines") == 100:
-                body["text"] = body["text"].replace("title: North desk", "title: >\n  North desk")
+                body["text"] = body["text"].replace("title: North desk\ntype: project\n", "title: >\n  North desk\n")   # as many rows
         self.assert_incomplete(ask(CASES["same-line-in-two-notes"], Changed(wrapped)))
 
         def elsewhere(tool, args, body):   # the server knows the note by the name, and not as its title

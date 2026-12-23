@@ -47,7 +47,7 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    `as_of`, for what the server says holds that day. If a word has a letter in a spelling that
    the word index may keep apart from another, such as `ა` and `Ა`, `σ` and `ς` or `s` and `ſ`,
    first look for the other spellings with `mode: "regex"`, which reads every note, and for signs
-   such as `ⓐ`, `🅰` or a lone accent, which the index does not have at all. If any
+   such as `ⓐ`, `🅰` or a lone accent, which such a search can miss in every spelling. If any
    title, observation or line of a source has one, or if that would take more than eight searches, make both searches that way,
    for each word in every spelling.
 2. Keep the lines that, with their note's title, hold every word; the server says which words
