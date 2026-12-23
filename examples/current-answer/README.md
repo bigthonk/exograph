@@ -62,8 +62,9 @@ The client calls `search`, `read` and `links` as they are. It never writes.
 5. Read the whole note of each line shown, to cite every place the line is written. The text
    must have the note's checksum, and hold each line read before just as it was.
 6. Check that the calls agree: note checksums, the line id against the quote, replacements in
-   the search, the read and the links, and the dated search against the dates read. If they
-   do not, ask again, then stop with an error.
+   the search, the read and the links, and the dated search against the dates read. Then do
+   it all a second time: another writer can change a note between two calls, so an answer is
+   given only if both times agree. If not, ask again, then stop with an error.
 
 A dated search alone is not enough. It finds nothing for `support rota`, because the
 replacement uses other words. For `dogs office` it still gives a replaced line, because
@@ -110,8 +111,9 @@ and the five of [eval/disagreement](../../eval/disagreement/README.md). It check
 text, dates and replacements of each line against the answer keys kept there, and for the
 five its author, provenance, source and objections too. The one endorsement among them is an
 AI's, so the client gives only its place, as a lead.
-`test_properties.py` checks five rules on random vaults: adding an inference never produces an
+`test_properties.py` checks six rules on random vaults: adding an inference never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements
-aside, leads to a dispute about it when asked for in words only that line holds, and writing
-a line twice changes only the places shown.
+aside, leads to a dispute about it when asked for in words only that line holds, writing a
+line twice changes only the places shown, and a write between any two calls gives the answer
+of before or after it, or none.

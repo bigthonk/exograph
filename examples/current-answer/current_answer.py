@@ -359,11 +359,10 @@ class Reader:
     def named(self, name, locs):
         """The one of the notes `locs` that the server knows by this title or path, or None."""
         ok, body = self.client.call("read", {"vault": locs[0]["vault"], "note": name, "lines": [1, 1]})
-        found = {note_of(x): x for x in ([body["loc"]] if ok else body["error"].get("candidates", []))}
-        named = [loc for loc in locs if note_of(loc) in found]
-        for loc in named:   # the note may have changed since it was read
+        for loc in [*locs, *locations(body)]:   # a note may have changed since it was read
             self.same(loc)
-            self.same(found[note_of(loc)])
+        found = {note_of(x) for x in ([body["loc"]] if ok else body["error"].get("candidates", []))}
+        named = [loc for loc in locs if note_of(loc) in found]
         return named[0] if len(named) == 1 else None
 
     def matches(self, hit, words):
@@ -644,8 +643,7 @@ def _answer(client, query, on, project, vault):
 
     def one(loc):
         where = {"vault": [loc["vault"]], "path": loc["note"]}
-        known = {note_of(loc): loc["checksum"]}
-        return Answer(Reader(client, known), query, where, on, note_of(loc)).result()
+        return Answer(Reader(client, {**reader.checksums, note_of(loc): loc["checksum"]}), query, where, on, note_of(loc)).result()
 
     def each(locs):
         return unknown("same_name", on, projects=[
@@ -675,18 +673,24 @@ def _answer(client, query, on, project, vault):
 def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAITS):
     """The answer to `query` on the day `on` (YYYY-MM-DD), as a dict (README.md).
 
-    `project` is a note's title or path. When the notes change between two calls the
-    whole question is asked again, after each of `waits` seconds; then `Moved` is raised.
+    `project` is a note's title or path. One answer takes many calls, and another writer can
+    change a note between any two of them. So the answer is worked out twice from the start,
+    and given only if both times agree. If not, or if two calls do not fit together, all is
+    asked again after each of `waits` seconds; then `Moved` is raised.
     """
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", on):
         raise ValueError("on must be a day, YYYY-MM-DD: %r" % on)
     datetime.date.fromisoformat(on)
-    for wait in waits:
+    for wait in (*waits, None):
         try:
-            return _answer(client, query, on, project, vault)
+            answer = _answer(client, query, on, project, vault)
+            if _answer(client, query, on, project, vault) == answer:
+                return answer
+            raise Moved("the answer")
         except Moved:
+            if wait is None:
+                raise
             time.sleep(wait)
-    return _answer(client, query, on, project, vault)
 
 
 # ---- the answer as text ----

@@ -22,37 +22,41 @@ POINTS = {"supersedes": "supersedes", "contradiction": "contradicts", "endorsed"
 
 
 class Line:
-    """A line of the note. A dated line may hold an earlier @effective token, which does not
+    """A line of one of the two notes. A dated line may hold an earlier @effective token, which does not
     count, and text, a link and an anchor that only look like a later one."""
 
-    def __init__(self, category, words, provenance, kind, start, end, targets, dated=True, stale=False):
+    def __init__(self, category, words, provenance, kind, start, end, targets, dated=True, stale=False, note="n.md"):
+        self.note = note
         self.category, self.provenance, self.kind, self.dated = category, provenance, kind, dated
         self.start, self.end, self.targets, self.words = start, end, targets, words
         span = "@effective[%s,%s) " % (start, end) if end else ""
         if stale:
-            span = "@effective[2026-12-01,2026-12-02) " + (span or "@effective:%s " % start) + "not @effective: this, @effective:20261207 or @effective:2026-13 "
+            span = "@effective[2026-12-01,2026-12-02) " + (span or "@effective:%s " % start)
+            span += "not @effective: this, @effective:20261207 or @effective:2026-13 "
             span += "[[Plan @effective:2026]] %s,[[Plan @effective:2026]] %s " % tuple(ANCHORS)
-        points = "".join(" [[N#^%s]]" % t.id for t in targets)
+        points = "".join(" [[%s#^%s]]" % (t.note[0], t.id) for t in targets)
         self.text = "- [%s] %s%s%s #%s (by:%s %s)%s" % (
             category, span, words, points, provenance, kind, start, " (%s)" % start if dated else "")
         self.id = ca.line_id(self.text)
 
 
 class Model:
-    """The tools over one note, n.md, titled N, in the vault org. `again` are lines of it
-    that are written a second time, at the end."""
+    """The tools over two notes, n.md and m.md, in the vault org. `again` are lines that are
+    written a second time, at the end of their note."""
 
     def __init__(self, lines, again=()):
         self.lines = list({line.id: line for line in lines}.values())
-        self.rows = self.lines + list(again)
-        self.checksum = "sha256:" + hashlib.sha256("".join(x.text + "\n" for x in self.rows).encode()).hexdigest()
+        self.notes = {note: [x for x in self.lines + list(again) if x.note == note] for note in ("m.md", "n.md")}
+        self.checksums = {note: "sha256:" + hashlib.sha256("".join(x.text + "\n" for x in rows).encode()).hexdigest()
+                          for note, rows in self.notes.items()}
 
     def places(self, line):
-        return [at for at, row in enumerate(self.rows, 1) if row is line]
+        return [at for at, row in enumerate(self.notes[line.note], 1) if row is line]
 
     def loc(self, line, at=None):
         at = at or self.places(line)[0]
-        return {"vault": "org", "note": "n.md", "checksum": self.checksum, "lines": [at, at], "line_id": line.id}
+        return {"vault": "org", "note": line.note, "checksum": self.checksums[line.note],
+                "lines": [at, at], "line_id": line.id}
 
     def into(self, line, category):
         return [x for x in self.lines if x.category == category and line in x.targets]
@@ -70,7 +74,7 @@ class Model:
 
     def search(self, args):
         hits = []
-        for at, line in enumerate(self.rows, 1):
+        for at, line in [x for rows in self.notes.values() for x in enumerate(rows, 1)]:
             valid = self.valid(line)
             if args["query"] in line.text and ("as_of" not in args or valid and (
                     valid["from"] <= args["as_of"] and args["as_of"] < valid.get("to", "9"))):
@@ -79,9 +83,11 @@ class Model:
         return {"hits": hits, "more": False, "vaults": ["org"]}
 
     def read(self, args):
-        span = args.get("lines") or [1, len(self.rows)]
-        rows = [(at, self.rows[at - 1]) for at in range(span[0], span[1] + 1)]
-        return {"loc": {"vault": "org", "note": "n.md", "checksum": self.checksum, "lines": span}, "truncated": False,
+        note = args["note"][0] + ".md"   # by path or by title
+        first, last = args.get("lines") or [1, 400]
+        rows = list(enumerate(self.notes[note], 1))[first - 1:last]
+        return {"loc": {"vault": "org", "note": note, "checksum": self.checksums[note],
+                        "lines": [first, first + len(rows) - 1]}, "truncated": False,
                 "text": "".join(line.text + "\n" for _, line in rows),
                 "lines": [self.observation(at, line) for at, line in rows]}
 
@@ -92,7 +98,7 @@ class Model:
                 "written": line.start, "valid": self.valid(line), "sources": [],
                 "write_id": "w%d" % at, "anchors": [
                     {"anchor": x, "drift": "none", "basis": "blob", "line": at} for x in ANCHORS if x in line.text],
-                "pointers": [{"type": points, "target": "N", "line_id": t.id, "resolved": True}
+                "pointers": [{"type": points, "target": t.note[0], "line_id": t.id, "resolved": True}
                              for t in line.targets],
                 "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]}
 
@@ -120,7 +126,7 @@ def random_line(rng, earlier, provenance=None):
     return Line(category, "%s %d" % (rng.choice(["apple", "pear"]), rng.randrange(10 ** 6)),
                 provenance or rng.choice(["stated", "stated", "inferred", "hunch"]),
                 rng.choice(["human", "ai"]), start, end if end != start else None, targets, dated,
-                dated and rng.random() < 0.2)
+                dated and rng.random() < 0.2, rng.choice(["m.md", "n.md"]))
 
 
 def random_vault(rng):
@@ -250,12 +256,12 @@ class Properties(unittest.TestCase):
     def test_a_line_written_twice_is_the_same_line(self):
         for lines, answer, _ in self.answers():
             again = self.rng.sample(lines, self.rng.randrange(1, len(lines) + 1))
-            twice = ask(lines, again=again)
+            twice, model = ask(lines, again=again), Model(lines, again)
             for name in ("current", "previous", "upcoming", "unconfirmed", "undated"):
                 for receipt in twice[name]:
                     self.assertEqual(receipt["copies"], [
-                        {"line": len(lines) + n, "quote": x.text} for n, x in enumerate(again, 1)
-                        if receipt["id"].endswith(x.id)], self.vault)
+                        {"line": at, "quote": x.text} for x in lines if receipt["id"].endswith(x.id)
+                        for at in model.places(x)[1:]], self.vault)
                     receipt["copies"] = []
                 for receipt in twice[name] + answer[name]:   # the note is another one
                     receipt["checksum"] = None
@@ -281,6 +287,37 @@ class Properties(unittest.TestCase):
                         seen += 1
                         self.assertEqual(ids, [alone.id], self.vault + "\nasked for\n" + line.text)
         self.assertGreater(seen, VAULTS // 20)
+
+    def test_a_write_between_two_calls_mixes_nothing(self):
+        """The answer is that of the notes before the write or after it, or there is none."""
+        class Written:
+            """The notes `before`, and from the call numbered `at` on, `after`."""
+            def __init__(self, before, after, at):
+                self.before, self.after, self.at, self.calls = before, after, at, 0
+
+            def call(self, tool, args):
+                self.calls += 1
+                model = self.before if self.calls <= self.at else self.after
+                try:
+                    return model.call(tool, args)
+                except (StopIteration, KeyError):
+                    return False, {"error": {"code": "not_found", "message": ""}}
+        given = refused = 0
+        for lines, answer, _ in self.answers():
+            before = Model(lines)
+            more = lines + [random_line(self.rng, lines)]
+            after = Model(more + [random_line(self.rng, more)])
+            count = Written(before, after, 10 ** 6)
+            ca.current_answer(count, "apple", ON, waits=())
+            try:
+                got = ca.current_answer(Written(before, after, self.rng.randrange(count.calls)), "apple", ON, waits=())
+            except ca.Moved:
+                refused += 1
+                continue
+            given += 1
+            self.assertIn(got, (answer, ca.current_answer(after, "apple", ON, waits=())), self.vault)
+        self.assertGreater(given, VAULTS // 20)
+        self.assertGreater(refused, VAULTS // 20)
 
     def test_what_is_a_rival(self):
         def line(category, words, provenance, day, *targets, **more):
