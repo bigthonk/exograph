@@ -156,7 +156,10 @@ class Line:
         if self.start is None and obs["pointers"] and obs.get("written"):
             self.start = first_day(obs["written"])
         self.end = valid.get("to")
-        text = re.sub(r"\[\[.*?\]\]|code://\S+", " ", quote)   # nothing in a link or an anchor is a token
+        text = quote   # nothing in an anchor or a link is a token
+        for anchor in obs["anchors"]:
+            text = text.replace(anchor["anchor"], " ")
+        text = re.sub(r"\[\[.*?\]\]", " ", text)
         spans = [span for span in EFFECTIVE.findall(text) if all(map(is_date, filter(None, span)))]
         self.end_written = bool(spans and spans[-1][2])   # the last one counts (contract 4.2)
         # The line and its links tell the same story twice; both must be whole. (Links name
@@ -319,7 +322,8 @@ class Reader:
         for note in filter(None, self.notes.values()):
             rows, found = note
             for at, o in found.items():
-                self.same(o["loc"])
+                for loc in [o["loc"]] + (o.get("superseded_by") or []):
+                    self.same(loc)
                 line = self.lines.get(key_of(o["loc"]))
                 if (line_id(rows.get(at, "")) != o["loc"]["line_id"]
                         or line and said(o) != said(line.obs)):

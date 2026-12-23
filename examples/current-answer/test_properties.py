@@ -16,6 +16,7 @@ import current_answer as ca
 
 VAULTS = 1500
 ON = "2026-12-10"
+ANCHOR = "code://github.com/acme/app/@effective:2026.rs@abcdef0"
 POINTS = {"supersedes": "supersedes", "contradiction": "contradicts", "endorsed": "endorses"}
 
 
@@ -29,7 +30,7 @@ class Line:
         span = "@effective[%s,%s) " % (start, end) if end else ""
         if stale:
             span = "@effective[2026-12-01,2026-12-02) " + (span or "@effective:%s " % start) + "not @effective: this, @effective:20261207 or @effective:2026-13 "
-            span += "[[Plan @effective:2026]] code://a@effective:2026 "
+            span += "[[Plan @effective:2026]] %s,[[Plan @effective:2026]] " % ANCHOR
         points = "".join(" [[N#^%s]]" % t.id for t in targets)
         self.text = "- [%s] %s%s%s #%s (by:%s %s)%s" % (
             category, span, words, points, provenance, kind, start, " (%s)" % start if dated else "")
@@ -88,7 +89,7 @@ class Model:
         return {"loc": self.loc(line, at), "category": line.category, "provenance": line.provenance,
                 "author": {"actor": line.kind, "kind": line.kind, "chain": [line.kind]},
                 "written": line.start, "valid": self.valid(line), "sources": [],
-                "write_id": "w%d" % at, "anchors": [{"anchor": "code://a", "drift": "none", "line": at}],
+                "write_id": "w%d" % at, "anchors": [{"anchor": ANCHOR, "drift": "none", "line": at}],
                 "pointers": [{"type": points, "target": "N", "line_id": t.id, "resolved": True}
                              for t in line.targets],
                 "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]}

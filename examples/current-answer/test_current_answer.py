@@ -371,6 +371,15 @@ class Trust(unittest.TestCase):
                 body["text"] = body["text"].replace("title:", "title\ufffd", 1)
         self.assert_incomplete(ask(self.case, Changed(change)))
 
+    def test_another_note_seen_to_have_changed_is_refused(self):
+        def change(tool, args, body):   # a change to it replaces a line that is no part of the answer
+            if tool == "read" and "max_lines" in args and args["note"].endswith("hosting.md"):
+                other = next(x for x in body["lines"] if x["loc"]["line_id"] == outage)
+                other["superseded_by"] = [{"vault": "org", "note": "sources/policy-day-2026-10-05.md", "lines": [9, 9],
+                                           "checksum": "sha256:" + "0" * 64, "line_id": "0" * 12}]
+        outage = DOCUMENT["lines"]["outage-dns"].split("^")[1]
+        self.assert_refused("explicit-contradiction", change)
+
     def test_a_place_only_a_replacement_names_is_checked(self):
         for place in (999, 12):   # past the end, and another line
             def change(tool, args, body):
