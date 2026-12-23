@@ -13,8 +13,10 @@ import { Button } from '../components/Button';
 import { ActivityIcon } from '../components/icons';
 import { Page } from '../components/Page';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
+import { useKeptRow } from '../components/useKeptRow';
 import { usePagedList } from '../components/usePagedList';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
+import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import {
   AuthorChip,
   CategoryTag,
@@ -24,7 +26,13 @@ import {
   inspectHref,
   parseLine,
 } from '../provenance';
-import { filtersFrom, useActivitySource, type ActivityFilters, type ActivityWrite } from './data';
+import {
+  PAGE,
+  filtersFrom,
+  useActivitySource,
+  type ActivityFilters,
+  type ActivityWrite,
+} from './data';
 
 const INPUT =
   'h-9 w-full min-w-0 rounded-md border border-line-control bg-surface-2 px-3 text-md text-fg placeholder:text-fg-subtle';
@@ -299,14 +307,18 @@ function WriteRow({
   );
 }
 
+const writeKey = (write: ActivityWrite) => write.write_id;
+
 export default function ActivityPage() {
   const session = useReadySession();
   const [params, setParams] = useSearchParams();
   const vaults = session.vaults.read;
   const filters = useMemo(() => filtersFrom(params, vaults), [params, vaults]);
   const source = useActivitySource();
-  const list = usePagedList(filters, source);
-  const [active, setActive] = useState(0);
+  const list = usePagedList(filters, source, { keyOf: writeKey, pageSize: PAGE });
+  // A write made while the page is open joins the list (spec 8.5): the rows shown are
+  // read again and stay meanwhile, so the list neither empties nor loses its place.
+  useMemoryRefresh(list.refreshQuietly);
   const links = useRef<Array<HTMLAnchorElement | null>>([]);
   const [now] = useState(() => new Date());
 
@@ -328,6 +340,8 @@ export default function ActivityPage() {
   };
 
   const writes = list.items;
+  // A write that joins above the row the person moved to does not move it to a neighbour.
+  const [active, setActive] = useKeptRow(writes, writeKey);
   const move = (step: number) => {
     if (writes.length === 0) return;
     // From outside the list the first press lands on the remembered row; it does not skip it.

@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { ListPage } from '../components/usePagedList';
 import { fakeApi, signedIn, WRITER } from '../compose/testing';
+import { publishMemoryChange } from '../live/changes';
 import { ADA, CURSOR, VAULT } from '../provenance/testing';
 import ActivityPage from './ActivityPage';
 import {
@@ -334,5 +335,138 @@ describe('the activity states', () => {
       expect(api.calls).toEqual([]);
     }
     vi.restoreAllMocks();
+  });
+});
+
+describe('agent activity left open while an agent writes', () => {
+  const NEW: ActivityWrite = {
+    t: at(0),
+    write_id: 'w-0013',
+    author: CURSOR,
+    vault: VAULT,
+    note: 'decisions/kestrel.md',
+    lines: [
+      {
+        line_id: '0123456789ab',
+        category: 'decision',
+        provenance: 'stated',
+        text: '- [decision] Kestrel launches on Thursday #stated (by:cursor-ada@5e6f7a8b 2026-12-23) (2026-12-23)',
+      },
+    ],
+  };
+
+  it('adds the write to the list, with the rows shown kept on screen meanwhile', async () => {
+    let writes = WRITES;
+    let release: (() => void) | undefined;
+    const { asks } = renderActivity((_, page) => {
+      // The reading after the change waits, to see what the page shows meanwhile. Like
+      // the route, it gives no more rows than it was asked for.
+      const limit = page.limit;
+      if (limit === undefined) return { items: writes, more: false };
+      return new Promise((resolve) => {
+        release = () =>
+          resolve({ items: writes.slice(0, limit), more: writes.length > limit, cursor: 'c' });
+      });
+    });
+    await screen.findByRole('list', { name: 'Agent writes' });
+    expect(rows()).toHaveLength(2);
+
+    writes = [NEW, ...WRITES];
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(
+      () => {
+        expect(release).toBeDefined();
+      },
+      { timeout: 3000 },
+    );
+    // A page is asked for again (two rows are shown), and they stay while the answer comes.
+    expect(asks.at(-1)).toEqual({ filters: {}, page: { limit: 50 } });
+    expect(rows()).toHaveLength(2);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    act(() => {
+      release?.();
+    });
+    await waitFor(() => {
+      expect(rows()).toHaveLength(3);
+    });
+    expect(rows()[0]).toHaveTextContent('Kestrel launches on Thursday');
+    // The oldest row is not pushed behind a Load more it never had.
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+  });
+
+  it('shows no error when that reading fails, and keeps the list', async () => {
+    let fail = false;
+    const { asks } = renderActivity(() =>
+      fail ? new ApiError(503, 'internal', 'The server is busy.') : { items: WRITES, more: false },
+    );
+    await screen.findByRole('list', { name: 'Agent writes' });
+    fail = true;
+    const asked = asks.length;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(
+      () => {
+        expect(asks).toHaveLength(asked + 1);
+      },
+      { timeout: 3000 },
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(rows()).toHaveLength(2);
+  });
+
+  it('keeps the remembered row on its write when a new one joins above it', async () => {
+    let writes = WRITES;
+    const { user } = renderActivity(() => ({ items: writes, more: false }));
+    await screen.findByRole('list', { name: 'Agent writes' });
+    const openLine = (row: HTMLElement | undefined) =>
+      within(row ?? document.body).getAllByRole('link', { name: /^Open line/ })[0];
+    // The second write is the remembered row; then the focus leaves the list.
+    await user.keyboard('jj');
+    const remembered = openLine(rows()[1]);
+    expect(remembered).toHaveFocus();
+    act(() => {
+      remembered?.blur();
+    });
+
+    writes = [NEW, ...WRITES];
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(
+      () => {
+        expect(rows()).toHaveLength(3);
+      },
+      { timeout: 3000 },
+    );
+    // From outside the list the first press lands on the remembered row: the same write.
+    await user.keyboard('j');
+    expect(openLine(rows()[2])).toHaveFocus();
+    expect(openLine(rows()[2])).toBe(remembered);
+  });
+
+  it('lands on the newest row at the first press when the person had moved to none', async () => {
+    let writes = WRITES;
+    const { user } = renderActivity(() => ({ items: writes, more: false }));
+    await screen.findByRole('list', { name: 'Agent writes' });
+    writes = [NEW, ...WRITES];
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(
+      () => {
+        expect(rows()).toHaveLength(3);
+      },
+      { timeout: 3000 },
+    );
+    await user.keyboard('j');
+    expect(
+      within(rows()[0] ?? document.body).getAllByRole('link', { name: /^Open line/ })[0],
+    ).toHaveFocus();
   });
 });

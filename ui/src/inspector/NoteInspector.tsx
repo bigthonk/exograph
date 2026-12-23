@@ -14,6 +14,7 @@ import { ServerError } from '../components/RetryLater';
 import { EmptyState, LoadingState } from '../components/states';
 import { InspectorIcon, LockIcon } from '../components/icons';
 import { useKeyboard } from '../keyboard/context';
+import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import {
   buildNote,
@@ -352,6 +353,57 @@ export function NoteInspector({
           ...(compose !== 'new' && current ? { line: current.line, raw: current.raw } : {}),
         }
       : undefined;
+
+  // A write made elsewhere while the note is open (an assistant's, say) is read in the
+  // background, so a line it replaced is not called current. Not under an open composer
+  // or a Resume draft in use: the composer reads the note itself, and a new revision
+  // clears the draft. One reading follows when they close, if one was left out.
+  const [resumeInUse, setResumeInUse] = useState(false);
+  const memory = useMemoryRefresh(query.refresh, request !== undefined || resumeInUse, {
+    onItsWay: query.refreshing,
+    callOff: query.cancelRefresh,
+    landed: query.refreshes,
+  });
+  // A draft can stay in use for as long as the page is open, so the page says when it
+  // may be out of date and offers the reading. Under a composer nothing is said: it
+  // closes with the write, and the reading follows.
+  const mayHaveChanged = memory.waiting && resumeInUse && request === undefined;
+  // The reading the person asks for from that notice is theirs: it shows as busy, and a
+  // failure of it is said, with the wait the server asked for.
+  // Asked stays asked under a composer opened over the notice, which comes back after it.
+  const noticeDue = memory.waiting && resumeInUse;
+  const [askedAgain, setAskedAgain] = useState(false);
+  if (!noticeDue && askedAgain) setAskedAgain(false);
+  const { readNow } = memory;
+  const readAgain = useCallback(() => {
+    setAskedAgain(true);
+    readNow();
+  }, [readNow]);
+  const changed = useMemo(
+    () =>
+      mayHaveChanged
+        ? {
+            read: readAgain,
+            reading: query.refreshing,
+            failed: askedAgain && !query.refreshing ? query.refreshError : undefined,
+          }
+        : undefined,
+    [mayHaveChanged, readAgain, query.refreshing, query.refreshError, askedAgain],
+  );
+  // The notice goes when that reading lands, and its button with it: the focus goes to
+  // Resume, of the draft kept or of the note as it is now.
+  const resumeButton = useRef<HTMLButtonElement | null>(null);
+  const focusResume = useRef(false);
+  useEffect(() => {
+    if (noticeDue) {
+      focusResume.current = askedAgain;
+      return;
+    }
+    if (!focusResume.current) return;
+    focusResume.current = false;
+    const focused = document.activeElement;
+    if (focused === null || focused === document.body) resumeButton.current?.focus();
+  }, [noticeDue, askedAgain]);
 
   const clearSelection = useCallback(() => {
     setSelectedNumber(undefined);
@@ -734,6 +786,9 @@ export function NoteInspector({
             note={note}
             day={day.slice(0, 10)}
             historical={!!asOf}
+            onUse={setResumeInUse}
+            changed={changed}
+            buttonRef={resumeButton}
             ready={
               !query.busy &&
               !query.error &&

@@ -2,11 +2,12 @@
 // server to the vaults the caller reads, a page at a time; and the size of each of the
 // three queues, for the filter strip.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ApiClient } from '../api/client';
 import type { Review, ReviewItem, ReviewKind, ReviewQuery } from '../api/generated';
 import type { FetchPage } from '../components/usePagedList';
+import { quietFailure } from '../live/changes';
 
 export const REVIEW_KINDS: readonly ReviewKind[] = ['defect', 'drift', 'inference'];
 
@@ -51,28 +52,48 @@ export const REVIEW_CHANGED = 'exograph:review-changed';
 
 export type Counts = Partial<Record<ReviewKind, number>>;
 
-/** How many items each queue holds; `refresh` asks again. */
-export function useReviewCounts(api: ApiClient): { counts: Counts; refresh: () => void } {
+/**
+ * How many items each queue holds; `refresh` asks again. `refreshQuietly` is the same
+ * for a memory that changed under the page (live/changes.ts), and leaves counts that
+ * are on their way to finish instead of starting them over.
+ */
+export function useReviewCounts(api: ApiClient): {
+  counts: Counts;
+  refresh: () => void;
+  refreshQuietly: () => void;
+} {
   const [counts, setCounts] = useState<Counts>({});
   const [generation, setGeneration] = useState(0);
+  const onTheirWay = useRef(0);
   useEffect(() => {
     const controller = new AbortController();
+    onTheirWay.current = REVIEW_KINDS.length;
+    const over = () => {
+      if (!controller.signal.aborted) onTheirWay.current -= 1;
+    };
     for (const kind of REVIEW_KINDS) {
       api.get('review', { kind, limit: 1 }, { signal: controller.signal }).then(
         (review) => {
+          over();
           if (!controller.signal.aborted) setCounts((c) => ({ ...c, [kind]: review.total }));
         },
-        () => {
+        (error: unknown) => {
           // The list itself shows the error; the strip only leaves the count out.
+          over();
+          if (!controller.signal.aborted) quietFailure(error);
         },
       );
     }
     return () => {
+      onTheirWay.current = 0;
       controller.abort();
     };
   }, [api, generation]);
   const refresh = useCallback(() => {
     setGeneration((g) => g + 1);
   }, []);
-  return { counts, refresh };
+  const refreshQuietly = useCallback(() => {
+    if (onTheirWay.current === 0) setGeneration((g) => g + 1);
+  }, []);
+  return { counts, refresh, refreshQuietly };
 }

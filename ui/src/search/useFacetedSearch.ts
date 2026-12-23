@@ -1,7 +1,11 @@
 // Runs search for the faceted view: paging continues until 20 client-filtered hits or
-// 5 pages (design spec section 8.2). cursor_expired restarts from the first page.
+// 5 pages (design spec section 8.2). cursor_expired restarts from the first page. A
+// refresh, for a memory that changed under the open page, runs the search shown again
+// without the loading state.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { quietFailure } from '../live/changes';
 
 import { ApiError } from '../api/client';
 import type { Hit, SearchResult, Unindexed } from '../api/generated';
@@ -21,6 +25,15 @@ export interface FacetedSearch {
   loading: boolean;
   restarted: boolean;
   reload: () => void;
+  /**
+   * Runs the search shown again, as many pages as were read, and puts the answer in
+   * place of the hits when it arrives. The hits stay meanwhile, and stay if it fails.
+   * Nothing while a search is under way or failed: that one answers, or the person asks.
+   * Nor while an earlier refresh is on its way, which is left to finish.
+   */
+  refresh: () => void;
+  /** How many refreshes have come back: the hits may be others since the last one. */
+  refreshes: number;
   more: () => void;
 }
 
@@ -141,6 +154,8 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
   const requestRef = useRef(request);
   const restartedRef = useRef(false);
   const moreAbort = useRef<AbortController | null>(null);
+  const refreshAbort = useRef<AbortController | null>(null);
+  const [refreshes, setRefreshes] = useState(0);
 
   if (stateKey !== seenState) {
     setSeenState(stateKey);
@@ -158,6 +173,8 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
   useEffect(() => {
     moreAbort.current?.abort();
     moreAbort.current = null;
+    refreshAbort.current?.abort();
+    refreshAbort.current = null;
     if (request === null || state === null) return;
     const controller = new AbortController();
     void fetchPages(api, state, EMPTY_ACC, controller.signal).then(
@@ -198,15 +215,23 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
     const current = settled?.key === request ? settled.acc : null;
     if (!current?.cursor) return;
     moreAbort.current?.abort();
+    // More goes on from the hits shown: a refresh of them would be put under it.
+    refreshAbort.current?.abort();
+    refreshAbort.current = null;
     const controller = new AbortController();
     moreAbort.current = controller;
+    const over = () => {
+      if (moreAbort.current === controller) moreAbort.current = null;
+    };
     const started = request;
     void fetchPages(api, state, current, controller.signal).then(
       (acc) => {
+        over();
         if (controller.signal.aborted || requestRef.current !== started) return;
         setSettled({ key: started, acc, error: undefined });
       },
       (cause: unknown) => {
+        over();
         if (controller.signal.aborted || requestRef.current !== started) return;
         if (cause instanceof DOMException && cause.name === 'AbortError') return;
         const apiError = asApiError(cause);
@@ -225,27 +250,73 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
     );
   }, [api, request, settled, state]);
 
+  const refresh = useCallback(() => {
+    if (request === null || state === null) return;
+    const shown = settled?.key === request && settled.error === undefined ? settled.acc : null;
+    if (shown === null) return;
+    // A refresh on its way is left to finish: starting over at each reading would keep
+    // a slow answer away for as long as writes go on landing. More on its way goes on
+    // from the hits shown, and its answer would put them back over a refresh.
+    if (refreshAbort.current || moreAbort.current) return;
+    const controller = new AbortController();
+    refreshAbort.current = controller;
+    const over = () => {
+      if (refreshAbort.current === controller) refreshAbort.current = null;
+    };
+    const started = request;
+    void (async () => {
+      let acc = await fetchPages(api, state, EMPTY_ACC, controller.signal);
+      while (acc.cursor && acc.pages < shown.pages && !controller.signal.aborted) {
+        acc = await fetchPages(api, state, acc, controller.signal);
+      }
+      return acc;
+    })().then(
+      (acc) => {
+        over();
+        if (controller.signal.aborted || requestRef.current !== started) return;
+        // Only over the hits it was asked for, and not over a failure shown since: More
+        // may have added to them, or failed.
+        setSettled((prev) =>
+          prev?.key === started && prev.acc === shown && prev.error === undefined
+            ? { key: started, acc, error: undefined }
+            : prev,
+        );
+        setRefreshes((n) => n + 1);
+      },
+      (cause: unknown) => {
+        // The hits shown stay; the next change, or the person, asks again.
+        over();
+        if (!controller.signal.aborted) quietFailure(cause);
+      },
+    );
+  }, [api, request, settled, state]);
+
   if (request === null) {
     return {
-      hits: [],
+      // One list for "no hits", so the page can tell when the hits changed.
+      hits: EMPTY_ACC.hits,
       scanned: 0,
       result: undefined,
       error: undefined,
       loading: false,
       restarted: false,
       reload,
+      refresh,
+      refreshes,
       more,
     };
   }
   const current = settled?.key === request ? settled : null;
   return {
-    hits: current ? current.acc.hits : (settled?.acc.hits ?? []),
+    hits: current ? current.acc.hits : (settled?.acc.hits ?? EMPTY_ACC.hits),
     scanned: current ? current.acc.scanned : (settled?.acc.scanned ?? 0),
     result: current ? current.acc.result : settled?.acc.result,
     error: current?.error,
     loading: current === null,
     restarted,
     reload,
+    refresh,
+    refreshes,
     more,
   };
 }
