@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Author } from '../api/generated';
+import type { Author, NoteLoc } from '../api/generated';
 import {
   currentDay,
   currentText,
@@ -201,7 +201,7 @@ describe('whether a line is current', () => {
     expect(standing(early, '2026-12-10', { raw }).text).toBe(
       'Not current, and not going to be: a newer line replaces it from 2026-12-20, and it would start on 2027-03-01.',
     );
-    expect(currentText(early, { raw: raw })).toBe(
+    expect(currentText(early, { raw })).toBe(
       'never: a newer line replaces it from 2026-12-20, and it would start on 2027-03-01',
     );
   });
@@ -265,6 +265,91 @@ describe('whether a line is current', () => {
               if (range) expect((range[1] ?? '') < (range[2] ?? ''), at).toBe(true);
             }
     expect(checked).toBe(900);
+  });
+
+  it('gives a day as the latest one when another replacement has no known start', () => {
+    const raw = '- [plan] @effective[2026-03-01,2026-06-01) x';
+    const [here, elsewhere] = [noteLoc(10, 'a1b2c3d4e5f6'), noteLoc(11, 'b2c3d4e5f6a1')];
+    const line = {
+      valid: { from: '2026-03-01', to: '2026-06-01' },
+      superseded_by: [here, elsewhere],
+    };
+    const known = (start: string) => ({
+      raw,
+      startOf: (loc: NoteLoc) => (loc.line_id === here.line_id ? start : undefined),
+    });
+    expect(standing(line, '2026-04-15', known('2026-05-01')).text).toBe(
+      'A newer line replaces this one: see Replacement. This line’s own dates run from 2026-03-01 until 2026-06-01.',
+    );
+    expect(currentText(line, known('2026-05-01'))).toBe(
+      '2026-03-01 until 2026-05-01 at the latest: a newer line replaces it',
+    );
+    expect(currentText(line, known('2026-07-01'))).toBe(
+      '2026-03-01 until 2026-06-01 at the latest: a newer line replaces it',
+    );
+    expect(currentText(line, known('2026-03-01'))).toBe(
+      'on 2026-03-01 at most: a newer line replaces it that day',
+    );
+    // No other replacement can make a line current that this one replaced before it started.
+    expect(currentText(line, known('2026-02-01'))).toBe(
+      'never: a newer line replaces it from 2026-02-01, and it would start on 2026-03-01',
+    );
+    expect(standing(line, '2026-07-10', known('2026-05-01')).text).toBe(
+      'Replaced on 2026-05-01 at the latest.',
+    );
+    // The line's own end says nothing of when the other one came.
+    expect(standing(line, '2026-07-10', known('2026-06-01')).text).toBe(
+      'Replaced on 2026-06-01 at the latest.',
+    );
+    // With the text unread, the same.
+    const { startOf } = known('2026-05-01');
+    expect(standing(line, '2026-04-15', { startOf }).text).toBe(
+      'Current since 2026-03-01. It is current until 2026-05-01 at the latest: a newer line replaces it.',
+    );
+    expect(standing(line, '2026-02-15', { startOf }).text).toBe(
+      'Not current yet. It starts on 2026-03-01. A newer line replaces it from 2026-05-01 at the latest.',
+    );
+  });
+
+  it('claims no day that a second replacement, of unknown start, could make wrong', () => {
+    const days = ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01', '2026-05-01'];
+    const by = [noteLoc(10, 'a1b2c3d4e5f6'), noteLoc(11, 'b2c3d4e5f6a1')];
+    let checked = 0;
+    for (const from of days)
+      for (const own of [undefined, ...days.filter((d) => d > from)])
+        for (const start of days)
+          for (const hidden of days)
+            for (const day of days)
+              for (const read of [true, false]) {
+                // As the server fills them in (contract 4.2).
+                const first = start < hidden ? start : hidden;
+                const to = own ?? first;
+                const end = to < first ? to : first;
+                const line = { valid: { from, to }, superseded_by: by };
+                const raw = own ? `- [fact] @effective[${from},${own}) x` : `- [fact] x (${from})`;
+                const known = {
+                  raw: read ? raw : undefined,
+                  startOf: (loc: NoteLoc) => (loc.line_id === by[0]?.line_id ? start : undefined),
+                };
+                const { state, text } = standing(line, day, known);
+                const current = currentText(line, known);
+                const at = `${from} own ${own ?? '-'} starts ${start}, ${hidden} on ${day}: ${text} / ${current}`;
+                checked += 1;
+                const never = /never|not going to be/;
+                expect(never.test(`${current} ${text}`) && first >= from, at).toBe(false);
+                // A day given plainly is the day; one given as the latest is no earlier.
+                const claims = (said: string, pattern: RegExp, day: string) => {
+                  const [, claimed, latest] = (never.test(said) ? null : pattern.exec(said)) ?? [];
+                  if (claimed && latest) expect(claimed >= day, at).toBe(true);
+                  else if (claimed) expect(claimed, at).toBe(day);
+                };
+                claims(text, /(?:Replaced on|replaces it from) ([\d-]+)( at the latest)?/, first);
+                claims(current, /^(?:on|[\d-]+ until) ([\d-]+)( at )?/, end);
+                // A plain last day in Time and the sentence above it agree on the day shown.
+                const last = /^[\d-]+ until ([\d-]+)$/.exec(current)?.[1];
+                if (last) expect(state === 'current', at).toBe(from <= day && day < last);
+              }
+    expect(checked).toBe(3750);
   });
 
   it('says when no date is known, when a line starts later, and when it is open', () => {

@@ -789,10 +789,12 @@ not an account of why a line was written.
    in a disclosure its basis, pinned and head commit.
 3. **Time.** Observation date, written date, `@effective` range, and the
    range the line is current (`valid.from` to `valid.to`). For a replaced
-   line: an end of its own is "at the latest", an undated replacement is
+   line: an end of its own is "at the latest", as is the start of one
+   replacement when another's is not known; an undated replacement is
    "until a newer line replaces it", one replaced before it would start was
    "never" current, and one replaced the day it started was current "on" that
-   day "only". It never contradicts the sentence above.
+   day "only", or "at most" when another start is not known. It never
+   contradicts the sentence above.
 4. **Replacement.** The `[supersedes]` / `superseded_by` chain, oldest
    first, each step a link to that line by its words, with its author and
    dates, at most 20 steps with a control to load more. Unresolved pointers
