@@ -1,8 +1,8 @@
 // After a save: what was written, as whom, where, and the link that finds it again. For a
 // correction, the earlier version too, which the note still holds.
 
-import { useEffect, useRef } from 'react';
-import { Link, useLocation } from 'react-router';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
 
 import type { AppendResult } from '../api/generated';
 import { Button } from '../components/Button';
@@ -39,10 +39,29 @@ export function SavedMemory({
   const lineId = result.written[0]?.line_id;
   const raw = result.text?.[0];
   const old = from.line?.loc.line_id;
-  // The Inspector already on this note read it before the write: it opens it afresh.
-  const shown = new URLSearchParams(search);
-  const reload = pathname.startsWith('/inspect') && shown.get('note') === note;
   const state: AppendedState = { appended: result };
+  // The Inspector already on this note read it before the write, and keeps what it read.
+  // It is left first, and the note opened again once it is gone.
+  const navigate = useNavigate();
+  const shown = new URLSearchParams(search).get('note');
+  const [next, setNext] = useState<{ to: string; state: AppendedState | null }>();
+  const open = (to: string, given: AppendedState | null) => (event: MouseEvent) => {
+    const elsewhere = event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey;
+    if (elsewhere || event.altKey) return;
+    if (!pathname.startsWith('/inspect') || shown !== note) {
+      onClose();
+      return;
+    }
+    event.preventDefault();
+    setNext({ to, state: given });
+    void navigate('/inspect');
+  };
+  useEffect(() => {
+    if (!next || shown !== null) return;
+    void navigate(next.to, { replace: true, state: next.state });
+    onClose();
+  }, [next, shown, navigate, onClose]);
+  const here = inspectHref({ vault, note, line: lineId });
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-3 pb-4">
@@ -56,13 +75,7 @@ export function SavedMemory({
           </p>
         )}
         <p>
-          <Link
-            to={inspectHref({ vault, note, line: lineId })}
-            state={state}
-            reloadDocument={reload}
-            onClick={onClose}
-            className={LINK}
-          >
+          <Link to={here} state={state} onClick={open(here, state)} className={LINK}>
             Open this memory
           </Link>
         </p>
@@ -71,8 +84,7 @@ export function SavedMemory({
             The earlier version is kept, marked as replaced.{' '}
             <Link
               to={inspectHref({ vault, note, line: old })}
-              reloadDocument={reload}
-              onClick={onClose}
+              onClick={open(inspectHref({ vault, note, line: old }), null)}
               className={LINK}
             >
               Open the earlier version

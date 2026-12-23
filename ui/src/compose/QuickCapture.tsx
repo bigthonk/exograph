@@ -3,20 +3,21 @@
 // dialog. Every write is the composer's: CaptureForm runs `useComposer`, and a step left
 // without saving ends its write session with nothing written.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { ApiError } from '../api/client';
-import type { AppendResult } from '../api/generated';
+import type { AppendResult, Session } from '../api/generated';
 import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { ServerError } from '../components/RetryLater';
 import { LoadingState } from '../components/states';
+import { REASON_NOT_A_PERSON, writeGate } from '../inspector/gate';
 import { newNoteBlocked } from '../inspector/new-note';
 import { useAsOf } from '../inspector/useAsOf';
 import type { ComposeRequest } from '../provenance';
-import { CaptureForm } from './CaptureForm';
+import { CaptureForm, type FormHandle } from './CaptureForm';
 import type { CaptureRequest } from './capture-request';
 import { Choice } from './Choice';
 import { FindMemory } from './FindMemory';
@@ -24,15 +25,23 @@ import { loadComposeRequest, type LinePlace } from './request';
 import { SavedMemory } from './SavedMemory';
 
 type Step =
-  | { at: 'add'; key: number }
-  | { at: 'find' }
+  | { at: 'add' }
+  /** `kept`: a memory being added waits behind the search. */
+  | { at: 'find'; kept: boolean }
   | { at: 'load'; line: LinePlace }
   | { at: 'correct'; request: ComposeRequest }
   | { at: 'saved'; result: AppendResult; from: ComposeRequest; title: string };
 
 function firstStep(request: CaptureRequest): Step {
-  if (request.mode === 'add') return { at: 'add', key: 0 };
-  return request.line ? { at: 'load', line: request.line } : { at: 'find' };
+  if (request.mode === 'add') return { at: 'add' };
+  return request.line ? { at: 'load', line: request.line } : { at: 'find', kept: false };
+}
+
+/** Why nothing can be captured now: anywhere, or in the vault of the line to correct. */
+function blockedNow(session: Session, asOf: string | undefined, vault: string | undefined) {
+  if (vault === undefined) return newNoteBlocked(session, asOf);
+  const gate = writeGate(session, vault, asOf);
+  return gate.open ? undefined : gate.hidden ? REASON_NOT_A_PERSON : gate.reason;
 }
 
 const MODES = [
@@ -50,36 +59,47 @@ export default function QuickCapture({
   const session = useReadySession();
   const [params] = useSearchParams();
   const { asOf } = useAsOf(params.get('as_of') ?? undefined);
-  // Decided once, on opening: only a person, at Now, with a vault to write to.
-  const [blocked] = useState(() => newNoteBlocked(session, asOf));
+  // Only a person, at Now, in a vault they can write to. A capture that opened stays open
+  // with its draft when this changes, and its form holds Save back.
+  const blocked = blockedNow(
+    session,
+    asOf,
+    request.mode === 'correct' ? request.line?.vault : undefined,
+  );
+  const [openedBlocked] = useState(blocked !== undefined);
   const [step, setStep] = useState<Step>(() => firstStep(request));
   // The words typed so far go along when the person finds they meant to correct: into
   // the search, and into the correction. Search words alone are never a draft.
   const [words, setWords] = useState('');
   const [query, setQuery] = useState('');
-  const first = useRef<HTMLElement>(null);
-  // Set by the form once its line was sent: the answer decides, so nothing closes it.
-  const sent = useRef(false);
-  const onSent = useCallback((on: boolean) => {
-    sent.current = on;
-  }, []);
+  const addField = useRef<HTMLElement>(null);
+  const findField = useRef<HTMLElement>(null);
+  const correctField = useRef<HTMLElement>(null);
+  // The form shown, or kept behind the search: there is one at a time.
+  const form = useRef<FormHandle>(null);
 
+  // Every way out asks the form first: once its line was sent, the answer decides.
   const close = () => {
-    if (!sent.current) onClose();
+    if (form.current?.cancel() ?? true) onClose();
   };
   const choose = (line: LinePlace) => {
     setStep({ at: 'load', line });
   };
-  const add = () => {
-    setStep((s) => ({ at: 'add', key: s.at === 'add' ? s.key + 1 : 0 }));
+  const saved = (result: AppendResult, from: ComposeRequest, title: string) => {
+    setStep({ at: 'saved', result, from, title });
   };
 
   const title =
     step.at === 'saved' ? 'Memory saved' : step.at === 'add' ? 'Add a memory' : 'Correct a memory';
 
   return (
-    <Dialog title={title} onClose={close} width="max-w-[640px]" initialFocus={first}>
-      {blocked !== undefined ? (
+    <Dialog
+      title={title}
+      onClose={close}
+      width="max-w-[640px]"
+      initialFocus={request.mode === 'add' ? addField : findField}
+    >
+      {openedBlocked && blocked !== undefined ? (
         <div className="flex flex-col gap-4 px-6 pt-2 pb-6">
           <p className="text-md text-fg-muted">{blocked}</p>
           <div>
@@ -96,41 +116,42 @@ export default function QuickCapture({
                 options={MODES}
                 value={step.at === 'add' ? 'add' : 'correct'}
                 onChange={(mode) => {
-                  if (sent.current) return;
-                  if (mode === 'add') add();
-                  else {
-                    if (words.trim() !== '') setQuery(words);
-                    setStep({ at: 'find' });
-                  }
+                  if (form.current?.saving()) return;
+                  if (mode === 'correct' && words.trim() !== '') setQuery(words);
+                  setStep(mode === 'add' ? { at: 'add' } : { at: 'find', kept: true });
                 }}
               />
             </div>
           ) : null}
-          {step.at === 'add' ? (
-            <CaptureForm
-              key={step.key}
-              request={{
-                kind: 'new',
-                vault: session.vaults.write[0] ?? '',
-                note: '',
-                title: '',
-                checksum: '',
-              }}
-              words={words}
-              onWords={setWords}
-              first={first}
-              onSent={onSent}
-              onSaved={(result, from, noteTitle) => {
-                setStep({ at: 'saved', result, from, title: noteTitle });
-              }}
-              onCancel={close}
-            />
+          {step.at === 'add' || (step.at === 'find' && step.kept) ? (
+            // Kept behind the search, so coming back finds every field as it was.
+            <div
+              hidden={step.at !== 'add'}
+              className={step.at === 'add' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
+            >
+              <CaptureForm
+                request={{
+                  kind: 'new',
+                  vault: session.vaults.write[0] ?? '',
+                  note: '',
+                  title: '',
+                  checksum: '',
+                }}
+                words={words}
+                onWords={setWords}
+                first={addField}
+                handle={form}
+                asOf={asOf}
+                onSaved={saved}
+                onCancel={close}
+              />
+            </div>
           ) : null}
           {step.at === 'find' ? (
             <FindMemory
               query={query}
               onQuery={setQuery}
-              first={first}
+              first={findField}
               onChoose={choose}
               onCancel={close}
             />
@@ -150,12 +171,11 @@ export default function QuickCapture({
               request={step.request}
               words={words}
               onWords={setWords}
-              first={first}
-              onSent={onSent}
+              first={correctField}
+              handle={form}
+              asOf={asOf}
               onCorrect={choose}
-              onSaved={(result, from, noteTitle) => {
-                setStep({ at: 'saved', result, from, title: noteTitle });
-              }}
+              onSaved={saved}
               onCancel={close}
             />
           ) : null}
@@ -171,7 +191,7 @@ export default function QuickCapture({
               }}
               onAdd={() => {
                 setWords('');
-                add();
+                setStep({ at: 'add' });
               }}
             />
           ) : null}

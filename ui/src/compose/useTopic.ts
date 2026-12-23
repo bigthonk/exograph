@@ -4,8 +4,9 @@
 
 import { useEffect, useState } from 'react';
 
-import { ApiError } from '../api/client';
+import { ApiError, type ApiClient } from '../api/client';
 import { useApi } from '../app/session-context';
+import { noteTitle, textByLine } from '../provenance';
 import { topicPath, topicProblem } from './plain';
 
 export const TOPIC_DEBOUNCE_MS = 250;
@@ -18,6 +19,55 @@ export type Topic =
   /** The title names several notes: the person picks one. */
   | { state: 'several'; notes: string[] }
   | { state: 'failed'; message: string };
+
+/** How many topics may share the start of a path before the person is asked for another. */
+const MAX_NAMESAKES = 9;
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+async function lookUp(
+  api: ApiClient,
+  vault: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<Topic> {
+  /** The note at a path or with a title, and its title; undefined when there is none. */
+  const find = async (note: string, max_lines: number) => {
+    try {
+      const read = await api.call(
+        'read',
+        { vault, note, verbosity: 'concise', max_lines },
+        { signal },
+      );
+      if (!('note' in read.loc)) throw new Error('The server answered with something else.');
+      return { note: read.loc.note, title: noteTitle(textByLine(read), read.loc.note) };
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'not_found') return undefined;
+      throw error;
+    }
+  };
+  try {
+    const named = await find(name, 1);
+    if (named) return { state: 'found', note: named.note };
+    if (name.endsWith('.md')) return { state: 'found', note: name };
+    // No note has this title, as far as the index knows. The path made from it may be
+    // taken: by this topic, written a moment ago, or by another that makes the same path.
+    for (let nth = 1; nth <= MAX_NAMESAKES; nth += 1) {
+      const path = topicPath(name, nth) ?? '';
+      const there = await find(path, 40);
+      if (!there || same(there.title, name)) return { state: 'found', note: path };
+    }
+    return { state: 'failed', message: 'Too many topics have a name like this: choose another.' };
+  } catch (error) {
+    const several =
+      error instanceof ApiError && error.code === 'ambiguous'
+        ? (error.body?.error.candidates ?? []).flatMap((l) => ('note' in l ? [l.note] : []))
+        : [];
+    return several.length > 0
+      ? { state: 'several', notes: several }
+      : { state: 'failed', message: error instanceof Error ? error.message : String(error) };
+  }
+}
 
 export function useTopic(
   vault: string,
@@ -34,44 +84,10 @@ export function useTopic(
   useEffect(() => {
     if (!wanted) return;
     const controller = new AbortController();
-    const settle = (found: Topic) => {
-      if (!controller.signal.aborted) setSettled({ key, topic: found });
-    };
     const timer = window.setTimeout(() => {
-      api
-        .call(
-          'read',
-          { vault, note: name, verbosity: 'concise', max_lines: 1 },
-          { signal: controller.signal },
-        )
-        .then(
-          (read) => {
-            settle(
-              'note' in read.loc
-                ? { state: 'found', note: read.loc.note }
-                : { state: 'failed', message: 'The server answered with something else.' },
-            );
-          },
-          (error: unknown) => {
-            const code = error instanceof ApiError ? error.code : undefined;
-            if (code === 'not_found') {
-              settle({ state: 'found', note: topicPath(name) ?? '' });
-              return;
-            }
-            const several =
-              error instanceof ApiError && code === 'ambiguous'
-                ? (error.body?.error.candidates ?? []).flatMap((l) => ('note' in l ? [l.note] : []))
-                : [];
-            settle(
-              several.length > 0
-                ? { state: 'several', notes: several }
-                : {
-                    state: 'failed',
-                    message: error instanceof Error ? error.message : String(error),
-                  },
-            );
-          },
-        );
+      void lookUp(api, vault, name, controller.signal).then((found) => {
+        if (!controller.signal.aborted) setSettled({ key, topic: found });
+      });
     }, TOPIC_DEBOUNCE_MS);
     return () => {
       window.clearTimeout(timer);

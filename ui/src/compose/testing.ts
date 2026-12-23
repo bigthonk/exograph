@@ -260,7 +260,9 @@ export function fakeMemory(seed: Record<string, { title: string; lines: string[]
   const find = (vault: string, named: string): [string, MemoryNote] | undefined =>
     [...notes].find(
       ([key, note]) =>
-        key === `${vault}\n${named}` || (key.startsWith(`${vault}\n`) && note.title === named),
+        key === `${vault}\n${named}` ||
+        // As the server matches a title: whole, in any case.
+        (key.startsWith(`${vault}\n`) && note.title.toLowerCase() === named.toLowerCase()),
     );
   const obs = (key: string, index: number): ObsLine => {
     const [vault = '', path = ''] = key.split('\n');

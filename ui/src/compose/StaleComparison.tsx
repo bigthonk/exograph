@@ -5,7 +5,8 @@ import { useId } from 'react';
 
 import { LineText, parseLine } from '../provenance';
 import { plainText } from './plain';
-import { alreadyWritten, replacedMeanwhile, type NoteChange } from './note-change';
+import { holdsSameWords, replacedMeanwhile } from './note-change';
+import type { DraftChange } from './useComposer';
 
 /** The most changed lines listed under each heading; the rest are counted. */
 const MAX_SHOWN = 20;
@@ -61,7 +62,7 @@ export function StaleComparison({
   lineId,
   plain = false,
 }: {
-  change: NoteChange;
+  change: DraftChange;
   /** The draft: its category, and its text as it would be sent. */
   category: string;
   text: string;
@@ -71,7 +72,7 @@ export function StaleComparison({
   plain?: boolean;
 }) {
   const id = useId();
-  const written = alreadyWritten(change, category.trim(), text);
+  const written = holdsSameWords(change, category.trim(), text);
   const replaced = !written && lineId !== undefined && replacedMeanwhile(change, lineId);
   return (
     <section
@@ -83,14 +84,15 @@ export function StaleComparison({
       </h3>
       {written ? (
         <p className="text-fg">
-          The note already holds what you wrote, so an earlier try may have gone through. Saving
-          again writes it a second time.
+          {change.when === 'lost'
+            ? 'The note now holds a line with these words, so your earlier try may have gone through. Saving again writes them a second time.'
+            : 'The note now holds a line with these words already. Saving again writes them a second time.'}
         </p>
       ) : null}
       {replaced ? (
         <p className="text-fg">
-          The line you are replacing was already replaced by somebody. Saving again adds a second
-          replacement.
+          The line you are replacing was already replaced. Saving{' '}
+          {change.when === 'opened' ? '' : 'again '}adds a second replacement.
         </p>
       ) : null}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -101,7 +103,7 @@ export function StaleComparison({
             <p className="text-fg-muted">
               {change.complete
                 ? 'No line was added or removed: only the order or the spacing changed.'
-                : 'No change in the part of the note that could be read.'}
+                : 'The note changed, but part of it could not be read, so not every change is known.'}
             </p>
           ) : change.complete ? null : (
             <p className="text-sm text-fg-muted">
@@ -110,7 +112,9 @@ export function StaleComparison({
           )}
         </div>
         <div className="min-w-0">
-          <h4 className="text-sm font-medium text-fg-muted">Your draft, not saved</h4>
+          <h4 className="text-sm font-medium text-fg-muted">
+            {change.when === 'lost' ? 'Your draft' : 'Your draft, not saved'}
+          </h4>
           <p className="mt-1 border-s-2 border-accent ps-2 break-words">
             <LineText text={plain ? plainText(`- [${category}] ${text}`) : text.trim() || '…'} />
           </p>

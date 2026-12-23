@@ -116,11 +116,13 @@ export function FindMemory({
         : answer.error
           ? ''
           : [
-              current.length === 0
-                ? 'No current memory you can change holds these words.'
-                : answer.partial
-                  ? 'No memory holds every word. These hold the most:'
-                  : `${String(current.length)} found.`,
+              current.length === 0 && answer.more
+                ? `None of the first ${String(lines.length)} is a current memory.`
+                : current.length === 0
+                  ? 'No current memory you can change holds these words.'
+                  : answer.partial
+                    ? 'No memory holds every word. These hold the most:'
+                    : `${String(current.length)} found.`,
               answer.more ? 'There are more: add a word to narrow them.' : '',
               replaced > 0
                 ? `${String(replaced)} already replaced ${replaced === 1 ? 'is' : 'are'} not listed.`

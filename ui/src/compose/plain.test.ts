@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { alreadyWritten, noteChange, replacedMeanwhile } from './note-change';
+import { holdsSameWords, noteChange, replacedMeanwhile } from './note-change';
 import {
   draftText,
   oneLine,
@@ -71,7 +71,7 @@ describe('what changed in a note', () => {
   const read = (...lines: string[]) => ({ text: lines.join('\n'), complete: true });
 
   it('counts lines, so a moved line is no change and a repeated one is', () => {
-    expect(noteChange(read('a', 'b'), read('b', 'a\r', ''))).toEqual({
+    expect(noteChange(read('a', 'b'), read('b', '', 'a\r'))).toEqual({
       added: [],
       removed: [],
       complete: true,
@@ -80,14 +80,29 @@ describe('what changed in a note', () => {
       added: ['a'],
       removed: ['b'],
     });
-    expect(noteChange({ text: 'a', complete: false }, read('a')).complete).toBe(false);
+  });
+
+  it('claims nothing a part it could not read may hold', () => {
+    const part = (...lines: string[]) => ({ ...read(...lines), complete: false });
+    // The later text stops early: what it lacks is not gone. What it holds is new.
+    expect(noteChange(read('a', 'b'), part('a', 'c'))).toEqual({
+      added: ['c'],
+      removed: [],
+      complete: false,
+    });
+    // The earlier text stopped early: what it lacked is not new.
+    expect(noteChange(part('a', 'c'), read('a', 'b'))).toEqual({
+      added: [],
+      removed: ['c'],
+      complete: false,
+    });
   });
 
   it('knows the draft’s own line, and a rival replacement', () => {
     const text = draftText('The launch is on Friday', TARGET);
     const mine = noteChange(read('a'), read('a', line(text, 'supersedes')));
-    expect(alreadyWritten(mine, 'supersedes', text)).toBe(true);
-    expect(alreadyWritten(mine, 'decision', text)).toBe(false);
+    expect(holdsSameWords(mine, 'supersedes', text)).toBe(true);
+    expect(holdsSameWords(mine, 'decision', text)).toBe(false);
     expect(replacedMeanwhile(mine, ID)).toBe(true);
     expect(replacedMeanwhile(mine, '000000000000')).toBe(false);
   });

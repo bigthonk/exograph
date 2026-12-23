@@ -2,9 +2,11 @@
 // corrects it, sees who and where before saving, and gets a link back. The story is
 // synthetic: a launch date that moves from Thursday to Friday.
 
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { useEffect } from 'react';
+import { useLocation, useNavigate, type NavigateFunction } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import type { Session } from '../api/generated';
@@ -391,8 +393,330 @@ describe('a stale edit', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
     await user.click(save());
     const comparison = await screen.findByRole('region', { name: 'What changed' });
-    expect(comparison).toHaveTextContent('already holds what you wrote');
+    expect(comparison).toHaveTextContent('your earlier try may have gone through');
     expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
+  });
+});
+
+/** Lets the page's clock run past what the server keeps an idle session for. */
+function idle() {
+  const now = Date.now();
+  vi.spyOn(Date, 'now').mockReturnValue(now + 5 * 60 * 1000);
+}
+
+/** Holds back every call of `op` made from now on, until the returned function is called. */
+function hold(memory: Memory, op: 'read' | 'append') {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const real = memory.transport[op].bind(memory.transport) as (...args: unknown[]) => unknown;
+  let held = 0;
+  (memory.transport as unknown as Record<string, unknown>)[op] = async (...args: unknown[]) => {
+    held += 1;
+    await gate;
+    return real(...args);
+  };
+  return { release, held: () => held };
+}
+
+async function fillAdd(user: ReturnType<typeof userEvent.setup>, topic = 'Launch date') {
+  run('capture.add');
+  const text = await screen.findByLabelText('What should be remembered?');
+  await user.type(text, 'The launch is on Friday');
+  await user.type(screen.getByLabelText('Topic'), topic);
+  await user.type(screen.getByLabelText('Where or when was this said?'), 'release review');
+  await waitFor(() => {
+    expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent(
+      /New topic: |Added to: /,
+    );
+  });
+  await ready();
+  return text;
+}
+
+describe('what was confirmed is what is sent', () => {
+  it('nothing on the form changes while a save prepares or waits', async () => {
+    const memory = fakeMemory();
+    const { user } = setup(memory);
+    const text = await fillAdd(user);
+    idle();
+    const read = hold(memory, 'read');
+    const append = hold(memory, 'append');
+    await user.click(save());
+    await waitFor(() => {
+      expect(read.held()).toBe(1);
+    });
+    // The note is being read again: another vault now would publish a private memory.
+    await user.selectOptions(screen.getByLabelText('Who can see it'), 'team/launch');
+    await user.type(screen.getByLabelText('Topic'), ' two');
+    await user.click(screen.getByRole('radio', { name: 'Fact' }));
+    await user.click(screen.getByRole('radio', { name: 'Correct a memory' }));
+    read.release();
+    await waitFor(() => {
+      expect(append.held()).toBe(1);
+    });
+    await user.type(text, ' at noon');
+    expect(text).toHaveValue('The launch is on Friday');
+    append.release();
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+    expect(memory.transport.appends()).toHaveLength(1);
+    expect(memory.transport.appends()[0]?.args).toMatchObject({
+      vault: VAULT,
+      note: NOTE,
+      title: 'Launch date',
+      observations: [{ category: 'decision', text: 'The launch is on Friday' }],
+    });
+  });
+
+  it('Enter alone in a field saves nothing', async () => {
+    const memory = fakeMemory();
+    const { user } = setup(memory);
+    await fillAdd(user);
+    await user.type(screen.getByLabelText('Where or when was this said?'), '{Enter}');
+    expect(screen.getByRole('dialog', { name: 'Add a memory' })).toBeInTheDocument();
+    expect(memory.transport.appends()).toEqual([]);
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+  });
+
+  it('a key held down does not answer the comparison', async () => {
+    const memory = fakeMemory(SEED);
+    const { user } = setup(memory);
+    const text = await draftFriday(user);
+    memory.rival(VAULT, NOTE, THURSDAY.replace('Thursday', 'Monday'));
+    fireEvent.keyDown(text, { key: 'Enter', ctrlKey: true });
+    await screen.findByRole('region', { name: 'What changed' });
+    fireEvent.keyDown(text, { key: 'Enter', ctrlKey: true, repeat: true });
+    expect(save()).toHaveTextContent('Save');
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
+    fireEvent.keyDown(text, { key: 'Enter', ctrlKey: true });
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+  });
+});
+
+describe('a memory replaced before the form could save', () => {
+  it('shows a replacement written between opening the line and reading its note', async () => {
+    const memory = fakeMemory(SEED);
+    const old = memory.idOf('Thursday');
+    const open = memory.transport.open.bind(memory.transport);
+    let raced = false;
+    memory.transport.open = () => {
+      if (!raced) {
+        raced = true;
+        memory.rival(
+          VAULT,
+          NOTE,
+          `- [supersedes] The launch is on Monday, replacing [[Launch date#^${old}]] #stated (by:bob@5e6f7a8b 2026-12-18) (2026-12-18)`,
+        );
+      }
+      return open();
+    };
+    const { user } = setup(memory);
+    const text = await draftFriday(user);
+    // Before any Save: the replacement, and what saving would do now.
+    const comparison = screen.getByRole('region', { name: 'What changed' });
+    expect(comparison).toHaveTextContent('The launch is on Monday');
+    expect(comparison).toHaveTextContent('Saving adds a second replacement');
+    expect(screen.getByRole('alert')).toHaveTextContent('replaced before you opened it');
+    expect(text).toHaveValue('The launch is on Friday');
+    expect(memory.transport.appends()).toEqual([]);
+    await user.click(save());
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+  });
+});
+
+describe('a save that got no answer', () => {
+  it('is still doubted after another topic was looked at', async () => {
+    const memory = fakeMemory();
+    const write = memory.transport.append.bind(memory.transport);
+    let lost = false;
+    memory.transport.append = async (args, session) => {
+      const result = await write(args, session);
+      if (lost) return result;
+      lost = true;
+      throw new ApiError(0, 'network', 'The Exograph server could not be reached.');
+    };
+    const { user } = setup(memory);
+    await fillAdd(user);
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
+    const topic = screen.getByLabelText('Topic');
+    const preview = screen.getByRole('region', { name: 'Preview' });
+    await user.clear(topic);
+    await user.type(topic, 'Other');
+    await waitFor(() => {
+      expect(preview).toHaveTextContent('New topic: Other');
+    });
+    await user.clear(topic);
+    await user.type(topic, 'Launch date');
+    await waitFor(() => {
+      expect(preview).toHaveTextContent('Added to: Launch date');
+    });
+    await ready();
+    await user.click(save());
+    const comparison = await screen.findByRole('region', { name: 'What changed' });
+    expect(comparison).toHaveTextContent('your earlier try may have gone through');
+    // Not known, so not said to be unsaved.
+    expect(comparison).not.toHaveTextContent('not saved');
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(1);
+    await user.click(save());
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
+  });
+});
+
+describe('a topic another one shares its path with', () => {
+  it('gets a note of its own, while its own fresh note is found by title', async () => {
+    const memory = fakeMemory({
+      [`${VAULT}\nnotes/c.md`]: { title: 'C', lines: [THURSDAY] },
+    });
+    const { user } = setup(memory);
+    await fillAdd(user, 'C++');
+    expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent('New topic: C++');
+    await user.click(save());
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+    expect(memory.lines(VAULT, 'notes/c.md')).toEqual([THURSDAY]);
+    expect(memory.lines(VAULT, 'notes/c-2.md')).toHaveLength(1);
+
+    // The index has not listed the new note yet: its title finds nothing.
+    const call = memory.api.call.bind(memory.api);
+    memory.api.call = (tool, args, options) =>
+      tool === 'read' && 'note' in args && args.note === 'C++'
+        ? Promise.reject(new ApiError(404, 'not_found', 'no note'))
+        : call(tool, args, options);
+    await user.click(screen.getByRole('button', { name: 'Add another' }));
+    await user.type(await screen.findByLabelText('What should be remembered?'), 'More');
+    await user.type(screen.getByLabelText('Topic'), 'C++');
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent('Added to: C++');
+    });
+  });
+});
+
+describe('a draft', () => {
+  it('waits whole behind the search, and comes back', async () => {
+    const memory = fakeMemory();
+    const { user } = setup(memory);
+    await fillAdd(user);
+    await user.selectOptions(screen.getByLabelText('Who can see it'), 'team/launch');
+    await user.click(screen.getByRole('radio', { name: 'Fact' }));
+    await user.click(screen.getByRole('radio', { name: 'Correct a memory' }));
+    await screen.findByLabelText('Which memory is wrong?');
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'Add a memory' }));
+    expect(screen.getByLabelText('What should be remembered?')).toHaveValue(
+      'The launch is on Friday',
+    );
+    expect(screen.getByLabelText('Topic')).toHaveValue('Launch date');
+    expect(screen.getByLabelText('Who can see it')).toHaveValue('team/launch');
+    expect(screen.getByRole('radio', { name: 'Fact' })).toBeChecked();
+    expect(screen.getByLabelText('Where or when was this said?')).toHaveValue('release review');
+  });
+
+  it('is kept, and held back, when the page moves to a past date', async () => {
+    const memory = fakeMemory(SEED);
+    let go: NavigateFunction = () => undefined;
+    const Move = () => {
+      const navigate = useNavigate();
+      useEffect(() => {
+        go = navigate;
+      });
+      return null;
+    };
+    const user = userEvent.setup();
+    render(
+      signedIn(
+        <>
+          <Move />
+          <CaptureHost />
+        </>,
+        { api: memory.api, transport: memory.transport, session: ALICE, path: '/atlas' },
+      ),
+    );
+    const text = await draftFriday(user);
+    act(() => {
+      void go('/atlas?as_of=2026-12-01');
+    });
+    expect(save()).toHaveAccessibleDescription(/Return to Now to write/);
+    await user.click(save());
+    expect(memory.transport.appends()).toEqual([]);
+    expect(text).toHaveValue('The launch is on Friday');
+  });
+});
+
+describe('an error of the server', () => {
+  it('that names a field is linked to the control it is fixed at', async () => {
+    const memory = fakeMemory(SEED);
+    memory.transport.append = () => {
+      const message = 'the line is not valid';
+      return Promise.reject(
+        new ApiError(400, 'invalid_line', message, {
+          error: { code: 'invalid_line', message, reason: 'unsourced: too vague' },
+        }),
+      );
+    };
+    const { user } = setup(memory);
+    await draftFriday(user);
+    await user.click(save());
+    const alert = await screen.findByRole('alert');
+    await user.click(within(alert).getByRole('link', { name: 'unsourced: too vague' }));
+    expect(screen.getByLabelText('Where or when was this said?')).toHaveFocus();
+  });
+
+  it('about the source list is not an empty list, and can be tried again', async () => {
+    const memory = fakeMemory();
+    const get = memory.api.get.bind(memory.api);
+    let failing = true;
+    memory.api.get = (route, query, options) =>
+      failing ? Promise.reject(new ApiError(503, 'refused', 'busy')) : get(route, query, options);
+    const { user } = setup(memory);
+    run('capture.add');
+    await user.click(await screen.findByRole('radio', { name: 'It is written in a source' }));
+    expect(screen.queryByText(/No source documents/)).not.toBeInTheDocument();
+    failing = false;
+    await user.click(await screen.findByRole('button', { name: 'List them again' }));
+    expect(await screen.findByLabelText('Source')).toBeInTheDocument();
+  });
+});
+
+describe('the link of a saved memory', () => {
+  it('opens the note afresh, with the write handed over, where it is already shown', async () => {
+    const memory = fakeMemory(SEED);
+    const seen: Array<{ search: string; state: unknown }> = [];
+    const Watch = () => {
+      const location = useLocation();
+      useEffect(() => {
+        seen.push({ search: location.search, state: location.state as unknown });
+      }, [location]);
+      return null;
+    };
+    const user = userEvent.setup();
+    const path = '/inspect?vault=person%2Falice&note=notes%2Flaunch-date.md';
+    render(
+      signedIn(
+        <>
+          <Watch />
+          <CaptureHost />
+        </>,
+        { api: memory.api, transport: memory.transport, session: ALICE, path },
+      ),
+    );
+    await draftFriday(user);
+    await user.click(save());
+    await user.click(await screen.findByRole('link', { name: 'Open this memory' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    // Left first: the inspector keeps what it read for as long as it shows one note.
+    expect(seen.map((l) => l.search)).toEqual([
+      expect.stringContaining('note='),
+      '',
+      expect.stringContaining(`line=${memory.idOf('Friday')}`),
+    ]);
+    expect(seen.at(-1)?.state).toMatchObject({
+      appended: { note: NOTE, written: [{ line_id: memory.idOf('Friday') }] },
+    });
   });
 });
 
@@ -432,6 +756,22 @@ describe('cancellation', () => {
     await user.keyboard('{Escape}');
     expect(screen.getByRole('dialog', { name: 'Correct a memory' })).toBeInTheDocument();
     go();
+    expect(await screen.findByRole('dialog', { name: 'Memory saved' })).toBeInTheDocument();
+  });
+});
+
+describe('a line already on its way', () => {
+  it('is not left behind by an Escape in the same moment', async () => {
+    const memory = fakeMemory(SEED);
+    const write = memory.transport.append.bind(memory.transport);
+    memory.transport.append = (args, session) => {
+      // Before React has drawn anything about the send.
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+      return write(args, session);
+    };
+    const { user } = setup(memory);
+    await draftFriday(user);
+    await user.click(save());
     expect(await screen.findByRole('dialog', { name: 'Memory saved' })).toBeInTheDocument();
   });
 });
@@ -489,6 +829,17 @@ describe('who may capture', () => {
     setup(fakeMemory(), { session: agent });
     run('capture.add');
     expect(await screen.findByRole('dialog')).toHaveTextContent('Only a person signed in');
+  });
+
+  it('is asked of the vault a line is in, not of the first one', async () => {
+    const memory = fakeMemory({ 'org\nnotes/a.md': { title: 'A', lines: [THURSDAY] } });
+    setup(memory);
+    const line = { vault: 'org', note: 'notes/a.md', line_id: memory.idOf('Thursday') };
+    act(() => {
+      requestCapture({ mode: 'correct', line });
+    });
+    expect(await screen.findByRole('dialog')).toHaveTextContent('You can read this vault');
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
 
   it('says when no host is mounted to take the request', () => {

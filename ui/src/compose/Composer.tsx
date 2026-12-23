@@ -205,7 +205,8 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
   const keyDown = (event: KeyboardEvent<HTMLFormElement>) => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      void submit();
+      // A key held down must not answer a comparison nobody has read yet.
+      if (!event.repeat) void submit();
     }
   };
 

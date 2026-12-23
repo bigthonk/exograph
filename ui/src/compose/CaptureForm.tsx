@@ -6,6 +6,7 @@
 import {
   useEffect,
   useId,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -19,6 +20,7 @@ import { useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Kbd } from '../components/Kbd';
 import { modKeyLabel } from '../components/keys';
+import { REASON_NOT_A_PERSON, writeGate } from '../inspector/gate';
 import {
   AuthorChip,
   ProvenanceChip,
@@ -44,6 +46,7 @@ import {
   KINDS,
   basisOf,
   draftText,
+  kindName,
   placeText,
   plainProblem,
   plainText,
@@ -84,6 +87,14 @@ interface Problem {
   message: string;
 }
 
+/** What the dialog around a form may ask of it, answered at once, not after a render. */
+export interface FormHandle {
+  /** Ends the write session with nothing written; false once the line was sent. */
+  cancel: () => boolean;
+  /** A save is running, sent or not. */
+  saving: () => boolean;
+}
+
 /** The composer's draft, as quick capture opens it: the person's words, plainly known. */
 function startWith(request: ComposeRequest, words: string) {
   return (draft: Draft): Draft => ({
@@ -103,7 +114,8 @@ export function CaptureForm({
   words: carried,
   onWords,
   first,
-  onSent,
+  handle,
+  asOf,
   onSaved,
   onCorrect,
   onCancel,
@@ -113,11 +125,13 @@ export function CaptureForm({
   words: string;
   onWords: (words: string) => void;
   first: RefObject<HTMLElement | null>;
-  /** The line was sent, or its answer came. */
-  onSent: (sent: boolean) => void;
+  handle: RefObject<FormHandle | null>;
+  /** The date the page shows: nothing is written while it is a past one. */
+  asOf: string | undefined;
   onSaved: (result: AppendResult, from: ComposeRequest, title: string) => void;
   /** Corrects another line instead: the one that replaced this one. */
   onCorrect?: (line: LinePlace) => void;
+  /** Closes the dialog, unless `handle` says it must stay. */
   onCancel: () => void;
 }) {
   const session = useReadySession();
@@ -145,12 +159,11 @@ export function CaptureForm({
   useEffect(() => {
     if (focusSummary > 0) summaryRef.current?.focus();
   }, [focusSummary]);
-  useEffect(() => {
-    onSent(sent);
-    return () => {
-      onSent(false);
-    };
-  }, [onSent, sent]);
+  // Set before the first await, so a double click or a second Cmd+Enter sends nothing,
+  // and nothing on the form changes under a save.
+  const sending = useRef(false);
+  const { cancel } = composer;
+  useImperativeHandle(handle, () => ({ cancel, saving: () => sending.current }), [cancel]);
 
   // The note the topic names goes into the draft, and the composer reads it in its
   // write session. While the topic is looked up the draft names no note, so nothing can
@@ -159,7 +172,10 @@ export function CaptureForm({
   const path =
     found.state === 'found'
       ? found.note
-      : found.state === 'several' && picked?.topic === named && picked.vault === draft.vault
+      : found.state === 'several' &&
+          picked?.topic === named &&
+          picked.vault === draft.vault &&
+          found.notes.includes(picked.note)
         ? picked.note
         : '';
   useEffect(() => {
@@ -203,12 +219,15 @@ export function CaptureForm({
   }, [draft, target, isNew, named, found.state, path]);
 
   // Said beside Save while it is held back: what is still needed, once there are words.
+  const gate = writeGate(session, draft.vault, asOf);
+  const closed = gate.open ? undefined : gate.hidden ? REASON_NOT_A_PERSON : gate.reason;
   const waiting =
-    phase === 'opening'
+    closed ??
+    (phase === 'opening'
       ? 'Getting ready…'
       : openProblem
         ? 'Nothing can be saved yet. Try again above.'
-        : problems.find((p) => p.control === 'basis')?.message;
+        : problems.find((p) => p.control === 'basis')?.message);
   const shown = attempted ? problems : [];
   const serverControl = writeProblem?.field ? CONTROL[writeProblem.field] : undefined;
   const of = (control: Control) => [
@@ -227,18 +246,24 @@ export function CaptureForm({
       </ul>
     ) : null;
 
+  /** The control a problem is fixed at: for how it is known, the field now shown. */
+  const fieldId = (control: Control) =>
+    control !== 'basis'
+      ? id(control)
+      : draft.evidence === 'unsourced'
+        ? id('where')
+        : draft.evidence === 'sources' && listing.sources.length > 0
+          ? id('source')
+          : id('basis');
+
   const type = (next: string) => {
+    if (sending.current) return;
     setWords(next);
     onWords(next);
     setDraft((d) => ({ ...d, text: draftText(next, target) }));
   };
-  const cancel = () => {
-    if (composer.cancel()) onCancel();
-  };
-  // Set before the first await, so a double click or a second Cmd+Enter sends nothing.
-  const sending = useRef(false);
   const submit = async () => {
-    if (phase !== 'ready' || sending.current) return;
+    if (phase !== 'ready' || sending.current || closed !== undefined) return;
     setAttempted(true);
     if (openProblem || problems.length > 0) {
       setFocusSummary((n) => n + 1);
@@ -266,13 +291,27 @@ export function CaptureForm({
   const summary = openProblem
     ? openProblem.summary
     : change
-      ? 'The note changed since you opened it, so this was not saved. Your draft is kept: compare, then save again.'
+      ? {
+          opened: 'This memory was replaced before you opened it. Compare before you save.',
+          stale:
+            'The note changed since you opened it, so this was not saved. Your draft is kept: compare, then save again.',
+          lost: 'Your earlier try got no answer, and the note has changed since. Nothing more was sent. Your draft is kept: compare before you save again.',
+        }[change.when]
       : writeProblem
         ? writeProblem.summary
         : shown.length > 0
           ? 'Nothing was saved yet:'
           : undefined;
-  const technical = openProblem ?? (change ? undefined : writeProblem);
+  const listed: Problem[] = openProblem
+    ? []
+    : [
+        ...(serverControl && writeProblem && !change
+          ? [{ control: serverControl, message: writeProblem.message }]
+          : []),
+        ...shown,
+      ];
+  // A message that names a field is linked to it above; any other is shown as it came.
+  const technical = openProblem ?? (change || serverControl ? undefined : writeProblem);
   const busy = phase === 'appending';
   const scope = scopeOf(draft.vault);
   const kept = !isNew
@@ -293,12 +332,13 @@ export function CaptureForm({
       onKeyDown={(event: KeyboardEvent<HTMLFormElement>) => {
         if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
           event.preventDefault();
-          void submit();
+          // A key held down must not answer a comparison nobody has read yet.
+          if (!event.repeat) void submit();
         }
       }}
       onSubmit={(event) => {
+        // Enter alone in a field saves nothing: Save, or Cmd+Enter, does (spec 8.4).
         event.preventDefault();
-        void submit();
       }}
     >
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-4 pb-4">
@@ -310,16 +350,16 @@ export function CaptureForm({
             className="rounded-lg border border-danger bg-danger-soft p-4 text-md"
           >
             <p className="font-medium text-fg">{summary}</p>
-            {!openProblem && !writeProblem && shown.length > 0 ? (
+            {listed.length > 0 ? (
               <ul className="mt-2 flex list-disc flex-col gap-1 ps-5">
-                {shown.map((p, i) => (
+                {listed.map((p, i) => (
                   <li key={i}>
                     <a
-                      href={`#${id(p.control)}`}
+                      href={`#${fieldId(p.control)}`}
                       className="text-danger underline underline-offset-2"
                       onClick={(event) => {
                         event.preventDefault();
-                        document.getElementById(id(p.control))?.focus();
+                        document.getElementById(fieldId(p.control))?.focus();
                       }}
                     >
                       {p.message}
@@ -361,6 +401,7 @@ export function CaptureForm({
             <p className="flex flex-wrap items-center gap-2">
               <AuthorChip author={request.line.author} />
               <ProvenanceChip provenance={request.line.provenance} />
+              <span className="text-sm text-fg-muted">{kindName(request.line.category)}</span>
             </p>
             {effective ? (
               <p className="text-sm text-fg-muted">
@@ -399,6 +440,7 @@ export function CaptureForm({
             rows={2}
             spellCheck
             value={words}
+            readOnly={busy}
             placeholder={isNew ? 'The launch is on Friday' : ''}
             className={`${INPUT} h-auto max-h-60 min-h-16 py-2 field-sizing-content`}
             aria-invalid={of('text').length > 0 || undefined}
@@ -434,13 +476,14 @@ export function CaptureForm({
                 id={id('topic')}
                 className={INPUT}
                 value={topic}
+                readOnly={busy}
                 list={id('topics')}
                 placeholder="Launch date"
                 autoComplete="off"
                 aria-invalid={of('topic').length > 0 || undefined}
                 aria-describedby={described('topic', id('topic-hint'))}
                 onChange={(e) => {
-                  setTopic(e.target.value);
+                  if (!sending.current) setTopic(e.target.value);
                 }}
               />
               <datalist id={id('topics')}>
@@ -457,6 +500,7 @@ export function CaptureForm({
                   className={INPUT}
                   value={path}
                   onChange={(e) => {
+                    if (sending.current) return;
                     setPicked({ topic: named, vault: draft.vault, note: e.target.value });
                   }}
                 >
@@ -552,6 +596,7 @@ export function CaptureForm({
                 id={id('where')}
                 className={INPUT}
                 value={draft.unsourced}
+                readOnly={busy}
                 placeholder="planning call, 17 December"
                 autoComplete="off"
                 aria-invalid={of('basis').length > 0 || undefined}
@@ -566,7 +611,7 @@ export function CaptureForm({
           {draft.evidence === 'sources' ? (
             <Sources
               draft={draft}
-              known={listing.sources}
+              listing={listing}
               id={id('source')}
               invalid={of('basis').length > 0}
               describedBy={described('basis')}
@@ -621,13 +666,13 @@ export function CaptureForm({
           <p id={id('waiting')} className="max-w-72 text-end text-sm text-fg-muted">
             {busy ? (sent ? 'Sent: it can no longer be cancelled.' : '') : waiting}
           </p>
-          <Button onClick={cancel} disabled={sent}>
+          <Button onClick={onCancel} disabled={sent}>
             Cancel
           </Button>
           {/* Never `disabled`: it keeps the focus, and Escape, while the write runs. */}
           <Button
-            type="submit"
             variant="primary"
+            onClick={() => void submit()}
             aria-disabled={busy || waiting !== undefined || undefined}
             aria-describedby={busy || waiting !== undefined ? id('waiting') : undefined}
             aria-keyshortcuts="Meta+Enter Control+Enter"
@@ -653,19 +698,20 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 /** The original line's sources to confirm one by one, and one of the vault's to pick. */
 function Sources({
   draft,
-  known,
+  listing,
   id,
   invalid,
   describedBy,
   onChange,
 }: {
   draft: Draft;
-  known: readonly { path: string; title: string }[];
+  listing: ReturnType<typeof useVaultListing>;
   id: string;
   invalid: boolean;
   describedBy: string | undefined;
   onChange: (update: (draft: Draft) => Draft) => void;
 }) {
+  const known = listing.sources;
   const originals = draft.sources.filter((s) => s.original);
   const extra = draft.sources.find((s) => !s.original);
   // A title two sources share would not say which: those are cited by their path.
@@ -730,8 +776,23 @@ function Sources({
             ))}
           </select>
         </div>
+      ) : listing.state === 'failed' ? (
+        <p className="text-sm text-danger">
+          The source documents could not be listed.{' '}
+          <button
+            type="button"
+            className="min-h-8 font-medium underline underline-offset-2"
+            onClick={listing.retry}
+          >
+            List them again
+          </button>
+        </p>
       ) : originals.length === 0 ? (
-        <p className="text-sm text-fg-muted">No source documents are listed for this vault.</p>
+        <p className="text-sm text-fg-muted">
+          {listing.state === 'loading'
+            ? 'Listing the source documents…'
+            : 'No source documents are listed for this vault.'}
+        </p>
       ) : null}
     </div>
   );

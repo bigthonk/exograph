@@ -18,6 +18,8 @@ export interface VaultListing {
   titles: string[];
 }
 
+export type ListingState = 'loading' | 'listed' | 'failed';
+
 const NOTHING: VaultListing = { sources: [], titles: [] };
 
 /** Answers already fetched, by vault, for the life of the tab. */
@@ -32,9 +34,14 @@ export function useVaultSources(vault: string): VaultSource[] {
   return useVaultListing(vault).sources;
 }
 
-export function useVaultListing(vault: string): VaultListing {
+export function useVaultListing(
+  vault: string,
+): VaultListing & { state: ListingState; retry: () => void } {
   const api = useApi();
   const [fetched, setFetched] = useState<{ vault: string; listing: VaultListing } | null>(null);
+  const [tries, setTries] = useState(0);
+  const [failed, setFailed] = useState<string | null>(null);
+  const asked = JSON.stringify([vault, tries]);
 
   useEffect(() => {
     if (vault === '' || cache.has(vault)) return;
@@ -50,13 +57,21 @@ export function useVaultListing(vault: string): VaultListing {
         if (!controller.signal.aborted) setFetched({ vault, listing });
       },
       () => {
-        // No list: the field still takes a typed title, and the server checks it.
+        // No list: the composer's field still takes a typed title, which the server checks.
+        if (!controller.signal.aborted) setFailed(asked);
       },
     );
     return () => {
       controller.abort();
     };
-  }, [api, vault]);
+  }, [api, vault, asked]);
 
-  return cache.get(vault) ?? (fetched?.vault === vault ? fetched.listing : NOTHING);
+  const listing = cache.get(vault) ?? (fetched?.vault === vault ? fetched.listing : undefined);
+  return {
+    ...(listing ?? NOTHING),
+    state: listing ? 'listed' : failed === asked ? 'failed' : 'loading',
+    retry: () => {
+      setTries((n) => n + 1);
+    },
+  };
 }

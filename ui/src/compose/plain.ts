@@ -14,6 +14,12 @@ export const KINDS = [
   ['question', 'Open question'],
 ] as const;
 
+/** What a category is called; one quick capture does not offer keeps its own name. */
+export function kindName(category: string): string {
+  if (category === 'supersedes' || category === 'superseded') return 'Correction';
+  return KINDS.find(([kind]) => kind === category)?.[1] ?? category;
+}
+
 /** Text as one line: every run of whitespace a space, zero-width characters dropped. */
 export function oneLine(text: string): string {
   return text
@@ -56,8 +62,11 @@ export function placeText(at: string): string {
   return at.replace(/^m(?=\d)/, 'message ').replace(/^p\.(?=\d)/, 'page ');
 }
 
-/** The path a new topic's note gets; undefined when the topic has no letter or digit. */
-export function topicPath(topic: string): string | undefined {
+/**
+ * The path a new topic's note gets; undefined when the topic has no letter or digit. The
+ * `nth` is for a path another topic took: `C++` and `C` make the same first one.
+ */
+export function topicPath(topic: string, nth = 1): string | undefined {
   if (topic.endsWith('.md')) return topic;
   const slug = Array.from(
     topic
@@ -69,7 +78,7 @@ export function topicPath(topic: string): string | undefined {
     .slice(0, 80)
     .join('')
     .replace(/-$/, '');
-  return slug === '' ? undefined : `notes/${slug}.md`;
+  return slug === '' ? undefined : `notes/${slug}${nth > 1 ? `-${String(nth)}` : ''}.md`;
 }
 
 /** The title a new topic's note gets: the topic, or the file name of a typed path. */

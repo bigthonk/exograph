@@ -714,12 +714,13 @@ describe('write errors', () => {
     });
     expect(text).toHaveValue(draft);
     expect(onDone).not.toHaveBeenCalled();
-    // A new write session read the note again.
+    // A new write session read the note again; the refused write had left the first open.
     await waitFor(() => {
       expect(transport.calls.map((c) => `${c.op}:${c.session}`)).toEqual([
         'open:s1',
         'read:s1',
         'append:s1',
+        'close:s1',
         'open:s2',
         'read:s2',
       ]);
@@ -889,7 +890,7 @@ describe('write errors', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('reading it again failed');
     expect(alert).not.toHaveTextContent('It has been read again');
-    // s1 ended on the server with its note_append; s2, whose read failed, is ended here.
-    expect(leaked(transport)).toEqual(['s1']);
+    // The server ends a session with a write, not with a refusal: both are ended here.
+    expect(leaked(transport)).toEqual([]);
   });
 });
