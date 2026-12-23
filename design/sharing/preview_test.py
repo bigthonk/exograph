@@ -300,7 +300,8 @@ class ColleagueWhoLeaves(Root):
                      "If a reader leaves the team, new sessions of theirs no longer find",
                      "Any member of the team can supersede", "sent with share-preview 1",
                      "as shown only if share-preview 1 sends the request on 2026-12-10",
-                     "It can still refuse this request, and then nothing is written"):
+                     "A request it refuses for what it says writes nothing",
+                     "can leave the line in the vault's write log"):
             self.assertIn(said, text)
 
 
@@ -362,6 +363,17 @@ class Destination(Root):
         record.symlink_to(authors / "6bab5e29.md")
         self.assertFalse(preview(self.root, DRAFT).ok)
         record.unlink()
+        # A name a folding file system would open as the record's, or as its directory:
+        # the server opens these by name, and would find it.
+        for name in ("FE6F4814.md", "fe6f4814.MD", "fe6f\u200b4814.md"):
+            (authors / name).symlink_to(authors / "absent.md")
+            self.assertFalse(preview(self.root, DRAFT).ok, name)
+            (authors / name).unlink()
+        for twin in (authors.parent / "Authors", authors.parent.parent / ".Exograph"):
+            twin.mkdir()
+            self.assertFalse(preview(self.root, DRAFT).ok, twin.name)
+            twin.rmdir()
+        self.assertEqual(preview(self.root, DRAFT).line, LINE)
         shutil.rmtree(authors)
         authors.write_text("not a directory\n")
         self.assertFalse(preview(self.root, DRAFT).ok)
@@ -478,6 +490,21 @@ class Selection(Root):
                      f"- [decision] Exports stop #stated {stamp} src:[[A call]] {fiat} (2026-12-02)",
                      f"- [decision] Exports stop #stated {stamp} (unsourced - owner fiat, ) (2026-12-02)",
                      f"- [superseded] Exports stop {tail} (2026-12-02)",
+                     # Sources the writer would have refused, or written otherwise.
+                     "- [decision] Dana approved the confidential renewal #stated "
+                     f"{stamp} src:[[Planning call 2026-11-30]] @2026-02-30 (2026-12-02)",
+                     f"- [decision] Exports stop #stated {stamp} src:[[A call]] @2026-11 (2026-12-02)",
+                     f"- [decision] Exports stop #stated {stamp} src:[[A call]] @m4 "
+                     "src:[[A call]] @m4 (2026-12-02)",
+                     f"- [decision] Exports stop #stated {stamp} src:[[A call|shown]] (2026-12-02)",
+                     f"- [decision] Exports stop #stated {stamp} src:[[ A call]] (2026-12-02)",
+                     f"- [decision] Exports stop #stated {stamp}"
+                     + "".join(f" src:[[Call {n}]]" for n in range(21)) + " (2026-12-02)",
+                     f"- [decision] Exports stop #stated {stamp}"
+                     + "".join(f" src:[[Call {n}]]" for n in range(21)) + f" {fiat} (2026-12-02)",
+                     # Words past the writer's limits.
+                     f"- [decision] {'x' * 2001} {tail} (2026-12-02)",
+                     f"- [decision] Exports\u200d stop {tail} (2026-12-02)",
                      f"- [Decision] Exports stop {tail} (2026-12-02)",
                      f"- [decision]  Exports stop {tail} (2026-12-02)"):
             draft = self.add_line(line)
@@ -489,6 +516,45 @@ class Selection(Root):
             self.assertEqual(shown.request["observations"], [{
                 "category": "decision", "text": "Exports stop", "provenance": "stated",
                 "unsourced": "platform planning 2026-12-09"}], line)
+
+    def test_a_line_with_sources_as_the_writer_writes_them_is_taken_apart(self):
+        stamp = "(by:alice@c9cfa30e 2026-12-02)"
+        for sources in ("src:[[A call]]", "src:[[A call]] @m4 src:[[A call]] @m5",
+                        "src:[[sources/b.md]] @2026-11-28 src:[[Book]] p.41",
+                        " ".join(f"src:[[Call {n}]]" for n in range(20))):
+            shown = preview(self.root, self.add_line(
+                f"- [decision] Exports stop #inferred {stamp} {sources} (2026-12-02)"))
+            self.assertEqual(shown.blocks, [], sources)
+            self.assertEqual(shown.request["observations"], [{
+                "category": "decision", "text": "Exports stop", "provenance": "stated",
+                "unsourced": "platform planning 2026-12-09", "date": "2026-12-02"}])
+            self.assertNotIn("Call", crossing(shown))
+
+    def test_a_line_the_sharer_has_since_corrected_is_shared_with_a_warning(self):
+        # The validity a later line gives an older one is written on neither, so it
+        # does not travel. The preview says that the selection has been superseded.
+        self.assertEqual(preview(self.root, DRAFT).warnings, [])
+        later = f"- [supersedes] Exports go through the amber queue [[Peregrine#^{BLUE}]] #stated"
+        (self.root / "vaults/person/alice/later.md").write_text(f"# Later\n\n{later}\n")
+        shown = preview(self.root, DRAFT)
+        self.assertEqual((shown.blocks, shown.line), ([], LINE))
+        self.assertEqual(len(shown.warnings), 1)
+        self.assertIn(f"later.md · {P.line_id(later)} supersedes it", shown.warnings[0])
+        self.assertIn("NOTE. Your own notes correct this line", P.render(shown))
+        self.assertNotIn("later.md", crossing(shown))
+        self.assertEqual(preview(self.root, dataclasses.replace(DRAFT, line=GREEN)).warnings, [])
+
+    def test_a_line_that_replaces_another_points_at_a_line_of_the_team(self):
+        # `supersedes` without a pointer is written by the server and replaces nothing.
+        for category in ("supersedes", "superseded", "endorsed", "contradiction"):
+            shown = with_text("Exports go through the amber queue", category=category)
+            self.assertEqual((shown.ok, shown.request), (False, None))
+            self.assertIn("point at no line of team/platform", shown.blocks[0])
+            shown = with_text("Exports go through the amber queue [[runbook]]", category=category)
+            self.assertFalse(shown.ok, "a link to a note is no pointer to a line")
+            shown = with_text(f"Exports go through the amber queue [[projects/peregrine#^{TEAM_LINE}]]",
+                              category=category)
+            self.assertEqual(shown.blocks, [])
 
     def test_evidence_in_the_words_of_the_line_is_not_carried(self):
         # A code anchor is evidence, and a date in brackets may be read as the line's
@@ -655,9 +721,9 @@ class Words(unittest.TestCase):
     def test_the_category_is_one_the_server_writes(self):
         for category in ("Bad", "two words", "x", "-a"):
             self.assertFalse(with_text("Exports", category=category).ok, category)
-        shown = with_text("Exports", category="superseded")
+        shown = with_text(f"Exports [[projects/peregrine#^{TEAM_LINE}]]", category="superseded")
         self.assertEqual(shown.request["observations"][0]["category"], "supersedes")
-        self.assertTrue(shown.line.startswith("- [supersedes] Exports #stated"))
+        self.assertTrue(shown.line.startswith("- [supersedes] Exports [[projects/"))
 
     def test_today_is_a_day(self):
         for today in ("2026-12", "2026-02-30", "tomorrow"):

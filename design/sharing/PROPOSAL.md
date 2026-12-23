@@ -46,7 +46,7 @@ What the team will see
   written by person:alice (human), acting directly, local identity, sent with share-preview 1
   line id 3f866298dc1e, author id fe6f4814
   The server sets both ids and the day. They are as shown only if share-preview 1 sends the request on 2026-12-10, over stdio.
-  The server is the judge. It can still refuse this request, and then nothing is written.
+  The server is the judge. A request it refuses for what it says writes nothing. A write that fails part-way can leave the line in the vault's write log, which is written first (contract 5.2).
 
 Who can read it once written
   people                 alice, bob, cara
@@ -71,7 +71,16 @@ The rules the preview keeps:
   nothing that is sent (`preview_test.py`). Of a line that is not in the form
   `note_append` writes, whole, nothing is carried: you type the words and the category.
   A line that only looks like one (a stamp without an author id, a date that is no
-  date, no evidence, or two kinds of it) is such a line.
+  date, no evidence or two kinds of it, a source cited twice, words past the writer's
+  limits) is such a line. The form cannot say who wrote a line: a person can type one
+  that passes, and what is then carried is what the preview shows.
+- **Validity as written.** Only the validity dates written on the line travel. The
+  end that a later line of your notes gives it by superseding it is written on
+  neither, and does not travel: the preview warns that you have since corrected the
+  line you are sharing.
+- **A correction points at what it corrects.** A line of category `supersedes`,
+  `endorsed` or `contradiction` must point at a line the team vault holds. The server
+  writes one that points at nothing, and it then replaces nothing.
 - **A clear author.** The team line is written by a person, acting directly, and is
   `#stated` by them. Who wrote the private line, with what model, is not carried. The
   author is the record of [7.5](../../docs/CONTRACT.md#75-author-records): actor,
@@ -98,8 +107,12 @@ The rules the preview keeps:
 - **The server is the judge.** The preview blocks what it knows the server would
   refuse: a line over 64 KiB, a note that would grow past 8 MiB, an author record of
   the sharer's id that is already in the vault and is not exactly hers. It does not
-  know everything the server checks. A request the server refuses writes nothing, and
-  the preview says so.
+  know everything the server checks. A request the server refuses for what it says
+  writes nothing. A write that fails part-way is another matter: the log line is
+  written first, then the note
+  ([5.2](../../docs/CONTRACT.md#52-write-log)), so a note that cannot be replaced on
+  disk leaves the shared line in the team vault's log as an abandoned write. The
+  preview says both.
 - **Shown as written.** The preview shows the line's own characters, not a rendering
   of them, so Markdown that a viewer would hide is in plain sight. The server refuses
   controls, text-direction marks and three invisible characters, and writes the rest.
@@ -123,7 +136,7 @@ The preview says this before the confirmation, not after.
 | Where the line is | After the write |
 |---|---|
 | The team note | It stays. Exograph changes no existing byte of a note ([4.1](../../docs/CONTRACT.md#41-notes)) |
-| The team vault's write log | Holds the line, its author and its time, and is never rewritten ([5.2](../../docs/CONTRACT.md#52-write-log)) |
+| The team vault's write log | Holds the line, its author and its time, and is never rewritten ([5.2](../../docs/CONTRACT.md#52-write-log)). It is written before the note, so it holds the line even when the write of the note then fails |
 | The vault's git history | The line is in it once the vault is committed, and version 2 erases no line from history ([7.7](../../docs/CONTRACT.md#77-git-in-vaults), row 69). A hosted server commits the writes it has made, by the contract at most every `commit_seconds`. A local server never commits, so there the line enters history when a person commits the vault |
 | The index | Derived. Deleting it and rebuilding brings the line back |
 | Its readers | Whatever they were served is theirs: an answer, a transcript, a note of their own, a clone, a backup |
@@ -214,5 +227,5 @@ Not part of this proposal, and nothing is started.
   gives another id. An id that another record of the vault already holds gets a salt
   ([7.5](../../docs/CONTRACT.md#75-author-records)), which no preview outside the
   server can know: the prototype blocks the share when the vault holds a record of that
-  id that is not exactly the sharer's. The date on the line is the server's. The
-  preview says so.
+  id that is not exactly the sharer's plain record, or a file whose name differs from
+  the record's only in case. The date on the line is the server's. The preview says so.

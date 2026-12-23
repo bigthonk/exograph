@@ -209,12 +209,24 @@ def find(server, query):
 
 
 def check_hidden(server, vault, note):
-    """A note out of reach answers as a vault that never existed (7.3). The answer."""
-    args = {"vault": vault, "note": note}
-    got = error(server, "read", args, "not_found")
-    absent = error(server, "read", {"vault": "team/nowhere", "note": note}, "not_found")
-    check(f"{vault} hidden", got, absent.replace("team/nowhere", vault))
-    return {"hidden": server.call("read", args)[1]}
+    """A note out of reach answers as a vault that never existed (7.3): the same
+    answer, whole, but for the vault's name. That answer."""
+    ok, got, _ = server.call("read", {"vault": vault, "note": note})
+    absent = server.call("read", {"vault": "team/nowhere", "note": note})
+    check(f"{vault} hidden", (ok, got["error"]["code"]), (False, "not_found"))
+    check(f"{vault} hidden as a vault that never existed", (False, json.dumps(got, sort_keys=True)),
+          (absent[0], json.dumps(absent[1], sort_keys=True).replace("team/nowhere", vault)))
+    return {"hidden": got}
+
+
+def check_no_private_answer(label, answers, own=()):
+    """No answer holds a word that only Alice's private vault holds: in the text of a
+    note, and in everything else an answer carries (authors, sources, places, paths).
+    `own` is the caller's chain: an agent is told its own name."""
+    said = json.dumps(answers, ensure_ascii=False, sort_keys=True)
+    for word in PRIVATE:
+        if word in said and word not in own:
+            raise AssertionError(f"{label}: an answer holds {word!r}")
 
 
 def read_team(server):
@@ -229,10 +241,15 @@ def view(binary, root, chain):
         return {"refused": refused(binary, root, chain)}
     with session(binary, root, chain) as server:
         # The caller the server says it serves is the whole chain, not its first link.
+        # What it may write is the model's too.
         status = call(server, "status", {})["server"]
-        seen = {"status": {key: status[key] for key in ("chain", "identity_trust", "vaults")}}
-        check(f"{chain} served as", seen["status"], {
-            "chain": identities(chain), "identity_trust": "local", "vaults": server.reads})
+        seen = {"status": status}
+        model = reach.reach(organisation(root), list(chain))
+        check(f"{chain} served as",
+              (status["chain"], status["identity_trust"], status["vaults"],
+               sorted(status["write_vaults"])),
+              (identities(chain), "local", server.reads,
+               sorted(vault for vault, mode in model.items() if mode == "rw")))
         for name, vault in (("team", TEAM), ("private", "person/alice")):
             if vault not in server.reads:
                 seen[name] = check_hidden(server, vault, NOTE)
@@ -254,6 +271,10 @@ def view(binary, root, chain):
         check(f"{chain} private", list(seen["private"]), ["hidden"])
         for word in PRIVATE:
             check(f"{chain} search {word!r}", seen["found"][word]["hits"], [])
+        check_no_private_answer(chain, [seen["status"], seen["team"], seen["private"],
+                                        *seen["found"].values()], own=chain)
+    # What anyone is answered about the team's note holds nothing of hers.
+    check_no_private_answer(f"{chain} team note", seen["team"])
     return seen
 
 
@@ -494,6 +515,13 @@ def share(binary, root):
         elif "refused" not in got:
             check(f"{chain} finds nothing", got["found"]["blue queue"]["hits"], [])
     check_after_rebuild(binary, root, seen)
+    # Control: a private place in the metadata of a line Bob is served, the note's text
+    # unchanged, is caught.
+    leaked = json.loads(json.dumps(seen[("bob",)]["team"]))
+    leaked["lines"][0]["unsourced"] = "one-to-one with Dana 2026-12-02"
+    check("the control changes no text", leaked["text"], seen[("bob",)]["team"]["text"])
+    must_fail("a private place in an answer's metadata",
+              lambda: check_no_private_answer("control", leaked), "an answer holds 'Dana'")
     served = [chain for chain in callers if "refused" not in seen[chain]]
     print(f"  shared: {len(listed)} callers read the line as previewed, "
           f"{len(served) - len(listed)} cannot tell it exists, "
@@ -523,9 +551,15 @@ def correct(binary, root, draft, shown, expected):
     private = files(root / "vaults")
     again = dataclasses.replace(draft, line=fixed["written"][0]["line_id"],
                                 where="platform planning 2026-12-12")
-    for text in (None, f"{AMBER} [[projects/peregrine#^{BLUE}]]"):
+    for text in (None, f"{AMBER} [[projects/peregrine#^{BLUE}]]", AMBER):
+        # The last has no pointer: the server would write it, and it would replace nothing.
         blocked = preview(root, dataclasses.replace(again, text=text))
         check("pointer to a private line", (blocked.ok, blocked.request), (False, None))
+    # The line shared first is now one she has corrected: a preview of it says so.
+    check("a corrected selection is flagged", [
+        "supersedes it" in warning for warning in preview(root, draft).warnings], [True])
+    check("an uncorrected one is not", preview(root, dataclasses.replace(
+        draft, line=GREEN, text="The green queue is retired in January")).warnings, [])
     # Pointing at the team line instead, it is an ordinary share.
     second = preview(root, dataclasses.replace(
         again, text=f"{AMBER} [[projects/peregrine#^{shown.line_id}]]"))

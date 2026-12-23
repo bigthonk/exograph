@@ -7,7 +7,7 @@
         --where "platform planning 2026-12-09" --client "share-preview 1"
 
 A design prototype for issue 421 (PROPOSAL.md). It reads the files of an Exograph root
-and writes nothing: no server, no index, no network. It answers with the one
+and writes nothing under it: no server, no index, no network. It answers with the one
 `note_append` request that would make the share, and the line that request writes, or
 with the reasons the share is blocked. Sending the request is not this program's work.
 
@@ -20,8 +20,8 @@ unsourced marker, the other lines, the title or the path.
 It is deliberately narrower than the server. It blocks what it cannot be sure of: a link
 that is not the exact path of a team note, a code anchor, a date in brackets, a note
 with a fenced code block, a destination that does not exist yet, a character that is
-hard to see. The server stays the judge: it can still refuse a previewed request, and
-then nothing is written. PROPOSAL.md lists the limits.
+hard to see. The server stays the judge, and can still refuse a previewed request.
+PROPOSAL.md lists the limits.
 
 Python 3.11 or later, standard library only, with the evaluation's reach model
 (eval/compare/reach.py) and author id (eval/session.py).
@@ -70,7 +70,11 @@ CANONICAL = re.compile(
     r"(?: \(unsourced - owner fiat, (?P<where>[^)]*)\))?"
     rf" \((?P<date>{DATE})\)"
 )
+SOURCE = re.compile(r" src:\[\[(?P<title>[^\[\]|]+)\]\]"
+                    rf"(?: @(?P<minute>m[0-9]+)| @(?P<day>{DATE})| (?P<page>p\.[0-9]+))?")
 WIKI = re.compile(r"\[\[([^\[\]]+)\]\]")
+# Categories whose pointer is a review of the line pointed at (contract 4.4).
+REVIEWS = ("endorsed", "supersedes", "contradiction")
 SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]*")
 # What the server writes itself, or reads as evidence, and so what the words and the
 # "where" of a share may not hold. The list is wider than the server's own.
@@ -153,6 +157,7 @@ class Preview:
     destination: dict | None = None
     readers: dict | None = None
     links: list = dataclasses.field(default_factory=list)
+    warnings: list = dataclasses.field(default_factory=list)
     # What the sharer is told with it.
     assumptions: list = dataclasses.field(default_factory=list)
     cannot_be_recalled: list = dataclasses.field(default_factory=list)
@@ -299,28 +304,51 @@ def unseen(what, value):
 
 def taken_apart(line):
     """The parts of a line in the form `note_append` writes, or None for any other
-    line, of which nothing is carried. The form is the writer's, whole: a category it
-    writes, a stamp with an author id and a real day, real dates, a validity that ends
-    after it starts, and either sources or the unsourced marker, not both and not
-    neither."""
+    line, of which nothing is carried. The form is the writer's, whole: a line and
+    words within its limits, a category it writes, a stamp with an author id and a real
+    day, real dates, a validity that ends after it starts, and either the unsourced
+    marker or one to twenty sources, each written as the writer writes it and none
+    twice, not both and not neither.
+
+    The form cannot say who wrote a line: a person can type one that passes. What the
+    preview then carries is what it shows."""
     match = CANONICAL.fullmatch(line)
-    if not match:
+    if not match or len(line.encode()) > MAX_LINE_BYTES:
         return None
     parts = match.groupdict()
     stamp_day = parts["by"].rsplit(" ", 1)[1]
     dates = [parts[key] for key in ("at", "from", "to", "date") if parts[key]]
-    sources = re.findall(r" src:\[\[", parts["sources"])
-    where = parts["where"]
+    cited = list(SOURCE.finditer(parts["sources"]))
+    places = [(source["title"], source["minute"] or source["day"] or source["page"])
+              for source in cited]
+    where, text = parts["where"], parts["text"]
     sound = (parts["category"] not in ("x", "superseded")
              and len(stamp_day) == 10 and first_day(stamp_day) is not None
              and all(first_day(date) is not None for date in dates)
              and (not parts["to"] or first_day(parts["to"]) > first_day(parts["from"]))
-             and (0 < len(sources) <= MAX_SOURCES) != (where is not None)
+             # Sources: every one read whole, a full real day where a day is cited.
+             and "".join(source[0] for source in cited) == parts["sources"]
+             and len(cited) <= MAX_SOURCES and len(set(places)) == len(places)
+             and all(title == title.strip(SPACE) and len(title) <= MAX_WHERE_CHARS
+                     and not unseen("", title) for title, _ in places)
+             and all(len(source["day"]) == 10 and first_day(source["day"]) is not None
+                     for source in cited if source["day"])
+             and bool(cited) != (where is not None)
              and (where is None or (where == where.strip(SPACE) and not check_where(where)))
-             and parts["text"] == parts["text"].strip(SPACE)
-             # The writer refuses words that hold a token of its own.
-             and not any(token.search(parts["text"]) for token, _ in SERVER_TOKENS[:5]))
+             # The words: within the writer's limits, and holding no token of its own.
+             and text == text.strip(SPACE) and len(text) <= MAX_TEXT_CHARS
+             and not unseen("", text)
+             and not any(token.search(text) for token, _ in SERVER_TOKENS[:5]))
     return parts if sound else None
+
+
+def corrected_by(notes, selected):
+    """(note, line id) of the lines of a vault that supersede the line `selected`: the
+    validity such a line gives the older one (contract 4.4) is written on neither."""
+    points = re.compile(rf"#\^{selected}\s*(?:\||\]\])")
+    return [(path, line_id(line)) for path, data in sorted(notes.items())
+            for _, line in observations(data) or []
+            if category_of(line) in ("supersedes", "superseded") and points.search(line)]
 
 
 def first_day(value):
@@ -388,7 +416,9 @@ def author_of(sharer, client):
 
 
 def record_of(author):
-    """The record file the server writes for this author, up to its `created` day."""
+    """The record file the server writes for this author, up to its `created` day, when
+    no value needs quoting as YAML. A record with a quoted value is not matched, and
+    blocks the share."""
     lines = ["---", "type: author", f"id: {author['id']}", f"kind: {author['kind']}",
              f"actor: {author['actor']}", f"chain: {' > '.join(author['chain'])}",
              f"identity_trust: {author['identity_trust']}"]
@@ -397,22 +427,46 @@ def record_of(author):
     return "\n".join(lines) + "\n"
 
 
+def fold(name):
+    """A name as a file system that folds names may compare it."""
+    kept = "".join(char for char in name if not hard_to_see(char))
+    return unicodedata.normalize("NFKC", kept).casefold()
+
+
+def spelled(directory, name):
+    """The entry of exactly this name, and whether the directory holds another that a
+    folding file system would open by it. The server opens its own files by name."""
+    try:
+        with os.scandir(directory) as entries:
+            same = [entry for entry in entries if fold(entry.name) == fold(name)]
+    except OSError:
+        return None, True
+    exact = next((entry for entry in same if entry.name == name), None)
+    return exact, len(same) > (exact is not None)
+
+
 def check_record(root, vault, author):
     """An author record of this id that the vault already holds must be this author's,
-    byte for byte. Any other is one the server would refuse, or answer with another id."""
+    byte for byte. Any other is one the server would refuse, or answer with another id:
+    a record of other bytes, a link, a file in place of a directory, or a name that
+    differs from the expected one only in case or in characters hard to see."""
     refusal = [f"{vault} already holds an author record {author['id']} that is not exactly "
                "the one this share would be written under: the server would refuse the "
                "write, or give the line another author id"]
     held = directory_of(root, "vaults", *vault.split("/"))
-    for name in (".exograph", "authors"):
-        if held is None or listed(held, name) is None:
-            return []  # No vault, or no record yet.
+    if held is None:
+        return []  # No vault: the destination is blocked for that.
+    for name in (".exograph", "authors", author["id"] + ".md"):
+        entry, clash = spelled(held, name)
+        if clash:
+            return refusal
+        if entry is None:
+            return []  # No record yet.
+        if name.endswith(".md"):
+            break
         held = directory_of(held, name)
         if held is None:
             return refusal  # A link, or a file, where the server keeps a directory.
-    entry = listed(held, author["id"] + ".md")
-    if entry is None:
-        return []
     try:
         mine = (not entry.is_symlink() and entry.is_file(follow_symlinks=False)
                 and re.fullmatch(re.escape(record_of(author).encode())
@@ -490,7 +544,8 @@ def preview(root, draft):
     # The selection: one observation line of a derived note in the sharer's own vault.
     if draft.note.split("/")[0] == "sources":
         return Preview([SOURCE_NOTE])
-    data = notes_of(root, mine).get(draft.note)
+    private = notes_of(root, mine)
+    data = private.get(draft.note)
     if data is None:
         return Preview([NOT_FOUND])
     lines = observations(data)
@@ -504,6 +559,10 @@ def preview(root, draft):
                        "line_id": draft.line, "text": line.strip(SPACE)}
     parts = taken_apart(line.strip(SPACE))
     result.stays_private = left_behind(parts, draft.note, len(lines) - len(chosen))
+    result.warnings = [
+        f"Your own notes correct this line: {path} · {later} supersedes it. The shared "
+        "line would be the decision as it was, with no end to its validity."
+        for path, later in corrected_by(private, draft.line)]
 
     # The destination: a note that exists in a vault the sharer writes, other than the
     # private one. Its bytes are read once, for the checksum and for what links open.
@@ -547,6 +606,12 @@ def preview(root, draft):
     if not re.fullmatch(CATEGORY, category) or category == "x":
         result.blocks.append(f"category {category!r} is not one the server writes")
     category = "supersedes" if category == "superseded" else category
+    if category in REVIEWS and not any("#^" in link["link"] and link["opens"]
+                                       for link in result.links):
+        result.blocks.append(
+            f"a line of category {category} is about the line it points at, and these "
+            f"words point at no line of {vault}: point at the team's line "
+            "([[path of the note#^line id]]), or choose another category")
     where = draft.where.strip(SPACE) if draft.where is not None else None
     result.blocks += check_where(where)
     carried = {"date": parts["date"]} if parts else {}
@@ -591,8 +656,9 @@ def preview(root, draft):
     result.assumptions = [
         "The server sets both ids and the day. They are as shown only if "
         f"{client} sends the request on {draft.today}, over stdio.",
-        "The server is the judge. It can still refuse this request, and then nothing is "
-        "written."]
+        "The server is the judge. A request it refuses for what it says writes nothing. "
+        "A write that fails part-way can leave the line in the vault's write log, which "
+        "is written first (contract 5.2)."]
     result.cannot_be_recalled = RECALL
     result.afterwards = afterwards(vault)
     return result
@@ -618,7 +684,8 @@ def render(result):
         chosen = result.selected
         out += [f"From your private note  {chosen['vault']} · {chosen['note']} · "
                 f"line {chosen['line']} ({chosen['line_id']})",
-                "  " + chosen["text"], ""]
+                "  " + chosen["text"]]
+        out += ["  NOTE. " + warning for warning in result.warnings] + [""]
     if result.blocks:
         out += ["BLOCKED. Nothing can be sent until each of these is settled:"]
         out += ["  - " + block for block in result.blocks]

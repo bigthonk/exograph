@@ -25,7 +25,8 @@ python3 design/sharing/preview.py --as alice --note projects/peregrine.md \
 The first command lists the lines of Alice's note with their ids. The second previews
 sharing one of them. It prints the line as the team would read it, who reads that vault,
 what stays private and what cannot be recalled, and ends with the `note_append` request
-that would make the share. It writes nothing and sends nothing. Try line `1bf1d4d38ea5`,
+that would make the share. It writes nothing under the root and sends nothing (Python
+may cache bytecode beside the scripts; `python3 -B` stops that). Try line `1bf1d4d38ea5`,
 which links to a private note: the preview is blocked and holds no request, and the exit
 status is 2. `--text` replaces the words, `--json` prints the whole preview (what it
 says about recall and afterwards included), and `--root` names another root. `--client` names the client that will send the request, as it names
@@ -62,15 +63,19 @@ expected (the log line with the vault's next order and a time within the call), 
 other file under `vaults/` changed. It then asks all 25 callers of the fixture (each
 person and agent alone, and each agent acting for each other identity; one agent has a
 ceiling, so that acting through it is not the same as acting alone). The server must
-say it serves that whole chain. Those the preview listed read the note as it is on
-disk, whole, with the line as previewed; the others get the answer of a vault that
-never existed, or no server; and every search covers exactly the vaults the caller
-reads. The same is asked after the departures. Both times every answer is kept whole
-and must come back identical with the index deleted and rebuilt.
+say it serves that whole chain, reading and writing the vaults the reach model gives it.
+Those the preview listed read the note as it is on disk, whole, with the line as
+previewed; the others get the answer of a vault that never existed, or no server; every
+search covers exactly the vaults the caller reads; and no answer to anyone but Alice,
+nor any answer about the team's note, holds a private word, in its text or in anything
+else it carries. The same is asked after the departures. Both times the answers (who the
+server says it serves, both notes or their refusals, and 17 searches) are kept whole and
+must come back identical with the index deleted and rebuilt.
 
 `run.py` also proves its own checks: the copy by hand fails the check for private
-words, and the previewed request sent from a session that has read a private note
-fails the check on what was served.
+words, the previewed request sent from a session that has read a private note fails
+the check on what was served, and a private place put into the metadata of an answer,
+its text unchanged, fails the check on answers.
 
 ## What the prototype is not
 
