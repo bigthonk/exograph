@@ -42,7 +42,7 @@ class Line:
         points = "".join(" [[%s#^%s]]" % (t.note[0], t.id) for t in targets)
         self.text = "- [%s] %s%s%s #%s (by:%s %s)%s" % (
             category, span, words, points, provenance, kind, start, " (%s)" % start if dated else "")
-        self.id = hashlib.sha256(self.text.strip().removeprefix("- ").encode()).hexdigest()[:12]   # contract 4.4
+        self.id = id_of(self.text)
 
     def __eq__(self, other):   # to the server, a line is its id and its note
         return self.key == other.key
@@ -55,16 +55,21 @@ class Line:
         return "org:%s#^%s" % (self.note, self.id)
 
 
+def id_of(text):
+    """Contract 4.4: of the text after the marker, without space at its end."""
+    return hashlib.sha256(text.strip().removeprefix("- ").encode()).hexdigest()[:12]
+
+
 def with_text(line, text):
-    line.text, line.id = text, hashlib.sha256(text.removeprefix("- ").encode()).hexdigest()[:12]
+    line.text, line.id = text, id_of(text)
     return line
 
 
 def holds(word, text):
     """Without case as Python's own expressions have it, which is one letter for one, as on the server.
     But there `ı` and `İ` are letters by themselves."""
-    word, text = (x.replace("\u0131", "\ue000").replace("\u0130", "\ue001") for x in (word, text))
-    return bool(re.search(re.escape(word), text, re.IGNORECASE))
+    letters = {"i": "(?-i:[iI])", "I": "(?-i:[iI])", "\u0131": "(?-i:\u0131)", "\u0130": "(?-i:\u0130)"}
+    return bool(re.search("".join(letters.get(c) or re.escape(c) for c in word), text, re.IGNORECASE))
 
 
 def indexed(word, text):
@@ -1324,12 +1329,51 @@ class Properties(unittest.TestCase):
             else:
                 self.assertRaises(ca.Moved, reader.check_ends)
 
+    def test_two_replacements_are_listed_by_note_and_line(self):
+        """Also of a line that is only shown, while the two are read."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        two = [Line("supersedes", words, "stated", "ai", "2026-12-02", None, [nine], note="m.md") for words in ("pear", "fig")]
+        model = Model([nine, *two])
+        by = [model.loc(each) for each in two]
+        for each, fine in ((by, True), (by[::-1], False)):
+            reader = ca.Reader(model)
+            reader.read_all(by)
+            told = {**model.read({"note": "n.md"}), "superseded": [{"line": 1, "by": each}]}
+            ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told)})(), reader).ask("read", {})
+            if fine:
+                reader.check_ends()
+            else:
+                self.assertRaises(ca.Moved, reader.check_ends)
+
+    def test_a_copy_that_one_answer_leaves_out_of_the_replaced_lines(self):
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
+        model = Model([nine, noon], [nine])
+        body = model.read({"note": "n.md"})
+        for lists, fine in (([body["superseded"]] * 2, True), ([body["superseded"], body["superseded"][:1]], False),
+                            ([body["superseded"][:1], body["superseded"]], False)):
+            reader = ca.Reader(model)
+            reader.line(model.loc(noon))
+            for one in lists:
+                told = {**body, "superseded": one}
+                ca.Reader(type("Told", (), {"call": lambda self, tool, args: (True, told)})(), reader).ask("read", {})
+            if fine:
+                reader.check_ends()
+            else:
+                self.assertRaises(ca.Moved, reader.check_ends)
+
+    def test_the_model_takes_the_letters_for_one_that_the_server_does(self):
+        for one, other, same in (("i", "I", True), ("i", "\u0131", False), ("I", "\u0131", False), ("i", "\u0130", False),
+                                 ("\u0131", "\u0131", True), ("\u0131", "\ue000", False), ("\u0130", "\ue001", False),
+                                 ("\u03c3", "\u03c2", True), ("s", "\u017f", True), ("k", "\u212a", True), ("\ufb05", "\ufb06", True),
+                                 ("\u0390", "\u1fd3", True), ("ss", "\u00df", False)):
+            self.assertEqual([holds(one, "a%sb" % other), holds(other, "a%sb" % one)], [same, same], ascii((one, other)))
+
     def test_copies_in_the_model_are_told_by_their_id(self):
         nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
         noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
-        copies = [copy.copy(nine), copy.copy(noon)]
-        for each in copies:
-            each.text = "  " + each.text
+        copies = [with_text(copy.copy(each), "  " + each.text + "  ") for each in (nine, noon)]
+        self.assertEqual([each.id for each in copies], [nine.id, noon.id])
         model = Model([nine, noon], copies)
         lines = model.read({"note": "n.md", "verbosity": "detailed"})["lines"]
         self.assertEqual([[loc["lines"] for loc in line["superseded_by"]] for line in lines], [[[1, 1], [2, 2]]] * 2)

@@ -686,11 +686,14 @@ class Reader:
         is written, and of the lines that replace it."""
         told, known = {}, {(note_of(loc), at): key for (key, at), loc in self.seen.items()}
         for note, at, by in self.replaced:
+            if by:   # what looks like a line can be in a code fence, but not if it is replaced
+                known.setdefault((note, at), self.ids.get((note, at)))
+        for note, at, by in self.replaced:
             key = known.get((note, at))
-            if by and not key:   # what looks like a line can be in a code fence, but not if it is replaced
-                key = self.ids.get((note, at))
             if key:
                 told.setdefault(key, []).append(by)
+            if list(by) != sorted(by, key=lambda x: (x[0].rpartition("#^")[0], x[1])):   # by note and line
+                raise Moved("%s line %d" % (note, at))
             for line in filter(None, map(self.lines.get, dict(by))):   # from each of its places, in order
                 if [x for x in by if x[0] == line.key] != sorted(
                         {one for name, one, other in line.edges if name == "supersedes" and (one[0], other[0]) == (line.key, key)}):

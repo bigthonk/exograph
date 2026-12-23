@@ -116,7 +116,8 @@ that line carries its own later `@effective` end date.
   count, the client has to know whether the line gives that date itself. It can tell if the
   line has no `@effective[...)` or has its only one directly after the category, where
   `note_append` puts it. Otherwise the answer is `unknown`.
-- The server cuts an answer over 256 KiB short. The client makes nothing of one that was cut, and
+- The server cuts an answer over 256 KiB short. The client makes nothing of one that was cut, but for the
+  checksums of the notes it names and the lines of a search in which only text was cut, and
   reads the note in smaller parts. If that is not possible, as for a very long line or list of
   links, the answer is `unknown`, and so is that of every other project of the same name.
 - The checks are for notes that change between two calls. They also catch some answers that
