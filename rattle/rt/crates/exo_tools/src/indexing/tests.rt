@@ -4563,8 +4563,9 @@ impl std::io::Write for Written {
     }
 }
 
-/// `text` with `<when>` in the place of each time an index was written: the two roots
-/// are synced at different moments.
+/// `text` with `<when>` in the place of each time an index was written, and of each
+/// time a failure was first seen (`sync_error.since`): the two roots are synced at
+/// different moments.
 #[unconfined]
 #[partial]
 fn without_times(text: &str) -> String {
@@ -4575,6 +4576,37 @@ fn without_times(text: &str) -> String {
         // quotes, which are escaped inside the text of an answer.
         let value = at + rest[at..].find(|c: char| c.is_ascii_digit()).unwrap();
         assert!(value - at <= 16, "{}", &rest[at..value]);
+        let when = &rest[value..value + 20];
+        assert!(when.ends_with('Z') && when.as_bytes()[10] == b'T', "{when}");
+        out.push_str(&rest[..value]);
+        out.push_str("<when>");
+        rest = &rest[value + 20..];
+    }
+    out.push_str(rest);
+    without_since(&out)
+}
+
+/// `text` with `<when>` in the place of the time after each key `since`, as an object
+/// has it (`"since":"`) and as the text of an answer has it (`\"since\":\"`). The word
+/// elsewhere, in a message, is left as it is.
+#[unconfined]
+#[partial]
+fn without_since(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("since") {
+        let after = at + "since".len();
+        let mut value = after;
+        for opening in ["\":\"", "\\\":\\\""] {
+            if rest[after..].starts_with(opening) {
+                value = after + opening.len();
+            }
+        }
+        if value == after {
+            out.push_str(&rest[..after]);
+            rest = &rest[after..];
+            continue;
+        }
         let when = &rest[value..value + 20];
         assert!(when.ends_with('Z') && when.as_bytes()[10] == b'T', "{when}");
         out.push_str(&rest[..value]);
@@ -4697,6 +4729,16 @@ fn stdio_session_follows(status_first: bool) {
         assert_eq!(answer(id).contains("\"isError\":true"), id == searched[0], "{}", answer(id));
     }
     assert!(answer(2).contains("\"indexed_at\":\"<when>\"") && answer(2).contains("indexed_at\\\":\\\"<when>\\\""), "{}", answer(2));
+    // The repository without a mirror says why its sync failed and since when, in the
+    // answer's object and in its text, as the twin's session does (issue #555).
+    let why = "repository example.test/acme/absent has no mirror yet; sync it with fetching enabled";
+    assert!(answer(2).contains(&format!("\"sync_error\":{{\"message\":\"{why}\",\"since\":\"<when>\"}}")), "{}", answer(2));
+    assert!(
+        answer(2).contains(&format!("\\\"sync_error\\\":{{\\\"message\\\":\\\"{why}\\\",\\\"since\\\":\\\"<when>\\\"}}")),
+        "{}",
+        answer(2)
+    );
+    assert_eq!(answer(2).matches("sync_error").count(), 2, "{}", answer(2));
     // As the server started.
     assert_eq!(lists(2), [true, true, false]);
     assert!(!answer(2).contains("config_error"), "{}", answer(2));

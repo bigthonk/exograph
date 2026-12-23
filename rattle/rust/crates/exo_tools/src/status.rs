@@ -16,8 +16,12 @@
 //!
 //! A repository is behind when any of its refs is, and when its last clone, fetch,
 //! remote check or index pass failed: its `lag_seconds` is then at least the time since
-//! that failure was first seen. At `detailed`, an entry whose remote was checked also
-//! says what the remote was at (`remote`) and when (`checked_at`).
+//! that failure was first seen, and every entry of the repository, indexed or not, says
+//! why and since when in `sync_error` ([`crate::remote::sync_error`], issue #555). So
+//! `lag_seconds: null` alone is a ref whose remote was not asked yet, and with
+//! `sync_error` one whose remote was asked and did not answer. At `detailed`, an entry
+//! whose remote was checked also says what the remote was at (`remote`) and when
+//! (`checked_at`).
 //! So is one whose URL changed in the config and that was not synced since
 //! ([`crate::remote::moved`]): what the remote file says the refs were at is of the remote
 //! before, and none of that is shown. A failure it records stays in force, as the
@@ -79,6 +83,8 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
     let mut behind = 0u64;
     let mut max_lag = 0u64;
     let now = store::now_unix();
+    // The texts the root is known by, looked up when the first failure is shown.
+    let mut roots: Option<Vec<String>> = None;
     for id in &ids {
         let configured = match ctx.config.repo(id) {
             Some(repo) => repo,
@@ -111,6 +117,21 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
             Some((since, _)) => Some(*since),
             None => None,
         };
+        // Why it failed and since when, on every entry of the repository at either
+        // verbosity: a repository that fails is behind, so it is listed.
+        let sync_error = match &remote.error {
+            Some((since, message)) => {
+                if roots.is_none() {
+                    roots = Some(exo_cli::tools::root_texts(ctx.root_dir));
+                }
+                let known = match &roots {
+                    Some(roots) => roots.as_slice(),
+                    None => &[],
+                };
+                Some(crate::remote::sync_error(*since, message, known))
+            }
+            None => None,
+        };
         let mut entries: Vec<Value> = Vec::new();
         let mut repo_behind = failing_since.is_some() || moved;
         for (position, head) in heads.iter().enumerate() {
@@ -140,6 +161,9 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
                     Some(lag) => Value::from(lag),
                     None => Value::Null,
                 });
+            if let Some(failure) = &sync_error {
+                entry = entry.field("sync_error", failure.clone());
+            }
             if detailed && is_selected {
                 entry = entry.field("indexed_at", format_rfc3339(head.indexed_at));
                 if let Some(seen) = seen {
@@ -168,13 +192,14 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
         for name in &configured.refs {
             if find_head(heads, Some(name)).is_none() {
                 repo_behind = true;
-                entries.push(
-                    ObjectBuilder::new()
-                        .field("repo", *id)
-                        .field("ref", name.as_str())
-                        .field("lag_seconds", Value::Null)
-                        .build(),
-                );
+                let mut entry = ObjectBuilder::new()
+                    .field("repo", *id)
+                    .field("ref", name.as_str())
+                    .field("lag_seconds", Value::Null);
+                if let Some(failure) = &sync_error {
+                    entry = entry.field("sync_error", failure.clone());
+                }
+                entries.push(entry.build());
             }
         }
         if repo_behind {

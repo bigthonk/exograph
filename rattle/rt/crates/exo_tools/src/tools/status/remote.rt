@@ -13,7 +13,7 @@
 //! record saw of the refs is of the remote before, and `status` shows none of that and
 //! counts the repository as behind ([`RemoteState::is_of_another`]). A failure the
 //! record holds is the repository's whichever URL it was, and `status` still shows
-//! since when.
+//! since when, and why ([`sync_error`]).
 //!
 //! All of it is total but [`read`] and [`moved`], which read the file.
 
@@ -279,4 +279,42 @@ pub fn lag_seconds(indexed: &Oid, seen: Option<&RemoteRef>, now: i64) -> Option<
 pub fn seconds_since(since: i64, now: i64) -> u64 {
     let elapsed = now.saturating_sub(since);
     if elapsed < 1 { 1 } else { elapsed as u64 }
+}
+
+/// The most characters of a failure's message that `status` shows, as many as of a
+/// config error (`exo_cli_rt::follow::CONFIG_ERROR_MAX_CHARS`).
+pub const SYNC_ERROR_MAX_CHARS: usize = 500;
+
+/// A recorded failure's message as `status` shows it: where it names the root by its
+/// place on this machine (`roots`, `exo_cli_rt::tools::root_texts`) it says `<root>`,
+/// as a tool's error does; then at most [`SYNC_ERROR_MAX_CHARS`] characters of it, with
+/// a space for each control character and line separator. The record holds one line
+/// (`indexing::remote`'s `fail`), but a file can be written by anything.
+pub fn shown_message(message: &str, roots: &[String]) -> String {
+    let said = exo_cli_rt::seam::without_root(message, roots);
+    let mut out = String::new();
+    let mut taken = 0usize;
+    for c in said.chars() {
+        if taken >= SYNC_ERROR_MAX_CHARS {
+            break;
+        }
+        if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
+            out.push(' ');
+        } else {
+            out.push(c);
+        }
+        taken = taken.saturating_add(1);
+    }
+    out
+}
+
+/// `sync_error` of a repository's `status` entries: why its last clone, fetch, remote
+/// check or index pass failed (`message`, [`shown_message`]) and when the first failure
+/// of that run of failures was seen (`since`, RFC 3339). Left out of the entries of a
+/// repository that has no failure on record.
+pub fn sync_error(since: i64, message: &str, roots: &[String]) -> exo_json_rt::Value {
+    exo_json_rt::ObjectBuilder::new()
+        .field("message", shown_message(message, roots))
+        .field("since", exo_history_rt::when::format_rfc3339(since))
+        .build()
 }

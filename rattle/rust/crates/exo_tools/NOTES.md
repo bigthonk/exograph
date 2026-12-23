@@ -295,7 +295,8 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
 - **`status`** reads the remote file as the reference reads those columns: `lag_seconds`
   is `null` for a ref never checked, 0 when the remote is at the indexed commit, the
   seconds since it was first seen ahead otherwise (at least 1); a repository whose last
-  sync or check failed is behind, with a lag of at least the time since the failure.
+  sync or check failed is behind, with a lag of at least the time since the failure,
+  and says why and since when in `sync_error` (difference 13).
   `max_lag_seconds` and `behind` follow. At `detailed`, a checked ref also has `remote`
   and `checked_at`. Of a repository whose URL changed (above) the failure stays in
   force and only what its refs were seen at is hidden: the reference keeps a
@@ -493,6 +494,17 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
    - With the in-process transport (the Rattle build), a repository at a local path or
      an SSH URL is indexed from its mirror as it is on disk (1), whether the file
      added it or changed its URL.
+13. **`status` says why a repository fails** (issue #555, contract row 106,
+   `docs/decisions/2026-12-23-status-says-why-a-repository-fails.md`): every entry of
+   a repository whose record holds a failure (its last clone, fetch, remote check or
+   index pass) has `sync_error`, with the message and the time the first failure of
+   that run was seen, at either verbosity. The reference, which is frozen, counts
+   such a repository as behind and gives no reason: one that never answered is
+   `lag_seconds: null`, as one that was never asked. What is shown is at most 500
+   characters of the record's line, with `<root>` for the root's place on this
+   machine and a space for a control character (`remote::shown_message`). The
+   writers already keep URLs' passwords and a git helper's output out of that line
+   (1, `exo_smart::redact`), since the sync report and the log show it too.
 
 ## The differential harness
 

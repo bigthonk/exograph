@@ -382,10 +382,16 @@ fn status_reports_the_index_and_the_callers_vaults() {
     let (root, _) = synced("status");
     let mut tools = Tools::new();
     let concise = call(&mut tools, &root, "status", r#"{"verbosity":"concise"}"#).unwrap();
-    // Only what is behind is listed: the repository that was never fetched.
+    // Only what is behind is listed: the repository that was never fetched, with why
+    // the sync of it failed and since when.
+    let (since, why) = crate::remote::read(&root.dir, "example.test/acme/absent").error.unwrap();
+    assert_eq!(why, "repository example.test/acme/absent has no mirror yet; sync it with fetching enabled");
     assert_eq!(
         exo_json::to_string(concise.get("repos").unwrap()),
-        r#"[{"lag_seconds":null,"ref":"HEAD","repo":"example.test/acme/absent"}]"#
+        format!(
+            r#"[{{"lag_seconds":null,"ref":"HEAD","repo":"example.test/acme/absent","sync_error":{{"message":"{why}","since":"{}"}}}}]"#,
+            exo_history::when::format_rfc3339(since)
+        )
     );
     assert_eq!(exo_json::to_string(concise.get("totals").unwrap()), r#"{"behind":1,"max_lag_seconds":0,"repos":2}"#);
     assert_eq!(concise.pointer("/vault/notes").and_then(Value::as_u64), Some(1));
@@ -1315,6 +1321,119 @@ fn a_sync_records_its_fetches_and_failures_for_status() {
     // no mirror, as the reference does.
     let absent = crate::remote::read(&root.dir, "example.test/acme/absent");
     assert_eq!(absent.error.unwrap().1, "repository example.test/acme/absent has no mirror yet; sync it with fetching enabled");
+}
+
+/// Issue #555: a repository whose last clone, fetch, remote check or index pass failed
+/// says why and since when on each of its entries, at either verbosity; one that was
+/// not tried, or that works again, says nothing.
+#[test]
+fn status_says_why_a_repository_fails_and_since_when() {
+    const ABSENT: &str = "example.test/acme/absent";
+    const TINY_URL: &str = "https://example.test/acme/tiny.git";
+    let (root, config) = synced("sync-error");
+    let lease = store::Lease::try_acquire(&root.dir).unwrap().unwrap();
+    let entries = |args: &str| -> Vec<Value> { status_of(&root, args).get("repos").and_then(Value::as_array).unwrap().to_vec() };
+    let failure = |entry: &Value| entry.get("sync_error").map(exo_json::to_string);
+    let said = |since: i64, message: &str| {
+        let wanted = exo_json::ObjectBuilder::new().field("message", message).field("since", exo_history::when::format_rfc3339(since)).build();
+        Some(exo_json::to_string(&wanted))
+    };
+
+    // Not tried: nothing was recorded of the repository, and its entry is the one of a
+    // ref that was not checked yet.
+    std::fs::remove_file(store::repo_dir(&root.dir, ABSENT).join("remote")).unwrap();
+    let untried = entries(r#"{}"#);
+    assert_eq!(exo_json::to_string(&Value::Array(untried)), r#"[{"lag_seconds":null,"ref":"HEAD","repo":"example.test/acme/absent"}]"#);
+
+    // Never indexed, and its clone failed: `lag_seconds` stays null, and the entry says
+    // why, with the time of the first failure and the words of the last.
+    let refused = |message: &str| crate::sync::RepoSync { repo_id: ABSENT.to_string(), error: Some(message.to_string()), ..Default::default() };
+    crate::remote::record_sync(&root.dir, "https://example.test/acme/absent.git", &refused("git: git clone failed: one"), None, 2_000);
+    crate::remote::record_sync(&root.dir, "https://example.test/acme/absent.git", &refused("git: git clone failed: two\nand more"), None, 3_000);
+    for args in [r#"{}"#, r#"{"verbosity":"detailed"}"#, r#"{"repo":["example.test/acme/absent"]}"#] {
+        let listed = entries(args);
+        let absent = listed.iter().find(|entry| entry.get("repo").and_then(Value::as_str) == Some(ABSENT)).unwrap();
+        assert_eq!(absent.get("lag_seconds"), Some(&Value::Null), "{args}");
+        assert!(absent.get("indexed").is_none(), "{args}");
+        assert_eq!(failure(absent), said(2_000, "git: git clone failed: two"), "{args}");
+        // The repository that works says nothing of the kind.
+        for entry in &listed {
+            if entry.get("repo").and_then(Value::as_str) == Some(TINY) {
+                assert!(entry.get("sync_error").is_none(), "{args}");
+            }
+        }
+    }
+
+    // Indexed, and its remote stopped answering: every entry of it says so, the lag is
+    // the time since then, and it is listed at concise because it is behind.
+    let mut remote = FakeRemote { answer: Err("git: git ls-remote failed (exit status: 128): repository not found (check the path and access)".to_string()), asked: Vec::new() };
+    let polled = crate::remote::poll(&root.dir, &config, &lease, &[], &mut remote);
+    assert_eq!(polled.failed.len(), 1);
+    let (since, message) = crate::remote::read(&root.dir, TINY).error.unwrap();
+    assert_eq!(message, "git: git ls-remote failed (exit status: 128): repository not found (check the path and access)");
+    for args in [r#"{}"#, r#"{"verbosity":"detailed"}"#] {
+        let listed = entries(args);
+        let tiny: Vec<&Value> = listed.iter().filter(|entry| entry.get("repo").and_then(Value::as_str) == Some(TINY)).collect();
+        assert_eq!(tiny.len(), 2, "both refs of tiny: {args}");
+        for entry in tiny {
+            assert_eq!(failure(entry), said(since, &message), "{args}");
+            assert!(entry.get("indexed").is_some());
+            assert!(entry.get("lag_seconds").and_then(Value::as_u64).unwrap() >= 1, "{args}");
+        }
+    }
+
+    // A ref that is configured and not indexed is an entry of the repository too.
+    let more = testkit::CONFIG.replace(r#"refs = ["HEAD", "feature"]"#, r#"refs = ["HEAD", "feature", "later"]"#);
+    assert_ne!(more, testkit::CONFIG);
+    std::fs::write(root.dir.join("exograph.toml"), &more).unwrap();
+    let listed = entries(r#"{"repo":["example.test/acme/tiny"]}"#);
+    assert_eq!(listed.len(), 3);
+    assert_eq!(listed[2].get("ref").and_then(Value::as_str), Some("later"));
+    assert_eq!(failure(&listed[2]), said(since, &message));
+    // And the failure stays the repository's when its URL changes.
+    std::fs::write(root.dir.join("exograph.toml"), more.replace(TINY_URL, "https://example.test/acme/tiny-moved.git")).unwrap();
+    let listed = entries(r#"{"repo":["example.test/acme/tiny"]}"#);
+    assert_eq!(listed.len(), 3);
+    for entry in &listed {
+        assert_eq!(failure(entry), said(since, &message));
+    }
+    std::fs::write(root.dir.join("exograph.toml"), testkit::CONFIG).unwrap();
+
+    // The remote answers again: nothing is said any more.
+    remote.answer = Ok(Some(tiny_listing(root.main, root.feature, "refs/heads/main")));
+    let polled = crate::remote::poll(&root.dir, &config, &lease, &[], &mut remote);
+    assert!(polled.failed.is_empty());
+    for entry in entries(r#"{"repo":["example.test/acme/tiny"],"verbosity":"detailed"}"#) {
+        assert!(entry.get("sync_error").is_none());
+        assert_eq!(entry.get("lag_seconds").and_then(Value::as_u64), Some(0));
+    }
+    // So does a fetch that worked.
+    let fetched = crate::sync::RepoSync { repo_id: TINY.to_string(), fetched: true, ..Default::default() };
+    let failed = crate::sync::RepoSync { repo_id: TINY.to_string(), error: Some("git: refused".to_string()), ..Default::default() };
+    crate::remote::record_sync(&root.dir, TINY_URL, &failed, None, 4_000);
+    assert_eq!(failure(&entries(r#"{"repo":["example.test/acme/tiny"]}"#)[0]), said(4_000, "git: refused"));
+    crate::remote::record_sync(&root.dir, TINY_URL, &fetched, None, 5_000);
+    assert!(entries(r#"{"repo":["example.test/acme/tiny"]}"#)[0].get("sync_error").is_none());
+
+    // What is shown of a message: the root's place on this machine is `<root>`, in
+    // both of the texts it is known by; a control character is a space; and no more
+    // than 500 characters, whatever the record holds.
+    let resolved = std::fs::canonicalize(&root.dir).unwrap();
+    let at = |dir: &std::path::Path| format!("open {}/index/x: denied\tby the system", dir.display());
+    for dir in [root.dir.as_path(), resolved.as_path()] {
+        let mut state = crate::remote::read(&root.dir, TINY);
+        state.error = Some((6_000, at(dir)));
+        crate::remote::write(&root.dir, TINY, &state).unwrap();
+        assert_eq!(failure(&entries(r#"{"repo":["example.test/acme/tiny"]}"#)[0]), said(6_000, "open <root>/index/x: denied by the system"));
+    }
+    let mut state = crate::remote::read(&root.dir, TINY);
+    state.error = Some((7_000, "é".repeat(900)));
+    crate::remote::write(&root.dir, TINY, &state).unwrap();
+    assert_eq!(failure(&entries(r#"{"repo":["example.test/acme/tiny"]}"#)[0]), said(7_000, &"é".repeat(500)));
+    // A failure with no words is still a failure, and still says since when.
+    state.error = Some((8_000, String::new()));
+    crate::remote::write(&root.dir, TINY, &state).unwrap();
+    assert_eq!(failure(entries(r#"{}"#).iter().find(|entry| entry.get("repo").and_then(Value::as_str) == Some(TINY)).unwrap()), said(8_000, ""));
 }
 
 #[test]

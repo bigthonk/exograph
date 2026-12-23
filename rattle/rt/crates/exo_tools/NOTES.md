@@ -826,7 +826,10 @@ paths aside):
   the other list and after the first file again the first call is a search in one
   run (every call follows the file, not `status` alone) and a `status` in the other
   (one that comes first says nothing of a file that is in force again). Another
-  process holds the lease there.
+  process holds the lease there. The repository that has no mirror says why and since
+  when in `sync_error` (issue #555), in the answer's object and in its text; the two
+  roots were synced at different moments, so `without_since` puts `<when>` for the
+  time after each key `since`, as `without_times` does for `indexed_at`.
 - **`the_session_of_a_stdio_server_that_indexes_has_what_its_indexer_took`**: the same
   two `serve_stdio` with nobody else on the root, so each server indexes. The file
   gains a repository, the input waits until the server's own indexer has indexed it,
@@ -1205,13 +1208,20 @@ state, `remote.rs`).
   the repositories from `shared::support::expand_repos`, and each repository's state
   file (`shared::store::read_state`) and remote file (`remote::read`). The entries,
   whether a repository is behind, and its largest lag come from `repo_entries`, which
-  is total. The vault block is the session's notes (`ctx.notes.refresh` and
+  is total. A repository whose record holds a failure says why and since when on every
+  entry, `sync_error` (issue #555, contract row 106): `repo_entries` puts
+  `remote::sync_error` there, whatever the verbosity, with the texts the root is known
+  by (`exo_cli_rt::tools::root_texts`, looked up by `run` when the first failure is
+  shown) taken out of the message. The vault block is the session's notes (`ctx.notes.refresh` and
   `snapshot`), the caller's gate (`ctx.gate`), its counts, and the drift of its
   anchors (`shared::drift::drifted` over `ctx.drift_engine()`).
 
 **Open:** no function of the two modules has a functional contract. `repo_entries`,
 `read_request`, `write_error`, `for_the_caller`, `logs_id` and the answer's JSON are
-proved total, and what they return is tested against the twin, not proved.
+proved total, and what they return is tested against the twin, not proved. So are
+`remote::shown_message` and `remote::sync_error`: that a shown message has at most 500
+characters and no control character is tested, over the twin's texts, and not stated
+as a contract.
 
 The twin's clock and remote file came first, as their own modules:
 
@@ -1233,7 +1243,9 @@ The twin's clock and remote file came first, as their own modules:
   transitions at 4096.
 - `src/tools/status/remote.rt`: what `status` reads of `<index>/repos/<id>/remote`,
   namely `RemoteState`, `decode`, `read`, `lag_seconds` and `seconds_since`, plus
-  `encode`. Only `read` is IO. The writers (`record_sync`, `poll`) belong to the
+  `encode`, and what it says of a failure the record holds: `shown_message` (the
+  message without the root's place, cut at `SYNC_ERROR_MAX_CHARS`, a space for a
+  control character) and `sync_error` (the member). Only `read` is IO. The writers (`record_sync`, `poll`) belong to the
   indexer and are in `indexing/remote.rt`. The path is the twin's
   `store::repo_dir(root, id).join("remote")`, written out here.
 
@@ -1280,7 +1292,16 @@ The tools themselves are compared end to end, through the native seam
   twin's indexer functions wrote (`store::write_state`, `remote::write`). The root has a
   repository never indexed, one behind its remote, one whose fetch failed, one at its
   remote with a ref never checked and skipped commits, one seen elsewhere with no time
-  it moved, and configured refs not indexed. Its vault has two notes with lines that are
+  it moved, and configured refs not indexed. The one whose fetch failed has
+  `sync_error` on its entry in every answer that lists it, at `concise` and at
+  `detailed`, also while its record is of another URL, and no other entry has one; a
+  record whose message names the root, holds a tab and is 600 characters too long is
+  shown as `<root>`, a space and 500 characters by both, on an indexed entry and on
+  the entry of a ref that is not indexed; and `shown_message` and `sync_error` are
+  compared with the twin's text by text. Planted one at a time, each failed it: the
+  member under another name on the entry of a ref that is not indexed (which
+  `a_stdio_session_follows_the_config_as_the_twins_does` caught as well), and a
+  message cut one character late. Its vault has two notes with lines that are
   defects and five `code://` anchors, of which one is unchanged at the head of a mirror
   the test writes object by object; an oversize note, unreadable ones, and author
   records that are not records. Each count of the vault block is thus a number no other

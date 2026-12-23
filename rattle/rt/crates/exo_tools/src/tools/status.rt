@@ -16,8 +16,12 @@
 //!
 //! A repository is behind when any of its refs is, and when its last clone, fetch,
 //! remote check or index pass failed: its `lag_seconds` is then at least the time since
-//! that failure was first seen. At `detailed`, an entry whose remote was checked also
-//! says what the remote was at (`remote`) and when (`checked_at`).
+//! that failure was first seen, and every entry of the repository, indexed or not, says
+//! why and since when in `sync_error` ([`remote::sync_error`], issue #555). So
+//! `lag_seconds: null` alone is a ref whose remote was not asked yet, and with
+//! `sync_error` one whose remote was asked and did not answer. At `detailed`, an entry
+//! whose remote was checked also says what the remote was at (`remote`) and when
+//! (`checked_at`).
 //! So is one whose URL changed in the config and that was not synced since
 //! ([`remote::moved`]): what the remote file says the refs were at is of the remote
 //! before, and none of that is shown. A failure it records stays in force, as the
@@ -90,6 +94,9 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value, ToolError> {
     let mut behind = 0u64;
     let mut max_lag = 0u64;
     let now = store::now_unix();
+    // The texts the root is known by, looked up when the first failure is shown.
+    let mut roots: Option<Vec<String>> = None;
+    let no_roots: Vec<String> = Vec::new();
     for id in &ids {
         let configured = match ctx.config.repo(id) {
             Some(repo) => repo,
@@ -114,7 +121,14 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value, ToolError> {
         } else {
             recorded
         };
-        let mut facts = repo_entries(id, &configured.refs, state.as_ref(), &seen, now, detailed && is_selected);
+        if seen.error.is_some() && roots.is_none() {
+            roots = Some(exo_cli_rt::tools::root_texts(ctx.root_dir));
+        }
+        let known = match &roots {
+            Some(roots) => roots.as_slice(),
+            None => no_roots.as_slice(),
+        };
+        let mut facts = repo_entries(id, &configured.refs, state.as_ref(), &seen, known, now, detailed && is_selected);
         if moved {
             facts.behind = true;
         }
@@ -205,8 +219,18 @@ fn counts_json(entry: ObjectBuilder, c: &Counts) -> ObjectBuilder {
 /// The entries of repository `id`: one per indexed head (`state`), then one per
 /// configured ref (`refs`) that is not indexed. `remote` is what its remote was last
 /// seen at, `now` the time, and `detail` whether the entries say when and what was
-/// indexed and seen (`detailed`, for a selected repository).
-pub fn repo_entries(id: &str, refs: &[String], state: Option<&RepoState>, remote: &remote::RemoteState, now: i64, detail: bool) -> RepoFacts {
+/// indexed and seen (`detailed`, for a selected repository). A failure `remote`
+/// records is on every entry as `sync_error`, whatever `detail` is, with `roots` (the
+/// texts the root is known by) taken out of its message.
+pub fn repo_entries(
+    id: &str,
+    refs: &[String],
+    state: Option<&RepoState>,
+    remote: &remote::RemoteState,
+    roots: &[String],
+    now: i64,
+    detail: bool,
+) -> RepoFacts {
     let empty: Vec<store::Head> = Vec::new();
     let (heads, counts) = match state {
         Some(state) => (state.heads.as_slice(), Some(state.counts)),
@@ -249,6 +273,9 @@ pub fn repo_entries(id: &str, refs: &[String], state: Option<&RepoState>, remote
                 Some(lag) => Value::from(lag),
                 None => Value::Null,
             });
+        if let Some((since, message)) = &remote.error {
+            entry = entry.field("sync_error", remote::sync_error(*since, message.as_str(), roots));
+        }
         if detail {
             entry = entry.field("indexed_at", exo_history_rt::when::format_rfc3339(head.indexed_at));
             if let Some(seen) = seen {
@@ -268,13 +295,14 @@ pub fn repo_entries(id: &str, refs: &[String], state: Option<&RepoState>, remote
     for name in refs {
         if find_head(heads, Some(name.as_str())).is_none() {
             behind = true;
-            entries.push(
-                ObjectBuilder::new()
-                    .field("repo", id)
-                    .field("ref", name.as_str())
-                    .field("lag_seconds", Value::Null)
-                    .build(),
-            );
+            let mut entry = ObjectBuilder::new()
+                .field("repo", id)
+                .field("ref", name.as_str())
+                .field("lag_seconds", Value::Null);
+            if let Some((since, message)) = &remote.error {
+                entry = entry.field("sync_error", remote::sync_error(*since, message.as_str(), roots));
+            }
+            entries.push(entry.build());
         }
     }
     RepoFacts { entries, behind, max_lag }

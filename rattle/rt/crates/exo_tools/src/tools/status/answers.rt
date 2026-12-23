@@ -1,9 +1,9 @@
 //! Differential tests of the native `status` ([`super::run`]) against the twin's
 //! `exo_tools::status`, through the native seam (`exo_cli_rt::ToolSource`) and the
 //! twin's `Tools::run`, on one root whose index files the twin wrote: repositories
-//! never indexed, behind, failing, at their remote and never checked, refs configured
-//! but not indexed, and notes whose anchors name them, with every count of the vault
-//! block a number of its own.
+//! never indexed, behind, failing (with why and since when, `sync_error`), at their
+//! remote and never checked, refs configured but not indexed, and notes whose anchors
+//! name them, with every count of the vault block a number of its own.
 
 #![dialect(Rust)]
 
@@ -424,6 +424,20 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
     let failing = r#""lag_seconds":null,"ref":"refs/heads/main","repo":"example.test/acme/fails""#;
     let checked = r#""lag_seconds":0,"ref":"refs/heads/main","repo":"example.test/acme/even""#;
     assert!(!plain.contains(failing) && plain.contains(checked), "{plain}");
+    // The repository whose record holds a failure says why and since when on its entry,
+    // at either verbosity, as the twin's does (issue #555); no other entry says it.
+    let why_fails = r#""sync_error":{"message":"git: HTTP 503: unavailable","since":"1970-01-01T00:08:20Z"}"#;
+    let of_fails = r#""repo":"example.test/acme/fails""#;
+    let said_why = |answers: &str| {
+        let listed = answers.matches(of_fails).count();
+        assert!(listed >= 20, "{listed} {answers}");
+        assert_eq!(answers.matches(why_fails).count(), listed, "{answers}");
+        assert_eq!(answers.matches("\"sync_error\"").count(), listed, "{answers}");
+        // At concise, where nothing is between the two, and at detailed.
+        assert!(answers.contains(&format!("{of_fails},{why_fails}}}")), "{answers}");
+        assert!(answers.contains(&format!("\"symbols\":78,{why_fails},\"text_bytes\"")), "{answers}");
+    };
+    said_why(&plain);
     let elsewhere = "https://example.test/elsewhere/fails.git";
     let own = "https://example.test/acme/even.git";
     for url in [elsewhere, own, "", "https://user:secret@example.test/acme/even.git"] {
@@ -489,6 +503,8 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
     assert!(plain.contains(seen_at) && !shown.contains(seen_at), "{shown}");
     assert!(!shown.contains(failing) && shown.contains(checked), "{shown}");
     assert!(shown != plain);
+    // And it still says why: the failure is the repository's, whichever URL it was.
+    said_why(&shown);
     // Without the failure the same record leaves the ref with no lag at all.
     let mut calm = exo_tools::remote::read(&dir, "example.test/acme/fails");
     let failure = calm.error.take();
@@ -497,6 +513,64 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
     let (unfailing, _, quiet) = round_refused(&dir, &config, &native_config, None);
     assert_eq!(unfailing, [true; 6]);
     assert!(quiet.contains(failing) && !quiet.contains(seen_at), "{quiet}");
+    assert!(!quiet.contains("sync_error"), "{quiet}");
+    // A failure whose message names the root by its place on this machine, holds a
+    // control character and is longer than `status` shows: `<root>`, a space, and 500
+    // characters of it, for both. The entry of a ref that is configured and not
+    // indexed says it too (`absent` has only such an entry).
+    let resolved = std::fs::canonicalize(&dir).unwrap();
+    let place = resolved.to_string_lossy().into_owned();
+    let long = format!("open {place}/index/x:\tdenied {}", "é".repeat(600));
+    calm.error = Some((86_400, long.clone()));
+    exo_tools::remote::write(&dir, "example.test/acme/fails", &calm).unwrap();
+    let unindexed = exo_tools::remote::RemoteState { refs: Vec::new(), error: Some((90_000, long.clone())), source: None };
+    exo_tools::remote::write(&dir, "example.test/acme/absent", &unindexed).unwrap();
+    let (rooted, _, placed) = round_refused(&dir, &config, &native_config, None);
+    assert_eq!(rooted, [true; 6]);
+    let cut = format!("open <root>/index/x: denied {}", "é".repeat(500 - 28));
+    assert_eq!(cut.chars().count(), 500);
+    assert!(placed.contains(&format!("\"sync_error\":{{\"message\":\"{cut}\",\"since\":\"1970-01-02T00:00:00Z\"}}")), "{placed}");
+    assert!(
+        placed.contains(&format!(
+            "{{\"lag_seconds\":null,\"ref\":\"HEAD\",\"repo\":\"example.test/acme/absent\",\"sync_error\":{{\"message\":\"{cut}\",\"since\":\"1970-01-02T01:00:00Z\"}}}}"
+        )),
+        "{placed}"
+    );
+    assert!(!placed.contains(place.as_str()), "{placed}");
+    let _ = std::fs::remove_file(crate::shared::store::repo_dir(&dir, "example.test/acme/absent").join("remote"));
+    // What is shown of a message, and the member itself, text by text.
+    let roots = exo_cli::tools::root_texts(&dir);
+    let native_roots = exo_cli_rt::tools::root_texts(&dir);
+    assert_eq!(roots, native_roots);
+    assert!(!roots.is_empty());
+    assert_eq!(super::remote::SYNC_ERROR_MAX_CHARS, exo_tools::remote::SYNC_ERROR_MAX_CHARS);
+    let none: Vec<String> = Vec::new();
+    let messages: Vec<String> = vec![
+        String::new(),
+        "git: HTTP 503: unavailable".to_string(),
+        long.clone(),
+        "a\tb\rc\u{0}d\u{7f}e\u{85}f\u{2028}g\u{2029}h\ni".to_string(),
+        "x".repeat(500),
+        "x".repeat(501),
+        "\u{1f600}".repeat(600),
+        format!("{}{place}", "y".repeat(498)),
+        format!("{place}{place}/{place}"),
+    ];
+    for message in messages.iter() {
+        let message = message.as_str();
+        for known in [&roots, &none] {
+            let ours = super::remote::shown_message(message, known);
+            assert_eq!(ours, exo_tools::remote::shown_message(message, known), "{message:?}");
+            assert!(ours.chars().count() <= 500, "{message:?}");
+            for since in [i64::MIN, -1, 0, 500, 1_800_000_000, i64::MAX] {
+                assert_eq!(
+                    exo_json_rt::to_string(&super::remote::sync_error(since, message, known)),
+                    exo_json::to_string(&exo_tools::remote::sync_error(since, message, known)),
+                    "{since} {message:?}"
+                );
+            }
+        }
+    }
     calm.error = failure;
     exo_tools::remote::write(&dir, "example.test/acme/fails", &calm).unwrap();
 

@@ -123,6 +123,44 @@
           "skipped": {"oversize":0,"unreadable":0}
          }
         }
+       },
+       "differs": {
+        "why": "exo_tools/13",
+        "rewrite": {
+         "answer": {
+          "repos": [
+           {
+            "lag_seconds": null,
+            "ref": "HEAD",
+            "repo": "example.test/acme/unfetched",
+            "sync_error": {
+             "message": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+             "since": "{now}"
+            }
+           }
+          ],
+          "server": {
+           "agent": "alex-assistant",
+           "chain": ["person:alex","agent:alex-assistant"],
+           "identity_trust": "local",
+           "principal": "larkspur",
+           "role": "reader",
+           "schema": 1,
+           "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"],
+           "version": "0.1.0",
+           "write_vaults": ["person/alex","org","team/platform"]
+          },
+          "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+          "vault": {
+           "defects": 8,
+           "drifted": 12,
+           "lines": 50,
+           "notes": 18,
+           "rejected_authors": 1,
+           "skipped": {"oversize":0,"unreadable":0}
+          }
+         }
+        }
        }
       },
       {
@@ -206,6 +244,98 @@
           "notes": 18,
           "rejected_authors": 1,
           "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       },
+       "differs": {
+        "why": "exo_tools/13",
+        "rewrite": {
+         "answer": {
+          "author": {
+           "actor": "agent:alex-assistant",
+           "chain": ["person:alex","agent:alex-assistant"],
+           "harness": "compat 1",
+           "harness_trust": "client-reported",
+           "id": "4d94c45d",
+           "identity_trust": "local",
+           "kind": "ai",
+           "origin": "record",
+           "owners": {"agent:alex-assistant":"person:alex"}
+          },
+          "repos": [
+           {
+            "blobs": 23,
+            "commits": 20,
+            "indexed": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "indexed_at": "{now}",
+            "lag_seconds": null,
+            "ref": "refs/heads/main",
+            "repo": "example.test/acme/ledger",
+            "skipped": {"binary":1,"not_utf8":1,"oversize":1},
+            "symbols": 60,
+            "text_bytes": 6457
+           },
+           {
+            "indexed": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "indexed_at": "{now}",
+            "lag_seconds": null,
+            "ref": "refs/heads/dev",
+            "repo": "example.test/acme/ledger"
+           },
+           {
+            "blobs": 13,
+            "commits": 3,
+            "indexed": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "indexed_at": "{now}",
+            "lag_seconds": null,
+            "ref": "refs/heads/main",
+            "repo": "example.test/acme/services",
+            "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+            "symbols": 41,
+            "text_bytes": 3521
+           },
+           {
+            "lag_seconds": null,
+            "ref": "HEAD",
+            "repo": "example.test/acme/unfetched",
+            "sync_error": {
+             "message": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+             "since": "{now}"
+            }
+           },
+           {
+            "blobs": 8,
+            "commits": 4,
+            "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "indexed_at": "{now}",
+            "lag_seconds": null,
+            "ref": "refs/heads/main",
+            "repo": "example.test/acme/web",
+            "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+            "symbols": 19,
+            "text_bytes": 2366
+           }
+          ],
+          "server": {
+           "agent": "alex-assistant",
+           "chain": ["person:alex","agent:alex-assistant"],
+           "identity_trust": "local",
+           "principal": "larkspur",
+           "role": "reader",
+           "schema": 1,
+           "vaults": ["agent/alex-assistant","agent/juno","org","person/alex","team/platform"],
+           "version": "0.1.0",
+           "write_vaults": ["person/alex","org","team/platform"]
+          },
+          "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+          "vault": {
+           "defects": 8,
+           "drifted": 12,
+           "lines": 50,
+           "notes": 18,
+           "rejected_authors": 1,
+           "skipped": {"oversize":0,"unreadable":0}
+          }
          }
         }
        }
@@ -449,6 +579,98 @@
           "notes": 19,
           "rejected_authors": 1,
           "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       },
+       "differs": {
+        "why": "exo_tools/13",
+        "rewrite": {
+         "answer": {
+          "author": {
+           "actor": "person:priya",
+           "chain": ["person:priya"],
+           "harness": "compat 1",
+           "harness_trust": "client-reported",
+           "id": "6ee340f8",
+           "identity_trust": "local",
+           "kind": "human",
+           "origin": "record",
+           "owners": {}
+          },
+          "repos": [
+           {
+            "blobs": 23,
+            "commits": 20,
+            "indexed": "e36744bc59d6568198065664ecba391524eb0cc4",
+            "indexed_at": "{now}",
+            "lag_seconds": null,
+            "ref": "refs/heads/main",
+            "repo": "example.test/acme/ledger",
+            "skipped": {"binary":1,"not_utf8":1,"oversize":1},
+            "symbols": 60,
+            "text_bytes": 6457
+           },
+           {
+            "indexed": "5f72dfb669dabc7f3bd6edb779d0491778edea38",
+            "indexed_at": "{now}",
+            "lag_seconds": null,
+            "ref": "refs/heads/dev",
+            "repo": "example.test/acme/ledger"
+           },
+           {
+            "blobs": 13,
+            "commits": 3,
+            "indexed": "ff334e6c5564c57adb37ee0ca1617c120c075c98",
+            "indexed_at": "{now}",
+            "lag_seconds": null,
+            "ref": "refs/heads/main",
+            "repo": "example.test/acme/services",
+            "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+            "symbols": 41,
+            "text_bytes": 3521
+           },
+           {
+            "lag_seconds": null,
+            "ref": "HEAD",
+            "repo": "example.test/acme/unfetched",
+            "sync_error": {
+             "message": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+             "since": "{now}"
+            }
+           },
+           {
+            "blobs": 8,
+            "commits": 4,
+            "indexed": "9108db4c160e407fe4195da14b4ac187904b628d",
+            "indexed_at": "{now}",
+            "lag_seconds": null,
+            "ref": "refs/heads/main",
+            "repo": "example.test/acme/web",
+            "skipped": {"binary":0,"not_utf8":0,"oversize":0},
+            "symbols": 19,
+            "text_bytes": 2366
+           }
+          ],
+          "server": {
+           "agent": "priya",
+           "chain": ["person:priya"],
+           "identity_trust": "local",
+           "principal": "larkspur",
+           "role": "reader",
+           "schema": 1,
+           "vaults": ["agent/auditor","agent/juno","org","person/priya","team/finance","team/platform"],
+           "version": "0.1.0",
+           "write_vaults": ["person/priya","org","team/finance","team/platform"]
+          },
+          "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+          "vault": {
+           "defects": 7,
+           "drifted": 12,
+           "lines": 52,
+           "notes": 19,
+           "rejected_authors": 1,
+           "skipped": {"oversize":0,"unreadable":0}
+          }
          }
         }
        }
@@ -888,6 +1110,55 @@
           "skipped": {"oversize":0,"unreadable":0}
          }
         }
+       },
+       "differs": {
+        "why": "exo_tools/13",
+        "rewrite": {
+         "answer": {
+          "author": {
+           "actor": "agent:juno",
+           "chain": ["agent:juno"],
+           "harness": "compat 1",
+           "harness_trust": "client-reported",
+           "id": "76dd1a32",
+           "identity_trust": "local",
+           "kind": "ai",
+           "origin": "record",
+           "owners": {"agent:juno":"team:platform"}
+          },
+          "repos": [
+           {
+            "lag_seconds": null,
+            "ref": "HEAD",
+            "repo": "example.test/acme/unfetched",
+            "sync_error": {
+             "message": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+             "since": "{now}"
+            }
+           }
+          ],
+          "server": {
+           "agent": "juno",
+           "chain": ["agent:juno"],
+           "identity_trust": "local",
+           "principal": "larkspur",
+           "role": "reader",
+           "schema": 1,
+           "vaults": ["agent/juno","org","team/platform"],
+           "version": "0.1.0",
+           "write_vaults": ["agent/juno","org","team/platform"]
+          },
+          "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+          "vault": {
+           "defects": 6,
+           "drifted": 12,
+           "lines": 48,
+           "notes": 17,
+           "rejected_authors": 1,
+           "skipped": {"oversize":0,"unreadable":0}
+          }
+         }
+        }
        }
       },
       {
@@ -998,6 +1269,34 @@
           "notes": 0,
           "rejected_authors": 0,
           "skipped": {"oversize":0,"unreadable":0}
+         }
+        }
+       },
+       "differs": {
+        "why": "exo_tools/13",
+        "rewrite": {
+         "answer": {
+          "repos": [
+           {
+            "lag_seconds": null,
+            "ref": "HEAD",
+            "repo": "example.test/acme/unfetched",
+            "sync_error": {
+             "message": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+             "since": "{now}"
+            }
+           }
+          ],
+          "server": {"principal":"larkspur","role":"reader","schema":1,"vaults":[],"version":"0.1.0","write_vaults":[]},
+          "totals": {"behind":1,"max_lag_seconds":0,"repos":4},
+          "vault": {
+           "defects": 0,
+           "drifted": 0,
+           "lines": 0,
+           "notes": 0,
+           "rejected_authors": 0,
+           "skipped": {"oversize":0,"unreadable":0}
+          }
          }
         }
        }

@@ -73,7 +73,8 @@ exograph repo remove github.com/BurntSushi/memchr
 - **Nothing needs a restart.** Running servers take the change up within seconds; one that is
   busy with other repositories finishes those first. With no server running, `exograph sync`
   indexes it, or the next server that starts does. `status`, asked through your assistant,
-  says how far each repository is.
+  says how far each repository is, and for one that cannot be cloned or fetched, why
+  (`sync_error`).
 - **A local path stands for its origin** when that is a remote that answers, so what is
   pushed there is indexed. Otherwise the local repository itself is followed, unpushed
   commits included. The command says which it chose and why; `file://` before an absolute

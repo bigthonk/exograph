@@ -11,7 +11,8 @@
 //! was not synced since the change: what the record saw of the refs is of the remote
 //! before, and `status` shows none of that and counts the repository as behind
 //! ([`RemoteState::is_of_another`]). A failure the record holds is the repository's
-//! whichever URL it was, and `status` still shows since when.
+//! whichever URL it was, and `status` still shows since when, and why
+//! ([`sync_error`]).
 //!
 //! Two writers, as in the reference:
 //!
@@ -373,6 +374,44 @@ pub fn lag_seconds(indexed: &Oid, seen: Option<&RemoteRef>, now: i64) -> Option<
 pub fn seconds_since(since: i64, now: i64) -> u64 {
     let elapsed = now.saturating_sub(since);
     if elapsed < 1 { 1 } else { elapsed as u64 }
+}
+
+/// The most characters of a failure's message that `status` shows, as many as of a
+/// config error (`exo_cli::follow::CONFIG_ERROR_MAX_CHARS`).
+pub const SYNC_ERROR_MAX_CHARS: usize = 500;
+
+/// A recorded failure's message as `status` shows it: where it names the root by its
+/// place on this machine (`roots`, `exo_cli::tools::root_texts`) it says `<root>`, as a
+/// tool's error does; then at most [`SYNC_ERROR_MAX_CHARS`] characters of it, with a
+/// space for each control character and line separator. The record holds one line
+/// ([`RemoteState::fail`]), but a file can be written by anything.
+pub fn shown_message(message: &str, roots: &[String]) -> String {
+    let said = exo_cli::tools::without_root(message, roots);
+    let mut out = String::new();
+    let mut taken = 0usize;
+    for c in said.chars() {
+        if taken >= SYNC_ERROR_MAX_CHARS {
+            break;
+        }
+        if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
+            out.push(' ');
+        } else {
+            out.push(c);
+        }
+        taken += 1;
+    }
+    out
+}
+
+/// `sync_error` of a repository's `status` entries: why its last clone, fetch, remote
+/// check or index pass failed (`message`, [`shown_message`]) and when the first failure
+/// of that run of failures was seen (`since`, RFC 3339). Left out of the entries of a
+/// repository that has no failure on record.
+pub fn sync_error(since: i64, message: &str, roots: &[String]) -> exo_json::Value {
+    exo_json::ObjectBuilder::new()
+        .field("message", shown_message(message, roots))
+        .field("since", exo_history::when::format_rfc3339(since))
+        .build()
 }
 
 // ---------------------------------------------------------------------------
@@ -813,6 +852,36 @@ mod tests {
         };
         assert_eq!(lag_seconds(&head, Some(&stale), 100), Some(10));
         assert_eq!(seconds_since(i64::MIN, i64::MAX), u64::try_from(i64::MAX).unwrap());
+    }
+
+    #[test]
+    fn a_failure_is_shown_on_one_line_without_the_root_and_cut_at_the_cap() {
+        let roots = vec!["/srv/exograph/root".to_string(), "/data".to_string()];
+        assert_eq!(shown_message("git: HTTP 503: unavailable", &roots), "git: HTTP 503: unavailable");
+        assert_eq!(
+            shown_message("read /srv/exograph/root/index/a: no; /data/mirrors/b too", &roots),
+            "read <root>/index/a: no; <root>/mirrors/b too"
+        );
+        assert_eq!(shown_message("read /srv/exograph/root/index/a", &[]), "read /srv/exograph/root/index/a");
+        assert_eq!(shown_message("a\tb\rc\u{0}d\u{7f}e\u{85}f\u{2028}g\u{2029}h\ni", &[]), "a b c d e f g h i");
+        assert_eq!(shown_message("", &roots), "");
+        // The cap counts characters, and the root is taken out before it is applied.
+        assert_eq!(SYNC_ERROR_MAX_CHARS, 500);
+        assert_eq!(shown_message(&"x".repeat(500), &[]), "x".repeat(500));
+        assert_eq!(shown_message(&"x".repeat(501), &[]), "x".repeat(500));
+        assert_eq!(shown_message(&"\u{1f600}".repeat(600), &[]), "\u{1f600}".repeat(500));
+        let long = format!("{}/data", "y".repeat(494));
+        assert_eq!(shown_message(&long, &roots), format!("{}<root>", "y".repeat(494)));
+
+        assert_eq!(
+            exo_json::to_string(&sync_error(1_000, "git: refused in /data/x", &roots)),
+            r#"{"message":"git: refused in <root>/x","since":"1970-01-01T00:16:40Z"}"#
+        );
+        // A time no clock gives is still written, as `checked_at` is.
+        for since in [i64::MIN, -1, 0, i64::MAX] {
+            let shown = sync_error(since, "", &[]);
+            assert!(shown.get("since").and_then(exo_json::Value::as_str).is_some_and(|when| when.ends_with('Z')), "{since}");
+        }
     }
 
     #[test]

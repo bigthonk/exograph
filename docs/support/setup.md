@@ -64,8 +64,8 @@ jq --arg p "$person" --arg a "$agent" '
     chain_accepted: (.server.chain == ["person:"+$p, "agent:"+$a]),
     private_writable: (.server.write_vaults | index("person/"+$p) != null),
     repos: .totals.repos, behind: .totals.behind,
-    refs: [.repos[] | {indexed: has("indexed"), lag_seconds,
-                       checked_at, different_head:
+    refs: [.repos[] | {indexed: has("indexed"), failing: has("sync_error"),
+                       lag_seconds, checked_at, different_head:
                          (if .remote and .indexed then .remote != .indexed else null end)}]
   } end'
 ```
@@ -131,6 +131,13 @@ one tracked ref. Detailed status includes current refs too.
   type above and the existing server's latest fetch or mirror error locally.
   One unindexed fixture had `behind: 1` even with `max_lag_seconds: 0` in the
   original totals.
+- **`failing: true`** means the repository's last clone, fetch or remote check
+  failed. The unfiltered answer gives the reason and the time the failures
+  began in that entry's `sync_error`. Read it locally, check the address and
+  the credentials Git uses, and let the indexer try again. It goes once an
+  attempt works. Only the `rattle/rust` build and its native twin report it.
+  With the repository root build `failing` is always false, so check the
+  indexer's log there.
 - **Indexed with null lag** means remote freshness is unknown. If an indexer
   can poll that source, check again after its next poll. Otherwise freshness
   may stay unknown. Zero lag reflects agreement at the last check only.
