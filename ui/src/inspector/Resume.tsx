@@ -1,0 +1,145 @@
+import { useId, useMemo, useState } from 'react';
+
+import { Button } from '../components/Button';
+import type { NoteView } from '../provenance';
+import { bytes, handoff } from './resume';
+
+const input = 'rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg';
+
+export function Resume({ note, day, ready }: { note: NoteView; day: string; ready: boolean }) {
+  // Defer generation until first use, then keep edits when folded.
+  const [open, setOpen] = useState<boolean>();
+  const id = useId();
+  return (
+    <div className="border-b border-line p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          aria-expanded={open ?? false}
+          aria-controls={id}
+          disabled={!ready}
+          onClick={() => setOpen(!open)}
+        >
+          Resume
+        </Button>
+        <span className="text-sm text-fg-muted">
+          {ready
+            ? 'Create a handoff from this note'
+            : 'Resume needs a complete, consistent read of this note.'}
+        </span>
+      </div>
+      <div id={id} hidden={!open}>
+        {ready && open !== undefined ? <Editor note={note} day={day} /> : null}
+      </div>
+    </div>
+  );
+}
+
+function Editor({ note, day }: { note: NoteView; day: string }) {
+  const [limit, setLimit] = useState('4096');
+  const [filter, setFilter] = useState('');
+  const [edit, setEdit] = useState<string>();
+  const [status, setStatus] = useState('');
+  const budget = Number(limit);
+  const valid = Number.isInteger(budget) && budget >= 256 && budget <= 65536;
+  const { markdown, report } = useMemo(
+    () => handoff(note, day, filter, valid ? budget : 0),
+    [note, day, filter, valid, budget],
+  );
+  const text = edit ?? markdown;
+  const size = bytes(text);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus('Markdown copied.');
+    } catch {
+      setStatus('Clipboard unavailable. Select the Markdown and copy it by hand.');
+    }
+  }
+
+  return (
+    <section aria-label="Resume project" className="mt-4 space-y-3 text-sm text-fg-muted">
+      <p>
+        Review the draft before sharing. Only this note’s observations as of {day} are considered.
+        Cited files may have changed. Source contents and session history stay out. Edits last until
+        you change the note or date, or leave Inspector.
+      </p>
+      <div className="flex flex-wrap gap-3">
+        <label className="flex min-w-0 flex-1 flex-col gap-1">
+          Limit to text (optional)
+          <input
+            className={`${input} min-w-0`}
+            value={filter}
+            disabled={edit !== undefined}
+            onChange={(event) => {
+              setFilter(event.target.value);
+              setStatus('');
+            }}
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          Budget in bytes
+          <input
+            className={`${input} w-28`}
+            type="number"
+            min={256}
+            max={65536}
+            value={limit}
+            onChange={(event) => {
+              setLimit(event.target.value);
+              setStatus('');
+            }}
+          />
+        </label>
+      </div>
+      {valid ? (
+        <p>
+          {edit === undefined
+            ? report
+            : 'Edited draft. Reset to regenerate with this budget or change the filter.'}
+        </p>
+      ) : (
+        <p role="alert">Choose a whole number from 256 to 65536 bytes.</p>
+      )}
+      {text || edit !== undefined ? (
+        <label className="flex flex-col gap-1">
+          Handoff Markdown
+          <textarea
+            className={`${input} w-full font-mono text-mono`}
+            rows={12}
+            value={text}
+            onChange={(event) => {
+              setEdit(event.target.value);
+              setStatus('');
+            }}
+          />
+        </label>
+      ) : valid ? (
+        <p>No complete item fits. Check the filter and budget.</p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          variant="primary"
+          disabled={!valid || size > budget || !text.trim()}
+          onClick={() => void copy()}
+        >
+          Copy Markdown
+        </Button>
+        {edit !== undefined ? (
+          <Button
+            onClick={() => {
+              setEdit(undefined);
+              setStatus('');
+            }}
+          >
+            Reset draft
+          </Button>
+        ) : null}
+        <span aria-live="polite">
+          {size} / {limit} bytes {valid && size > budget ? '· Over budget' : ''}
+        </span>
+      </div>
+      <p role="status">{status}</p>
+    </section>
+  );
+}
