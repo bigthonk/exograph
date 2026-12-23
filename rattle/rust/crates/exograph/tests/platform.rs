@@ -418,14 +418,8 @@ fn a_signal_stops_an_idle_stdio_server_with_exit_code_0() {
     }
 }
 
-#[test]
-fn a_signal_waits_for_the_write_of_a_stdio_server() {
-    let sandbox = Sandbox::new("stdio-write");
-    init(&sandbox);
-    let (mut child, _out, mut err) = serve_stdio(&sandbox);
-    let lock = write_lock(&sandbox.path("r"));
-    writeln!(child.stdin.as_ref().unwrap(), "{}", append(2, "late.md")).unwrap();
-    // The write waits for the lock once the server has opened its file.
+/// Until the server waits for the root's write lock: once it has opened its file.
+fn wait_for_lock_waiter(child: &Child) {
     let files = PathBuf::from(format!("/proc/{}/fd", child.id()));
     if files.exists() {
         let waits = || {
@@ -436,6 +430,38 @@ fn a_signal_waits_for_the_write_of_a_stdio_server() {
     } else {
         std::thread::sleep(Duration::from_secs(1));
     }
+}
+
+/// A second call read in one piece with the first does not run after the signal, and a
+/// client that is gone does not make the stop a failure.
+#[test]
+fn a_signal_stops_a_stdio_server_whose_client_is_gone() {
+    let sandbox = Sandbox::new("stdio-gone");
+    init(&sandbox);
+    let (mut child, out, _err) = serve_stdio(&sandbox);
+    let lock = write_lock(&sandbox.path("r"));
+    let both = format!("{}\n{}\n", append(2, "first.md"), append(3, "second.md"));
+    child.stdin.as_ref().unwrap().write_all(both.as_bytes()).unwrap();
+    wait_for_lock_waiter(&child);
+    drop(out);
+    assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
+    std::thread::sleep(Duration::from_millis(200));
+    drop(lock);
+    let input = child.stdin.take();
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    drop(input);
+    assert!(sandbox.path("r/vaults/person/dan/first.md").exists());
+    assert!(!sandbox.path("r/vaults/person/dan/second.md").exists());
+}
+
+#[test]
+fn a_signal_waits_for_the_write_of_a_stdio_server() {
+    let sandbox = Sandbox::new("stdio-write");
+    init(&sandbox);
+    let (mut child, _out, mut err) = serve_stdio(&sandbox);
+    let lock = write_lock(&sandbox.path("r"));
+    writeln!(child.stdin.as_ref().unwrap(), "{}", append(2, "late.md")).unwrap();
+    wait_for_lock_waiter(&child);
     // One sent behind it does not run any more.
     writeln!(child.stdin.as_ref().unwrap(), "{}", append(3, "later.md")).unwrap();
     std::thread::sleep(Duration::from_millis(200));

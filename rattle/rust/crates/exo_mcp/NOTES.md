@@ -337,9 +337,9 @@ What differs, and is accepted:
 - Over stdio a message is handled before the next one is read. The contract asks for no
   more: calls run one at a time and all wait their turn there. But a `ping` sent during a
   call is answered after it, and a cancel comes too late. A call sent behind the running
-  one before a SIGTERM or SIGINT is not read any more, unless it came in one piece with
-  it: it does not run and gets no answer. The reference does not run it either, but
-  answers `refused`. In return the answers come in
+  one before a SIGTERM or SIGINT does not run, in either program. The reference answers
+  it `refused`; here it gets that answer only when it was read in one piece with the
+  running one, and otherwise none. In return the answers come in
   the order of the requests, which `exograph_rt_vs_rust` relies on.
 - The reference runs at most 28 reads and 4 writes at once over all sessions, to spare its
   runtime's threads. Here a running call has a thread, so the cap on sessions bounds
@@ -393,6 +393,10 @@ Not compared: session caps under real descriptor limits.
    differ in the words, never in the status or code.
 10. **Exchange counting** is checked and counted under one lock; the reference checks,
     then counts.
+11. **A tool that panics** (under cargo; a Rattle panic ends the process) is answered
+   `internal: the call did not finish`; the reference names the tool and the panic.
+12. **Two unanswered requests with one id**, a client's mistake: a cancel means the last one
+   of those a session still keeps for replay.
 
 ## Worth a second look in the reference
 

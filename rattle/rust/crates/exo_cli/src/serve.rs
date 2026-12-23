@@ -18,7 +18,7 @@ use exo_http::{Server, Stopper};
 use exo_json::Map;
 use exo_mcp::http::{Host, Hosted, Settings};
 use exo_mcp::stdio::{self, End};
-use exo_mcp::{CallContext, Catalog, ServerInfo, ToolResult, Tools};
+use exo_mcp::{CallContext, Catalog, ServerInfo, ToolError, ToolResult, Tools};
 
 use crate::status::VERSION;
 use crate::tools::{SessionTools, ToolSet, ToolSource, root_texts, without_root};
@@ -142,9 +142,11 @@ pub(crate) fn serve_stdio_within<S: ToolSource, R: Read, W: Write, L: Write, D: 
     let input = StoppableInput { inner: input, turn: turn.clone() };
     let mut tools = StdioTools { inner: tools, turn: turn.clone() };
     let ended = stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools);
-    turn.settle();
+    let stopped = turn.settle();
     source.stop_serving();
     match ended {
+        // As the reference: once it is told to stop, a client that is gone is no failure.
+        _ if stopped => Ok(()),
         End::Closed => Ok(()),
         End::Fatal(why) => Err(Error::internal(why)),
         End::Io(e) => Err(Error::internal(format!("the MCP service stopped: {e}"))),
@@ -175,8 +177,8 @@ struct StdioAt {
 
 impl StdioTurn {
     /// The session is over. Returns when the serving thread may end the process: when a
-    /// stop has taken that over, not before the stop is done.
-    fn settle(&self) {
+    /// stop has taken that over, not before the stop is done. True when a stop was asked for.
+    fn settle(&self) -> bool {
         let mut at = lock(&self.at);
         at.over = true;
         self.changed.notify_all();
@@ -186,6 +188,7 @@ impl StdioTurn {
                 Err(poisoned) => poisoned.into_inner(),
             };
         }
+        at.stopping
     }
 }
 
@@ -227,7 +230,14 @@ impl<T: Tools> Tools for StdioTools<T> {
     }
 
     fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
-        lock(&self.turn.at).calling = true;
+        {
+            let mut at = lock(&self.turn.at);
+            // Read together with the call that ran at the stop.
+            if at.stopping {
+                return Err(ToolError::refused("the call was cancelled before it ran; nothing was done"));
+            }
+            at.calling = true;
+        }
         let result = self.inner.call(name, args, caller, context);
         lock(&self.turn.at).calling = false;
         result
