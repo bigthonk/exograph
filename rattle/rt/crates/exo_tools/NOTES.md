@@ -242,8 +242,9 @@ twin's `poll` asks its lister's fetcher whether the server stops, and the native
 `poll` is handed the server's `Background` for the same question (`stopping`; `None`
 from `exograph sync` and from tests) and asks it only of a lister that has a fetcher:
 a lister with none has nothing a stop could have cancelled, and its failures are
-recorded in both builds. Either build records nothing of that remote, asks no other,
-and the thread ends at the next tick
+recorded in both builds. When the lister has a fetcher and the server is stopping,
+either build records nothing of that remote, asks no other, and the thread ends at
+the next tick
 (`a_poll_that_fails_while_the_server_stops_records_nothing` here and in the twin:
 the stop state of the twin's fetcher can be set inside its crate only, so each build
 has its own test of the stopping case, and the cases that record are compared).
@@ -785,7 +786,8 @@ paths aside):
   stop leaves the tree as it was, reports no failure, and the second remote is not
   asked. With a lister that has no fetcher while the server stops, with a server that
   goes on, and with none, the native poll and the twin's ask both remotes and record
-  the same two failures.
+  the same two failures, in words that differ from case to case, so that each
+  record shows which poll wrote it.
 - **`a_record_that_could_not_be_written_stays_of_its_own_url_in_both_builds`**: the
   remote at one URL answers; the config moves to another, the mirror has a new
   commit, and the temporary file of the record cannot be made. Both syncs report

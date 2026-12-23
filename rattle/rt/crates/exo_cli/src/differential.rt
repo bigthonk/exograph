@@ -1958,10 +1958,12 @@ fn refresh_waits_for_a_changed_file_to_settle_in_both_builds() {
         assert!(same_list(&our_list, &their_list) && our_ids(&our_list) == list);
     }
 
-    // The editor: only `a` at first, and the whole file 5 ms later. A machine that
-    // holds the editor up for longer than the pause is tried again, ten times at most;
-    // a try in which it held this thread up until the editor was done says nothing and
-    // is not counted.
+    // The editor: only `a` at first, and the whole file 5 ms later, put in place by a
+    // rename, so that a read finds the one or the other. A machine that holds the
+    // editor up for longer than the pause is tried again, ten times at most; a try in
+    // which it held this thread up until the editor was done says nothing and is not
+    // counted.
+    let draft = root.join("exograph.toml.editor");
     for native_looks in [true, false] {
         let mut kept = false;
         let mut tries = 0;
@@ -1971,10 +1973,11 @@ fn refresh_waits_for_a_changed_file_to_settle_in_both_builds() {
             }
             std::fs::write(&path, format!("{minimal}{a}")).unwrap();
             let editor = {
-                let (path, whole) = (path.clone(), whole.clone());
+                let (path, draft, whole) = (path.clone(), draft.clone(), whole.clone());
                 std::thread::spawn(move || {
+                    std::fs::write(&draft, whole).unwrap();
                     std::thread::sleep(std::time::Duration::from_millis(5));
-                    std::fs::write(&path, whole).unwrap();
+                    std::fs::rename(&draft, &path).unwrap();
                 })
             };
             let started = std::time::Instant::now();

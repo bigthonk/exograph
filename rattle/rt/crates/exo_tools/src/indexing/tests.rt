@@ -896,6 +896,8 @@ fn polls(
 /// server's has.
 struct Unreachable {
     fetcher: Fetcher,
+    /// Why it cannot.
+    says: String,
     asked: usize,
 }
 
@@ -904,7 +906,7 @@ impl Lister for Unreachable {
     #[partial]
     fn list(&mut self, _url: &str, _prefixes: &[&str]) -> Result<Option<Listing>, String> {
         self.asked += 1;
-        Err("git: the remote hung up".to_string())
+        Err(self.says.clone())
     }
 
     #[unconfined]
@@ -940,15 +942,12 @@ fn a_poll_that_fails_while_the_server_stops_records_nothing() {
     }
     let repos = "index/rattle-v1/repos";
     let before = tree(&roots[0].dir, repos, began);
-    let hung_up = "git: the remote hung up".to_string();
-    let answer: Result<Option<(Vec<(String, String)>, Option<String>)>, String> = Err(hung_up.clone());
-    let both = vec![(TINY.to_string(), hung_up.clone()), (SECOND.to_string(), hung_up.clone())];
     let lease = rt_lease(&roots[0].dir).unwrap();
     let theirs = twin_lease(&roots[1].dir).unwrap();
 
     let stopping = Background::new();
     assert!(!stopping.stop(std::time::Duration::ZERO), "no thread has ended");
-    let mut cut = Unreachable { fetcher: Fetcher::new(), asked: 0 };
+    let mut cut = Unreachable { fetcher: Fetcher::new(), says: "git: cut short".to_string(), asked: 0 };
     let polled = remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, &[], &mut cut, Some(&stopping));
     assert_eq!(cut.asked, 1, "the remote after the one that failed is not asked");
     assert!(polled.failed.is_empty(), "{:?}", polled.failed);
@@ -956,12 +955,16 @@ fn a_poll_that_fails_while_the_server_stops_records_nothing() {
     same_tree(&mut report, file, "stopping", repos, &roots[0].dir, &roots[1].dir, began);
 
     // What records, as the twin's poll does: a lister that has no fetcher, though the
-    // server stops; a server that goes on; a caller that is no server.
+    // server stops; a server that goes on; a caller that is no server. Each fails in
+    // words of its own, so that the record shows which poll wrote it.
     let running = Background::new();
     for step in 0..3 {
         let what = ["no fetcher, stopping", "a server that goes on", "no server"][step];
+        let hung_up = format!("git: the remote hung up, {step}");
+        let answer: Result<Option<(Vec<(String, String)>, Option<String>)>, String> = Err(hung_up.clone());
+        let both = vec![(TINY.to_string(), hung_up.clone()), (SECOND.to_string(), hung_up.clone())];
         let polled = if step == 1 {
-            let mut going = Unreachable { fetcher: Fetcher::new(), asked: 0 };
+            let mut going = Unreachable { fetcher: Fetcher::new(), says: hung_up.clone(), asked: 0 };
             let polled = remote::poll(&roots[0].dir, &roots[0].rt_config, &lease, &[], &mut going, Some(&running));
             assert_eq!(going.asked, 2, "{what}");
             polled
@@ -980,7 +983,9 @@ fn a_poll_that_fails_while_the_server_stops_records_nothing() {
         same_tree(&mut report, file, what, repos, &roots[0].dir, &roots[1].dir, began);
         for id in [TINY, SECOND] {
             let record = std::fs::read_to_string(store::repo_dir(&roots[0].dir, id).join("remote")).unwrap();
-            assert!(record.contains(" git: the remote hung up\n"), "{what}: {id}: {record}");
+            assert!(record.contains(&format!(" {hung_up}\n")), "{what}: {id}: {record}");
+            let twins = std::fs::read_to_string(exo_tools::store::repo_dir(&roots[1].dir, id).join("remote")).unwrap();
+            assert!(twins.contains(&format!(" {hung_up}\n")), "{what}: the twin: {id}: {twins}");
         }
     }
     keep(file, &report);

@@ -427,10 +427,12 @@ mod tests {
             assert_eq!(ids(&repos), list);
         }
 
-        // The editor: only `a` at first, and the whole file 5 ms later. A machine that
+        // The editor: only `a` at first, and the whole file 5 ms later, put in place
+        // by a rename, so that a read finds the one or the other. A machine that
         // holds the editor up for longer than the pause is tried again, ten times at
         // most; a try in which it held this thread up until the editor was done says
         // nothing and is not counted.
+        let draft = dir.join("exograph.toml.editor");
         let (mut kept, mut tries) = (false, 0);
         for _ in 0..200 {
             if tries == 10 {
@@ -438,35 +440,34 @@ mod tests {
             }
             std::fs::write(&path, format!("{MINIMAL}{a}")).unwrap();
             let editor = {
-                let (path, whole) = (path.clone(), whole.clone());
+                let (path, draft, whole) = (path.clone(), draft.clone(), whole.clone());
                 std::thread::spawn(move || {
+                    std::fs::write(&draft, whole).unwrap();
                     std::thread::sleep(Duration::from_millis(5));
-                    std::fs::write(&path, whole).unwrap();
+                    std::fs::rename(&draft, &path).unwrap();
                 })
             };
             let started = std::time::Instant::now();
             let looked = follow.refresh(&mut repos);
             let took = started.elapsed();
             editor.join().unwrap();
+            let unchanged = looked.current && looked.changes.is_empty() && looked.refused.is_none();
             if took < CONFIG_SETTLE {
                 // No pause, so the first read found the file in force: the editor
                 // was done before the look began, and the try says nothing. (A look
                 // that takes the beginning with no pause fails here.)
-                assert!(
-                    looked.current && looked.changes.is_empty() && looked.refused.is_none(),
-                    "{looked:?} after {took:?}"
-                );
+                assert!(unchanged, "{looked:?} after {took:?}");
                 assert_eq!(ids(&repos), ["a", "b"]);
                 continue;
             }
             tries += 1;
-            if looked.changes.is_empty() {
-                assert!(looked.current && looked.refused.is_none(), "{looked:?}");
+            if unchanged {
                 assert_eq!(ids(&repos), ["a", "b"]);
                 kept = true;
                 break;
             }
-            // The beginning was taken; the next look takes the whole file.
+            // The beginning was taken, or the look could not tell; the next look
+            // takes the whole file.
             follow.refresh(&mut repos);
             assert_eq!(ids(&repos), ["a", "b"]);
         }
