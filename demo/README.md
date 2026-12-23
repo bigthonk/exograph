@@ -1,4 +1,40 @@
-# The Exograph demo: Larkspur, one week
+# Exograph demos
+
+## Try a handoff offline
+
+With Git and an installed build that lists `demo` in `exograph --help`, run
+either command from any directory.
+
+```sh
+exograph demo                 # Switch from Scout to Relay
+exograph demo --same-client   # Start a fresh Scout session
+```
+
+Alice sets Thursday as the launch day. Scout reads a checklist and guesses
+that the launch depends on an accessibility review. Alice moves the launch
+to Friday. The next session has no transcript. It finds **Friday**, cites
+Alice, and shows Thursday as history. The review is pending, but Alice
+never said it explained the date.
+
+Scout and Relay are simulated clients. They act for Alice and use the real
+local tools in the same temporary demo root. The command makes no
+network requests, registers no clients and removes the root before printing.
+It ignores `EXOGRAPH_ROOT` and rejects `--root`. No model, account, checkout
+or existing Exograph setup is needed. To install from this checkout, use
+`cargo install --locked --path .`.
+
+```sh
+exograph demo --without-correction   # Leave Thursday current
+exograph demo --json                 # Print the replay and observed answer
+```
+
+The flags combine. In the [versioned sample](memory/replay-v1.json),
+`expected` holds both answer keys. The command outputs only the events it
+recovered and one `answer` in place of `expected`. Match the IDs in that
+answer to `events` to inspect each claim and its evidence. See the
+[evaluation](../eval/memory.md) for the replay steps and checks.
+
+## Larkspur, one week
 
 Larkspur is an invented company: three people (Dario, Amara, Elif), two personal
 assistants and a triage bot, working on a project called Heron, built on the public
