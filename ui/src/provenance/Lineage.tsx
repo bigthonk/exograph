@@ -1,13 +1,23 @@
 // The lineage of one observation line (design spec 8.3, wireframe 13.4): Author,
-// Evidence, Time, Replacement and Cited by. Each section is exported on its own for a
-// view that shows part of it (the atlas drawer); `LineagePanel` is all five, loading
-// what it needs.
+// Evidence, Time, Replacement, Cited by, and what was served to the writer's session.
+// Each says its facts in plain words first and keeps ids, versions and trust labels in a
+// disclosure. Each section is exported on its own for a view that shows part of it (the
+// atlas drawer); `LineagePanel` is all six, loading what it needs.
 
 import { useId, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router';
 
 import type { ApiError } from '../api/client';
-import type { Author, CodeLoc, CommitLoc, Link, LinkEnd, NoteLoc, ObsLine } from '../api/generated';
+import type {
+  Author,
+  CodeLoc,
+  CommitLoc,
+  Link,
+  LinkEnd,
+  NoteLoc,
+  ObsLine,
+  SourceRef,
+} from '../api/generated';
 import { Button } from '../components/Button';
 import { ServerError } from '../components/RetryLater';
 import { ErrorState, LoadingState } from '../components/states';
@@ -32,6 +42,16 @@ import {
   parseLine,
   shortOid,
 } from './model';
+import {
+  driftText,
+  handedThrough,
+  isNamed,
+  locatorText,
+  nameOf,
+  principalOf,
+  rangeText,
+  writerKind,
+} from './plain';
 
 // ---- frame ----
 
@@ -61,8 +81,20 @@ function Section({
   );
 }
 
+/** Ids, versions and trust labels: closed until asked for, after the facts they back. */
+export function Technical({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <details className="mt-3 text-md">
+      <summary className="w-fit cursor-pointer rounded-sm py-1 text-sm text-fg-muted hover:text-fg">
+        {label}
+      </summary>
+      <div className="mt-2">{children}</div>
+    </details>
+  );
+}
+
 /** A two-column list of facts: term on the left, value on the right. */
-function Facts({ children }: { children: ReactNode }) {
+export function Facts({ children }: { children: ReactNode }) {
   return (
     <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2 text-md">
       {children}
@@ -70,7 +102,7 @@ function Facts({ children }: { children: ReactNode }) {
   );
 }
 
-function Fact({ term, children }: { term: string; children: ReactNode }) {
+export function Fact({ term, children }: { term: string; children: ReactNode }) {
   return (
     <>
       <dt className="text-fg-muted">{term}</dt>
@@ -79,7 +111,7 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
   );
 }
 
-function Mono({ children, title }: { children: ReactNode; title?: string }) {
+export function Mono({ children, title }: { children: ReactNode; title?: string }) {
   return (
     <span className="font-mono text-mono" title={title}>
       {children}
@@ -91,7 +123,7 @@ function Quiet({ children }: { children: ReactNode }) {
   return <p className="text-md text-fg-muted">{children}</p>;
 }
 
-const LINK = 'rounded-sm text-accent underline underline-offset-2 hover:text-accent-hover';
+export const LINK = 'rounded-sm text-accent underline underline-offset-2 hover:text-accent-hover';
 
 function TrustLabel({ trust }: { trust: string | undefined }) {
   return trust ? (
@@ -101,73 +133,98 @@ function TrustLabel({ trust }: { trust: string | undefined }) {
 
 // ---- 1. Author ----
 
-/** The author's full chain, each agent's owner, model and harness with trust, and the record. */
-export function AuthorSection({ author }: { author: Author }) {
+/**
+ * Who wrote the line and whom they acted for, apart from each other, and how far the name
+ * can be trusted; then, on demand, the author record: the full chain, each agent's owner,
+ * the model and harness with their trust labels, and the ids.
+ */
+export function AuthorSection({ author, viewer }: { author: Author; viewer?: string | undefined }) {
+  const principal = principalOf(author);
+  const through = handedThrough(author);
   return (
     <Section title="Author">
-      <div className="mb-3">
-        <AuthorChip author={author} />
-      </div>
+      {isNamed(author) ? (
+        <div className="mb-3">
+          <AuthorChip author={author} />
+        </div>
+      ) : null}
       <Facts>
-        <Fact term="Chain">
-          <ol className="flex flex-col gap-1">
-            {author.chain.length === 0 ? (
-              <li>
-                <Mono>{author.actor}</Mono>
-              </li>
-            ) : (
-              author.chain.map((identity, i) => (
-                <li
-                  key={`${identity}-${String(i)}`}
-                  className="flex flex-wrap items-baseline gap-x-2"
-                >
-                  <Mono>{identity}</Mono>
-                  {author.owners[identity] ? (
-                    <span className="text-sm text-fg-muted">
-                      owned by {identityName(author.owners[identity])}
-                    </span>
-                  ) : null}
-                  {identity === author.actor ? (
-                    <span className="text-sm text-fg-muted">wrote the line</span>
-                  ) : null}
-                </li>
-              ))
-            )}
-          </ol>
+        <Fact term="Written by">
+          {isNamed(author) ? identityName(author.actor) : 'no one named'}, {writerKind(author)}
         </Fact>
-        <Fact term="Kind">{authorKindLabel(author.kind)}</Fact>
-        {author.model ? (
-          <Fact term="Model">
-            <Mono>{author.model}</Mono>
-            <TrustLabel trust={author.model_trust} />
+        {principal ? (
+          <Fact term="Acting for">
+            {nameOf(principal, viewer)}
+            {through.length > 0
+              ? `, through ${through.map((i) => nameOf(i, viewer)).join(', then ')}`
+              : ''}
           </Fact>
+        ) : author.kind === 'ai' ? (
+          <Fact term="Acting for">no one named on the record</Fact>
         ) : null}
-        {author.harness ? (
-          <Fact term="Harness">
-            <Mono>{author.harness}</Mono>
-            <TrustLabel trust={author.harness_trust} />
-          </Fact>
-        ) : null}
-        <Fact term="Identity trust">
-          {author.identity_trust}
-          {author.identity_trust === 'local' ? (
-            <span className="block text-sm text-fg-muted">
-              The server applied this identity; it did not prove it.
-            </span>
-          ) : null}
-        </Fact>
-        <Fact term="Author id">
-          <Mono>{author.id}</Mono>
-        </Fact>
-        <Fact term="Origin">
-          {author.origin}
-          <span className="block text-sm text-fg-muted">
-            {author.origin === 'record'
-              ? 'An author record names who wrote it.'
-              : 'No author record: taken from the stamp or the note.'}
-          </span>
-        </Fact>
       </Facts>
+      <p className="mt-2 text-sm text-fg-muted">
+        {author.origin === 'implicit'
+          ? 'No author record: taken from the stamp or the note.'
+          : author.identity_trust === 'local'
+            ? 'The server applied this identity; it did not prove it.'
+            : 'The writer signed in with a credential.'}
+      </p>
+      <Technical label="Author record">
+        <Facts>
+          <Fact term="Chain">
+            <ol className="flex flex-col gap-1">
+              {author.chain.length === 0 ? (
+                <li>
+                  <Mono>{author.actor}</Mono>
+                </li>
+              ) : (
+                author.chain.map((identity, i) => (
+                  <li
+                    key={`${identity}-${String(i)}`}
+                    className="flex flex-wrap items-baseline gap-x-2"
+                  >
+                    <Mono>{identity}</Mono>
+                    {author.owners[identity] ? (
+                      <span className="text-sm text-fg-muted">
+                        owned by {identityName(author.owners[identity])}
+                      </span>
+                    ) : null}
+                    {identity === author.actor ? (
+                      <span className="text-sm text-fg-muted">wrote the line</span>
+                    ) : null}
+                  </li>
+                ))
+              )}
+            </ol>
+          </Fact>
+          <Fact term="Kind">{authorKindLabel(author.kind)}</Fact>
+          {author.model ? (
+            <Fact term="Model">
+              <Mono>{author.model}</Mono>
+              <TrustLabel trust={author.model_trust} />
+            </Fact>
+          ) : null}
+          {author.harness ? (
+            <Fact term="Harness">
+              <Mono>{author.harness}</Mono>
+              <TrustLabel trust={author.harness_trust} />
+            </Fact>
+          ) : null}
+          <Fact term="Identity trust">{author.identity_trust}</Fact>
+          <Fact term="Author id">
+            <Mono>{author.id}</Mono>
+          </Fact>
+          <Fact term="Origin">
+            {author.origin}
+            {author.origin === 'record' ? (
+              <span className="block text-sm text-fg-muted">
+                An author record names who wrote it.
+              </span>
+            ) : null}
+          </Fact>
+        </Facts>
+      </Technical>
     </Section>
   );
 }
@@ -221,26 +278,49 @@ function MoreButton({ links, label }: { links: PagedLinks; label: string }) {
   );
 }
 
+/** A note path or citation target as the server compares them: no `./`, `/` or `.md`. */
+function barePath(target: string): string {
+  return target
+    .trim()
+    .replace(/^\.?\//, '')
+    .replace(/\.md$/i, '');
+}
+
 /**
- * Each source and whether it resolves, the unsourced marker, each code anchor with its
- * drift, basis and head commit, and what the writer had read before writing ("Had read",
- * from `links` evidence edges). Only what the viewer may read is listed; nothing, not
- * even a count, is said about the rest.
+ * What to open for a cited source: the path the server resolved it to when that is
+ * certain (the line's one source, or one cited by its path), else the title as cited,
+ * which the inspector looks up, offering the candidates when several notes have it.
+ */
+function sourceNote(source: SourceRef, line: ObsLine, cited: PagedLinks | undefined): string {
+  const paths = citedNotes(cited).map((to) => to.note);
+  const byPath = paths.find((path) => barePath(path) === barePath(source.target));
+  if (byPath !== undefined) return byPath;
+  const targets = new Set(line.sources.filter((s) => s.resolved).map((s) => s.target));
+  const only = new Set(paths);
+  return targets.size === 1 && only.size === 1 ? (paths[0] ?? source.target) : source.target;
+}
+
+/** The notes a line's `src:` citations resolve to, from its outgoing `links`. */
+function citedNotes(cited: PagedLinks | undefined): NoteLoc[] {
+  return (cited?.edges ?? []).flatMap((e) => (e.name === 'src' && isNoteEnd(e.to) ? [e.to] : []));
+}
+
+/**
+ * What the line itself cites, and only that: each source, openable or said to be
+ * unavailable; the unsourced marker; and each code anchor with how it has drifted. What
+ * was merely served to the writer is another section (`ServedSection`).
  */
 export function EvidenceSection({
   line,
-  evidence,
+  cited,
   asOf,
 }: {
   line: ObsLine;
+  /** `links` relation edges out of the line, which say where its sources are. */
+  cited?: PagedLinks | undefined;
   /** The day the view shows, kept on every inspector link. */
   asOf?: string | undefined;
-  /** `links` evidence edges out of the line. */
-  evidence: PagedLinks;
 }) {
-  const notes = evidence.edges.filter((e) => isNoteEnd(e.to));
-  const code = evidence.edges.filter((e) => isCodeEnd(e.to));
-  const commits = evidence.edges.filter((e) => isCommitEnd(e.to));
   const nothing =
     line.sources.length === 0 && line.anchors.length === 0 && line.unsourced === undefined;
   return (
@@ -248,24 +328,39 @@ export function EvidenceSection({
       <div className="flex flex-col gap-4">
         {nothing ? (
           <p className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-md text-warning">
-            This line cites no source, anchors no code and carries no unsourced marker.
+            This line cites no source and no code, so there is nothing here to check it against.
           </p>
         ) : null}
         {line.sources.length > 0 ? (
-          <ul className="flex flex-col gap-2" aria-label="Sources">
+          <ul className="flex flex-col gap-3" aria-label="Sources">
             {line.sources.map((source, i) => (
-              <li
-                key={`${source.target}-${String(i)}`}
-                className="flex flex-wrap items-baseline gap-2"
-              >
-                <CitationGlyph className="self-center text-edge-citation" />
-                <span className="text-sm text-fg-muted">src</span>
-                <span className="text-fg">{source.target}</span>
-                {source.at ? (
-                  <Mono>{source.at.startsWith('p.') ? source.at : `@${source.at}`}</Mono>
-                ) : null}
+              <li key={`${source.target}-${String(i)}`} className="flex flex-col gap-1">
+                <span className="flex min-w-0 flex-wrap items-baseline gap-2">
+                  <CitationGlyph className="self-center text-edge-citation" />
+                  <span className="min-w-0 break-words text-fg">{source.target}</span>
+                  {source.at ? (
+                    <span className="text-sm text-fg-muted">{locatorText(source.at)}</span>
+                  ) : null}
+                  {source.resolved ? (
+                    <RouterLink
+                      to={inspectHref({
+                        vault: line.loc.vault,
+                        note: sourceNote(source, line, cited),
+                        as_of: asOf,
+                      })}
+                      className={LINK}
+                    >
+                      Open source <span className="sr-only">{source.target}</span>
+                    </RouterLink>
+                  ) : (
+                    <span className="text-sm font-medium text-warning">Source unavailable</span>
+                  )}
+                </span>
                 {source.resolved ? null : (
-                  <span className="text-sm text-warning">does not resolve</span>
+                  <span className="pl-5 text-sm text-fg-muted">
+                    The line cites it, but {line.loc.vault} holds no note by this name, so the claim
+                    cannot be checked against it here.
+                  </span>
                 )}
               </li>
             ))}
@@ -273,7 +368,9 @@ export function EvidenceSection({
         ) : null}
         {line.unsourced !== undefined ? (
           <p className="text-md text-fg">
-            <span className="text-fg-muted">Unsourced, owner fiat: </span>
+            <span className="text-fg-muted">
+              No source is cited. The line is marked as the owner’s own call:{' '}
+            </span>
             {line.unsourced}
           </p>
         ) : null}
@@ -296,131 +393,178 @@ export function EvidenceSection({
                   </span>
                   <span className="flex flex-wrap items-center gap-2 pl-5 text-sm text-fg-muted">
                     <DriftChip drift={anchor.drift} />
-                    <span>basis {anchor.basis}</span>
-                    {place ? (
-                      <span>
-                        pinned <Mono title={place.commit}>{shortOid(place.commit)}</Mono>
-                      </span>
-                    ) : null}
-                    {anchor.head ? (
-                      <span>
-                        head <Mono title={anchor.head}>{shortOid(anchor.head)}</Mono>
-                      </span>
-                    ) : null}
+                    <span>{driftText(anchor.drift)}</span>
                   </span>
+                  <div className="pl-5">
+                    <Technical label="Versions compared">
+                      <span className="flex flex-wrap gap-2 text-sm text-fg-muted">
+                        <span>basis {anchor.basis}</span>
+                        {place ? (
+                          <span>
+                            pinned <Mono title={place.commit}>{shortOid(place.commit)}</Mono>
+                          </span>
+                        ) : null}
+                        {anchor.head ? (
+                          <span>
+                            head <Mono title={anchor.head}>{shortOid(anchor.head)}</Mono>
+                          </span>
+                        ) : null}
+                      </span>
+                    </Technical>
+                  </div>
                 </li>
               );
             })}
           </ul>
         ) : null}
-        <div>
-          <h4 className="mb-2 text-md font-medium text-fg">
-            Had read{' '}
-            {evidence.loading && evidence.edges.length === 0 ? null : (
-              <span className="font-normal text-fg-muted tabular-nums">
-                {notes.length === 1 ? '1 note' : `${String(notes.length)} notes`}
-                {evidence.more ? ' so far' : ''}
-              </span>
-            )}
-          </h4>
-          {evidence.error && evidence.edges.length === 0 ? (
-            <ServerError error={evidence.error} onRetry={evidence.reload} />
-          ) : evidence.loading && evidence.edges.length === 0 ? (
-            <LoadingState label="Loading what the writer had read" lines={2} />
-          ) : evidence.edges.length === 0 ? (
-            <Quiet>
-              {line.write_id
-                ? 'Nothing you can read was served to the writer before this line.'
-                : 'This line was not written through note_append, so no read-set was recorded.'}
-            </Quiet>
-          ) : (
-            <ul className="flex flex-col gap-1" aria-label="Had read">
-              {notes.map((edge, i) => {
-                const to = edge.to as NoteLoc;
-                return (
-                  <li key={`n-${String(i)}`} className="flex min-w-0 items-baseline gap-2">
-                    <RouterLink
-                      to={inspectHref({
-                        vault: to.vault,
-                        note: to.note,
-                        line: to.line_id,
-                        as_of: asOf,
-                      })}
-                      className={`${LINK} min-w-0 truncate`}
-                    >
-                      {noteName(to)}
-                    </RouterLink>
-                    <span className="truncate text-sm text-fg-muted">{to.vault}</span>
-                  </li>
-                );
-              })}
-              {code.map((edge, i) => {
-                const to = edge.to as CodeLoc;
-                return (
-                  <li key={`c-${String(i)}`} className="flex min-w-0 items-baseline gap-2">
-                    <CodeGlyph className="shrink-0 self-center text-edge-anchor" />
-                    <RouterLink
-                      to={codeReaderHref(anchorFor(to), asOf)}
-                      className={`${LINK} min-w-0 break-all font-mono text-mono`}
-                    >
-                      {to.path}
-                      {to.symbol ? `#${to.symbol}` : ''}
-                    </RouterLink>
-                    <span className="truncate text-sm text-fg-muted">{to.repo}</span>
-                  </li>
-                );
-              })}
-              {commits.map((edge, i) => {
-                const to = edge.to as CommitLoc;
-                return (
-                  <li key={`m-${String(i)}`} className="flex min-w-0 items-baseline gap-2 text-md">
-                    <span className="text-fg-muted">commit</span>
-                    <Mono title={to.commit}>{shortOid(to.commit)}</Mono>
-                    <span className="truncate text-sm text-fg-muted">{to.repo}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          <PageError links={evidence} loaded={evidence.edges.length > 0} />
-          <Restarted links={evidence} />
-          <MoreButton links={evidence} label="Show more of what it had read" />
-        </div>
       </div>
+    </Section>
+  );
+}
+
+// ---- 6. Served to the session ----
+
+/**
+ * What the server had served to the writer's session before the write (`links` evidence
+ * edges), without what the line cites. The record holds deliveries, not reading or use, and
+ * covers the whole session, so the section says that and draws nothing from it. Only what
+ * the viewer may read is listed; nothing, not even a count, is said about the rest.
+ */
+export function ServedSection({
+  line,
+  evidence,
+  cited,
+  asOf,
+}: {
+  line: ObsLine;
+  /** `links` evidence edges out of the line. */
+  evidence: PagedLinks;
+  /** `links` relation edges out of the line: what its sources resolve to. */
+  cited: PagedLinks;
+  asOf?: string | undefined;
+}) {
+  const citedPaths = new Set(citedNotes(cited).map((to) => `${to.vault}\n${to.note}`));
+  const anchored = new Set(line.anchors.map((a) => a.anchor));
+  const isCited = (to: LinkEnd) =>
+    isNoteEnd(to)
+      ? citedPaths.has(`${to.vault}\n${to.note}`)
+      : isCodeEnd(to) && anchored.has(anchorFor(to));
+  const served = evidence.edges.filter((e) => !isCited(e.to));
+  const notes = served.filter((e) => isNoteEnd(e.to));
+  const code = served.filter((e) => isCodeEnd(e.to));
+  const commits = served.filter((e) => isCommitEnd(e.to));
+  const listed = notes.length + code.length + commits.length;
+  // Until the cited notes are known, a cited one could be listed here as merely served.
+  const waiting = (evidence.loading && evidence.edges.length === 0) || cited.loading;
+  const unsorted = cited.error !== undefined || cited.more;
+  return (
+    <Section
+      title="Served to the session"
+      count={
+        waiting || evidence.error || !line.write_id
+          ? undefined
+          : `${String(listed)}${evidence.more ? ' so far' : ''}`
+      }
+    >
+      {waiting ? (
+        <LoadingState label="Loading what was served to the session" lines={2} />
+      ) : evidence.error && evidence.edges.length === 0 ? (
+        <ServerError error={evidence.error} onRetry={evidence.reload} />
+      ) : listed === 0 ? (
+        <Quiet>
+          {!line.write_id
+            ? 'No write was recorded for this line, so nothing says what was served before it.'
+            : evidence.edges.length > 0
+              ? 'Nothing you can read was served to the writer’s session besides what the line cites.'
+              : 'Nothing you can read was served to the writer’s session before this line.'}
+        </Quiet>
+      ) : (
+        <>
+          <p className="mb-3 text-md text-fg-muted">
+            The server sent these to the writer’s session before the line was written.{' '}
+            {unsorted
+              ? 'Which of them the line also cites could not be checked.'
+              : 'The line does not cite them.'}{' '}
+            Nothing records whether they were read or used.
+          </p>
+          <ul className="flex flex-col gap-1" aria-label="Served to the session">
+            {notes.map((edge, i) => {
+              const to = edge.to as NoteLoc;
+              return (
+                <li key={`n-${String(i)}`} className="flex min-w-0 items-baseline gap-2">
+                  <RouterLink
+                    to={inspectHref({
+                      vault: to.vault,
+                      note: to.note,
+                      line: to.line_id,
+                      as_of: asOf,
+                    })}
+                    className={`${LINK} min-w-0 truncate`}
+                  >
+                    {noteName(to)}
+                  </RouterLink>
+                  <span className="truncate text-sm text-fg-muted">{to.vault}</span>
+                </li>
+              );
+            })}
+            {code.map((edge, i) => {
+              const to = edge.to as CodeLoc;
+              return (
+                <li key={`c-${String(i)}`} className="flex min-w-0 items-baseline gap-2">
+                  <CodeGlyph className="shrink-0 self-center text-edge-anchor" />
+                  <RouterLink
+                    to={codeReaderHref(anchorFor(to), asOf)}
+                    className={`${LINK} min-w-0 break-all font-mono text-mono`}
+                  >
+                    {to.path}
+                    {to.symbol ? `#${to.symbol}` : ''}
+                  </RouterLink>
+                  <span className="truncate text-sm text-fg-muted">{to.repo}</span>
+                </li>
+              );
+            })}
+            {commits.map((edge, i) => {
+              const to = edge.to as CommitLoc;
+              return (
+                <li key={`m-${String(i)}`} className="flex min-w-0 items-baseline gap-2 text-md">
+                  <span className="text-fg-muted">commit</span>
+                  <Mono title={to.commit}>{shortOid(to.commit)}</Mono>
+                  <span className="truncate text-sm text-fg-muted">{to.repo}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      <PageError links={evidence} loaded={evidence.edges.length > 0} />
+      <Restarted links={evidence} />
+      <MoreButton links={evidence} label="Show more of what was served" />
     </Section>
   );
 }
 
 // ---- 3. Time ----
 
-/** The observation date, the `@effective` range, and when the line holds (`valid`). */
+/** The observation date, the `@effective` range, and when the line is current (`valid`). */
 export function TimeSection({ line, raw }: { line: ObsLine; raw: string | undefined }) {
   const effective = raw === undefined ? undefined : parseLine(raw).effective;
   return (
     <Section title="Time">
       <Facts>
-        <Fact term="Observed">
+        <Fact term="Said or true on">
           <span className="tabular-nums">{line.date ?? 'no date on the line'}</span>
         </Fact>
-        <Fact term="Written">
-          <span className="tabular-nums">{line.written ?? 'no stamp'}</span>
+        <Fact term="Written on">
+          <span className="tabular-nums">{line.written ?? 'no date on the line'}</span>
         </Fact>
-        <Fact term="Effective">
+        {effective ? (
+          <Fact term="Takes effect">
+            <span className="tabular-nums">{rangeText(effective)}</span>
+          </Fact>
+        ) : null}
+        <Fact term="Current">
           <span className="tabular-nums">
-            {effective
-              ? effective.to
-                ? `${effective.from} to ${effective.to} (exclusive)`
-                : `from ${effective.from}, open`
-              : 'not set'}
-          </span>
-        </Fact>
-        <Fact term="Valid">
-          <span className="tabular-nums">
-            {line.valid
-              ? line.valid.to
-                ? `${line.valid.from} to ${line.valid.to} (exclusive)`
-                : `from ${line.valid.from}, still holds`
-              : 'unknown'}
+            {line.valid ? rangeText(line.valid) : 'no date known'}
           </span>
         </Fact>
       </Facts>
@@ -477,7 +621,7 @@ function StepRow({
   const label = step.current ? (
     <span className="text-sm font-medium text-accent">this line</span>
   ) : step.unresolved ? (
-    <span className="text-sm text-warning">does not resolve</span>
+    <span className="text-sm text-warning">no longer found</span>
   ) : step.failed ? (
     <span className="text-sm text-danger">
       {step.failed.code === 'ambiguous' ? 'names more than one note' : 'could not be read'}
@@ -490,39 +634,37 @@ function StepRow({
         className={`absolute top-2 left-1 size-2 rounded-full border ${step.current ? 'border-accent bg-accent' : 'border-edge-supersedes bg-surface'}`}
       />
       <span className="flex flex-wrap items-center gap-2">
-        {step.current || step.unresolved || step.failed ? (
-          <Mono>#{step.line_id}</Mono>
-        ) : (
-          <RouterLink
-            to={inspectHref({
-              vault: step.vault,
-              note: step.note,
-              line: step.line_id,
-              as_of: asOf,
-            })}
-            className={`${LINK} font-mono text-mono`}
-          >
-            #{step.line_id}
-          </RouterLink>
-        )}
         {label}
         {step.line ? <ProvenanceChip provenance={step.line.provenance} /> : null}
-        {step.line?.valid ? (
-          <span className="text-sm text-fg-muted tabular-nums">
-            valid {step.line.valid.from}
-            {step.line.valid.to ? ` to ${step.line.valid.to}` : ', open'}
-          </span>
-        ) : null}
+        {step.line ? <AuthorChip author={step.line.author} /> : null}
       </span>
+      {step.current || !step.line ? (
+        body ? (
+          <LineText text={body} />
+        ) : null
+      ) : (
+        <RouterLink
+          to={inspectHref({
+            vault: step.vault,
+            note: step.note,
+            line: step.line_id,
+            as_of: asOf,
+          })}
+          className={LINK}
+        >
+          {body ? <LineText text={body} /> : `Open the line in ${noteName(step)}`}
+        </RouterLink>
+      )}
+      {step.line?.valid ? (
+        <span className="text-sm text-fg-muted tabular-nums">
+          Current {rangeText(step.line.valid)}
+        </span>
+      ) : null}
       <span className="text-sm text-fg-muted">
+        {step.line ? '' : 'A line of '}
         {noteName(step)}
         {step.vault ? ` · ${step.vault}` : ''}
       </span>
-      {body ? (
-        <span className="line-clamp-2">
-          <LineText text={body} />
-        </span>
-      ) : null}
       {step.failed ? <StepFailure error={step.failed} asOf={asOf} onRetry={onRetry} /> : null}
     </li>
   );
@@ -637,7 +779,6 @@ export function CitedBySection({
                     className={`${LINK} min-w-0 truncate`}
                   >
                     {noteName(from)}
-                    {from.line_id ? <Mono> #{from.line_id}</Mono> : null}
                   </RouterLink>
                   <span className="text-sm text-fg-muted">{from.vault}</span>
                   {edge.by ? <AuthorChip author={edge.by} /> : null}
@@ -659,22 +800,26 @@ export function CitedBySection({
   );
 }
 
-// ---- all five ----
+// ---- all six ----
 
 /**
- * The lineage of `line`: author, evidence, time, replacement, cited by. It loads the
- * evidence and citing edges with `links` and the replacement chain with `read`, as the
- * signed-in caller, so only what the caller may read is listed.
+ * The lineage of `line`: author, evidence, time, replacement, cited by, and what was
+ * served to the writer's session. It loads the served, cited and citing edges with
+ * `links` and the replacement chain with `read`, as the signed-in caller, so only what
+ * the caller may read is listed.
  */
 export function LineagePanel({
   line,
   raw,
   asOf,
+  viewer,
 }: {
   line: ObsLine;
   /** The line as the file holds it, for its `@effective` range. */
   raw: string | undefined;
   asOf?: string | undefined;
+  /** The signed-in identity, called "you". */
+  viewer?: string | undefined;
 }) {
   const cache = useReadCache();
   const subject = line.loc.line_id
@@ -685,6 +830,11 @@ export function LineagePanel({
       ? { ...subject, kind: ['evidence'], direction: 'out', limit: 50, verbosity: 'concise' }
       : null,
   );
+  const cited = usePagedLinks(
+    subject && line.sources.length > 0
+      ? { ...subject, kind: ['relation'], direction: 'out', limit: 50, verbosity: 'concise' }
+      : null,
+  );
   const citedBy = usePagedLinks(
     subject
       ? { ...subject, kind: ['relation'], direction: 'in', limit: 20, verbosity: 'detailed' }
@@ -692,11 +842,12 @@ export function LineagePanel({
   );
   return (
     <div className="flex flex-col gap-6">
-      <AuthorSection author={line.author} />
-      <EvidenceSection line={line} evidence={evidence} asOf={asOf} />
+      <AuthorSection author={line.author} viewer={viewer} />
+      <EvidenceSection line={line} cited={cited} asOf={asOf} />
       <TimeSection line={line} raw={raw} />
       <ReplacementSection line={line} raw={raw} asOf={asOf} cache={cache} />
       <CitedBySection citedBy={citedBy} asOf={asOf} />
+      <ServedSection line={line} evidence={evidence} cited={cited} asOf={asOf} />
     </div>
   );
 }

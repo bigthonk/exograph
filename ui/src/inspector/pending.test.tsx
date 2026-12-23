@@ -161,7 +161,7 @@ describe('after an append', () => {
     expect(screen.getByText('Superseded (indexing…)')).toBeInTheDocument();
     expect(screen.getByText('Appended 1 line to Refund window.')).toBeInTheDocument();
     // The lineage and the actions follow the focused row: the new line, not yet listed.
-    const lineage = screen.getByRole('complementary', { name: 'Lineage' });
+    const lineage = screen.getByRole('complementary', { name: 'Why this line' });
     expect(
       within(lineage).getByText(
         'This line is written and waits for the index. Its lineage appears once it is listed.',
@@ -200,8 +200,10 @@ describe('after an append', () => {
     expect(option).not.toBeNull();
     expect(within(list).getAllByRole('option', { selected: true })).toEqual([option]);
     expect(list).toHaveAttribute('aria-activedescendant', option?.id);
-    const lineage = screen.getByRole('complementary', { name: 'Lineage' });
-    expect(within(lineage).getByRole('heading', { name: 'Line 7eb7bae91f7a' })).toBeInTheDocument();
+    const lineage = screen.getByRole('complementary', { name: 'Why this line' });
+    expect(
+      within(lineage).getByRole('heading', { name: 'cursor-ada, an AI assistant, inferred this' }),
+    ).toBeInTheDocument();
     expect(within(lineage).queryByText(/waits for the index/)).toBeNull();
     // The actions describe that line, off for the day.
     const supersede = screen.getByRole('button', { name: /^Supersede/ });

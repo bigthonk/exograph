@@ -77,6 +77,9 @@ function params(router: ReturnType<typeof renderApp>) {
   return new URLSearchParams(router.state.location.search);
 }
 
+/** What the panel says of the fixture's line 7eb7bae91f7a, before anything else. */
+const AI_HEADLINE = 'cursor-ada, an AI assistant, inferred this';
+
 async function listbox() {
   return screen.findByRole('listbox', { name: 'Lines of Refund window' });
 }
@@ -152,9 +155,16 @@ describe('the inspector', () => {
     const option = within(list).getAllByRole('option')[1];
     expect(option).toHaveAttribute('aria-selected', 'true');
     expect(list).toHaveAttribute('aria-activedescendant', option?.id);
-    const lineage = screen.getByRole('complementary', { name: 'Lineage' });
-    expect(within(lineage).getByRole('heading', { name: 'Line 7eb7bae91f7a' })).toBeInTheDocument();
-    for (const name of ['Author', 'Evidence', 'Time', 'Replacement', 'Cited by']) {
+    const lineage = screen.getByRole('complementary', { name: 'Why this line' });
+    expect(within(lineage).getByRole('heading', { name: AI_HEADLINE })).toBeInTheDocument();
+    for (const name of [
+      'Author',
+      'Evidence',
+      'Time',
+      'Replacement',
+      'Cited by',
+      'Served to the session',
+    ]) {
       expect(within(lineage).getByRole('heading', { name })).toBeInTheDocument();
     }
     await waitFor(() => {
@@ -229,7 +239,7 @@ describe('the inspector', () => {
       await router.navigate(-1);
     });
     expect(params(router).get('line')).toBe('7eb7bae91f7a');
-    expect(await screen.findByRole('heading', { name: 'Line 7eb7bae91f7a' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: AI_HEADLINE })).toBeInTheDocument();
   });
 
   it('clears the selection on Escape, from the list or anywhere on the page', async () => {
@@ -280,19 +290,17 @@ describe('the inspector', () => {
     const router = renderApp(server(), `${HREF}&line=d7e2abc9b87a`);
     const list = await listbox();
     // No side column; the selected line's lineage opens on Enter, a click, or the button.
-    expect(screen.queryByRole('complementary', { name: 'Lineage' })).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Lineage of line d7e2abc9b87a' }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Why this line' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Why this line' })).toBeInTheDocument();
     list.focus();
     await user.keyboard('j');
     expect(params(router).get('line')).toBe('7eb7bae91f7a');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await user.keyboard('{Enter}');
-    const drawer = await screen.findByRole('dialog', { name: 'Lineage' });
+    const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
     expect(drawer).toHaveAttribute('aria-modal', 'true');
     expect(drawer).toHaveFocus();
-    expect(within(drawer).getByRole('heading', { name: 'Line 7eb7bae91f7a' })).toBeInTheDocument();
+    expect(within(drawer).getByRole('heading', { name: AI_HEADLINE })).toBeInTheDocument();
     // The inspector's keys are off while it is open; Tab stays inside.
     await user.keyboard('j');
     expect(params(router).get('line')).toBe('7eb7bae91f7a');
@@ -306,26 +314,42 @@ describe('the inspector', () => {
     // The selection stays; a click on a line opens it too.
     expect(params(router).get('line')).toBe('7eb7bae91f7a');
     await user.click(within(list).getAllByRole('option')[0] as HTMLElement);
-    expect(await screen.findByRole('dialog', { name: 'Lineage' })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Why this line' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     // From the button: the page behind is inert, and the focus goes back to the button.
-    const opener = screen.getByRole('button', { name: /^Lineage of line / });
+    const opener = screen.getByRole('button', { name: 'Why this line' });
     const heading = screen.getByRole('heading', { name: 'Inspector', level: 1 });
     const frame = screen.getByRole('button', { name: 'Keyboard map' });
     await user.click(opener);
-    expect(await screen.findByRole('dialog', { name: 'Lineage' })).toHaveFocus();
+    expect(await screen.findByRole('dialog', { name: 'Why this line' })).toHaveFocus();
     // The whole app behind it: the view, its heading, and the frame.
     for (const behind of [list, opener, heading, frame]) {
       expect(behind.closest('[inert]')).not.toBeNull();
     }
-    expect(screen.getByRole('dialog', { name: 'Lineage' }).closest('[inert]')).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Why this line' }).closest('[inert]')).toBeNull();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(opener).toHaveFocus();
     for (const behind of [list, opener, heading, frame]) {
       expect(behind.closest('[inert]')).toBeNull();
     }
+  });
+
+  it('opens the drawer on the first line clicked, with none selected before', async () => {
+    setViewportWidth(900);
+    const user = userEvent.setup();
+    renderApp(server(), HREF);
+    const list = await listbox();
+    await user.click(within(list).getAllByRole('option')[1] as HTMLElement);
+    const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
+    expect(within(drawer).getByRole('heading', { name: AI_HEADLINE })).toBeInTheDocument();
+    // Closed with its selection cleared, it stays closed when a key selects a line again.
+    await user.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
+    await user.keyboard('j');
+    expect(within(list).getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('puts the vault and path into the address once the note is found by its title', async () => {

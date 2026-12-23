@@ -16,7 +16,6 @@ import { InspectorIcon, LockIcon } from '../components/icons';
 import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import {
-  LineagePanel,
   buildNote,
   holdsOn,
   inspectHref,
@@ -35,6 +34,7 @@ import { REASON_NOT_A_PERSON, writeGate, type WriteGate } from './gate';
 import { optionId, provisionalId, type ProvisionalRow } from './ids';
 import { LineList } from './LineList';
 import { LineageDrawer } from './LineageDrawer';
+import { WhyPanel } from './WhyPanel';
 import { noteTicks } from './ticks';
 import { useAsOf } from './useAsOf';
 import { useNote } from './useNote';
@@ -228,20 +228,23 @@ export function NoteInspector({
   const listRef = useRef<HTMLUListElement>(null);
 
   // Below 1100px the lineage is a modal drawer, opened with Enter, a click, or the
-  // Lineage button; j and k only move the selection (spec 4, 11).
+  // Why this line button; j and k only move the selection (spec 4, 11).
   const wide = useWide();
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  if (drawerOpen && current === undefined) setDrawerOpen(false);
-  const drawerShown = !wide && drawerOpen && current !== undefined;
+  // A click selects the line and opens the drawer at once, but the address names the line
+  // a render later: "opening" waits for it, and only an open drawer closes for want of one.
+  const [drawer, setDrawer] = useState<'closed' | 'opening' | 'open'>('closed');
+  if (drawer === 'opening' && current !== undefined) setDrawer('open');
+  if (drawer === 'open' && current === undefined) setDrawer('closed');
+  const drawerShown = !wide && drawer !== 'closed' && current !== undefined;
   // What opened the drawer gets the focus back (spec 7): the list, or the button.
   const drawerOpener = useRef<HTMLElement | null>(null);
   const openDrawer = useCallback(() => {
     drawerOpener.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : listRef.current;
-    setDrawerOpen(true);
+    setDrawer('opening');
   }, []);
   const closeDrawer = useCallback(() => {
-    setDrawerOpen(false);
+    setDrawer('closed');
   }, []);
 
   const update = useCallback(
@@ -572,15 +575,14 @@ export function NoteInspector({
   const lineage = (
     <>
       {current ? (
-        <div className="flex flex-col gap-6">
-          <header className="flex flex-col gap-3">
-            <h2 className="text-lg text-fg">
-              Line{' '}
-              <span className="font-mono">
-                {current.line.loc.line_id ?? `at ${String(current.number)}`}
-              </span>
-            </h2>
-            {gate.open || !gate.hidden ? (
+        <WhyPanel
+          line={current.line}
+          raw={current.raw}
+          asOf={asOf}
+          startOf={startOf}
+          viewer={session.caller.actor}
+          actions={
+            gate.open || !gate.hidden ? (
               <div className="flex flex-col gap-2">
                 <div className="flex flex-wrap gap-2">
                   <ActionButton
@@ -605,10 +607,9 @@ export function NoteInspector({
                 </div>
                 <GateReason gate={gate} id={`${reasonId}-line`} />
               </div>
-            ) : null}
-          </header>
-          <LineagePanel line={current.line} raw={current.raw} asOf={asOf} />
-        </div>
+            ) : null
+          }
+        />
       ) : focusedProvisional ? (
         <p className="text-md text-fg-muted">
           This line is written and waits for the index. Its lineage appears once it is listed.
@@ -700,7 +701,7 @@ export function NoteInspector({
             </div>
             {!wide && current ? (
               <Button variant="secondary" onClick={openDrawer}>
-                Lineage of line {current.line.loc.line_id ?? current.number}
+                Why this line
               </Button>
             ) : null}
             {gate.open || !gate.hidden ? (
@@ -797,7 +798,7 @@ export function NoteInspector({
         {/* The lineage of the selected line: beside the note from 1100px. */}
         {wide ? (
           <aside
-            aria-label="Lineage"
+            aria-label="Why this line"
             className={`min-w-0 rounded-lg border border-line bg-surface p-4 shadow-sm min-[1100px]:sticky min-[1100px]:top-6 min-[1100px]:overflow-y-auto ${
               // It stops above the bar, below the banner of a past day when there is one.
               asOf || badAsOf

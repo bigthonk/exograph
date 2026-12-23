@@ -1,0 +1,207 @@
+// What a line's record says, in plain language: who wrote it and how it is known, when it
+// is current, where in a source it points, and how its code compares (design spec 8.3).
+// Pure functions, no React. Each sentence restates a field of the record and stops there:
+// none of them says why the writer wrote the line, because no field does.
+
+import type { Author, NoteLoc, ObsLine, Provenance } from '../api/generated';
+import { identityName, isPerson, parseLine, replacedCount, type DriftState } from './model';
+
+type Writer = Pick<Author, 'actor' | 'chain' | 'kind' | 'origin'>;
+
+/** The name of a line that names no one (`UNKNOWN`, src/vault/authors.rs). */
+const UNNAMED = 'unknown';
+
+/** Whether anything on the line or its note names a writer. */
+export function isNamed(author: Pick<Author, 'actor'>): boolean {
+  return identityName(author.actor) !== UNNAMED;
+}
+
+/**
+ * An identity as a reader knows it: "you" for the signed-in person, else its name, with
+ * "agent" before the name of one that is not a person.
+ */
+export function nameOf(identity: string, viewer?: string): string {
+  if (identity === viewer && isPerson(identity)) return 'you';
+  return isPerson(identity) ? identityName(identity) : `agent ${identityName(identity)}`;
+}
+
+/** Whom the writer acted for: the first identity of a chain of two or more (contract 7.3). */
+export function principalOf(author: Pick<Author, 'actor' | 'chain'>): string | undefined {
+  const first = author.chain[0];
+  return author.chain.length > 1 && first !== author.actor ? first : undefined;
+}
+
+/** The agents between the principal and the writer, in the order the work was handed on. */
+export function handedThrough(author: Pick<Author, 'chain'>): string[] {
+  return author.chain.slice(1, -1);
+}
+
+/** What kind of writer the record names. */
+export function writerKind(author: Pick<Author, 'kind'>): string {
+  switch (author.kind) {
+    case 'human':
+      return 'a person';
+    case 'ai':
+      return 'an AI assistant';
+    case 'mixed':
+      return 'a person working through an AI tool';
+    case 'unknown':
+      return 'a person or an AI: not recorded which';
+  }
+}
+
+/** The signed-in person wrote it, and an author record says so, not only the note's text. */
+function wroteIt(author: Writer, viewer: string | undefined): boolean {
+  return author.origin === 'record' && author.actor === viewer && isPerson(author.actor);
+}
+
+/**
+ * The answer to "was this a decision someone made, or an assistant's guess?", in one
+ * sentence. Only a person "stated" a line: an AI, or a writer of unknown kind, "recorded
+ * this as stated", since the tag alone does not make it the words of whoever it acted for.
+ */
+export function headline(
+  line: { provenance: Provenance; author: Writer },
+  viewer?: string,
+): string {
+  const { author, provenance } = line;
+  const name = identityName(author.actor);
+  const who = wroteIt(author, viewer)
+    ? 'You'
+    : !isNamed(author)
+      ? 'An unnamed writer'
+      : author.kind === 'ai' || author.kind === 'mixed'
+        ? `${name}, ${writerKind(author)},`
+        : name;
+  switch (provenance) {
+    case 'stated':
+      return `${who} ${author.kind === 'human' ? 'stated this' : 'recorded this as stated'}`;
+    case 'inferred':
+      return `${who} inferred this`;
+    case 'hunch':
+      return `${who} wrote this as a hunch`;
+    case null:
+      return `${who} wrote this without saying how it is known`;
+  }
+}
+
+const MARKED: Record<'stated' | 'inferred' | 'hunch' | 'none', string> = {
+  stated: 'marked it as stated, not worked out or guessed',
+  inferred: 'marked it as worked out, not stated',
+  hunch: 'marked it as a guess',
+  none: 'did not say whether it was stated, worked out or guessed',
+};
+
+/** What the headline means for a reader, from the same fields, in a sentence or three. */
+export function meaning(line: { provenance: Provenance; author: Writer }, viewer?: string): string {
+  const { author, provenance } = line;
+  const principal = principalOf(author);
+  const acting = principal ? ` while acting for ${nameOf(principal, viewer)}` : '';
+  const who = wroteIt(author, viewer)
+    ? 'You'
+    : author.kind === 'human'
+      ? 'A person'
+      : author.kind === 'ai'
+        ? 'An AI assistant'
+        : author.kind === 'mixed'
+          ? 'A person working through an AI tool'
+          : 'The writer';
+  const said = [`${who} wrote this${acting} and ${MARKED[provenance ?? 'none']}.`];
+  if (author.kind === 'ai') {
+    said.push(
+      principal
+        ? `${principal === viewer && isPerson(principal) ? 'You' : nameOf(principal)} did not write it.`
+        : 'The record names no one it was acting for.',
+    );
+  }
+  if (author.kind === 'unknown') {
+    said.push('Nothing records whether that was a person or an AI.');
+  }
+  if (author.origin === 'implicit' && isNamed(author)) {
+    said.push('The name comes from the text of the note; no author record backs it.');
+  }
+  return said.join(' ');
+}
+
+// ---- when ----
+
+/** Whether a line is current on a day, and the sentence that says so. */
+export interface Standing {
+  state: 'current' | 'replaced' | 'ended' | 'later' | 'undated';
+  text: string;
+}
+
+/**
+ * Whether `line` is current on `day`. A replacement dated later than `day` has not
+ * happened yet, so the line is still current and the sentence names the coming date.
+ * `known` is as for `replacedCount`.
+ */
+export function standing(
+  line: Pick<ObsLine, 'valid' | 'superseded_by'>,
+  day: string,
+  known: {
+    raw?: string | undefined;
+    startOf?: ((loc: NoteLoc) => string | undefined) | undefined;
+  } = {},
+): Standing {
+  const { from, to } = line.valid ?? {};
+  // An end of the line's own is not the day a replacement started (contract 4.2).
+  const ownEnd = known.raw !== undefined && parseLine(known.raw).effective?.to !== undefined;
+  const span = from && to && from < to ? ` It was current from ${from} until then.` : '';
+  if (replacedCount(line, day, known) > 0) {
+    if (to && !ownEnd) return { state: 'replaced', text: `Replaced on ${to}.${span}` };
+    const own = from ? ` Its own dates run from ${from}${to ? ` until ${to}` : ''}.` : '';
+    return {
+      state: 'replaced',
+      text: `Replaced by a newer line. Nothing on this line says when.${own}`,
+    };
+  }
+  const coming = (line.superseded_by?.length ?? 0) > 0;
+  if (!from) return { state: 'undated', text: 'No date says when this became current.' };
+  if (day < from) return { state: 'later', text: `Not current yet. It starts on ${from}.` };
+  if (to && day >= to) return { state: 'ended', text: `Ended on ${to}.${span}` };
+  const next = !to
+    ? coming
+      ? ' A newer line replaces it later.'
+      : ''
+    : coming && !ownEnd
+      ? ` A newer line replaces it from ${to}.`
+      : ` It ends on ${to}.`;
+  return { state: 'current', text: `Current since ${from}.${next}` };
+}
+
+/** A date range as words: "2026-06-10 until 2026-07-27", "from 2026-06-10, with no end". */
+export function rangeText(range: { from: string; to?: string | undefined }): string {
+  return range.to ? `${range.from} until ${range.to}` : `from ${range.from}, with no end`;
+}
+
+/** Today where the reader is, as a note writes a day. */
+export function today(now = new Date()): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${String(now.getFullYear())}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+
+// ---- evidence ----
+
+/** Where in a source a citation points: `m4` a message, `p.7` a page, else a date. */
+export function locatorText(at: string): string {
+  const message = /^m(\d+)$/.exec(at);
+  if (message?.[1]) return `message ${message[1]}`;
+  const page = /^p\.(\d+)$/.exec(at);
+  if (page?.[1]) return `page ${page[1]}`;
+  return `dated ${at}`;
+}
+
+/** How the cited code compares with the newest version the server has indexed. */
+export function driftText(drift: DriftState): string {
+  switch (drift) {
+    case 'none':
+      return 'This code has not changed since the version cited.';
+    case 'changed':
+      return 'This code has changed since the version cited.';
+    case 'gone':
+      return 'This code no longer exists in the newest version.';
+    case 'unresolved':
+      return 'This code is not available here, so it cannot be compared.';
+  }
+}

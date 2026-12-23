@@ -749,27 +749,57 @@ observation and relation in file order. Each observation row shows:
 - written date and observation date
 - superseded mark when `superseded_by` is non-empty
 
-Selecting a line fills the lineage column:
+Selecting a line fills the right column with the **Why panel** (issue 373). It
+answers "was this my decision or an assistant's guess?" before anything else,
+in this order:
 
-1. **Author.** Full chain, each agent's owner, model and harness with their
-   trust labels, identity trust, author id, origin (`record` or
-   `implicit`).
-2. **Evidence.** Each `src:` source, resolved or not; the unsourced marker
-   if present; each `code://` anchor as a link, with drift, basis and
-   head commit;
-   evidence edges from `links` `kind: ["evidence"]`, labelled "Had read".
-   Only notes the viewer may read are listed. The page says nothing, not
-   even a count, about read-set entries the viewer cannot read. "Had read
-   <n> notes" counts visible notes only.
-3. **Time.** Observation date, `@effective` range, `valid.from` and
-   `valid.to`.
+- **One sentence** as its heading: who wrote the line and how it is known.
+  "You stated this", "ada stated this", "cursor-ada, an AI assistant,
+  inferred this". "You" is only the signed-in person, and only when an
+  author record names them. An AI never "stated" a line: with `#stated` it
+  "recorded this as stated".
+- **The exact words** of the line, its category and provenance, and what the
+  sentence means: whom the writer acted for, and that this person did not
+  write it.
+- **Whether it is current** on the day shown: "Current since", "Replaced on"
+  with a link to the line that replaced it, "Ended on", or "Not current yet".
+  A replacement dated later has not happened yet, so the line is still
+  current and the sentence names the coming date.
+- **The actions** below.
+- **The lineage**, in the six sections that follow.
+- **Technical details**, closed until opened: line id, path, checksum, write
+  id, and the line as the file holds it.
+
+Ids, versions and trust labels are never needed to read the panel; each sits
+in a closed disclosure after the facts it backs. The panel states what the
+record holds and gives no reasons: a list of what was served to a session is
+not an account of why a line was written.
+
+1. **Author.** Who wrote it and what kind of writer that is, and apart from
+   that, whom they acted for and through which agents. Whether the server
+   proved the identity, applied it, or took the name from the note. In "Author
+   record": the full chain, each agent's owner, model and harness with their
+   trust labels, identity trust, author id, origin (`record` or `implicit`).
+2. **Evidence.** Only what the line cites: each `src:` source with Open
+   source, or "Source unavailable" when it does not resolve; the unsourced
+   marker if present; each `code://` anchor as a link, with drift in words, and
+   in a disclosure its basis, pinned and head commit.
+3. **Time.** Observation date, written date, `@effective` range, and the
+   range the line is current (`valid.from` to `valid.to`).
 4. **Replacement.** The `[supersedes]` / `superseded_by` chain, oldest
-   first, each step a link to that line, at most 20 steps with a control
-   to load more. Unresolved pointers say so.
+   first, each step a link to that line by its words, with its author and
+   dates, at most 20 steps with a control to load more. Unresolved pointers
+   say so.
 5. **Cited by.** Lines that point at this one, including endorsements and
    contradictions, from `links` with `direction: "in"`.
+6. **Served to the session.** Evidence edges from `links` `kind:
+   ["evidence"]`, without what the line cites. It says that the server sent
+   these to the writer's session before the line was written, and that nothing
+   records whether they were read or used. Only notes the viewer may read are
+   listed. The page says nothing, not even a count, about read-set entries
+   the viewer cannot read.
 
-With no line selected, the lineage column says "Select a line to see who
+With no line selected, the column says "Select a line to see who
 wrote it, on what evidence, and what replaced it."
 
 Actions on the selected line, when `as_of` is Now and the line's vault is
@@ -883,8 +913,8 @@ left out, filtered to vaults the caller reads, ordered by write time,
 paged. Each row: time, agent, chain, vault, note, category, provenance,
 and the line text. Filters: agent, vault, provenance, date.
 
-A row opens the inspector on that line. "What it had read" opens the
-evidence section.
+A row opens the inspector on that line, and so does "What it had read": what
+was served to the session is the Why panel's last section.
 
 When M4 lands, a live event that carries `write` makes the page re-fetch
 `GET /api/activity?since=<last t>` and merge the rows. Activity rows are
@@ -1121,8 +1151,9 @@ Nothing in the product depends on motion to be understood.
 - Trace drawer: `role="log"`, name "Live trace". Pause: "Pause the live
   trace". Replay: "Replay this session".
 - As-of banner: `role="status"`.
-- Lineage headings: "Author", "Evidence", "Time", "Replacement",
-  "Cited by".
+- Why panel: region (below 1100px, dialog) "Why this line". Its heading is
+  the sentence of section 8.3. Section headings: "Author", "Evidence",
+  "Time", "Replacement", "Cited by", "Served to the session".
 - Activity list: name "Agent writes". Review list: name "Review inbox".
 - Composer: each field labelled; error summary `role="alert"` linked to
   invalid fields.
@@ -1224,19 +1255,21 @@ once a second except for the event stream.
 
 ```
 +--------+-------------------------------+--------------------------+
-| Inspect| Refund window                 | Line d7e2abc9b87a        |
-|        | team/platform  sha256:ab12... |                          |
-|        |                               | Author                   |
-|        | [decision] stated             | person:ada               |
-|        | The refund window is 30 days  | kind human  trust local  |
-|        |                               |                          |
-|        | [supersedes] stated           | Evidence                 |
-|        | The window becomes 45 days    | src Payments sync        |
-|        | replaces #d7e2abc9b87a        | Had read  3 visible notes|
-|        |                               |                          |
-|        |                               | Replacement              |
-|        | [New observation]             | superseded by  a1b2...   |
-|        | [Correct] [Endorse]           |                          |
+| Inspect| Refund window                 | ada stated this          |
+|        | team/platform  sha256:ab12... | | The refund window is   |
+|        |                               | | 30 days                |
+|        | [decision] stated             | [decision] stated        |
+|        | The refund window is 30 days  | Replaced on 2026-11-28.  |
+|        |                               | [Correct] [Endorse]      |
+|        | [supersedes] stated           |                          |
+|        | The window becomes 45 days    | Author                   |
+|        | replaces #d7e2abc9b87a        | Written by ada, a person |
+|        |                               | Evidence                 |
+|        |                               | Payments sync Open source|
+|        |                               | Time / Replacement /     |
+|        |                               | Cited by                 |
+|        |                               | Served to the session  3 |
+|        | [New observation]             | > Technical details      |
 +--------+-------------------------------+--------------------------+
 ```
 

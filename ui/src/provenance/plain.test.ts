@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest';
+
+import type { Author } from '../api/generated';
+import {
+  driftText,
+  handedThrough,
+  headline,
+  locatorText,
+  meaning,
+  nameOf,
+  principalOf,
+  standing,
+  today,
+} from './plain';
+import { ADA, CURSOR, noteLoc } from './testing';
+
+const by = (author: Author, provenance: 'stated' | 'inferred' | 'hunch' | null) => ({
+  author,
+  provenance,
+});
+/** A line with no stamp, in a note that names no author. */
+const NOBODY: Author = {
+  ...ADA,
+  kind: 'unknown',
+  actor: 'agent:unknown',
+  chain: ['agent:unknown'],
+  origin: 'implicit',
+};
+
+describe('whose words a line is', () => {
+  it('tells a person’s statement from an assistant’s inference', () => {
+    expect(headline(by(ADA, 'stated'))).toBe('ada stated this');
+    expect(headline(by(CURSOR, 'inferred'))).toBe('cursor-ada, an AI assistant, inferred this');
+    expect(headline(by(CURSOR, 'hunch'))).toBe(
+      'cursor-ada, an AI assistant, wrote this as a hunch',
+    );
+    expect(headline(by(ADA, null))).toBe('ada wrote this without saying how it is known');
+  });
+
+  it('never says an assistant, or the person it acted for, stated a #stated line', () => {
+    expect(headline(by(CURSOR, 'stated'), 'person:ada')).toBe(
+      'cursor-ada, an AI assistant, recorded this as stated',
+    );
+    expect(meaning(by(CURSOR, 'stated'), 'person:ada')).toBe(
+      'An AI assistant wrote this while acting for you and marked it as stated, not worked out or guessed. You did not write it.',
+    );
+    expect(meaning(by(CURSOR, 'inferred'))).toBe(
+      'An AI assistant wrote this while acting for ada and marked it as worked out, not stated. ada did not write it.',
+    );
+  });
+
+  it('says "you" only of the signed-in person, and only on an author record', () => {
+    expect(headline(by(ADA, 'stated'), 'person:ada')).toBe('You stated this');
+    expect(headline(by(ADA, 'stated'), 'person:ben')).toBe('ada stated this');
+    // Anyone who edits the file can sign a line `ada`: the name is said, not vouched for.
+    const signed: Author = { ...ADA, origin: 'implicit' };
+    expect(headline(by(signed, 'stated'), 'person:ada')).toBe('ada stated this');
+    expect(meaning(by(signed, 'stated'), 'person:ada')).toMatch(/no author record backs it\.$/);
+    // An agent signed in as itself is not "you" to a reader.
+    expect(headline(by(CURSOR, 'inferred'), 'agent:cursor-ada')).toMatch(/^cursor-ada, an AI/);
+  });
+
+  it('does not guess a writer the record does not name', () => {
+    expect(headline(by(NOBODY, 'stated'))).toBe('An unnamed writer recorded this as stated');
+    expect(meaning(by(NOBODY, 'stated'))).toBe(
+      'The writer wrote this and marked it as stated, not worked out or guessed. Nothing records whether that was a person or an AI.',
+    );
+    const alone: Author = { ...CURSOR, chain: ['agent:cursor-ada'], owners: {} };
+    expect(principalOf(alone)).toBeUndefined();
+    expect(meaning(by(alone, 'hunch'))).toMatch(/names no one it was acting for\.$/);
+  });
+
+  it('names the first identity of a chain as the one acted for, whatever it is', () => {
+    const long = ['person:ada', 'agent:cursor-ada', 'agent:review-bot'];
+    const bot = { ...CURSOR, actor: 'agent:review-bot', chain: long };
+    expect(principalOf(bot)).toBe('person:ada');
+    expect(handedThrough(bot)).toEqual(['agent:cursor-ada']);
+    const forAgent = { ...CURSOR, chain: ['agent:triage', 'agent:cursor-ada'] };
+    expect(nameOf(principalOf(forAgent) ?? '')).toBe('agent triage');
+  });
+});
+
+describe('whether a line is current', () => {
+  const by1 = [noteLoc(10, 'a1b2c3d4e5f6')];
+  const replaced = { valid: { from: '2026-11-01', to: '2026-11-28' }, superseded_by: by1 };
+
+  it('says when a replaced line was current, and until when', () => {
+    expect(standing(replaced, '2026-12-23')).toEqual({
+      state: 'replaced',
+      text: 'Replaced on 2026-11-28. It was current from 2026-11-01 until then.',
+    });
+  });
+
+  it('keeps a line current until the day its replacement starts', () => {
+    expect(standing(replaced, '2026-11-27', { raw: '- [fact] x' })).toEqual({
+      state: 'current',
+      text: 'Current since 2026-11-01. A newer line replaces it from 2026-11-28.',
+    });
+    expect(standing(replaced, '2026-11-28', { raw: '- [fact] x' }).state).toBe('replaced');
+  });
+
+  it('does not take the line’s own end for the day of its replacement', () => {
+    const raw = '- [status] @effective[2026-11-01,2026-11-28) Cached #stated';
+    const { state, text } = standing(replaced, '2026-12-23', { raw });
+    expect(state).toBe('replaced');
+    expect(text).toBe(
+      'Replaced by a newer line. Nothing on this line says when. Its own dates run from 2026-11-01 until 2026-11-28.',
+    );
+    const own = { valid: replaced.valid };
+    expect(standing(own, '2026-12-23', { raw }).text).toBe(
+      'Ended on 2026-11-28. It was current from 2026-11-01 until then.',
+    );
+    expect(standing(own, '2026-11-10', { raw }).text).toBe(
+      'Current since 2026-11-01. It ends on 2026-11-28.',
+    );
+  });
+
+  it('says when no date is known, when a line starts later, and when it is open', () => {
+    expect(standing({}, '2026-12-23').state).toBe('undated');
+    expect(standing({ valid: { from: '2027-01-01' } }, '2026-12-23')).toEqual({
+      state: 'later',
+      text: 'Not current yet. It starts on 2027-01-01.',
+    });
+    expect(standing({ valid: { from: '2026-11-20' } }, '2026-12-23').text).toBe(
+      'Current since 2026-11-20.',
+    );
+  });
+
+  it('writes today as a note does, in the reader’s own time zone', () => {
+    expect(today(new Date(2026, 0, 5, 23, 59))).toBe('2026-01-05');
+  });
+});
+
+describe('where evidence points', () => {
+  it('reads each kind of locator, and each drift', () => {
+    expect(locatorText('m14')).toBe('message 14');
+    expect(locatorText('p.7')).toBe('page 7');
+    expect(locatorText('2026-11-28')).toBe('dated 2026-11-28');
+    expect(driftText('unresolved')).toMatch(/not available here/);
+    expect(driftText('gone')).toMatch(/no longer exists/);
+  });
+});

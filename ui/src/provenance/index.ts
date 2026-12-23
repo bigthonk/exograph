@@ -7,7 +7,8 @@
 // | `ProvenanceChip`, `AuthorChip`, `DriftChip`, `CategoryTag`, `SupersededMark`, `PendingMark` | Chips: a word, a glyph, a colour token |
 // | `ProvenanceGlyph`, `AuthorGlyph`, `DriftGlyph`, `CodeGlyph`, `CitationGlyph`, `SupersededGlyph` | The marks alone, for the atlas and dense lists |
 // | `LineRow`, `LineText` | One observation line as lists show it; no links inside, so it fits a listbox option |
-// | `LineagePanel` and its five sections | Author, Evidence, Time, Replacement, Cited by |
+// | `LineagePanel` and its six sections | Author, Evidence, Time, Replacement, Cited by, Served to the session |
+// | `headline`, `meaning`, `standing`, ... | What a line's record says, in plain language (plain.ts) |
 // | `CodeReader` | A code span at a commit, and the lines that cite it |
 // | `inspectHref`, `inspectLineHref`, `codeReaderHref` | Where the inspector shows a line, a note or a code anchor |
 // | `replacementAction`, `isDefect`, `defectReason`, `hasDrift`, `worstDrift`, ... | The shared rules, as pure functions |
@@ -38,8 +39,15 @@ export {
   EvidenceSection,
   LineagePanel,
   ReplacementSection,
+  Fact,
+  Facts,
+  LINK,
+  Mono,
+  ServedSection,
+  Technical,
   TimeSection,
 } from './Lineage';
+export { headline, meaning, standing, today, type Standing } from './plain';
 export { CodeReader } from './CodeReader';
 export {
   CHAIN_PAGE,
