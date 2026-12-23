@@ -17,26 +17,37 @@ import mcp
 def search(server, query, **filters):
     # Even a client asking for one hit at a time needs every page for conflicts.
     args = dict(query=query, scope=["notes"], verbosity="detailed", limit=1, **filters)
-    hits, page = mcp.paged(server, "search", args, "hits")
-    if page.get("partial") or page.get("unindexed") or any(h.get("cut") for h in hits):
-        raise RuntimeError(f"incomplete search for {query}")
-    return hits
+    hits = []
+    for _ in range(100):
+        ok, page, _ = server.call("search", args)
+        if (not ok or "org" not in page.get("vaults", [])
+                or any(page.get(k) for k in ("cut", "partial", "unindexed", "skipped", "match"))
+                or any(hit.get("cut") for hit in page["hits"])):
+            raise RuntimeError(f"incomplete search for {query}: {page}")
+        hits.extend(page["hits"])
+        if not page["more"]:
+            return hits
+        args["cursor"] = page["cursor"]
+    raise RuntimeError(f"too many pages for {query}")
 
 
 def cite(loc):
-    return f"{loc['vault']}/{loc['note']}:{loc['lines'][0]}"
+    first, last = loc["lines"]
+    if first != last or not loc.get("line_id"):
+        raise RuntimeError(f"expected a single observation: {loc}")
+    return f"{loc['vault']}/{loc['note']}:{first}"
 
 
 def follow(server, hits):
     """Read each observation once, including replacements with no matching words."""
-    pending = [hit["loc"] for hit in hits if "line_id" in hit["loc"]]
-    seen = set()
+    pending = [hit["loc"] for hit in hits]
+    observations = {}
     while pending:
         loc = pending.pop()
         key = cite(loc)
-        if key in seen:
+        if key in observations:
+            check(key, loc, observations[key][0]["loc"])
             continue
-        seen.add(key)
         args = {k: loc[k] for k in ("vault", "note", "lines")}
         ok, body, _ = server.call("read", dict(args, verbosity="detailed"))
         if not ok or body["truncated"] or body.get("cut"):
@@ -45,16 +56,18 @@ def follow(server, hits):
         if line["loc"] != loc:
             raise RuntimeError(f"stale citation at {key}")
         pending.extend(line.get("superseded_by", []))
-        yield line, body["text"].rstrip("\n")
+        text, = body["text"].splitlines()
+        observations[key] = line, text
+    return observations
 
 
 def effective(observations, day):
     # The server reports full calendar days. A future pointer is visible already.
     answers = {}
-    for line, text in observations:
+    for key, (line, text) in observations.items():
         valid = line.get("valid")
         if valid and valid["from"] <= day and ("to" not in valid or day < valid["to"]):
-            answers[cite(line["loc"])] = text
+            answers[key] = text
     return answers
 
 
@@ -71,7 +84,7 @@ def evaluate(server, cases, verbose):
         history = search(server, query)
         ranked = [cite(hit["loc"]) for hit in history]
         check(query, ranked, case["history"])
-        observations = list(follow(server, history))
+        observations = follow(server, history)
         results.append((history, observations))
         if verbose:
             print(f"{case['question']}  history={ranked}")
@@ -86,6 +99,8 @@ def evaluate(server, cases, verbose):
             expected_status = "conflict" if "conflict" in row else "effective"
             expected = row[expected_status]
             check(label + " dated", matches, row.get("dated", expected))
+            for key, hit in zip(matches, dated):
+                check(label + " citation", hit["loc"], observations[key][0]["loc"])
             check(label + " traversal", (status, sorted(answers)), (expected_status, sorted(expected)))
             total += 1
             first_hits += ranked[:1] == expected
