@@ -1,4 +1,4 @@
-// The page stores three preferences and nothing else (design spec, section 15):
+// The page stores three preferences here (design spec, section 15):
 // exograph.theme, exograph.motion and exograph.shortcuts. Storage may be off; then a
 // choice lasts as long as the page.
 

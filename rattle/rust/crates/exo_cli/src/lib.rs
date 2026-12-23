@@ -8,6 +8,7 @@
 //! |---|---|---|
 //! | `args` | the usage text, the parser | none |
 //! | `clients` | the MCP clients, the launch line, the JSON config edit | config files, at the edge |
+//! | `demo` | the offline handoff | a temporary root |
 //! | `init` | `exograph init` | the root, the clients |
 //! | `fit` | the 256 KiB cut of an answer | none |
 //! | `status` | `status` for a root without an index | none |
@@ -32,6 +33,7 @@
 mod api;
 pub mod args;
 pub mod clients;
+mod demo;
 mod events;
 pub mod fit;
 pub mod init;
@@ -41,7 +43,7 @@ pub mod status;
 pub mod tools;
 
 pub use args::{Command, USAGE, Who, parse_args, utf8_args};
-pub use clients::{Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server};
+pub use clients::{BrowserOpener, Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server};
 pub use fit::{ANSWER_MAX_BYTES, fit_answer};
 pub use init::{InitEnv, InitOptions, InitReport, OpenRoot, init, open_root};
 pub use run::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Failure, Platform, run_main, run_process, run_process_with};

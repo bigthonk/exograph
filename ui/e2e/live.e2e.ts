@@ -18,7 +18,8 @@ import {
   issue,
   makeFixtureRoot,
   removeRoot,
-  startHosted,
+  answered,
+  startForAgent,
   startUi,
 } from './support/exograph.ts';
 import { needs } from './support/features.ts';
@@ -56,22 +57,28 @@ async function seenAt(page: Page, marker: string): Promise<number> {
   return page.evaluate((m) => (window as SeenWindow).__seen?.[m] ?? 0, marker);
 }
 
-/** The time the server recorded as the end of the search for `marker`, from /api/trace. */
+/**
+ * The time the server recorded as the end of the search for `marker`, from /api/trace.
+ * The record is written after the call is answered, so a good answer without it is asked
+ * for again; anything but a good answer fails.
+ */
 async function finishedAt(
-  get: (route: string, query?: Record<string, string>) => Promise<{ body: unknown }>,
+  get: (
+    route: string,
+    query?: Record<string, string>,
+  ) => Promise<{ status: number; body: unknown }>,
   marker: string,
 ) {
-  const { body } = await get('trace', { limit: '50' });
-  const events = (body as { events?: Array<{ t: string; args_summary?: string }> }).events ?? [];
-  const event = events.find((e) => e.args_summary?.includes(marker));
-  if (!event) throw new Error(`no traced call for ${marker}`);
-  return Date.parse(event.t);
-}
-
-/** Whether an MCP tools/call answer is a result, not an error. */
-function answered(message: unknown): boolean {
-  const m = message as { result?: { isError?: boolean }; error?: unknown } | null;
-  return m?.result !== undefined && m.error === undefined && m.result.isError !== true;
+  const until = Date.now() + 10_000;
+  for (;;) {
+    const { status, body } = await get('trace', { limit: '50' });
+    expect(status, `GET /api/trace: ${JSON.stringify(body)}`).toBe(200);
+    const { events } = body as { events: Array<{ t: string; args_summary?: string }> };
+    const event = events.find((e) => e.args_summary?.includes(marker));
+    if (event) return Date.parse(event.t);
+    if (Date.now() > until) throw new Error(`no traced call for ${marker}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 async function connected(page: Page) {
@@ -92,12 +99,13 @@ test.describe('live agent activity', () => {
       for (let i = 0; i < 3; i++) {
         const marker = `stdiomarker${i}x${Date.now()}`;
         await watchDrawer(page, [marker]);
-        await agent.call('search', { query: marker, scope: ['notes'] });
-        const answered = Date.now();
+        const answer = await agent.call('search', { query: marker, scope: ['notes'] });
+        const at = Date.now();
+        expect(answered(answer), JSON.stringify(answer)).toBe(true);
         const seen = await seenAt(page, marker);
         const finished = await finishedAt((r, q) => world.alice.get(r, q), marker);
-        timings.push(`answer→drawer ${seen - answered} ms, finish→drawer ${seen - finished} ms`);
-        expect(seen - answered).toBeLessThan(BUDGET_MS);
+        timings.push(`answer→drawer ${seen - at} ms, finish→drawer ${seen - finished} ms`);
+        expect(seen - at).toBeLessThan(BUDGET_MS);
         expect(seen - finished).toBeLessThan(BUDGET_MS);
       }
     } finally {
@@ -113,8 +121,8 @@ test.describe('live agent activity', () => {
 
   test('an HTTP agent’s calls show in the trace drawer within 500ms', async ({ page, world }) => {
     const token = issue(world.root, 'agent:alice-assistant');
-    const hosted = await startHosted(world.root);
-    const agent = new HttpAgent(hosted.origin, token);
+    const server = await startForAgent(world.root, world.alice);
+    const agent = new HttpAgent(server.origin, token);
     const timings: string[] = [];
     try {
       await agent.initialize();
@@ -123,16 +131,17 @@ test.describe('live agent activity', () => {
       for (let i = 0; i < 3; i++) {
         const marker = `httpmarker${i}x${Date.now()}`;
         await watchDrawer(page, [marker]);
-        await agent.call('search', { query: marker, scope: ['notes'] });
-        const answered = Date.now();
+        const answer = await agent.call('search', { query: marker, scope: ['notes'] });
+        const at = Date.now();
+        expect(answered(answer), JSON.stringify(answer)).toBe(true);
         const seen = await seenAt(page, marker);
         const finished = await finishedAt((r, q) => world.alice.get(r, q), marker);
-        timings.push(`answer→drawer ${seen - answered} ms, finish→drawer ${seen - finished} ms`);
-        expect(seen - answered).toBeLessThan(BUDGET_MS);
+        timings.push(`answer→drawer ${seen - at} ms, finish→drawer ${seen - finished} ms`);
+        expect(seen - at).toBeLessThan(BUDGET_MS);
         expect(seen - finished).toBeLessThan(BUDGET_MS);
       }
     } finally {
-      await hosted.stop();
+      await server.stop();
       test.info().annotations.push({ type: 'latency (http)', description: timings.join('; ') });
     }
   });
@@ -144,14 +153,14 @@ test.describe('live agent activity', () => {
     // Anyone with a token can call /api/<tool>: the server marks those calls via ui, and
     // only the viewer's own are hidden until "Show my own calls" (spec 8.6).
     const token = issue(world.root, 'agent:alice-assistant');
-    const hosted = await startHosted(world.root);
+    const server = await startForAgent(world.root, world.alice);
     try {
       await open(page, world.alice, '/atlas');
       await connected(page);
       const agents = `apiagentmarker${Date.now()}`;
       const own = `apiownmarker${Date.now()}`;
       await watchDrawer(page, [agents, own]);
-      const response = await fetch(`${hosted.origin}/api/search`, {
+      const response = await fetch(`${server.origin}/api/search`, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({ query: agents, scope: ['notes'] }),
@@ -167,14 +176,14 @@ test.describe('live agent activity', () => {
       await page.getByRole('checkbox', { name: 'Show my own calls' }).check();
       await seenAt(page, own);
     } finally {
-      await hosted.stop();
+      await server.stop();
     }
   });
 
   test('watching does not slow MCP calls, over stdio or HTTP', async ({ page, world }) => {
     const token = issue(world.root, 'agent:alice-assistant');
-    const hosted = await startHosted(world.root);
-    const http = new HttpAgent(hosted.origin, token);
+    const server = await startForAgent(world.root, world.alice);
+    const http = new HttpAgent(server.origin, token);
     const agents: Array<{ name: string; call: (query: string) => Promise<unknown> }> = [
       { name: 'HTTP', call: (query) => http.call('search', { query, scope: ['notes'] }) },
     ];
@@ -249,15 +258,12 @@ test.describe('live agent activity', () => {
       }
     } finally {
       await stdio?.stop();
-      await hosted.stop();
+      await server.stop();
       test.info().annotations.push({ type: 'MCP call time', description: notes.join('; ') });
     }
   });
 
-  test('the atlas fires live: the Live firing toggle, l, lights the notes an agent touches', async ({
-    page,
-    world,
-  }) => {
+  test('the atlas fires live: l turns the Live firing toggle on', async ({ page, world }) => {
     await open(page, world.alice, '/atlas');
     const toggle = page.getByRole('button', { name: 'Live firing', exact: true });
     needs(

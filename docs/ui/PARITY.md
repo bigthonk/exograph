@@ -1,0 +1,128 @@
+# UI parity: the rewrite against the journeys of the original
+
+The rewrite (`rattle/rust/`) replaces the original only when a person can do with it what
+they do in the web UI today (issues 350 and 364). One command holds an installed
+`exograph` against the journeys in `docs/ui/ACCEPTANCE.md`. Its report counts what passed
+in each area, names every journey of the matrix that failed or is known to be missing, and
+counts those the matrix does not list.
+
+## Run it
+
+```sh
+cd ui
+npm ci
+npx playwright install chromium-headless-shell      # once per machine
+npm run parity -- --binary "$(command -v exograph)"  # an installed build of the rewrite
+npm run parity -- --original                        # the original, built here from HEAD
+```
+
+It needs Git, Node and npm, Python 3 (the Resume journey), and Cargo with the toolchain of
+`rust-toolchain.toml`, also for a binary that is already installed: the process scenarios
+are built here.
+
+The original is the reference on x86-64 Linux with glibc only; on another platform its run
+ends as an unknown target.
+
+| Option | Does |
+|---|---|
+| `--revision <commit>` | The commit the binary must be built from. Default: `HEAD` of the checkout. Its UI still has to be the one this checkout builds |
+| `--accept-omissions` | Exits 0 although journeys recorded as omitted did not pass |
+| `--record` | Also writes the report to `docs/ui/parity/<target>.md`, to commit |
+
+Each run has a folder of its own, `target/ui-parity/original-*/` or `rewrite-*/`. A run
+that gets as far as the journeys leaves `report.md` there, and the same in `report.json`.
+One that ends before them (no such binary, another commit, a UI or an original that does not build)
+prints why and leaves no report. Every run starts by building `ui/dist`, so do not start two at the
+same moment in one checkout.
+
+A report is made to be committed, so it holds no text of a program or a browser: only the
+names and texts of the matrix, how each check ended, counts, commits, the target, and
+versions of the form `1.2.3`. A check that did not pass has one of these codes:
+
+| Code | The check |
+|---|---|
+| `failed` | ran and failed |
+| `timed-out` | ran out of time |
+| `no-result` | gave no result: it was skipped, or its mode does not serve the UI |
+| `odd-exit` | ended with another exit status than its result has |
+| `not-started` | could not be started |
+| `other-program` | did not run only the binary under test |
+| `not-in-suite` | is in the matrix, but the suite holds no such test |
+| `list-unreadable` | is of a suite that does not say which tests it holds |
+
+What the runner's commands and the suites printed is in `raw.log` in the same folder; the
+runner prints its path. Of a server that a journey starts it holds what the journey's error
+quotes. It, the traces and the HTML report may hold sign-in tokens
+(`ui/e2e/README.md`): do not share or commit those.
+
+## The binary has to say what it is
+
+The runner reads the file once, takes the platform and the commit from those bytes, and
+runs a private copy of them. A build of the rewrite
+carries its commit when it is built with the feature `revision`, which does not compile
+without a full commit id:
+
+```sh
+(cd ui && npm ci && npm run build)   # the files the feature `ui` puts into the program
+cd rattle/rust
+EXOGRAPH_REVISION=$(git rev-parse HEAD) cargo build --release --locked -p exograph --features revision,ui
+```
+
+The
+stamp is what the builder said: a release has to be built from a clean checkout of that
+commit. The feature also writes the C library of a Linux build, `musl` or `gnu`, because
+the header of a static program does not name it: one that does not say is refused. No
+command prints either, so `exograph --version` stays what the original prints. The
+original carries no commit; `--original` builds it, from a checkout without changes. The
+runner looks at the checkout before and after, so it does not see a change that was made
+and undone in between: leave the checkout alone while it runs.
+
+## What fails
+
+The runner exits 0 only when every journey passed. It fails, and says why, when:
+
+- there is no program at the path, it does not start here, or it names no commit or
+  another one than asked for;
+- the UI is not built in, or a file of it is missing, differs from what this checkout
+  builds, or is served as another kind or without its compression, or the build lacks a
+  file that its page or a style sheet names (a file the binary holds beyond those
+  is not noticed: build it from a clean checkout);
+- a journey failed, was skipped or did not run;
+- a journey was omitted, unless `--accept-omissions` is given;
+- a suite does not say which tests it holds: all its checks fail, and the others still run;
+- the matrix is out of date: it lacks a test that a suite holds, names one that none holds
+  or a check twice, or a `mode` other than `local` or `hosted`, or has an omission that is over or covers
+  nothing it lists;
+- the checkout has uncommitted changes, or files that git ignores where a build takes them
+  in, or changed during the run, or Playwright ended in a way no journey explains.
+
+## The matrix
+
+`ui/e2e/parity.json` lists the targets, every journey with the areas it covers, and:
+
+- **`scenarios`**: the tests of `tests/ui_acceptance.rs`, which run the binary as a process.
+  The runner asks the built test program for its list. Each runs by
+  itself, and gets in `EXOGRAPH_UI_TEST_BIN` a launcher that notes its start and becomes
+  the binary. The binary cargo builds for the tests is replaced by one that only notes its
+  start: a scenario that runs it, or never runs the given one, counts as not run.
+- **`omissions`**: what a target is known to lack, why, and the issues that track it.
+  `browser` and `process` cover every such check that could not run, never one that ran
+  and failed; a list of names covers those checks however they ended. An
+  omission is removed when its journeys pass; the runner fails until it is.
+- **`missing`**: journeys nobody has written, and the test that covers each meanwhile.
+
+Every journey runs twice, unless its line in the matrix names one `mode`: those that
+connect a local root on the Setup page run in `local` alone, and the one of a reference that
+two people share in `hosted` alone. `local` is `exograph ui`, one person's own server. `hosted` is
+`exograph serve --http --ui`, one server where each person is signed in with their own
+credential. Each mode is checked first to serve every file of the UI as built; a mode that does
+not leaves the other's journeys to run. A new journey in `ui/e2e/` needs its line in the
+matrix: `npm test` compares it with Playwright's own list. The runner compares both lists.
+
+## Where each target stands
+
+| Target | Last recorded run |
+|---|---|
+| `original-x86_64-unknown-linux-gnu` | [report](parity/original-x86_64-unknown-linux-gnu.md) |
+| `rewrite-x86_64-unknown-linux-gnu` | [report](parity/rewrite-x86_64-unknown-linux-gnu.md) |
+| `rewrite-x86_64-unknown-linux-musl`, `rewrite-aarch64-unknown-linux-musl`, `rewrite-aarch64-apple-darwin`, `rewrite-x86_64-apple-darwin` | Never run. They are the released targets (issue 351): run the installed archive on a machine of each |

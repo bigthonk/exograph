@@ -27,7 +27,9 @@ output, standard error and exit code are the same (`gaps_work/harness/cli_sync.s
 Rattle's std can start no process, and has a `Signals` that Rust's std lacks, so no one
 file can do both. `exo_platform` (`rattle/rust/platform/`, cargo only) holds the parts
 that need more than the dialect, and the second `main` is all that names it. With it
-`init` registers Claude Code and Codex with their own commands, and SIGTERM and SIGINT
+`init` registers Claude Code and Codex with their own commands and `ui --open` gives
+the browser a private redirect page. Both builds print the sign-in link.
+SIGTERM and SIGINT in the Cargo product
 stop an HTTP server as they stop the reference's: `SIGTERM: stopping`, no new requests,
 up to 35 seconds for the calls in flight, exit code 0. What still differs in that stop is
 difference 13 of `../exo_cli/NOTES.md`. cargo compiles `src/main.rs` as
@@ -85,6 +87,16 @@ their files change. `status` fills `lag_seconds` from what the checks and fetche
 `exograph sync` is refused while a server holds the lease, as the reference's is. See
 `exo_tools/NOTES.md`, "The indexer".
 
+## The commit in the binary
+
+With the feature `revision`, `cargo/main.rs` writes `exograph-revision=<commit>;` into the
+program, from `EXOGRAPH_REVISION` at build time; without a full commit id there the build
+fails. On Linux it also writes `exograph-libc=<musl or gnu>;`, which the header of a static
+program does not say. No command prints them, so the output stays the reference's.
+`ui/scripts/parity.mjs` reads them from the file (`docs/ui/PARITY.md`). Off by default, and Bazel builds without it.
+`tests/revision.rs` checks it: `EXOGRAPH_REVISION=$(git rev-parse HEAD) cargo test -p
+exograph --features revision`.
+
 ## Tests
 
 `tests/git.rs` exercises the Cargo binary on Unix against local repositories,
@@ -99,7 +111,9 @@ calls of the eight tools. `../../compat/` (the crate `exo_compat`) records those
 fixtures, and `fixtures/compat/README.md` says how. `tests/platform.rs` (cargo only)
 runs the program with a `claude` and a `codex` of its own on `PATH` (added, there
 already, failing, not startable), and stops HTTP servers with SIGTERM and SIGINT, idle
-and with a write in flight. It also checks what a hosted server commits: on its timer,
+and with a write in flight. It checks hosted UI opt-in alongside MCP and uses a fake
+opener to test local browser opt-in, fallback and redirect cleanup.
+It also checks what a hosted server commits: on its timer,
 once more at a signal, after a failure and past a stale git lock. The seam itself is tested in `exo_cli`
 (`sync_goes_through_the_seam`), `sync` in `exo_tools`.
 

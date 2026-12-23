@@ -722,3 +722,20 @@ fn a_transfer_between_batches_applies_to_the_257th_row() {
     assert_eq!(data(next(&mut stream))["seq"].as_u64(), Some(257));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn trace_after_a_ui_call_waits_for_a_busy_writer() {
+    let dir = root();
+    fs::create_dir(dir.join("index")).unwrap();
+    let lock = fs::File::create(dir.join("index/events-v1.lock")).unwrap();
+    lock.try_lock().unwrap();
+    call(&dir, "person:alice", "ui", "status", "{}", "{}");
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        drop(lock);
+    });
+    let page = trace(&dir, &caller("person:alice"), &map(r#"{"own":"1"}"#)).unwrap();
+    release.join().unwrap();
+    assert_eq!(page["events"][0]["tool"].as_str(), Some("status"));
+    fs::remove_dir_all(dir).unwrap();
+}

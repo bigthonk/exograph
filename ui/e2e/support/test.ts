@@ -1,8 +1,9 @@
 // The suite's `test`: Playwright's, with the fixture root and its servers.
 //
-// - `world` (one per worker): the fixture vault set, indexed, with `exograph ui`
-//   running for alice and for bob on the same root.
-// - `open(page, server, path)`: the page signed in through the link the server printed.
+// - every worker serves the UI in its project's mode, `local` or `hosted`.
+// - `world` (one per worker): the fixture vault set, indexed, with the UI served to alice
+//   and to bob on the same root.
+// - `open(page, server, path)`: the page signed in through a link with the person's token.
 // - every test fails on an uncaught page error or a content-security-policy refusal, in
 //   any page it opens (contexts it makes itself come from `newContext`).
 
@@ -16,7 +17,7 @@ import {
   test as base,
 } from '@playwright/test';
 
-import { type UiServer, makeFixtureRoot, removeRoot, startUi } from './exograph.ts';
+import { type UiServer, makeFixtureRoot, removeRoot, setMode, startUis } from './exograph.ts';
 
 export interface World {
   root: string;
@@ -61,17 +62,24 @@ export async function newContext(
   return context;
 }
 
-export const test = base.extend<Fixtures, { world: World }>({
-  world: [
+export const test = base.extend<Fixtures, { mode: string; world: World }>({
+  mode: [
     // eslint-disable-next-line no-empty-pattern -- Playwright requires the object pattern.
     async ({}, use, workerInfo) => {
-      const root = makeFixtureRoot(`w${workerInfo.workerIndex}`);
-      const servers: UiServer[] = [];
+      setMode(workerInfo.project.name);
+      await use(workerInfo.project.name);
+    },
+    { scope: 'worker', auto: true },
+  ],
+  world: [
+    // `mode` is asked for so that it is set before a server starts.
+    async ({ mode }, use, workerInfo) => {
+      const root = makeFixtureRoot(`${mode}${workerInfo.workerIndex}`);
+      let servers: UiServer[] = [];
       try {
-        const alice = await startUi(root, 'person:alice');
-        servers.push(alice);
-        const bob = await startUi(root, 'person:bob');
-        servers.push(bob);
+        servers = await startUis(root, ['person:alice', 'person:bob']);
+        const [alice, bob] = servers;
+        if (!alice || !bob) throw new Error('a server for each person');
         await use({ root, alice, bob });
       } finally {
         await Promise.all(servers.map((server) => server.stop()));

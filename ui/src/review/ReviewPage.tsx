@@ -149,7 +149,8 @@ function ItemCard({
           {item.kind === 'drift' && DRIFTS.includes(item.reason) ? (
             <DriftChip drift={item.reason as DriftState} />
           ) : (
-            <span className="text-sm text-fg-muted">{item.reason}</span>
+            // A drift reason names code:// addresses, which have no space to break at.
+            <span className="min-w-0 text-sm wrap-anywhere text-fg-muted">{item.reason}</span>
           )}
           {pending ? (
             <PendingMark>

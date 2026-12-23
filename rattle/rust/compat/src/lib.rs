@@ -245,6 +245,28 @@ pub fn marks(node: &Value) -> &[Value] {
     }
 }
 
+/// A mark's complete expected output. The demo came after the freeze. Pin
+/// both changes without duplicating the rest of the recorded help.
+pub fn rewrite<'a>(original: &Value, mark: &'a Value) -> std::borrow::Cow<'a, Value> {
+    let Some(extra) = mark.get("after_usage") else {
+        return std::borrow::Cow::Borrowed(&mark["rewrite"]);
+    };
+    assert!(mark.get("rewrite").is_none());
+    let mut expected = original.clone();
+    let lines = expected.get_mut("stdout").unwrap().as_array_mut().unwrap();
+    assert_eq!(lines[2].as_str(), Some("Usage:"));
+    let root = lines
+        .iter_mut()
+        .find(|line| {
+            line.as_str()
+                .is_some_and(|s| s.starts_with("Without --root "))
+        })
+        .expect("default root in frozen help");
+    *root = mark["root_default"].clone();
+    lines.splice(3..3, extra.as_array().unwrap().iter().cloned());
+    std::borrow::Cow::Owned(expected)
+}
+
 /// Plays every scenario of `group` with `binary` and says where it does something else
 /// than the fixture expects; empty when it does not.
 pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
@@ -309,7 +331,10 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
                 "{}: marked {why:?}, but it does what the original did: take the mark away",
                 place()
             ));
-        } else if let Some(how) = first_difference(&marked["rewrite"], found, "") {
+            continue;
+        }
+        let expected = rewrite(&node["expect"], marked);
+        if let Some(how) = first_difference(&expected, found, "") {
             wrong.push(format!(
                 "{}: not the difference recorded for {why:?}: {how}",
                 place()
@@ -455,6 +480,22 @@ mod tests {
     fn refused(text: &str) -> bool {
         let fixture = exo_json::parse(text).expect("JSON");
         std::panic::catch_unwind(|| validate(&fixture, "g")).is_err()
+    }
+
+    #[test]
+    fn the_help_mark_pins_line_order_and_the_root_sentence() {
+        let json = |s| exo_json::parse(s).unwrap();
+        let original = json(r#"{"stdout":["header","","Usage:","init","Without --root ...",""]}"#);
+        let expected =
+            json(r#"{"stdout":["header","","Usage:","demo","details","init","default",""]}"#);
+        let mark = json(r#"{"after_usage":["demo","details"],"root_default":"default"}"#);
+        assert_eq!(*rewrite(&original, &mark), expected);
+        for wrong in [
+            r#"{"after_usage":["details","demo"],"root_default":"default"}"#,
+            r#"{"after_usage":["demo","details"]}"#,
+        ] {
+            assert!(first_difference(&rewrite(&original, &json(wrong)), &expected, "").is_some());
+        }
     }
 
     #[test]

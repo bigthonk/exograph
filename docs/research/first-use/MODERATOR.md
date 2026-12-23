@@ -6,18 +6,17 @@ One moderator and, if possible, one observer who takes the times and fills in th
 ## Before the session
 
 1. The signed [consent form](CONSENT.md) is back. No form, no session.
-2. Pack the demo page. It is not published anywhere yet, so send the file and have the
-   participant open `index.html`:
+2. Pack the demo with the landing page it links to. Send the ZIP and have the
+   participant unpack it and open `handoff/demo/index.html`.
 
    ```sh
-   git archive --format=zip --prefix=handoff/ -o handoff.zip <kit commit>:site/demo \
-     index.html demo.css demo.js replay.js
+   git archive --format=zip --prefix=handoff/ -o handoff.zip <kit commit>:site \
+     index.html style.css favicon.svg copy.js demo/index.html demo/demo.css demo/demo.js demo/replay.js
    ```
 
 3. Link card 2 to the README at one commit:
    `https://github.com/bigthonk/exograph/blob/<commit>/README.md`.
-   The demo ends on a link to the live README. They may follow it and read; card 2's link
-   is the one to install from.
+   Use that link for the installation, even if they saw the landing page first.
 4. Check that the latest release is still the one the pilot uses.
 
 ## Running order
@@ -61,8 +60,10 @@ rest is `not_reached`.
 
 Two exceptions:
 
-- **Card 1 has no hints.** Leaving a page early is an answer. At five minutes, say "Let's
-  stop there" and ask the questions.
+- **Card 1 has no hints.** If they leave the demo, stop the clock and record
+  whether they saw “Handoff complete”. Ask the questions before they read the
+  landing page, which gives away the answer. Otherwise, at five minutes, say
+  "Let's stop there" and ask the questions.
 - **Cards 4 and 5 have none until their questions are answered**, unless they say "I'd
   stop here" or time is up. If card 4 went wrong, say nothing and give card 5: whether
   they notice is the thing to see. All scores come from this first try. Then, if there is
