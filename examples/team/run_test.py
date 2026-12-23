@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 import run as example
-from run import ALICE, ALICES, ALICE_READS, BOB, BOB_READS, BOT_FOR_ALICE, LINES, SCRATCH, Session
+from run import ALICE, ALICES, ALICE_READS, BOB, BOB_READS, BOT, BOT_FOR_ALICE, BOT_READS, LINES, SCRATCH, Session
 
 BINARY = example.find_binary(os.environ.get("EXOGRAPH_BINARY"))
 with open(os.path.join(example.HERE, "README.md")) as f:
@@ -89,34 +89,50 @@ class Broken(Root):
         with mock.patch.object(example, "on_disk", lambda root: {p: t for p, t in real(root).items() if p != record}):
             self.assertIn("her author record on disk: got ''", self.problems())
 
-    def test_a_server_that_leaks(self):
-        """Leaks in one run, each with a message of its own: a search that names a vault out of
-        reach, a read that admits a note it does not show, another person's line in a note
-        that may be read, and a refused write that was made and says more than it may."""
-        real, notes = Session.call, os.path.join(self.root, "vaults/person/alice/notes")
+    def leaky(self, leak):
+        """What the run finds when `leak` may change what the server answers about Alice's
+        private note, once it is there: the call, whether it went well, and the answer."""
+        real, plans = Session.call, os.path.join(self.root, "vaults/person/alice/notes/plans.md")
 
         def call(session, tool, **args):
             ok, body = real(session, tool, **args)
+            return leak(tool, args, ok, body) if os.path.exists(plans) else (ok, body)
+        with mock.patch.object(Session, "call", call):
+            return self.problems()
+
+    def test_a_server_that_admits_a_vault(self):
+        def leak(tool, args, ok, body):
+            hers = not ok and args.get("vault") == "person/alice"
             if tool == "search":
                 body = dict(body, vaults=body["vaults"] + ["agent/alice-assistant"])
-            elif tool == "read" and ok and args["vault"] == "person/bob":
-                body = dict(body, text=body["text"] + LINES["alice's own"][5])
-            elif ok or args.get("vault") != "person/alice" or not os.path.exists(os.path.join(notes, "plans.md")):
-                pass
-            elif tool == "read":
-                ok, body = True, {"text": "", "loc": {"checksum": "", "vault": "person/alice"}}
-            else:
-                with open(os.path.join(notes, "refused.md"), "w") as f:
+            elif hers and tool == "read":
+                ok, body = True, {"text": "", "loc": {"checksum": "", "vault": "person/alice"}, "vaults": ["person/alice"]}
+            elif hers:      # a refused write, made all the same, and one that says too much
+                with open(os.path.join(self.root, "vaults/person/alice/notes/refused.md"), "w") as f:
                     f.write("Deploys")
                 body = {"error": dict(body["error"], message="person/alice exists")}
             return ok, body
-        with mock.patch.object(Session, "call", call):
-            found = self.problems()
-        self.assertRegex(found, "person:bob: the vaults named to it: got .*agent/alice-assistant")
+        found = self.leaky(leak)
+        self.assertRegex(found, "person:bob: the vaults it searches: got .*agent/alice-assistant")
         self.assertRegex(found, "person:bob: what it reads: got .*notes/plans.md in person/alice")
-        self.assertIn("alice's own, at notes/plans.md in person/bob", found)
         self.assertIn("person:bob: the refusal for person/alice and for a vault that is not there", found)
         self.assertIn("person:bob: files changed by the write to person/alice: got ['person/alice/notes/refused.md']", found)
+
+    def test_a_server_that_quotes_a_private_line(self):
+        hers = LINES["alice's own"][5]
+
+        def leak(tool, args, ok, body):
+            if tool == "search" and body["hits"]:
+                body = dict(body, hits=[dict(body["hits"][0], text=[hers])] + body["hits"][1:])
+            elif tool == "read" and ok and args["vault"] == "person/bob":
+                body = dict(body, text=body["text"] + hers)
+            elif tool == "read" and not ok and args["vault"] == "person/alice":
+                body = {"error": dict(body["error"], message="not yours: " + hers)}
+            return ok, body
+        found = self.leaky(leak)
+        self.assertRegex(found, "agent:release-bot: what it searches and finds: got .*alice's own, at ")
+        self.assertRegex(found, "person:bob: what it reads: got .*alice's own, at notes/plans.md in person/bob")
+        self.assertRegex(found, r"person:bob: what it reads: got .*in person/alice \(not yours: ")
 
 
 class Works(Root):
@@ -170,6 +186,7 @@ class Works(Root):
         with self.subTest("a team agent kept out of private notes"):
             self.assertTrue(self.config(lambda t: t + 'ceiling = ["org", "team"]\n'))
             self.assertEqual(self.sees(BOT_FOR_ALICE), team)
+            self.assertEqual(self.sees(BOT), BOT_READS)
 
     def test_a_running_server_keeps_what_it_started_with(self):
         self.config()

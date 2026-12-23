@@ -16,6 +16,7 @@ temporary unless --keep names a folder for it.
 """
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -172,37 +173,38 @@ def write(session, chain, vault, note, text, category="decision"):
 
 def seen(session):
     """What a caller finds by one search of all it may read, what it finds by asking for each
-    note by its vault and path, and the vaults the answers name. A line found in the wrong
-    place, and a note found with no known line, go by their place."""
+    note by its vault and path, and the vaults the search names. Whatever is wrong with an
+    answer goes into the same sets, by its place, so that it differs from the expected."""
     found = session.must("search", query="deploys", scope=["notes"], limit=50, verbosity="detailed")
     if found["more"] or found.get("partial") or found.get("unindexed") or found.get("cut"):
         raise RuntimeError("the search was not complete")
     places = {known[3:5] for known in LINES.values()}
 
-    def names(place, text):
-        where = "%s in %s" % (place[1], place[0])
-        return {name if known[3:5] == place else "%s, at %s" % (name, where)
-                for name, known in LINES.items() if known[5] in text} or {where}
+    def names(place, answer):
+        """The lines that are anywhere in an answer about a place, the errors included."""
+        text = json.dumps(answer)
+        return {name if known[3:5] == place else "%s, at %s in %s" % (name, place[1], place[0])
+                for name, known in LINES.items() if known[5] in text}
 
-    by_search, by_read, vaults = set(), set(), set(found["vaults"])
-    lines, titles = [], []
+    by_search, by_read = set(), set()
+    hits = {(hit["loc"]["vault"], hit["loc"]["note"]) for hit in found["hits"]}
     for hit in found["hits"]:
-        (lines if "line_id" in hit["loc"] else titles).append(hit)
-    for hit in lines:
-        by_search |= names((hit["loc"]["vault"], hit["loc"]["note"]), hit["text"][0])
+        by_search |= names((hit["loc"]["vault"], hit["loc"]["note"]), hit)
     # A hit on a title alone is right only where the caller finds a line as well.
-    with_lines = {LINES[name][3:5] for name in by_search if name in LINES}
-    for hit in titles:
-        if (hit["loc"]["vault"], hit["loc"]["note"]) not in with_lines:
-            by_search |= names((hit["loc"]["vault"], hit["loc"]["note"]), "")
+    for vault, note in hits - {LINES[name][3:5] for name in by_search if name in LINES}:
+        by_search.add("%s in %s" % (note, vault))
     for vault, note in places:
         ok, body = session.call("read", vault=vault, note=note)
-        if ok:
-            by_read |= names((vault, note), body["text"])
-            vaults |= set(body.get("vaults", [])) | {body["loc"]["vault"]}
-        elif body["error"]["code"] != "not_found":
-            by_read.add("%s in %s (%s)" % (note, vault, body["error"]["code"]))
-    return by_search, by_read, vaults
+        lines = names((vault, note), body)
+        by_read |= lines
+        if ok and (not lines or body["loc"]["vault"] != vault or body["vaults"] != [vault]):
+            by_read.add("%s in %s" % (note, vault))
+        elif not ok:        # as for a vault that is not there
+            nobody = vault.split("/")[0] + "/nobody"
+            other = session.call("read", vault=nobody, note=note)[1]
+            if body["error"]["code"] != "not_found" or json.dumps(body).replace(vault, nobody) != json.dumps(other):
+                by_read.add("%s in %s (%s)" % (note, vault, body["error"]["message"]))
+    return by_search, by_read, set(found["vaults"])
 
 
 def line(session, name="the decision"):
@@ -273,7 +275,7 @@ def run(binary, root, say=print):
                             else "%s: got %r, expected %r" % (what, got, expected))
 
     def check_seen(what, found, expected, vaults):
-        for how, got, want in zip(("what it searches and finds", "what it reads", "the vaults named to it"),
+        for how, got, want in zip(("what it searches and finds", "what it reads", "the vaults it searches"),
                                   found, (expected, expected, vaults)):
             check("%s: %s" % (what, how), got, want)
 
