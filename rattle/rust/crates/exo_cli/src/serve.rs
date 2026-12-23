@@ -334,9 +334,9 @@ impl Log for StderrLog {
 pub trait Shutdown: Send + 'static {
     /// Starts to listen, before the server starts any work a stop must clean up: what
     /// asks from now on is told by [`Shutdown::wait`] instead of ending the process.
-    /// [`serve_http`] and [`serve_stdio`] call it, once; [`HttpServer::run`] does not, so
-    /// whoever calls that one calls this first. No other command does, so that a signal
-    /// ends them on the spot. Nothing to do by default.
+    /// [`serve_http`], [`serve_stdio`] and the CLI launchers for `serve --http` and `ui`
+    /// each call it once. Direct callers of [`HttpServer::run`] must call it themselves.
+    /// Nothing to do by default.
     fn listen(&mut self) -> Result<()> {
         Ok(())
     }
