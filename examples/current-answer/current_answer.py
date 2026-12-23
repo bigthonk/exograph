@@ -476,7 +476,7 @@ class Reader:
         try:
             return self.call(tool, args)
         except ToolError as error:
-            shorter = error.code == "invalid_argument" and args.get("lines", [1])[0] > 1   # than it was
+            shorter = error.code == "invalid_argument" and "lines" in args   # than it was, or empty: an answer named them
             if shorter or error.code in ("not_found", "not_indexed", "cursor_expired"):
                 raise Moved(args.get("note", tool)) from error
             raise

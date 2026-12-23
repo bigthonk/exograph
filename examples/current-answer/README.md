@@ -103,8 +103,9 @@ that line carries its own later `@effective` end date.
   still be missed. The answer is then the one from before the edit, or one that mixes the new
   text with the old titles and links and was never right. With `--settle 0` that holds for any
   edit just made. This limit is accepted: the tools stay as they are.
-- A line must hold at least one of the words itself: one that matches only by its note's title
-  is not found, and disputes nothing.
+- The search finds a line only if it holds at least one of the words itself: one that matches only
+  by its note's title is not found. Such a line still counts through its links with a line that is
+  found: it can replace or contradict that one.
 - The search finds a word inside a longer one only in a note that also has a word beginning
   with it: `apple` finds `pineapple` only beside an `apple`, or in the Rust build an `ápple`. When it searches
   with `mode: "regex"` (step 1) it finds every one in a line. For titles this limit stays: a question
@@ -188,7 +189,8 @@ AI's, so the client gives only its place, as a lead.
 has, except in scripts without case and for the letters that make a question `unknown`. Then it
 writes notes with words made of these letters, in each spelling and with a single letter in
 another, and checks that the client finds all of them from each, with a date too. Where the index
-does not find one spelling for another, it also asks in a note that has only that one.
+does not find one spelling for another, it also asks in a note that has only that one, for the
+letter by itself and between two others, small or capital.
 `test_properties.py` checks six rules on random vaults of two notes, asked in whole words: adding an inference, to which no line points yet, never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements

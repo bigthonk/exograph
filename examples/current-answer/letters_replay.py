@@ -26,9 +26,10 @@ from current_answer import Reader, any_spelling, current_answer, fold, kept_apar
 from fixture_root import FIXTURE, fixture_root
 from tool_client import Session
 
-TOGETHER, DAY, SESSIONS = 12, "2026-12-10", 4
+TOGETHER, DAY, SESSIONS = 12, "2026-12-10", 8
 OTHER = "\u2603"   # in no group
-AROUND = ("q%sq", "Q%sQ")   # a letter between two others, in both cases: a search for it must not go by theirs
+ANSWERS = "\u00b5\u017f\u03c2\u10d0\u13a0"   # of these letters, whole answers are checked
+AROUND = ("q%sq", "q%sQ", "Q%sq", "Q%sQ")   # a letter between two others in either case: a search for it must not go by theirs
 # Signs, marks of several scripts, and the letters that were marks: as the Rust build has them
 LETTERS_BUT_IN_THE_INDEX = "\U0001f130\U0001f150\U0001f170\u0345\u05b0\u064b\u0903\u093e\u0e4d\u102b" + "".join(
     map(chr, [*range(0x19b0, 0x19c1), 0x19c8, 0x19c9, 0x1cf2, 0x1cf3]))
@@ -85,8 +86,9 @@ def groups():
 def words():
     """Lists of words that are one to the server. Where the client searches beyond the index, that
     must not be for another letter or a third spelling, so there each pair of spellings is a list
-    by itself. The other pairs are put together, for a word is in the index only as a whole: a
-    word in both spellings, and with just one letter of the other."""
+    by itself, and a second list has the two between other letters, in each case of those (AROUND).
+    The other pairs are put together, for a word is in the index only as a whole: a word in both
+    spellings, and with just one letter of the other."""
     out, together = [], []
     for same in spelled():
         same = [c for c in same if not refused(c)]
@@ -110,9 +112,12 @@ def write(path, rows):
 
 
 def rows(word):
-    """A line that holds, one that is over, and the first again with other space before it."""
-    return ["- [fact] %s #stated (2026-12-01)" % word, "- [fact] %s, over @effective[2026-11-01,2026-11-02) #stated" % word,
-            "  - [fact] %s #stated (2026-12-01)" % word]
+    """A line that holds, one that is over, and the first again with other space before it. No other
+    word of a row begins with the word asked for, or the index would find the row by that one: so a
+    word that begins with `s` is not `#stated`."""
+    tag = "#inferred" if fold(word[:1]) == "s" else "#stated"
+    return ["- [fact] %s %s (2026-12-01)" % (word, tag), "- [fact] %s, over @effective[2026-11-01,2026-11-02) %s" % (word, tag),
+            "  - [fact] %s %s (2026-12-01)" % (word, tag)]
 
 
 def fill(notes):
@@ -192,7 +197,8 @@ def by_index(live, word, where):
 def find(live, word, where, files):
     """Asks the client for a word in the notes `where`, which are `files`, each with the word that it
     holds. Checks what the server was sent for it, and that every row is found. Returns the word that
-    Reader.find() got, for the caller to compare with the one it meant."""
+    Reader.find() got and the words that were found, as the rows have them: the caller compares them
+    with what it meant, and counts only these."""
     reader = Asked(live)
     ever, that_day = reader.find(word, {"path": where}, DAY)
     (got,), last = reader.words, reader.sent[-2:]
@@ -201,53 +207,58 @@ def find(live, word, where, files):
             re.fullmatch(args["query"], got) if args.get("mode") == "regex" else args["query"] == got for args in last):
         sys.exit("letters_replay: %s: sent %s" % (ascii(got), ascii(last)))
     for hits, ats in ((ever, [1, 2, 3]), (that_day, [1, 3])):   # one of them is over by then
-        found = sorted((hit["loc"]["note"], *hit["loc"]["lines"], *hit["text"], *re.findall(r"\] (.*?)(?:, over| #stated)", *hit["text"]))
+        found = sorted((hit["loc"]["note"], *hit["loc"]["lines"], *hit["text"], *re.findall(r"\] (.*?)(?:, over| #stated| #inferred)", *hit["text"]))
                        for hit in hits if "matched" not in hit)
         want = sorted((note, row, row, rows(other)[row - 1], other) for note, other in files for row in ats)
         if found != want or reader.full or not all(reader.matches(hit, [got]) for hit in hits):
             sys.exit("letters_replay: %s in %s: found %s" % (ascii(got), where, ascii(found)))
-    return got
+    return got, {written for *_, written in found}
 
 
 def check_words(live, some):
-    """The words asked for, the pairs of letters of which one was asked for and the other found, and
-    for each question about a single note the word asked for with the word written there."""
+    """What was asked and found: the words asked for, the pairs of letters of which one was asked for
+    and the other found, and for each question about a single note the word asked for with the word
+    found there."""
     asked, pairs, alone = [], set(), []
     for n, same in some:
-        files = [("words/%d/%d-%d.md" % (n, n, at), other) for at, other in enumerate(same)]
+        folder = "words/%d" % n
+        files = [("%s/%d-%d.md" % (folder, n, at), other) for at, other in enumerate(same)]
         for word in same:
             # Where the index does not find another spelling for this one, the client has to look beyond
             # it, also if no note has the spelling asked for. So the word is asked for in the whole
             # directory, and then in the note of each such spelling by itself: in the directory, a probe
             # for the wrong letters still finds the word.
-            direct = by_index(live, word, "words/%d" % n)
-            lone = [(note, [(note, other)]) for note, other in files if other != word and note not in direct]
-            for where, held in [("words/%d" % n, files), *lone]:
-                got = find(live, word, where, held)
+            direct = by_index(live, word, folder)
+            shown = {word} | {other for note, other in files if note in direct}
+            for where, held in [(folder, files)] + [(note, [(note, other)]) for note, other in files if other != word and note not in direct]:
+                got, written = find(live, word, where, held)
                 if got != word:   # then nothing is known of the word that was meant
                     sys.exit("letters_replay: %s was meant, and find() got %s" % (ascii(word), ascii(got)))
-            alone += [(word, other) for _, [(_, other)] in lone]
-            asked.append(word)
-            pairs.update(pair for other in same for pair in zip(word, other))
+                if where == folder:
+                    asked.append(got)
+                    pairs.update(pair for other in written for pair in zip(got, other))
+                else:
+                    alone += [(got, other) for other in written]
+                    shown |= written
+            if shown != set(same):   # each other spelling: the index finds it for this word, or the client did where it is alone
+                sys.exit("letters_replay: %s: not asked for alone: %s" % (ascii(word), ascii(sorted(set(same) - shown))))
     return asked, pairs, alone
 
 
-def check_answers(live):
-    """For some groups of letters, the state and every line of the answer: all with any of them are
-    in dispute, and all that are over are listed so."""
-    for letter in "\u00b5\u017f\u03c2\u10d0\u13a0":
-        same = {around % c for around in AROUND for c in next(same for same in spelled() if letter in same)}
-        found = [("words/%d/%d-%d.md" % (n, n, at), word) for n, some in words() for at, word in enumerate(some) if word in same]
-        want = {name: sorted((note, at, rows(word)[at - 1]) for note, word in found)
-                for name, at in (("current", 1), ("previous", 2))}
-        want["current"] = sorted(want["current"] + [(note, 3, rows(word)[2]) for note, word in found])
-        for word in sorted(same):
-            answer = current_answer(live, word, DAY, waits=(), settle=0)
-            shown = {name: sorted((x["note"], at["line"], at["quote"]) for x in answer[name] for at in [x, *x["copies"]])
-                     for name in ("current", "previous", "upcoming", "unconfirmed", "undated") if answer[name]}
-            if answer["state"] != "disputed" or shown != want:
-                sys.exit("letters_replay: %s: %.300s" % (ascii(word), answer))
-    return 0
+def check_answers(live, letter):
+    """For the group of a letter, the state and every line of the answer: all with any of its
+    spellings are in dispute, and all that are over are listed so."""
+    same = {around % c for around in AROUND for c in next(same for same in spelled() if letter in same)}
+    found = [("words/%d/%d-%d.md" % (n, n, at), word) for n, some in words() for at, word in enumerate(some) if word in same]
+    want = {name: sorted((note, at, rows(word)[at - 1]) for note, word in found)
+            for name, at in (("current", 1), ("previous", 2))}
+    want["current"] = sorted(want["current"] + [(note, 3, rows(word)[2]) for note, word in found])
+    for word in sorted(same):
+        answer = current_answer(live, word, DAY, waits=(), settle=0)
+        shown = {name: sorted((x["note"], at["line"], at["quote"]) for x in answer[name] for at in [x, *x["copies"]])
+                 for name in ("current", "previous", "upcoming", "unconfirmed", "undated") if answer[name]}
+        if answer["state"] != "disputed" or shown != want:
+            sys.exit("letters_replay: %s: %.300s" % (ascii(word), answer))
 
 
 def main():
@@ -261,9 +272,10 @@ def main():
             def ask(check, *some):
                 with Session(binary, root, ["--as", "person:alice"]) as live:
                     return check(live, *some)
-            with ThreadPoolExecutor(SESSIONS + 2) as pool:
-                checks = [pool.submit(ask, check) for check in (check_groups, check_answers)]
-                asked = [pool.submit(ask, check_words, words()[n::SESSIONS]) for n in range(SESSIONS)]
+            with ThreadPoolExecutor(SESSIONS + 1 + len(ANSWERS)) as pool:   # each has a server of its own
+                checks = [pool.submit(ask, check_groups)] + [pool.submit(ask, check_answers, letter) for letter in ANSWERS]
+                by_size = sorted(words(), key=lambda some: len(some[1]))   # dealt out so, each session has as much to ask
+                asked = [pool.submit(ask, check_words, by_size[n::SESSIONS]) for n in range(SESSIONS)]
                 for check in checks:
                     check.result()
                 asked, pairs, alone = zip(*(part.result() for part in asked))
@@ -272,6 +284,10 @@ def main():
                 missing = [pair for same in spelled() for pair in itertools.permutations(
                     [c for c in same if not refused(c)], 2) if pair not in pairs]
                 missing += [word for word in NOT_IN_THE_INDEX if word not in asked]
+                # Each spelling that the client looks for beyond the index, between two letters in each of their cases.
+                # These are written out here, not taken from AROUND, which the notes are made from.
+                missing += [word for same in spelled() if any(map(kept_apart, same)) for c in same if not refused(c)
+                            for word in ("q%sq" % c, "q%sQ" % c, "Q%sq" % c, "Q%sQ" % c) if word not in asked]
                 if missing:
                     sys.exit("letters_replay: not asked for: %.300s" % ascii(missing))
                 others = sum(got != written for part in alone for got, written in part)   # counted from what was asked and found

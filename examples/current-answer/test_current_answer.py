@@ -727,6 +727,17 @@ class Trust(unittest.TestCase):
         self.assertEqual(ask(self.case, Changed(shorter), waits=(0,)), ask(self.case))
         self.assertEqual(changes, [])
 
+    def test_a_note_that_was_emptied_is_asked_for_again(self):
+        class Emptied:   # as both builds answer once a note has no line left
+            def call(self, tool, args):
+                return False, {"error": {"code": "invalid_argument", "field": "lines",
+                                         "message": 'lines: note "a.md" has 0 lines; line 1 is past its end'}}
+        reader, note = ca.Reader(Emptied()), {"vault": "org", "note": "a.md"}
+        with self.assertRaises(ca.Moved):   # its first line, which a search had found
+            reader.known("read", {**note, "lines": [1, 1]})
+        with self.assertRaises(ca.ToolError):   # no lines were named, so none can have gone
+            reader.known("read", note)
+
     def test_a_title_in_letters_too_new_is_not_compared(self):
         def change(tool, args, body):
             if tool == "read" and args.get("max_lines") == 100:
