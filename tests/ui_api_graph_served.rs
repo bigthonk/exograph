@@ -19,9 +19,9 @@ mod ui_binary;
 mod ui_routes;
 
 use std::collections::BTreeSet;
-use std::process::Command;
 
 use exograph::access::{Caller, Chain};
+use exograph::git::testkit::TestRepo;
 use exograph::mcp::Ctx;
 use exograph::mcp::api::READ_ANSWER_LIMIT;
 use exograph::mcp::api::graph::{GraphQuery, answer};
@@ -139,17 +139,9 @@ fn query(vault: &str, as_of: Option<&str>) -> GraphQuery {
     }
 }
 
-/// Runs git in the repository the root mirrors, and gives what it printed.
-fn upstream(o: &Org, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-C"])
-        .arg(o.root().parent().unwrap().join("up"))
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    String::from_utf8(out.stdout).unwrap().trim().to_string()
+/// The repository the root mirrors. `git init` there again changes nothing in it.
+fn upstream(o: &Org) -> TestRepo {
+    TestRepo::init(o.root().parent().unwrap().join("up"))
 }
 
 /// Notes whose pointers name nothing the graph may draw, beside ones it may.
@@ -287,13 +279,14 @@ fn a_pointer_to_a_missing_foreign_or_deleted_note_draws_no_edge() {
 #[test]
 fn an_anchor_is_drawn_on_the_days_its_line_is_valid() {
     let o = org();
-    let head = upstream(&o, &["rev-parse", "HEAD"]);
+    let head = upstream(&o).head().to_hex();
     o.write(
         "org",
         "anchored.md",
         &format!(
             "# Anchored\n\n- [fact] @effective[2025-01-01,2025-06-01) The price is \
-             code://{REPO}/src/lib.rs#L1@{head} #stated\n"
+             code://{REPO}/src/lib.rs#L1@{head} #stated\n\
+             - [fact] @effective[2024-01-01,2026-01-01) Valid on every day asked #stated\n"
         ),
     );
     o.sync();
@@ -541,10 +534,7 @@ fn a_served_cursor_keeps_to_its_query_and_expires_only_with_what_it_reads() {
         if change == "note" {
             o.write("org", "more.md", "# More\n\n- [fact] x #stated\n");
         } else {
-            upstream(
-                &o,
-                &["commit", "-q", "--allow-empty", "-m", "Move the head"],
-            );
+            upstream(&o).commit("Move the head");
         }
         o.sync();
         let server = Server::hosted(o.root());
