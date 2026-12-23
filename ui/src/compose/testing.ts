@@ -222,7 +222,6 @@ interface MemoryNote {
   /** The lines above the observations, when they are not the usual ones. */
   head: string[];
   lines: Array<{ id: string; raw: string }>;
-  renamed?: boolean;
 }
 
 /**
@@ -253,8 +252,15 @@ export function fakeMemory(
     for (const raw of note.lines) add(vault, path, note.title, raw, note.head);
   }
   const text = (note: MemoryNote) => [...note.head, ...note.lines.map((l) => l.raw)];
-  const checksum = (key: string) =>
-    `sha256:${notes.get(key)?.renamed ? 'f' : '0'}${String(notes.get(key)?.lines.length ?? 0).padStart(63, '0')}`;
+  // Of the text, as the server's: a note put back as it was has its old checksum again.
+  const checksum = (key: string) => {
+    const note = notes.get(key);
+    let hash = 0x811c9dc5;
+    for (const c of note ? text(note).join('\n') : '') {
+      hash = Math.imul(hash ^ (c.codePointAt(0) ?? 0), 0x01000193) >>> 0;
+    }
+    return `sha256:${hash.toString(16).padStart(64, '0')}`;
+  };
   const find = (vault: string, named: string): [string, MemoryNote] | undefined =>
     [...notes].find(
       ([key, note]) =>
@@ -428,7 +434,6 @@ export function fakeMemory(
         if (raw === line.raw) continue;
         ids += 1;
         Object.assign(line, { raw, id: ids.toString(16).padStart(12, '0') });
-        if (note) note.renamed = true;
       }
     },
     /** Somebody renames a note, in its frontmatter; its path stays. */
@@ -437,7 +442,6 @@ export function fakeMemory(
       if (!note) return;
       note.head = note.head.map((l) => l.replace(note.title, title));
       note.title = title;
-      note.renamed = true;
     },
   };
 }

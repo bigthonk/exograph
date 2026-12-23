@@ -56,7 +56,7 @@ import {
 } from './plain';
 import type { LinePlace } from './request';
 import { StaleComparison } from './StaleComparison';
-import { useComposer } from './useComposer';
+import { readingText, useComposer } from './useComposer';
 import { sameTitle, useTopic } from './useTopic';
 import { useVaultListing } from './useVaultSources';
 
@@ -193,7 +193,7 @@ export function CaptureForm({
         : { ...d, note: path, title: topicTitle(named) },
     );
   }, [isNew, path, named, setDraft]);
-  if (!isNew && note.state === 'existing' && note.known && note.title !== noteName) {
+  if (!isNew && note.state === 'existing' && note.title !== noteName) {
     setNoteName(note.title);
   }
   useEffect(() => {
@@ -212,10 +212,8 @@ export function CaptureForm({
     found.titled &&
     note.state === 'existing' &&
     draft.noteMode === 'existing' &&
-    !(note.known && sameTitle(note.title, named))
-      ? note.known
-        ? `Another topic, “${note.title}”, has this one's place now.`
-        : 'The note at this place could not be read whole, so it is not known whose it is.'
+    !sameTitle(note.title, named)
+      ? `Another topic, “${note.title}”, has this one's place now.`
       : undefined;
   const looked = useRef(JSON.stringify([draft.vault, draft.note]));
   useEffect(() => {
@@ -257,27 +255,23 @@ export function CaptureForm({
   useEffect(() => {
     mayWrite.current = gate.open;
   });
-  // What a correction points at must be there, under a title that is the note's own.
-  const lost =
-    isNew || openProblem
-      ? undefined
-      : note.state !== 'existing'
-        ? undefined
-        : note.gone
-          ? 'gone'
-          : note.known
-            ? undefined
-            : 'untitled';
+  // What a correction points at must be there.
+  const gone = !isNew && note.state === 'existing' && note.gone;
+  // Nothing is saved to a note that was not read to its end: until then Save is off.
+  const looking = isNew && (found.state === 'looking' || draft.note !== path);
+  const reading = readingText(note) ?? (looking ? 'Looking the topic up…' : undefined);
+  const unread = 'Nothing can be saved until the whole note was read.';
   const waiting =
     closed ??
+    reading ??
     (phase === 'opening'
       ? 'Getting ready…'
       : openProblem
-        ? 'Nothing can be saved yet. Try again above.'
-        : lost === 'gone'
-          ? 'This memory is not in its note any more. Find it again.'
-          : lost === 'untitled'
-            ? 'The note could not be read whole, so its title is not known.'
+        ? `${unread} Try again above.`
+        : note.state === 'failed' || found.state === 'failed'
+          ? `${unread} Look it up again above.`
+          : gone
+            ? 'This memory is not in its note any more. Find it again.'
             : problems.find((p) => p.control === 'basis')?.message);
   const shown = attempted ? problems : [];
   const serverControl = writeProblem?.field ? CONTROL[writeProblem.field] : undefined;
@@ -323,7 +317,8 @@ export function CaptureForm({
     setDraft((d) => ({ ...d, text: draftText(next, target) }));
   };
   const submit = async () => {
-    if (phase !== 'ready' || sending.current || closed !== undefined || lost) return;
+    if (phase !== 'ready' || sending.current || closed !== undefined || gone) return;
+    if (reading !== undefined) return;
     setAttempted(true);
     if (openProblem || problems.length > 0) {
       setFocusSummary((n) => n + 1);
@@ -348,22 +343,21 @@ export function CaptureForm({
     ['sources', 'It is written in a source'],
     ...(anchors > 0 ? [['anchors', 'The code linked in the text shows it'] as const] : []),
   ];
-  const summary = openProblem
-    ? openProblem.summary
-    : lost === 'gone'
-      ? 'The note changed, and no longer holds this memory as you see it. Nothing more was sent. Your draft is kept.'
-      : change
-        ? {
-            opened:
-              change.added.length > 0
-                ? 'This memory was replaced before you opened it. Compare before you save.'
-                : 'The note changed before you opened it, and part of it could not be read. This memory may have been replaced already.',
-            stale:
-              'The note changed since you opened it, so this was not saved. Your draft is kept: compare, then save again.',
-            lost: 'Your earlier try got no answer, and the note has changed since. Nothing more was sent. Your draft is kept: compare before you save again.',
-          }[change.when]
-        : writeProblem
-          ? writeProblem.summary
+  const summary = gone
+    ? 'The note changed, and no longer holds this memory as you see it. Nothing more was sent. Your draft is kept.'
+    : change
+      ? {
+          opened: isNew
+            ? 'The note holds these words already, so nothing was sent yet. Your draft is kept: compare, then save again.'
+            : 'This memory was replaced already. Compare before you save.',
+          stale:
+            'The note changed since you opened it, so this was not saved. Your draft is kept: compare, then save again.',
+          lost: 'Your earlier try got no answer, and the note has changed since. Nothing more was sent. Your draft is kept: compare before you save again.',
+        }[change.when]
+      : writeProblem
+        ? writeProblem.summary
+        : openProblem
+          ? openProblem.summary
           : shown.length > 0
             ? 'Nothing was saved yet:'
             : undefined;
@@ -419,6 +413,9 @@ export function CaptureForm({
             className="rounded-lg border border-danger bg-danger-soft p-4 text-md"
           >
             <p className="font-medium text-fg">{summary}</p>
+            {openProblem && openProblem.summary !== summary ? (
+              <p className="mt-2 text-fg">{openProblem.summary}</p>
+            ) : null}
             {listed.length > 0 ? (
               <ul className="mt-2 flex list-disc flex-col gap-1 ps-5">
                 {listed.map((p, i) => {
@@ -447,11 +444,22 @@ export function CaptureForm({
             {technical ? (
               <p className="mt-2 break-words text-fg-muted">
                 {technical.message}
-                <code className="ml-2 rounded-sm bg-surface px-1 text-mono">{technical.code}</code>
+                {technical.code ? (
+                  <code className="ml-2 rounded-sm bg-surface px-1 text-mono">
+                    {technical.code}
+                  </code>
+                ) : null}
               </p>
             ) : null}
             {openProblem ? (
-              <Button className="mt-3" onClick={composer.retry}>
+              <Button
+                className="mt-3"
+                onClick={() => {
+                  // The button goes while the note is read: focus waits in the field.
+                  first.current?.focus();
+                  composer.retry();
+                }}
+              >
                 Try again
               </Button>
             ) : null}
@@ -486,20 +494,17 @@ export function CaptureForm({
                 dates.
               </p>
             ) : null}
-            {lost ? (
+            {gone ? (
               <div className="flex flex-col items-start gap-2 border-t border-line pt-2">
                 <p className="text-md text-fg">
-                  {lost === 'gone'
-                    ? 'It is not in its note any more: somebody changed or removed it.'
-                    : 'The note could not be read whole, so its title is not known.'}
+                  It is not in its note any more: somebody changed or removed it.
                 </p>
                 <Button
                   onClick={() => {
-                    if (lost === 'untitled') composer.retry();
-                    else if (composer.cancel()) onFind?.();
+                    if (composer.cancel()) onFind?.();
                   }}
                 >
-                  {lost === 'gone' ? 'Find it again' : 'Read it again'}
+                  Find it again
                 </Button>
               </div>
             ) : null}
@@ -615,7 +620,7 @@ export function CaptureForm({
                     : found.state === 'failed'
                       ? found.message
                       : note.state === 'failed'
-                        ? note.problem.message
+                        ? `The note could not be read whole: ${note.problem.message}`
                         : ''}{' '}
                   <button
                     type="button"
@@ -760,8 +765,12 @@ export function CaptureForm({
           <span className="ml-1">to save</span>
         </p>
         <div className="flex items-center gap-2">
-          <p id={id('waiting')} className="max-w-72 text-end text-sm text-fg-muted">
-            {busy ? (sent ? 'Sent: it can no longer be cancelled.' : '') : waiting}
+          <p
+            id={id('waiting')}
+            aria-live="polite"
+            className="max-w-72 text-end text-sm text-fg-muted"
+          >
+            {busy ? (sent ? 'Sent: it can no longer be cancelled.' : reading) : waiting}
           </p>
           <Button onClick={onCancel} disabled={sent}>
             Cancel

@@ -1,6 +1,11 @@
 // The life of one composer (design spec 8.4): its write session, the read of its target
 // note inside that session, and its one `note_append`, with the error rules of 8.4.
 // The form is Composer.tsx; this hook holds what talks to the server.
+//
+// One rule keeps a line from being written twice, or over something the person has not
+// seen: a save goes out only against a note read whole, in the session that writes, at
+// the checksum it is sent with. Until then there is nothing to save to. What that text
+// holds beyond the one the person last answered for is shown before they can save.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -10,11 +15,11 @@ import { noteTitle, type ComposeRequest } from '../provenance';
 import { appendArgs, initialDraft, withNoteChange, type Draft, type DraftField } from './draft';
 import {
   holdsLine,
+  linesSaying,
   noteChange,
   replacementsIn,
   titleIn,
   type NoteChange,
-  type NoteText,
 } from './note-change';
 import { useWriteTransport } from './transport';
 
@@ -27,26 +32,38 @@ export type Phase = 'opening' | 'ready' | 'appending' | 'done';
 export interface ServerProblem {
   /** The sentence the error summary leads with. */
   summary: string;
-  /** The server's own message, and its code. */
+  /** The server's own message, and its code when it is the server's. */
   message: string;
-  code: string;
+  code?: string | undefined;
   /** The field the server named, when it named one. */
   field?: DraftField;
 }
 
-/** Where the target note stands, for the Note field of a new observation. */
+/** What the person has to compare with their draft before it is saved, and why. */
+export interface DraftChange extends NoteChange {
+  /**
+   * `opened`: the note as first read already holds a replacement of the line, or these
+   * words; `stale`: it changed since the person last answered for it; `lost`: it changed
+   * since a save that got no answer.
+   */
+  when: 'opened' | 'stale' | 'lost';
+}
+
+/** Where the target note stands. Only `existing` and `create` can be saved to. */
 export type NoteState =
   | { state: 'idle' }
-  | { state: 'checking' }
-  /** `known`: the title is the note's; else it is its path's, and a part was not read. */
+  /** Being read: so far `read` lines of `of`, once a first part of a long note came. */
+  | { state: 'checking'; read?: number; of?: number }
+  /** Read whole. */
   | {
       state: 'existing';
       title: string;
-      known: boolean;
       /** The line the draft is about is not in the note any more, as the request had it. */
       gone: boolean;
+      change?: DraftChange | undefined;
     }
-  | { state: 'create' }
+  | { state: 'create'; change?: DraftChange | undefined }
+  /** It could not be read, or not whole. */
   | { state: 'failed'; problem: ServerProblem };
 
 /** The field a server error names: `invalid_argument` has `field`, `invalid_line` a reason. */
@@ -111,75 +128,129 @@ export function describeWriteError(error: unknown, vault: string): ServerProblem
   }
 }
 
+/** Why nothing can be saved: the note could not be read, or not to its end. */
+function describeReadError(error: unknown, vault: string): ServerProblem {
+  const { summary, message, code } = describeWriteError(error, vault);
+  if (code === 'not_found') return { summary, message, code };
+  const why =
+    code === 'network'
+      ? 'The server could not be reached.'
+      : error instanceof ApiError && error.status === 503
+        ? 'The server is busy.'
+        : 'The note could not be read whole.';
+  return {
+    summary: `${why} Nothing can be saved until the whole note was read. Your draft is kept.`,
+    message,
+    code,
+  };
+}
+
+/** Said beside a save that waits for the note; undefined when it does not. */
+export function readingText(note: NoteState): string | undefined {
+  if (note.state !== 'checking') return undefined;
+  return note.of === undefined
+    ? 'Reading the whole note first…'
+    : `Reading the whole note first: ${String(note.read)} of ${String(note.of)} lines…`;
+}
+
 interface Session {
   id: string;
   /** When the session last carried a request, by `Date.now()`. */
   used: number;
 }
 
-function loc(read: ReadResult): { checksum: string } | undefined {
-  return 'note' in read.loc ? { checksum: read.loc.checksum } : undefined;
-}
+/** How often a note that changes while it is read is read from its start again. */
+const MAX_READS = 4;
 
-/** The most further parts of a long note read for a comparison (400 lines each). */
-const MAX_PARTS = 50;
+export interface WholeNote {
+  vault: string;
+  /** Its path, as the server has it. */
+  note: string;
+  checksum: string;
+  text: string;
+}
 
 /**
- * The whole text of a note from the first part read, following `next`. A part that
- * fails, or is of a note that changed in between, leaves the text incomplete: the
- * comparison says so, and the checksum still guards the write. `onPart` gets what there
- * is after every part, for a caller that may not wait for the end.
+ * All of a note, at one checksum: every part `next` leads to (400 lines each). A note that
+ * changes on the way is read from its start again. Rejects when a part cannot be read, so
+ * that no one takes a part for the whole. `onPart` gets the lines read, and how many
+ * there are, after every part but the last.
  */
-export async function wholeText(
-  first: ReadResult,
-  readPart: (lines: Lines) => Promise<ReadResult>,
-  onPart?: (soFar: NoteText) => void,
-): Promise<NoteText> {
-  const checksum = loc(first)?.checksum;
-  let text = first.text;
-  let last = first;
-  onPart?.({ text, complete: !last.truncated });
-  for (let parts = 0; last.truncated; parts += 1) {
-    if (!last.next || parts === MAX_PARTS) return { text, complete: false };
-    try {
-      last = await readPart(last.next);
-    } catch {
-      return { text, complete: false };
+export async function wholeNote(
+  readPart: (lines?: Lines) => Promise<ReadResult>,
+  onPart?: (read: number, of: number) => void,
+): Promise<WholeNote> {
+  const start = async () => {
+    const first = await readPart();
+    if (!('note' in first.loc)) {
+      throw new ApiError(0, 'internal', 'The server answered with something other than a note.');
     }
-    if (loc(last)?.checksum !== checksum) return { text, complete: false };
-    text += (text.endsWith('\n') ? '' : '\n') + last.text;
-    onPart?.({ text, complete: !last.truncated });
+    return { first, loc: first.loc };
+  };
+  /** The rest of the text; undefined when the note is not the one the first part is of. */
+  const rest = async (first: ReadResult, checksum: string): Promise<string | undefined> => {
+    let text = first.text;
+    let last = first;
+    let from = 1;
+    while (last.truncated) {
+      const next = last.next;
+      if (!next || next[0] <= from) {
+        throw new ApiError(0, 'internal', 'The server did not say where the note goes on.');
+      }
+      from = next[0];
+      onPart?.(from - 1, next[1]);
+      try {
+        last = await readPart(next);
+      } catch (error) {
+        // Removed, or shorter by now.
+        if (
+          error instanceof ApiError &&
+          (error.code === 'not_found' || error.code === 'invalid_argument')
+        ) {
+          return undefined;
+        }
+        throw error;
+      }
+      if (!('note' in last.loc) || last.loc.checksum !== checksum) return undefined;
+      text += (text.endsWith('\n') ? '' : '\n') + last.text;
+    }
+    return text;
+  };
+  for (let reads = 0; reads < MAX_READS; reads += 1) {
+    const { first, loc } = await start();
+    const text = await rest(first, loc.checksum);
+    if (text !== undefined) {
+      return { vault: loc.vault, note: loc.note, checksum: loc.checksum, text };
+    }
   }
-  return { text, complete: true };
+  throw new ApiError(0, 'internal', 'The note keeps changing while it is read.');
 }
 
-/** A note as last read: what a draft is based on. `checksum` is null when there was none. */
-interface Seen extends NoteText {
-  /** Its vault and path. */
+/** The target note as last read whole: what a save is sent against. */
+interface Seen {
+  /** The vault and path the draft names it by. */
+  at: string;
+  /** Its own vault and path, whatever the draft names it by. */
   of: string;
+  /** The write session it was read in. */
+  session: string;
+  /** Null, with an empty text, when there is no such note yet. */
   checksum: string | null;
-  /** The line the draft is about is surely not in it any more. */
+  text: string;
+  /** The line the draft is about is not in it any more. */
   gone: boolean;
 }
 
-/** Whether a text holds more than another read of the same note at the same checksum. */
-function saysMore(now: NoteText, before: NoteText): boolean {
-  return (now.complete && !before.complete) || now.text.length > before.text.length;
+/** A note as the person last answered for it, by pressing Save with it before them. */
+interface Answered {
+  checksum: string | null;
+  text: string;
+  /** What became of that save, for as long as nothing else is known. */
+  when: 'stale' | 'lost';
 }
 
-function placeOf(draft: Draft): string {
-  return JSON.stringify([draft.vault, draft.note.trim()]);
-}
-
-/** What changed in the note, and when the person comes to compare it with their draft. */
-export interface DraftChange extends NoteChange {
-  /**
-   * `opened`: before anything was sent, the line to replace had a replacement already;
-   * `stale`: a save was refused, nothing of it was written; `lost`: an earlier save got
-   * no answer, and the note is not what it was before that save.
-   */
-  when: 'opened' | 'stale' | 'lost';
-}
+const place = (vault: string, note: string) => JSON.stringify([vault, note.trim()]);
+const placeOf = (draft: Draft) => place(draft.vault, draft.note);
 
 /** Whether an answer to an append names the one line it wrote; the client takes any object for one. */
 function saysWhatItWrote(answer: AppendResult): boolean {
@@ -200,16 +271,6 @@ function saysWhatItWrote(answer: AppendResult): boolean {
   );
 }
 
-/** What a save, or the opening read, had to say about one note. */
-interface Told {
-  /** The note's vault and path: about another one it says nothing. */
-  of: string;
-  /** The checksum the change was read at: of a later text it says nothing. */
-  checksum?: string | null;
-  problem?: ServerProblem;
-  change?: DraftChange;
-}
-
 /**
  * Whether the server surely wrote nothing: it refused the call (any 4xx), or was too busy
  * to take it. An answer that never came, or that no one can read, or a failure inside the
@@ -225,13 +286,22 @@ function surelyRefused(error: unknown): boolean {
 /** How a session given up while it opened ends: by the person, not by the network. */
 const CLOSED = new DOMException('closed', 'AbortError');
 
-const STALE = new ApiError(409, 'stale_checksum', 'The note changed since it was read.');
+const CHANGED = { message: 'The note changed since it was read.', code: 'stale_checksum' } as const;
 
-const GONE: ServerProblem = {
-  summary:
-    'The line is not in its note any more, so nothing was sent. Your draft is kept: find the line again.',
-  message: 'The note changed since the line was opened.',
-  code: 'stale_checksum',
+/** What the note, now that it was read again, says about the save before. */
+const AFTER = {
+  stale: describeWriteError(new ApiError(409, CHANGED.code, CHANGED.message), ''),
+  lost: {
+    ...CHANGED,
+    summary:
+      'Your earlier try got no answer, and the note has changed since. Nothing more was sent. Your draft is kept: compare before you send it again.',
+  },
+  gone: {
+    ...CHANGED,
+    summary:
+      'The line is not in its note any more, so nothing more is sent. Your draft is kept: find the line again.',
+  },
+  same: 'No clear answer came to your last try, but the note was read again and is as it was before it. Your draft is kept: you can send it again.',
 };
 
 export interface Composer {
@@ -242,9 +312,9 @@ export interface Composer {
   note: NoteState;
   /** A failure to open the session or read the note: the composer cannot write until retried. */
   openProblem: ServerProblem | undefined;
-  /** The last refused write. */
+  /** The last save of this note that did not go through. */
   writeProblem: ServerProblem | undefined;
-  /** What changed in the note since the person's draft was based on it, until the next save. */
+  /** What to compare with the draft before it is saved: the next save answers it. */
   change: DraftChange | undefined;
   /** The line is on its way to the server: it can no longer be cancelled. */
   sent: boolean;
@@ -253,8 +323,9 @@ export interface Composer {
   /** Looks the note of a new observation up again, after its vault or path changed. */
   checkNote: () => void;
   /**
-   * Sends the draft; resolves to the answer, or undefined when the write failed.
-   * `mayWrite` is asked last, right before the line goes out.
+   * Sends the draft; resolves to the answer, or undefined when nothing was written, or
+   * it is not known. Does nothing until the note was read whole (`note`). `mayWrite` is
+   * asked last, right before the line goes out.
    */
   submit: (mayWrite?: () => boolean) => Promise<AppendResult | undefined>;
   /**
@@ -272,9 +343,12 @@ export function useComposer(
   const transport = useWriteTransport();
   const [draft, setDraftState] = useState<Draft>(() => start(initialDraft(request)));
   const [phase, setPhase] = useState<Phase>('opening');
-  const [note, setNote] = useState<NoteState>({ state: 'idle' });
+  const [stand, setStand] = useState<{ at: string; note: NoteState }>({
+    at: '',
+    note: { state: 'idle' },
+  });
   const [openProblem, setOpenProblem] = useState<ServerProblem>();
-  const [told, setTold] = useState<Told>();
+  const [told, setTold] = useState<{ at: string; problem: ServerProblem }>();
   const [sent, setSent] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const session = useRef<Session | null>(null);
@@ -286,28 +360,17 @@ export function useComposer(
   const finished = useRef(false);
   const sending = useRef(false);
   const saving = useRef(false);
+  // The target note read whole: null while it is read, and when it could not be.
   const seen = useRef<Seen | null>(null);
-  // Once a save of a note did not go through: the note as the person last knew it, which
-  // is what the next save compares with. It moves on only when a comparison was shown,
-  // unlike `seen`, which any lookup moves.
-  // `partly` is what was shown of a text that could only be read in part; `opened`: no
-  // save yet, but the form opened on such a part.
-  const owed = useRef(
-    new Map<string, { base: Seen; when: 'stale' | 'lost'; partly?: Seen; opened?: boolean }>(),
-  );
-  // The most that was read of each note at each checksum, part by part: neither a lookup
-  // given up nor a later read that is cut off earlier takes anything back.
-  const fullest = useRef(new Map<string, Map<string | null, NoteText>>());
+  // Every note a save was pressed for, as it was then. A later read is compared with it.
+  const answered = useRef(new Map<string, Answered>());
   const lookup = useRef<AbortController | null>(null);
 
-  // The line to replace, when the caller knew of no replacement for it.
-  const [unreplaced] = useState(() =>
-    request.kind === 'replace' && !request.line?.superseded_by?.length
-      ? request.line?.loc.line_id
-      : undefined,
-  );
-
-  const [asked] = useState({ checksum: request.checksum, raw: request.raw });
+  const [asked] = useState({
+    checksum: request.checksum,
+    raw: request.raw,
+    replacing: request.kind === 'replace' ? request.line?.loc.line_id : undefined,
+  });
 
   const applyDraft = useCallback((update: (draft: Draft) => Draft) => {
     setDraftState((d) => {
@@ -356,149 +419,140 @@ export function useComposer(
     return settled;
   }, [transport]);
 
-  /** Keeps what was read of a note, and gives the most that is known of it at `checksum`. */
-  const remember = useCallback((of: string, checksum: string | null, got: NoteText): NoteText => {
-    const versions = fullest.current.get(of) ?? new Map<string | null, NoteText>();
-    const before = versions.get(checksum);
-    const most = before && !saysMore(got, before) ? before : got;
-    // Other versions matter only while a comparison of the note is still to come.
-    if (!owed.current.has(of)) versions.clear();
-    versions.set(checksum, most);
-    fullest.current.set(of, versions);
-    return most;
-  }, []);
+  /** What the person has to compare before they save to a note as it was just read. */
+  const compare = useCallback(
+    (now: Seen): DraftChange | undefined => {
+      const base = answered.current.get(now.of);
+      if (base) {
+        return base.checksum === now.checksum
+          ? undefined
+          : { ...noteChange(base.text, now.text), when: base.when };
+      }
+      if (asked.replacing === undefined) return undefined;
+      // Every replacement there is, also when the request knew of one: there may be more.
+      const said = replacementsIn(now.text, asked.replacing);
+      const removed = now.gone && asked.raw !== undefined ? [asked.raw] : [];
+      return said.length + removed.length > 0
+        ? { added: [], removed, said, when: 'opened' }
+        : undefined;
+    },
+    [asked],
+  );
 
   /**
-   * Reads the target note in `id`: its checksum for `expected_checksum`, and, for a new
-   * observation, whether it exists. Resolves to the checksum, `null` when the note does
-   * not exist yet, or undefined when there was nothing to read or the answer is stale
-   * (another lookup replaced it, or the vault or path changed meanwhile).
+   * Reads the target note in `id`, to its end, and takes it as what a save is sent
+   * against. Undefined when there was nothing to read or the answer is stale: another
+   * lookup replaced it, the vault or path changed meanwhile, or the composer is over.
    */
   const readNote = useCallback(
-    async (id: string, signal?: AbortSignal): Promise<string | null | undefined> => {
+    async (id: string, signal: AbortSignal): Promise<Seen | undefined> => {
       const d = draftRef.current;
       const path = d.note.trim();
-      const of = placeOf(d);
-      const stale = () =>
-        signal?.aborted === true ||
-        draftRef.current.vault !== d.vault ||
-        draftRef.current.note.trim() !== path;
+      const at = placeOf(d);
+      const stale = () => signal.aborted || finished.current || placeOf(draftRef.current) !== at;
+      if (stale()) return undefined;
+      seen.current = null;
+      const tell = (note: NoteState) => {
+        setStand({ at, note });
+      };
       if (path === '' || d.vault === '') {
-        setNote({ state: 'idle' });
+        tell({ state: 'idle' });
         if (d.kind === 'new') applyDraft((x) => ({ ...x, noteMode: 'unknown' }));
         return undefined;
       }
-      setNote({ state: 'checking' });
-      try {
-        const read = await transport.read(
-          { vault: d.vault, note: path, verbosity: 'concise' },
-          id,
-          signal,
-        );
+      tell({ state: 'checking' });
+      const readPart = async (lines?: Lines) => {
+        if (stale()) throw CLOSED;
+        const args = { vault: d.vault, note: path, verbosity: 'concise' as const };
+        const part = await transport.read(lines ? { ...args, lines } : args, id, signal);
         if (session.current?.id === id) session.current.used = Date.now();
-        const found = loc(read);
-        if (!found) {
-          if (stale()) return undefined;
-          throw new ApiError(
-            0,
-            'internal',
-            'The server answered with something other than a note.',
-          );
-        }
-        // What was read is kept also when the lookup is over by then.
-        const keep = (soFar: NoteText) => {
-          remember(of, found.checksum, soFar);
-        };
-        const got = await wholeText(
-          read,
-          (lines) =>
-            stale()
-              ? Promise.reject(CLOSED)
-              : transport.read(
-                  { vault: d.vault, note: path, verbosity: 'concise', lines },
-                  id,
-                  signal,
-                ),
-          keep,
-        );
-        if (stale()) return undefined;
-        const whole = remember(of, found.checksum, got);
-        const gone =
-          whole.complete &&
-          asked.raw !== undefined &&
-          found.checksum !== asked.checksum &&
-          !holdsLine(whole.text, asked.raw);
-        seen.current = { ...whole, of, checksum: found.checksum, gone };
-        const title = titleIn(whole.text);
-        setNote({
-          state: 'existing',
-          title: title ?? noteTitle(new Map(), path),
-          known: title !== undefined || whole.complete,
-          gone,
+        return part;
+      };
+      let read: Pick<WholeNote, 'vault' | 'note' | 'text'> & { checksum: string | null };
+      try {
+        read = await wholeNote(readPart, (lines, of) => {
+          if (!stale()) tell({ state: 'checking', read: lines, of });
         });
-        applyDraft((x) => ({ ...x, noteMode: 'existing', checksum: found.checksum }));
-        return found.checksum;
       } catch (error) {
         if (stale()) return undefined;
-        if (error instanceof ApiError && error.code === 'not_found' && d.kind === 'new') {
-          seen.current = { text: '', complete: true, of, checksum: null, gone: false };
-          setNote({ state: 'create' });
-          applyDraft((x) => ({ ...x, noteMode: 'create', checksum: '' }));
-          return null;
+        if (!(error instanceof ApiError && error.code === 'not_found' && d.kind === 'new')) {
+          tell({ state: 'failed', problem: describeReadError(error, d.vault) });
+          if (d.kind === 'new') applyDraft((x) => ({ ...x, noteMode: 'failed' }));
+          throw error;
         }
-        const problem = describeWriteError(error, d.vault);
-        setNote({ state: 'failed', problem });
-        if (d.kind === 'new') applyDraft((x) => ({ ...x, noteMode: 'failed' }));
-        throw error;
+        read = { vault: d.vault, note: path, checksum: null, text: '' };
       }
+      if (stale()) return undefined;
+      const { checksum, text } = read;
+      const of = place(read.vault, read.note);
+      const gone =
+        asked.raw !== undefined && checksum !== asked.checksum && !holdsLine(text, asked.raw);
+      const now = { at, of, session: id, checksum, text, gone };
+      const change = compare(now);
+      seen.current = now;
+      setOpenProblem(undefined);
+      const when = answered.current.get(of)?.when;
+      if (when) {
+        // What is known of the save before this read, now that the note was read.
+        setTold((before) => {
+          const problem: ServerProblem | undefined = gone
+            ? AFTER.gone
+            : change
+              ? AFTER[when]
+              : undefined;
+          if (problem) return { at, problem };
+          if (when !== 'lost') return before;
+          const { message, code } = before?.at === at ? before.problem : CHANGED;
+          return { at, problem: { summary: AFTER.same, message, code } };
+        });
+      }
+      if (checksum === null) {
+        tell({ state: 'create', change });
+        applyDraft((x) => ({ ...x, noteMode: 'create', checksum: '' }));
+      } else {
+        tell({
+          state: 'existing',
+          title: titleIn(text) ?? noteTitle(new Map(), path),
+          gone,
+          change,
+        });
+        applyDraft((x) => ({ ...x, noteMode: 'existing', checksum }));
+      }
+      return now;
     },
-    [transport, applyDraft, asked, remember],
+    [transport, applyDraft, asked, compare],
   );
 
-  // Opening the composer opens its write session, which first reads the target note.
+  // Opening the composer opens its write session, which first reads the target note. So
+  // does every further attempt: after a failure, and after a save that needs a new look.
   useEffect(() => {
     let live = true;
     // StrictMode runs effects twice: the unmount cleanup below has run once by now.
     finished.current = false;
+    const controller = new AbortController();
+    lookup.current = controller;
     ensureSession()
-      .then((id) => readNote(id))
+      .then((id) => readNote(id, controller.signal))
       .then(
         () => {
-          if (!live) return;
-          // The request may be older than this read: a replacement written in between is
-          // shown before the person can save.
-          const now = seen.current;
-          // A note that changed may hold one in a part not read, or the line no more.
-          const moved = now?.checksum !== asked.checksum;
-          const due = now && owed.current.get(now.of);
-          if (now && draftRef.current.kind !== 'new' && (!due || due.opened)) {
-            // The next save tries to read the rest first.
-            if (!moved || now.complete) owed.current.delete(now.of);
-            else owed.current.set(now.of, { base: now, when: 'stale', partly: now, opened: true });
-          }
-          if (now && unreplaced) {
-            const added = replacementsIn(now.text, unreplaced);
-            if (added.length > 0 || now.gone || (moved && !now.complete)) {
-              const removed = now.gone && asked.raw !== undefined ? [asked.raw] : [];
-              setTold({
-                of: now.of,
-                checksum: now.checksum,
-                change: { added, said: added, removed, complete: now.complete, when: 'opened' },
-              });
-            }
-          }
-          setPhase('ready');
+          if (live) setPhase('ready');
         },
         (error: unknown) => {
           if (!live || error === CLOSED) return;
-          setOpenProblem(describeWriteError(error, draftRef.current.vault) satisfies ServerProblem);
+          // Another lookup took over: it says for itself how it went.
+          if (!controller.signal.aborted) {
+            // Another try opens a session of its own.
+            dropSession(true);
+            setOpenProblem(describeReadError(error, draftRef.current.vault));
+          }
           setPhase('ready');
         },
       );
     return () => {
       live = false;
+      controller.abort();
     };
-  }, [attempt, ensureSession, readNote, unreplaced, asked]);
+  }, [attempt, dropSession, ensureSession, readNote]);
 
   // A composer that goes away without writing ends its session.
   useEffect(
@@ -510,15 +564,25 @@ export function useComposer(
     [dropSession],
   );
 
+  /** Forgets what was read of the note, for a read that is about to start. */
+  const readAfresh = useCallback(() => {
+    lookup.current?.abort();
+    seen.current = null;
+    const { vault, note } = draftRef.current;
+    const state = vault === '' || note.trim() === '' ? 'idle' : 'checking';
+    setStand({ at: place(vault, note), note: { state } });
+    setOpenProblem(undefined);
+  }, []);
+
   const retry = useCallback(() => {
+    readAfresh();
     dropSession(true);
     setPhase('opening');
-    setOpenProblem(undefined);
     setAttempt((n) => n + 1);
-  }, [dropSession]);
+  }, [readAfresh, dropSession]);
 
   const checkNote = useCallback(() => {
-    lookup.current?.abort();
+    readAfresh();
     const controller = new AbortController();
     lookup.current = controller;
     ensureSession()
@@ -527,108 +591,90 @@ export function useComposer(
         (error: unknown) => {
           if (controller.signal.aborted || finished.current) return;
           // No session, so no read: said where a failed read is, with its way to retry.
-          setNote({
-            state: 'failed',
-            problem: describeWriteError(error, draftRef.current.vault),
+          const { vault, kind } = draftRef.current;
+          setStand({
+            at: placeOf(draftRef.current),
+            note: { state: 'failed', problem: describeReadError(error, vault) },
           });
-          if (draftRef.current.kind === 'new') {
-            applyDraft((x) => ({ ...x, noteMode: 'failed' }));
-          }
+          if (kind === 'new') applyDraft((x) => ({ ...x, noteMode: 'failed' }));
         },
       )
       .catch(() => undefined);
-  }, [ensureSession, readNote, applyDraft]);
+  }, [readAfresh, ensureSession, readNote, applyDraft]);
 
   const submit = useCallback(
     async (mayWrite?: () => boolean): Promise<AppendResult | undefined> => {
-      if (saving.current) return undefined;
-      saving.current = true;
-      // What the person confirmed: this draft, for this note, is sent or nothing is.
+      // What the person confirmed: this draft, for this note as they saw it, is sent or
+      // nothing is.
       const confirmed = draftRef.current;
-      const of = placeOf(confirmed);
+      const shown = seen.current;
+      if (saving.current || !shown || shown.at !== placeOf(confirmed) || shown.gone) {
+        return undefined;
+      }
+      const { at, of } = shown;
+      const tell = (problem: ServerProblem) => {
+        setTold({ at, problem });
+      };
+      const before = answered.current.get(of);
+      const again =
+        confirmed.kind === 'new' && !before
+          ? linesSaying(shown.text, confirmed.category.trim(), confirmed.text)
+          : [];
+      // Pressing Save answers for the note as it is on the screen.
+      answered.current.set(of, {
+        checksum: shown.checksum,
+        text: shown.text,
+        when: before?.when === 'lost' && before.checksum === shown.checksum ? 'lost' : 'stale',
+      });
+      if (again.length > 0) {
+        // Never said so far: this may be a line whose answer an earlier form lost.
+        const change: DraftChange = { added: [], removed: [], said: again, when: 'opened' };
+        setStand((s) => (s.note.state === 'existing' ? { ...s, note: { ...s.note, change } } : s));
+        tell({
+          summary: 'The note holds these words already, so nothing was sent yet.',
+          message: 'Your draft is kept: compare, then send it again if you still want to.',
+        });
+        return undefined;
+      }
+      saving.current = true;
       // Asked again after every wait: the person may have cancelled meanwhile.
       const left = () => finished.current;
-      // `cancel` aborts it, so a long note is not read on for nobody.
-      const reading = new AbortController();
-      lookup.current?.abort();
-      lookup.current = reading;
-      const due = owed.current.get(of);
-      const base = due?.base ?? seen.current;
+      let sent = false;
       setPhase('appending');
       setTold(undefined);
-      let sent = false;
-      // The note was read again and is not what the draft was based on.
-      const compared = (): DraftChange | undefined => {
-        const now = seen.current;
-        if (!base || base.of !== of || now?.of !== of) return undefined;
-        const change = { ...noteChange(base, now), when: due?.when ?? ('stale' as const) };
-        // What they know from here on: a save after it is their answer to this. What was
-        // not read they do not know: the next save tries to read it once more.
-        owed.current.set(
-          of,
-          now.complete ? { base: now, when: 'stale' } : { base, when: change.when, partly: now },
-        );
-        // All of it was shown: what other versions held is settled.
-        if (now.complete) fullest.current.set(of, new Map([[now.checksum, now]]));
-        return change;
-      };
-      const tell = (problem: ServerProblem, change?: DraftChange) => {
-        setTold({
-          of,
-          problem,
-          ...(change ? { change, checksum: seen.current?.checksum ?? null } : {}),
-        });
-        setPhase('ready');
-      };
       try {
-        // A session the server may have ended is opened again, and the note read again in
-        // it; a note that changed meanwhile is handled as stale_checksum.
-        const idle = session.current ? Date.now() - session.current.used : Infinity;
-        let id = session.current?.id;
-        const partly = due?.partly;
-        if (id === undefined || idle > SESSION_REFRESH_MS || partly) {
-          if (id === undefined || idle > SESSION_REFRESH_MS) {
-            dropSession(true);
-            id = await ensureSession();
-          }
-          await readNote(id, reading.signal);
+        let now = shown;
+        const open = session.current;
+        if (open?.id !== shown.session || Date.now() - open.used > SESSION_REFRESH_MS) {
+          // That session is over, or the server may have ended it: the note is read again
+          // in the one that writes. `cancel` aborts it.
+          const reading = new AbortController();
+          lookup.current?.abort();
+          lookup.current = reading;
+          dropSession(true);
+          const read = await readNote(await ensureSession(), reading.signal);
           if (left()) return undefined;
+          if (!read) throw new Error('The note was not read, so nothing was sent.');
+          now = read;
         }
-        const now = seen.current;
-        if (now?.of !== of) throw new Error('The note was not read, so nothing was sent.');
-        const known = confirmed.noteMode === 'create' ? null : confirmed.checksum;
-        // Told that a part cannot be read, and still no more of it can: saving is their
-        // answer. Any more that could be read is compared first.
-        const answered =
-          partly !== undefined && now.checksum === partly.checksum && !saysMore(now, partly);
-        // The form opened on a part of the note, and the rest replaces the line already.
-        const shown = partly ?? base;
-        const replaced =
-          unreplaced !== undefined &&
-          shown?.of === of &&
-          replacementsIn(now.text, unreplaced).length >
-            replacementsIn(shown.text, unreplaced).length;
-        if (now.gone) {
-          tell(GONE, compared());
-          return undefined;
-        }
-        if (
-          now.checksum !== known ||
-          replaced ||
-          (due && !answered && now.checksum !== due.base.checksum)
-        ) {
-          tell(describeWriteError(STALE, confirmed.vault), compared());
-          return undefined;
-        }
-        if (mayWrite?.() === false) {
-          setPhase('ready');
-          return undefined;
-        }
-        const args = appendArgs(confirmed);
+        if (now.gone || now.checksum !== shown.checksum) return undefined;
+        if (mayWrite?.() === false) return undefined;
+        setTold(undefined);
+        // What the person saw, now answered for, is no news any more.
+        setStand((s) =>
+          'change' in s.note ? { ...s, note: { ...s.note, change: undefined } } : s,
+        );
         sent = true;
         sending.current = true;
         setSent(true);
-        const result = await transport.append(args, id);
+        const result = await transport.append(
+          appendArgs({
+            ...confirmed,
+            noteMode: now.checksum === null ? 'create' : 'existing',
+            checksum: now.checksum ?? '',
+          }),
+          now.session,
+        );
         if (!saysWhatItWrote(result)) {
           throw new ApiError(200, 'internal', 'The server answered without saying what it wrote.');
         }
@@ -641,62 +687,47 @@ export function useComposer(
         // Only a write ends its session: a refused one leaves it open, and it counts
         // toward the server's limit until it is closed.
         dropSession(true);
-        // Whatever comes next is not the write: it can be cancelled again.
-        sending.current = false;
-        setSent(false);
         if (left()) return undefined;
-        let problem = describeWriteError(error, confirmed.vault);
-        let change: DraftChange | undefined;
-        let when = due?.when ?? 'stale';
-        if (sent && !surelyRefused(error)) {
-          // Neither the answer nor the line is known: a next try reads the note first.
-          when = 'lost';
-          problem = {
-            ...problem,
-            summary:
-              'No clear answer came back, so it is not known whether the line was written. Your draft is kept: when you try again, the note is read first.',
-          };
+        if (!sent) {
+          setOpenProblem(describeReadError(error, confirmed.vault));
+          return undefined;
         }
+        const problem = describeWriteError(error, confirmed.vault);
+        const lost = !surelyRefused(error);
         // Somebody made the note first: the server refuses the title of a note that exists.
         const made =
           error instanceof ApiError &&
           error.code === 'invalid_argument' &&
           error.field === 'title' &&
-          confirmed.noteMode === 'create';
-        if (made || (error instanceof ApiError && error.code === 'stale_checksum')) {
-          // Reload the note and keep the draft (spec 8.4).
-          try {
-            const id = await ensureSession();
-            const checksum = await readNote(id, reading.signal);
-            if (left()) return undefined;
-            if (!made) change = compared();
-            else if (typeof checksum === 'string') {
-              problem = describeWriteError(STALE, confirmed.vault);
-              change = compared();
-            }
-          } catch (reload) {
-            dropSession(true);
-            if (left()) return undefined;
-            problem = {
-              ...problem,
-              summary:
-                'The note changed since it was read, and reading it again failed. Your draft is kept: append again to try once more.',
-              message: reload instanceof Error ? reload.message : String(reload),
-              code: reload instanceof ApiError ? reload.code : 'internal',
-            };
-          }
+          shown.checksum === null;
+        if (lost) {
+          // Neither the answer nor the line is known: the note itself has to say.
+          answered.current.set(of, { checksum: shown.checksum, text: shown.text, when: 'lost' });
+          tell({
+            ...problem,
+            summary:
+              'No clear answer came back, so it is not known whether the line was written. Your draft is kept. Nothing more is sent until the note was read again.',
+          });
+        } else if (made || problem.code === 'stale_checksum') {
+          tell({
+            ...CHANGED,
+            summary:
+              'The note changed since it was read, so nothing was written. Your draft is kept.',
+          });
+        } else {
+          tell(problem);
+          return undefined;
         }
-        // Not compared yet: still to be, whichever read of the note comes next.
-        if (!change && base?.of === of) owed.current.set(of, { base, when });
-        tell(problem, change);
+        retry();
         return undefined;
       } finally {
         saving.current = false;
         sending.current = false;
         setSent(false);
+        setPhase((p) => (p === 'appending' ? 'ready' : p));
       }
     },
-    [dropSession, ensureSession, readNote, transport, unreplaced],
+    [dropSession, ensureSession, readNote, retry, transport],
   );
 
   const cancel = useCallback(() => {
@@ -707,20 +738,20 @@ export function useComposer(
     return true;
   }, [dropSession]);
 
-  // Said of the note the draft goes to now; of another one, once the person is back at it.
-  const here = told?.of === placeOf(draft) ? told : undefined;
-  const later =
-    here?.checksum !== undefined &&
-    draft.noteMode === 'existing' &&
-    here.checksum !== draft.checksum;
+  // What was read or refused is said of the note the draft goes to now, and of no other.
+  const at = placeOf(draft);
+  const elsewhere: NoteState = {
+    state: draft.note.trim() === '' || draft.vault === '' ? 'idle' : 'checking',
+  };
+  const note = stand.at === at ? stand.note : elsewhere;
   return {
     draft,
     setDraft,
     phase,
     note,
     openProblem,
-    writeProblem: here?.problem,
-    change: later ? undefined : here?.change,
+    writeProblem: told?.at === at ? told.problem : undefined,
+    change: 'change' in note ? note.change : undefined,
     sent,
     retry,
     checkNote,

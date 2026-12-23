@@ -89,7 +89,7 @@ async function opened(transport: FakeTransport) {
   });
   await waitFor(() => {
     expect(screen.getByRole('button', { name: 'Append' })).not.toHaveAccessibleDescription(
-      'Opening a write session…',
+      /Opening a write session…|Reading the whole note/,
     );
   });
 }
@@ -606,10 +606,16 @@ describe('write sessions are never leaked', () => {
       read: () => NOTE_READ,
       append: () => new ApiError(0, 'network', 'The Exograph server could not be reached.'),
     });
-    const { user } = setup(request('replace', 1), { transport });
+    const { user, view } = setup(request('replace', 1), { transport });
     await opened(transport);
     await user.click(screen.getByRole('button', { name: 'Append' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('could not be reached');
+    // The note is read again in a session of its own, and that one ends with the composer.
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('as it was before it');
+    });
+    expect(leaked(transport)).toEqual(['s2']);
+    view.unmount();
     expect(leaked(transport)).toEqual([]);
   });
 
@@ -761,20 +767,19 @@ describe('write errors', () => {
     expect(added).toHaveTextContent('bob');
   });
 
-  it('sends nothing for a line that is gone, also when the note is then read only in part', async () => {
+  it('sends nothing for a line that is gone', async () => {
     const req = request('replace', 1);
     const without = NOTE_READ.text.replace(req.raw ?? '', '- [note] Another line');
     let edited = false;
-    let cut = false;
     const transport = fakeTransport({
-      read: (args) => {
-        if (!edited) return NOTE_READ;
-        if (args.lines) return new ApiError(503, 'refused', 'busy');
-        const loc = { vault: VAULT, note: NOTE, checksum: NEW_CHECKSUM };
-        return cut
-          ? { loc, text: '- [note] Top\n', truncated: true, next: [401, 402] }
-          : { loc, text: without, truncated: false };
-      },
+      read: () =>
+        edited
+          ? {
+              loc: { vault: VAULT, note: NOTE, checksum: NEW_CHECKSUM },
+              text: without,
+              truncated: false,
+            }
+          : NOTE_READ,
       append: () => {
         edited = true;
         return new ApiError(409, 'stale_checksum', 'the note changed');
@@ -782,18 +787,66 @@ describe('write errors', () => {
     });
     const { user, onDone } = setup(req, { transport });
     await opened(transport);
-    await user.click(screen.getByRole('button', { name: 'Append' }));
+    const append = screen.getByRole('button', { name: 'Append' });
+    await user.click(append);
     await screen.findByRole('region', { name: 'What changed' });
-    cut = true;
-    const later = Date.now() + SESSION_REFRESH_MS + 1000;
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
-    await user.click(screen.getByRole('button', { name: 'Append' }));
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('not in its note any more');
-    });
-    clock.mockRestore();
+    expect(screen.getByRole('alert')).toHaveTextContent('not in its note any more');
+    expect(append).toHaveAccessibleDescription(/not in its note any more/);
+    await user.click(append);
+    await user.keyboard('{Control>}{Enter}{/Control}');
     expect(transport.appends()).toHaveLength(1);
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('holds Append back while a long note is read, and when it cannot be read whole', async () => {
+    let parts: Array<(part: ReadResult | Error) => void> = [];
+    const transport = fakeTransport();
+    const read = transport.read.bind(transport);
+    const loc = { vault: VAULT, note: NOTE, checksum: CHECKSUM };
+    transport.read = async (args, session) => {
+      await read(args, session);
+      if (!args.lines) return { ...NOTE_READ, truncated: true, next: [401, 450] };
+      return new Promise((resolve, reject) => {
+        parts.push((part) => {
+          if (part instanceof Error) reject(part);
+          else resolve(part);
+        });
+      });
+    };
+    const { user, onDone } = setup(request('replace', 1), { transport });
+    const append = await screen.findByRole('button', { name: 'Append' });
+    await waitFor(() => {
+      expect(append).toHaveAccessibleDescription('Reading the whole note first: 400 of 450 lines…');
+    });
+    const text = screen.getByLabelText('Text');
+    await user.type(text, ' and the ledger');
+    const draft = (text as HTMLTextAreaElement).value;
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await user.click(append);
+    act(() => {
+      for (const answer of parts) answer(new ApiError(503, 'refused', 'busy'));
+      parts = [];
+    });
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    expect(append).toHaveAccessibleDescription(/until the whole note was read/);
+    await user.click(append);
+    expect(transport.appends()).toEqual([]);
+    await user.click(again);
+    expect(text).toHaveFocus();
+    await waitFor(() => {
+      expect(parts).toHaveLength(1);
+    });
+    act(() => {
+      for (const answer of parts) answer({ loc, text: '- [note] Tail\n', truncated: false });
+    });
+    await waitFor(() => {
+      expect(append).not.toHaveAttribute('aria-disabled');
+    });
+    expect(text).toHaveValue(draft);
+    await user.click(append);
+    await waitFor(() => {
+      expect(onDone).toHaveBeenCalled();
+    });
   });
 
   it('does not close on Cancel or Escape once the line was sent', async () => {
@@ -922,9 +975,15 @@ describe('write errors', () => {
     const { user } = setup(request('replace', 1), { transport });
     await opened(transport);
     await user.click(screen.getByRole('button', { name: 'Append' }));
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('reading it again failed');
+    await screen.findByRole('button', { name: 'Try again' });
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('so nothing was written');
+    expect(alert).toHaveTextContent('is gone, or was never readable');
     expect(alert).not.toHaveTextContent('It has been read again');
+    const append = screen.getByRole('button', { name: 'Append' });
+    expect(append).toHaveAttribute('aria-disabled', 'true');
+    await user.click(append);
+    expect(transport.appends()).toHaveLength(1);
     // The server ends a session with a write, not with a refusal: both are ended here.
     expect(leaked(transport)).toEqual([]);
   });

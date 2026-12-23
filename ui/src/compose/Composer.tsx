@@ -48,7 +48,7 @@ import {
   type EvidenceMode,
 } from './draft';
 import { StaleComparison } from './StaleComparison';
-import { useComposer, type NoteState, type ServerProblem } from './useComposer';
+import { readingText, useComposer, type NoteState, type ServerProblem } from './useComposer';
 import { useVaultSources } from './useVaultSources';
 
 /** Categories offered for a new observation; any lowercase word is accepted. */
@@ -101,7 +101,7 @@ function noteStatus(note: NoteState, draft: Draft): ReactNode {
   }
   switch (note.state) {
     case 'checking':
-      return 'Checking whether this note exists…';
+      return note.of === undefined ? 'Checking whether this note exists…' : readingText(note);
     case 'existing':
       return (
         <>
@@ -111,7 +111,11 @@ function noteStatus(note: NoteState, draft: Draft): ReactNode {
     case 'create':
       return 'No note at this path yet: appending creates it. Give it a title.';
     case 'failed':
-      return <span className="text-danger">{note.problem.message}</span>;
+      return (
+        <span className="text-danger">
+          The note could not be read whole: {note.problem.message}
+        </span>
+      );
     default:
       return 'Enter the note’s path in the vault.';
   }
@@ -172,12 +176,21 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
       <p className="mt-1 text-sm text-danger">{writeProblem.message}</p>
     ) : null;
 
+  // Nothing is appended to a note that was not read to its end: until then Append is off.
+  const reading = readingText(note);
+  const gone = note.state === 'existing' && note.gone;
+  const unread = 'Nothing can be appended until the whole note was read.';
   const blocked =
-    phase === 'opening'
+    reading ??
+    (phase === 'opening'
       ? 'Opening a write session…'
       : openProblem
-        ? 'The write session did not open. Try again above.'
-        : missing;
+        ? `${unread} Try again above.`
+        : note.state === 'failed'
+          ? `${unread} Check it again above.`
+          : gone
+            ? 'The line is not in its note any more. Find it again.'
+            : missing);
 
   const cancel = () => {
     if (composer.cancel()) onCancel();
@@ -186,7 +199,7 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
   // Set before the first await, so a double click or a second Cmd+Enter sends nothing.
   const sending = useRef(false);
   const submit = async () => {
-    if (phase !== 'ready' || sending.current) return;
+    if (phase !== 'ready' || sending.current || reading !== undefined || gone) return;
     setAttempted(true);
     if (openProblem || problems.length > 0) {
       setFocusSummary((n) => n + 1);
@@ -222,7 +235,7 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
 
   const summary: { headline: string; items: { field: DraftField; message: string }[] } | null =
     openProblem
-      ? { headline: openProblem.summary, items: [] }
+      ? { headline: writeProblem?.summary ?? openProblem.summary, items: [] }
       : writeProblem
         ? {
             headline: writeProblem.summary,
@@ -284,6 +297,9 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
               className="rounded-lg border border-danger bg-danger-soft p-4 text-md"
             >
               <p className="font-medium text-fg">{summary.headline}</p>
+              {openProblem && openProblem.summary !== summary.headline ? (
+                <p className="mt-2 text-fg">{openProblem.summary}</p>
+              ) : null}
               {summary.items.length > 0 ? (
                 <ul className="mt-2 flex list-disc flex-col gap-1 ps-5 text-fg">
                   {summary.items.map((item, i) => (
@@ -305,13 +321,22 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
               {problem && !problem.field ? (
                 <p className="mt-2 break-words text-fg-muted">
                   {problem.message}
-                  <code className="ml-2 rounded-sm bg-surface px-1 text-mono text-fg-muted">
-                    {problem.code}
-                  </code>
+                  {problem.code ? (
+                    <code className="ml-2 rounded-sm bg-surface px-1 text-mono text-fg-muted">
+                      {problem.code}
+                    </code>
+                  ) : null}
                 </p>
               ) : null}
               {openProblem ? (
-                <Button className="mt-3" onClick={composer.retry}>
+                <Button
+                  className="mt-3"
+                  onClick={() => {
+                    // The button goes while the note is read: focus waits in the field.
+                    textRef.current?.focus();
+                    composer.retry();
+                  }}
+                >
                   Try again
                 </Button>
               ) : null}
@@ -690,11 +715,13 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
             <span className="ml-1">to append</span>
           </p>
           <div className="flex items-center gap-2">
-            {blocked && phase !== 'appending' ? (
-              <p id={id('append-reason')} className="max-w-72 text-end text-sm text-fg-muted">
-                {blocked}
-              </p>
-            ) : null}
+            <p
+              id={id('append-reason')}
+              aria-live="polite"
+              className="max-w-72 text-end text-sm text-fg-muted"
+            >
+              {phase === 'appending' ? reading : blocked}
+            </p>
             <Button variant="secondary" onClick={cancel} disabled={composer.sent}>
               Cancel
             </Button>

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { noteChange, replacementsIn, replaces, saysTheSame, titleIn } from './note-change';
+import {
+  linesSaying,
+  noteChange,
+  replacementsIn,
+  replaces,
+  saysTheSame,
+  titleIn,
+} from './note-change';
 import {
   draftText,
   oneLine,
@@ -68,37 +75,17 @@ describe('plain words for ids', () => {
 });
 
 describe('what changed in a note', () => {
-  const read = (...lines: string[]) => ({ text: lines.join('\n'), complete: true });
+  const read = (...lines: string[]) => lines.join('\n');
 
   it('counts lines, so a moved line is no change and a repeated one is', () => {
     expect(noteChange(read('a', 'b'), read('b', '', 'a\r'))).toEqual({
       added: [],
       said: [],
       removed: [],
-      complete: true,
     });
     expect(noteChange(read('a', 'b'), read('a', 'a'))).toMatchObject({
       added: ['a'],
       removed: ['b'],
-    });
-  });
-
-  it('claims nothing a part it could not read may hold', () => {
-    const part = (...lines: string[]) => ({ ...read(...lines), complete: false });
-    // The later text stops early: what it lacks is not gone. What it holds is new.
-    expect(noteChange(read('a', 'b'), part('a', 'c'))).toEqual({
-      added: ['c'],
-      said: ['c'],
-      removed: [],
-      complete: false,
-    });
-    // The earlier text stopped early: what it lacked is not new.
-    // It is only there now.
-    expect(noteChange(part('a', 'c'), read('a', 'b'))).toEqual({
-      added: [],
-      said: ['b'],
-      removed: ['c'],
-      complete: false,
     });
   });
 
@@ -109,6 +96,10 @@ describe('what changed in a note', () => {
     expect(mine.said).toEqual([raw]);
     expect(saysTheSame(raw, 'supersedes', text)).toBe(true);
     expect(saysTheSame(raw, 'decision', text)).toBe(false);
+    expect(linesSaying(['# T', raw, '```', raw, '```'].join('\n'), 'supersedes', text)).toEqual([
+      raw,
+    ]);
+    expect(linesSaying(raw, 'decision', text)).toEqual([]);
     expect(replaces(raw, ID)).toBe(true);
     expect(replaces(raw, '000000000000')).toBe(false);
     // An example in a code fence replaces nothing.

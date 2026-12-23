@@ -4,25 +4,13 @@
 
 import { lineKinds, noteTitle, parseLine } from '../provenance';
 
-/** A note's text as a write session read it. */
-export interface NoteText {
-  text: string;
-  /** False when a part of a long note could not be read. */
-  complete: boolean;
-}
-
 export interface NoteChange {
-  /** Lines the note holds now and did not, in note order; none when it is not known. */
+  /** Lines the note holds now and did not, in note order. */
   added: string[];
-  /** Lines the note held and does not any more; none when it is not known. */
+  /** Lines the note held and does not any more. */
   removed: string[];
-  /**
-   * The lines that say something (an example in a code fence does not) and that the
-   * earlier text, as far as it was read, did not hold: new, unless that text is not whole.
-   */
+  /** The new lines that say something: an example in a code fence does not. */
   said: string[];
-  /** Both texts were read whole; else there may be more changes than these. */
-  complete: boolean;
 }
 
 interface Line {
@@ -54,17 +42,13 @@ function beyond(text: string, other: string): Line[] {
 
 const raws = (lines: readonly Line[]) => lines.map(({ raw }) => raw);
 
-/**
- * What changed, as far as the two texts show it: a line is new only when all of the
- * earlier text is known, and gone only when all of the later one is.
- */
-export function noteChange(before: NoteText, after: NoteText): NoteChange {
-  const more = beyond(after.text, before.text);
+/** What changed between two whole texts of a note. */
+export function noteChange(before: string, after: string): NoteChange {
+  const more = beyond(after, before);
   return {
-    added: before.complete ? raws(more) : [],
-    removed: after.complete ? raws(beyond(before.text, after.text)) : [],
+    added: raws(more),
+    removed: raws(beyond(before, after)),
     said: raws(more.filter((line) => line.text)),
-    complete: before.complete && after.complete,
   };
 }
 
@@ -72,6 +56,13 @@ export function noteChange(before: NoteText, after: NoteText): NoteChange {
 export function saysTheSame(raw: string, category: string, text: string): boolean {
   const line = parseLine(raw);
   return line.category === category && line.body === text.replace(/\s+/g, ' ').trim();
+}
+
+/** The lines of a note that say exactly `words` in this category. */
+export function linesSaying(text: string, category: string, words: string): string[] {
+  return linesOf(text).flatMap((l) =>
+    l.text && saysTheSame(l.raw, category, words) ? [l.raw] : [],
+  );
 }
 
 /** Whether a line replaces the line `lineId`. */

@@ -10,7 +10,7 @@ import type { Lines } from '../api/generated';
 import { noteTitle } from '../provenance';
 import { titleIn } from './note-change';
 import { topicPath, topicProblem } from './plain';
-import { wholeText } from './useComposer';
+import { wholeNote } from './useComposer';
 
 export const TOPIC_DEBOUNCE_MS = 250;
 
@@ -39,34 +39,31 @@ async function lookUp(
 ): Promise<Topic> {
   const read = (note: string, more: { max_lines?: number; lines?: Lines }) =>
     api.call('read', { vault, note, verbosity: 'concise', ...more }, { signal });
-  /** The note at a path or with a title; undefined when there is none. */
-  const find = async (note: string, more: { max_lines?: number } = {}) => {
+  /** What a read finds; undefined when there is no such note. */
+  const find = async <T>(look: () => Promise<T>): Promise<T | undefined> => {
     try {
-      const found = await read(note, more);
-      if (!('note' in found.loc)) throw new Error('The server answered with something else.');
-      return { note: found.loc.note, first: found };
+      return await look();
     } catch (error) {
       if (error instanceof ApiError && error.code === 'not_found') return undefined;
       throw error;
     }
   };
   try {
-    const named = await find(name, { max_lines: 1 });
-    if (named) return { state: 'found', note: named.note, titled: named.note !== name };
+    const named = await find(() => read(name, { max_lines: 1 }));
+    if (named) {
+      if (!('note' in named.loc)) throw new Error('The server answered with something else.');
+      const { note } = named.loc;
+      return { state: 'found', note, titled: note !== name };
+    }
     if (name.endsWith('.md')) return { state: 'found', note: name, titled: false };
     // No note has this title, as far as the index knows. The path made from it may be
     // taken: by this topic, written a moment ago, or by another that makes the same path.
     for (let nth = 1; nth <= MAX_NAMESAKES; nth += 1) {
       const path = topicPath(name, nth) ?? '';
-      const there = await find(path);
+      const there = await find(() => wholeNote((lines) => read(path, lines ? { lines } : {})));
       if (!there) return { state: 'found', note: path, titled: true };
       // Whose it is, its title says, and that may be a heading anywhere in it.
-      const whole = await wholeText(there.first, (lines) => read(path, { lines }));
-      const title = titleIn(whole.text);
-      if (title === undefined && !whole.complete) {
-        throw new Error('The note with this name could not be read whole.');
-      }
-      if (sameTitle(title ?? noteTitle(new Map(), path), name)) {
+      if (sameTitle(titleIn(there.text) ?? noteTitle(new Map(), path), name)) {
         return { state: 'found', note: path, titled: true };
       }
     }

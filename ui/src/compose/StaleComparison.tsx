@@ -90,7 +90,7 @@ export function StaleComparison({
     ...[...telling].filter((raw) => known.has(raw)),
     ...change.added.filter((raw) => !telling.has(raw)),
   ];
-  // Not known to be new, as the earlier text was not read whole: but there it is.
+  // There when the note was first read: not new, but not said before either.
   const there = [...telling].filter((raw) => !known.has(raw));
   const replaced = !written && rivals.length > 0;
   return (
@@ -105,13 +105,13 @@ export function StaleComparison({
         <p className="text-fg">
           {change.when === 'lost'
             ? 'The note now holds a line with these words, so your earlier try may have gone through. Saving again writes them a second time.'
-            : 'The note now holds a line with these words already. Saving again writes them a second time.'}
+            : 'The note holds a line with these words already. Saving again writes them a second time.'}
         </p>
       ) : null}
       {replaced ? (
         <p className="text-fg">
           The line you are replacing was already replaced. Saving{' '}
-          {change.when === 'opened' ? '' : 'again '}adds a second replacement.
+          {change.when === 'opened' ? '' : 'again '}adds another replacement.
         </p>
       ) : null}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -121,15 +121,9 @@ export function StaleComparison({
           <Changes label="No longer in the note" lines={change.removed} plain={plain} />
           {added.length + there.length + change.removed.length === 0 ? (
             <p className="text-fg-muted">
-              {change.complete
-                ? 'No line was added or removed: only the order or the spacing changed.'
-                : 'The note changed, but part of it could not be read, so not every change is known.'}
+              No line was added or removed: only the order or the spacing changed.
             </p>
-          ) : change.complete ? null : (
-            <p className="text-sm text-fg-muted">
-              Part of the note could not be read, so there may be more.
-            </p>
-          )}
+          ) : null}
         </div>
         <div className="min-w-0">
           <h4 className="text-sm font-medium text-fg-muted">

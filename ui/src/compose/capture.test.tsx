@@ -391,13 +391,49 @@ describe('a stale edit', () => {
     const { user } = setup(memory);
     await draftFriday(user);
     await user.click(save());
-    expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
-    await user.click(save());
+    // The note is read again by itself, and says it.
     const comparison = await screen.findByRole('region', { name: 'What changed' });
     expect(comparison).toHaveTextContent('your earlier try may have gone through');
+    expect(screen.getByRole('alert')).toHaveTextContent('Your earlier try got no answer');
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
+  });
+
+  it('can be sent again when an answer was lost and the line is not there', async () => {
+    const memory = fakeMemory(SEED);
+    const write = memory.transport.append.bind(memory.transport);
+    let down = true;
+    memory.transport.append = (args, session) =>
+      down
+        ? Promise.reject(new ApiError(0, 'network', 'The Exograph server could not be reached.'))
+        : write(args, session);
+    const { user } = setup(memory);
+    await draftFriday(user);
+    const read = hold(memory, 'read');
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
+    await expectHeld(user, memory, /Reading the whole note first/);
+    read.release();
+    await ready();
+    expect(screen.getByRole('alert')).toHaveTextContent('as it was before it');
+    expect(screen.queryByRole('region', { name: 'What changed' })).not.toBeInTheDocument();
+    down = false;
+    await user.click(save());
+    await screen.findByRole('dialog', { name: 'Memory saved' });
     expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
   });
 });
+
+/** Save is off and says why, and neither a click nor its keys send anything. */
+async function expectHeld(user: ReturnType<typeof userEvent.setup>, memory: Memory, why: RegExp) {
+  await waitFor(() => {
+    expect(save()).toHaveAccessibleDescription(why);
+  });
+  expect(save()).toHaveAttribute('aria-disabled', 'true');
+  const sent = memory.transport.appends().length;
+  await user.click(save());
+  await user.keyboard('{Control>}{Enter}{/Control}');
+  expect(memory.transport.appends()).toHaveLength(sent);
+}
 
 /** Lets the page's clock run past what the server keeps an idle session for. */
 function idle() {
@@ -518,8 +554,8 @@ describe('a memory replaced before the form could save', () => {
     // Before any Save: the replacement, and what saving would do now.
     const comparison = screen.getByRole('region', { name: 'What changed' });
     expect(comparison).toHaveTextContent('The launch is on Monday');
-    expect(comparison).toHaveTextContent('Saving adds a second replacement');
-    expect(screen.getByRole('alert')).toHaveTextContent('replaced before you opened it');
+    expect(comparison).toHaveTextContent('Saving adds another replacement');
+    expect(screen.getByRole('alert')).toHaveTextContent('replaced already');
     expect(text).toHaveValue('The launch is on Friday');
     expect(memory.transport.appends()).toEqual([]);
     await user.click(save());
@@ -541,7 +577,7 @@ describe('a save that got no answer', () => {
     const { user } = setup(memory);
     await fillAdd(user);
     await user.click(save());
-    expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
+    await screen.findByRole('region', { name: 'What changed' });
     const topic = screen.getByLabelText('Topic');
     const preview = screen.getByRole('region', { name: 'Preview' });
     await user.clear(topic);
@@ -555,8 +591,7 @@ describe('a save that got no answer', () => {
       expect(preview).toHaveTextContent('Added to: Launch date');
     });
     await ready();
-    await user.click(save());
-    const comparison = await screen.findByRole('region', { name: 'What changed' });
+    const comparison = screen.getByRole('region', { name: 'What changed' });
     expect(comparison).toHaveTextContent('your earlier try may have gone through');
     // Not known, so not said to be unsaved.
     expect(comparison).not.toHaveTextContent('not saved');
@@ -707,30 +742,6 @@ async function retopic(user: ReturnType<typeof userEvent.setup>, topic: string, 
 }
 
 describe('what a person has not seen', () => {
-  it('is said when the note changed and could not be read whole', async () => {
-    const memory = fakeMemory(SEED);
-    const read = memory.transport.read.bind(memory.transport);
-    memory.transport.read = async (args, session, signal) => {
-      if (args.lines) throw new ApiError(503, 'refused', 'busy');
-      const whole = await read(args, session, signal);
-      // Another writer was here since the line was opened, further down than this part.
-      return 'note' in whole.loc
-        ? {
-            ...whole,
-            loc: { ...whole.loc, checksum: `sha256:${'9'.repeat(64)}` },
-            truncated: true,
-            next: [401, 800] as [number, number],
-          }
-        : whole;
-    };
-    const { user } = setup(memory);
-    await draftFriday(user);
-    expect(screen.getByRole('alert')).toHaveTextContent('may have been replaced already');
-    expect(screen.getByRole('region', { name: 'What changed' })).toHaveTextContent(
-      'part of it could not be read',
-    );
-  });
-
   it('is not confirmed by the second click of a double click', async () => {
     const memory = fakeMemory(SEED);
     const { user } = setup(memory);
@@ -753,12 +764,13 @@ describe('what a person has not seen', () => {
     const read = memory.transport.read.bind(memory.transport);
     memory.transport.read = () => Promise.reject(new ApiError(503, 'refused', 'busy'));
     await user.click(save());
-    expect(await screen.findByRole('alert')).toHaveTextContent('reading it again failed');
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.getByRole('alert')).toHaveTextContent('so nothing was written');
+    expect(screen.getByRole('alert')).toHaveTextContent('until the whole note was read');
     memory.transport.read = read;
-    await user.click(screen.getByRole('button', { name: 'Look it up again' }));
+    await user.click(again);
     await ready();
-    await user.click(save());
-    expect(await screen.findByRole('region', { name: 'What changed' })).toHaveTextContent('Monday');
+    expect(screen.getByRole('region', { name: 'What changed' })).toHaveTextContent('Monday');
     expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
   });
 
@@ -787,231 +799,13 @@ describe('what a person has not seen', () => {
     const read = memory.transport.read.bind(memory.transport);
     memory.transport.read = () => Promise.reject(failure());
     await user.click(save());
-    await screen.findByRole('alert');
+    await expectHeld(user, memory, /until the whole note was read/);
     memory.transport.read = read;
-    await user.click(await screen.findByRole('button', { name: 'Look it up again' }));
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
     await ready();
-    await user.click(save());
-    const comparison = await screen.findByRole('region', { name: 'What changed' });
+    const comparison = screen.getByRole('region', { name: 'What changed' });
     expect(comparison).toHaveTextContent('holds a line with these words already');
     expect(memory.transport.appends()).toEqual([]);
-  });
-
-  it('in a part that could not be read is looked for once more before saving', async () => {
-    const memory = fakeMemory({
-      [`${VAULT}\n${NOTE}`]: {
-        title: 'Launch date',
-        head: ['# Launch date', ...Array.from({ length: 450 }, () => 'words')],
-        lines: [THURSDAY],
-      },
-    });
-    loseAnswer(memory, () => new ApiError(0, 'network', 'no answer'));
-    const { user } = setup(memory);
-    await draftFriday(user);
-    await user.click(save());
-    expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
-    const read = memory.transport.read.bind(memory.transport);
-    memory.transport.read = (args, session, signal) =>
-      args.lines
-        ? Promise.reject(new ApiError(503, 'refused', 'busy'))
-        : read(args, session, signal);
-    await user.click(save());
-    expect(await screen.findByRole('region', { name: 'What changed' })).toHaveTextContent(
-      'part of it could not be read',
-    );
-    memory.transport.read = read;
-    await ready();
-    await user.click(save());
-    // The line the first save wrote turns up, and nothing was written over it.
-    expect(await screen.findByText(/your earlier try may have gone through/)).toBeInTheDocument();
-    expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
-  });
-
-  it('is compared as soon as a later read finds it, though the end is still missing', async () => {
-    const words = (n: number) => Array.from({ length: n }, () => 'words');
-    const memory = fakeMemory({
-      [`${VAULT}\n${NOTE}`]: {
-        title: 'Launch date',
-        head: ['# Launch date', ...words(450)],
-        lines: [THURSDAY],
-      },
-    });
-    loseAnswer(memory, () => new ApiError(0, 'network', 'no answer'));
-    const { user } = setup(memory);
-    await draftFriday(user);
-    await user.click(save());
-    expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
-    for (let i = 0; i < 400; i += 1) {
-      memory.rival(VAULT, NOTE, THURSDAY.replace('Thursday', `day ${String(i)}`));
-    }
-    const read = memory.transport.read.bind(memory.transport);
-    let readable = 1;
-    memory.transport.read = (args, session, signal) =>
-      (args.lines?.[0] ?? 1) > readable * 400
-        ? Promise.reject(new ApiError(503, 'refused', 'busy'))
-        : read(args, session, signal);
-    await user.click(save());
-    await screen.findByRole('region', { name: 'What changed' });
-    expect(screen.queryByText(/your earlier try may have gone through/)).not.toBeInTheDocument();
-    // One part more, and the line of the first save is in it.
-    readable = 2;
-    await ready();
-    await user.click(save());
-    expect(await screen.findByText(/your earlier try may have gone through/)).toBeInTheDocument();
-    expect(memory.lines(VAULT, NOTE)).toHaveLength(402);
-    await user.click(save());
-    await screen.findByRole('dialog', { name: 'Memory saved' });
-  });
-
-  it('is compared when a look in between found it, and the save itself could not', async () => {
-    const memory = fakeMemory({
-      [`${VAULT}\n${NOTE}`]: {
-        title: 'Launch date',
-        head: ['# Launch date', ...Array.from({ length: 450 }, () => 'words')],
-        lines: [THURSDAY],
-      },
-    });
-    loseAnswer(memory, () => new ApiError(0, 'network', 'no answer'));
-    const { user } = setup(memory);
-    await fillAdd(user);
-    await user.click(save());
-    expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
-    const read = memory.transport.read.bind(memory.transport);
-    const cut: typeof read = (args, session, signal) =>
-      args.lines
-        ? Promise.reject(new ApiError(503, 'refused', 'busy'))
-        : read(args, session, signal);
-    memory.transport.read = cut;
-    await user.click(save());
-    await screen.findByRole('region', { name: 'What changed' });
-    memory.transport.read = read;
-    await retopic(user, 'Other', 'New topic: Other');
-    await retopic(user, 'Launch date', 'Added to: Launch date');
-    await ready();
-    memory.transport.read = cut;
-    await user.click(save());
-    expect(await screen.findByText(/your earlier try may have gone through/)).toBeInTheDocument();
-    expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
-    await user.click(save());
-    await screen.findByRole('dialog', { name: 'Memory saved' });
-  });
-
-  it('is compared when a look given up half-way had found it', async () => {
-    const memory = fakeMemory({
-      [`${VAULT}\n${NOTE}`]: {
-        title: 'Launch date',
-        head: ['# Launch date', ...Array.from({ length: 450 }, () => 'words')],
-        lines: [THURSDAY],
-      },
-    });
-    loseAnswer(memory, () => new ApiError(0, 'network', 'no answer'));
-    const { user } = setup(memory);
-    await fillAdd(user);
-    await user.click(save());
-    expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
-    for (let i = 0; i < 400; i += 1) {
-      memory.rival(VAULT, NOTE, THURSDAY.replace('Thursday', `day ${String(i)}`));
-    }
-    const read = memory.transport.read.bind(memory.transport);
-    const from = (args: Parameters<typeof read>[0]) => args.lines?.[0] ?? 1;
-    const cut: typeof read = (args, session, signal) =>
-      from(args) > 400
-        ? Promise.reject(new ApiError(503, 'refused', 'busy'))
-        : read(args, session, signal);
-    memory.transport.read = cut;
-    await user.click(save());
-    await screen.findByRole('region', { name: 'What changed' });
-    // The second part comes, with the line in it; the third is still awaited on leaving.
-    let held = 0;
-    memory.transport.read = (args, session, signal) => {
-      if (from(args) <= 800) return read(args, session, signal);
-      held += 1;
-      return new Promise((_, reject) => {
-        signal?.addEventListener('abort', () => {
-          reject(new DOMException('aborted', 'AbortError'));
-        });
-      });
-    };
-    await retopic(user, 'Other', 'New topic: Other');
-    const topic = screen.getByLabelText('Topic');
-    await user.clear(topic);
-    await user.type(topic, 'Launch date');
-    await waitFor(() => {
-      expect(held).toBe(1);
-    });
-    await retopic(user, 'Other', 'New topic: Other');
-    memory.transport.read = cut;
-    await retopic(user, 'Launch date', 'Added to: Launch date');
-    await ready();
-    await user.click(save());
-    expect(await screen.findByText(/your earlier try may have gone through/)).toBeInTheDocument();
-    expect(memory.lines(VAULT, NOTE)).toHaveLength(402);
-  });
-
-  it.each([
-    ['gone', 'at once'],
-    ['replaced', 'at once'],
-    ['gone', 'after a while'],
-    ['replaced', 'after a while'],
-  ])(
-    'is not saved over when only the read before the save finds the line %s, %s',
-    async (how, when) => {
-      const memory = fakeMemory({
-        [`${VAULT}\n${NOTE}`]: {
-          title: 'Launch date',
-          head: ['# Launch date', ...Array.from({ length: 450 }, () => 'words')],
-          lines: [THURSDAY],
-        },
-      });
-      const old = memory.idOf('Thursday');
-      const open = memory.transport.open.bind(memory.transport);
-      const read = memory.transport.read.bind(memory.transport);
-      memory.transport.open = () => {
-        memory.transport.open = open;
-        if (how === 'gone') {
-          memory.edit(VAULT, NOTE, (raw) => raw.replace('on Thursday', 'on a Thursday'));
-        } else {
-          const monday = `- [supersedes] The launch is on Monday, replacing [[Launch date#^${old}]] #stated (2026-12-18)`;
-          memory.rival(VAULT, NOTE, monday);
-        }
-        return open();
-      };
-      memory.transport.read = (args, session, signal) =>
-        args.lines
-          ? Promise.reject(new ApiError(503, 'refused', 'busy'))
-          : read(args, session, signal);
-      const { user } = setup(memory);
-      await draftFriday(user);
-      expect(screen.getByRole('alert')).toHaveTextContent('part of it could not be read');
-      memory.transport.read = read;
-      if (when === 'after a while') idle();
-      await user.click(save());
-      await waitFor(() => {
-        const alert = screen.getByRole('alert');
-        if (how === 'gone') expect(alert).toHaveTextContent('no longer holds this memory');
-        else {
-          expect(alert).toHaveTextContent('so this was not saved');
-          expect(screen.getByRole('region', { name: 'What changed' })).toHaveTextContent('Monday');
-        }
-      });
-      expect(memory.transport.appends()).toEqual([]);
-    },
-  );
-
-  it('and cannot be read still does not hold a save up for ever', async () => {
-    const memory = fakeMemory(SEED);
-    const { user } = setup(memory);
-    await draftFriday(user);
-    memory.rival(VAULT, NOTE, THURSDAY.replace('Thursday', 'Monday'));
-    const read = memory.transport.read.bind(memory.transport);
-    memory.transport.read = async (args, session, signal) => ({
-      ...(await read(args, session, signal)),
-      truncated: true,
-    });
-    await user.click(save());
-    await screen.findByRole('region', { name: 'What changed' });
-    await user.click(save());
-    await screen.findByRole('dialog', { name: 'Memory saved' });
   });
 
   it('is compared anew when the note changed again while the person was elsewhere', async () => {
@@ -1025,12 +819,10 @@ describe('what a person has not seen', () => {
     memory.rival(VAULT, NOTE, THURSDAY.replace('Thursday', 'Friday'));
     await retopic(user, 'Launch date', 'Added to: Launch date');
     await ready();
-    // The comparison shown before is of an earlier text: it is not passed off as this one's.
-    expect(screen.queryByRole('region', { name: 'What changed' })).not.toBeInTheDocument();
-    await user.click(save());
-    const comparison = await screen.findByRole('region', { name: 'What changed' });
+    // All that changed since the save, also what the first comparison did not hold yet.
+    const comparison = screen.getByRole('region', { name: 'What changed' });
     expect(comparison).toHaveTextContent('holds a line with these words already');
-    expect(comparison).not.toHaveTextContent('Monday');
+    expect(comparison).toHaveTextContent('Monday');
     expect(memory.lines(VAULT, NOTE)).toHaveLength(3);
   });
 
@@ -1064,15 +856,386 @@ describe('what a person has not seen', () => {
     const { user } = setup(memory);
     await fillAdd(user);
     await user.click(save());
-    expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
+    await screen.findByRole('region', { name: 'What changed' });
     await retopic(user, 'Other', 'New topic: Other');
     await retopic(user, 'Launch date', 'Added to: Launch date');
     await ready();
-    await user.click(save());
-    expect(await screen.findByRole('region', { name: 'What changed' })).toHaveTextContent(
+    expect(screen.getByRole('region', { name: 'What changed' })).toHaveTextContent(
       'your earlier try may have gone through',
     );
     expect(memory.lines(VAULT, NOTE)).toHaveLength(1);
+  });
+});
+
+/** A topic too long for one read: its title is in the first part, its memories are not. */
+const LONG = {
+  [`${VAULT}\n${NOTE}`]: {
+    title: 'Launch date',
+    head: ['# Launch date', ...Array.from({ length: 450 }, () => 'words')],
+    lines: [THURSDAY],
+  },
+};
+const FRIDAY = THURSDAY.replace('Thursday', 'Friday');
+
+/** How many parts of a note the write session gets to read: the next one is refused. */
+function limitReads(memory: Memory, parts = Infinity) {
+  const limit = { parts };
+  const read = memory.transport.read.bind(memory.transport);
+  memory.transport.read = (args, session, signal) =>
+    (args.lines?.[0] ?? 1) > limit.parts * 400
+      ? Promise.reject(new ApiError(503, 'refused', 'busy'))
+      : read(args, session, signal);
+  return limit;
+}
+
+/** Makes the note long enough for a third part. */
+function lengthen(memory: Memory) {
+  for (let i = 0; i < 400; i += 1) {
+    memory.rival(VAULT, NOTE, THURSDAY.replace('Thursday', `day ${String(i)}`));
+  }
+}
+
+const comparison = () => screen.queryByRole('region', { name: 'What changed' });
+const UNREAD = /until the whole note was read/;
+
+describe('a note too long to read at once', () => {
+  it('is read to its end before Save is on, and that is said', async () => {
+    const memory = fakeMemory(LONG);
+    const read = memory.transport.read.bind(memory.transport);
+    let go: () => void = () => undefined;
+    memory.transport.read = async (args, session, signal) => {
+      if (args.lines) {
+        await new Promise<void>((resolve) => {
+          go = resolve;
+        });
+      }
+      return read(args, session, signal);
+    };
+    const { user } = setup(memory);
+    run('capture.correct');
+    await user.type(await screen.findByLabelText('Which memory is wrong?'), 'launch thursday');
+    await user.click(await screen.findByRole('button', { name: /The launch is on Thursday/ }));
+    const text = await screen.findByLabelText('What should it say instead?');
+    await user.clear(text);
+    await user.type(text, 'The launch is on Friday');
+    await user.type(screen.getByLabelText('Where or when was this said?'), 'release review');
+    await expectHeld(user, memory, /Reading the whole note first: 400 of 452 lines/);
+    act(() => {
+      go();
+    });
+    await ready();
+    expect(text).toHaveValue('The launch is on Friday');
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
+  });
+
+  it('is not saved to while a part cannot be read, and the draft waits for another try', async () => {
+    const memory = fakeMemory(LONG);
+    const limit = limitReads(memory, 1);
+    const { user } = setup(memory);
+    run('capture.add');
+    const text = await screen.findByLabelText('What should be remembered?');
+    await user.type(text, 'It ships');
+    await user.type(screen.getByLabelText('Topic'), 'Launch date');
+    await user.type(screen.getByLabelText('Where or when was this said?'), 'release review');
+    await expectHeld(user, memory, UNREAD);
+    expect(screen.getByText(/The note could not be read whole: busy/)).toBeInTheDocument();
+    // Again, and still not: nothing wears the hold down.
+    await user.click(screen.getByRole('button', { name: 'Look it up again' }));
+    await expectHeld(user, memory, UNREAD);
+    limit.parts = Infinity;
+    await user.click(screen.getByRole('button', { name: 'Look it up again' }));
+    await ready();
+    expect(text).toHaveValue('It ships');
+    expect(screen.getByLabelText('Where or when was this said?')).toHaveValue('release review');
+    await user.click(save());
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
+  });
+
+  it('is not saved to when the server does not say where it goes on', async () => {
+    const memory = fakeMemory(SEED);
+    const read = memory.transport.read.bind(memory.transport);
+    memory.transport.read = async (args, session, signal) => ({
+      ...(await read(args, session, signal)),
+      truncated: true,
+    });
+    const { user } = setup(memory);
+    run('capture.add');
+    await user.type(await screen.findByLabelText('What should be remembered?'), 'It ships');
+    await user.type(screen.getByLabelText('Topic'), 'Launch date');
+    await user.type(screen.getByLabelText('Where or when was this said?'), 'release review');
+    await expectHeld(user, memory, UNREAD);
+  });
+
+  it('is read from its start again when it changes on the way', async () => {
+    const memory = fakeMemory(LONG);
+    const old = memory.idOf('Thursday');
+    const read = memory.transport.read.bind(memory.transport);
+    let raced = false;
+    memory.transport.read = (args, session, signal) => {
+      if (args.lines && !raced) {
+        raced = true;
+        memory.rival(
+          VAULT,
+          NOTE,
+          `- [supersedes] The launch is on Monday, replacing [[Launch date#^${old}]] #stated (2026-12-18)`,
+        );
+      }
+      return read(args, session, signal);
+    };
+    const { user } = setup(memory);
+    await draftFriday(user);
+    expect(comparison()).toHaveTextContent('The launch is on Monday');
+    const reads = memory.transport.calls.flatMap((c) =>
+      c.op === 'read' ? [c.args.lines?.[0] ?? 1] : [],
+    );
+    expect(reads).toEqual([1, 401, 1, 401]);
+  });
+
+  it('shows the line of a lost save as soon as it is read whole, and not before', async () => {
+    const memory = fakeMemory(LONG);
+    loseAnswer(memory, () => new ApiError(0, 'network', 'no answer'));
+    const limit = limitReads(memory);
+    const { user } = setup(memory);
+    const text = await fillAdd(user);
+    lengthen(memory);
+    await retopic(user, 'Other', 'New topic: Other');
+    await retopic(user, 'Launch date', 'Added to: Launch date');
+    await ready();
+    limit.parts = 1;
+    await user.click(save());
+    // The end of the note, where the line is, is out of reach; so is its middle.
+    for (const parts of [1, 2]) {
+      limit.parts = parts;
+      const again = await screen.findByRole('button', { name: 'Try again' });
+      expect(screen.getByRole('alert')).toHaveTextContent('not known whether');
+      await expectHeld(user, memory, UNREAD);
+      await user.click(again);
+    }
+    await screen.findByRole('button', { name: 'Try again' });
+    // Going elsewhere and back does not open it either.
+    await retopic(user, 'Other', 'New topic: Other');
+    const topic = screen.getByLabelText('Topic');
+    await user.clear(topic);
+    await user.type(topic, 'Launch date');
+    await expectHeld(user, memory, UNREAD);
+    limit.parts = Infinity;
+    await user.click(screen.getByRole('button', { name: 'Look it up again' }));
+    await ready();
+    expect(comparison()).toHaveTextContent('your earlier try may have gone through');
+    expect(text).toHaveValue('The launch is on Friday');
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(402);
+    await user.click(save());
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(403);
+  });
+
+  // Round 7: the look that was given up had read the line, and the save itself could not.
+  it('stays shut after a look given up half-way, whatever that one had read', async () => {
+    const memory = fakeMemory(LONG);
+    loseAnswer(memory, () => new ApiError(0, 'network', 'no answer'));
+    const limit = limitReads(memory);
+    const { user } = setup(memory);
+    await fillAdd(user);
+    limit.parts = 1;
+    await user.click(save());
+    await screen.findByRole('button', { name: 'Try again' });
+    lengthen(memory);
+    await retopic(user, 'Other', 'New topic: Other');
+    // The second part comes, with the line in it; the third is still awaited on leaving.
+    const limited = memory.transport.read.bind(memory.transport);
+    let held = 0;
+    limit.parts = Infinity;
+    memory.transport.read = (args, session, signal) => {
+      if ((args.lines?.[0] ?? 1) <= 800) return limited(args, session, signal);
+      held += 1;
+      return new Promise((_, reject) => {
+        signal?.addEventListener('abort', () => {
+          reject(new DOMException('aborted', 'AbortError'));
+        });
+      });
+    };
+    const topic = screen.getByLabelText('Topic');
+    await user.clear(topic);
+    await user.type(topic, 'Launch date');
+    await waitFor(() => {
+      expect(held).toBe(1);
+    });
+    await expectHeld(user, memory, /800 of 853 lines/);
+    await retopic(user, 'Other', 'New topic: Other');
+    memory.transport.read = limited;
+    limit.parts = 1;
+    await user.clear(topic);
+    await user.type(topic, 'Launch date');
+    await expectHeld(user, memory, UNREAD);
+    limit.parts = Infinity;
+    await user.click(screen.getByRole('button', { name: 'Look it up again' }));
+    await ready();
+    expect(comparison()).toHaveTextContent('your earlier try may have gone through');
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(402);
+  });
+
+  // Round 8, B1a: the note is put back, byte for byte, to a version read before.
+  it('shows the line of a lost save again when a change over it is undone', async () => {
+    const memory = fakeMemory(LONG);
+    loseAnswer(memory, () => new ApiError(0, 'network', 'no answer'));
+    const limit = limitReads(memory);
+    const { user } = setup(memory);
+    await fillAdd(user);
+    await user.click(save());
+    await screen.findByRole('region', { name: 'What changed' });
+    await retopic(user, 'Other', 'New topic: Other');
+    memory.edit(VAULT, NOTE, (raw) => raw.replace('on Friday', 'on Monday'));
+    await retopic(user, 'Launch date', 'Added to: Launch date');
+    await ready();
+    expect(comparison()).toHaveTextContent('Monday');
+    expect(comparison()).not.toHaveTextContent('may have gone through');
+    // The save is their answer to Monday. By then Friday is back, and out of reach.
+    memory.edit(VAULT, NOTE, (raw) => raw.replace('on Monday', 'on Friday'));
+    limit.parts = 1;
+    await user.click(save());
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    const sent = memory.transport.appends().length;
+    await expectHeld(user, memory, UNREAD);
+    limit.parts = Infinity;
+    await user.click(again);
+    await ready();
+    expect(comparison()).toHaveTextContent('holds a line with these words already');
+    expect(memory.transport.appends()).toHaveLength(sent);
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
+  });
+
+  // Round 8, B1b: the index lags, and the look by path had found the line on the way.
+  it('stays shut also when only the look for the topic had read the line', async () => {
+    const memory = fakeMemory(LONG);
+    loseAnswer(memory, () => new ApiError(0, 'network', 'no answer'));
+    const limit = limitReads(memory);
+    const { user } = setup(memory);
+    await fillAdd(user);
+    limit.parts = 1;
+    await user.click(save());
+    await screen.findByRole('button', { name: 'Try again' });
+    lengthen(memory);
+    const call = memory.api.call.bind(memory.api);
+    let held = 0;
+    memory.api.call = ((tool: 'read', args: { note?: string; lines?: number[] }, options) => {
+      if (args.note === 'Launch date') {
+        return Promise.reject(new ApiError(404, 'not_found', 'no note'));
+      }
+      if (args.note === NOTE && (args.lines?.[0] ?? 1) > 800 && held === 0) {
+        held += 1;
+        return new Promise(() => undefined);
+      }
+      return call(tool, args as never, options);
+    }) as typeof memory.api.call;
+    await retopic(user, 'Other', 'New topic: Other');
+    const topic = screen.getByLabelText('Topic');
+    await user.clear(topic);
+    await user.type(topic, 'Launch date');
+    await waitFor(() => {
+      expect(held).toBe(1);
+    });
+    await expectHeld(user, memory, /Looking the topic up/);
+    await retopic(user, 'Other', 'New topic: Other');
+    await user.clear(topic);
+    await user.type(topic, 'Launch date');
+    await expectHeld(user, memory, UNREAD);
+    limit.parts = Infinity;
+    await user.click(screen.getByRole('button', { name: 'Look it up again' }));
+    await ready();
+    expect(comparison()).toHaveTextContent('your earlier try may have gone through');
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(402);
+  });
+
+  // Rounds 7 and 8, S1: what became of the line is in the part not read at first.
+  it.each([
+    ['gone', false],
+    ['replaced', false],
+    ['replaced once more', true],
+  ])('does not take a correction before it shows that the line is %s', async (how, already) => {
+    const memory = fakeMemory(LONG);
+    const old = memory.idOf('Thursday');
+    const replaced = (day: string) =>
+      `- [supersedes] The launch is on ${day}, replacing [[Launch date#^${old}]] #stated (2026-12-18)`;
+    if (already) memory.rival(VAULT, NOTE, replaced('Sunday'));
+    const limit = limitReads(memory, 1);
+    const open = memory.transport.open.bind(memory.transport);
+    memory.transport.open = () => {
+      memory.transport.open = open;
+      if (how === 'gone') {
+        memory.edit(VAULT, NOTE, (raw) => raw.replace('on Thursday', 'on a Thursday'));
+      } else memory.rival(VAULT, NOTE, replaced('Monday'));
+      return open();
+    };
+    const { user } = setup(memory);
+    act(() => {
+      requestCapture({ mode: 'correct', line: { vault: VAULT, note: NOTE, line_id: old } });
+    });
+    const text = await screen.findByLabelText('What should it say instead?');
+    await user.clear(text);
+    await user.type(text, 'The launch is on Friday');
+    await user.type(screen.getByLabelText('Where or when was this said?'), 'release review');
+    await expectHeld(user, memory, UNREAD);
+    limit.parts = Infinity;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    if (how === 'gone') {
+      await waitFor(() => {
+        expect(screen.getByRole('alert')).toHaveTextContent('no longer holds this memory');
+      });
+      await expectHeld(user, memory, /Find it again/);
+      return;
+    }
+    await ready();
+    expect(comparison()).toHaveTextContent('Monday');
+    if (already) expect(comparison()).toHaveTextContent('Sunday');
+    expect(screen.getByRole('alert')).toHaveTextContent('replaced already');
+    expect(memory.transport.appends()).toEqual([]);
+    expect(text).toHaveValue('The launch is on Friday');
+    await user.click(save());
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+  });
+
+  // Round 8, N1.
+  it('is not read on for a form that was closed while it opened', async () => {
+    const memory = fakeMemory(LONG);
+    const read = hold(memory, 'read');
+    const { user } = setup(memory);
+    act(() => {
+      requestCapture({
+        mode: 'correct',
+        line: { vault: VAULT, note: NOTE, line_id: memory.idOf('Thursday') },
+      });
+    });
+    await waitFor(() => {
+      expect(read.held()).toBe(1);
+    });
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await act(async () => {
+      read.release();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(read.held()).toBe(1);
+  });
+});
+
+describe('words the note holds already', () => {
+  it('are said before the first save sends them, whoever wrote them', async () => {
+    const memory = fakeMemory(SEED);
+    memory.rival(VAULT, NOTE, FRIDAY);
+    const { user } = setup(memory);
+    const text = await fillAdd(user);
+    await user.click(save());
+    await waitFor(() => {
+      expect(comparison()).toHaveTextContent('holds a line with these words already');
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('nothing was sent yet');
+    expect(memory.transport.appends()).toEqual([]);
+    expect(text).toHaveValue('The launch is on Friday');
+    await user.click(save());
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+    expect(memory.lines(VAULT, NOTE)).toHaveLength(3);
   });
 });
 
@@ -1096,24 +1259,25 @@ describe('an answer that does not say what was written', () => {
         written: [{ line: 13, line_id: '   ' }],
       }),
     ],
-  ])('is no success with %s: the draft stays, the next save looks first', async (_, answer) => {
-    const memory = fakeMemory(SEED);
-    const write = memory.transport.append.bind(memory.transport);
-    memory.transport.append = async (args, session) => {
-      await write(args, session);
-      return answer() as never;
-    };
-    const { user } = setup(memory);
-    const text = await draftFriday(user);
-    await user.click(save());
-    expect(await screen.findByRole('alert')).toHaveTextContent('not known whether');
-    expect(text).toHaveValue('The launch is on Friday');
-    await user.click(save());
-    expect(await screen.findByRole('region', { name: 'What changed' })).toHaveTextContent(
-      'your earlier try may have gone through',
-    );
-    expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
-  });
+  ])(
+    'is no success with %s: the draft stays, and the note is looked at first',
+    async (_, answer) => {
+      const memory = fakeMemory(SEED);
+      const write = memory.transport.append.bind(memory.transport);
+      memory.transport.append = async (args, session) => {
+        await write(args, session);
+        return answer() as never;
+      };
+      const { user } = setup(memory);
+      const text = await draftFriday(user);
+      await user.click(save());
+      expect(await screen.findByRole('region', { name: 'What changed' })).toHaveTextContent(
+        'your earlier try may have gone through',
+      );
+      expect(text).toHaveValue('The launch is on Friday');
+      expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
+    },
+  );
 });
 
 describe('a correction', () => {
@@ -1207,10 +1371,10 @@ describe('a correction', () => {
     await user.click(await screen.findByRole('button', { name: /The launch is on Thursday/ }));
     await user.type(await screen.findByLabelText('Where or when was this said?'), 'release review');
     await waitFor(() => {
-      expect(save()).toHaveAccessibleDescription(/its title is not known/);
+      expect(save()).toHaveAccessibleDescription(/until the whole note was read/);
     });
     memory.transport.read = read;
-    await user.click(screen.getByRole('button', { name: 'Read it again' }));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
     await ready();
     expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent('Release calendar');
     await user.click(save());
