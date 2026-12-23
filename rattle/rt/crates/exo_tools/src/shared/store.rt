@@ -15,7 +15,7 @@
 //!     repos/<repo id>/refs/<16 hex>/history-<commit>   exo_history::encode
 //!     repos/<repo id>/refs/<16 hex>/text-<commit>/     exo_text's trigram runs
 //!     vault/index                               exo_notes::codec::encode
-//!     vault/stamp                               the vault files the index was built from
+//!     vault/stamp                               the vault files the index was built from, and which index that is
 //! ```
 //!
 //! `<16 hex>` is the start of the SHA-256 of the full ref name. `state` is written

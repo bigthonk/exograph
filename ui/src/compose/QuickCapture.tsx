@@ -1,0 +1,303 @@
+// The quick capture dialog (issue 375): add a memory or correct one in ordinary words.
+// It moves between its steps (write, find the wrong line, correct it, saved) inside one
+// dialog. Every write is the composer's: CaptureForm runs `useComposer`, and a step left
+// without saving ends its write session with nothing written.
+
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router';
+
+import { ApiError } from '../api/client';
+import type { AppendResult, Session } from '../api/generated';
+import { useApi, useReadySession } from '../app/session-context';
+import { Button } from '../components/Button';
+import { Dialog } from '../components/Dialog';
+import { ServerError } from '../components/RetryLater';
+import { LoadingState } from '../components/states';
+import { REASON_NOT_A_PERSON, writeGate } from '../inspector/gate';
+import { newNoteBlocked } from '../inspector/new-note';
+import { useAsOf } from '../inspector/useAsOf';
+import { inspectHref, type ComposeRequest } from '../provenance';
+import { CaptureForm, type FormHandle } from './CaptureForm';
+import type { CaptureRequest } from './capture-request';
+import { Choice } from './Choice';
+import { FindMemory } from './FindMemory';
+import { loadComposeRequest, loadCurrentRequest, type LinePlace } from './request';
+import { SavedMemory } from './SavedMemory';
+import { useReopen } from './useReopen';
+
+type Step =
+  | { at: 'add' }
+  /** `kept`: a memory being added waits behind the search. */
+  | { at: 'find'; kept: boolean }
+  /** `current`: the line that holds now, when this one was replaced. `kept`: as above. */
+  | { at: 'load'; line: LinePlace; current: boolean; kept: boolean }
+  | { at: 'correct'; request: ComposeRequest }
+  | { at: 'saved'; result: AppendResult; from: ComposeRequest; title: string };
+
+function firstStep(request: CaptureRequest): Step {
+  if (request.mode === 'add') return { at: 'add' };
+  return request.line
+    ? { at: 'load', line: request.line, current: false, kept: false }
+    : { at: 'find', kept: false };
+}
+
+/** Why nothing can be captured now: anywhere, or in the vault of the line to correct. */
+function blockedNow(session: Session, asOf: string | undefined, vault: string | undefined) {
+  if (vault === undefined) return newNoteBlocked(session, asOf);
+  const gate = writeGate(session, vault, asOf);
+  return gate.open ? undefined : gate.hidden ? REASON_NOT_A_PERSON : gate.reason;
+}
+
+const MODES = [
+  ['add', 'Add a memory'],
+  ['correct', 'Correct a memory'],
+] as const;
+
+export default function QuickCapture({
+  request,
+  onClose,
+}: {
+  request: CaptureRequest;
+  onClose: () => void;
+}) {
+  const session = useReadySession();
+  const [params] = useSearchParams();
+  const { asOf } = useAsOf(params.get('as_of') ?? undefined);
+  // Only a person, at Now, in a vault they can write to. A capture that opened stays open
+  // with its draft when this changes, and its form holds Save back.
+  const blocked = blockedNow(
+    session,
+    asOf,
+    request.mode === 'correct' ? request.line?.vault : undefined,
+  );
+  const [shut, setShut] = useState(blocked !== undefined);
+  if (shut && blocked === undefined) setShut(false);
+  const [step, setStep] = useState<Step>(() => firstStep(request));
+  // The words typed so far go along when the person finds they meant to correct: into
+  // the search, and into the correction. Search words alone are never a draft.
+  const [words, setWords] = useState('');
+  const [query, setQuery] = useState('');
+  const addField = useRef<HTMLElement>(null);
+  const findField = useRef<HTMLElement>(null);
+  const correctField = useRef<HTMLElement>(null);
+  // The form shown, or kept behind the search: there is one at a time.
+  const form = useRef<FormHandle>(null);
+
+  // The last write to the note the page shows: closing opens it again, to show it too.
+  const reopen = useReopen(onClose);
+  const wrote = useRef<AppendResult>(undefined);
+  const finish = () => {
+    const last = wrote.current;
+    // The page may have moved on since: then it stays where the person took it.
+    if (!last || reopen.past || !reopen.shows(last)) onClose();
+    else {
+      const { vault, note } = last;
+      const line = last.written[0]?.line_id;
+      reopen.open(inspectHref({ vault, note, line }), { appended: last });
+    }
+  };
+
+  // Every way out asks the form first: once its line was sent, the answer decides.
+  const close = () => {
+    if (form.current?.cancel() ?? true) finish();
+  };
+  const choose = (line: LinePlace, kept = false) => {
+    setStep({ at: 'load', line, current: false, kept });
+  };
+  const saved = (result: AppendResult, from: ComposeRequest, title: string) => {
+    if (reopen.shows(result)) wrote.current = result;
+    setStep({ at: 'saved', result, from, title });
+  };
+
+  const title =
+    step.at === 'saved' ? 'Memory saved' : step.at === 'add' ? 'Add a memory' : 'Correct a memory';
+
+  return (
+    <Dialog
+      title={title}
+      onClose={close}
+      width="max-w-[640px]"
+      initialFocus={request.mode === 'add' ? addField : findField}
+    >
+      {shut ? (
+        <div className="flex flex-col gap-4 px-6 pt-2 pb-6">
+          <p className="text-md text-fg-muted">{blocked}</p>
+          <div>
+            <Button onClick={onClose}>Close</Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {step.at === 'add' || step.at === 'find' ? (
+            <div className="px-6 pt-3">
+              <Choice
+                label="What to do"
+                name="capture-mode"
+                options={MODES}
+                value={step.at === 'add' ? 'add' : 'correct'}
+                onChange={(mode) => {
+                  if (form.current?.saving()) return;
+                  if (mode === 'correct' && words.trim() !== '') setQuery(words);
+                  setStep(mode === 'add' ? { at: 'add' } : { at: 'find', kept: true });
+                }}
+              />
+            </div>
+          ) : null}
+          {step.at === 'add' || ((step.at === 'find' || step.at === 'load') && step.kept) ? (
+            // Kept until a line to correct is open, so coming back finds every field as it was.
+            <div
+              hidden={step.at !== 'add'}
+              className={step.at === 'add' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
+            >
+              <CaptureForm
+                request={{
+                  kind: 'new',
+                  vault: session.vaults.write[0] ?? '',
+                  note: '',
+                  title: '',
+                  checksum: '',
+                }}
+                words={words}
+                onWords={setWords}
+                first={addField}
+                handle={form}
+                asOf={asOf}
+                onSaved={saved}
+                onCancel={close}
+              />
+            </div>
+          ) : null}
+          {step.at === 'find' ? (
+            <FindMemory
+              query={query}
+              onQuery={setQuery}
+              first={findField}
+              onChoose={(line) => {
+                choose(line, step.kept);
+              }}
+              onCancel={close}
+            />
+          ) : null}
+          {step.at === 'load' ? (
+            <LoadLine
+              line={step.line}
+              current={step.current}
+              onLoaded={(loaded) => {
+                setStep({ at: 'correct', request: loaded });
+              }}
+              onFind={() => {
+                setStep({ at: 'find', kept: step.kept });
+              }}
+              onCancel={close}
+            />
+          ) : null}
+          {step.at === 'correct' ? (
+            <CaptureForm
+              key={`${step.request.line?.loc.line_id ?? ''} ${step.request.note}`}
+              request={step.request}
+              words={words}
+              onWords={setWords}
+              first={correctField}
+              handle={form}
+              asOf={asOf}
+              onFind={() => {
+                setStep({ at: 'find', kept: false });
+              }}
+              onCorrectCurrent={(line) => {
+                setStep({ at: 'load', line, current: true, kept: false });
+              }}
+              onSaved={saved}
+              onCancel={close}
+            />
+          ) : null}
+          {step.at === 'saved' ? (
+            <SavedMemory
+              result={step.result}
+              from={step.from}
+              title={step.title}
+              reopen={reopen}
+              onClose={onClose}
+              onDone={finish}
+              onCorrect={(line) => {
+                setWords('');
+                choose(line);
+              }}
+              onAdd={() => {
+                setWords('');
+                setStep({ at: 'add' });
+              }}
+            />
+          ) : null}
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+/** Reads the line to correct, as the inspector would hand it to a composer. */
+function LoadLine({
+  line,
+  current,
+  onLoaded,
+  onFind,
+  onCancel,
+}: {
+  line: LinePlace;
+  current: boolean;
+  onLoaded: (request: ComposeRequest) => void;
+  /** Back to the search: the line may be gone for good. */
+  onFind: () => void;
+  onCancel: () => void;
+}) {
+  const api = useApi();
+  const [error, setError] = useState<Error | null>(null);
+  const [tries, setTries] = useState(0);
+  const loaded = useRef(onLoaded);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    loaded.current = onLoaded;
+  });
+  useEffect(() => {
+    // The control that led here is gone: the keys stay in the dialog.
+    box.current?.focus();
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = current ? loadCurrentRequest : loadComposeRequest;
+    load(api, 'replace', line, controller.signal).then(
+      (request) => {
+        if (!controller.signal.aborted) loaded.current(request);
+      },
+      (cause: unknown) => {
+        if (controller.signal.aborted) return;
+        setError(cause instanceof Error ? cause : new ApiError(0, 'internal', String(cause)));
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [api, line, current, tries]);
+  return (
+    <div
+      ref={box}
+      tabIndex={-1}
+      className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-2 pb-6"
+    >
+      {error ? (
+        <ServerError
+          error={error}
+          onRetry={() => {
+            setError(null);
+            setTries((n) => n + 1);
+          }}
+        />
+      ) : (
+        <LoadingState label="Opening the memory" />
+      )}
+      <div className="flex gap-2">
+        {error ? <Button onClick={onFind}>Find it again</Button> : null}
+        <Button onClick={onCancel}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
