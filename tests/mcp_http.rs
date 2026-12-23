@@ -1957,11 +1957,8 @@ fn an_open_session_follows_the_repositories_of_the_config() {
     web.write("src/page.rs", "fn render_quokka() {}\n");
     web.commit("Add the page");
     let id = "example.test/acme/web";
-    std::fs::write(
-        &config_path,
-        format!("{config}\n[[repo]]\nurl = {:?}\nid = {id:?}\n", web.url()),
-    )
-    .unwrap();
+    let added = format!("{config}\n[[repo]]\nurl = {:?}\nid = {id:?}\n", web.url());
+    std::fs::write(&config_path, &added).unwrap();
     let deadline = Instant::now() + ANSWER;
     loop {
         let status = client.call("status", json!({"repo": [id]})).unwrap();
@@ -1976,4 +1973,19 @@ fn an_open_session_follows_the_repositories_of_the_config() {
         .call("search", json!({"query": "render_quokka"}))
         .unwrap();
     assert!(found.to_string().contains("src/page.rs"), "{found}");
+
+    // While the file is bad no caller can be checked, so requests are refused. The
+    // session goes on once it is good, here without the repository.
+    std::fs::write(&config_path, format!("{added}[[repo]\n")).unwrap();
+    assert_eq!(client.call("status", json!({})), Err(503));
+    std::fs::write(&config_path, &config).unwrap();
+    let gone = client.call("status", json!({"repo": [id]})).unwrap();
+    assert_eq!(
+        gone["structuredContent"]["error"]["code"], "not_found",
+        "{gone}"
+    );
+    let all = client
+        .call("search", json!({"query": "render_quokka"}))
+        .unwrap();
+    assert!(!all.to_string().contains("src/page.rs"), "{all}");
 }

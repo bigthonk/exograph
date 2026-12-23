@@ -67,7 +67,7 @@ use super::{schema::tool_defs, served};
 use crate::access::Caller;
 use crate::error::{Error, Result};
 use crate::store::{
-    ConfigChange, Lease, Polled, RepoConfig, RepoSync, Root, poll_remotes_except, sync_catalog,
+    Lease, Polled, RepoChanges, RepoConfig, RepoSync, Root, poll_remotes_except, sync_catalog,
     sync_repo, sync_vault,
 };
 
@@ -791,7 +791,7 @@ impl Handler {
                 None => run_tool_prepared(&shared, &tool, &arguments, |ctx| {
                     // Over HTTP the config is read for each request; here for each call.
                     // The indexer thread logs what changed.
-                    let _ = ctx.root.refresh_repos();
+                    ctx.root.refresh_repos();
                     if let Some(client) = &client {
                         ctx.set_client(client);
                     }
@@ -1214,7 +1214,12 @@ impl Indexer {
                     self.lease = Some(lease);
                     log("took the indexer lease; this process indexes now");
                 }
-                Ok(None) => return,
+                Ok(None) => {
+                    // Its holder catches up; a full pass comes first if this process
+                    // ever takes over.
+                    self.caught_up();
+                    return;
+                }
                 Err(e) => {
                     log(format!("could not ask for the indexer lease: {e}"));
                     return;
@@ -1249,26 +1254,30 @@ impl Indexer {
     /// this tick have to catch up with. A process without the lease does it too: its
     /// list is current when it takes the lease over.
     fn follow_config(&mut self) {
-        match self.root.refresh_repos() {
-            None => {}
-            Some(ConfigChange::Refused(why)) => log(format!(
-                "exograph.toml changed and cannot be used, so the last good one stays in force: {why}"
-            )),
-            Some(ConfigChange::Repos { changed, removed }) => {
-                log(format!(
-                    "exograph.toml read again: {} repositories, {} added or changed, {} removed",
-                    self.root.config.repos.len(),
-                    changed.len(),
-                    removed.len()
-                ));
-                for id in changed.iter().chain(&removed) {
-                    // Its failures were those of the old entry.
-                    self.failing.remove(id);
-                }
-                self.unlisted |= !removed.is_empty();
-                self.changed.extend(changed);
-            }
+        let refused = self.root.config_refused().map(str::to_string);
+        let RepoChanges { changed, removed } = self.root.refresh_repos();
+        if self.root.config_refused() != refused.as_deref() {
+            log(match self.root.config_refused() {
+                Some(why) => format!(
+                    "exograph.toml changed and cannot be used, so the last good one stays in force: {why}"
+                ),
+                None => "exograph.toml can be used again".to_string(),
+            });
         }
+        if changed.is_empty() && removed.is_empty() {
+            return;
+        }
+        log(format!(
+            "the repositories of exograph.toml changed: {} added or changed, {} removed",
+            changed.len(),
+            removed.len()
+        ));
+        for id in changed.iter().chain(&removed) {
+            // Its failures were those of the old entry.
+            self.failing.remove(id);
+        }
+        self.unlisted |= !removed.is_empty();
+        self.changed.extend(changed);
     }
 
     /// The id of the repository a retry is running for.
@@ -1361,18 +1370,19 @@ impl Indexer {
             },
         };
         self.retrying = None;
-        // Unlisted while it was being tried: the catalog pass removes the shard the
-        // retry made, and nothing else is kept of it.
-        let listed = self.root.config.repo(&done.repo_id).is_some();
-        if listed {
-            self.note_outcome(&done.repo_id, done.error.is_some());
+        if self.root.config.repo(&done.repo_id).is_none() {
+            // Unlisted while it was being tried: the shard the retry made goes with
+            // the catalog pass of this tick ([`Indexer::sync_changed`]).
+            self.unlisted = true;
+            return;
         }
-        let synced = if listed {
-            std::slice::from_ref(&done)
-        } else {
-            &[]
-        };
-        if let Err(e) = sync_catalog(&self.root, lease, synced) {
+        if self.changed.contains(&done.repo_id) {
+            // The result is that of an entry the config has replaced: this tick syncs
+            // the new one.
+            return;
+        }
+        self.note_outcome(&done.repo_id, done.error.is_some());
+        if let Err(e) = sync_catalog(&self.root, lease, std::slice::from_ref(&done)) {
             log(format!("could not update the catalog: {e}"));
             if e.is_damaged_index() {
                 self.signal.report_damage();
@@ -1537,6 +1547,7 @@ impl Indexer {
         // thread of its own ([`Indexer::start_retry`]), so that asking it cannot hold
         // up the ones that answer.
         let mut skip: Vec<String> = self.failing.keys().cloned().collect();
+        skip.extend(self.being_retried().cloned());
         skip.sort();
         let polled = self.beside_the_vault(lease, || poll_remotes_except(&root, lease, &skip));
         let Polled { behind, failed } = match polled {
@@ -2747,10 +2758,34 @@ mod tests {
         assert_eq!(refs("x/two"), 0);
         assert!(indexer.retrying.is_none() && indexer.failing.is_empty());
 
-        // One is changed while a retry of its old entry runs: synced once that ends.
+        // The same, with a catalog that cannot be written when the retry ends: a full
+        // pass is due, and drops the shard once the catalog can be written again.
+        write(format!("{head}{more}{second}"));
+        indexer.tick();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        indexer.retrying = Some(("x/two".into(), done_rx));
+        write(format!("{head}{more}"));
+        indexer.tick();
+        done_tx.send(sync_one(&t.root, &lease, &entry)).unwrap();
+        let (catalog, aside) = (t.root.catalog_path(), tmp.path().join("aside"));
+        std::fs::rename(&catalog, &aside).unwrap();
+        std::fs::create_dir(&catalog).unwrap();
+        indexer.tick();
+        assert!(!indexer.synced);
+        assert_eq!(refs("x/two"), 1);
+        std::fs::remove_dir(&catalog).unwrap();
+        std::fs::rename(&aside, &catalog).unwrap();
+        indexer.last_poll = None;
+        indexer.tick();
+        assert!(indexer.synced);
+        assert_eq!(refs("x/two"), 0);
+
+        // One is changed while a retry of its old entry runs: the old entry's result
+        // counts for nothing, and the new entry is synced once the retry ends.
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         indexer.retrying = Some(("x/one".into(), done_rx));
-        write(format!("{head}{first}"));
+        let gone = tmp.path().join("gone").to_str().unwrap().to_string();
+        write(format!("{head}{}", table("x/one", gone, "[\"HEAD\"]")));
         indexer.tick();
         assert_eq!(refs("x/one"), 2);
         done_tx
@@ -2761,11 +2796,28 @@ mod tests {
             })
             .unwrap();
         indexer.tick();
-        assert_eq!(refs("x/one"), 1);
-        assert!(
-            indexer.failing.is_empty(),
-            "the sync of the new entry worked"
-        );
+        assert_eq!(indexer.failing["x/one"].0, 1, "only the new entry failed");
+
+        // Another repository under the same id: the next tick serves that one.
+        write(format!("{head}{}", table("x/one", two.url(), "[\"HEAD\"]")));
+        indexer.tick();
+        assert!(indexer.failing.is_empty());
+        assert_eq!(indexed_head(&t.root, "x/one"), Some(two.head()));
+    }
+
+    /// A process without the lease keeps no list of what to catch up with.
+    #[test]
+    fn a_reader_follows_the_config_and_leaves_the_work_to_the_lease_holder() {
+        let (_tmp, t) = bare_root();
+        let _holder = t.lease();
+        let (mut indexer, _shared, _signal) = indexer_for(&t.root, true);
+        assert!(indexer.lease.is_none());
+        let config = std::fs::read_to_string(t.root.config_path()).unwrap();
+        let table = "[[repo]]\nurl = \"/srv/one\"\nid = \"x/one\"\n";
+        std::fs::write(t.root.config_path(), format!("{config}{table}")).unwrap();
+        indexer.tick();
+        assert!(indexer.root.config.repo("x/one").is_some());
+        assert!(indexer.changed.is_empty() && !indexer.unlisted);
     }
 
     /// `rm -rf index/` under a running server takes the lock file with it. The holder

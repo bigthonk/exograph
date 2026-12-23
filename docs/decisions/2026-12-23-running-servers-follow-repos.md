@@ -15,16 +15,18 @@ every one of them was restarted, in apps the user may not want to touch.
 ## Decision
 
 1. **Every process reads the file again:** a stdio server before each tool call, and the
-   indexer thread of every process at each tick (at most 5 seconds apart). A hosted server
-   already read it for each request; its sessions now take the `[[repo]]` list from that
-   read, beside `[people]` and `[agents]`.
+   indexer thread of every process at each tick. A hosted server already read it for each
+   request, for `[people]` and `[agents]`; it now looks for a new `[[repo]]` list then too.
+   The list is one per process, shared by its sessions and its indexer thread, so what one
+   has taken the others take, even when the file is bad by the time they look.
 2. **Only the `[[repo]]` list follows.** A stdio session's identity is fixed when the
    process starts (contract 7.4), and `[index]`, `[fetch]` and `[hosted]` belong to the
    running process. Those still need a restart.
 3. **The lease holder acts at that tick, not at the next poll.** It syncs each repository
    that was added or whose URL or refs changed, and the catalog pass drops the rows and the
-   shard of each one removed. Mirrors stay, as before. A long fetch that is already running
-   is finished first.
+   shard of each one removed. Mirrors stay, as before. Ticks are
+   at most 5 seconds apart, but a sync that is already running is finished first, and after
+   a pass that could not write the catalog the next one waits for `poll_seconds`.
 4. **The text is compared, not the modification time.** The file is small, and an edit can
    keep both its size and its time. A changed text counts only when a second read 50 ms
    later finds the same, so a file an editor is still writing does not make repositories
@@ -38,6 +40,12 @@ every one of them was restarted, in apps the user may not want to touch.
    against `[people]` and `[agents]`, and answering from an older copy could let in someone
    the owner has just removed. So `config_error` never appears over HTTP, and the web UI's
    `api-v1.json` does not list it.
+
+7. **A repository is its id.** When the URL of an id changes, the index of the old URL is
+   served until the sync of the new one is done, as it was after a restart. The usual
+   reason is another way to reach the same repository (`https` to `ssh`), and hiding its
+   code until the new URL answers would cost more than it saves. If that sync fails,
+   `status` shows the repository as behind.
 
 ## Where to change it
 

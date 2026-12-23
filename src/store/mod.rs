@@ -44,10 +44,12 @@ pub struct Root {
     /// list follows the file from then on ([`Root::refresh_repos`]); the other tables
     /// stay as they were.
     pub config: Config,
-    /// The text of the `exograph.toml` whose `[[repo]]` list is in force.
-    config_text: Arc<str>,
-    /// Why the `exograph.toml` on disk now is not in force, when it is not.
-    config_refused: Option<RefusedConfig>,
+    /// What this process last made of `exograph.toml`; shared by every clone, so that
+    /// a server's sessions and its indexer thread follow one list.
+    followed: Arc<Mutex<Followed>>,
+    /// Why the `exograph.toml` on disk is not in force, when it is not, as of this
+    /// clone's last [`Root::refresh_repos`].
+    config_refused: Option<String>,
     /// Set by [`Root::for_vault`]: the vault the single-vault paths name instead of
     /// the default one.
     vault: Option<(VaultId, PathBuf)>,
@@ -55,8 +57,19 @@ pub struct Root {
     writes: Arc<WriteGate>,
 }
 
+/// The `[[repo]]` list in force for one opened [`Root`] and its clones.
+#[derive(Debug)]
+struct Followed {
+    /// The text of the last `exograph.toml` that was good.
+    text: String,
+    /// Its `[[repo]]` tables.
+    repos: Vec<RepoConfig>,
+    /// The file on disk, when it is not that one and cannot be used.
+    refused: Option<RefusedConfig>,
+}
+
 /// An `exograph.toml` that was read after the root was opened and is not used.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 struct RefusedConfig {
     /// What the file held; `None` when it could not be read.
     text: Option<String>,
@@ -64,23 +77,53 @@ struct RefusedConfig {
     why: String,
 }
 
-/// What [`Root::refresh_repos`] found in an `exograph.toml` that changed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ConfigChange {
-    /// The file parses, and its `[[repo]]` list is in force now.
-    Repos {
-        /// Ids listed now that were not before, and ids whose URL or refs changed.
-        changed: Vec<String>,
-        /// Ids no longer listed.
-        removed: Vec<String>,
-    },
-    /// The file cannot be read or does not parse: the last good one stays in force.
-    Refused(String),
+/// How the `[[repo]]` list of a [`Root`] changed in one [`Root::refresh_repos`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RepoChanges {
+    /// Ids listed now that were not before, and ids whose URL or refs changed.
+    pub changed: Vec<String>,
+    /// Ids no longer listed.
+    pub removed: Vec<String>,
 }
 
 /// How long [`Root::refresh_repos`] waits before it reads a changed file once more, to
 /// see that nobody is in the middle of writing it.
 const CONFIG_SETTLE: Duration = Duration::from_millis(50);
+
+impl Followed {
+    /// Reads the file again. See [`Root::refresh_repos`].
+    fn look(&mut self, root: &Root) {
+        let read = Config::read(root.dir());
+        if let Ok(text) = &read {
+            if *text == self.text {
+                // The file in force: as it was, or put back after a bad edit.
+                self.refused = None;
+                return;
+            }
+            if self.refused.as_ref().and_then(|r| r.text.as_ref()) == Some(text) {
+                return;
+            }
+            std::thread::sleep(CONFIG_SETTLE);
+            if Config::read(root.dir()).ok().as_ref() != Some(text) {
+                return;
+            }
+        }
+        let text = read.as_ref().ok().cloned();
+        match read.and_then(|text| Ok((Config::parse(&text)?, text))) {
+            Ok((config, text)) => {
+                *self = Followed {
+                    text,
+                    repos: config.repos,
+                    refused: None,
+                };
+            }
+            Err(e) => {
+                let why = one_line(&crate::mcp::without_root_paths(root, e).to_string());
+                self.refused = Some(RefusedConfig { text, why });
+            }
+        }
+    }
+}
 
 /// Whether the writes of one opened [`Root`] (and its clones) may still start, and how
 /// many are under way. A closing server closes it once it stops waiting for its tool
@@ -161,10 +204,15 @@ impl Root {
             .map_err(|e| Error::io(format!("resolve {}", dir.display()), e))?;
         let text = Config::read(&dir)?;
         let config = Config::parse(&text)?;
+        let followed = Arc::new(Mutex::new(Followed {
+            text,
+            repos: config.repos.clone(),
+            refused: None,
+        }));
         Ok(Root {
             dir,
             config,
-            config_text: text.into(),
+            followed,
             config_refused: None,
             vault: None,
             writes: Arc::default(),
@@ -172,9 +220,11 @@ impl Root {
     }
 
     /// Reads `exograph.toml` again and, when it changed and parses, puts its `[[repo]]`
-    /// list in force. Every other setting stays as it was when the root was opened:
-    /// a session's identity is fixed at start, and the poller's pace and the index's
-    /// limits belong to the running process. `None` when there is nothing new to say.
+    /// list in force for this root and its clones, each of which takes it over at its
+    /// own next call; returns how the list of this one changed. Every other setting
+    /// stays as it was when the root was opened: a session's identity is fixed at
+    /// start, and the poller's pace and the index's limits belong to the running
+    /// process.
     ///
     /// A file that cannot be read or does not parse changes nothing: the list in force
     /// stays, and [`Root::config_refused`] says why until the file is good again.
@@ -182,73 +232,50 @@ impl Root {
     /// The file is read whole and compared, so a change that keeps its size and time is
     /// seen. An editor may empty a file before it writes it, and half a config can
     /// parse with repositories missing; so a changed file counts only when a second
-    /// read, a moment later, finds the same.
-    pub fn refresh_repos(&mut self) -> Option<ConfigChange> {
-        let read = Config::read(&self.dir);
-        if let Ok(text) = &read {
-            if **text == *self.config_text {
-                // The file in force: as it was, or put back after a bad edit.
-                return self.config_refused.take().map(|_| ConfigChange::Repos {
-                    changed: Vec::new(),
-                    removed: Vec::new(),
-                });
+    /// read, a moment later, finds the same. Blocks for that moment, so it is not for
+    /// an async thread.
+    pub fn refresh_repos(&mut self) -> RepoChanges {
+        let followed = self.followed.clone();
+        let now = {
+            let mut followed = followed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            followed.look(self);
+            self.config_refused = followed.refused.as_ref().map(|r| r.why.clone());
+            if followed.repos == self.config.repos {
+                return RepoChanges::default();
             }
-            let known = self.config_refused.as_ref().and_then(|r| r.text.as_ref());
-            if known == Some(text) {
-                return None;
-            }
-            std::thread::sleep(CONFIG_SETTLE);
-            if Config::read(&self.dir).ok().as_ref() != Some(text) {
-                return None;
-            }
-        }
-        let text = read.as_ref().ok().cloned();
-        match read.and_then(|text| Ok((Config::parse(&text)?, text))) {
-            Ok((config, text)) => {
-                let before = std::mem::replace(&mut self.config.repos, config.repos);
-                self.config_text = text.into();
-                self.config_refused = None;
-                let now = &self.config.repos;
-                Some(ConfigChange::Repos {
-                    changed: now
-                        .iter()
-                        .filter(|repo| !before.contains(repo))
-                        .map(|repo| repo.id.clone())
-                        .collect(),
-                    removed: before
-                        .iter()
-                        .filter(|old| now.iter().all(|repo| repo.id != old.id))
-                        .map(|old| old.id.clone())
-                        .collect(),
-                })
-            }
-            Err(e) => {
-                let refused = RefusedConfig {
-                    text,
-                    why: one_line(&crate::mcp::without_root_paths(self, e).to_string()),
-                };
-                if self.config_refused.as_ref() == Some(&refused) {
-                    return None;
-                }
-                let why = refused.why.clone();
-                self.config_refused = Some(refused);
-                Some(ConfigChange::Refused(why))
-            }
+            followed.repos.clone()
+        };
+        let before = std::mem::replace(&mut self.config.repos, now);
+        let now = &self.config.repos;
+        RepoChanges {
+            changed: now
+                .iter()
+                .filter(|repo| !before.contains(repo))
+                .map(|repo| repo.id.clone())
+                .collect(),
+            removed: before
+                .iter()
+                .filter(|old| now.iter().all(|repo| repo.id != old.id))
+                .map(|old| old.id.clone())
+                .collect(),
         }
     }
 
     /// Why the `exograph.toml` on disk is not in force, as the last
     /// [`Root::refresh_repos`] found it. `None` when it is.
     pub fn config_refused(&self) -> Option<&str> {
-        self.config_refused.as_ref().map(|r| r.why.as_str())
+        self.config_refused.as_deref()
     }
 
-    /// Takes the people, agents and repositories of `config`, which was read from this
-    /// root's `exograph.toml` for the request at hand (contract 7.4).
-    pub fn use_request_config(&mut self, config: &Config) {
+    /// Takes the people and agents of `config`, which was read from this root's
+    /// `exograph.toml` for the request at hand (contract 7.4). That file was good, so
+    /// nothing refused is reported for the request.
+    pub fn use_identities(&mut self, config: &Config) {
         self.config.people = config.people.clone();
         self.config.agents = config.agents.clone();
-        self.config.repos = config.repos.clone();
+        self.config_refused = None;
     }
 
     /// Whether writes through this root, and its clones, may still start.
@@ -293,7 +320,7 @@ impl Root {
         Some(Root {
             dir: self.dir.clone(),
             config: self.config.clone(),
-            config_text: self.config_text.clone(),
+            followed: self.followed.clone(),
             config_refused: self.config_refused.clone(),
             vault: Some((vault.clone(), dir)),
             writes: self.writes.clone(),
@@ -768,54 +795,47 @@ mod tests {
         let (tmp, mut root) = root_with(&format!("{MINIMAL}{a}{b}"));
         let path = tmp.path().join("exograph.toml");
         let write = |text: String| std::fs::write(&path, text).unwrap();
-        assert_eq!(root.refresh_repos(), None, "nothing changed");
+        let none = RepoChanges::default();
+        assert_eq!(root.refresh_repos(), none, "nothing changed");
 
         // `a` tracks another ref, `b` is gone, `c` is new, and the pace changes too.
         let a2 = repo_table("a", "[\"HEAD\", \"dev\"]");
         let c = repo_table("c", "[\"HEAD\"]");
         let edited = format!("{MINIMAL}[fetch]\npoll_seconds = 7\n{a2}{c}[people.bea]\n");
         write(edited.clone());
-        assert_eq!(
-            root.refresh_repos(),
-            Some(ConfigChange::Repos {
-                changed: vec!["a".into(), "c".into()],
-                removed: vec!["b".into()],
-            })
-        );
+        let mut other = root.clone();
+        let expected = RepoChanges {
+            changed: vec!["a".into(), "c".into()],
+            removed: vec!["b".into()],
+        };
+        assert_eq!(root.refresh_repos(), expected);
         assert_eq!(root.config.repo("a").unwrap().refs, ["HEAD", "dev"]);
         assert!(root.config.repo("b").is_none());
         assert_eq!(root.config.poll_seconds, config::DEFAULT_POLL_SECONDS);
         assert!(root.config.people.is_empty(), "identities are the start's");
-        assert_eq!(root.refresh_repos(), None, "said once");
+        assert_eq!(root.refresh_repos(), none, "said once");
 
-        // A bad file is said once, stays out of force, and shows in a clone.
+        // A bad file changes nothing. A clone that never saw the good one before it
+        // takes over the same list, and says the same about the bad one.
         write(format!("{edited}{c}"));
-        let Some(ConfigChange::Refused(why)) = root.refresh_repos() else {
-            panic!("a repository listed twice was taken");
-        };
+        assert_eq!(root.refresh_repos(), none);
+        let why = root.config_refused().unwrap().to_string();
         assert!(why.contains("configured twice"), "{why}");
-        assert_eq!(root.refresh_repos(), None);
-        assert_eq!(root.clone().config_refused(), Some(why.as_str()));
-        assert_eq!(root.config.repos.len(), 2);
+        assert_eq!(other.refresh_repos(), expected);
+        assert_eq!(other.config, root.config);
+        assert_eq!(other.config_refused(), Some(why.as_str()));
 
-        // So is one that is not there. Its place on the machine is not told.
+        // So with one that is not there. Its place on the machine is not told.
         std::fs::remove_file(&path).unwrap();
-        let Some(ConfigChange::Refused(why)) = root.refresh_repos() else {
-            panic!("a missing file was taken");
-        };
+        assert_eq!(root.refresh_repos(), none);
+        let why = root.config_refused().unwrap();
         assert!(why.starts_with("read <root>/exograph.toml: "), "{why}");
-        assert_eq!(root.refresh_repos(), None);
 
         // The file in force is put back.
         write(edited);
-        assert_eq!(
-            root.refresh_repos(),
-            Some(ConfigChange::Repos {
-                changed: vec![],
-                removed: vec![],
-            })
-        );
+        assert_eq!(root.refresh_repos(), none);
         assert_eq!(root.config_refused(), None);
+        assert_eq!(root.config.repos.len(), 2);
     }
 
     #[test]

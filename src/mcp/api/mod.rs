@@ -514,7 +514,8 @@ impl Api {
             let _held = (running, place);
             catch_unwind(AssertUnwindSafe(|| {
                 let mut root = root;
-                root.use_request_config(caller.access.config());
+                root.refresh_repos();
+                root.use_identities(caller.access.config());
                 let who = caller.access.caller().clone();
                 let mut ctx = Ctx::open_as(root, Some(who), false)?;
                 run(&mut ctx, query.as_deref())
@@ -537,7 +538,7 @@ impl Api {
     /// `GET /api/session`.
     fn session(&self, caller: &ApiCaller) -> Response<Body> {
         let mut root = self.root.clone();
-        root.use_request_config(caller.access.config());
+        root.use_identities(caller.access.config());
         let who = caller.access.caller();
         let ids = |vaults: Vec<crate::access::VaultId>| -> Vec<String> {
             vaults.iter().map(ToString::to_string).collect()
