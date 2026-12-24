@@ -924,11 +924,7 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
   );
   // First asked for after the vaults, and not while the first run asks the same question: a
   // server that wants time, or cannot answer, is told of once and asked once.
-  const mayAsk =
-    overview !== null &&
-    !firstRun.show &&
-    !firstRun.loading &&
-    !(firstRun.check && firstRun.error !== undefined);
+  const mayAsk = overview !== null && !firstRun.show && firstRun.settled;
   if (mayAsk && !codeReady) setCodeReady(true);
   const { ref: frameRef, height } = useFillHeight(firstRun.show);
   if (firstRun.show) return <Welcome onOpenAtlas={firstRun.openAtlas} />;

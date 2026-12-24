@@ -160,7 +160,7 @@ export function RepositoryList({
       ) : null}
       {list.length > MAX_REEFS ? (
         <p className="px-4 py-1 text-sm text-fg-muted">
-          The map draws {MAX_REEFS} of them; all are listed here.
+          The map has room for some of them; all are listed here.
         </p>
       ) : null}
     </section>

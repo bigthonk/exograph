@@ -9,7 +9,6 @@ import { ApiError } from '../../api/client';
 import { publishMemoryChange } from '../../live/changes';
 import { graphClient, quietCanvas, renderApp } from '../test-helpers';
 import type { Graph } from '../types';
-import { MAX_REEFS } from './repositories';
 import { anchor, codeServer, REPO, type CodeServer } from './test-server';
 import { TILES } from './Tiles';
 
@@ -429,7 +428,7 @@ describe('a large index', () => {
     const { user } = open('/atlas', server);
     const list = await repositories();
     expect(within(list).getAllByRole('button')).toHaveLength(6);
-    expect(screen.getByText(`The map draws ${String(MAX_REEFS)} of them; all are listed here.`));
+    expect(screen.getByText(/The map has room for some of them/)).toBeVisible();
     await user.type(screen.getByRole('searchbox', { name: 'Filter repositories by name' }), 'tide');
     expect(
       within(list)
