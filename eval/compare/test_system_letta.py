@@ -556,7 +556,7 @@ class Seeding(Case):
 
 def scripted(question_to_answer):
     """In place of the API: searches with the question, then answers from what came back."""
-    def post(body, key):
+    def post(body, key, lost):
         said = body["messages"]
         usage = {"input_tokens": 100, "output_tokens": 10}
         if len(said) == 1:
@@ -658,6 +658,8 @@ class Scoring(Asking):
         for spoil, reason, private in cases:
             with self.subTest(reason=reason):
                 err, post = io.StringIO(), mock.Mock(side_effect=AssertionError("a model was called"))
+                with contextlib.suppress(FileNotFoundError):  # the runner adds no rows to those of another org.json
+                    os.remove(os.path.join(self.dir, "results", "letta.json"))
                 spoil()
                 with contextlib.redirect_stderr(err):
                     rows = self.rows(reader, post)
@@ -818,9 +820,9 @@ class ServerText(Asking):
         """run.py's rows, with a model that repeats what the tool said."""
         search = scripted(lambda *a: NA)
 
-        def post(body, key):
+        def post(body, key, lost):
             self.sent.append(json.dumps(body))
-            r = search(body, key)
+            r = search(body, key, lost)
             if len(body["messages"]) > 1:
                 r["content"][0]["text"] = "ANSWER: " + json.dumps([body["messages"][-1]["content"][0]["content"]])
             return r
