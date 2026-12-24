@@ -112,6 +112,7 @@ describe('the text of a note', () => {
     });
     expect(await text()).toHaveTextContent('Just a thought.');
     expect(screen.getByText('1 line of text')).toBeVisible();
+    expect(screen.getByText(/^This note has no observation lines/)).toBeVisible();
   });
 
   it('keeps the text, below the lines, when the first observation is written', async () => {

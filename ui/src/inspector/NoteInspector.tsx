@@ -710,7 +710,7 @@ export function NoteInspector({
             Select a line to see who wrote it, on what evidence, and what replaced it.
           </p>
         </div>
-      ) : allRows.length === 0 && (whole || isSource(note.path)) ? (
+      ) : allRows.length === 0 && !pending && (whole || isSource(note.path)) ? (
         <p className="text-md text-fg-muted">
           {isSource(note.path)
             ? 'This is a source, kept as it was added. Observations in your notes can cite it.'
@@ -848,9 +848,7 @@ export function NoteInspector({
                     ? 'This note is empty.'
                     : asOf
                       ? `No line of this note is valid on ${asOf}.`
-                      : whole
-                        ? 'This note has no observation or relation lines yet.'
-                        : 'None in what is read of this note so far.'}
+                      : 'None in what is read of this note so far.'}
                 </EmptyState>
               )
             ) : (
