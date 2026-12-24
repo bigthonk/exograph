@@ -680,27 +680,24 @@ function repositoriesIn(hits: readonly Hit[], result: Answered, reader: Hit | nu
 
 function Banners({ result, names }: { result: Answered; names: RepositoryNames }) {
   if (!result) return null;
-  const lines: string[] = [];
-  // Those that name a repository have its id in the tooltip.
-  const ids = new Map<string, string>();
-  const about = (repos: string[], line: string) => {
-    lines.push(line);
-    ids.set(line, repos.join(', '));
-  };
+  // One that names a repository has its id in the tooltip.
+  const lines: { text: string; title?: string }[] = [];
+  const say = (text: string) => lines.push({ text });
+  const about = (repos: string[], text: string) => lines.push({ text, title: repos.join(', ') });
   for (const skip of result.skipped ?? []) {
-    lines.push(`Skipped ${skip.scope}: ${skip.filter}`);
+    say(`Skipped ${skip.scope}: ${skip.filter}`);
   }
-  if (result.unindexed?.notes) lines.push('Notes are not indexed yet.');
+  if (result.unindexed?.notes) say('Notes are not indexed yet.');
   if (result.unindexed?.repos?.length) {
     const { repos } = result.unindexed;
     about(repos, `Unindexed repositories: ${repos.map(names.of).join(', ')}`);
   }
   for (const part of result.partial ?? []) {
     if (part.repo) about([part.repo], `Partial scan of ${names.of(part.repo)}`);
-    else lines.push(`Partial scan of ${part.vault ?? part.note ?? 'a source'}`);
+    else say(`Partial scan of ${part.vault ?? part.note ?? 'a source'}`);
   }
-  if (result.cut) lines.push('The answer was cut to the size cap.');
-  if (result.match === 'partial') lines.push('Partial match: not every word was found.');
+  if (result.cut) say('The answer was cut to the size cap.');
+  if (result.match === 'partial') say('Partial match: not every word was found.');
   for (const resolved of result.resolved ?? []) {
     about(
       [resolved.repo],
@@ -713,9 +710,9 @@ function Banners({ result, names }: { result: Answered; names: RepositoryNames }
       role="status"
       className="mt-4 rounded-md border border-line bg-surface-2 p-3 text-md text-fg"
     >
-      {lines.map((line) => (
-        <p key={line} title={ids.get(line)}>
-          {line}
+      {lines.map(({ text, title }, i) => (
+        <p key={`${String(i)} ${text}`} title={title}>
+          {text}
         </p>
       ))}
     </div>

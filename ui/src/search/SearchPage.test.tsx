@@ -248,7 +248,8 @@ describe('the Search view', () => {
     const client = fakeClient({
       search: result([{ ...CODE, loc }, CODE], {
         unindexed: { repos: [other] },
-        partial: [{ repo: local }],
+        // A vault can be called what a folder is.
+        partial: [{ repo: local }, { vault: 'work/refunds' }],
       }),
       status: {
         ...STATUS,
@@ -266,7 +267,8 @@ describe('the Search view', () => {
       'title',
       other,
     );
-    expect(screen.getByText('Partial scan of work/refunds')).toBeVisible();
+    const partial = screen.getAllByText('Partial scan of work/refunds');
+    expect(partial.map((line) => line.getAttribute('title'))).toEqual([local, null]);
     await user.click(hit);
     const pane = await screen.findByRole('complementary', { name: 'Code reader' });
     expect(within(pane).getByText('work/refunds')).toHaveAttribute('title', local);
