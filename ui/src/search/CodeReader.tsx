@@ -27,6 +27,10 @@ export function CodeReader({
   const args = readerArgs(loc);
   const read = useToolQuery('read', args);
   const cited = read.data?.cited_by ?? [];
+  // A diff can grow well beyond its loading indicator. Leave room to scroll to
+  // its start on opening, without a second jump when the answer arrives.
+  const singleLine = isCodeLoc(loc) && loc.lines && loc.lines[0] === loc.lines[1];
+  const reserveSpace = !singleLine && read.loading && !read.data;
 
   return (
     <aside
@@ -34,7 +38,7 @@ export function CodeReader({
       tabIndex={-1}
       id="code-reader"
       aria-label="Code reader"
-      className="mt-6 rounded-lg border border-line bg-surface p-4 shadow-sm"
+      className={`mt-6 scroll-mt-4 rounded-lg border border-line bg-surface p-4 shadow-sm ${reserveSpace ? 'min-h-dvh' : ''}`}
     >
       <div className="mb-3 flex items-start justify-between gap-3">
         <div className="min-w-0">

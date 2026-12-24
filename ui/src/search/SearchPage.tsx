@@ -1,7 +1,7 @@
 // Faceted search (design spec 8.2 and 13.3). The field carries data-search-field so /
 // focuses it. Facets live in the URL. Up, Down and Enter move and open hits.
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Link,
   NavigationType,
@@ -53,7 +53,6 @@ export default function SearchPage() {
   const [draft, setDraft] = useState(() => formatTypedQuery(state));
   const [cursor, setCursor] = useState(0);
   const [reader, setReader] = useState<{ hit: Hit; opener: HTMLElement } | null>(null);
-  const pane = useRef<HTMLElement>(null);
   const address = params.toString();
   const { key, state: entry } = useLocation() as { key: string; state: unknown };
   const navigation = useNavigationType();
@@ -127,11 +126,18 @@ export default function SearchPage() {
   }, [draft, params, setParams, state]);
 
   // Move on each opening, even of the same hit, but never steal focus when a read finishes.
-  useLayoutEffect(() => {
-    if (!reader) return;
-    pane.current?.focus({ preventScroll: true });
-    pane.current?.scrollIntoView({ block: 'start' });
-  }, [reader]);
+  const focusReader = useCallback(
+    (pane: HTMLElement | null) => {
+      if (!pane || !reader) return;
+      pane.focus({ preventScroll: true });
+      pane.scrollIntoView({ block: 'start' });
+      return () => {
+        // Back can remove the reader without going through Close.
+        if (pane.contains(document.activeElement)) field.current?.focus();
+      };
+    },
+    [reader],
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -332,7 +338,7 @@ export default function SearchPage() {
       {reader ? (
         <CodeReader
           key={JSON.stringify(reader.hit.loc)}
-          ref={pane}
+          ref={focusReader}
           hit={reader.hit}
           names={names}
           onClose={() => {

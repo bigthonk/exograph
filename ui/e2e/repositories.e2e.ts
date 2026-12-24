@@ -139,6 +139,17 @@ test('Search brings the code into view past a full page of results', async ({ pa
     await expect(reader).toBeFocused();
     await reader.getByRole('button', { name: 'Close' }).click();
     await expect(field).toBeFocused();
+
+    // A commit opens a diff taller than the window in the same reader.
+    await open(page, alice, '/search?q=shop&scope=commits');
+    await hits.getByText('Open the shop', { exact: true }).first().click();
+    await expect(code).toContainText('part_0024');
+    const top = await reader.evaluate(
+      (pane) =>
+        pane.getBoundingClientRect().top - (pane.closest('main')?.getBoundingClientRect().top ?? 0),
+    );
+    expect(top).toBeGreaterThanOrEqual(4);
+    expect(top).toBeLessThanOrEqual(24);
   });
 });
 
