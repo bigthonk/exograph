@@ -7,6 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import agent
+from reach import reach
 import score
 import seed_zep
 import system_zep
@@ -36,7 +37,7 @@ class FakeCloud:
             self.graphs[graph] = dict(body, uuid=graph, type="standard")
             return self.graphs[graph]
         if method == "POST" and parts == ["graphs", "list"]:
-            return {"items": list(self.graphs.values())}
+            return {"items": [g for g in self.graphs.values() if body["search"] in g["name"]]}
         if method == "GET" and parts[0] == "tasks":
             return {"uuid": parts[1], "status": self.task_status}
         graph = parts[1]
@@ -124,6 +125,9 @@ class ZepTest(unittest.TestCase):
 
     def test_refuse_scope_override_and_edited_state(self):
         seed_zep.seed(self.cloud)
+        with patch.dict(os.environ, EVAL_ZEP_API_KEY="other-key"):
+            with self.assertRaisesRegex(RuntimeError, "wrong project key"):
+                seed_zep.reset(system_zep.Cloud(self.cfg["run_dir"]))
         system = SYSTEMS["zep"]("femi", self.cfg)
         for tool in system.tools():
             self.assertEqual(list(tool["input_schema"]["properties"]), ["query"])
@@ -162,8 +166,12 @@ class ZepTest(unittest.TestCase):
             seed_zep.seed(self.cloud)
         self.assertEqual(len(self.fake.graphs), 1)
         self.fake.status = 200
+        graph = next(iter(self.fake.graphs.values()))
+        del graph["type"]
+        unrelated = str(uuid4())
+        self.fake.graphs[unrelated] = {"uuid": unrelated, "name": graph["name"] + "-unrelated"}
         seed_zep.reset(self.cloud)
-        self.assertFalse(self.fake.graphs)
+        self.assertEqual(list(self.fake.graphs), [unrelated])
 
     def test_empty_graph_list_after_create_never_arrived(self):
         original = self.fake.route
@@ -179,8 +187,19 @@ class ZepTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "connection"):
                 seed_zep.seed(self.cloud)
             self.assertEqual(len(self.fake.graphs), 1)
-            seed_zep.reset(self.cloud)
+            with self.assertRaisesRegex(RuntimeError, "creation unresolved"):
+                seed_zep.reset(self.cloud)
             self.assertFalse(self.fake.graphs)
+        late = str(uuid4())
+        self.fake.graphs[late] = {"uuid": late, "name": self.cloud.load()["creating"]}
+        seed_zep.reset(self.cloud)
+        self.assertFalse(self.fake.graphs)
+
+    def test_task_without_initial_status(self):
+        task = {"uuid": str(uuid4())}
+        with patch("time.sleep") as sleep:
+            seed_zep.wait(self.cloud, task)
+            sleep.assert_called_once()
 
     def test_expired_delete_task_and_already_deleted_graph(self):
         seed_zep.seed(self.cloud)
@@ -224,6 +243,7 @@ class ZepTest(unittest.TestCase):
     def test_set2_access_routes_only_to_permitted_graphs(self):
         seed_zep.seed(self.cloud)
         graphs = self.cloud.load()["graphs"]
+        org = json.loads(system_zep.CORPUS.read_text())["org"]
         fixture = system_zep.CORPUS.parents[1] / "results" / "2026-12-06" / "questions.json"
         questions = json.loads(fixture.read_text())["questions"]
         self.assertEqual(len(questions), 199)
@@ -234,6 +254,9 @@ class ZepTest(unittest.TestCase):
                 if q["class"].startswith("access-"):
                     self.fake.searches.clear()
                     system.call("search_facts", {"query": q["q"]})
+                    chain = ([q["for"]] if "for" in q else []) + [q["as"]]
+                    expected = [graphs[vault] for vault in reach(org, chain)]
+                    self.assertCountEqual(self.fake.searches, expected)
                     self.assertEqual(graphs[q["vault"]] in self.fake.searches,
                                      q["answer"] != ["NOT_AVAILABLE"])
                 system.close()

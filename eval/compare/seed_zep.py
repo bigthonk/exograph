@@ -25,7 +25,9 @@ def save(cloud, state):
 def wait(cloud, task):
     """Both indexing and deletion are asynchronous. A partial task is a failure."""
     deadline = time.monotonic() + 900
-    while task["status"] in ("pending", "processing"):
+    while task.get("status") in (None, "pending", "processing"):
+        if not task.get("uuid"):
+            raise TaskFailed("Zep returned an untrackable task")
         if time.monotonic() >= deadline:
             raise RuntimeError("timed out waiting for Zep task")
         time.sleep(2)
@@ -72,14 +74,13 @@ def reset(cloud):
     if "creating" in state:
         name = state["creating"]
         page = cloud.request("POST", "graphs/list", {"search": name})
-        matches = [g for g in (page.get("items") or [])
-                   if g.get("name") == name and g.get("type") == "standard"]
-        if len(matches) > 1 or page.get("next_cursor"):
+        matches = [g for g in (page.get("items") or []) if g.get("name") == name]
+        if len(matches) > 1 or page.get("next_cursor") or any(g.get("type") == "user" for g in matches):
             raise RuntimeError("ambiguous Zep graph creation: inspect disposable project")
         if matches:
             state["graphs"]["pending"] = str(UUID(matches[0]["uuid"]))
-        del state["creating"]
-        save(cloud, state)
+            del state["creating"]
+            save(cloud, state)
 
     # The saved deletion task always belongs to the first remaining vault.
     for vault, graph in sorted(state["graphs"].items()):
@@ -96,6 +97,9 @@ def reset(cloud):
                 raise
         del state["graphs"][vault], state["deleting"]
         save(cloud, state)
+    if "creating" in state:
+        # The create may still be in flight. Keep the name so a retry can find it.
+        raise RuntimeError("creation unresolved: retry reset or inspect project for " + state["creating"])
     state["status"] = "reset"
     save(cloud, state)
     print("Zep reset complete")

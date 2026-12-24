@@ -27,7 +27,8 @@ Each tool returns up to five hits per readable vault in service order. The commo
 agent truncates results after 12,000 characters, so it may miss later vaults.
 
 Both seeders use the same event text, writer and chain description and reference
-time. Neither supplies read-sets or explicit supersession links. Here
+time. Only Graphiti also receives the note title as the episode name. Neither
+supplies read-sets or explicit supersession links. Here
 [`reach.py`](../../../eval/compare/reach.py) selects graphs for the question's
 `as` and `for`, including agent ceilings. The Graphiti adapter uses `as` alone.
 Report this difference alongside access scores. A successful denial here measures
@@ -53,8 +54,8 @@ export EVAL_ZEP_APPROVED=1
 python3 eval/compare/seed_zep.py "$run_dir" &&
   EVAL_MODEL=claude-opus-5-5 EVAL_EFFORT=low python3 eval/compare/run.py "$run_dir" zep \
     --questions eval/compare/results/2026-12-06/questions.json
-python3 eval/compare/seed_zep.py "$run_dir" --reset
-unset EVAL_ZEP_API_KEY EVAL_ZEP_APPROVED
+python3 eval/compare/seed_zep.py "$run_dir" --reset &&
+  unset EVAL_ZEP_API_KEY EVAL_ZEP_APPROVED
 ```
 
 The credit estimate assumes one uninterrupted seed. A failed request can stop
@@ -70,7 +71,10 @@ directory or run seed, query and reset concurrently.
 After an interruption, retry reset, including after a partial seed. It checks for
 an outstanding creation by exact run-specific name and tracks asynchronous
 [deletions](https://help.getzep.com/v4/sdk-reference/graph/delete) with the
-[task API](https://help.getzep.com/v4/sdk-reference/task/get). Verify the project
+[task API](https://help.getzep.com/v4/sdk-reference/task/get). A repeated delete
+that returns HTTP 404 counts as absence without a task to poll. A lost creation
+reply with no matching graph leaves reset unresolved, even if creation never
+reached the service. Retry or retire the disposable project. Verify the project
 is empty in the dashboard before retiring it, particularly if a response was lost.
 If the key or state was lost, clean up the disposable project there. Graph deletion
 alone gives no assurance about provider logs or backups.
