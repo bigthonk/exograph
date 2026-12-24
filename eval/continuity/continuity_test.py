@@ -210,11 +210,15 @@ class Runs(unittest.TestCase):
     def setUpClass(cls):
         cls.dir = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.dir.cleanup)
-        cls.out = {}
-        for script in ("ideal", "regressed", "forgets"):
-            cls.out[script] = Path(cls.dir.name) / script
-            (code, err) = play(cls.out[script], script, cls.ARMS)
-            assert code == 0, err
+        cls.out = {script: Path(cls.dir.name) / script for script in ("ideal", "regressed", "forgets")}
+        # Three processes side by side, as they share nothing.
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import continuity_test as t; from pathlib import Path; " \
+               "code, err = t.play(Path(sys.argv[2]), sys.argv[3], sys.argv[4]); sys.exit(err if code else 0)"
+        played = [subprocess.Popen([sys.executable, "-c", code, str(HERE), str(folder), script, cls.ARMS], stderr=subprocess.PIPE, text=True)
+                  for script, folder in cls.out.items()]
+        for p in played:
+            err = p.communicate(timeout=120)[1]
+            assert p.returncode == 0, err
 
     def data(self, script="ideal"):
         """A finished chain of the plain agent, to be changed and scored again."""
