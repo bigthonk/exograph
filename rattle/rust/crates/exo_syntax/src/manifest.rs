@@ -133,10 +133,7 @@ pub fn manifest(path: &str, source: &[u8]) -> Result<Vec<Dep>, Error> {
             None => true,
         };
         if !dep.package.is_empty() && dep.package.len() <= MAX_FIELD_BYTES && version_ok {
-            let line = match dep.line {
-                Some(line) => line,
-                None => 0,
-            };
+            let line = dep.line.unwrap_or_default();
             order.push((line, i));
         }
         i += 1;
@@ -732,10 +729,10 @@ pub(crate) fn push_code(out: &mut String, code: u32) -> bool {
 }
 
 fn push(out: &mut String, src: &[u8], start: usize, end: usize) {
-    if let Some(bytes) = src.get(start..end) {
-        if let Ok(text) = core::str::from_utf8(bytes) {
-            out.push_str(text);
-        }
+    if let Some(bytes) = src.get(start..end)
+        && let Ok(text) = core::str::from_utf8(bytes)
+    {
+        out.push_str(text);
     }
 }
 
@@ -761,10 +758,7 @@ fn scope_of(key: &str) -> Option<&'static str> {
 /// Where the name of a dependency stands in the path of a key, and its scope: under
 /// `dependencies` and its kin at the root, in `workspace` and in `target.<name>`.
 fn dependency_of(path: &[String]) -> Option<(usize, &'static str)> {
-    let first = match path.first() {
-        Some(first) => first,
-        None => return None,
-    };
+    let first = path.first()?;
     let at = if first == "workspace" {
         1
     } else if first == "target" {
@@ -775,10 +769,7 @@ fn dependency_of(path: &[String]) -> Option<(usize, &'static str)> {
     if path.len() < at + 2 {
         return None;
     }
-    let key = match path.get(at) {
-        Some(key) => key,
-        None => return None,
-    };
+    let key = path.get(at)?;
     match scope_of(key.as_str()) {
         Some(scope) => Some((at + 1, scope)),
         None => None,
@@ -813,10 +804,17 @@ fn cargo(text: &[u8], out: &mut Vec<Dep>) {
             }
         }
     }
-    if let Some(entry) = name {
-        if let Value::Str(text) = &entry.value {
-            out.push(dep("cargo", "provides", text, version, None, entry.lines[1]));
-        }
+    if let Some(entry) = name
+        && let Value::Str(text) = &entry.value
+    {
+        out.push(dep(
+            "cargo",
+            "provides",
+            text,
+            version,
+            None,
+            entry.lines[1],
+        ));
     }
     // The keys of each dependency, together.
     let mut keyed: Vec<Keyed<'_>> = Vec::new();
@@ -980,10 +978,7 @@ pub(crate) fn dep(
         role: String::from(role),
         package: clean(package),
         version,
-        scope: match scope {
-            Some(scope) => Some(String::from(scope)),
-            None => None,
-        },
+        scope: scope.map(String::from),
         line: Some(line),
     }
 }

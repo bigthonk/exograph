@@ -329,10 +329,8 @@ fn string_lens(value: &Value, wanted: bool, which: Strings, out: &mut Vec<usize>
                 string_lens(item, wanted, which, out, depth + 1);
             }
         }
-        Value::String(s) => {
-            if wanted {
-                out.push(s.len());
-            }
+        Value::String(s) if wanted => {
+            out.push(s.len());
         }
         _ => {}
     }
@@ -374,17 +372,13 @@ fn shorten(value: &mut Value, keep: usize, wanted: bool, which: Strings, depth: 
             }
             any
         }
-        Value::String(s) => {
-            if wanted && s.len() > keep {
-                let mut at = keep;
-                while at > 0 && !s.is_char_boundary(at) {
-                    at -= 1;
-                }
-                s.truncate(at);
-                true
-            } else {
-                false
+        Value::String(s) if wanted && s.len() > keep => {
+            let mut at = keep;
+            while at > 0 && !s.is_char_boundary(at) {
+                at -= 1;
             }
+            s.truncate(at);
+            true
         }
         _ => false,
     }

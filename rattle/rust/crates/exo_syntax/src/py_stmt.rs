@@ -139,9 +139,9 @@ impl<'o, 'a> Py<'o, 'a> {
                 return;
             }
             if !module.as_bytes().ends_with(b".") {
-                module.push_str(".");
+                module.push('.');
             }
-            module.push_str("*");
+            module.push('*');
             self.out.add_ref(
                 RefKind::Import,
                 module.as_bytes(),
@@ -171,7 +171,7 @@ impl<'o, 'a> Py<'o, 'a> {
             let mut full = String::new();
             push_bytes(&mut full, module);
             if !module.is_empty() && !module.ends_with(b".") {
-                full.push_str(".");
+                full.push('.');
             }
             push_compact(&mut full, self.out.text(self.start(first), self.end(last)));
             let mut end = last;
@@ -200,10 +200,8 @@ impl<'o, 'a> Py<'o, 'a> {
         while p < to && p < self.n() {
             match self.kind(p) {
                 Some(Kind::Str) => self.string(p),
-                Some(Kind::Open) => {
-                    if p > from && self.is_open(p, b'(') {
-                        self.call(p, from);
-                    }
+                Some(Kind::Open) if p > from && self.is_open(p, b'(') => {
+                    self.call(p, from);
                 }
                 _ => {}
             }
@@ -248,24 +246,23 @@ impl<'o, 'a> Py<'o, 'a> {
             push_compact(&mut name, self.out.text(start, self.end(last)));
         } else {
             start = self.start(last);
-            name.push_str(".");
+            name.push('.');
             push_bytes(&mut name, self.text(last));
         }
         self.out
             .add_ref(RefKind::Call, name.as_bytes(), start, self.end(last));
         // A string as the first argument may be the URL of an HTTP client call.
         let close = self.close_of(open, self.n());
-        if let Some(end) = self.string_argument(open + 1, close) {
-            if let Some(literal) = string_literal(self.text(open + 1)) {
-                if is_client_call(name.as_bytes(), literal.as_bytes()) {
-                    self.out.add_ref(
-                        RefKind::ClientUrl,
-                        literal.as_bytes(),
-                        self.start(open + 1),
-                        self.end(end),
-                    );
-                }
-            }
+        if let Some(end) = self.string_argument(open + 1, close)
+            && let Some(literal) = string_literal(self.text(open + 1))
+            && is_client_call(name.as_bytes(), literal.as_bytes())
+        {
+            self.out.add_ref(
+                RefKind::ClientUrl,
+                literal.as_bytes(),
+                self.start(open + 1),
+                self.end(end),
+            );
         }
     }
 
@@ -308,17 +305,17 @@ impl<'o, 'a> Py<'o, 'a> {
     /// replacement fields of an f-string are code.
     fn string(&mut self, i: usize) {
         let text = self.text(i);
-        if text.len() >= 8 && text.len() <= MAX_NAME_BYTES {
-            if let Some(literal) = string_literal(text) {
-                if is_grpc_method(literal.as_bytes()) {
-                    self.out.add_ref(
-                        RefKind::ClientUrl,
-                        literal.as_bytes(),
-                        self.start(i),
-                        self.end(i),
-                    );
-                }
-            }
+        if text.len() >= 8
+            && text.len() <= MAX_NAME_BYTES
+            && let Some(literal) = string_literal(text)
+            && is_grpc_method(literal.as_bytes())
+        {
+            self.out.add_ref(
+                RefKind::ClientUrl,
+                literal.as_bytes(),
+                self.start(i),
+                self.end(i),
+            );
         }
         let mut prefix = 0;
         let mut formatted = false;
@@ -566,12 +563,12 @@ impl<'o, 'a> Py<'o, 'a> {
         let mut q = p + 1;
         while q < close {
             let item_end = self.argument_end(q, close);
-            if item_end == q + 1 && self.kind(q) == Some(Kind::Str) {
-                if let Some(text) = string_literal(self.text(q)) {
-                    if let Some(method) = http_method(text.as_bytes()) {
-                        out.push(method);
-                    }
-                }
+            if item_end == q + 1
+                && self.kind(q) == Some(Kind::Str)
+                && let Some(text) = string_literal(self.text(q))
+                && let Some(method) = http_method(text.as_bytes())
+            {
+                out.push(method);
             }
             q = item_end + 1;
         }

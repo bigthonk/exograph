@@ -147,10 +147,10 @@ struct Reply {
 impl Reply {
     fn header(&self, name: &str) -> Option<&str> {
         for line in self.head.split("\r\n").skip(1) {
-            if let Some((key, value)) = line.split_once(": ") {
-                if key == name {
-                    return Some(value);
-                }
+            if let Some((key, value)) = line.split_once(": ")
+                && key == name
+            {
+                return Some(value);
             }
         }
         None
@@ -248,13 +248,10 @@ impl Client {
     fn closed_within(&mut self, within: Duration) -> bool {
         self.stream.set_read_timeout(Some(within)).unwrap();
         let mut buf = [0u8; 256];
-        loop {
-            match self.stream.read(&mut buf) {
-                Ok(0) => return true,
-                Ok(n) => panic!("unexpected bytes: {:?}", String::from_utf8_lossy(&buf[..n])),
-                Err(e) if e.kind() == ErrorKind::ConnectionReset => return true,
-                Err(_) => return false,
-            }
+        match self.stream.read(&mut buf) {
+            Ok(0) => true,
+            Ok(n) => panic!("unexpected bytes: {:?}", String::from_utf8_lossy(&buf[..n])),
+            Err(e) => e.kind() == ErrorKind::ConnectionReset,
         }
     }
 }

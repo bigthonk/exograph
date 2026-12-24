@@ -253,15 +253,13 @@ pub fn rank(searches: &[CodeSearch]) -> Vec<Ranked> {
             }
             // Best line first; lines are already in line order, and the sort is stable.
             order.sort_by(|a, b| total_cmp(b.1, a.1));
-            let mut place = 0;
-            for (line, line_weight) in order {
+            for (place, (line, line_weight)) in order.into_iter().enumerate() {
                 ranked.push(Ranked {
                     search: s,
                     file: f,
                     line,
                     score: round4(weight * line_weight / (1.0 + LINE_DECAY * place as f64)),
                 });
-                place += 1;
             }
             f += 1;
         }
@@ -368,7 +366,7 @@ pub fn groups(searches: &[CodeSearch], by: GroupBy) -> Vec<Group> {
         groups.push(Group { key, count });
     }
     // Keys are ascending already, and the sort is stable.
-    groups.sort_by(|a, b| b.count.cmp(&a.count));
+    groups.sort_by_key(|a| std::cmp::Reverse(a.count));
     groups
 }
 

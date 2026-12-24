@@ -171,11 +171,11 @@ impl<S: Source> TrigramIndex<S> {
                         (known, Found::Everything) => known,
                         (Found::Ids(a), Found::Ids(b)) => Found::Ids(intersect(&a, &b)),
                     };
-                    if let Found::Ids(ids) = &result {
-                        if ids.is_empty() {
-                            // No further list can bring a document back.
-                            break;
-                        }
+                    if let Found::Ids(ids) = &result
+                        && ids.is_empty()
+                    {
+                        // No further list can bring a document back.
+                        break;
                     }
                 }
                 Ok(result)
@@ -390,7 +390,7 @@ mod tests {
         batch.add(3, b"").unwrap();
         batch.add(4, b"ab").unwrap();
         let first = batch.encode().unwrap();
-        let mut index = TrigramIndex::from_files(&[first.clone()]).unwrap();
+        let mut index = TrigramIndex::from_files(std::slice::from_ref(&first)).unwrap();
         assert_eq!(index.docs(), [1, 2, 3, 4]);
         let mut cand = |q: &TrigramQuery| index.candidates(q).unwrap();
 

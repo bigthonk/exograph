@@ -203,8 +203,10 @@ fn hexes(text: &str) -> Vec<Oid> {
     text.lines().filter(|l| !l.trim().is_empty()).map(|l| Oid::from_hex(l.trim()).unwrap()).collect()
 }
 
+type Change = (String, String, Option<(u64, u64)>);
+
 /// `git diff --numstat` and `--name-status` of a commit against its first parent.
-fn git_changes(dir: &Path, parent: Option<&Oid>, commit: &Oid) -> Vec<(String, String, Option<(u64, u64)>)> {
+fn git_changes(dir: &Path, parent: Option<&Oid>, commit: &Oid) -> Vec<Change> {
     const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
     let old = parent.map(|p| p.to_hex()).unwrap_or_else(|| EMPTY_TREE.to_string());
     let new = commit.to_hex();
@@ -264,7 +266,7 @@ fn the_index_of_a_repository_git_built_agrees_with_git() {
         assert_eq!(fields[5], index.strings.get(row.committer_email));
         assert_eq!(fields[6], row.commit_time.to_string());
         assert_eq!(fields.get(7).copied().unwrap_or(""), index.strings.get(row.subject));
-        let mine: Vec<(String, String, Option<(u64, u64)>)> = index
+        let mine: Vec<Change> = index
             .changes_of(seq)
             .iter()
             .map(|c| (index.strings.get(c.path).to_string(), c.status.letter().to_string(), c.lines))

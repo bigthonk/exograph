@@ -97,10 +97,11 @@ fn other_schema(schema: i64) -> Error {
 }
 
 fn single_line(key: &str, value: Option<String>) -> Result<String> {
-    if let Some(v) = value {
-        if !v.trim().is_empty() && !v.contains('\n') {
-            return Ok(v);
-        }
+    if let Some(v) = value
+        && !v.trim().is_empty()
+        && !v.contains('\n')
+    {
+        return Ok(v);
     }
     Err(Error::config(format!(
         "{key} must be a non-empty single line"

@@ -94,10 +94,10 @@ pub(crate) fn lex(src: &[u8], jsx: bool, ts: bool) -> JsLexed {
         lexer.out.broken = true;
         // A template that never ends reaches the end of the file.
         for mode in &lexer.modes {
-            if let Mode::Template(tok) = mode {
-                if let Some(tok) = lexer.out.toks.get_mut(*tok as usize) {
-                    tok.end = src.len() as u32;
-                }
+            if let Mode::Template(tok) = mode
+                && let Some(tok) = lexer.out.toks.get_mut(*tok as usize)
+            {
+                tok.end = src.len() as u32;
             }
         }
     }
@@ -210,11 +210,12 @@ impl<'a> Lexer<'a> {
             self.modes.push(Mode::Template(tok));
             return i + 1;
         }
-        if b == b'/' && self.value_due() {
-            if let Some(end) = regex(src, i) {
-                self.push(Kind::Char, i, end);
-                return end;
-            }
+        if b == b'/'
+            && self.value_due()
+            && let Some(end) = regex(src, i)
+        {
+            self.push(Kind::Char, i, end);
+            return end;
         }
         if b == b'<' && self.jsx && self.value_due() && self.starts_element(i) {
             self.modes.push(Mode::Tag);
@@ -378,10 +379,8 @@ impl<'a> Lexer<'a> {
                         break;
                     }
                 }
-                b'<' | b'{' | b'}' | b';' => {
-                    if src[p] != b'<' || at(src, p + 1) == b'/' {
-                        return false;
-                    }
+                b'<' | b'{' | b'}' | b';' if src[p] != b'<' || at(src, p + 1) == b'/' => {
+                    return false;
                 }
                 _ => {}
             }
@@ -455,10 +454,8 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 b';' | b'/' | b'`' => return false,
-                b'=' => {
-                    if at(src, p + 1) != b'>' {
-                        return false;
-                    }
+                b'=' if at(src, p + 1) != b'>' => {
+                    return false;
                 }
                 _ => {}
             }

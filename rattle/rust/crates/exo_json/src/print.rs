@@ -78,10 +78,10 @@ fn write_value(out: &mut String, root: &Value, pretty: bool) {
     let mut stack: Vec<Frame> = Vec::new();
     let mut pending: Option<&Value> = Some(root);
     loop {
-        if let Some(value) = pending.take() {
-            if let Some(frame) = write_start(out, value) {
-                stack.push(frame);
-            }
+        if let Some(value) = pending.take()
+            && let Some(frame) = write_start(out, value)
+        {
+            stack.push(frame);
         }
         let depth = stack.len();
         let step = match stack.last_mut() {
@@ -179,10 +179,7 @@ pub fn write_escaped(out: &mut String, text: &str) {
 }
 
 fn hex_digit(nibble: u32) -> char {
-    match char::from_digit(nibble & 0xF, 16) {
-        Some(digit) => digit,
-        None => '0',
-    }
+    char::from_digit(nibble & 0xF, 16).unwrap_or('0')
 }
 
 /// Appends an integer in decimal.
@@ -219,10 +216,7 @@ pub(crate) fn write_f64(out: &mut String, value: f64) {
         Some(parts) => parts,
         None => (text.as_str(), "0"),
     };
-    let exponent: i64 = match exponent_text.parse::<i64>() {
-        Ok(exponent) => exponent,
-        Err(_) => 0,
-    };
+    let exponent: i64 = exponent_text.parse::<i64>().unwrap_or_default();
     let mut digits = String::new();
     for character in mantissa.chars() {
         if character.is_ascii_digit() {
@@ -335,12 +329,10 @@ fn write_decimal(out: &mut String, digits: &str, exponent: i64) {
 
 /// Appends `digits` with a point after the first `point` of them, if any follow it.
 fn write_with_point(out: &mut String, digits: &str, point: i64) {
-    let mut index: i64 = 0;
-    for character in digits.chars() {
-        if index == point {
+    for (index, character) in digits.chars().enumerate() {
+        if index as i64 == point {
             out.push('.');
         }
         out.push(character);
-        index += 1;
     }
 }

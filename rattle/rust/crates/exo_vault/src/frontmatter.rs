@@ -86,8 +86,8 @@ pub fn parse(lines: &[&str]) -> Frontmatter {
         return Frontmatter::default();
     }
     let mut end = 0;
-    for i in 1..lines.len() {
-        if closes_the_block(lines[i]) {
+    for (i, line) in lines.iter().enumerate().skip(1) {
+        if closes_the_block(line) {
             end = i;
             break;
         }

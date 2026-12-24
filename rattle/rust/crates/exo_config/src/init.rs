@@ -24,10 +24,10 @@ pub fn default_root() -> Option<PathBuf> {
 
 /// [`default_root`] with the variable and the home directory given.
 pub fn default_root_from(env: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
-    if let Some(dir) = env {
-        if !dir.is_empty() {
-            return Some(PathBuf::from(dir));
-        }
+    if let Some(dir) = env
+        && !dir.is_empty()
+    {
+        return Some(PathBuf::from(dir));
     }
     match home {
         Some(home) => {
@@ -62,10 +62,10 @@ pub fn name_from_login(login: &str) -> Option<String> {
 /// The login name of whoever runs the command: `$USER`, else `$USERNAME`.
 pub fn login_name() -> Option<String> {
     for key in ["USER", "USERNAME"] {
-        if let Ok(value) = std::env::var(key) {
-            if !value.is_empty() {
-                return Some(value);
-            }
+        if let Ok(value) = std::env::var(key)
+            && !value.is_empty()
+        {
+            return Some(value);
         }
     }
     None

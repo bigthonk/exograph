@@ -74,10 +74,7 @@ fn resolve_commit(view: &mut RepoView, written: &str) -> Option<Oid> {
             }
         }
         // An abbreviation of 7 or more digits, accepted when reading.
-        None => match view.git.repo.resolve_rev(written) {
-            Ok(oid) => Some(oid),
-            Err(_) => None,
-        },
+        None => view.git.repo.resolve_rev(written).ok(),
     }
 }
 

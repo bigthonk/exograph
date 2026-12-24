@@ -140,10 +140,7 @@ struct Lexer<'s> {
 
 impl<'s> Lexer<'s> {
     fn next(&mut self) -> Option<Token<'s>> {
-        let first = match self.stream.first() {
-            Some(b) => *b,
-            None => return None,
-        };
+        let first = *self.stream.first()?;
         let (kind, end) = match first {
             b'0'..=b'9' => {
                 let mut end = 0;
@@ -168,10 +165,7 @@ impl<'s> Lexer<'s> {
 
     fn peek_kind(&self) -> Option<Kind> {
         let mut copy = *self;
-        match copy.next() {
-            Some(token) => Some(token.kind),
-            None => None,
-        }
+        copy.next().map(|token| token.kind)
     }
 
     /// The next token, which must be of `kind`.
@@ -345,10 +339,10 @@ pub fn parse_datetime(text: &str) -> Result<Datetime, DatetimeError> {
         if minute.raw.len() != 2 {
             return Err(wrong("time", "a two-digit minute (MM)"));
         }
-        if let Some(second) = second {
-            if second.raw.len() != 2 {
-                return Err(wrong("time", "a two-digit second (SS)"));
-            }
+        if let Some(second) = second
+            && second.raw.len() != 2
+        {
+            return Err(wrong("time", "a two-digit second (SS)"));
         }
         let time = Time {
             hour: small(hour.raw)?,
@@ -357,10 +351,7 @@ pub fn parse_datetime(text: &str) -> Result<Datetime, DatetimeError> {
                 Some(second) => Some(small(second.raw)?),
                 None => None,
             },
-            nanosecond: match nanosecond {
-                Some(token) => Some(nanoseconds(token.raw)),
-                None => None,
-            },
+            nanosecond: nanosecond.map(|token| nanoseconds(token.raw)),
         };
         if time.hour > 23 {
             return Err(wrong("time", "hour between 00 and 23"));
@@ -374,37 +365,37 @@ pub fn parse_datetime(text: &str) -> Result<Datetime, DatetimeError> {
         result.time = Some(time);
     }
 
-    if result.date.is_some() && result.time.is_some() {
-        match lexer.next() {
-            Some(token) => match token.kind {
-                Kind::Z => result.offset = Some(Offset::Z),
-                Kind::Plus | Kind::Dash => {
-                    let hours = lexer.want(Kind::Digits, "offset", "hour")?;
-                    lexer.want(Kind::Colon, "offset", "`:` (HH:MM)")?;
-                    let minutes = lexer.want(Kind::Digits, "offset", "minute")?;
-                    if hours.raw.len() != 2 {
-                        return Err(wrong("offset", "a two-digit hour (HH)"));
-                    }
-                    if minutes.raw.len() != 2 {
-                        return Err(wrong("offset", "a two-digit minute (MM)"));
-                    }
-                    let hours = small(hours.raw)?;
-                    let minutes = small(minutes.raw)?;
-                    if hours > 23 {
-                        return Err(wrong("offset", "hours between 00 and 23"));
-                    }
-                    if minutes > 59 {
-                        return Err(wrong("offset", "minutes between 00 and 59"));
-                    }
-                    let mut total = i16::from(hours) * 60 + i16::from(minutes);
-                    if token.kind == Kind::Dash {
-                        total = -total;
-                    }
-                    result.offset = Some(Offset::Custom(total));
+    if result.date.is_some()
+        && result.time.is_some()
+        && let Some(token) = lexer.next()
+    {
+        match token.kind {
+            Kind::Z => result.offset = Some(Offset::Z),
+            Kind::Plus | Kind::Dash => {
+                let hours = lexer.want(Kind::Digits, "offset", "hour")?;
+                lexer.want(Kind::Colon, "offset", "`:` (HH:MM)")?;
+                let minutes = lexer.want(Kind::Digits, "offset", "minute")?;
+                if hours.raw.len() != 2 {
+                    return Err(wrong("offset", "a two-digit hour (HH)"));
                 }
-                _ => return Err(wrong("offset", "`Z`, +OFFSET, -OFFSET")),
-            },
-            None => {}
+                if minutes.raw.len() != 2 {
+                    return Err(wrong("offset", "a two-digit minute (MM)"));
+                }
+                let hours = small(hours.raw)?;
+                let minutes = small(minutes.raw)?;
+                if hours > 23 {
+                    return Err(wrong("offset", "hours between 00 and 23"));
+                }
+                if minutes > 59 {
+                    return Err(wrong("offset", "minutes between 00 and 59"));
+                }
+                let mut total = i16::from(hours) * 60 + i16::from(minutes);
+                if token.kind == Kind::Dash {
+                    total = -total;
+                }
+                result.offset = Some(Offset::Custom(total));
+            }
+            _ => return Err(wrong("offset", "`Z`, +OFFSET, -OFFSET")),
         }
     }
 

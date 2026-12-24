@@ -37,10 +37,9 @@ impl Number {
         if magnitude == 0 {
             return Some(Number { repr: Repr::Float(-0.0) });
         }
-        match 0i64.checked_sub_unsigned(magnitude) {
-            Some(value) => Some(Number { repr: Repr::Neg(value) }),
-            None => None,
-        }
+        0i64.checked_sub_unsigned(magnitude).map(|value| Number {
+            repr: Repr::Neg(value),
+        })
     }
 
     /// Whether this is an integer that fits an `i64`.

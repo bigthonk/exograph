@@ -34,6 +34,10 @@ pub(crate) struct Inspector<S: ToolSource, L: Log> {
     reaper: std::sync::Once,
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "keep event streams inline to avoid an extra allocation in the dialect server"
+)]
 pub(crate) enum Stream<T: Tools> {
     Mcp(http::Stream<T>),
     Activity(events::Stream),

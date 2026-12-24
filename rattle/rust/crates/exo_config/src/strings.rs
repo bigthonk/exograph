@@ -40,10 +40,7 @@ fn starts_with_at(bytes: &[u8], at: usize, text: &[u8]) -> bool {
 /// The text of `raw[start..end]`. The offsets come from scans that stop at ASCII
 /// bytes, so they are between characters; if one is not, nothing is taken.
 fn slice(raw: &str, start: usize, end: usize) -> &str {
-    match raw.get(start..end) {
-        Some(text) => text,
-        None => "",
-    }
+    raw.get(start..end).unwrap_or_default()
 }
 
 /// `start..end` of the content between `open` and `close` delimiters, with the error

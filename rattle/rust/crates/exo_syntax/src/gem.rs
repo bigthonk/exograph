@@ -127,10 +127,7 @@ fn assigned(line: &[u8], field: &[u8]) -> Option<String> {
         return None;
     }
     let strings = leading_strings(sub(rest, 1, rest.len()));
-    match strings.first() {
-        Some(first) => Some(string_of(first)),
-        None => None,
-    }
+    strings.first().map(|first| string_of(first))
 }
 
 pub(crate) fn gemspec(text: &[u8], out: &mut Vec<Dep>) {
@@ -142,10 +139,10 @@ pub(crate) fn gemspec(text: &[u8], out: &mut Vec<Dep>) {
         if line.first() == Some(&b'#') {
             continue;
         }
-        if name.is_none() {
-            if let Some(value) = assigned(line, b".name") {
-                name = Some((value, line_no));
-            }
+        if name.is_none()
+            && let Some(value) = assigned(line, b".name")
+        {
+            name = Some((value, line_no));
         }
         if version.is_none() {
             version = assigned(line, b".version");

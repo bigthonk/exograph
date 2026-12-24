@@ -973,7 +973,7 @@ fn abbreviations_that_two_objects_share_are_ambiguous() {
             w.git(&[
                 "update-ref",
                 "refs/keep/a",
-                &w.git(&["rev-parse", "HEAD"]).trim().to_string(),
+                w.git(&["rev-parse", "HEAD"]).trim(),
             ]);
             let tree = w.git_input(
                 &["mktree"],
@@ -1229,7 +1229,7 @@ fn bare_repositories_alternates_and_what_is_refused() {
         .unwrap()
         .path();
     assert!(
-        !matches!(Repo::open(&linked_dir), Ok(_)),
+        Repo::open(&linked_dir).is_err(),
         "a worktree's git directory is not a repository"
     );
 }

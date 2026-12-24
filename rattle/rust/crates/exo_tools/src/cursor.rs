@@ -332,13 +332,21 @@ mod tests {
     fn a_cursor_is_checked_against_tool_arguments_and_heads() {
         let a = args(r#"{"query":"x","limit":5}"#);
         let head = HeadKey::new("r", "refs/heads/main", oid("a70eb0895e30dc63b738ec01d29e48dbf32fcd96"));
-        let scope = CursorScope::new("search", &a, &[head.clone()]);
+        let scope = CursorScope::new("search", &a, std::slice::from_ref(&head));
         let cursor = scope.encode(&Position::at(7));
         assert_eq!(scope.decode(&cursor).unwrap().offset, 7);
         // limit, verbosity and cursor are free.
         let b = args(r#"{"query":"x","limit":9,"verbosity":"detailed","cursor":"zz"}"#);
-        assert!(CursorScope::new("search", &b, &[head.clone()]).decode(&cursor).is_ok());
-        let other = CursorScope::new("search", &args(r#"{"query":"y"}"#), &[head.clone()]);
+        assert!(
+            CursorScope::new("search", &b, std::slice::from_ref(&head))
+                .decode(&cursor)
+                .is_ok()
+        );
+        let other = CursorScope::new(
+            "search",
+            &args(r#"{"query":"y"}"#),
+            std::slice::from_ref(&head),
+        );
         assert_eq!(other.decode(&cursor).unwrap_err().field(), Some("cursor"));
         let tool = CursorScope::new("symbol", &a, &[head]);
         assert_eq!(tool.decode(&cursor).unwrap_err().code, "invalid_argument");

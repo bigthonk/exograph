@@ -78,10 +78,7 @@ const TOP: usize = 4;
 const OWNERS: usize = 5;
 
 pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
-    let node = Node::parse(ctx.config, match call.str("node") {
-        Some(node) => node,
-        None => "",
-    })?;
+    let node = Node::parse(ctx.config, call.str("node").unwrap_or_default())?;
     let given_ref = call.str("ref");
     let whole = match &node {
         Node::Root | Node::Group(_) => {
@@ -570,10 +567,8 @@ fn longest_main(whole: &Whole) -> usize {
 /// The length of the longest list that only `detailed` adds.
 fn longest_detail(whole: &Whole) -> usize {
     let mut longest = 0usize;
-    for list in &whole.detail {
-        if let Some(list) = list {
-            longest = longest.max(list.len());
-        }
+    for list in whole.detail.iter().flatten() {
+        longest = longest.max(list.len());
     }
     longest
 }

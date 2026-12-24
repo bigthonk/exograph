@@ -56,7 +56,7 @@ pub(crate) fn char_len(lead: u8) -> usize {
 /// set is Unicode's `White_Space`, which is what `char::is_whitespace` tests.
 pub(crate) fn ws_len(src: &[u8], i: usize) -> usize {
     let b0 = at(src, i);
-    if b0 == b' ' || (b0 >= 9 && b0 <= 13) {
+    if b0 == b' ' || (9..=13).contains(&b0) {
         return 1;
     }
     if b0 < 0x80 {
@@ -67,16 +67,16 @@ pub(crate) fn ws_len(src: &[u8], i: usize) -> usize {
     if b0 == 0xC2 && (b1 == 0x85 || b1 == 0xA0) {
         return 2;
     }
-    let three = match (b0, b1, b2) {
-        (0xE1, 0x9A, 0x80) => true,
-        (0xE2, 0x80, 0x80..=0x8A) => true,
-        (0xE2, 0x80, 0xA8) => true,
-        (0xE2, 0x80, 0xA9) => true,
-        (0xE2, 0x80, 0xAF) => true,
-        (0xE2, 0x81, 0x9F) => true,
-        (0xE3, 0x80, 0x80) => true,
-        _ => false,
-    };
+    let three = matches!(
+        (b0, b1, b2),
+        (0xE1, 0x9A, 0x80)
+            | (0xE2, 0x80, 0x80..=0x8A)
+            | (0xE2, 0x80, 0xA8)
+            | (0xE2, 0x80, 0xA9)
+            | (0xE2, 0x80, 0xAF)
+            | (0xE2, 0x81, 0x9F)
+            | (0xE3, 0x80, 0x80)
+    );
     if three { 3 } else { 0 }
 }
 
@@ -161,7 +161,7 @@ pub(crate) fn signature_of(src: &[u8]) -> String {
             out.pop();
         }
         let mut text = string_of(&out);
-        text.push_str("…");
+        text.push('…');
         return text;
     }
     let last = out.last().copied();

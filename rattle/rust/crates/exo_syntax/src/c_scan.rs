@@ -420,10 +420,15 @@ impl<'a, 'o> C<'a, 'o> {
                         }
                         q += 1;
                     }
-                    if at(text, q) == b'"' {
-                        if let Some(name) = string_literal(sub(text, p, q + 1)) {
-                            self.out.add_ref(RefKind::Import, name.as_bytes(), (base + p) as u32, (base + q + 1) as u32);
-                        }
+                    if at(text, q) == b'"'
+                        && let Some(name) = string_literal(sub(text, p, q + 1))
+                    {
+                        self.out.add_ref(
+                            RefKind::Import,
+                            name.as_bytes(),
+                            (base + p) as u32,
+                            (base + q + 1) as u32,
+                        );
                     }
                 } else if first == b'<' {
                     let mut q = p + 1;
@@ -468,14 +473,11 @@ impl<'a, 'o> C<'a, 'o> {
     /// A branch that opens or closes a bracket for the other branches is an error
     /// to the grammar.
     fn check_cond(&mut self) {
-        match self.conds.last() {
-            Some((depth, close)) => {
-                if *depth != self.frames.len() || *close != self.limit() {
-                    self.out.partial = true;
-                }
-            }
-            // `#endif` alone is a line like `#pragma` to the grammar.
-            None => {}
+        // `#endif` alone is a line like `#pragma` to the grammar.
+        if let Some((depth, close)) = self.conds.last()
+            && (*depth != self.frames.len() || *close != self.limit())
+        {
+            self.out.partial = true;
         }
     }
 
@@ -701,10 +703,8 @@ impl<'a, 'o> C<'a, 'o> {
                         self.flag(i + 2, F_DECL);
                     }
                 }
-                b"goto" => {
-                    if self.is_name(i + 1) {
-                        self.set_role(i + 1, R_SKIP);
-                    }
+                b"goto" if self.is_name(i + 1) => {
+                    self.set_role(i + 1, R_SKIP);
                 }
                 _ => {}
             }
@@ -880,10 +880,10 @@ impl<'a, 'o> C<'a, 'o> {
                 break;
             }
             k = d.end;
-            if let Some(name) = d.name {
-                if !d.lost {
-                    names.push((name, d.func, d.prim));
-                }
+            if let Some(name) = d.name
+                && !d.lost
+            {
+                names.push((name, d.func, d.prim));
             }
             if old_style {
                 self.flag(k, F_DECL);
@@ -958,25 +958,29 @@ impl<'a, 'o> C<'a, 'o> {
             // A function definition.
             self.set_role(body, R_BLOCK);
             let mut added = false;
-            if let Some((name, func, _)) = names.first().copied() {
-                if func {
-                    let kind = if self.out.in_type() { SymKind::Method } else { SymKind::Function };
-                    let doc = self.take_doc(own);
-                    let id = self.out.add_sym(Decl {
-                        kind,
-                        name: self.t.text(name),
-                        start,
-                        end: self.t.group_end(body),
-                        sig_start: start,
-                        sig_end: self.t.start(body),
-                        doc,
-                        scope: Some(ScopeKind::Func),
-                    });
-                    if id.is_some() {
-                        self.pops.push(self.t.after_group(body));
-                    }
-                    added = true;
+            if let Some((name, func, _)) = names.first().copied()
+                && func
+            {
+                let kind = if self.out.in_type() {
+                    SymKind::Method
+                } else {
+                    SymKind::Function
+                };
+                let doc = self.take_doc(own);
+                let id = self.out.add_sym(Decl {
+                    kind,
+                    name: self.t.text(name),
+                    start,
+                    end: self.t.group_end(body),
+                    sig_start: start,
+                    sig_end: self.t.start(body),
+                    doc,
+                    scope: Some(ScopeKind::Func),
+                });
+                if id.is_some() {
+                    self.pops.push(self.t.after_group(body));
                 }
+                added = true;
             }
             // A comment above a definition that gave no symbol is used up.
             let _ = added;
@@ -1099,10 +1103,8 @@ impl<'a, 'o> C<'a, 'o> {
                     continue;
                 }
                 Some(Kind::Close) | Some(Kind::Semi) | Some(Kind::Tag) => break,
-                Some(Kind::Punct) => {
-                    if self.t.byte(k) == b',' {
-                        break;
-                    }
+                Some(Kind::Punct) if self.t.byte(k) == b',' => {
+                    break;
                 }
                 _ => {}
             }
@@ -1347,10 +1349,8 @@ impl<'a, 'o> C<'a, 'o> {
                     k = self.t.after_group(k);
                     continue;
                 }
-                Some(Kind::Punct) => {
-                    if self.t.byte(k) == b',' {
-                        return true;
-                    }
+                Some(Kind::Punct) if self.t.byte(k) == b',' => {
+                    return true;
                 }
                 _ => {}
             }
@@ -1398,10 +1398,8 @@ impl<'a, 'o> C<'a, 'o> {
             }
             return if end > limit { limit } else { end };
         }
-        if mark {
-            if let Some(name) = name {
-                self.set_role(name, R_TYPE);
-            }
+        if mark && let Some(name) = name {
+            self.set_role(name, R_TYPE);
         }
         k
     }
@@ -1655,10 +1653,8 @@ impl<'a, 'o> C<'a, 'o> {
                         b = self.t.after_group(b);
                         continue;
                     }
-                    Some(Kind::Punct) => {
-                        if self.t.byte(b) == b',' {
-                            break;
-                        }
+                    Some(Kind::Punct) if self.t.byte(b) == b',' => {
+                        break;
                     }
                     _ => {}
                 }
@@ -1819,17 +1815,18 @@ impl<'a, 'o> C<'a, 'o> {
                 break;
             }
             let after = close + 1;
-            if self.t.is_open(after, b'(') && chain.len() == 1 {
-                if let Some(inner) = self.signed_cast(after) {
-                    // `(T)(sizeof(a)-1)`: the grammar's lexer takes `-1` as a
-                    // number where it can, which makes `(a)-1` a cast, and that
-                    // reading wins with `(T)` as a cast too.
-                    let inner_close = self.t.mate_of(inner);
-                    self.mark_type(inner + 1, inner_close);
-                    self.set_role(inner, R_CAST);
-                    is_cast = true;
-                    break;
-                }
+            if self.t.is_open(after, b'(')
+                && chain.len() == 1
+                && let Some(inner) = self.signed_cast(after)
+            {
+                // `(T)(sizeof(a)-1)`: the grammar's lexer takes `-1` as a
+                // number where it can, which makes `(a)-1` a cast, and that
+                // reading wins with `(T)` as a cast too.
+                let inner_close = self.t.mate_of(inner);
+                self.mark_type(inner + 1, inner_close);
+                self.set_role(inner, R_CAST);
+                is_cast = true;
+                break;
             }
             if self.t.is_open(after, b'(') && chain.len() < 16 {
                 cur = after;
@@ -2030,10 +2027,7 @@ impl<'a, 'o> C<'a, 'o> {
                 break;
             }
             was_args = args && close == i;
-            popped = match self.frames.pop() {
-                Some(frame) => Some(frame.kind),
-                None => None,
-            };
+            popped = self.frames.pop().map(|frame| frame.kind);
         }
         if was_args {
             self.check_argument(i);
@@ -2095,7 +2089,7 @@ impl<'a, 'o> C<'a, 'o> {
             crate::text::push_bytes(&mut name, self.t.text(p));
             self.out.add_ref(RefKind::Call, name.as_bytes(), self.t.start(op - 1), self.t.end(p));
         } else {
-            name.push_str(".");
+            name.push('.');
             crate::text::push_bytes(&mut name, self.t.text(p));
             self.out.add_ref(RefKind::Call, name.as_bytes(), self.t.start(p), self.t.end(p));
         }
@@ -2132,10 +2126,11 @@ impl<'a, 'o> C<'a, 'o> {
         }
         let start = self.t.start(first);
         let end = self.t.end(k - 1);
-        if let Some(literal) = string_literal(self.out.text(start, end)) {
-            if is_client_call(name, literal.as_bytes()) {
-                self.out.add_ref(RefKind::ClientUrl, literal.as_bytes(), start, end);
-            }
+        if let Some(literal) = string_literal(self.out.text(start, end))
+            && is_client_call(name, literal.as_bytes())
+        {
+            self.out
+                .add_ref(RefKind::ClientUrl, literal.as_bytes(), start, end);
         }
     }
 
@@ -2146,10 +2141,15 @@ impl<'a, 'o> C<'a, 'o> {
         if text.len() < 8 || text.len() > MAX_NAME_BYTES {
             return;
         }
-        if let Some(literal) = string_literal(text) {
-            if is_grpc_method(literal.as_bytes()) {
-                self.out.add_ref(RefKind::ClientUrl, literal.as_bytes(), self.t.start(i), self.t.end(i));
-            }
+        if let Some(literal) = string_literal(text)
+            && is_grpc_method(literal.as_bytes())
+        {
+            self.out.add_ref(
+                RefKind::ClientUrl,
+                literal.as_bytes(),
+                self.t.start(i),
+                self.t.end(i),
+            );
         }
     }
 

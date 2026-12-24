@@ -98,10 +98,7 @@ impl<'o, 'a> Js<'o, 'a> {
     /// of a call, the type parameters of an arrow, or a type assertion.
     pub(crate) fn try_angle(&mut self, q: usize, operand: bool) -> Option<usize> {
         if operand {
-            let after = match self.try_type_args(q) {
-                Some(after) => after,
-                None => return None,
-            };
+            let after = self.try_type_args(q)?;
             let ends = match self.t.kind(after) {
                 Some(Kind::Open) => self.t.byte(after) == b'(',
                 Some(Kind::Semi) | Some(Kind::Close) | None => true,
@@ -110,10 +107,10 @@ impl<'o, 'a> Js<'o, 'a> {
             };
             return if ends { Some(after) } else { None };
         }
-        if let Some(after) = self.try_type_params(q) {
-            if self.t.is_open(after, b'(') {
-                return Some(after);
-            }
+        if let Some(after) = self.try_type_params(q)
+            && self.t.is_open(after, b'(')
+        {
+            return Some(after);
         }
         if self.jsx {
             return None;
@@ -417,17 +414,16 @@ impl<'o, 'a> Js<'o, 'a> {
     fn import_type(&mut self, p: usize) -> usize {
         let open = p + 1;
         let first = open + 1;
-        if !self.quiet {
-            if let Some(module) = self.literal(first) {
-                if self.after_string(first) == self.t.mate_of(open) {
-                    self.out.add_ref(
-                        RefKind::Import,
-                        module.as_bytes(),
-                        self.t.start(first),
-                        self.t.end(first),
-                    );
-                }
-            }
+        if !self.quiet
+            && let Some(module) = self.literal(first)
+            && self.after_string(first) == self.t.mate_of(open)
+        {
+            self.out.add_ref(
+                RefKind::Import,
+                module.as_bytes(),
+                self.t.start(first),
+                self.t.end(first),
+            );
         }
         self.t.after_group(open)
     }
@@ -684,9 +680,7 @@ impl<'o, 'a> Js<'o, 'a> {
             return self.signature_tail(sig);
         }
         let name = p;
-        let after_name;
-        let name_end;
-        match self.t.kind(name) {
+        let (after_name, name_end) = match self.t.kind(name) {
             Some(Kind::Open) => {
                 if self.t.byte(name) != b'[' {
                     return m;
@@ -721,15 +715,11 @@ impl<'o, 'a> Js<'o, 'a> {
                     }
                     return q.max(after);
                 }
-                after_name = after;
-                name_end = self.t.group_end(name);
+                (after, self.t.group_end(name))
             }
-            Some(Kind::Ident) | Some(Kind::Str) | Some(Kind::Num) => {
-                after_name = name + 1;
-                name_end = self.t.end(name);
-            }
+            Some(Kind::Ident) | Some(Kind::Str) | Some(Kind::Num) => (name + 1, self.t.end(name)),
             _ => return m,
-        }
+        };
         let mut q = after_name;
         if self.t.is_punct(q, b'?') {
             q += 1;
@@ -840,10 +830,10 @@ impl<'o, 'a> Js<'o, 'a> {
         if self.t.is_punct(q, b'?') || self.t.is_punct(q, b'!') {
             q += 1;
         }
-        if self.t.is_punct(q, b':') {
-            if let Some(after) = self.try_type(q + 1) {
-                return after;
-            }
+        if self.t.is_punct(q, b':')
+            && let Some(after) = self.try_type(q + 1)
+        {
+            return after;
         }
         q
     }
@@ -860,10 +850,8 @@ impl<'o, 'a> Js<'o, 'a> {
     /// Returns its `(`.
     pub(crate) fn function_head(&mut self, p: usize) -> usize {
         let mut p = p;
-        if self.t.is_punct(p, b'<') {
-            if self.try_type_params(p).is_some() {
-                p = self.type_params(p);
-            }
+        if self.t.is_punct(p, b'<') && self.try_type_params(p).is_some() {
+            p = self.type_params(p);
         }
         self.expect_return(p);
         p
@@ -955,10 +943,7 @@ impl<'o, 'a> Js<'o, 'a> {
     /// when it compares.
     pub(crate) fn angle(&mut self, i: usize) -> Option<usize> {
         if self.top().operand {
-            let after = match self.try_type_args(i) {
-                Some(after) => after,
-                None => return None,
-            };
+            let after = self.try_type_args(i)?;
             let top = self.top();
             let close = top.close as usize;
             let listed = top.kind == FrameKind::Group
@@ -1021,24 +1006,21 @@ impl<'o, 'a> Js<'o, 'a> {
             self.operand();
             return Some(after);
         }
-        if let Some(params) = self.try_type_params(i) {
-            if self.t.is_open(params, b'(') {
-                let after = self.t.after_group(params);
-                let arrow = self.returns_end(after);
-                if self.t.is_pair(arrow, b'=', b'>') {
-                    self.type_params(i);
-                    self.operator();
-                    return Some(params);
-                }
+        if let Some(params) = self.try_type_params(i)
+            && self.t.is_open(params, b'(')
+        {
+            let after = self.t.after_group(params);
+            let arrow = self.returns_end(after);
+            if self.t.is_pair(arrow, b'=', b'>') {
+                self.type_params(i);
+                self.operator();
+                return Some(params);
             }
         }
         if self.jsx {
             return None;
         }
-        let after = match self.try_type_args(i) {
-            Some(after) => after,
-            None => return None,
-        };
+        let after = self.try_type_args(i)?;
         self.type_args(i);
         self.operator();
         Some(after)
@@ -1152,10 +1134,13 @@ impl<'o, 'a> Js<'o, 'a> {
         if word == b"enum" && follows && self.t.is_open(next + 1, b'{') {
             return self.enumeration(next, first);
         }
-        if word == b"const" && follows && self.t.text(next) == b"enum" {
-            if self.t.is_ident(next + 1) && self.t.is_open(next + 2, b'{') {
-                return self.enumeration(next + 1, first);
-            }
+        if word == b"const"
+            && follows
+            && self.t.text(next) == b"enum"
+            && self.t.is_ident(next + 1)
+            && self.t.is_open(next + 2, b'{')
+        {
+            return self.enumeration(next + 1, first);
         }
         if word == b"namespace" || word == b"module" {
             return self.namespace(i, first);
@@ -1168,17 +1153,11 @@ impl<'o, 'a> Js<'o, 'a> {
         let name = i + 1;
         let mut p = name + 1;
         if self.t.is_punct(p, b'<') {
-            p = match self.try_type_params(p) {
-                Some(after) => after,
-                None => return None,
-            };
+            p = self.try_type_params(p)?;
         }
         let heritage = p;
         if self.t.is_word(p, b"extends") {
-            p = match self.try_type_list(p + 1) {
-                Some(after) => after,
-                None => return None,
-            };
+            p = self.try_type_list(p + 1)?;
         }
         if !self.t.is_open(p, b'{') {
             return None;
@@ -1216,10 +1195,7 @@ impl<'o, 'a> Js<'o, 'a> {
         let name = i + 1;
         let mut p = name + 1;
         if self.t.is_punct(p, b'<') {
-            p = match self.try_type_params(p) {
-                Some(after) => after,
-                None => return None,
-            };
+            p = self.try_type_params(p)?;
         }
         if !self.t.is_punct(p, b'=') {
             return None;
@@ -1306,17 +1282,16 @@ impl<'o, 'a> Js<'o, 'a> {
         }
         let quoted = self.t.kind(start_tok) == Some(Kind::Str);
         let mut end_tok = start_tok;
-        let after;
-        if quoted {
-            after = self.after_string(start_tok);
+        let after = if quoted {
+            self.after_string(start_tok)
         } else if self.t.is_ident(start_tok) {
             while self.t.is_punct(end_tok + 1, b'.') && self.t.is_ident(end_tok + 2) {
                 end_tok += 2;
             }
-            after = end_tok + 1;
+            end_tok + 1
         } else {
             return None;
-        }
+        };
         let body = self.t.is_open(after, b'{');
         if !body && !(quoted && first != i) {
             // Without a body only `declare module "name"` declares.
@@ -1377,10 +1352,7 @@ impl<'o, 'a> Js<'o, 'a> {
     pub(crate) fn class_body(&mut self, p: usize, limit: usize) -> Option<usize> {
         let mut q = p;
         if self.t.is_punct(q, b'<') {
-            q = match self.try_type_params(q) {
-                Some(after) => after,
-                None => return None,
-            };
+            q = self.try_type_params(q)?;
         }
         if self.t.is_word(q, b"extends") {
             // An expression: to `implements` or the first `{` outside its brackets.
@@ -1397,20 +1369,17 @@ impl<'o, 'a> Js<'o, 'a> {
                     q = if after > q { after } else { q + 1 };
                     continue;
                 }
-                if self.t.is_punct(q, b'<') {
-                    if let Some(after) = self.try_type_args(q) {
-                        q = after;
-                        continue;
-                    }
+                if self.t.is_punct(q, b'<')
+                    && let Some(after) = self.try_type_args(q)
+                {
+                    q = after;
+                    continue;
                 }
                 q += 1;
             }
         }
         if self.t.is_word(q, b"implements") {
-            q = match self.try_type_list(q + 1) {
-                Some(after) => after,
-                None => return None,
-            };
+            q = self.try_type_list(q + 1)?;
         }
         if q < limit && self.t.is_open(q, b'{') { Some(q) } else { None }
     }

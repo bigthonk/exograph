@@ -61,10 +61,7 @@ fn term_bit(index: usize) -> u32 {
 }
 
 fn saturating_u32(n: usize) -> u32 {
-    match u32::try_from(n) {
-        Ok(n) => n,
-        Err(_) => u32::MAX,
-    }
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 /// The number of lines in a file content: the number of `\n` bytes, plus one when the
@@ -130,10 +127,10 @@ pub fn match_by_line<M: LineMatcher>(matcher: &M, text: &str) -> Option<TextMatc
     for line in split_lines(text) {
         index += 1;
         let mut bits = 0;
-        for term in 0..terms {
+        for (term, count) in term_lines.iter_mut().enumerate() {
             if matcher.is_match(term, line) {
                 bits |= term_bit(term);
-                term_lines[term] = term_lines[term].saturating_add(1);
+                *count = count.saturating_add(1);
             }
         }
         if bits != 0 {
@@ -160,10 +157,10 @@ pub fn verify<M: LineMatcher, T: Texts>(
 ) -> Vec<(u64, TextMatch)> {
     let mut found: Vec<(u64, TextMatch)> = Vec::new();
     for doc in candidates {
-        if let Some(text) = texts.text(*doc) {
-            if let Some(matched) = match_by_line(matcher, &text) {
-                found.push((*doc, matched));
-            }
+        if let Some(text) = texts.text(*doc)
+            && let Some(matched) = match_by_line(matcher, &text)
+        {
+            found.push((*doc, matched));
         }
     }
     found

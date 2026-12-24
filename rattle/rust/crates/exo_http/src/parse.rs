@@ -214,10 +214,10 @@ fn list_has(value: &[u8], token: &[u8]) -> bool {
     while i <= value.len() {
         let at_end = i == value.len();
         if at_end || value.get(i) == Some(&b',') {
-            if let Some(item) = value.get(start..i) {
-                if trim_ows(item).eq_ignore_ascii_case(token) {
-                    return true;
-                }
+            if let Some(item) = value.get(start..i)
+                && trim_ows(item).eq_ignore_ascii_case(token)
+            {
+                return true;
             }
             start = i.saturating_add(1);
         }
@@ -382,12 +382,10 @@ fn ascii_string(bytes: &[u8]) -> Option<String> {
 
 /// Where the first `needle` is in `bytes`.
 fn find_byte(bytes: &[u8], needle: u8) -> Option<usize> {
-    let mut i = 0usize;
-    for &b in bytes {
+    for (i, &b) in bytes.iter().enumerate() {
         if b == needle {
             return Some(i);
         }
-        i += 1;
     }
     None
 }
@@ -486,10 +484,10 @@ pub fn framing_of(headers: &Headers, version: Version) -> Result<Framing, ParseE
         if version == Version::Http10 {
             return Err(ParseError::BadTransferEncoding);
         }
-        if let One::Single(value) = headers.one("transfer-encoding") {
-            if value.eq_ignore_ascii_case(b"chunked") {
-                return Ok(Framing::Chunked);
-            }
+        if let One::Single(value) = headers.one("transfer-encoding")
+            && value.eq_ignore_ascii_case(b"chunked")
+        {
+            return Ok(Framing::Chunked);
         }
         return Err(ParseError::BadTransferEncoding);
     }

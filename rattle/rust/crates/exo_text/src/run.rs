@@ -1195,7 +1195,7 @@ pub(crate) mod tests {
 
     /// Recomputes the four checksums of a damaged file, so that the damage reaches the
     /// structural checks.
-    pub(crate) fn resum(bytes: &mut Vec<u8>) {
+    pub(crate) fn resum(bytes: &mut [u8]) {
         let mut raw = [0u8; HEADER_LEN];
         raw.copy_from_slice(&bytes[..HEADER_LEN]);
         let put = |raw: &mut [u8; HEADER_LEN], at: usize, v: u64| {
@@ -1370,11 +1370,14 @@ pub(crate) mod tests {
             let runs: Vec<RunData> = (0..rng.below(5)).map(|_| random_run(&mut rng, 9)).collect();
             let merged = merge_runs(9, &runs).unwrap();
             assert!(merged.removed.is_empty());
-            assert_eq!(meaning(&[merged.clone()]), meaning(&runs));
+            assert_eq!(meaning(std::slice::from_ref(&merged)), meaning(&runs));
             // Valid, and merging again changes nothing.
             let bytes = encode_run(&merged).unwrap();
             assert_eq!(parse_run(&bytes).unwrap(), merged);
-            assert_eq!(merge_runs(9, &[merged.clone()]).unwrap(), merged);
+            assert_eq!(
+                merge_runs(9, std::slice::from_ref(&merged)).unwrap(),
+                merged
+            );
             // Merging in two steps gives the same file as merging at once.
             if runs.len() >= 2 {
                 let cut = 1 + rng.below(runs.len() - 1);

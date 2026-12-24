@@ -39,10 +39,7 @@ impl Node {
             }
         }
         if let Some(repo) = repo {
-            let dir = match below(node, repo) {
-                Some(dir) => dir,
-                None => "",
-            };
+            let dir = below(node, repo).unwrap_or_default();
             return Ok(Node::Repo { repo: repo.to_string(), dir: dir.to_string() });
         }
         for r in &config.repos {
