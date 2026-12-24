@@ -5,8 +5,9 @@
 
 Section 0 says a path that is not UTF-8 is skipped and counted in `status`.
 The [decision on note names](2026-12-23-names-a-note-can-have.md) left this
-open for vaults. On both rewrites a bad name and a symbolic link each added
-one to a separate count in the vault index. That count never reached the caller.
+open for vaults. On both rewrites a non-UTF-8 name or a link whose
+name did not start with a dot added one to a separate count in the vault
+index. That count never reached the caller.
 
 ## Decision
 

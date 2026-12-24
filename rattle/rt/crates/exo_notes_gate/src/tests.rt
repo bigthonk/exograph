@@ -1073,10 +1073,11 @@ fn views_of_vaults_a_gate_does_not_show_give_nothing() {
         let oversize = all.oversize().iter().filter(|o| shows(o.vault)).count() as u64;
         let shown: Vec<u32> = (0..all.vaults().len() as u32).filter(|v| shows(*v)).collect();
         let rejected: u64 = shown.iter().map(|v| all.vaults()[*v as usize].rejected_authors).sum();
-        let unreadable: u64 = shown.iter().map(|v| {
+        let mut unreadable = 0u64;
+        for v in &shown {
             let row = &all.vaults()[*v as usize];
-            row.unreadable + row.skipped
-        }).sum();
+            unreadable = unreadable.saturating_add(row.unreadable).saturating_add(row.skipped);
+        }
         assert_eq!(
             counts_text(&counts),
             counts_text(&VaultCounts { notes, lines, defects, anchors, rejected_authors: rejected, oversize, unreadable }),
@@ -1100,4 +1101,22 @@ fn views_of_vaults_a_gate_does_not_show_give_nothing() {
         }
     }
     assert!(hidden > 10, "{hidden}");
+}
+
+/// A stored counter can fill its column even when the vault has no notes.
+#[test]
+#[unconfined]
+#[partial]
+fn the_two_unreadable_counts_saturate_in_both_gates() {
+    let config = config();
+    let mut world = exo_notes::build::World::new(&config);
+    let mut log = exo_notes::build::VaultLog::default();
+    log.unreadable = u64::MAX;
+    log.skipped = 1;
+    world.set_log("person/alex", log).unwrap();
+    let bytes = exo_notes::codec::encode(&world.index().unwrap());
+    let (rs, rt) = reaches("person:alex");
+    let snap = twin_snapshot(&bytes, &[]);
+    assert_eq!(RsGate::new(&snap, &rs).counts().unreadable, u64::MAX);
+    assert_eq!(Gate::new(snapshot_of(&bytes, false), &rt.unwrap()).counts().unreadable, u64::MAX);
 }

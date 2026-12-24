@@ -615,6 +615,39 @@ fn skipped_entries_are_counted_only_in_readable_vaults() {
     check(1);
 }
 
+/// A link above a vault is allowed. Its children still decide the counts.
+#[test]
+fn the_stamp_sees_entries_below_a_linked_kind_directory() {
+    use std::os::unix::fs::symlink;
+
+    let root = testkit::root("linked-kind");
+    let people = root.dir.join("vaults/person");
+    let old = root.dir.join("old");
+    let new = root.dir.join("new");
+    std::fs::rename(&people, &old).unwrap();
+    std::fs::create_dir_all(new.join("alex")).unwrap();
+    symlink("missing", old.join("alex/link")).unwrap();
+    symlink(&old, &people).unwrap();
+    let config = Config::load(&root.dir).unwrap();
+    let report = sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    assert_eq!(report.vault.skipped_unreadable, 1);
+    std::fs::remove_file(&people).unwrap();
+    symlink(&new, &people).unwrap();
+    let mut tools = Tools::new();
+    for expected in [0, 1] {
+        if expected == 1 {
+            symlink("missing", new.join("alex/link")).unwrap();
+        }
+        let status = call(&mut tools, &root, "status", "{}").unwrap();
+        assert_eq!(
+            status
+                .pointer("/vault/skipped/unreadable")
+                .and_then(Value::as_u64),
+            Some(expected)
+        );
+    }
+}
+
 /// An index of a build before the walk left such names out holds them, and its stamp
 /// names the same files: it is not used.
 #[test]

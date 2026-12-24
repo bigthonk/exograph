@@ -52,12 +52,13 @@ pub fn vault_stamp(root_dir: &Path) -> String {
             let child = if rel.is_empty() { name } else { format!("{rel}/{name}") };
             let meta = match std::fs::symlink_metadata(entry.path()) {
                 Ok(meta) => meta,
-                Err(_) => continue,
+                Err(_) => {
+                    // Even when the full path is too long to stat, the walk
+                    // can count this entry from the directory listing.
+                    lines.push(format!("unknown {child}"));
+                    continue;
+                }
             };
-            if meta.file_type().is_symlink() {
-                lines.push(format!("link {child}"));
-                continue;
-            }
             if meta.is_dir() {
                 lines.push(format!("dir {child}"));
                 if depth < STAMP_MAX_DEPTH {
@@ -72,7 +73,23 @@ pub fn vault_stamp(root_dir: &Path) -> String {
                 },
                 Err(_) => 0,
             };
-            lines.push(format!("{} {} {child}", meta.len(), modified));
+            let kind = if meta.file_type().is_symlink() {
+                // As in vaults_on_disk, a kind directory can be a link above
+                // the vaults. Never follow a link at or inside a vault.
+                if depth == 0 {
+                    let raw = entry.file_name();
+                    let bytes = raw.as_os_str().as_encoded_bytes();
+                    if bytes == b"person" || bytes == b"team" || bytes == b"agent" {
+                        stack.push((entry.path(), child.clone(), 1));
+                    }
+                }
+                "link"
+            } else if meta.is_file() {
+                "file"
+            } else {
+                "special"
+            };
+            lines.push(format!("{} {} {kind} {child}", meta.len(), modified));
         }
     }
     lines.sort();
