@@ -1004,18 +1004,18 @@ again, scrolled to it. Opening one makes no entry of its own in the history:
 Back leaves the search. Typing on in the field keeps the reader open; a facet
 that changes the search closes it.
 
-Opening a result selects it, and so does moving the focus to it. A search that
-is typed or made anew starts at its first result. Back to a search reads the results again, as many
-pages as had been read, and restores the selection, the scroll position and
-the reader. The session keeps the last 200 places, counting each address a
-query passes through as it is typed. The selected
-result, or the reader if the focus was in it, comes back to the same place on
-the screen when results above it have come or gone. If the selected result
-itself is gone, the one now in its place is selected. When one of those pages
-cannot be read, those before it are shown with the error and without More, and
-Try again restores the rest; the place is kept until then, unless the person
-selects or opens a result. The page does not scroll or move the focus once the person
-has scrolled, clicked or pressed a key.
+Opening a result selects it, and so does moving the focus to it. A search
+that is typed or made anew starts at its first result. Back to a search
+reads the results again, as many pages as had been read, and restores the
+selection, the scroll position and the reader. The session keeps the last
+200 places, counting each address a query passes through as it is typed. The
+selected result, or the reader if the focus was in it, comes back to the
+same place on the screen when results above it have come or gone. If the
+selected result itself is gone, the one now in its place is selected. When
+one of those pages cannot be read, those before it are shown with the error
+and without More, and Try again restores the rest; the place is kept until
+then, unless the person selects or opens a result. The page does not scroll
+or move the focus once the person has scrolled, clicked or pressed a key.
 
 ### 8.3 Line-level provenance inspector
 
