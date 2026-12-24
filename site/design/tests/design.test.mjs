@@ -71,10 +71,19 @@ test('the README names the steps that each page uses', () => {
 });
 
 test('every property a style sheet uses exists, and a fallback has the value of its step', () => {
-  // A fallback may hold brackets of its own, as clamp() does.
-  const uses = css => [...css.matchAll(/var\((--[\w-]+)(?:,\s*((?:[^()]|\([^()]*\))*))?\)/g)];
-  assert.deepEqual(uses('a: var(--b, clamp(1rem, 2vw, 3rem)) var(--c)').map(([, ...use]) => use),
-    [['--b', 'clamp(1rem, 2vw, 3rem)'], ['--c', undefined]]);
+  // A fallback may hold brackets of its own, as clamp() does: read to the one that closes var().
+  const uses = css => [...css.matchAll(/var\((--[\w-]+)/g)].map(({ 0: start, 1: name, index }) => {
+    const from = index + start.length;
+    let end = from;
+    for (let open = 1; open; end++) {
+      assert.ok(end < css.length, `${start} is not closed`);
+      open += css[end] === '(' ? 1 : css[end] === ')' ? -1 : 0;
+    }
+    const rest = css.slice(from, end - 1);
+    return [css.slice(index, end), name, rest.includes(',') ? rest.replace(/^\s*,/, '').trim() : undefined];
+  });
+  assert.deepEqual(uses('a: var(--b, clamp(1rem, calc(2vw + 1px), 3rem)) var(--c)').map(([, ...use]) => use),
+    [['--b', 'clamp(1rem, calc(2vw + 1px), 3rem)'], ['--c', undefined]]);
   const own = css => new Set([...css.matchAll(/(--[\w-]+):/g)].map(([, name]) => name));
   const shared = own(plain(read('style.css')));
   for (const sheet of sheets) {
@@ -82,7 +91,7 @@ test('every property a style sheet uses exists, and a fallback has the value of 
     const local = own(css);
     for (const [use, name, fallback] of uses(css)) {
       assert.ok(shared.has(name) || local.has(name) || fallback !== undefined, `${sheet}: ${use}`);
-      if (fallback !== undefined && steps.has(name)) assert.equal(fallback.trim(), steps.get(name), `${sheet}: ${use}`);
+      if (fallback !== undefined && steps.has(name)) assert.equal(fallback, steps.get(name), `${sheet}: ${use}`);
     }
   }
 });
@@ -95,13 +104,16 @@ test('the style sheets load nothing, and the specimen has the policy of the home
   assert.doesNotMatch(specimen, /<style|\sstyle=|\son\w+=|<script(?![^>]*\ssrc=)/);
 });
 
-test('nothing of this folder is published', t => {
+test('this folder holds only what publishing leaves out', () => {
   // scripts/pages/pages.py (#545) leaves out READMEs and folders named tests.
   const here = files.filter(file => file.startsWith('design/') && /\.\w+$/.test(file));
   assert.ok(here.includes('design/tests/specimen.html'));
   assert.deepEqual(here.filter(file => file !== 'design/README.md' && !file.startsWith('design/tests/')), []);
-  const root = join(folder, '..');
-  if (!existsSync(join(root, 'scripts/pages/pages.py'))) return t.diagnostic('pages.py is not here yet: export not checked');
+});
+
+const root = join(folder, '..');
+const publisher = existsSync(join(root, 'scripts/pages/pages.py'));
+test('the export of the site has nothing of this folder', { skip: !publisher && 'scripts/pages/pages.py is not here yet' }, t => {
   const out = mkdtempSync(join(tmpdir(), 'exograph-export-'));
   t.after(() => rmSync(out, { recursive: true }));
   const { status, stderr } = spawnSync('python3', ['scripts/pages/pages.py', 'export', 'HEAD', out], { cwd: root, encoding: 'utf8' });
@@ -143,19 +155,28 @@ async function open(t, path, options = {}, prepare = () => {}) {
   return page;
 }
 
-// What reaches past the sides of the screen, or past the block it stands in. The style sheet
-// clips the body, so the page's scroll width alone would not show it.
+// Text that cannot be read whole: hidden, past the sides of the screen or of its block, or cut
+// off by a box that does not show what overflows. The style sheet clips the body, so the page's
+// scroll width alone would not show it.
 const spills = page => page.evaluate(() => {
   const out = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const element = walker.currentNode.parentElement;
-    if (!walker.currentNode.data.trim() || !element.checkVisibility() || element.closest('.skip')) continue;
+    if (!walker.currentNode.data.trim() || element.closest('.skip')) continue;
     const range = document.createRange();
     range.selectNodeContents(walker.currentNode);
     const block = element.closest('pre, td, th, .button, blockquote, li')?.getBoundingClientRect();
     const [left, right] = [Math.max(0, block?.left ?? 0), Math.min(innerWidth, block?.right ?? innerWidth)];
-    if ([...range.getClientRects()].some(r => r.width && (r.left < left - 1 || r.right > right + 1))) {
+    const lines = [...range.getClientRects()].filter(r => r.width);
+    let cut = !element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || !lines.length
+      || lines.some(r => r.left < left - 1 || r.right > right + 1);
+    for (let box = element; box !== document.body; box = box.parentElement) {
+      if (getComputedStyle(box).overflow === 'visible') continue;
+      const { top, bottom } = box.getBoundingClientRect();
+      cut ||= lines.some(r => r.top < top - 1 || r.bottom > bottom + 1);
+    }
+    if (cut) {
       out.push(`${element.tagName}: ${walker.currentNode.data.trim().slice(0, 40)}`);
     }
   }
@@ -163,23 +184,23 @@ const spills = page => page.evaluate(() => {
 });
 
 for (const path of pages) {
-  test(`${path} fits from narrow to wide, also with the text at 200%`, async t => {
-    const page = await open(t, path);
-    const size = () => page.evaluate(() => ['body', '.small, .lead'].map(name =>
-      parseFloat(getComputedStyle(document.querySelector(name)).fontSize)));
-    const normal = await size();
-    // The reader's own text size, which is what the browser gives the root element.
-    for (const text of ['100%', '200%']) {
-      await page.evaluate(size => { document.documentElement.style.fontSize = size; }, text);
-      assert.deepEqual(await size(), normal.map(px => px * parseInt(text) / 100));
-      for (const width of [320, 390, 540, 768, 861, 1280, 1920]) {
-        await page.setViewportSize({ width, height: 844 });
-        assert.deepEqual(await spills(page), [], `at ${width}, text ${text}`);
-      }
-    }
-  });
-
   for (const colorScheme of themes) {
+    test(`${path} fits from narrow to wide, also with the text at 200%, in the ${colorScheme} theme`, async t => {
+      const page = await open(t, path, { colorScheme });
+      const size = () => page.evaluate(() => ['body', '.small, .lead'].map(name =>
+        parseFloat(getComputedStyle(document.querySelector(name)).fontSize)));
+      const normal = await size();
+      // The reader's own text size, which is what the browser gives the root element.
+      for (const text of ['100%', '200%']) {
+        await page.evaluate(size => { document.documentElement.style.fontSize = size; }, text);
+        assert.deepEqual(await size(), normal.map(px => px * parseInt(text) / 100));
+        for (const width of [320, 390, 540, 768, 861, 1280, 1920]) {
+          await page.setViewportSize({ width, height: 844 });
+          assert.deepEqual(await spills(page), [], `at ${width}, text ${text}`);
+        }
+      }
+    });
+
     test(`${path} is accessible in the ${colorScheme} theme`, async t => {
       for (const width of [390, 1280]) {
         const page = await open(t, path, { colorScheme, viewport: { width, height: 844 } });
@@ -194,8 +215,9 @@ for (const path of pages) {
       assert.ok(stops > 5);
       for (let i = 0; i < stops; i++) {
         await page.keyboard.press('Tab');
-        const { name, width, contrast } = await page.evaluate(() => {
+        const { name, width, contrast, inView } = await page.evaluate(() => {
           const el = document.activeElement;
+          const box = el.getBoundingClientRect();
           const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(el);
           // The ring is drawn outside the element, on the first ground painted there.
           let around = el.parentElement;
@@ -209,8 +231,10 @@ for (const path of pages) {
             name: `${el.className} ${el.textContent.trim().slice(0, 40)}`,
             width: outlineStyle === 'solid' ? parseFloat(outlineWidth) : 0,
             contrast: (high + 0.05) / (low + 0.05),
+            inView: box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth,
           };
         });
+        assert.ok(inView, `${name}: off the screen`);
         assert.ok(width >= 3 && contrast >= 3, `${name}: ${width} px, ${contrast.toFixed(1)}:1`);
       }
     });

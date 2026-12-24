@@ -23,12 +23,14 @@ on disk. Nothing in this folder is published.
 | `--text-code` | `.94rem` | 1.8 | 400 | none | `pre`, in `--mono` |
 
 Elements and classes in the last column already have their step, line height, weight and
-tracking. A reading page sets `font-size` on its `h1` and `h2` and nothing more. Up to 860 px
-wide, `style.css` gives a plain `h1` smaller sizes. Code in a sentence is `.92em`, so it follows
+tracking. A reading page sets `font-size` on its `h1` and `h2` and nothing more. Code in a sentence is `.92em`, so it follows
 the sentence. `h1 em` is the italic serif accent: use it once, for a few words.
 
 Sizes are in `rem`, so that a reader's own text size counts. Headings have a `vw` part and
-grow less than the text around them.
+grow less than the text around them. An `h1` without a size of its own leaves the scale on
+narrow screens: it is `8vw` from 540 to 860 px wide, which does not grow with the reader's text
+size, and `clamp(2.4rem, 10.6vw, 4rem)` below that. Those are layout rules, further down in
+`style.css`.
 
 ## Space, widths and edges
 
@@ -99,7 +101,8 @@ h1 {
 }
 ```
 
-Drop the fallback once both are on `main`. The tests fail when a fallback differs from the step.
+Drop the fallback once both are on `main`. The two pages listed below have none, because they
+came to `main` in one change with the steps, and the site is published whole. The tests fail when a fallback differs from the step.
 
 **Use another value** only when the step would make that content worse to read, and say why in
 a comment beside it. The guide for AI agents prints long recorded output at `.84rem`, so
@@ -143,8 +146,11 @@ both themes, from 320 to 1920 px wide and with the text at 200%. They look for t
 off, a focus ring that cannot be seen, commands of different sizes, and tables here that no
 longer match the CSS. They compare no pictures, because fonts differ between systems.
 
-To look at a change, take pictures of two copies of `site/` and compare them yourself:
+To look at a change, take pictures before and after it and compare them yourself:
 
 ```sh
-node site/design/tests/render.mjs site target/renders
+git worktree add --detach target/before origin/main
+node site/design/tests/render.mjs target/before/site target/renders/before
+node site/design/tests/render.mjs site target/renders/after
+git worktree remove target/before
 ```
