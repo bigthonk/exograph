@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ApiError } from '../api/client';
-import type { ReadArgs, ReadResult } from '../api/generated';
+import type { Lines, ReadArgs, ReadResult } from '../api/generated';
 import { useApi } from '../app/session-context';
 import { quietFailure } from '../live/changes';
 
@@ -56,6 +56,37 @@ export interface NoteQuery {
 }
 
 const NO_READS: ReadResult[] = [];
+
+/** Past the end of any file: the server ends a span at the end of the note. */
+const TO_THE_END = 2 ** 31 - 1;
+
+/**
+ * A read of plain text that the server shortened to its size limit, as the lines it holds
+ * whole, with the rest of its span as what comes next: long paragraphs, one a line, pass
+ * the limit well before a span ends. One line longer than the limit keeps what came of
+ * it. An answer with observations, or shortened some other way, stays as it is: what it
+ * lacks cannot be told from its text.
+ */
+export function wholeLines(read: ReadResult): ReadResult {
+  if (!read.cut || !('note' in read.loc)) return read;
+  if ((read.lines?.length ?? 0) > 0 || (read.drift?.length ?? 0) > 0) return read;
+  const [first, last] = read.loc.lines ?? [1, undefined];
+  const held = read.text.split('\n').length - 1;
+  // One line and no more, of a span that says where it ends or of the whole note.
+  if (held === 0 && (last === undefined || last <= first)) return read;
+  const { cut, ...rest } = read;
+  const taken = Math.max(held, 1);
+  const lines: Lines = [first, first + taken - 1];
+  const next: Lines = [first + taken, read.next?.[1] ?? last ?? TO_THE_END];
+  return {
+    ...rest,
+    ...(held === 0 ? { cut } : {}),
+    loc: { ...read.loc, lines },
+    text: held === 0 ? read.text : read.text.slice(0, read.text.lastIndexOf('\n') + 1),
+    truncated: true,
+    next,
+  };
+}
 
 function argsFor(target: NoteTarget, lines?: [number, number]): ReadArgs {
   return {
@@ -120,8 +151,9 @@ export function useNote(target: NoteTarget): NoteQuery {
       spans === 0 ? undefined : nextLines,
     );
     api.call('read', request, { signal: controller.signal }).then(
-      (read) => {
+      (answer) => {
         if (controller.signal.aborted) return;
+        const read = wholeLines(answer);
         setRun((r) => {
           if (r?.key !== key || r.generation !== generation) return r;
           const reads = [...r.reads, read];

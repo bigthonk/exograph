@@ -484,7 +484,34 @@ export interface InspectTarget {
   vault?: string | undefined;
   note: string;
   line?: string | undefined;
+  /** A place in its text that is no observation, as `textPlace` writes it. */
+  at?: string | undefined;
   as_of?: string | undefined;
+}
+
+/**
+ * A line of a note's file that has no id, such as a line of a source, as the address
+ * holds it: its number, and the start of the checksum of the version it was found in,
+ * since another version may have other words there. Undefined for an observation, which
+ * its id names, and for a hit that is on no line (a title).
+ */
+export function textPlace(
+  loc: Pick<NoteLoc, 'checksum' | 'lines' | 'line_id'>,
+): string | undefined {
+  const number = lineNumber(loc);
+  if (loc.line_id !== undefined || number === undefined || number < 1) return undefined;
+  return `${String(number)}.${versionOf(loc.checksum)}`;
+}
+
+/** The line and the version `textPlace` wrote; undefined for anything else. */
+export function parseTextPlace(value: string): { number: number; version: string } | undefined {
+  const match = /^([1-9]\d{0,9})\.([0-9a-f]{8})$/.exec(value);
+  return match?.[1] && match[2] ? { number: Number(match[1]), version: match[2] } : undefined;
+}
+
+/** The start of a note checksum, enough to tell two versions of one note apart. */
+export function versionOf(checksum: string): string {
+  return checksum.replace(/^sha256:/, '').slice(0, 8);
 }
 
 /**
@@ -497,6 +524,7 @@ export function inspectHref(target: InspectTarget): string {
   if (target.vault) params.set('vault', target.vault);
   params.set('note', target.note);
   if (target.line) params.set('line', target.line);
+  if (target.at) params.set('at', target.at);
   if (target.as_of) params.set('as_of', target.as_of);
   return `/inspect?${params.toString()}`;
 }

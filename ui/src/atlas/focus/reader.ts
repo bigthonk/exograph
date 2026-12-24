@@ -14,7 +14,7 @@ import type {
   ReadResult,
   SearchResult,
 } from '../../api/generated';
-import { anchorFor, noteTitle, textByLine, type DriftState } from '../../provenance';
+import { anchorFor, noteTitle, textByLine, textPlace, type DriftState } from '../../provenance';
 import { filterHits } from '../../search/filters';
 import { toSearchArgs, type SearchState } from '../../search/grammar';
 import { isNoteLoc } from '../../search/loc';
@@ -45,6 +45,8 @@ export type NodeKind = 'match' | 'source' | 'code' | 'context';
 
 export interface MatchLine {
   id: string | undefined;
+  /** Where it is in the note's text, when it has no id (`textPlace`). */
+  at: string | undefined;
   /** The line as the file holds it. */
   raw: string;
   line: ObsLine | undefined;
@@ -336,7 +338,12 @@ class Reading {
     this.matches.set(key, match);
     const id = hit.loc.line_id;
     if (id !== undefined && match.lines.some((l) => l.id === id)) return;
-    match.lines.push({ id, raw: (hit.text ?? []).join('\n'), line: hit.line });
+    match.lines.push({
+      id,
+      at: textPlace(hit.loc),
+      raw: (hit.text ?? []).join('\n'),
+      line: hit.line,
+    });
   }
 
   /** The first page of a match's links, or with `next` the one after those read. */

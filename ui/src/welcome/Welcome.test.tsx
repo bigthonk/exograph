@@ -68,18 +68,39 @@ it('welcome-1: offers three ways to start and a keyboard path back to the Atlas'
 });
 
 it.each([
-  ['source notes', { ...fresh, vault: STATUS.vault }],
-  ['a repository', { ...fresh, totals: STATUS.totals }],
+  ['source notes', { ...fresh, vault: STATUS.vault }, '7 notes in sources/ are ready to search.'],
+  ['a repository', { ...fresh, totals: STATUS.totals }, 'No notes you can read yet.'],
   [
     'unreadable files',
     { ...fresh, vault: { ...fresh.vault, skipped: { unreadable: 1, oversize: 0 } } },
+    'No notes you can read yet.',
   ],
-] as const)('keeps the existing Atlas for a root with %s', async (_, status) => {
+] as const)('keeps the existing Atlas for a root with %s', async (_, status, said) => {
   const client = graphClient({ answer: () => empty, tools: { status } });
   renderApp(client);
-  expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+  expect(await screen.findByRole('heading', { name: said })).toBeVisible();
   expect(client.calls).toContainEqual({ tool: 'status', args: {} });
   expect(screen.queryByText('Try the sample')).toBeNull();
+});
+
+it('says that imported notes are there, and leads to Search', async () => {
+  const one = { ...fresh, vault: { ...fresh.vault, notes: 1 } };
+  const client = graphClient({ answer: () => empty, tools: { status: one } });
+  const router = renderApp(client);
+  expect(
+    await screen.findByRole('heading', { name: '1 note in sources/ is ready to search.' }),
+  ).toBeVisible();
+  expect(screen.queryByText('No notes you can read yet.')).toBeNull();
+  await userEvent.click(screen.getByRole('link', { name: 'Open Search' }));
+  expect(router.state.location.pathname).toBe('/search');
+});
+
+it('does not say that there are no notes when the server cannot count them', async () => {
+  const client = graphClient({ answer: () => empty });
+  vi.spyOn(client, 'call').mockRejectedValue(new ApiError(500, 'internal', 'Broken'));
+  renderApp(client, '/atlas?vault=eng');
+  expect(await screen.findByRole('heading', { name: 'No notes on the map yet.' })).toBeVisible();
+  expect(screen.queryByText('No notes you can read yet.')).toBeNull();
 });
 
 it('waits for a slow local catalog retry without superseding its answer', async () => {
@@ -341,7 +362,7 @@ it('requires fresh status after a date change supersedes an explicit retry', asy
   await waitFor(() =>
     expect(client.graphCalls).toContainEqual({ vault: 'eng', as_of: '2026-01-01' }),
   );
-  await screen.findByText('No notes you can read yet.');
+  await screen.findByText('No notes on the map yet.');
   const beforeReturn = client.graphCalls.length;
   await act(() => router.navigate('/atlas'));
   await waitFor(() =>
@@ -355,7 +376,7 @@ it('requires fresh status after a date change supersedes an explicit retry', asy
   expect(call.mock.calls[1]?.[2]?.signal?.aborted).toBe(true);
   expect(screen.queryByText('Try the sample')).toBeNull();
   finishCurrent?.();
-  expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+  expect(await screen.findByText('1 note in sources/ is ready to search.')).toBeVisible();
   expect(screen.queryByText('Try the sample')).toBeNull();
   expect(await screen.findByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
 });

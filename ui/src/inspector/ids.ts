@@ -2,6 +2,7 @@
 // focus into it.
 
 export const optionId = (number: number) => `inspector-line-${String(number)}`;
+export const textLineId = (number: number) => `inspector-text-${String(number)}`;
 export const provisionalId = (lineId: string) => `inspector-pending-${lineId}`;
 
 /** A line appended through the inspector that the index has not listed yet (spec 8.4). */

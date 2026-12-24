@@ -43,7 +43,10 @@ export function Resume({
    */
   onUse?: (inUse: boolean) => void;
 }) {
-  const { ready } = props;
+  const { note } = props;
+  // A handoff is made of observations: a note without one has nothing to put in it.
+  const nothing = props.ready && !note.rows.some((row) => row.kind === 'observation');
+  const ready = props.ready && !nothing;
   // Defer generation until first use, then keep edits when folded.
   const [open, setOpen] = useState<boolean>();
   const [edited, setEdited] = useState(false);
@@ -75,7 +78,9 @@ export function Resume({
         <span id={`${id}-reason`} className="text-sm text-fg-muted">
           {ready
             ? 'Create a handoff from this note'
-            : 'Resume needs a complete, consistent read of this note.'}
+            : nothing
+              ? 'This note has no observations to make a handoff from.'
+              : 'Resume needs a complete, consistent read of this note.'}
         </span>
       </div>
       <div
@@ -121,7 +126,7 @@ export function Resume({
         ) : null}
       </div>
       <div id={id} hidden={!open || !ready}>
-        {open !== undefined ? <Editor {...props} onEdited={setEdited} /> : null}
+        {open !== undefined ? <Editor {...props} ready={ready} onEdited={setEdited} /> : null}
       </div>
     </div>
   );

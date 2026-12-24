@@ -1,7 +1,8 @@
 // The repositories of the index, for the Atlas's Repositories list and its map. `status`
 // names every configured repository, whether or not any note points at it. What is
 // indexed is served to every caller of a root (contract 7.3); vault access is separate,
-// so nothing here depends on, or tells of, notes.
+// so the list neither depends on notes nor tells of them. The same answer counts the notes
+// the caller may read, which the Atlas says when none of them is on the map.
 
 import { useMemo } from 'react';
 
@@ -21,6 +22,8 @@ export interface Repositories {
   list: readonly Repository[];
   /** How many the index has in all: more than `list` when the server cut its answer. */
   total: number;
+  /** The notes the caller may read, sources among them; undefined until it is known. */
+  notes: number | undefined;
   /** False until the server may be asked. */
   asked: boolean;
   /** It was asked, and there is no answer yet. */
@@ -60,6 +63,7 @@ export function useRepositories(ready: boolean): Repositories {
   return {
     list,
     total: Math.max(data?.totals.repos ?? 0, list.length),
+    notes: data?.vault.notes,
     asked: ready,
     loading: ready && data === undefined && error === undefined,
     error,
