@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use exo_code_rt::{BlobSource, CacheDir, Inputs, Options, Record, RecordCache};
 use exo_config_rt::Config;
-use exo_git_rt::{Oid, Repo};
+use exo_git_rt::{FileStamp, Oid, Repo};
 use exo_graph_rt::csr::Graph;
 use exo_history_rt::Lookup;
 use exo_history_rt::query::SymbolLookup;
@@ -699,36 +699,19 @@ pub fn read_blob(source: &mut RepoSource, oid: &Oid, max: u64) -> Result<Option<
 // The repositories a session has open
 // ---------------------------------------------------------------------------
 
-/// What tells an index file that changed from one that did not: its length and its
-/// modification time in nanoseconds since 1970, when the system gives one.
-#[derive(Clone, Copy, Drop, PartialEq, Eq)]
-pub struct Stamp {
-    len: u64,
-    modified: Option<u128>,
-}
-
+/// What tells an index file that changed from one that did not.
 #[unconfined]
 #[partial]
-fn stamp(path: &Path) -> Option<Stamp> {
+fn stamp(path: &Path) -> Option<FileStamp> {
     match std::fs::metadata(path) {
-        Ok(meta) => {
-            let modified = match meta.modified() {
-                Ok(time) => match time.duration_since(std::time::UNIX_EPOCH) {
-                    Ok(d) => Some(d.as_nanos()),
-                    // Before 1970: told apart from any later time.
-                    Err(e) => Some(u128::MAX - e.duration().as_nanos()),
-                },
-                Err(_) => None,
-            };
-            Some(Stamp { len: meta.len(), modified })
-        }
+        Ok(meta) => Some(FileStamp::of(&meta)),
         Err(_) => None,
     }
 }
 
 struct OpenRepo {
     view: RepoView,
-    files: (Option<Stamp>, Option<Stamp>),
+    files: (Option<FileStamp>, Option<FileStamp>),
     used: u64,
 }
 
