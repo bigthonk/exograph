@@ -407,6 +407,23 @@ fn only_a_note_that_was_closed_all_along_is_left_out() {
     }
 }
 
+/// A file that could not be read twice is not taken for unchanged.
+#[test]
+fn a_file_that_cannot_be_read_is_not_an_unchanged_one() {
+    let (root, _) = synced("unread");
+    let log = vault(&root).join(LOG);
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(&log, "{}\n").unwrap();
+    ahead(&log);
+    let found = look(&root.dir);
+    std::fs::remove_file(&log).unwrap();
+    let mut files = Files::found(&root.dir, &found);
+    let stored = files.stored_with(b"index");
+    assert!(stored.contains("read ? "));
+    assert!(!files.are_unchanged(&root.dir, &found));
+    assert!(!Stored::parse(&stored, &found).unwrap().files.are_unchanged(&root.dir, &found));
+}
+
 /// A file that grew since the look is read no further than it takes to tell.
 #[test]
 fn a_file_that_grew_is_not_read_to_its_end() {
