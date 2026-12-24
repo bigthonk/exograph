@@ -450,16 +450,77 @@ const GUIDES: [&str; 6] = [
     "site/scenarios/README.md",
 ];
 
+/// The targets of the links in Markdown prose, and the texts of its code spans. A link is
+/// `[words](target)` whole: outside a code span, where GitHub shows it as text, with the
+/// bracket that opens its words in the same paragraph, and with no `!` before that
+/// bracket, which makes a picture. It has words or a picture to select, and no link
+/// inside its words: GitHub follows the inner one and shows the outer as text. A code span
+/// is what stands between two backticks.
+fn links_and_code(prose: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let (mut links, mut code) = (BTreeSet::new(), BTreeSet::new());
+    // Where the words of each link found so far begin.
+    let mut found: Vec<usize> = Vec::new();
+    // The prose with a lone backtick where each code span stood.
+    let mut plain = String::new();
+    for (n, part) in prose.split('`').enumerate() {
+        if n % 2 == 1 {
+            code.insert(part.to_string());
+            plain.push('`');
+        } else {
+            plain.push_str(part);
+        }
+    }
+    let mut from = 0;
+    while let Some(at) = plain[from..].find("](") {
+        let close = from + at;
+        from = close + 2;
+        let Some(len) = plain[from..].find(')') else {
+            break;
+        };
+        let paragraph = plain[..close].rfind("\n\n").map_or(0, |blank| blank + 2);
+        // The bracket this one closes. The words may hold brackets of their own, as a
+        // badge does: a picture inside a link.
+        let mut inner = 0;
+        let open = plain[paragraph..close]
+            .char_indices()
+            .rev()
+            .find(|&(_, c)| {
+                match c {
+                    ']' => inner += 1,
+                    '[' if inner == 0 => return true,
+                    '[' => inner -= 1,
+                    _ => {}
+                }
+                false
+            });
+        if let Some((open, _)) = open.map(|(at, c)| (paragraph + at, c))
+            && !plain[..open].ends_with('!')
+            && !found.iter().any(|&inner| inner > open)
+        {
+            // With nothing to select it leads nowhere, and is still a link inside another.
+            found.push(open);
+            if !plain[open + 1..close].trim().is_empty() {
+                links.insert(plain[from..from + len].to_string());
+            }
+        }
+    }
+    (links, code)
+}
+
 #[test]
 fn the_links_of_the_readme_and_the_guides_lead_somewhere() {
     for rel in GUIDES {
-        let links = links_that_lead_somewhere(rel);
-        assert!(!links.is_empty(), "{rel}: no links found");
+        assert!(
+            !links_that_lead_somewhere(rel).is_empty(),
+            "{rel}: no links found"
+        );
+        let markdown = read(rel);
+        let (links, _) = links_and_code(&prose(&markdown).join("\n"));
         assert!(
             links.contains(&format!("{BASE}demo/")),
             "{rel}: missing replay"
         );
-        let text = read(rel)
+        let text = markdown
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
@@ -494,6 +555,8 @@ fn the_readme_links_to_the_live_site_and_self_hosted_quickstart() {
         .copied()
         .collect::<Vec<_>>()
         .join("\n");
+    let (links, _) = links_and_code(&opening);
+    let (_, code) = links_and_code(&lines.join("\n"));
     for target in [
         BASE,
         &format!("{BASE}scenarios/"),
@@ -501,17 +564,14 @@ fn the_readme_links_to_the_live_site_and_self_hosted_quickstart() {
         "docs/GUIDE.md#self-hosted-quickstart",
     ] {
         assert!(
-            opening.contains(&format!("]({target})")),
+            links.contains(target),
             "README opening: missing link to {target}"
         );
     }
     for dir in ["demo", "scenarios"] {
         let file = format!("site/{dir}/index.html");
         assert!(root().join(&file).is_file(), "{file} is missing");
-        assert!(
-            lines.iter().any(|line| line.contains(&format!("`{file}`"))),
-            "README: missing offline path {file}"
-        );
+        assert!(code.contains(&file), "README: missing offline path {file}");
     }
 }
 

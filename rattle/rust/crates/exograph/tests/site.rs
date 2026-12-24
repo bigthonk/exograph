@@ -545,13 +545,17 @@ fn links_and_code(prose: &str) -> (BTreeSet<String>, BTreeSet<String>) {
 #[test]
 fn the_links_of_the_readme_and_the_guides_lead_somewhere() {
     for rel in GUIDES {
-        let links = links_that_lead_somewhere(rel);
-        assert!(!links.is_empty(), "{rel}: no links found");
+        assert!(
+            !links_that_lead_somewhere(rel).is_empty(),
+            "{rel}: no links found"
+        );
+        let markdown = read(rel);
+        let (links, _) = links_and_code(&prose(&markdown).join("\n"));
         assert!(
             links.contains(&format!("{BASE}demo/")),
             "{rel}: missing replay"
         );
-        let text = read(rel)
+        let text = markdown
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")

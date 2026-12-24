@@ -179,7 +179,9 @@ To add the web UI with `serve --http <addr> --ui`, you need a
 [source build with the UI](#browse-your-memory-source-build).
 
 **1. Create a private root.** On the server, [install Exograph](#install) and Git.
-Use a dedicated account and run `mkdir -m 700 shared` in a private directory.
+Use a dedicated account. Follow the installer's `PATH` instructions for that
+account and check `exograph --version` works in the shell you'll use. Run
+`mkdir -m 700 shared` in a private directory.
 Save this as `shared/exograph.toml` (skip `init`, which sets up local clients).
 
 ```toml
@@ -255,8 +257,9 @@ call `note_append` once with these arguments.
 
 Call `read` with `{"vault":"team/platform","note":"rota.md"}` in both sessions.
 Alice should see “Handoff is Monday”. Bob should get `not_found`, so the answer
-doesn't disclose whether the note exists. A missing or revoked token instead
-gets HTTP 401. The server commits writes to each vault's Git history. To
+doesn't disclose whether the note exists. A missing or revoked token normally
+gets HTTP 401. Repeated failures can trigger rate limiting (HTTP 429).
+The server commits writes to each vault's Git history. To
 retire a test credential, find its ID with `exograph credential list --root shared`
 and run `exograph credential revoke --root shared <id>`. See the
 [transport contract](CONTRACT.md#74-credentials-and-transports) for details.
