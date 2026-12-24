@@ -16,6 +16,16 @@ unset CDPATH
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 
+# The release workflow supplies GITHUB_SHA, as for version.sh. Without the
+# revision feature the parity runner cannot identify a static Linux archive.
+# A source build can supply its commit explicitly or build without Git.
+features=ui
+revision=${EXOGRAPH_REVISION:-${GITHUB_SHA:-}}
+if [ -n "$revision" ]; then
+    export EXOGRAPH_REVISION="$revision"
+    features=ui,revision
+fi
+
 command -v npm >/dev/null 2>&1 || {
     echo "$0: building the web UI needs Node 22.12 or later, and npm is not on PATH" >&2
     exit 1
@@ -24,4 +34,4 @@ command -v npm >/dev/null 2>&1 || {
 # Named here, so that no setting of cargo's moves the target directory. As with any cargo
 # build, a target set in cargo's configuration adds its <target>/ to the path.
 cargo build --locked --manifest-path "$root/rattle/rust/Cargo.toml" --package exograph --bin exograph \
-    --features ui --target-dir "$root/rattle/rust/target" "$@"
+    --features "$features" --target-dir "$root/rattle/rust/target" "$@"
