@@ -333,6 +333,9 @@ class Texts(unittest.TestCase):
         for name, other in ((".env", "env"), ("f()", "f")):   # what belongs to a name is not of the sentence
             self.assertEqual(record.holding(found("Read %s." % name), name + "?"), [1])
             self.assertEqual(record.holding(found("Read %s." % other), name + "?"), [])
+        self.assertEqual(record.holding(note, "Juniper Thursday-Wednesday"), [])    # one word, as whitespace makes it
+        self.assertEqual(record.holding(note, "Juniper Thurs"), [])
+        self.assertEqual(record.holding(note, "  "), [])
 
     def test_a_question_is_asked_without_its_punctuation(self):
         """The original server looks for `Juniper?` as written, and finds nothing."""
@@ -345,9 +348,6 @@ class Texts(unittest.TestCase):
         for query in ("When does (Juniper) launch?", "Juniper  launch", "?"):
             record.find(Asked(), query)
         self.assertEqual(Asked.queries, ["When does Juniper launch", "Juniper  launch", "?"])
-        self.assertEqual(record.holding(note, "Juniper Thursday-Wednesday"), [])    # one word, as whitespace makes it
-        self.assertEqual(record.holding(note, "Juniper Thurs"), [])
-        self.assertEqual(record.holding(note, "  "), [])
 
     def test_a_note_too_large_for_one_answer(self):
         """A page comes truncated, with the next span, or cut at the byte cap, to be asked
