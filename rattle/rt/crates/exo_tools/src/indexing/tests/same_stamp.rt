@@ -429,14 +429,19 @@ fn only_a_note_that_was_closed_all_along_is_left_out() {
         } else {
             mode(0o000);
         }
+        let is_open = std::fs::File::open(&ledger).is_ok();
         let ours = crate::shared::notes::load(&f.dir, &f.rt_config).ok().unwrap();
         let theirs = exo_tools::notes::load(&f.dir, &f.config).unwrap();
         mine.take_notes(&f.dir, &found.0, &ours.index);
         twin.take_notes(&f.dir, &found.1, &theirs.index);
-        let is_open = ours.index.notes().len() == 2;
         assert!(!is_gone || !is_open);
+        assert_eq!(ours.index.notes().len(), if is_open { 2 } else { 1 });
         assert_eq!(mine.are_unchanged(&f.dir, &found.0), !is_gone);
         assert_eq!(twin.are_unchanged(&f.dir, &found.1), !is_gone);
+        // The same goes for the indexer, which knows them by the stored stamp.
+        let stored = mine.stored_with(b"index");
+        assert_eq!(stored, twin.stored_with(b"index"));
+        assert_eq!(stored.contains("read - "), !is_open && !is_gone);
         if is_gone {
             std::fs::rename(&aside, &ledger).unwrap();
         } else {
@@ -444,6 +449,30 @@ fn only_a_note_that_was_closed_all_along_is_left_out() {
         }
         assert_eq!(mine.are_unchanged(&f.dir, &found.0), is_open);
         assert_eq!(twin.are_unchanged(&f.dir, &found.1), is_open);
+        let ours = crate::shared::notes::Stored::parse(&stored, &found.0);
+        let theirs = exo_tools::notes::Stored::parse(&stored, &found.1);
+        assert_eq!((ours.is_some(), theirs.is_some()), (!is_gone, !is_gone));
+        if let (Some(mut ours), Some(mut theirs)) = (ours, theirs) {
+            assert_eq!(ours.files.are_unchanged(&f.dir, &found.0), is_open);
+            assert_eq!(theirs.files.are_unchanged(&f.dir, &found.1), is_open);
+        }
+    }
+
+    // One that stays closed is tried until the process has waited, and then left alone.
+    mode(0o000);
+    let is_open = std::fs::File::open(&ledger).is_ok();
+    std::thread::sleep(Duration::from_millis(4100));
+    let found = (crate::shared::notes::look(&f.dir), exo_tools::notes::look(&f.dir));
+    let mut mine = crate::shared::notes::Files::found(&f.dir, &found.0);
+    let mut twin = exo_tools::notes::Files::found(&f.dir, &found.1);
+    mine.take_notes(&f.dir, &found.0, &crate::shared::notes::load(&f.dir, &f.rt_config).ok().unwrap().index);
+    twin.take_notes(&f.dir, &found.1, &exo_tools::notes::load(&f.dir, &f.config).unwrap().index);
+    for (tried, wait) in [(1, 0), (2, 0), (3, 3100), (3, 0)] {
+        std::thread::sleep(Duration::from_millis(wait));
+        assert!(mine.are_unchanged(&f.dir, &crate::shared::notes::look(&f.dir)));
+        assert!(twin.are_unchanged(&f.dir, &exo_tools::notes::look(&f.dir)));
+        let tried = if is_open { 0 } else { tried };
+        assert_eq!((mine.reread(), twin.reread()), (tried, tried));
     }
     let _ = std::fs::remove_dir_all(&f.dir);
 }

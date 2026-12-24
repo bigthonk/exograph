@@ -318,16 +318,25 @@ fn named_file(root_dir: &Path, child: &str) -> Option<PathBuf> {
     Some(path)
 }
 
-/// The SHA-256 of a file's bytes, or `-` for one that cannot be read. A write log has no
-/// size limit, so the file is read a block at a time. One that has grown past `len`, its
-/// length at the look, is another file already, and is read no further than one byte on.
+/// The digest of a file that could not be read, for another reason than [`CLOSED`]. It is
+/// not taken for that of an unchanged file.
+const UNREAD: &str = "?";
+/// The digest of a file that may not be opened.
+const CLOSED: &str = "-";
+
+/// The SHA-256 of a file's bytes, or [`CLOSED`] or [`UNREAD`]. A write log has no size
+/// limit, so the file is read a block at a time. One that has grown past `len`, its length
+/// at the look, is another file already, and is read no further than one byte on.
 fn digest(root_dir: &Path, child: &str, len: u64) -> String {
     let mut file = match named_file(root_dir, child) {
         Some(path) => match std::fs::File::open(path) {
             Ok(file) => file.take(len.saturating_add(1)),
-            Err(_) => return String::from("-"),
+            Err(e) => {
+                let is_closed = e.kind() == std::io::ErrorKind::PermissionDenied;
+                return String::from(if is_closed { CLOSED } else { UNREAD });
+            }
         },
-        None => return String::from("-"),
+        None => return String::from(UNREAD),
     };
     let mut sum = exo_hash::Sha256::new();
     let mut block = [0u8; 8192];
@@ -337,21 +346,10 @@ fn digest(root_dir: &Path, child: &str, len: u64) -> String {
             Ok(n) => sum.update(&block[..n]),
             Err(e) => {
                 if e.kind() != std::io::ErrorKind::Interrupted {
-                    return String::from("-");
+                    return String::from(UNREAD);
                 }
             }
         }
-    }
-}
-
-/// Whether a file may not be opened.
-fn is_closed(root_dir: &Path, child: &str) -> bool {
-    match named_file(root_dir, child) {
-        Some(path) => match std::fs::File::open(path) {
-            Ok(_) => false,
-            Err(e) => e.kind() == std::io::ErrorKind::PermissionDenied,
-        },
-        None => false,
     }
 }
 
@@ -400,10 +398,10 @@ impl Files {
             match sum {
                 Some(_) => indexed = indexed.saturating_add(1),
                 None => {
-                    if !is_closed(root_dir, file.name.as_str()) {
+                    if digest(root_dir, file.name.as_str(), 0).as_str() != CLOSED {
                         is_whole = false;
                     } else if file.settled {
-                        closed.push(Held { name: file.name.clone(), len: file.len, sum: String::from("-") });
+                        closed.push(Held { name: file.name.clone(), len: file.len, sum: String::from(CLOSED) });
                     }
                 }
             }
@@ -414,7 +412,7 @@ impl Files {
         for held in &mut self.unsettled {
             match sums.get(held.name.as_str()) {
                 Some(Some(sum)) => held.sum = exo_hash::hex_encode(sum),
-                Some(None) => is_whole = is_whole && held.sum == "-",
+                Some(None) => is_whole = is_whole && held.sum.as_str() == CLOSED,
                 None => {}
             }
         }
@@ -437,7 +435,8 @@ impl Files {
         }
         for held in &self.unsettled {
             self.reread = self.reread.saturating_add(1);
-            if digest(root_dir, held.name.as_str(), held.len).as_str() != held.sum.as_str() {
+            let sum = digest(root_dir, held.name.as_str(), held.len);
+            if sum.as_str() == UNREAD || sum.as_str() != held.sum.as_str() {
                 return false;
             }
         }
@@ -450,7 +449,7 @@ impl Files {
                 }
             }
             for held in std::mem::take(&mut self.unsettled) {
-                if held.sum == "-" || young.contains(held.name.as_str()) {
+                if held.sum.as_str() == CLOSED || young.contains(held.name.as_str()) {
                     left.push(held);
                 }
             }

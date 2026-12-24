@@ -372,17 +372,38 @@ fn only_a_note_that_was_closed_all_along_is_left_out() {
         } else {
             mode(0o000);
         }
-        let loaded = load(&root.dir, &config).unwrap();
-        files.take_notes(&root.dir, &found, &loaded.index);
-        let is_open = loaded.index.notes().len() == 1;
+        let is_open = std::fs::File::open(ledger(&root)).is_ok();
         assert!(!is_gone || !is_open);
+        let loaded = load(&root.dir, &config).unwrap();
+        assert_eq!(loaded.index.notes().len(), is_open as usize);
+        files.take_notes(&root.dir, &found, &loaded.index);
         assert_eq!(files.are_unchanged(&root.dir, &found), !is_gone);
+        // The same goes for the indexer, which knows them by the stored stamp.
+        let stored = files.stored_with(b"index");
+        assert_eq!(stored.contains("read - "), !is_open && !is_gone);
+        assert_eq!(Stored::parse(&stored, &found).is_some(), !is_gone);
         if is_gone {
             std::fs::rename(&aside, ledger(&root)).unwrap();
         } else {
             mode(0o755);
         }
         assert_eq!(files.are_unchanged(&root.dir, &found), is_open);
+        if let Some(mut stored) = Stored::parse(&stored, &found) {
+            assert_eq!(stored.files.are_unchanged(&root.dir, &found), is_open);
+        }
+    }
+
+    // One that stays closed is tried until the process has waited, and then left alone.
+    mode(0o000);
+    let is_open = std::fs::File::open(ledger(&root)).is_ok();
+    std::thread::sleep(Duration::from_millis(4100));
+    let found = look(&root.dir);
+    let mut files = Files::found(&root.dir, &found);
+    files.take_notes(&root.dir, &found, &load(&root.dir, &config).unwrap().index);
+    for (tried, wait) in [(1, 0), (2, 0), (3, 3100), (3, 0)] {
+        std::thread::sleep(Duration::from_millis(wait));
+        assert!(files.are_unchanged(&root.dir, &look(&root.dir)));
+        assert_eq!(files.reread(), if is_open { 0 } else { tried });
     }
 }
 
