@@ -134,7 +134,11 @@ pub(crate) fn operator_end(src: &[u8], i: usize) -> usize {
             }
         }
         b'>' => {
-            if d == b'>' || d == b'=' { i + 2 } else { i + 1 }
+            if d == b'>' || d == b'=' {
+                i + 2
+            } else {
+                i + 1
+            }
         }
         b'=' => {
             if d == b'~' {
@@ -146,17 +150,33 @@ pub(crate) fn operator_end(src: &[u8], i: usize) -> usize {
             }
         }
         b'+' | b'-' | b'~' => {
-            if d == b'@' { i + 2 } else { i + 1 }
+            if d == b'@' {
+                i + 2
+            } else {
+                i + 1
+            }
         }
         b'.' => {
-            if d == b'.' { i + 2 } else { i }
+            if d == b'.' {
+                i + 2
+            } else {
+                i
+            }
         }
         b'&' | b'^' | b'|' | b'/' | b'%' | b'`' => i + 1,
         b'!' => {
-            if d == b'=' || d == b'~' { i + 2 } else { i + 1 }
+            if d == b'=' || d == b'~' {
+                i + 2
+            } else {
+                i + 1
+            }
         }
         b'*' => {
-            if d == b'*' { i + 2 } else { i + 1 }
+            if d == b'*' {
+                i + 2
+            } else {
+                i + 1
+            }
         }
         b'[' => {
             if d == b']' {
@@ -190,7 +210,11 @@ fn symbol_char(src: &[u8], p: usize) -> usize {
         code = (code << 6) | (at(src, p + k) & 0x3F) as u32;
     }
     let low = (code & 0xFF) as u8;
-    if low == 0 || (low < 0x80 && !is_ident_byte_c(low)) { 0 } else { len }
+    if low == 0 || (low < 0x80 && !is_ident_byte_c(low)) {
+        0
+    } else {
+        len
+    }
 }
 
 /// The scanner's own list, which unlike the grammar's lets control characters be part
@@ -270,7 +294,11 @@ pub(crate) fn char_end(src: &[u8], i: usize) -> usize {
     }
     if at(src, p) == b'-' && p + 1 < src.len() && !is_space(at(src, p + 1)) {
         p += 1 + char_len(at(src, p + 1));
-        if (at(src, p) == b'M' || at(src, p) == b'C') && at(src, p + 1) == b'-' && p + 2 < src.len() && !is_space(at(src, p + 2)) {
+        if (at(src, p) == b'M' || at(src, p) == b'C')
+            && at(src, p + 1) == b'-'
+            && p + 2 < src.len()
+            && !is_space(at(src, p + 2))
+        {
             p += 2 + char_len(at(src, p + 2));
         }
     }
@@ -284,7 +312,11 @@ pub(crate) fn number_end(src: &[u8], i: usize) -> usize {
     while p < src.len() {
         let c = src[p];
         if c.is_ascii_alphanumeric() || c == b'_' {
-            if !hex && (c == b'e' || c == b'E') && (at(src, p + 1) == b'+' || at(src, p + 1) == b'-') && at(src, p + 2).is_ascii_digit() {
+            if !hex
+                && (c == b'e' || c == b'E')
+                && (at(src, p + 1) == b'+' || at(src, p + 1) == b'-')
+                && at(src, p + 2).is_ascii_digit()
+            {
                 p += 2;
             }
             p += 1;
@@ -316,14 +348,33 @@ pub(crate) fn global_end(src: &[u8], i: usize) -> usize {
     }
     if c.is_ascii_alphabetic() || c == b'_' || c >= 0x80 {
         let mut p = i + 1;
-        while p < src.len() && (src[p].is_ascii_alphanumeric() || src[p] == b'_' || src[p] >= 0x80) {
+        while p < src.len() && (src[p].is_ascii_alphanumeric() || src[p] == b'_' || src[p] >= 0x80)
+        {
             p += 1;
         }
         return p;
     }
     if matches!(
         c,
-        b'!' | b'@' | b'&' | b'`' | b'\'' | b'+' | b'~' | b'=' | b'/' | b'\\' | b',' | b';' | b'.' | b'<' | b'>' | b'*' | b'$' | b'?' | b':' | b'"'
+        b'!' | b'@'
+            | b'&'
+            | b'`'
+            | b'\''
+            | b'+'
+            | b'~'
+            | b'='
+            | b'/'
+            | b'\\'
+            | b','
+            | b';'
+            | b'.'
+            | b'<'
+            | b'>'
+            | b'*'
+            | b'$'
+            | b'?'
+            | b':'
+            | b'"'
     ) {
         return i + 2;
     }
@@ -379,8 +430,9 @@ pub(crate) fn percent(src: &[u8], i: usize) -> Option<(Lit, usize)> {
             lit.open = b'<';
             lit.close = b'>';
         }
-        b'|' | b'!' | b'#' | b'/' | b'\\' | b'@' | b'$' | b'%' | b'^' | b'&' | b'*' | b')' | b']' | b'}' | b'>' | b'+' | b'-' | b'~' | b'`' | b','
-        | b'.' | b'?' | b':' | b';' | b'_' | b'"' | b'\'' => {
+        b'|' | b'!' | b'#' | b'/' | b'\\' | b'@' | b'$' | b'%' | b'^' | b'&' | b'*' | b')'
+        | b']' | b'}' | b'>' | b'+' | b'-' | b'~' | b'`' | b',' | b'.' | b'?' | b':' | b';'
+        | b'_' | b'"' | b'\'' => {
             lit.close = d;
         }
         _ => return None,
@@ -499,6 +551,20 @@ pub(crate) fn is_keyword(word: &[u8]) -> bool {
 pub(crate) fn ends_command(word: &[u8]) -> bool {
     matches!(
         word,
-        b"if" | b"unless" | b"while" | b"until" | b"rescue" | b"and" | b"or" | b"in" | b"then" | b"do" | b"end" | b"else" | b"elsif" | b"when" | b"ensure"
+        b"if"
+            | b"unless"
+            | b"while"
+            | b"until"
+            | b"rescue"
+            | b"and"
+            | b"or"
+            | b"in"
+            | b"then"
+            | b"do"
+            | b"end"
+            | b"else"
+            | b"elsif"
+            | b"when"
+            | b"ensure"
     )
 }

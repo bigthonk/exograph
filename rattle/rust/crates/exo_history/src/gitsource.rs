@@ -34,7 +34,11 @@ fn map_err(e: exo_git::Error) -> Error {
 
 fn person(signature: Option<exo_git::Signature>) -> Person {
     match signature {
-        Some(s) => Person { name: lossy(&s.name), email: lossy(&s.email), time: s.time },
+        Some(s) => Person {
+            name: lossy(&s.name),
+            email: lossy(&s.email),
+            time: s.time,
+        },
         None => Person::default(),
     }
 }
@@ -102,7 +106,10 @@ impl Source for RepoSource<'_> {
                 if kind == MODE_TREE || kind == MODE_GITLINK {
                     Ok(None)
                 } else {
-                    Ok(Some(FileRef { mode: entry.mode, oid: entry.oid }))
+                    Ok(Some(FileRef {
+                        mode: entry.mode,
+                        oid: entry.oid,
+                    }))
                 }
             }
             Ok(None) => Ok(None),

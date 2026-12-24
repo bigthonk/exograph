@@ -24,7 +24,11 @@ pub struct HeadKey {
 
 impl HeadKey {
     pub fn new(repo: &str, ref_name: &str, commit: Oid) -> HeadKey {
-        HeadKey { repo: repo.to_string(), ref_name: ref_name.to_string(), commit }
+        HeadKey {
+            repo: repo.to_string(),
+            ref_name: ref_name.to_string(),
+            commit,
+        }
     }
 }
 
@@ -38,7 +42,10 @@ pub struct Position {
 
 impl Position {
     pub fn at(offset: u64) -> Position {
-        Position { offset, state: None }
+        Position {
+            offset,
+            state: None,
+        }
     }
 }
 
@@ -135,7 +142,10 @@ impl CursorScope {
                 "an indexed head moved since this cursor was issued; make the call again without cursor",
             ));
         }
-        Ok(Position { offset: wire.offset, state: wire.state })
+        Ok(Position {
+            offset: wire.offset,
+            state: wire.state,
+        })
     }
 }
 
@@ -331,7 +341,11 @@ mod tests {
     #[test]
     fn a_cursor_is_checked_against_tool_arguments_and_heads() {
         let a = args(r#"{"query":"x","limit":5}"#);
-        let head = HeadKey::new("r", "refs/heads/main", oid("a70eb0895e30dc63b738ec01d29e48dbf32fcd96"));
+        let head = HeadKey::new(
+            "r",
+            "refs/heads/main",
+            oid("a70eb0895e30dc63b738ec01d29e48dbf32fcd96"),
+        );
         let scope = CursorScope::new("search", &a, std::slice::from_ref(&head));
         let cursor = scope.encode(&Position::at(7));
         assert_eq!(scope.decode(&cursor).unwrap().offset, 7);
@@ -350,11 +364,24 @@ mod tests {
         assert_eq!(other.decode(&cursor).unwrap_err().field(), Some("cursor"));
         let tool = CursorScope::new("symbol", &a, &[head]);
         assert_eq!(tool.decode(&cursor).unwrap_err().code, "invalid_argument");
-        let moved = HeadKey::new("r", "refs/heads/main", oid("4ad93fc553d17484346a7de9236846e4933aeb83"));
-        assert_eq!(CursorScope::new("search", &a, &[moved]).decode(&cursor).unwrap_err().code, "cursor_expired");
+        let moved = HeadKey::new(
+            "r",
+            "refs/heads/main",
+            oid("4ad93fc553d17484346a7de9236846e4933aeb83"),
+        );
+        assert_eq!(
+            CursorScope::new("search", &a, &[moved])
+                .decode(&cursor)
+                .unwrap_err()
+                .code,
+            "cursor_expired"
+        );
         for bad in ["", "!!!", "e30", "bm90IGpzb24"] {
             let e = scope.decode(bad).unwrap_err();
-            assert_eq!(e.message, "cursor: is not a cursor this server issued", "{bad}");
+            assert_eq!(
+                e.message, "cursor: is not a cursor this server issued",
+                "{bad}"
+            );
         }
     }
 }

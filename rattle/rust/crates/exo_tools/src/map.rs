@@ -69,7 +69,14 @@ struct Whole {
     vaults: Vec<String>,
 }
 
-const DETAIL_KEYS: [&str; 6] = ["languages", "manifests", "entry_points", "routes", "top_modules", "owners"];
+const DETAIL_KEYS: [&str; 6] = [
+    "languages",
+    "manifests",
+    "entry_points",
+    "routes",
+    "top_modules",
+    "owners",
+];
 const LANGUAGES: usize = 0;
 const MANIFESTS: usize = 1;
 const ENTRY_POINTS: usize = 2;
@@ -90,7 +97,9 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
             }
             above_repositories(ctx, &node, call.detailed())?
         }
-        Node::Repo { repo, dir } => in_repository(ctx, &node, repo, dir, given_ref, call.detailed())?,
+        Node::Repo { repo, dir } => {
+            in_repository(ctx, &node, repo, dir, given_ref, call.detailed())?
+        }
     };
     let budget = match call.u64("budget_tokens") {
         Some(budget) => budget,
@@ -155,7 +164,12 @@ fn size_of(inputs: &Inputs, oid: &Oid) -> u64 {
 }
 
 fn child_json(node: &str, kind: &str, files: u64, bytes: u64) -> Value {
-    ObjectBuilder::new().field("node", node).field("kind", kind).field("files", files).field("bytes", bytes).build()
+    ObjectBuilder::new()
+        .field("node", node)
+        .field("kind", kind)
+        .field("files", files)
+        .field("bytes", bytes)
+        .build()
 }
 
 /// The directories and files directly inside `dir` of `repo` (`""` for the top of the
@@ -211,7 +225,12 @@ fn children(inputs: &Inputs, repo: &str, dir: &str) -> Result<Vec<Value>> {
     }
     let mut out = Vec::with_capacity(found.len());
     for (name, (is_dir, files, bytes)) in &found {
-        out.push(child_json(&join(&base, name), if *is_dir { "dir" } else { "file" }, *files, *bytes));
+        out.push(child_json(
+            &join(&base, name),
+            if *is_dir { "dir" } else { "file" },
+            *files,
+            *bytes,
+        ));
     }
     Ok(out)
 }
@@ -252,7 +271,12 @@ fn languages_json(totals: BTreeMap<String, u64>) -> Vec<Value> {
     list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let mut out = Vec::with_capacity(list.len());
     for (lang, bytes) in &list {
-        out.push(ObjectBuilder::new().field("lang", lang.as_str()).field("bytes", *bytes).build());
+        out.push(
+            ObjectBuilder::new()
+                .field("lang", lang.as_str())
+                .field("bytes", *bytes)
+                .build(),
+        );
     }
     out
 }
@@ -317,7 +341,11 @@ fn routes(inputs: &Inputs, repo: &str, commit: &Oid, dir: Option<&str>) -> Vec<V
             if let Some(method) = &api.method {
                 route = route.field("method", method.as_str());
             }
-            out.push(route.field("loc", out::code_loc(repo, &file.path, commit, span, symbol)).build());
+            out.push(
+                route
+                    .field("loc", out::code_loc(repo, &file.path, commit, span, symbol))
+                    .build(),
+            );
         }
     }
     out
@@ -412,7 +440,8 @@ fn above_repositories(ctx: &mut Ctx<'_>, node: &Node, detailed: bool) -> Result<
                         if detailed {
                             add_languages(inputs, None, &mut languages);
                             manifest_list.extend(manifests(inputs, id, &commit, None));
-                            entry_points.extend(entry::entry_points(inputs, git, id, &commit, None));
+                            entry_points
+                                .extend(entry::entry_points(inputs, git, id, &commit, None));
                             route_list.extend(routes(inputs, id, &commit, None));
                         }
                     }
@@ -497,15 +526,20 @@ fn in_repository(
                 add_languages(inputs, under, &mut languages);
                 whole.detail[LANGUAGES] = Some(languages_json(languages));
                 whole.detail[MANIFESTS] = Some(manifests(inputs, repo, &commit, under));
-                whole.detail[ENTRY_POINTS] = Some(entry::entry_points(inputs, git, repo, &commit, under));
+                whole.detail[ENTRY_POINTS] =
+                    Some(entry::entry_points(inputs, git, repo, &commit, under));
                 whole.detail[ROUTES] = Some(routes(inputs, repo, &commit, under));
             }
         }
         // `HEAD` is the first tracked ref, which is what an omitted `ref` means.
-        let resolved = resolved_ref(view, head, match given_ref {
-            Some(name) => name,
-            None => "HEAD",
-        })?;
+        let resolved = resolved_ref(
+            view,
+            head,
+            match given_ref {
+                Some(name) => name,
+                None => "HEAD",
+            },
+        )?;
         whole.resolved = Some(Value::Array(vec![resolved.to_json()]));
         if detailed {
             whole.detail[TOP] = Some(top_modules(view, head, under)?);
@@ -592,7 +626,10 @@ fn cut(whole: &Whole, main: usize, detail: usize) -> Value {
     out.insert("kind", whole.kind);
     out.insert("children", first(&whole.children, main));
     out.insert("notes", first(&whole.notes, main));
-    out.insert("truncated", main < longest_main(whole) || detail < longest_detail(whole));
+    out.insert(
+        "truncated",
+        main < longest_main(whole) || detail < longest_detail(whole),
+    );
     for (key, list) in DETAIL_KEYS.iter().zip(whole.detail.iter()) {
         if let Some(list) = list {
             out.insert(*key, first(list, detail));
@@ -620,7 +657,12 @@ fn cut_to_budget(whole: &Whole, budget_tokens: u64) -> Value {
         Err(_) => usize::MAX,
     };
     let main = largest_fitting(longest_main(whole).min(most), whole, None, budget_tokens);
-    let detail = largest_fitting(longest_detail(whole).min(most), whole, Some(main), budget_tokens);
+    let detail = largest_fitting(
+        longest_detail(whole).min(most),
+        whole,
+        Some(main),
+        budget_tokens,
+    );
     cut(whole, main, detail)
 }
 
@@ -629,17 +671,31 @@ mod tests {
     use super::*;
 
     fn whole(children: usize, notes: usize, languages: Option<usize>) -> Whole {
-        let mut w = Whole { node: "h/o/r".to_string(), kind: "repo", ..Whole::default() };
+        let mut w = Whole {
+            node: "h/o/r".to_string(),
+            kind: "repo",
+            ..Whole::default()
+        };
         for i in 0..children {
-            w.children.push(child_json(&format!("h/o/r/file{i:04}"), "file", 1, 100));
+            w.children
+                .push(child_json(&format!("h/o/r/file{i:04}"), "file", 1, 100));
         }
         for i in 0..notes {
-            w.notes.push(ObjectBuilder::new().field("note", format!("n{i:04}.md")).build());
+            w.notes.push(
+                ObjectBuilder::new()
+                    .field("note", format!("n{i:04}.md"))
+                    .build(),
+            );
         }
         if let Some(n) = languages {
             let mut list = Vec::new();
             for i in 0..n {
-                list.push(ObjectBuilder::new().field("lang", format!("lang{i:03}")).field("bytes", 1u64).build());
+                list.push(
+                    ObjectBuilder::new()
+                        .field("lang", format!("lang{i:03}"))
+                        .field("bytes", 1u64)
+                        .build(),
+                );
             }
             w.detail[LANGUAGES] = Some(list);
             w.detail[ROUTES] = Some(Vec::new());
@@ -648,7 +704,10 @@ mod tests {
     }
 
     fn len(v: &Value, key: &str) -> usize {
-        v.get(key).and_then(Value::as_array).map(|a| a.len()).unwrap_or(usize::MAX)
+        v.get(key)
+            .and_then(Value::as_array)
+            .map(|a| a.len())
+            .unwrap_or(usize::MAX)
     }
 
     #[test]
@@ -659,7 +718,9 @@ mod tests {
         assert_eq!(len(&v, "languages"), 2);
         assert_eq!(len(&v, "routes"), 0);
         assert_eq!(v.get("truncated").and_then(Value::as_bool), Some(false));
-        assert!(v.get("resolved").is_none() && v.get("churn").is_none() && v.get("owners").is_none());
+        assert!(
+            v.get("resolved").is_none() && v.get("churn").is_none() && v.get("owners").is_none()
+        );
     }
 
     #[test]
@@ -683,14 +744,23 @@ mod tests {
         }
         // The fixed fields alone over the budget: every list empty, returned all the same.
         let tiny = cut_to_budget(&whole(400, 50, Some(300)), 1);
-        assert_eq!((len(&tiny, "children"), len(&tiny, "notes"), len(&tiny, "languages")), (0, 0, 0));
+        assert_eq!(
+            (
+                len(&tiny, "children"),
+                len(&tiny, "notes"),
+                len(&tiny, "languages")
+            ),
+            (0, 0, 0)
+        );
     }
 
     #[test]
     fn tokens_round_up_and_a_directory_holds_its_own_paths() {
         assert_eq!(json_tokens(&Value::from("ab")), 1);
         assert_eq!(json_tokens(&Value::from("abc")), 2);
-        assert!(in_dir("src/a.rs", Some("src")) && in_dir("src", Some("/src/")) && in_dir("x", None));
+        assert!(
+            in_dir("src/a.rs", Some("src")) && in_dir("src", Some("/src/")) && in_dir("x", None)
+        );
         assert!(!in_dir("srcs/a.rs", Some("src")) && in_dir("a", Some("")));
     }
 }

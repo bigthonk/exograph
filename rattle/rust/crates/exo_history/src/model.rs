@@ -279,7 +279,11 @@ impl Index {
             Some(row) => row.parents_end as usize,
             None => return &[],
         };
-        let start = if i == 0 { 0 } else { self.commits[i - 1].parents_end as usize };
+        let start = if i == 0 {
+            0
+        } else {
+            self.commits[i - 1].parents_end as usize
+        };
         self.parents.get(start..end).unwrap_or(&[])
     }
 
@@ -413,11 +417,17 @@ mod tests {
         assert_eq!(pool.push("src/a.rs"), Some(0));
         assert_eq!(pool.push(""), Some(1));
         assert_eq!(pool.push("\u{e9}"), Some(2));
-        assert_eq!((pool.get(0), pool.get(1), pool.get(2)), ("src/a.rs", "", "\u{e9}"));
+        assert_eq!(
+            (pool.get(0), pool.get(1), pool.get(2)),
+            ("src/a.rs", "", "\u{e9}")
+        );
         assert_eq!(pool.get(3), "");
         assert_eq!(pool.len(), 3);
         // A pool whose offsets lie gives empty strings, never a panic.
-        let broken = Strings { bytes: vec![0xff, b'a'], ends: vec![9, 1, 2] };
+        let broken = Strings {
+            bytes: vec![0xff, b'a'],
+            ends: vec![9, 1, 2],
+        };
         assert_eq!((broken.get(0), broken.get(1), broken.get(2)), ("", "", "a"));
     }
 

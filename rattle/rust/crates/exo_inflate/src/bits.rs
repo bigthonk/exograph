@@ -14,7 +14,11 @@ pub struct Bits {
 impl Bits {
     /// At the start of the byte `at`.
     pub fn at(at: usize) -> Bits {
-        Bits { word: 0, count: 0, next: at }
+        Bits {
+            word: 0,
+            count: 0,
+            next: at,
+        }
     }
 
     /// Loads whole bytes while there is room and input. Afterwards at least 57 bits are

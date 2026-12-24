@@ -22,8 +22,16 @@ use exo_regex::Regex;
 use crate::error::ToolError;
 
 /// The eight tools, in the contract's order. `note_append` is the only write.
-pub const TOOL_NAMES: [&str; 8] =
-    ["search", "read", "symbol", "map", "history", "links", "note_append", "status"];
+pub const TOOL_NAMES: [&str; 8] = [
+    "search",
+    "read",
+    "symbol",
+    "map",
+    "history",
+    "links",
+    "note_append",
+    "status",
+];
 
 /// How deep `$defs` may refer to each other, and so how deep a loaded schema is.
 pub const MAX_SCHEMA_DEPTH: usize = 32;
@@ -71,7 +79,11 @@ impl Catalog {
         let Some(tools) = file.get("tools").and_then(Value::as_object) else {
             return Err(internal("tools-v2.json has no tools".to_string()));
         };
-        let mut catalog = Catalog { defs: Vec::new(), patterns: Vec::new(), listed: Value::Null };
+        let mut catalog = Catalog {
+            defs: Vec::new(),
+            patterns: Vec::new(),
+            listed: Value::Null,
+        };
         for name in names {
             let Some(tool) = tools.get(name) else {
                 return Err(internal(format!("tools-v2.json has no tool {name}")));
@@ -83,11 +95,17 @@ impl Catalog {
             input_schema.sort_all_keys();
             catalog.lint(&input_schema, name)?;
             if !input_schema.is_object() {
-                return Err(internal(format!("the input schema of {name} is not an object")));
+                return Err(internal(format!(
+                    "the input schema of {name} is not an object"
+                )));
             }
             catalog.defs.push(ToolDef {
                 name: (*name).to_string(),
-                description: tool.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
+                description: tool
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 annotations: tool.get("annotations").cloned().unwrap_or(Value::Null),
                 input_schema,
             });
@@ -212,7 +230,13 @@ impl Catalog {
         Ok(())
     }
 
-    fn walk(&self, schema: &Value, value: &Value, path: &str, depth: usize) -> Result<Value, ToolError> {
+    fn walk(
+        &self,
+        schema: &Value,
+        value: &Value,
+        path: &str,
+        depth: usize,
+    ) -> Result<Value, ToolError> {
         if depth > MAX_SCHEMA_DEPTH {
             return Err(internal("the schema is nested too deeply".to_string()));
         }
@@ -333,8 +357,10 @@ impl Catalog {
                     return Err(fail("must be an object"));
                 };
                 let no_properties = Map::new();
-                let properties =
-                    schema.get("properties").and_then(Value::as_object).unwrap_or(&no_properties);
+                let properties = schema
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .unwrap_or(&no_properties);
                 if let Some(required) = schema.get("required").and_then(Value::as_array) {
                     for name in required {
                         if let Some(name) = name.as_str()
@@ -348,7 +374,8 @@ impl Catalog {
                 // order the caller wrote the keys in.
                 let mut keys: Vec<&str> = map.keys().collect();
                 keys.sort_unstable();
-                let closed = schema.get("additionalProperties").and_then(Value::as_bool) == Some(false);
+                let closed =
+                    schema.get("additionalProperties").and_then(Value::as_bool) == Some(false);
                 let mut out = Map::new();
                 for key in keys {
                     let Some(child) = map.get(key) else {
@@ -357,7 +384,8 @@ impl Catalog {
                     match properties.get(key) {
                         Some(child_schema) => {
                             let at = child_path(path, key);
-                            let walked = self.walk(child_schema, child, &at, depth.saturating_add(1))?;
+                            let walked =
+                                self.walk(child_schema, child, &at, depth.saturating_add(1))?;
                             out.insert(key, walked);
                         }
                         None => {
@@ -366,7 +394,10 @@ impl Catalog {
                                 known.sort_unstable();
                                 return Err(ToolError::invalid(
                                     &child_path(path, key),
-                                    &format!("is not a known parameter; the parameters are: {}", known.join(", ")),
+                                    &format!(
+                                        "is not a known parameter; the parameters are: {}",
+                                        known.join(", ")
+                                    ),
                                 ));
                             }
                             out.insert(key, child.clone());
@@ -412,7 +443,9 @@ impl Catalog {
 fn compile(pattern: &str) -> Result<Regex, ToolError> {
     match Regex::new(pattern) {
         Ok(regex) => Ok(regex),
-        Err(e) => Err(internal(format!("schema pattern {pattern:?} does not compile: {e}"))),
+        Err(e) => Err(internal(format!(
+            "schema pattern {pattern:?} does not compile: {e}"
+        ))),
     }
 }
 
@@ -421,14 +454,18 @@ fn compile(pattern: &str) -> Result<Regex, ToolError> {
 /// definition's.
 pub fn inline_refs(value: &Value, defs: &Map, depth: usize) -> Result<Value, ToolError> {
     if depth > MAX_SCHEMA_DEPTH {
-        return Err(internal("tools-v2.json: $defs refer to each other in a loop".to_string()));
+        return Err(internal(
+            "tools-v2.json: $defs refer to each other in a loop".to_string(),
+        ));
     }
     Ok(match value {
         Value::Object(map) => {
             let mut out = Map::new();
             if let Some(reference) = map.get("$ref") {
                 let Some(name) = reference.as_str().and_then(|r| r.strip_prefix("#/$defs/")) else {
-                    return Err(internal(format!("tools-v2.json: unsupported $ref {reference}")));
+                    return Err(internal(format!(
+                        "tools-v2.json: unsupported $ref {reference}"
+                    )));
                 };
                 let Some(def) = defs.get(name) else {
                     return Err(internal(format!("tools-v2.json: no definition {name}")));
@@ -439,7 +476,10 @@ pub fn inline_refs(value: &Value, defs: &Map, depth: usize) -> Result<Value, Too
             }
             for (key, child) in map.entries() {
                 if key != "$ref" {
-                    out.insert(key.clone(), inline_refs(child, defs, depth.saturating_add(1))?);
+                    out.insert(
+                        key.clone(),
+                        inline_refs(child, defs, depth.saturating_add(1))?,
+                    );
                 }
             }
             Value::Object(out)
@@ -513,7 +553,10 @@ fn announced(def: &ToolDef) -> Result<Value, ToolError> {
         .field("inputSchema", served(&def.input_schema));
     if !def.annotations.is_null() {
         let Some(given) = def.annotations.as_object() else {
-            return Err(internal(format!("the annotations of {} are not an object", def.name)));
+            return Err(internal(format!(
+                "the annotations of {} are not an object",
+                def.name
+            )));
         };
         let mut hints = Map::new();
         if let Some(title) = given.get("title")
@@ -527,13 +570,23 @@ fn announced(def: &ToolDef) -> Result<Value, ToolError> {
             }
             hints.insert("title", title.clone());
         }
-        for key in ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] {
+        for key in [
+            "readOnlyHint",
+            "destructiveHint",
+            "idempotentHint",
+            "openWorldHint",
+        ] {
             match given.get(key) {
                 None | Some(Value::Null) => {}
                 Some(Value::Bool(hint)) => {
                     hints.insert(key, *hint);
                 }
-                Some(_) => return Err(internal(format!("{key} of {} is not true or false", def.name))),
+                Some(_) => {
+                    return Err(internal(format!(
+                        "{key} of {} is not true or false",
+                        def.name
+                    )));
+                }
             }
         }
         tool = tool.field("annotations", Value::Object(hints));
@@ -589,7 +642,11 @@ fn as_integer(value: &Value) -> Option<i64> {
         return None; // over i64::MAX
     }
     let f = number.as_f64();
-    if f.fract() == 0.0 && f.abs() <= EXACT { Some(f as i64) } else { None }
+    if f.fract() == 0.0 && f.abs() <= EXACT {
+        Some(f as i64)
+    } else {
+        None
+    }
 }
 
 /// The JSON text of `value` with the keys of every object sorted: equal values give the

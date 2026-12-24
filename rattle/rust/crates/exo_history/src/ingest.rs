@@ -45,7 +45,9 @@ pub struct RefStats {
 }
 
 fn too_many(what: &str) -> Error {
-    Error::Internal(format!("the history index cannot number more than 2^32 {what}"))
+    Error::Internal(format!(
+        "the history index cannot number more than 2^32 {what}"
+    ))
 }
 
 /// A string pool being added to.
@@ -127,7 +129,16 @@ impl<'a, S: Source, E: Extractor> Ingest<'a, S, E> {
         }
         let pool = Pool::of(&index.strings);
         let contents = Contents::new(index.max_text_bytes);
-        Ingest { index, source, extract, contents, known, pool, symkeys, skipped: 0 }
+        Ingest {
+            index,
+            source,
+            extract,
+            contents,
+            known,
+            pool,
+            symkeys,
+            skipped: 0,
+        }
     }
 
     /// Makes sure `oid` and all its ancestors have rows, and returns its number.
@@ -243,7 +254,9 @@ impl<'a, S: Source, E: Extractor> Ingest<'a, S, E> {
                 }
             }
             last_path = Some(path);
-            let delta = self.contents.delta(self.source, change, Some(&mut *self.extract))?;
+            let delta = self
+                .contents
+                .delta(self.source, change, Some(&mut *self.extract))?;
             self.index.changes.push(ChangeRow {
                 commit: seq,
                 path,
@@ -256,7 +269,11 @@ impl<'a, S: Source, E: Extractor> Ingest<'a, S, E> {
                 let qname = self.intern(qname)?;
                 let kind = self.intern(kind)?;
                 let key = self.symkey(SymKey { path, qname, kind })?;
-                touched.push(TouchRow { commit: seq, key, touch: *touch });
+                touched.push(TouchRow {
+                    commit: seq,
+                    key,
+                    touch: *touch,
+                });
             }
         }
         touched.sort_by(|a, b| a.key.cmp(&b.key));
@@ -265,8 +282,13 @@ impl<'a, S: Source, E: Extractor> Ingest<'a, S, E> {
         }
         let signals = parse_trailers(&info.message);
         for ord in 0..signals.len() {
-            let row =
-                contrib_row(&mut self.pool, &mut self.index.strings, seq, ord as u32, &signals[ord])?;
+            let row = contrib_row(
+                &mut self.pool,
+                &mut self.index.strings,
+                seq,
+                ord as u32,
+                &signals[ord],
+            )?;
             self.index.contribs.push(row);
         }
         self.known.insert(info.oid, seq);
@@ -275,7 +297,11 @@ impl<'a, S: Source, E: Extractor> Ingest<'a, S, E> {
 }
 
 /// Merges `fresh` into `sorted`; both are ascending by `cmp`.
-fn merge_sorted<F: Fn(u32, u32) -> core::cmp::Ordering>(sorted: &[u32], fresh: &[u32], cmp: F) -> Vec<u32> {
+fn merge_sorted<F: Fn(u32, u32) -> core::cmp::Ordering>(
+    sorted: &[u32],
+    fresh: &[u32],
+    cmp: F,
+) -> Vec<u32> {
     let mut out = Vec::with_capacity(sorted.len() + fresh.len());
     let mut i = 0;
     let mut j = 0;
@@ -303,8 +329,9 @@ fn merge_lookups(index: &mut Index, commits_before: usize, keys_before: usize) {
     {
         let commits = &index.commits;
         fresh.sort_by(|a, b| commits[*a as usize].oid.cmp(&commits[*b as usize].oid));
-        index.by_oid =
-            merge_sorted(&index.by_oid, &fresh, |a, b| commits[a as usize].oid.cmp(&commits[b as usize].oid));
+        index.by_oid = merge_sorted(&index.by_oid, &fresh, |a, b| {
+            commits[a as usize].oid.cmp(&commits[b as usize].oid)
+        });
     }
     let mut fresh: Vec<u32> = Vec::new();
     for id in keys_before..index.symkeys.len() {
@@ -312,7 +339,9 @@ fn merge_lookups(index: &mut Index, commits_before: usize, keys_before: usize) {
     }
     let merged = {
         let view: &Index = index;
-        fresh.sort_by(|a, b| view.cmp_symkeys(&view.symkeys[*a as usize], &view.symkeys[*b as usize]));
+        fresh.sort_by(|a, b| {
+            view.cmp_symkeys(&view.symkeys[*a as usize], &view.symkeys[*b as usize])
+        });
         merge_sorted(&view.symkeys_sorted, &fresh, |a, b| {
             view.cmp_symkeys(&view.symkeys[a as usize], &view.symkeys[b as usize])
         })
@@ -327,7 +356,12 @@ pub fn build<S: Source, E: Extractor>(
     head: &Oid,
     max_text_bytes: u64,
 ) -> Result<(Index, RefStats)> {
-    extend(Index::new(max_text_bytes, extract.tag()), source, extract, head)
+    extend(
+        Index::new(max_text_bytes, extract.tag()),
+        source,
+        extract,
+        head,
+    )
 }
 
 /// Brings an index up to `new_head`: the commits the new head reaches and the index
@@ -345,7 +379,11 @@ pub fn extend<S: Source, E: Extractor>(
     if index.extractor != extract.tag() {
         return Err(Error::invalid(
             "extractor",
-            format!("the index was built with extractor {}, not {}", index.extractor, extract.tag()),
+            format!(
+                "the index was built with extractor {}, not {}",
+                index.extractor,
+                extract.tag()
+            ),
         ));
     }
     let tip = index.head();
@@ -382,7 +420,14 @@ pub fn extend<S: Source, E: Extractor>(
     merge_lookups(&mut index, commits_before, keys_before);
     sync_notes(&mut index, source, commits_before)?;
     let commits = (index.commits.len() - commits_before) as u64;
-    Ok((index, RefStats { commits, rewritten, skipped }))
+    Ok((
+        index,
+        RefStats {
+            commits,
+            rewritten,
+            skipped,
+        },
+    ))
 }
 
 fn read_note<S: Source>(source: &mut S, blob: &Oid) -> Result<ParsedNote> {
@@ -468,7 +513,13 @@ fn sync_notes<S: Source>(index: &mut Index, source: &mut S, first_new: usize) ->
         let base = index.trailers_of(seq).len() as u32;
         for offset in 0..note.contribs.len() {
             let ord = base.saturating_add(offset as u32);
-            let row = contrib_row(&mut pool, &mut index.notes.strings, seq, ord, &note.contribs[offset])?;
+            let row = contrib_row(
+                &mut pool,
+                &mut index.notes.strings,
+                seq,
+                ord,
+                &note.contribs[offset],
+            )?;
             index.notes.contribs.push(row);
         }
         for range in &note.ranges {

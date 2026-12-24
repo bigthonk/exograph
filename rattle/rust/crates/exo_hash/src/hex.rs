@@ -135,8 +135,24 @@ mod tests {
     #[test]
     fn rejects_hostile_strings() {
         for bad in [
-            "0", "abc", "0x00", " 00", "00 ", "00\n", "+1", "-1", "0g", "g0", "A0", "0A", "é",
-            "éé", "00é", "\u{ff10}\u{ff10}", "\0\0", "0\u{0}",
+            "0",
+            "abc",
+            "0x00",
+            " 00",
+            "00 ",
+            "00\n",
+            "+1",
+            "-1",
+            "0g",
+            "g0",
+            "A0",
+            "0A",
+            "é",
+            "éé",
+            "00é",
+            "\u{ff10}\u{ff10}",
+            "\0\0",
+            "0\u{0}",
         ] {
             assert_eq!(hex_decode(bad), None, "{bad:?}");
             assert_eq!(hex_decode_array::<1>(bad), None, "{bad:?}");

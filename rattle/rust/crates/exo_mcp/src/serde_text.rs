@@ -210,10 +210,15 @@ impl Reader<'_> {
             match self.next() {
                 None => return Scan::Bad(self.here(EOF_STRING)),
                 Some(b'"') => {
-                    let body = self.text.get(start..self.at.saturating_sub(1)).unwrap_or(&[]);
+                    let body = self
+                        .text
+                        .get(start..self.at.saturating_sub(1))
+                        .unwrap_or(&[]);
                     if std::str::from_utf8(body).is_err() {
                         // serde_json finds this before it steps over the quote.
-                        return Scan::Bad(self.located("invalid unicode code point", self.at.saturating_sub(1)));
+                        return Scan::Bad(
+                            self.located("invalid unicode code point", self.at.saturating_sub(1)),
+                        );
                     }
                     return Scan::Good;
                 }
@@ -224,9 +229,9 @@ impl Reader<'_> {
                 }
                 Some(byte) => {
                     if byte < 0x20 {
-                        return Scan::Bad(
-                            self.here("control character (\\u0000-\\u001F) found while parsing a string"),
-                        );
+                        return Scan::Bad(self.here(
+                            "control character (\\u0000-\\u001F) found while parsing a string",
+                        ));
                     }
                 }
             }
@@ -295,7 +300,10 @@ pub fn error_text(text: &[u8]) -> Option<String> {
                     return Some(reader.ahead("recursion limit exceeded"));
                 }
                 reader.eat();
-                open.push(Open { object: first == b'{', first: true });
+                open.push(Open {
+                    object: first == b'{',
+                    first: true,
+                });
                 Scan::Good
             }
             _ => return Some(reader.ahead("expected value")),

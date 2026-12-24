@@ -56,10 +56,19 @@ fn content(line: &[u8]) -> &[u8] {
 /// An empty line is skipped. Text that is not JSON is dropped without an answer, since
 /// there is no id to answer to. JSON that is not a message is answered with `-32600`
 /// and no id, unless it looks like a notification outside MCP, which is dropped.
-pub fn on_line<T: Tools>(state: Session, line: &[u8], caller: Option<&Caller>, tools: &mut T) -> LineStep {
+pub fn on_line<T: Tools>(
+    state: Session,
+    line: &[u8],
+    caller: Option<&Caller>,
+    tools: &mut T,
+) -> LineStep {
     let line = content(line);
     if line.is_empty() {
-        return LineStep { state, out: Vec::new(), fatal: None };
+        return LineStep {
+            state,
+            out: Vec::new(),
+            fatal: None,
+        };
     }
     match jsonrpc::decode(line) {
         Ok(message) => {
@@ -68,14 +77,30 @@ pub fn on_line<T: Tools>(state: Session, line: &[u8], caller: Option<&Caller>, t
             for message in &step.out {
                 out.push(message.to_json());
             }
-            LineStep { state: step.state, out, fatal: step.fatal }
+            LineStep {
+                state: step.state,
+                out,
+                fatal: step.fatal,
+            }
         }
-        Err(DecodeError::Syntax(_)) | Err(DecodeError::Shape { ignorable: true, .. }) => {
-            LineStep { state, out: Vec::new(), fatal: None }
-        }
-        Err(DecodeError::Shape { ignorable: false, .. }) | Err(DecodeError::ShapeThenMore) => {
+        Err(DecodeError::Syntax(_))
+        | Err(DecodeError::Shape {
+            ignorable: true, ..
+        }) => LineStep {
+            state,
+            out: Vec::new(),
+            fatal: None,
+        },
+        Err(DecodeError::Shape {
+            ignorable: false, ..
+        })
+        | Err(DecodeError::ShapeThenMore) => {
             let refusal = Outgoing::error(None, INVALID_REQUEST, "Invalid request");
-            LineStep { state, out: vec![refusal.to_json()], fatal: None }
+            LineStep {
+                state,
+                out: vec![refusal.to_json()],
+                fatal: None,
+            }
         }
     }
 }
@@ -107,7 +132,12 @@ pub struct LineReader<R: Read> {
 
 impl<R: Read> LineReader<R> {
     pub fn new(input: R, max: usize) -> LineReader<R> {
-        LineReader { input, max, pending: Vec::new(), at: 0 }
+        LineReader {
+            input,
+            max,
+            pending: Vec::new(),
+            at: 0,
+        }
     }
 
     /// Reads more input. `Ok(false)` at the end of the input.
@@ -121,7 +151,8 @@ impl<R: Read> LineReader<R> {
             match self.input.read(&mut chunk) {
                 Ok(0) => return Ok(false),
                 Ok(n) => {
-                    self.pending.extend_from_slice(chunk.get(..n).unwrap_or(&[]));
+                    self.pending
+                        .extend_from_slice(chunk.get(..n).unwrap_or(&[]));
                     return Ok(true);
                 }
                 Err(e) => {
@@ -165,7 +196,11 @@ impl<R: Read> LineReader<R> {
             }
             self.at = self.at.saturating_add(take);
             if newline.is_some() {
-                return if too_long { Line::TooLong } else { Line::Whole(line) };
+                return if too_long {
+                    Line::TooLong
+                } else {
+                    Line::Whole(line)
+                };
             }
         }
     }
@@ -203,7 +238,10 @@ pub fn serve_with<R: Read, W: Write, L: Write, T: Tools>(
         let line = match reader.next() {
             Line::Whole(line) => line,
             Line::TooLong => {
-                let _ = writeln!(log, "an incoming line was longer than {max_line} bytes and was dropped");
+                let _ = writeln!(
+                    log,
+                    "an incoming line was longer than {max_line} bytes and was dropped"
+                );
                 continue;
             }
             Line::End => return End::Closed,

@@ -24,7 +24,11 @@ pub struct ToolError {
 impl ToolError {
     /// An error with a code and the message as a client reads it.
     pub fn new(code: &str, message: &str) -> ToolError {
-        ToolError { code: code.to_string(), message: message.to_string(), extra: Map::new() }
+        ToolError {
+            code: code.to_string(),
+            message: message.to_string(),
+            extra: Map::new(),
+        }
     }
 
     /// The same error with one more member.
@@ -35,7 +39,8 @@ impl ToolError {
 
     /// `invalid_argument` naming `field`; the message reads `field: message`.
     pub fn invalid(field: &str, message: &str) -> ToolError {
-        let mut text = String::with_capacity(field.len().saturating_add(message.len()).saturating_add(2));
+        let mut text =
+            String::with_capacity(field.len().saturating_add(message.len()).saturating_add(2));
         text.push_str(field);
         text.push_str(": ");
         text.push_str(message);
@@ -71,7 +76,9 @@ impl ToolError {
         for (key, value) in self.extra.entries() {
             error.insert(key.clone(), value.clone());
         }
-        let mut body = ObjectBuilder::new().field("error", Value::Object(error)).build();
+        let mut body = ObjectBuilder::new()
+            .field("error", Value::Object(error))
+            .build();
         body.sort_all_keys();
         bound_error(&mut body, ANSWER_MAX_BYTES);
         body
@@ -109,7 +116,9 @@ fn bound_error(body: &mut Value, cap: usize) {
     if over == 0 {
         return;
     }
-    if let Some(Value::Array(candidates)) = body.get_mut("error").and_then(|e| e.get_mut("candidates")) {
+    if let Some(Value::Array(candidates)) =
+        body.get_mut("error").and_then(|e| e.get_mut("candidates"))
+    {
         while over > 0 {
             match candidates.pop() {
                 Some(gone) => over = over.saturating_sub(size(&gone).saturating_add(1)),

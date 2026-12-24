@@ -81,7 +81,11 @@ fn span_of(sym: &SymFact) -> SymSpan {
 /// name, else its first line.
 pub fn definition_line(sym: &SymSpan, lines: &[&str]) -> u32 {
     let scan_end = sym.start_line.saturating_add(DEFINITION_SCAN_LINES - 1);
-    let last = if sym.end_line < scan_end { sym.end_line } else { scan_end };
+    let last = if sym.end_line < scan_end {
+        sym.end_line
+    } else {
+        scan_end
+    };
     if sym.name.is_empty() {
         return sym.start_line;
     }
@@ -156,7 +160,13 @@ pub fn annotate(
         }
         let mut lines: Vec<FileLine> = Vec::with_capacity(found.len());
         for m in found {
-            lines.push(FileLine { line: m.line, terms: m.terms, def: None, named: false, symbol: None });
+            lines.push(FileLine {
+                line: m.line,
+                terms: m.terms,
+                def: None,
+                named: false,
+                symbol: None,
+            });
         }
         return (lines, Vec::new());
     }
@@ -197,7 +207,13 @@ pub fn annotate(
             used_set.insert(i);
         }
         lines.push((
-            FileLine { line: m.line, terms: m.terms, def: None, named, symbol: None },
+            FileLine {
+                line: m.line,
+                terms: m.terms,
+                def: None,
+                named,
+                symbol: None,
+            },
             def,
             symbol,
         ));
@@ -260,13 +276,20 @@ pub fn collect<S: Source, B: BlobSource>(
     let requirement = plan(&query.pattern);
     let candidates = match index.text.candidates(&requirement) {
         Ok(candidates) => candidates,
-        Err(error) => return Err(SearchError::internal(format!("the text index could not be read: {error:?}"))),
+        Err(error) => {
+            return Err(SearchError::internal(format!(
+                "the text index could not be read: {error:?}"
+            )));
+        }
     };
     let glob = match &query.path {
         Some(path) => Some(PathGlob::new(path)),
         None => None,
     };
-    let mut stats = SearchStats { fallback: candidates.is_none(), ..SearchStats::default() };
+    let mut stats = SearchStats {
+        fallback: candidates.is_none(),
+        ..SearchStats::default()
+    };
     let inputs = &index.inputs;
 
     // One content may sit at several paths: it is read and checked once. `places`
@@ -319,7 +342,9 @@ pub fn collect<S: Source, B: BlobSource>(
                     Some(file) => file.path.as_str(),
                     None => "",
                 };
-                return Err(SearchError::internal(format!("{path} could not be read: {message}")));
+                return Err(SearchError::internal(format!(
+                    "{path} could not be read: {message}"
+                )));
             }
         };
         let text = match core::str::from_utf8(&bytes) {
@@ -380,7 +405,11 @@ pub fn collect<S: Source, B: BlobSource>(
     }
     stats.matched_files = files.len() as u64;
     Ok(Found {
-        search: CodeSearch { repo: index.repo.clone(), terms: matcher.terms(), files },
+        search: CodeSearch {
+            repo: index.repo.clone(),
+            terms: matcher.terms(),
+            files,
+        },
         blobs,
         commit: index.commit,
         stats,

@@ -20,7 +20,10 @@ use exo_json::{Map, ObjectBuilder, Value};
 use exo_mcp::ToolError;
 use exo_vault::model::Provenance;
 use exo_write::store::Root;
-use exo_write::{AppendRequest, AppendResult, Author, Clock, NewObservation, NewRelation, NewSource, ReadSet, Writer};
+use exo_write::{
+    AppendRequest, AppendResult, Author, Clock, NewObservation, NewRelation, NewSource, ReadSet,
+    Writer,
+};
 
 use crate::Ctx;
 use crate::call::Call;
@@ -51,7 +54,15 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
     };
     let mut git = exo_write::GitSkeleton;
     let mut random = exo_access::OsRandom;
-    let outcome = exo_write::append(&root, &writer, &request, &ctx.reads.read_set, call.detailed(), &mut git, &mut random);
+    let outcome = exo_write::append(
+        &root,
+        &writer,
+        &request,
+        &ctx.reads.read_set,
+        call.detailed(),
+        &mut git,
+        &mut random,
+    );
     match outcome {
         Ok(result) => {
             *ctx.writes = seq;
@@ -92,7 +103,10 @@ fn text_of(map: &Map, key: &str) -> Option<String> {
 fn required(map: &Map, key: &str, at: &str) -> Result<String> {
     match text_of(map, key) {
         Some(text) => Ok(text),
-        None => Err(invalid("arguments", &format!("{at} needs a string `{key}`"))),
+        None => Err(invalid(
+            "arguments",
+            &format!("{at} needs a string `{key}`"),
+        )),
     }
 }
 
@@ -113,7 +127,12 @@ pub fn read_request(args: &Map) -> Result<AppendRequest> {
         };
         let provenance = match Provenance::parse(&required(map, "provenance", "an observation")?) {
             Some(provenance) => provenance,
-            None => return Err(invalid("arguments", "provenance is stated, inferred or hunch")),
+            None => {
+                return Err(invalid(
+                    "arguments",
+                    "provenance is stated, inferred or hunch",
+                ));
+            }
         };
         let mut sources = Vec::new();
         for source in items(map, "sources") {
@@ -121,7 +140,10 @@ pub fn read_request(args: &Map) -> Result<AppendRequest> {
                 Value::Object(source) => source,
                 _ => return Err(invalid("arguments", "a source is not an object")),
             };
-            sources.push(NewSource { title: required(source, "title", "a source")?, at: text_of(source, "at") });
+            sources.push(NewSource {
+                title: required(source, "title", "a source")?,
+                at: text_of(source, "at"),
+            });
         }
         observations.push(NewObservation {
             category: required(map, "category", "an observation")?,
@@ -166,11 +188,14 @@ pub fn write_error(error: &exo_write::Error) -> ToolError {
     match error {
         exo_write::Error::InvalidArgument { field, message } => invalid(field, message),
         exo_write::Error::StaleChecksum { checksum, .. } => {
-            ToolError::new("stale_checksum", &error.to_string()).with("checksum", Value::from(checksum.as_str()))
+            ToolError::new("stale_checksum", &error.to_string())
+                .with("checksum", Value::from(checksum.as_str()))
         }
-        exo_write::Error::InvalidLine { index, reason } => ToolError::new("invalid_line", &error.to_string())
-            .with("index", Value::from(*index as u64))
-            .with("reason", Value::from(reason.as_str())),
+        exo_write::Error::InvalidLine { index, reason } => {
+            ToolError::new("invalid_line", &error.to_string())
+                .with("index", Value::from(*index as u64))
+                .with("reason", Value::from(reason.as_str()))
+        }
         // `Display` of the rest is the whole message, `internal: ` and the like
         // included.
         other => ToolError::new(other.code(), &other.to_string()),
@@ -235,7 +260,9 @@ fn number_is_free_in(writes_dir: &Path, session: &str, seq: u32) -> bool {
             Err(e) => {
                 // No file of this session in that month, or an entry that is not a
                 // directory at all.
-                if e.kind() == std::io::ErrorKind::NotFound || e.kind() == std::io::ErrorKind::NotADirectory {
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || e.kind() == std::io::ErrorKind::NotADirectory
+                {
                     continue;
                 }
                 return false;
@@ -311,7 +338,11 @@ pub fn read_set_json(read_set: &ReadSet) -> Value {
         if !note.vault.is_empty() {
             one = one.field("vault", note.vault.as_str());
         }
-        notes.push(one.field("path", note.path.as_str()).field("checksum", note.checksum.as_str()).build());
+        notes.push(
+            one.field("path", note.path.as_str())
+                .field("checksum", note.checksum.as_str())
+                .build(),
+        );
     }
     let mut tools = Map::new();
     for (tool, count) in &read_set.tools {
@@ -328,7 +359,12 @@ pub fn read_set_json(read_set: &ReadSet) -> Value {
 pub fn result_json(result: &AppendResult) -> Value {
     let mut written = Vec::with_capacity(result.written.len());
     for line in &result.written {
-        written.push(ObjectBuilder::new().field("line", line.line).field("line_id", line.line_id.as_str()).build());
+        written.push(
+            ObjectBuilder::new()
+                .field("line", line.line)
+                .field("line_id", line.line_id.as_str())
+                .build(),
+        );
     }
     let mut out = ObjectBuilder::new()
         .field("vault", result.vault.as_str())
@@ -376,26 +412,43 @@ mod tests {
         assert_eq!(obs.sources[1].at, None);
         assert_eq!(obs.effective_to.as_deref(), Some("2026-02"));
         assert_eq!(request.relations[0].target, "B");
-        assert_eq!(read_request(&args(r#"{"observations":[]}"#)).unwrap_err().field(), Some("arguments"));
+        assert_eq!(
+            read_request(&args(r#"{"observations":[]}"#))
+                .unwrap_err()
+                .field(),
+            Some("arguments")
+        );
     }
 
     #[test]
     fn errors_keep_their_members() {
-        let stale = exo_write::Error::StaleChecksum { checksum: "sha256:ab".to_string(), message: "moved".to_string() };
+        let stale = exo_write::Error::StaleChecksum {
+            checksum: "sha256:ab".to_string(),
+            message: "moved".to_string(),
+        };
         let e = write_error(&stale);
         assert_eq!(e.code, "stale_checksum");
         assert_eq!(e.message, "moved");
-        assert_eq!(e.extra.get("checksum").and_then(Value::as_str), Some("sha256:ab"));
+        assert_eq!(
+            e.extra.get("checksum").and_then(Value::as_str),
+            Some("sha256:ab")
+        );
         let line = write_error(&exo_write::Error::invalid_line(2, "too long".to_string()));
         assert_eq!(line.code, "invalid_line");
         assert_eq!(line.message, "line 2: too long");
         assert_eq!(line.extra.get("index").and_then(Value::as_u64), Some(2));
-        assert_eq!(write_error(&exo_write::Error::internal("x".to_string())).message, "internal: x");
+        assert_eq!(
+            write_error(&exo_write::Error::internal("x".to_string())).message,
+            "internal: x"
+        );
     }
 
     #[test]
     fn a_missing_note_is_not_found_not_a_missing_title() {
-        let mut request = AppendRequest { note: "n.md".to_string(), ..AppendRequest::default() };
+        let mut request = AppendRequest {
+            note: "n.md".to_string(),
+            ..AppendRequest::default()
+        };
         let error = exo_write::Error::invalid("title", "give a title to create it".to_string());
         assert_eq!(for_the_caller(&error, &request).code, "invalid_argument");
         request.expected_checksum = Some("sha256:00".to_string());

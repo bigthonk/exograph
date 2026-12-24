@@ -89,11 +89,26 @@ fn the_reference_fixture() {
 #[test]
 fn syntax_errors_keep_what_was_read() {
     let cases = [
-        ("class Ok { void m() {} }\nclass Broken { void n( {\n", "Ok.m"),
-        ("class Ok { int a; }\nclass B { String s = \"never closed\n  void after() {} }\n", "Ok.a"),
-        ("class Ok { void m() {} }\n/* never closed\nclass Lost {}\n", "Ok.m"),
-        ("class Ok { void m() {} }\n}}}\n)\n]\nclass After { int x; }\n", "After.x"),
-        ("class Ok { void m() { String t = \"\"\"\n never closed\n", "Ok.m"),
+        (
+            "class Ok { void m() {} }\nclass Broken { void n( {\n",
+            "Ok.m",
+        ),
+        (
+            "class Ok { int a; }\nclass B { String s = \"never closed\n  void after() {} }\n",
+            "Ok.a",
+        ),
+        (
+            "class Ok { void m() {} }\n/* never closed\nclass Lost {}\n",
+            "Ok.m",
+        ),
+        (
+            "class Ok { void m() {} }\n}}}\n)\n]\nclass After { int x; }\n",
+            "After.x",
+        ),
+        (
+            "class Ok { void m() { String t = \"\"\"\n never closed\n",
+            "Ok.m",
+        ),
         ("class Ok { List<Map<String, x; void m() {} }\n", "Ok.m"),
         ("class Ok { void m() {} @interface }\n", "Ok.m"),
     ];
@@ -102,7 +117,11 @@ fn syntax_errors_keep_what_was_read() {
             Some(x) => x,
             None => panic!("{source}: no rows"),
         };
-        assert!(x.syms.iter().any(|s| s.qname == kept), "{source}: {:?}", syms(&x));
+        assert!(
+            x.syms.iter().any(|s| s.qname == kept),
+            "{source}: {:?}",
+            syms(&x)
+        );
     }
 }
 
@@ -110,7 +129,22 @@ fn syntax_errors_keep_what_was_read() {
 /// more than their length.
 #[test]
 fn deep_nesting_and_long_lists_are_bounded() {
-    for open in ["(", "[", "{", "new A<", "List<", "(Foo) (", "a.b(", "x -> {", "new Object() { void m() {", "class A { class B {", "@A(@B(", "case A -> {", "if (x) {", "A<B<"] {
+    for open in [
+        "(",
+        "[",
+        "{",
+        "new A<",
+        "List<",
+        "(Foo) (",
+        "a.b(",
+        "x -> {",
+        "new Object() { void m() {",
+        "class A { class B {",
+        "@A(@B(",
+        "case A -> {",
+        "if (x) {",
+        "A<B<",
+    ] {
         let mut deep = String::from("class C { void m() { Object v = ");
         for round in 0..3000 {
             deep.push_str(open);

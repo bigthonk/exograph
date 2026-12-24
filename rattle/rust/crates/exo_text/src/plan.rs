@@ -601,7 +601,10 @@ mod tests {
             ["cents", "pr", "ice"]
         );
         assert!(query_words("\u{0}\u{1b}").is_empty());
-        assert_eq!(query_words("a\u{85}b\u{3000}c\u{9f}d"), ["a", "b", "c", "d"]);
+        assert_eq!(
+            query_words("a\u{85}b\u{3000}c\u{9f}d"),
+            ["a", "b", "c", "d"]
+        );
         assert_eq!(query_words("größe 語"), ["größe", "語"]);
         // The rule is the standard library's, character by character.
         for c in '\0'..='\u{3100}' {

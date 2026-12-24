@@ -31,7 +31,10 @@ pub enum Error {
 
 impl Error {
     pub fn invalid(field: &str, message: String) -> Error {
-        Error::Invalid { field: String::from(field), message }
+        Error::Invalid {
+            field: String::from(field),
+            message,
+        }
     }
 
     /// The contract's error code.
@@ -226,7 +229,11 @@ pub fn ancestors<S: Source>(source: &mut S, tip: &Oid) -> Result<HashSet<Oid>> {
 
 /// The commits `tip` reaches and `hidden` does not (the reference's `reachable` with
 /// one tip, as a set). A hidden commit the repository does not hold hides nothing.
-pub fn reachable<S: Source>(source: &mut S, tip: &Oid, hidden: Option<&Oid>) -> Result<HashSet<Oid>> {
+pub fn reachable<S: Source>(
+    source: &mut S,
+    tip: &Oid,
+    hidden: Option<&Oid>,
+) -> Result<HashSet<Oid>> {
     let mut wanted = ancestors(source, tip)?;
     if let Some(hidden) = hidden {
         if source.has_commit(hidden) {
@@ -292,7 +299,10 @@ mod tests {
     #[test]
     fn subject_and_body() {
         assert_eq!(subject_of("Fix the cache  \n\nBody\n"), "Fix the cache");
-        assert_eq!(body_of("Fix the cache  \n\nBody\n\nTrailer: x\n\n"), "Body\n\nTrailer: x");
+        assert_eq!(
+            body_of("Fix the cache  \n\nBody\n\nTrailer: x\n\n"),
+            "Body\n\nTrailer: x"
+        );
         assert_eq!(subject_of(""), "");
         assert_eq!(body_of(""), "");
         assert_eq!(body_of("one line"), "");
@@ -306,7 +316,10 @@ mod tests {
     fn error_codes_are_the_contracts() {
         assert_eq!(Error::NotFound(String::new()).code(), "not_found");
         assert_eq!(Error::NotIndexed(String::new()).code(), "not_indexed");
-        assert_eq!(Error::invalid("lines", String::from("m")).code(), "invalid_argument");
+        assert_eq!(
+            Error::invalid("lines", String::from("m")).code(),
+            "invalid_argument"
+        );
         assert_eq!(Error::invalid("lines", String::from("m")).message(), "m");
         assert_eq!(Error::CursorExpired(String::new()).code(), "cursor_expired");
         assert_eq!(Error::Internal(String::new()).code(), "internal");

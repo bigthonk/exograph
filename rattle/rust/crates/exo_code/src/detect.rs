@@ -377,7 +377,9 @@ pub fn path_reading(path: &str) -> u8 {
             return READS_OPENAPI_JSON;
         }
     }
-    if ManifestKind::of_path(path) == ManifestKind::from_name("requirements") && is_dev_name(basename(path)) {
+    if ManifestKind::of_path(path) == ManifestKind::from_name("requirements")
+        && is_dev_name(basename(path))
+    {
         return READS_DEV_REQUIREMENTS;
     }
     READS_NOTHING_MORE
@@ -386,7 +388,10 @@ pub fn path_reading(path: &str) -> u8 {
 /// A requirements file name that `exo_syntax` reads as `dev`.
 fn is_dev_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower.contains("dev") || lower.contains("test") || lower.contains("lint") || lower.contains("doc")
+    lower.contains("dev")
+        || lower.contains("test")
+        || lower.contains("lint")
+        || lower.contains("doc")
 }
 
 /// How the content at a path is read: with which parser, which manifest reader, and
@@ -406,5 +411,9 @@ pub fn recipe(path: &str, shebang: Option<Lang>) -> Recipe {
         Some(answer) => answer,
         None => shebang,
     };
-    Recipe { lang, manifest: ManifestKind::of_path(path), reading: path_reading(path) }
+    Recipe {
+        lang,
+        manifest: ManifestKind::of_path(path),
+        reading: path_reading(path),
+    }
 }

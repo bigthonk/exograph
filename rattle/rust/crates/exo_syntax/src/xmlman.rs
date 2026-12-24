@@ -190,7 +190,10 @@ fn attributes(mut rest: &[u8]) -> Vec<(String, String)> {
         let Some(close) = crate::pypi::find_byte(sub(after, 1, after.len()), quote) else {
             break;
         };
-        found.push((string_of(local_name(name)), unescape(sub(after, 1, 1 + close))));
+        found.push((
+            string_of(local_name(name)),
+            unescape(sub(after, 1, 1 + close)),
+        ));
         rest = sub(after, close + 2, after.len());
     }
     found
@@ -259,7 +262,10 @@ pub(crate) fn pom(text: &[u8], out: &mut Vec<Dep>) {
         match event {
             Xml::Open(name, _, line, self_closing) => {
                 if path_is(&stack, &["project", "dependencies"]) && name == "dependency" {
-                    current = Some(Coordinates { line, ..Coordinates::default() });
+                    current = Some(Coordinates {
+                        line,
+                        ..Coordinates::default()
+                    });
                 }
                 if path_is(&stack, &["project"]) && name == "artifactId" {
                     project.line = line;
@@ -330,7 +336,14 @@ pub(crate) fn pom(text: &[u8], out: &mut Vec<Dep>) {
         package.push(':');
         package.push_str(&artifact);
         let line = if project.line > 1 { project.line } else { 1 };
-        out.push(dep("maven", "provides", &package, version.as_deref(), None, line));
+        out.push(dep(
+            "maven",
+            "provides",
+            &package,
+            version.as_deref(),
+            None,
+            line,
+        ));
     }
     out.extend(requires);
 }
@@ -409,7 +422,14 @@ pub(crate) fn csproj(text: &[u8], out: &mut Vec<Dep>) {
         }
     }
     if let Some((id, line)) = package_id {
-        out.push(dep("nuget", "provides", &id, own_version.as_deref(), None, line));
+        out.push(dep(
+            "nuget",
+            "provides",
+            &id,
+            own_version.as_deref(),
+            None,
+            line,
+        ));
     }
     out.extend(requires);
 }

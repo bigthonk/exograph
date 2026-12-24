@@ -184,7 +184,12 @@ pub enum Command {
 }
 
 /// The value of a flag: what follows `=`, else the next argument.
-fn value_of(name: &str, inline: &Option<String>, args: &[String], at: &mut usize) -> Result<String, String> {
+fn value_of(
+    name: &str,
+    inline: &Option<String>,
+    args: &[String],
+    at: &mut usize,
+) -> Result<String, String> {
     match inline {
         Some(value) => Ok(value.clone()),
         None => match args.get(*at) {
@@ -253,7 +258,11 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
                     _ => return Err(format!("unexpected demo argument {arg:?}")),
                 }
             }
-            return Ok(Command::Demo { same_client, without_correction, json });
+            return Ok(Command::Demo {
+                same_client,
+                without_correction,
+                json,
+            });
         }
         "init" | "serve" | "sync" | "call" | "ui" => first.to_string(),
         "credential" => match args.get(1) {
@@ -357,7 +366,10 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
                 allowed(flag, command, &["init"])?;
                 let client = value_of("--client", &inline, args, &mut at)?;
                 if Client::parse(&client).is_none() {
-                    return Err(format!("unknown client {client:?}; the clients are {}", client_names()));
+                    return Err(format!(
+                        "unknown client {client:?}; the clients are {}",
+                        client_names()
+                    ));
                 }
                 if !clients.contains(&client) {
                     clients.push(client);
@@ -381,7 +393,10 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
             "--port" => {
                 allowed(flag, command, &["ui"])?;
                 let text = value_of(flag, &inline, args, &mut at)?;
-                port = Some(text.parse::<u16>().map_err(|_| format!("--port takes a port number, not {text:?}"))?);
+                port = Some(
+                    text.parse::<u16>()
+                        .map_err(|_| format!("--port takes a port number, not {text:?}"))?,
+                );
             }
             "--http" => {
                 allowed(flag, command, &["serve"])?;
@@ -459,10 +474,17 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
         return Err("--allowed-host needs --http".to_string());
     }
     if ui && http.is_none() {
-        return Err("--ui needs --http; to serve the UI to yourself, run `exograph ui`".to_string());
+        return Err(
+            "--ui needs --http; to serve the UI to yourself, run `exograph ui`".to_string(),
+        );
     }
     match command {
-        "ui" => Ok(Command::Ui { root, as_: who.as_, port, open }),
+        "ui" => Ok(Command::Ui {
+            root,
+            as_: who.as_,
+            port,
+            open,
+        }),
         "serve" => match http {
             Some(addr) => {
                 if !who.is_empty() {
@@ -470,12 +492,25 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
                         "--http takes no --as, --for or --agent: over HTTP each credential names the caller".to_string()
                     );
                 }
-                Ok(Command::ServeHttp { root, addr, allow_remote, allowed_hosts, ui })
+                Ok(Command::ServeHttp {
+                    root,
+                    addr,
+                    allow_remote,
+                    allowed_hosts,
+                    ui,
+                })
             }
             None => Ok(Command::Serve { root, who }),
         },
         "sync" => Ok(Command::Sync { root, fetch, repo }),
-        "init" => Ok(Command::Init { root, name, org, repos: init_repos, clients, no_clients }),
+        "init" => Ok(Command::Init {
+            root,
+            name,
+            org,
+            repos: init_repos,
+            clients,
+            no_clients,
+        }),
         "credential-issue" => {
             if who.as_.is_none() {
                 return Err("`credential issue` needs --as <identity>".to_string());
@@ -513,7 +548,12 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
                 Some(args) => args.clone(),
                 None => "{}".to_string(),
             };
-            Ok(Command::Call { root, who, tool, args })
+            Ok(Command::Call {
+                root,
+                who,
+                tool,
+                args,
+            })
         }
     }
 }

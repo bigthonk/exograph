@@ -497,8 +497,14 @@ mod tests {
             last_effective("@effective[2026,\t 2027)"),
             Some((date("2026"), Some(date("2027"))))
         );
-        assert_eq!(last_effective("@effective[2026,)"), Some((date("2026"), None)));
-        assert_eq!(last_effective("@effective[2026, )"), Some((date("2026"), None)));
+        assert_eq!(
+            last_effective("@effective[2026,)"),
+            Some((date("2026"), None))
+        );
+        assert_eq!(
+            last_effective("@effective[2026, )"),
+            Some((date("2026"), None))
+        );
         assert_eq!(last_effective("@effective[2026,2027-13)"), None);
         assert_eq!(
             last_effective("@effective:2025 @effective[2026,2027-13)"),
