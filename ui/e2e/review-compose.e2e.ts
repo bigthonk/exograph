@@ -84,17 +84,14 @@ function watchSessions(page: Page): Sessions {
 }
 
 /**
- * Checks that the page wrote once, through `route`, in a write session it opened for
+ * Checks that the page sent the expected attempts through `route` in a session it opened for
  * the write, and that the session ended with the write: its id is now unknown to the
  * server.
  */
-async function expectWriteSession(server: UiServer, seen: Sessions, route: string) {
-  expect(
-    seen.writes.map((w) => w.route),
-    'one write from the page',
-  ).toEqual([route]);
+async function expectWriteSession(server: UiServer, seen: Sessions, route: string, attempts = 1) {
   const id = seen.writes[0]?.session ?? '';
   expect(id, 'the write was sent in a write session').toMatch(/^[0-9a-f]{32}$/);
+  expect(seen.writes).toEqual(Array.from({ length: attempts }, () => ({ route, session: id })));
   await expect
     .poll(() => seen.opened, { message: 'the session the page opened (POST /api/session/new)' })
     .toContain(id);
@@ -156,7 +153,7 @@ function expectHumanLine(
     // A note made by the write: the session looked it up, found nothing, and read nothing.
     expect(entry?.served.notes ?? [], 'the write session served no note').toEqual([]);
   } else {
-    // A redraft in the same session records both versions, ordered by checksum.
+    // A redraft in the same session records both versions, in first-served order.
     const versions = wrote.stale ? [wrote.stale, before] : [before];
     const checksums = versions.map(
       (lines) => `sha256:${createHash('sha256').update(lines.join('\n')).digest('hex')}`,
@@ -164,7 +161,7 @@ function expectHumanLine(
     expect(
       entry?.served.notes.filter((n) => n.path === path),
       'the write session read the note as it was before the write',
-    ).toEqual(checksums.sort().map((checksum) => ({ vault, path, checksum })));
+    ).toEqual(checksums.map((checksum) => ({ vault, path, checksum })));
   }
   for (const other of browsed) {
     expect(
@@ -321,6 +318,7 @@ test.describe('human writes from the browser', () => {
     async ({ page, desk }) => {
       const { root, alice } = desk;
       const { vault, path: note } = DEFECT;
+      const sessions = watchSessions(page);
       await open(page, alice, '/review?kind=defect');
       await card(page, DEFECT.line).getByRole('button', { name: 'Correct' }).click();
       const dialog = page.getByRole('dialog');
@@ -369,6 +367,7 @@ test.describe('human writes from the browser', () => {
       );
       await expect(text).toHaveValue(draft);
       expect(vaultDigest(root)).toEqual(files);
+      expect(sessions.writes).toHaveLength(1);
 
       await append.click();
       await expect(dialog).toHaveCount(0);
@@ -378,6 +377,7 @@ test.describe('human writes from the browser', () => {
         evidence: unsourced(where),
         stale,
       });
+      await expectWriteSession(alice, sessions, '/api/review/correct', 2);
     },
   );
 
