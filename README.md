@@ -3,32 +3,120 @@
 [![crates.io](https://img.shields.io/crates/v/exograph.svg)](https://crates.io/crates/exograph)
 [![CI](https://github.com/bigthonk/exograph/actions/workflows/ci.yml/badge.svg)](https://github.com/bigthonk/exograph/actions/workflows/ci.yml)
 
-**Every AI you use. One memory you own.**
+**The model is one node.**
 
-Exograph is an open-source, local-first memory for people and AI agents.
-It gives the tools you connect a shared record of decisions, evidence and code.
-Your notes live on your disk as Markdown. You can change providers, run several
-agents at once or open the files yourself.
+What would happen if we put as much thought into the way people, software and AI
+learn from one another as we put into making a single model smarter?
 
-**[Install](#install)** · [Try the demo](#try-a-handoff-without-installing) ·
-[For AI agents](#for-ai-agents) · [Limits](#limits) · [Benchmarks](#does-it-work)
+Exograph is an open-source memory system for people and AI agents. It connects
+decisions to their authors, supporting evidence and the code they concern. You
+can run it locally or [host it yourself](docs/GUIDE.md#the-eight-tools) in preview.
+
+**[Install](#install)** · [The mission](docs/WHY.md) · [Why Rust and Rattle](#why-rust-and-rattle) ·
+[For AI agents](#for-ai-agents) · [Example](#try-a-handoff-without-installing) ·
+[Benchmarks](#does-it-work) · [Limits](#limits)
 
 Pre-alpha · macOS and Linux · Apache-2.0 · Unrelated to exograph.dev
 
-## Why share memory?
+## The mission
 
-One agent is investigating a failed build. Another is preparing your release notes.
-You told the first one to hold the release until an upgrade test passes.
-Why should you have to tell the second one too?
+**Build a shared memory that helps people, deterministic software and AI agents
+think together, while leaving people in control of what they share.**
 
-With Exograph, the first agent can record that decision and its reason. The second
-can look it up and see who made the call. When the test passes, the result is new
-evidence. **Passing a test doesn't mean you approved the release.** That distinction
-matters when several agents are working on your behalf.
+A team knows things no single member knows. Ask whether a release can go out.
+An engineer remembers why it was held. A test suite can tell you which build
+passed. An agent can find the original decision and compare it with the result.
 
-Exograph shares what you and your agents deliberately record. It doesn't collect
-your other chats. A connected client uses the [Model Context Protocol (MCP)](docs/GUIDE.md#the-eight-tools)
-to search notes, read sources and follow links to indexed code.
+Suppose the decision was *“Wait for the upgrade test, then ask me for approval.”*
+The test passes. What should the agent do?
+
+Ask for approval. A green test changed what the team knew. Only the engineer
+could change what the agent was authorized to do.
+
+I want to design the connections that let a group make distinctions like that,
+even as its members, models and software change. [Why I'm building Exograph](docs/WHY.md)
+explains the larger experiment.
+
+## What works today
+
+Connect several tools to the same memory through the [Model Context Protocol](docs/GUIDE.md#the-eight-tools).
+A new agent can look up a decision without seeing the conversation that produced it.
+
+- **Follow a claim.** See who recorded it, who they acted for, whether it was
+  stated or inferred, and what sources the author cited.
+- **Follow a correction.** Keep the earlier statement, the line that replaced it
+  and the dates that tell you which applied when.
+- **Check the code.** Link a note to a function at a specific commit and check
+  whether the indexed code has changed since.
+- **Choose where memory lives.** Keep portable Markdown files on your computer
+  or run a server with credentials and separate vaults for people, teams and agents.
+  The self-hosted preview requires you to provide transport security.
+
+Exograph only knows what participants record or index. It can't see your other
+chats, establish that an observation is true or determine who in the world has
+the answer. Those boundaries matter to the [design](docs/ARCHITECTURE.md).
+
+## Why Rust and Rattle
+
+I expect the working memories of busy teams to grow by several orders of magnitude
+over the next year. That's a design bet. We don't have a representative survey
+of what teams store today.
+
+Here's why I'm betting on it. One decision might occupy a sentence. Keeping
+enough context to check it can mean retaining hundreds of observations, revisions,
+test results, code references and records of what different agents saw. They
+keep arriving while other agents are reading.
+
+**The operation I care about is the first read after a correction.** In a
+[portable Rust experiment](eval/memory_scale/results.md) with 100,000 notes and
+two connected readers, a repeated search took 0.95 seconds at the median.
+The first search after one append, before background sync, took 3.72 seconds at the median. Both readers saw the new line every time,
+but each reloaded the vault. That's too much work for one changed note.
+
+Rust gives us control over how much we read, allocate and copy. We can measure
+those costs directly. The hard part is making updates cheaper while preserving
+what each reader is entitled to see.
+
+**AI agents write much of this code.** I want to be able to challenge their work
+with something stronger than another agent's opinion. Take a simple requirement
+like “list the notes in this vault.” A function that always returns an empty list
+never leaks a note. It also fails its job. I want us to state and check both halves
+of that requirement.
+
+[Rattle](docs/RATTLE.md) is a programming language with a Rust dialect and
+a proof assistant called AnTT. In native Rattle we write down what a function
+must do, state the assumptions it relies on and have AnTT check a proof against
+the code. That leaves a very human job. Did we ask it to prove the right thing?
+
+Our first vault listing proof established that
+every returned note belonged to the visible vault. The empty list would have
+passed. [A second proof](rattle/assurance/README.md) established that every
+matching row was returned for that vault in the sealed snapshot. Search still
+has its own open questions about completeness.
+
+We develop two implementations side by side.
+
+| Implementation | What it gives us |
+| --- | --- |
+| [Portable Rust](rattle/rust/) | Ordinary Cargo builds for macOS and Linux. The shared Rust dialect also builds under Rattle, which can check it for undefined behavior. |
+| [Native Rattle](rattle/rt/) | Explicit contracts and machine-checked proofs about selected behaviors. Each component documents its assumptions and remaining proof goals. |
+
+**Why keep Rust?** The [Rattle toolchain we use](rattle/TOOLCHAIN.md) needs
+x86-64 Linux with AVX2. People should be able to run Exograph on an Apple silicon
+laptop without a proof environment. Keeping both implementations also lets us
+feed them the same inputs and investigate any disagreement.
+
+**What can you trust?** A proof applies to the implementation, assumptions and
+property it covers. Differential tests can find discrepancies between the two
+implementations. Agreement on test cases does not transfer a proof to the Cargo
+binary. And a proof about listing notes says nothing about whether the author of
+a note was right.
+
+The original Rust implementation shipped in 0.1.0 and remains in `src/` as a
+compatibility reference during the transition. Its release binaries carry none
+of the native proofs. See the [proofs and open questions](rattle/assurance/README.md),
+[implementation comparison](rattle/COMPARISON.md) and [compatibility fixtures](fixtures/compat/README.md).
+
 
 ## For AI agents
 
@@ -124,13 +212,13 @@ wrote it (here Claude Code, for Alice), whether it was stated, inferred or a hun
 what it rests on: a source, or, as here, a plain note that there is none beyond Alice's
 word. [How to read a line](docs/GUIDE.md#read-a-line) has examples with sources and code.
 
-- **Your data stays on your disk,** in `~/exograph` unless you chose another folder, as
-  Markdown in git repositories. There is no account, no hosted service and no model inside.
+- **You choose where the files live.** A local install defaults to `~/exograph`. In
+  self-hosted mode the vaults live on the server. Both use Markdown in Git repositories.
   The search index is a cache you can delete and rebuild.
 - **Your assistant sees what it reads.** What Exograph returns goes to that assistant's
   model provider, like the rest of your conversation.
-- **Commits are yours to make.** Set up by `init`, the server writes the files and
-  never commits them. Only [hosted mode](docs/GUIDE.md#the-eight-tools) commits.
+- **Local users manage their own commits.** In hosted mode the server commits
+  writes to each vault's Git repository.
 
 ## Try a handoff without installing
 
@@ -183,11 +271,11 @@ Exograph is pre-alpha. Before you rely on it:
 
 - **Local access rules are not a lock.** On your machine the files are open to anything
   that can read your disk, and the server believes the identity it is started with.
-  Hosted mode checks credentials; it is a preview and has not run in a real deployment.
+  Self-hosted mode checks credentials and remains a preview.
 - **Write through your assistant, not by hand.** A hand edit is not attributed to whoever
   made it, and prose in a note is not searched
   ([details](docs/GUIDE.md#writing-as-a-person)).
-- **Tested at small scale:** at most eight public repositories. Symbols in code are matched
+- **The comparison benchmark covers eight public repositories.** Symbols in code are matched
   by import and name, not by a compiler.
 - **Not built yet:** embeddings, pull requests and issues, symbol history across renames,
   roles inside a vault, erasing a line from history, and Windows support.

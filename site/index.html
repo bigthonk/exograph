@@ -7,30 +7,30 @@
      third party, and no Exograph server on the visitor's machine. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Exograph · Every AI you use. One memory you own.</title>
-<meta name="description" content="Share decisions, evidence and code across AI agents. Exograph keeps your memory in Markdown files on your own disk, independent of any model provider.">
+<title>Exograph · The model is one node</title>
+<meta name="description" content="Exograph is open-source memory for people and AI agents. Share decisions and evidence across tools on your computer or your own server.">
 <link rel="canonical" href="https://bigthonk.github.io/exograph/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#121321" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#080808" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Exograph">
-<meta property="og:title" content="Every AI you use. One memory you own.">
-<meta property="og:description" content="Share decisions and their evidence across AI agents. Keep the Markdown files on your own disk.">
+<meta property="og:title" content="The model is one node.">
+<meta property="og:description" content="How do people, software and AI agents learn from one another? Exograph gives them a shared memory.">
 <meta property="og:url" content="https://bigthonk.github.io/exograph/">
 <meta property="og:image" content="https://bigthonk.github.io/exograph/social/card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Every AI you use. One memory you own.">
+<meta property="og:image:alt" content="The model is one node.">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "Exograph",
-  "description": "Local-first, open-source memory for people and AI agents, stored as Markdown on your disk.",
+  "description": "Open-source memory for people and AI agents, available locally or as a self-hosted preview.",
   "url": "https://bigthonk.github.io/exograph/",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Linux",
@@ -48,8 +48,8 @@
  <div class="band top">
   <a class="name" href="./"><img src="favicon.svg" width="32" height="32" alt="">Exograph</a>
   <nav aria-label="Main">
+    <a href="#mission">Mission</a>
     <a href="#agents">For AI agents</a>
-    <a href="#data">Your data</a>
     <a href="#install">Install</a>
     <a href="https://github.com/bigthonk/exograph">GitHub ↗</a>
   </nav>
@@ -58,17 +58,18 @@
 <main id="main" tabindex="-1">
 <section class="band hero" aria-labelledby="promise">
  <div class="pitch">
-  <p class="eyebrow">Open-source AI memory</p>
-  <h1 id="promise">Every AI you use.<br>One memory <br class="wide"><em>you own.</em></h1>
-  <p class="intro">Stop carrying updates between chats. Exograph gives your agents a shared record of what you decided and why. It stays on your disk in Markdown files.</p>
+  <p class="eyebrow">The Exograph project</p>
+  <h1 id="promise">The model is<br><em>one node.</em></h1>
+  <p class="intro">What if we put as much thought into how people, software and AI learn from one another as we put into making a single model smarter?</p>
+  <p class="today">Exograph is open-source memory for people and AI agents. Trace a decision back to the person who made it and the evidence they saw. <a href="#data">Run it locally or host it yourself</a>.</p>
   <div class="actions">
-    <a class="button" href="demo/">Try it in your browser <span aria-hidden="true">→</span></a>
-    <a class="button quiet" href="#install">Install Exograph</a>
+    <a class="button" href="#install">Install Exograph <span aria-hidden="true">→</span></a>
+    <a class="mission-link" href="#mission">Read the mission ↓</a>
   </div>
-  <p class="small">Free · macOS and Linux · <a href="#limits">Pre-alpha</a></p>
+  <p class="small">Open source · macOS and Linux · <a href="#limits">Pre-alpha</a></p>
  </div>
 
- <figure class="example" aria-label="An example of two agents working on one release">
+ <figure class="example" aria-label="An example of a release decision shared by a person, a test suite and an AI agent">
   <div class="orbit">
    <svg viewBox="0 0 500 320" aria-hidden="true" fill="none">
     <g class="paths" stroke="currentColor">
@@ -85,28 +86,44 @@
      <circle cx="358" cy="205" r="5"/><circle cx="250" cy="88" r="5"/><circle cx="157" cy="219" r="5"/>
      <circle cx="250" cy="279" r="4"/><circle cx="458" cy="206" r="3"/>
     </g>
-    <g stroke="#4936cd" stroke-width="2" stroke-linejoin="round">
-     <path fill="#c7c1ff" d="M182 173l68-36 68 36v9l-68 36-68-36z"/>
-     <path fill="#e9e6ff" d="M182 173l68-36 68 36-68 36z"/>
-     <path fill="#a89afa" d="M182 155l68-36 68 36v9l-68 36-68-36z"/>
-     <path fill="#faf9ff" d="M182 155l68-36 68 36-68 36z"/>
-     <path fill="#3823ba" d="M182 137l68-36 68 36v9l-68 36-68-36z"/>
-     <path fill="#5c46ef" d="M182 137l68-36 68 36-68 36z"/>
+    <g stroke="#111111" stroke-width="2" stroke-linejoin="round">
+     <path fill="#a6a6a6" d="M182 173l68-36 68 36v9l-68 36-68-36z"/>
+     <path fill="#ffffff" d="M182 173l68-36 68 36-68 36z"/>
+     <path fill="#cccccc" d="M182 155l68-36 68 36v9l-68 36-68-36z"/>
+     <path fill="#ffffff" d="M182 155l68-36 68 36-68 36z"/>
+     <path fill="#555555" d="M182 137l68-36 68 36v9l-68 36-68-36z"/>
+     <path fill="#080808" d="M182 137l68-36 68 36-68 36z"/>
     </g>
     <path d="M250 119l27 9v18l-27 9-27-9v-18zM250 119v18l27 9m-27-9-27 9" stroke="white" stroke-width="3"/>
     <circle cx="250" cy="137" r="5" fill="white"/>
    </svg>
    <button type="button" aria-pressed="true" aria-controls="decision">You</button>
-   <button type="button" aria-pressed="false" aria-controls="build">Build agent</button>
-   <button type="button" aria-pressed="false" aria-controls="release">Release agent</button>
+   <button type="button" aria-pressed="false" aria-controls="build">Test suite</button>
+   <button type="button" aria-pressed="false" aria-controls="release">AI agent</button>
   </div>
   <div class="voices" aria-live="polite">
    <div id="decision"><strong>You · Decision</strong><p>“Hold the release until the upgrade test passes. I’ll give the final go-ahead.”</p></div>
-   <div id="build"><strong>Build agent · Finding</strong><p>“The upgrade test passed. I added the test result to our release note.”</p></div>
-   <div id="release"><strong>Release agent · In a separate chat</strong><p>“I checked the note. The test passed, but you haven’t approved the release yet.”</p></div>
+   <div id="build"><strong>Test suite · Build 814</strong><p>Upgrade test passed. All 12,480 records match.</p></div>
+   <div id="release"><strong>AI agent · Follow-up</strong><p>“The upgrade test passed. You asked for the final say. May I release build 814?”</p></div>
   </div>
   <figcaption>Fictional example<span> · Choose a participant to read their side.</span></figcaption>
  </figure>
+</section>
+
+<section class="band mission" id="mission" aria-labelledby="mission-title">
+ <p class="eyebrow">The mission</p>
+ <div class="mission-grid">
+  <div>
+   <h2 id="mission-title">How does a team know what it knows?</h2>
+   <p class="lead">“Ask Sarah. She was here when we tried that.”</p>
+  </div>
+  <div>
+   <p>The org chart tells you who Sarah reports to. A commit tells you who changed the code. A colleague knows that Sarah remembers why the first attempt failed.</p>
+   <p>Every team has a network like this. Much of it grows by accident. What could a team learn if we designed those connections deliberately?</p>
+   <p><strong>Our mission is to build a shared memory that helps people, deterministic software and AI agents think together, while leaving people in control of what they share.</strong></p>
+   <p><a href="https://github.com/bigthonk/exograph/blob/main/docs/WHY.md">Why I’m building Exograph ↗</a></p>
+  </div>
+ </div>
 </section>
 
 <section class="field" id="agents" aria-labelledby="agent-title">
@@ -229,17 +246,15 @@
   </table>
   <p>One assistant is enough: a new chat in the same client reads the same memory. For any other
     MCP client, <code>exograph init --no-clients</code> prints the command it should run.</p>
-  <p class="small">On a phone? <a href="demo/">Try it in your browser</a> now and install it when
-    you are at your computer.</p>
  </div>
 </section>
 
 <section class="band" id="data" aria-labelledby="data-h">
-  <h2 id="data-h">Your AI should be replaceable.<br>Your memory shouldn’t be.</h2>
-  <p class="lead">Keep using your favorite assistant, try another or use both at once. Your notes stay in a folder you can read, copy and back up yourself.</p>
+  <h2 id="data-h">Every AI you use.<br>One memory you own.</h2>
+  <p class="lead">Your AI should be replaceable. Your memory shouldn’t be. You choose where the shared memory lives.</p>
   <div class="pair">
     <figure class="tree">
-      <figcaption>On your disk, in <code>~/exograph</code></figcaption>
+      <figcaption>Default local folder · <code>~/exograph</code></figcaption>
       <dl>
         <dt>vaults/</dt><dd>Your memory. Markdown, one git repository for each person, team or agent.</dd>
         <dt>exograph.toml</dt><dd>Who may read what, and which code to index. Yours to edit.</dd>
@@ -247,8 +262,8 @@
       </dl>
     </figure>
     <ul class="facts">
-      <li><b>Exograph runs on your machine.</b> There is no Exograph service to sign up to, and no
-        model inside it. It goes online to fetch the git repositories you list.</li>
+      <li><b>On your computer</b> Connect your tools to a local folder of Markdown notes. No Exograph account is required.</li>
+      <li><b>On a server you run · Preview</b> Give each client a credential and control access by vault. You provide the server and TLS. <a href="https://github.com/bigthonk/exograph/blob/main/docs/GUIDE.md">Read the setup guide ↗</a></li>
       <li><b>Your assistant still talks to its provider.</b> What it reads from your memory
         becomes part of that chat, and goes where the rest of the chat goes.</li>
       <li><b>Leaving is copying a folder.</b> The notes stay readable without Exograph. In local
@@ -288,7 +303,7 @@
   <h3>Read more</h3>
   <ul class="docs">
     <li><a href="https://github.com/bigthonk/exograph/blob/main/README.md">README</a>
-      Setup, teams and the eight tools.</li>
+      Why Rust and Rattle, setup and the eight tools.</li>
     <li><a href="https://github.com/bigthonk/exograph/blob/main/docs/ARCHITECTURE.md">Architecture</a>
       How it is built.</li>
     <li><a href="https://github.com/bigthonk/exograph/blob/main/docs/CONTRACT.md">Contract</a>
@@ -306,8 +321,7 @@
 <footer class="field">
   <div class="band foot">
     <p><b>Exograph</b> is open source under Apache-2.0. It is unrelated to exograph.dev.</p>
-    <p><a href="demo/">Try it in your browser</a>
-      <a href="scenarios/index.html">Decision stories</a>
+    <p><a href="scenarios/index.html">Decision stories</a>
       <a href="#install">Install</a>
       <a href="https://github.com/bigthonk/exograph">GitHub</a>
       <a href="https://github.com/bigthonk/exograph/issues">Report a problem</a></p>

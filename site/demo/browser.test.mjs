@@ -56,8 +56,8 @@ for (const [width, height, colorScheme] of [
     const example = page.locator('.example');
     for (const [person, text] of [
       ['You', 'final go-ahead'],
-      ['Build agent', 'added the test result'],
-      ['Release agent', 'haven’t approved'],
+      ['Test suite', 'All 12,480 records match'],
+      ['AI agent', 'May I release build 814?'],
     ]) {
       const participant = example.getByRole('button', { name: person, exact: true });
       await participant.press('Enter');
@@ -65,12 +65,10 @@ for (const [width, height, colorScheme] of [
       await expect(example.locator('.voices > div:visible')).toHaveCount(1);
       await expect(example.locator('.voices > div:visible')).toContainText(text);
     }
-    const tryDemo = page.getByRole('link', { name: 'Try it in your browser' });
-    await expect(tryDemo).toHaveCount(3); // Hero, install section and footer.
-    for (const link of await tryDemo.all()) {
-      assert.equal(await link.evaluate(a => a.href), demo.href);
-    }
-    await tryDemo.first().click();
+    await expect(page.getByRole('link', { name: 'Try it in your browser' })).toHaveCount(0);
+    await page.getByRole('link', { name: 'Install Exograph', exact: true }).click();
+    assert.equal(page.url(), home.href + '#install');
+    await page.goto(demo.href);
     assert.equal(page.url(), demo.href);
     const button = name => page.getByRole('button', { name });
     const answer = page.locator('#answer');

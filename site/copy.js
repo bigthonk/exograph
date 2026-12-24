@@ -1,6 +1,6 @@
 // A local directory opens a file listing instead of serving its index page.
 if (location.protocol === "file:") {
-  for (const link of document.querySelectorAll('a[href="demo/"], a[href="./"]')) {
+  for (const link of document.querySelectorAll('a[href="./"]')) {
     link.href += "index.html";
   }
 }

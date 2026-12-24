@@ -1,37 +1,43 @@
 :root {
   color-scheme: light dark;
-  --field: #201b46;
-  --action: #523bce;
-  --line: #cfccde;
+  --field: #101010;
+  --action: #080808;
+  --on-action: #ffffff;
+  --line: #d2d2d2;
   --sheet: #ffffff;
-  --shadow: #1b145e0c;
+  --shadow: #0000000c;
   --on-field: #ffffff;
-  --thread: #e6e0ff;
-  --on-thread: #17123f;
+  --thread: #f2f2f2;
+  --on-thread: #101010;
   --paper: #ffffff;
-  --on-paper: #17123f;
-  --paper-muted: #4c4870;
-  --stated: #dff3e6;
-  --on-stated: #0b5a3a;
-  --guess: #ffe9c7;
-  --on-guess: #713f00;
-  --bg: #faf9f5;
-  --ink: #17123f;
-  --muted: #4c4870;
-  --code: #efeefc;
-  --link: #523bce;
+  --on-paper: #101010;
+  --paper-muted: #515151;
+  --stated: #161616;
+  --on-stated: #ffffff;
+  --guess: #eaeaea;
+  --on-guess: #232323;
+  --bg: #ffffff;
+  --ink: #101010;
+  --muted: #515151;
+  --code: #f4f4f4;
+  --link: #080808;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --field: #262248;
-    --sheet: #201d36;
-    --line: #4c476b;
-    --bg: #121321;
-    --ink: #f1f0fb;
-    --muted: #bdb9dc;
-    --code: #1d1940;
-    --link: #b3adff;
+    --field: #191919;
+    --action: #ffffff;
+    --on-action: #080808;
+    --sheet: #141414;
+    --line: #414141;
+    --bg: #080808;
+    --ink: #fafafa;
+    --muted: #bcbcbc;
+    --code: #202020;
+    --link: #ffffff;
+  }
+  .name img, .orbit svg {
+    filter: invert(1);
   }
 }
 
@@ -264,7 +270,7 @@ h1 em {
   min-height: 51px;
   padding: 0 21px;
   gap: 16px;
-  color: var(--on-field);
+  color: var(--on-action);
   background: var(--action);
   border: 1px solid var(--action);
 }
@@ -277,6 +283,7 @@ h1 em {
   background: transparent;
 }
 .button:hover {
+  text-decoration: underline;
   background: var(--field);
   color: var(--on-field);
 }
@@ -297,7 +304,7 @@ h1 em {
 }
 .orbit {
   position: relative;
-  color: var(--link);
+  color: var(--on-paper);
   background-image: radial-gradient(var(--line) .8px, transparent .8px);
   background-size: 16px 16px;
   isolation: isolate;
@@ -337,7 +344,7 @@ h1 em {
 }
 .interactive button[aria-pressed=true] {
   background: var(--action);
-  color: var(--on-field);
+  color: var(--on-action);
   border-color: var(--action);
 }
 .orbit button:hover {
@@ -430,6 +437,7 @@ h1 em {
   color: var(--on-stated);
 }
 .guess {
+  font-style: italic;
   background: var(--guess);
   color: var(--on-guess);
 }
@@ -703,6 +711,10 @@ td {
 }
 
 .field .button {
+  border-color: var(--on-field);
+  color: var(--on-action);
+}
+.field .quiet {
   color: var(--on-field);
 }
 .field .button:hover {
@@ -711,7 +723,6 @@ td {
 }
 
 @media (min-width: 540px) and (max-width: 860px) {
-  .wide { display: none; }
   h1 { font-size: 8vw; }
   .intro { max-width: 60ch; margin-top: 16px; }
   .hero { gap: 24px; padding-top: 32px; }
@@ -724,4 +735,37 @@ td {
 @media (max-width: 360px) {
   .orbit button:last-child { left: 81%; }
   .orbit button:nth-of-type(2) { left: 19%; }
+}
+
+.today {
+  max-width: 44ch;
+}
+.mission-link {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-inline: 6px;
+  padding-block: 10px;
+}
+.mission-grid {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr;
+  gap: 4%;
+}
+.mission-grid h2 {
+  max-width: 19ch;
+  text-wrap: balance;
+}
+.mission-grid p:first-child {
+  margin-top: 0;
+}
+.mission-grid .lead {
+  max-width: 43ch;
+  color: var(--muted);
+}
+@media (max-width: 860px) {
+  .mission-grid {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+  .today { max-width: 60ch; }
 }

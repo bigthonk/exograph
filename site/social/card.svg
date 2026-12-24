@@ -1,38 +1,37 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" font-family="Arial, sans-serif" fill="#17123f">
-  <rect width="1200" height="630" fill="#faf9f5"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" font-family="Arial, sans-serif" fill="#101010">
+  <rect width="1200" height="630" fill="#ffffff"/>
   <text x="70" y="96" font-weight="bold" font-size="36">Exograph</text>
   <g font-size="75" letter-spacing="-3" font-weight="bold">
-    <text x="66" y="250">Every AI you use.</text>
-    <text x="66" y="334">One memory</text>
+    <text x="66" y="285">The model is</text>
   </g>
-  <text x="66" y="424" fill="#523bce" font-family="Georgia, serif" font-size="96" font-style="italic" letter-spacing="-4">you own.</text>
+  <text x="66" y="385" fill="#080808" font-family="Georgia, serif" font-size="96" font-style="italic" letter-spacing="-4">one node.</text>
   <text x="70" y="552" font-size="26">Open-source memory for people and AI agents</text>
   <g transform="translate(646 133) scale(1.07)" fill="none">
-    <g opacity=".4" stroke="#523bce">
+    <g opacity=".4" stroke="#080808">
      <ellipse cx="250" cy="160" rx="216" ry="105" transform="rotate(-17 250 160)"/>
      <ellipse cx="250" cy="160" rx="216" ry="105" transform="rotate(17 250 160)"/>
      <ellipse cx="250" cy="160" rx="154" ry="119" stroke-dasharray="3 5"/>
      <circle cx="250" cy="160" r="95"/>
     </g>
-    <g stroke="#523bce" stroke-width="2">
+    <g stroke="#080808" stroke-width="2">
      <path d="M250 48V149M78 222Q159 238 250 155M422 222Q341 238 250 155"/>
     </g>
-    <g fill="#523bce">
+    <g fill="#080808">
      <circle cx="99" cy="66" r="4"/><circle cx="405" cy="72" r="4"/><circle cx="42" cy="114" r="3"/>
      <circle cx="358" cy="205" r="5"/><circle cx="250" cy="88" r="5"/><circle cx="157" cy="219" r="5"/>
      <circle cx="250" cy="279" r="4"/><circle cx="458" cy="206" r="3"/>
     </g>
-    <g stroke="#4936cd" stroke-width="2" stroke-linejoin="round">
-     <path fill="#c7c1ff" d="M182 173l68-36 68 36v9l-68 36-68-36z"/>
-     <path fill="#e9e6ff" d="M182 173l68-36 68 36-68 36z"/>
-     <path fill="#a89afa" d="M182 155l68-36 68 36v9l-68 36-68-36z"/>
-     <path fill="#faf9ff" d="M182 155l68-36 68 36-68 36z"/>
-     <path fill="#3823ba" d="M182 137l68-36 68 36v9l-68 36-68-36z"/>
-     <path fill="#5c46ef" d="M182 137l68-36 68 36-68 36z"/>
+    <g stroke="#111111" stroke-width="2" stroke-linejoin="round">
+     <path fill="#a6a6a6" d="M182 173l68-36 68 36v9l-68 36-68-36z"/>
+     <path fill="#ffffff" d="M182 173l68-36 68 36-68 36z"/>
+     <path fill="#cccccc" d="M182 155l68-36 68 36v9l-68 36-68-36z"/>
+     <path fill="#ffffff" d="M182 155l68-36 68 36-68 36z"/>
+     <path fill="#555555" d="M182 137l68-36 68 36v9l-68 36-68-36z"/>
+     <path fill="#080808" d="M182 137l68-36 68 36-68 36z"/>
     </g>
     <path d="M250 119l27 9v18l-27 9-27-9v-18zM250 119v18l27 9m-27-9-27 9" stroke="white" stroke-width="3"/>
     <circle cx="250" cy="137" r="5" fill="white"/>
 
-    <g fill="#523bce"><circle cx="250" cy="48" r="16"/><circle cx="78" cy="222" r="16"/><circle cx="422" cy="222" r="16"/></g>
+    <g fill="#080808"><circle cx="250" cy="48" r="16"/><circle cx="78" cy="222" r="16"/><circle cx="422" cy="222" r="16"/></g>
   </g>
 </svg>

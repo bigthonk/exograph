@@ -1,6 +1,8 @@
 # The project website
 
-The static homepage addresses people who own their notes and agents that consult them.
+The homepage asks how people, deterministic software and AI agents can learn
+from one another. Exograph today provides shared memory for people and agents,
+locally or in a self-hosted preview.
 Its fictional release example distinguishes a passing test from a person's approval.
 The three perspectives are readable in sequence without JavaScript. With JavaScript,
 `copy.js` adds the participant controls and command copying. There is no build step and no dependency. Nothing here is deployed yet. Until it is,
@@ -35,7 +37,7 @@ the page without a network or a browser. The tests verify that
 - the prompt it gives after `exograph init` is the README's first prompt, which names
   Exograph;
 - every link to a section, a file here or a file in the repository leads somewhere, and
-  the page links to `demo/` and to `scenarios/index.html`;
+  the homepage links to `scenarios/index.html` and leaves the standalone demo unlisted;
 - its policy lets it load only its own files and connect to nothing, so it cannot reach an
   Exograph on the visitor's machine;
 - its text has WCAG 2.2 AA contrast in both themes, and the first visit is at most 40 KiB;
