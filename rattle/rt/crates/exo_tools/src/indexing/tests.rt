@@ -17,7 +17,7 @@ use crate::indexing::files::{self, Lease};
 use crate::indexing::indexer::{Indexer, copy_config, log_stderr};
 use crate::indexing::remote::{self, Lister, Listing};
 use crate::indexing::report::RepoSync;
-use crate::indexing::sync::{Fetcher, SyncOptions, sync};
+use crate::indexing::sync::{Fetcher, SyncOptions, sync, sync_one};
 use crate::shared::store;
 use crate::shared::tests::{ABSENT, Fixture, GitDir, TINY, fixture, keep, rt_err, rt_json, rt_oid, same, twin_err, twin_json};
 
@@ -1006,6 +1006,128 @@ fn a_poll_that_fails_while_the_server_stops_records_nothing() {
     for f in roots.iter() {
         let _ = std::fs::remove_dir_all(&f.dir);
     }
+}
+
+/// A sync whose fetch fails once the server was told to stop is not recorded, when it
+/// was given a fetcher; the twin's side of that case is its own test of the same name,
+/// for the reason said above. What records is compared with the twin's sync: a server
+/// that goes on, a caller that is no server, and a sync with no fetcher whoever stops.
+#[unconfined]
+#[partial]
+#[test]
+fn a_sync_that_fails_while_the_server_stops_records_nothing() {
+    let began = store::now_unix() - 1;
+    let file = "stopped-sync.txt";
+    let roots = pair("stopped-sync");
+    let mut report = String::new();
+    for f in roots.iter() {
+        twin_sync(f, false, None);
+    }
+    let repos = "index/rattle-v1/repos";
+    let before = tree(&roots[0].dir, repos, began);
+    let lease = rt_lease(&roots[0].dir).unwrap();
+    let theirs = twin_lease(&roots[1].dir).unwrap();
+    let stopping = Background::new();
+    assert!(!stopping.stop(std::time::Duration::ZERO), "no thread has ended");
+    let running = Background::new();
+    let mut fetcher = Fetcher::new();
+    let mut twin_fetcher = exo_tools::sync::Fetcher::new();
+
+    // Each URL is refused before anything is connected to, in words of its own, so that
+    // the record shows which sync wrote it.
+    for step in 0..4 {
+        let what = ["stopping", "a server that goes on", "no server", "no fetcher, stopping"][step];
+        let url = format!("https://example.test/acme/step-{step}.git?query");
+        let mut repo = roots[0].rt_config.repo(TINY).unwrap().clone();
+        repo.url = url.clone();
+        let mut twin_repo = roots[1].config.repo(TINY).unwrap().clone();
+        twin_repo.url = url.clone();
+        if step == 3 {
+            for f in roots.iter() {
+                std::fs::remove_dir_all(store::mirror_path(&f.dir, TINY)).unwrap();
+            }
+        }
+        let server = match step {
+            0 | 3 => Some(&stopping),
+            1 => Some(&running),
+            _ => None,
+        };
+        let fetching = if step == 3 { None } else { Some(&mut fetcher) };
+        let done = sync_one(&roots[0].dir, &roots[0].rt_config, &lease, &repo, fetching, server);
+        let why = done.error.clone().unwrap();
+        if step == 0 {
+            assert!(why.contains("a query or fragment"), "{why}");
+            assert!(tree(&roots[0].dir, repos, began) == before, "nothing was recorded");
+            continue;
+        }
+        let twin_fetching = if step == 3 { None } else { Some(&mut twin_fetcher) };
+        let twin_done = exo_tools::sync::sync_one(&roots[1].dir, &roots[1].config, &theirs, &twin_repo, twin_fetching);
+        same(&mut report, file, what, &why, &twin_done.error.clone().unwrap());
+        same_tree(&mut report, file, what, repos, &roots[0].dir, &roots[1].dir, began);
+        let record = std::fs::read_to_string(tiny_dir(&roots[0]).join("remote")).unwrap();
+        assert!(record.contains(&format!(" {why}\n")), "{what}: {record}");
+        if step == 2 {
+            // A sync that works is recorded whoever stops: this one, of a URL neither
+            // build can fetch from, indexes the mirror as it is and ends the failure.
+            let ssh = "git@example.test:acme/tiny.git";
+            repo.url = ssh.to_string();
+            twin_repo.url = ssh.to_string();
+            let done = sync_one(&roots[0].dir, &roots[0].rt_config, &lease, &repo, Some(&mut fetcher), Some(&stopping));
+            assert!(done.error.is_none() && done.unfetched.is_some());
+            let twin_done = exo_tools::sync::sync_one(&roots[1].dir, &roots[1].config, &theirs, &twin_repo, Some(&mut twin_fetcher));
+            assert!(twin_done.error.is_none() && twin_done.unfetched.is_some());
+            same_tree(&mut report, file, "a sync that works, stopping", repos, &roots[0].dir, &roots[1].dir, began);
+            let record = std::fs::read_to_string(tiny_dir(&roots[0]).join("remote")).unwrap();
+            assert!(!record.contains(why.as_str()), "{record}");
+        }
+    }
+    keep(file, &report);
+    for f in roots.iter() {
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
+}
+
+/// The same through the indexer, with a stop in the middle of a transfer: a remote takes
+/// the first pass's request, the server is told to stop, and the connection ends without
+/// an answer. The record of the last good sync stays.
+#[unconfined]
+#[partial]
+#[test]
+fn a_first_pass_that_is_stopped_leaves_the_record() {
+    let began = store::now_unix() - 1;
+    let mut f = fixture("stopped-pass", false);
+    twin_sync(&f, false, None);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // Alone in the config, so that no other repository meets the stop first.
+    let text = config_text(&f)
+        .replace("[[repo]]\nurl = \"https://example.test/acme/absent.git\"\nid  = \"example.test/acme/absent\"\n", "")
+        .replace("https://example.test/acme/tiny.git", &format!("http://127.0.0.1:{port}/acme/tiny.git"));
+    set_config(&mut f, &text);
+    assert_eq!(f.rt_config.repos.len(), 1);
+    let repos = "index/rattle-v1/repos";
+    let before = tree(&f.dir, repos, began);
+    let background = Arc::new(Background::new());
+    let server = background.clone();
+    let remote = std::thread::spawn(move || {
+        use std::io::Read;
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(20)));
+        let mut buf = [0u8; 4096];
+        let asked = stream.read(&mut buf).unwrap_or(0) > 0;
+        let running = !server.stopped();
+        server.stop(std::time::Duration::ZERO);
+        asked && running
+    });
+    let own = copy_config(&f.rt_config).ok().unwrap();
+    let mut indexer = Indexer::new(&f.dir, own, rt_lease(&f.dir), rt_follow(&f), Scripted { fetcher: Fetcher::new() }, log_stderr);
+    indexer.tick(&background);
+    // Ends the remote's wait when the pass never asked it.
+    let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+    assert!(remote.join().unwrap(), "the server stopped after the request was sent");
+    assert_eq!(indexer.failures(), vec![(TINY.to_string(), 1)], "the fetch was tried, and failed");
+    assert!(tree(&f.dir, repos, began) == before, "nothing was recorded");
+    let _ = std::fs::remove_dir_all(&f.dir);
 }
 
 /// A round of polls of what a remote can say, of a mirror that moved, of refs the
