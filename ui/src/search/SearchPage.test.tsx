@@ -265,7 +265,7 @@ describe('the Search view', () => {
     expect(client.calls.find((call) => call.tool === 'read')?.args).toEqual({
       repo: 'payments',
       path: 'src/refund.rs',
-      ref: '3c9d0e1f2a',
+      as_of: '3c9d0e1f2a',
       lines: [40, 42],
       verbosity: 'detailed',
     });

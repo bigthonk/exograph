@@ -91,6 +91,15 @@ async function comesBackTo(page: Page, what: Locator) {
   }).toPass({ timeout: 30_000 });
 }
 
+test('Search opens a code result at the matching line', async ({ page }) => {
+  await serving(bareRoot('search-code', addRepository), [ALICE], async (alice) => {
+    await open(page, alice, '/search?q=made&scope=code');
+    await page.getByRole('link', { name: /README\.md/ }).click();
+    const reader = page.getByRole('complementary', { name: 'Code reader' });
+    await expect(reader.locator('pre')).toHaveText('3 A made-up shop.');
+  });
+});
+
 test.describe('exploring a repository on the Atlas', () => {
   test('with no note at all, it is found by name and read down to a symbol', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
