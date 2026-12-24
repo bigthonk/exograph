@@ -1,9 +1,9 @@
 //! The project website in `site/`, checked as files: what it shows is what the program
 //! writes, every link leads somewhere, it can reach nothing but its own files, and it stays
 //! light. No network and no browser. `site/demo/`, `site/scenarios/` and `site/building/`
-//! have their own checks; here each has to exist and be linked from the landing page, and
-//! the repository's README has to say how a visitor reaches it. The quotations from commits
-//! in `site/building/` are compared with this repository's history.
+//! have their own checks; here each has to exist, all but the demo have to be linked from
+//! the landing page, and the repository's README has to say how a visitor reaches each. The
+//! quotations from commits in `site/building/` are compared with this repository's history.
 #![cfg(unix)]
 
 mod common;
@@ -571,9 +571,10 @@ fn the_links_of_the_readme_and_the_guides_lead_somewhere() {
 /// of `PAGES` only as they can be reached, in its opening lines or in a section that those
 /// link to. While `site/README.md` says that nothing is deployed, that is
 /// `site/demo/index.html` and so on in a copy of the repository, each as a code span or as
-/// the target of a link. Once the site is served, it is a link to the folder of each there, and the README no longer says that a page is not
-/// hosted. `links_and_code` says what a link is. What the sentences around a path or a
-/// link say, and markup that would hide them, are not looked for.
+/// the target of a link. Once the site is served, it is a link to the folder of each there,
+/// and the README no longer says that a page is not hosted. `links_and_code` says what a
+/// link is. What the sentences around a path or a link say, and markup that would hide
+/// them, are not looked for.
 #[test]
 fn the_readme_leads_to_the_demo_and_the_stories_as_they_can_be_reached() {
     let readme = read("README.md");
@@ -620,17 +621,23 @@ fn the_readme_leads_to_the_demo_and_the_stories_as_they_can_be_reached() {
     }
 }
 
-/// What git prints for `args` in this repository, or `None` if it has no such object.
+/// What `git show` prints for `args` in this repository. CI has the whole history. In any
+/// other copy, one without the object gives `None`, and the test that asks is skipped.
 fn from_history(args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
+    let ran = Command::new("git")
         .arg("-C")
         .arg(root())
+        .arg("show")
         .args(args)
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8(out.stdout).unwrap())
+        .output();
+    match ran {
+        Ok(out) if out.status.success() => Some(String::from_utf8(out.stdout).unwrap()),
+        failed => {
+            assert!(std::env::var_os("CI").is_none(), "{args:?}: {failed:?}");
+            eprintln!("skipped: this copy has no {args:?}");
+            None
+        }
+    }
 }
 
 fn folded(text: &str) -> String {
@@ -660,9 +667,7 @@ fn the_real_story_quotes_the_history() {
         let (file, lines) = file.split_once("#L").unwrap();
         let (first, last) = lines.split_once("-L").unwrap();
         let (first, last): (usize, usize) = (first.parse().unwrap(), last.parse().unwrap());
-        let Some(text) = from_history(&["show", &format!("{commit}:{file}")]) else {
-            assert!(std::env::var_os("CI").is_none(), "no {commit} in CI");
-            eprintln!("skipped: this copy has no commit {commit}");
+        let Some(text) = from_history(&[&format!("{commit}:{file}")]) else {
             return;
         };
         let lines: Vec<&str> = text.lines().take(last).skip(first - 1).collect();
@@ -704,8 +709,9 @@ fn the_real_story_quotes_the_history() {
             continue;
         };
         let commit = link.strip_prefix("/commit/").unwrap();
-        let message = from_history(&["show", "-s", "--format=%B", commit])
-            .unwrap_or_else(|| panic!("no commit {commit}"));
+        let Some(message) = from_history(&["-s", "--format=%B", commit]) else {
+            return;
+        };
         let said = folded(&message);
         let round = format!("From the {nth} Codex review of this branch, ");
         let (_, found) = said

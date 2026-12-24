@@ -1,8 +1,8 @@
 # Building Exograph with Exograph
 
 [index.html](index.html) tells one real story from this repository: an AI agent
-misread a review summary, the misreading reached the
-[mission essay](../../docs/WHY.md), and the review record corrected it. It is a
+misread a review summary, and a draft of the [mission essay](../../docs/WHY.md)
+repeated the misreading until it was corrected. The review record shows why. It is a
 static page without a script. Open it from a copy of the repository, even offline,
 or serve `site/` and link to `building/`. Its links go to GitHub, which shows all
 of them without an account except the logs of the CI jobs.

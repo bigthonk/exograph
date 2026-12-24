@@ -45,12 +45,12 @@ Here's a real mistake from this repository, with its sources.
 1. **The claim.** The review record of [pull request 497](https://github.com/bigthonk/exograph/pull/497)
    says that no round was clean, and that rounds 36 to 48 had no blockers.
 2. **The question.** A second AI agent read a summary of that review as a contradiction.
-   [An early version of our mission essay](https://github.com/bigthonk/exograph/blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md#L14-L16)
+   [A draft of our mission essay](https://github.com/bigthonk/exograph/blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md#L14-L16)
    told it that way.
 3. **The source.** [Round 47](https://github.com/bigthonk/exograph/commit/035f178e0b91f4c6bc33305910c8c5f959c9f254) had
    problems to fix and no blocker. Both statements were true.
 4. **The correction.** [One commit](https://github.com/bigthonk/exograph/commit/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c)
-   rewrote that passage of the essay. CI passed on it. No CI job judges whether an essay is right.
+   rewrote that passage before the draft was merged. CI passed on it. No CI job judges whether an essay is right.
 
 The full story is a page, `site/building/index.html` ([about it](site/building/README.md)).
 It says who did what, what the automated checks covered and what the public record can't

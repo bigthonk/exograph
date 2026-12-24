@@ -24,11 +24,11 @@
 <main class="band" id="main" tabindex="-1">
 <p class="eyebrow">A real example</p>
 <h1>Building Exograph with Exograph</h1>
-<p class="lead">An AI agent thought a code review summary contradicted itself. It didn’t. The misreading got into our mission essay, and checking the review record got it out again.</p>
+<p class="lead">An AI agent thought a summary of a code review contradicted itself. The review record says otherwise. The misreading got into a draft of our mission essay and was corrected before the draft was merged.</p>
 
 <dl class="short">
- <div><dt>What changed</dt><dd>One passage of the mission essay. No code.</dd></div>
- <div><dt>Why</dt><dd>“Not clean” means a review found something. “No blockers” means it found nothing that has to stop a release. Both can be true.</dd></div>
+ <div><dt>What changed</dt><dd>One passage in the draft of the mission essay. No code.</dd></div>
+ <div><dt>Why</dt><dd>“Not clean” means a review found something. “No blockers” means it found nothing, in the essay’s words, “serious enough to hold up a release”. Both can be true.</dd></div>
  <div><dt>Where to verify it</dt><dd><a href="https://github.com/bigthonk/exograph/commit/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c">The correction on GitHub ↗</a></dd></div>
 </dl>
 
@@ -46,7 +46,8 @@
  <h2 id="claim-h"><a href="#claim">1. The claim</a></h2>
  <p class="who"><b>Reported by AI agents</b> <span class="tag">on record</span></p>
  <blockquote cite="https://github.com/bigthonk/exograph/pull/497"><p>65 rounds with gpt-6.3-astra (high), 520 findings. <strong>No round was clean.</strong> Rounds 15 to 35 found one to five blockers each, and rounds 36 to 48 none.</p></blockquote>
- <p>One AI model reviewed pull request 497, round after round, while Claude sessions fixed what it found. This count is in the pull request’s description. Rounds 36 to 48 make thirteen in a row with no blocker.</p>
+ <p>This is the public record of the review, in the description of pull request 497 as it read on December 24, 2026. The summary that the second agent read isn’t public. It made the same two statements, according to the essay in step 2.</p>
+ <p>One AI model did the reviewing. Claude sessions answered each round, and fixed most of what it found. Rounds 36 to 48 make thirteen in a row with no blocker.</p>
  <p class="sources">Source: <a href="https://github.com/bigthonk/exograph/pull/497">pull request 497, under “Codex review” ↗</a></p>
 </section>
 
@@ -54,15 +55,15 @@
  <h2 id="question-h"><a href="#question">2. The question</a></h2>
  <p class="who"><b>Inferred by a second AI agent</b> <span class="tag guess">retold</span></p>
  <blockquote cite="https://github.com/bigthonk/exograph/blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md#L14-L16"><p>One recorded a summary of a long code review. The other read it in a different application and pointed out that the summary contradicted itself. It said the review had never had a clean round, then listed thirteen rounds with no blockers.</p></blockquote>
- <p>That’s how Dan Carroll’s mission essay first told it, as if the agent were right. We have only this retelling. The agent’s own words aren’t public.</p>
- <p class="sources">Sources: <a href="https://github.com/bigthonk/exograph/blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md#L14-L16">the essay before the correction ↗</a> <a href="https://github.com/bigthonk/exograph/issues/591">the issue that names pull request 497 and calls this an inference ↗</a></p>
+ <p>That’s how a draft of Dan Carroll’s mission essay first told it, as if the agent were right. We have only this retelling. The agent’s own words aren’t public.</p>
+ <p class="sources">Sources: <a href="https://github.com/bigthonk/exograph/blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md#L14-L16">the draft before the correction ↗</a> <a href="https://github.com/bigthonk/exograph/issues/591">the issue that names pull request 497 and calls this an inference ↗</a></p>
 </section>
 
 <section id="source" aria-labelledby="source-h">
  <h2 id="source-h"><a href="#source">3. The source</a></h2>
  <p class="who"><b>Recorded round by round</b> <span class="tag">on record</span></p>
- <blockquote cite="https://github.com/bigthonk/exograph/pull/497"><p>Round 47 (no blocker; in the commit three should-fix and a nit, outside it two should-fix)</p></blockquote>
- <p>Round 47 found six problems and no blocker. So it wasn’t clean, and nothing in it was a blocker. The summary was consistent.</p>
+ <blockquote cite="https://github.com/bigthonk/exograph/pull/497"><p>Round 47 (no blocker; in the commit three should-fix and a nit, outside it two should-fix) …</p></blockquote>
+ <p>Round 47 found six problems and no blocker. So it wasn’t clean, and nothing in it was a blocker. The two statements are consistent.</p>
  <details>
   <summary>Check all thirteen rounds</summary>
   <p>The commits that answered rounds 36 to 47 each say that the round had no blocker. For round 48, the pull request’s description says so.</p>
@@ -89,8 +90,8 @@
  <h2 id="correction-h"><a href="#correction">4. The correction</a></h2>
  <p class="who"><b>Committed under Dan Carroll’s name</b> <span class="tag">on record</span></p>
  <blockquote cite="https://github.com/bigthonk/exograph/blob/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c/docs/WHY.md#L14-L20"><p>One agent summarized a long code review. It said there had never been a clean round. It also described thirteen rounds in a row with no blockers. A second agent read the summary and thought it had found a contradiction.</p><p>Both statements could be true. A reviewer can flag small problems without finding anything serious enough to hold up a release. The distinction was there in the review history, and we could go back and check it.</p></blockquote>
- <p>The new passage came ten minutes after the old one, on December 24, 2026 (UTC). It is still a little loose. The essay says “small problems”, but the record marks five of round 47’s six findings “should-fix”.</p>
- <p class="sources">Sources: <a href="https://github.com/bigthonk/exograph/commit/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c">the change, line by line ↗</a> <a href="https://github.com/bigthonk/exograph/blob/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c/docs/WHY.md#L14-L20">the essay after it ↗</a></p>
+ <p>The new passage came ten minutes after the old one, on December 24, 2026 (UTC). Both are in pull request 588, so the mistake was never on the main branch. The new passage is still a little loose. The essay says “small problems”, but the record marks five of round 47’s six findings “should-fix”.</p>
+ <p class="sources">Sources: <a href="https://github.com/bigthonk/exograph/commit/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c">the change, line by line ↗</a> <a href="https://github.com/bigthonk/exograph/blob/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c/docs/WHY.md#L14-L20">the draft after it ↗</a></p>
 </section>
 
 <section id="check" aria-labelledby="check-h">
@@ -108,14 +109,14 @@
  <h2 id="decision-h"><a href="#decision">6. The decision</a></h2>
  <p class="who"><b>Merged from Dan Carroll’s account</b> <span class="tag">on record</span></p>
  <p>Passing checks didn’t publish the essay. Someone had to decide to merge it. Pull request 588 was merged from the project owner’s account on December 24, 2026 at 05:24 UTC, with no separate review on GitHub.</p>
- <p>AI agents also work through that account, so GitHub alone can’t show who wrote the new wording or pressed the button.</p>
- <p class="sources">Source: <a href="https://github.com/bigthonk/exograph/pull/588">pull request 588 ↗</a></p>
+ <p>AI agents also work under the owner’s name. The commit that answered round 47, for example, credits Claude as co-author. The correction credits no agent, but GitHub alone can’t show who wrote the new wording or pressed the button.</p>
+ <p class="sources">Sources: <a href="https://github.com/bigthonk/exograph/pull/588">pull request 588 ↗</a> <a href="https://github.com/bigthonk/exograph/commit/035f178e0b91f4c6bc33305910c8c5f959c9f254">a commit that credits Claude ↗</a></p>
 </section>
 
 <section id="unknown" aria-labelledby="unknown-h">
  <h2 id="unknown-h"><a href="#unknown">What we can’t show</a></h2>
  <ul>
-  <li><b>The original note.</b> The essay says the agents used Exograph. The summary it read and what the second agent wrote aren’t public. In step 1 we show the same two statements from the pull request instead.</li>
+  <li><b>The original note.</b> The essay says the agents used Exograph. The summary and what the second agent wrote aren’t public. Step 1 shows the pull request’s own record instead.</li>
   <li><b>Who caught the misreading.</b> The public record doesn’t say who noticed that both statements could be true, or which application the second agent ran in.</li>
   <li><b>How much Exograph helped.</b> One story can’t show whether the mistake would have been caught without it.</li>
  </ul>

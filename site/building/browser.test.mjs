@@ -18,6 +18,33 @@ const assets = new Set([
   'scenarios/registry.js', 'scenarios/stories.js',
 ]);
 const steps = ['claim', 'question', 'source', 'correction', 'check', 'decision', 'unknown'];
+// The sources of each step, as read and checked by hand.
+const sources = {
+  claim: [
+    'pull/497',
+  ],
+  question: [
+    'blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md#L14-L16',
+    'issues/591',
+  ],
+  source: [
+    'pull/497',
+    'commit/035f178e0b91f4c6bc33305910c8c5f959c9f254',
+  ],
+  correction: [
+    'commit/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c',
+    'blob/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c/docs/WHY.md#L14-L20',
+  ],
+  check: [
+    'actions/runs/51512402330',
+    'actions/runs/51512402231',
+    'tree/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c/.github/workflows',
+  ],
+  decision: [
+    'pull/588',
+    'commit/035f178e0b91f4c6bc33305910c8c5f959c9f254',
+  ],
+};
 
 // Serve the static site at a project subpath. A GitHub page is a stand-in, so that the
 // test uses no network; anything else that is asked for is an error.
@@ -94,30 +121,32 @@ test('every step says who, and each source opens and comes back to its step', as
   for (const id of steps.slice(0, -1)) {
     const step = page.locator('#' + id);
     assert.match(await step.locator('.who').innerText(), /\S+ (on record|retold)$/);
-    assert.ok(await step.locator('.sources a').count() > 0, `#${id} has a source`);
+    assert.deepEqual(await step.locator('.sources a').evaluateAll(all => all.map(a => a.href)),
+      sources[id].map(path => github + path));
   }
   // A quotation names its source, and the reader can open the same address.
   const quotes = await page.locator('blockquote').evaluateAll(all => all.map(quote => [
     quote.cite, [...quote.closest('section').querySelectorAll('.sources a')].map(a => a.href),
   ]));
   assert.equal(quotes.length, 4);
-  for (const [cite, sources] of quotes) assert.ok(sources.includes(cite), cite);
+  for (const [cite, listed] of quotes) assert.ok(listed.includes(cite), cite);
   await page.locator('summary').click();
   const links = await page.locator('main a[href^="https:"]').evaluateAll(all => all.map(a => a.href));
   assert.ok(links.every(href => href.startsWith(github)), links.join('\n'));
   assert.equal(await page.locator('.rounds a').count(), 48 - 36 + 1);
   for (const id of steps.slice(0, -1)) {
-    await page.goto(`${story}#${id}`);
-    const source = page.locator(`#${id} .sources a`).first();
-    await source.scrollIntoViewIfNeeded();
-    const before = await top(source);
-    const href = await source.getAttribute('href');
-    await source.press('Enter');
-    await page.waitForURL(url => url.href === href);
-    await page.goBack();
-    assert.equal(page.url(), `${story}#${id}`);
-    const after = await top(page.locator(`#${id} .sources a`).first());
-    assert.ok(Math.abs(after - before) < 2, `#${id}: the source was at ${before}, now at ${after}`);
+    for (const [n, path] of sources[id].entries()) {
+      await page.goto(`${story}#${id}`);
+      const source = page.locator(`#${id} .sources a`).nth(n);
+      await source.scrollIntoViewIfNeeded();
+      const before = await top(source);
+      await source.press('Enter');
+      await page.waitForURL(url => url.href === github + path);
+      await page.goBack();
+      assert.equal(page.url(), `${story}#${id}`);
+      const after = await top(source);
+      assert.ok(Math.abs(after - before) < 2, `${path}: was at ${before}, now at ${after}`);
+    }
   }
 });
 
