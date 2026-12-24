@@ -1,0 +1,60 @@
+name: Web
+
+# The checks of the web UI (ui/) and the static site (site/). There is no path filter: the
+# journeys run against the portable Rust build, and the site's tests also read demo/, so
+# a change elsewhere can break them.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Run by hand from the Actions tab, on any branch.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: web UI, site and browser journeys
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # Some journeys are timed. One worker leaves the runner's other cores to the
+      # browser and the servers it talks to.
+      E2E_WORKERS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token stays out of .git/config, where the scripts and tests of the pull
+          # request being checked could read it.
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: shellcheck
+        run: shellcheck -s sh ui/scripts/check-web.sh
+
+      # With no name given, rustup installs the release and components that
+      # rust-toolchain.toml pins.
+      - name: Install Rust (the pinned release)
+        run: |
+          rustup toolchain install --no-self-update
+          rustc --version
+
+      - name: Install the UI's dependencies and Chromium
+        working-directory: ui
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium-headless-shell
+
+      # Lint, types, unit tests and build of ui/, the tests of site/, then every browser
+      # journey on the portable build. On a failed journey the log names its file and line
+      # only: Playwright's own output can hold sign-in links, so it is not uploaded.
+      - name: Check (ui/scripts/check-web.sh)
+        run: ui/scripts/check-web.sh
