@@ -86,23 +86,22 @@ that line carries its own later `@effective` end date.
 
 ## Limits
 
-- It does not understand text. Two matching lines that could both be true are reported as
-  `disputed` if each was stated or endorsed, or is an inference that can dispute the other (step
-  4). Narrow the words, or name the project.
+- It does not understand text. Two matching lines that hold on the day and could both be true are
+  reported as `disputed` if each was stated or endorsed, or is an inference that can dispute the
+  other (step 4). Narrow the words, or name the project.
 - It finds a contradiction only when a line says `[contradiction]` and points at the other,
-  or when both lines match your words. An inference of another category is listed as
-  unconfirmed, even if it says something else than the answer.
+  or when both lines match your words. An inference of another category than the answer and all it
+  goes back to is listed as unconfirmed, even if it says something else than the answer.
 - To settle a dispute, write one `[supersedes]` line that points at both. Replacing only
   the line objected to leaves the objection open, since the client cannot tell whether the
   new line answers it.
 - It answers from the notes the server has indexed. `exograph status` counts those it skipped,
   such as notes that are too large, and a line in one of them is not seen.
-- The Rust build indexes a note with a backslash in its file name and passes over it in a search
-  without saying so, so a line in it is not seen. The other build finds the line, but does not take
-  that name for a path. And either build trims a name, so that a path that starts with a space is
-  another one to it. The server then finds the note only if no other has the trimmed path and its
-  title is that name, in any case. If not, a question for which the client has to read the note ends
-  with an error or is `unknown`. `--project` takes a name with a backslash for a title, and refuses
+- A line in a note with a backslash in its file name is not seen. The Rust build passes over it in
+  a search without saying so, and the other build counts the note as skipped. The Rust build also
+  trims a name, so that a path that starts with a space is another one to it. It then finds the note
+  only if no other has the trimmed path and its title is that name, in any case. If not, a question
+  for which the client has to read the note ends with an error or is `unknown`. `--project` takes a name with a backslash for a title, and refuses
   an empty one and one with space around it. `--vault` refuses an empty name and one with `*`.
 - **An edit that is indexed late can be missed.** The tools do not say whether an edit is
   indexed yet, so the client cannot check that. It works each answer out twice, 7 seconds
@@ -155,7 +154,8 @@ that line carries its own later `@effective` end date.
   provenance. If one contradicts or replaces a line that bears on the answer, that is `unknown`,
   even as an example in a code fence, if the client reads it on the way.
 - If a line that the client reads has a pointer that the server did not resolve, at a line that
-  bears on the answer and by a name that this line's note has, the answer is `unknown`. The
+  bears on the answer and by a name that this line's note has, the answer is `unknown`, unless the
+  client read another note that has the name in a way that goes first, such as its path. The
   title can be too new for the index. So it is if a line points at one line by two names and `read`
   does not take one of them, such as `./n` or the file name alone of a note in a directory: it cannot
   be told that no other line is meant. And so it is if, by the notes as the client read them, a pointer

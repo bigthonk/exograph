@@ -20,7 +20,7 @@ import unittest.mock
 import baseline
 import current_answer as ca
 from cases import LISTS, RESPONSES, load_cases, receipts, wrong
-from fixture_root import FIXTURE
+from fixture_root import FIXTURE, id_of
 from tool_client import Recorder, Replay, Session
 
 DOCUMENT = load_cases()
@@ -78,10 +78,9 @@ class Answers(unittest.TestCase):
                     quote = rows[receipt["line"] - 1]
                     self.assertEqual(receipt["quote"], quote)
                     self.assertEqual(receipt["checksum"], checksum(path))
-                    line = hashlib.sha256(quote.strip().removeprefix("- ").encode()).hexdigest()[:12]   # contract 4.4
-                    self.assertEqual(receipt["id"], "%s:%s#^%s" % (receipt["vault"], receipt["note"], line))
+                    self.assertEqual(receipt["id"], "%s:%s#^%s" % (receipt["vault"], receipt["note"], id_of(quote)))
                     self.assertEqual([(x["line"], x["quote"]) for x in [receipt] + receipt["copies"]],
-                                     [(n, row) for n, row in enumerate(rows, 1) if row.strip() == quote.strip()])
+                                     [(n, row) for n, row in enumerate(rows, 1) if id_of(row) == id_of(quote)])
                     stamp = re.search(r"^- \[(\w+)\].* #(\w+)(?: \(by:(\w+) .*)?$", quote)
                     self.assertEqual((receipt["category"], receipt["provenance"]), stamp.group(1, 2))
                     who = stamp.group(3) or "alice"   # unstamped lines are the note author's

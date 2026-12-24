@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 from current_answer import current_answer
-from fixture_root import fixture_root
+from fixture_root import fixture_root, id_of
 from tool_client import Session
 
 EVAL = Path(__file__).resolve().parents[2] / "eval"
@@ -68,7 +68,7 @@ def ask_current(session):
                 note, number = place.rsplit(":", 1)
                 text = (root / note).read_bytes()
                 quote = text.decode().split("\n")[int(number) - 1].removesuffix("\r")
-                key = hashlib.sha256(quote.strip().removeprefix("- ").encode()).hexdigest()[:12]   # contract 4.4
+                key = id_of(quote)
                 name = ("upcoming" if on < valid["from"] else
                         "previous" if valid.get("to", "9999") <= on else "current")
                 want[name].append((note, int(number), "%s:%s#^%s" % (*note.split("/", 1), key),

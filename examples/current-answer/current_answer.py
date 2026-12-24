@@ -423,7 +423,7 @@ class Reader:
         self.followed = set()   # the lines that led on to all they point at
         self.vaults = None
         # What one reader learns of a note can bear on the answer of another `beside` it.
-        for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "observed", "texts", "written_titles", "asked",
+        for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "observed", "texts", "written_titles", "headings", "asked",
                        "unread", "replaced", "links", "by_text", "ids", "read_as"):
             setattr(self, shared, getattr(beside, shared) if beside else {})
 
@@ -449,6 +449,11 @@ class Reader:
                 self.links[json.dumps(edge, sort_keys=True)] = edge
             elif "line_id" in edge["to"] and edge["name"] in ("supersedes", "contradicts"):
                 self.by_text[key_of(edge["to"])] = True   # another line than an observation does
+        if "text" in body and (body["loc"].get("lines") or [1])[0] == 1:   # whatever it was read for
+            stem = body["loc"]["note"].rsplit("/", 1)[-1].removesuffix(".md")
+            title = title_in(body["text"], "lines" not in args and not body.get("truncated", True), stem)
+            if title is not None:
+                self.headings[note_of(body["loc"])] = title
         if "text" in body and not body["loc"]["note"].startswith("sources/"):   # where no line is a relation
             self.keep_text(body)
         return ok, body
@@ -686,7 +691,7 @@ class Reader:
                 for pointer in o["pointers"]:
                     for line in by_id.get((o["loc"]["vault"], pointer["line_id"]), []):
                         if not pointer["resolved"]:   # its name can be too new for the server to know
-                            self.full |= self.may_mean(pointer["target"], line.obs["loc"])
+                            self.full |= self.misled(pointer, o["loc"]["vault"], [], {line.obs["loc"]["note"]: line.obs["loc"]})
                         elif places([o["loc"]])[0] not in places(line.into[pointer["type"]]):
                             self.line(o["loc"])   # its own links say whether another note's line is meant
             known = {key_of(o["loc"]) for o in self.observed.values()}
@@ -809,19 +814,19 @@ class Reader:
                 note_of(x) for x in ([body["loc"]] if ok else body["error"].get("candidates", []))}
         return self.known_as[vault, name]
 
-    def title_is_read(self, loc):
-        return note_of(loc) in self.written_titles or bool(self.notes.get(note_of(loc)))
-
     def ways(self, loc, name, ask=True):
         """How a pointer finds this note by `name`, as a number, the lower the sooner: by its path, title or
         file name, and then by these without a heading at the end of `name`. NOWAY if it does not. Twice:
         as it can be at best and is at least, which differ if the title is not settled. Without `ask`, a
-        title that was not read counts for none."""
+        title that no answer showed counts for none."""
         target = name.strip(SPACE).removeprefix("./").removeprefix("/")
         before = target.split("#")[0].strip(SPACE) if "#" in target else ""   # a link can go on to a heading
         path = loc["note"].removesuffix(".md")
-        title = self.written_title(loc) if ask or self.title_is_read(loc) else ""
-        least = min((4 * at + way for at, one in enumerate(filter(None, (target, before)))
+        if ask or note_of(loc) in self.written_titles or self.notes.get(note_of(loc)):
+            title = self.written_title(loc)
+        else:
+            title = self.headings.get(note_of(loc), False)
+        least = min((4 * at + way for at, one in enumerate([target] + [before] * (before != ""))   # `./` is a name too
                      for way, x in enumerate((loc["note"], path, title, path.rsplit("/", 1)[-1])) if x == one), default=NOWAY)
         return min(least, 2) if title is None else least, least
 
@@ -837,7 +842,7 @@ class Reader:
         if not pointer["resolved"]:   # a copy may be meant if no other note is surely found sooner
             return any(note in copies and not any(least < best for _, least, _ in others) for best, _, note in others)
         for end in ends:
-            if not others and not self.title_is_read(end):
+            if not others:
                 return False
             best, least = self.ways(end, name)
             if best != NOWAY and all(least < way or least == way and (note not in copies or end["note"] < note)
