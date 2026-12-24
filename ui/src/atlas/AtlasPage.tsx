@@ -11,7 +11,6 @@ import { useToolQuery } from '../api/hooks';
 import { selectionAfter } from '../app/selection';
 import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
-import { AtlasIcon } from '../components/icons';
 import { Page } from '../components/Page';
 import { ServerError } from '../components/RetryLater';
 import { EmptyState, LoadingState } from '../components/states';
@@ -29,6 +28,11 @@ import { AtlasFilters, FilterSummary } from './AtlasFilters';
 import { AtlasToolbar } from './AtlasToolbar';
 import { AtlasTree } from './AtlasTree';
 import { ZOOM_STEP, type Camera } from './camera';
+import { CodeView } from './code/CodeView';
+import { FindCode } from './code/FindCode';
+import { NO_CODE, parentOf, placeOf, type CodePlace } from './code/place';
+import { reefsOf, useRepositories } from './code/repositories';
+import { REPOSITORIES_ID, RepositoryList } from './code/RepositoryList';
 import {
   MEMORY_CAP,
   sourceFor,
@@ -131,6 +135,59 @@ function AtlasWorkspace() {
   return <AtlasSession restored={restored} />;
 }
 
+/** How long a failure asks to be left alone, longest last; 0 when it does not. */
+function waitOf(error: ApiError | null): number {
+  return error && (error.status === 429 || error.status === 503) ? 1 + (error.retryAfter ?? 0) : 0;
+}
+
+/**
+ * Said when the caller can read no note. It leaves the map in sight and in reach, for the
+ * repositories around the vaults.
+ */
+function NoNotes({
+  repositories,
+  canWrite,
+  pastDate,
+  onNew,
+}: {
+  repositories: number;
+  canWrite: boolean;
+  pastDate: boolean;
+  onNew: () => void;
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-4 grid place-items-center px-4">
+      <div className="pointer-events-auto flex max-w-[640px] flex-wrap items-center gap-4 rounded-lg border border-line bg-surface p-4 shadow-md">
+        <div className="min-w-0 flex-1 basis-60">
+          <h2 className="text-md font-medium text-fg">No notes you can read yet.</h2>
+          <p className="mt-1 text-sm text-fg-muted">
+            {pastDate ? (
+              <span id="atlas-new-note-reason">
+                Writes are off while the map shows a past date.
+              </span>
+            ) : (
+              'Notes you write, and notes agents write for you, appear here as discs on their vault.'
+            )}
+            {repositories > 0 ? ' Choose a repository to explore its code.' : ''}
+          </p>
+        </div>
+        {canWrite ? (
+          <Button
+            aria-disabled={pastDate || undefined}
+            aria-describedby={pastDate ? 'atlas-new-note-reason' : undefined}
+            className="aria-disabled:cursor-not-allowed aria-disabled:border-line-control aria-disabled:bg-surface-2 aria-disabled:text-fg-subtle"
+            onClick={() => {
+              if (!pastDate) onNew();
+            }}
+          >
+            New note
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /**
  * The atlas on one memory: the overview, or the results of a search in its place. The
  * store stays while they change places, so Clear shows the overview at once, as it was.
@@ -219,6 +276,10 @@ function LiveAtlas({
     (patch: Partial<AtlasLocation>, how: 'push' | 'replace' = 'push') => {
       const current = locRef.current;
       const next = { ...current, ...patch };
+      // A vault or a note chosen on the map or in the tree is seen on the map.
+      if (patch.repo === undefined && (patch.vault !== undefined || patch.note !== undefined)) {
+        Object.assign(next, NO_CODE);
+      }
       if (
         patch.vault !== undefined &&
         patch.vault !== current.vault &&
@@ -270,6 +331,13 @@ function LiveAtlas({
   }, [snapshot.asOfError, snapshot.asOf, snapshot.pendingAsOf, update]);
 
   // The world: islands from vault counts; it changes only when those do.
+  // Around them, the repositories of the index, whether or not a note points at them.
+  const [codeReady, setCodeReady] = useState(false);
+  const repositories = useRepositories(codeReady);
+  const reefs = useMemo(
+    () => reefsOf(overview?.reefs ?? [], repositories.list),
+    [overview, repositories.list],
+  );
   // With one vault that holds notes, its folders take the island's place, once its
   // listing has named them.
   const only = useMemo(() => onlyVault(overview?.vaults ?? []), [overview]);
@@ -279,12 +347,12 @@ function LiveAtlas({
   );
   // Arranged once for the screen the page opened on: turning it later moves nothing.
   const [tall] = useState(() => window.innerWidth < 768 && window.innerHeight > window.innerWidth);
-  const worldKey = overview ? JSON.stringify([overview.vaults, overview.reefs, only, groups]) : '';
+  const worldKey = overview ? JSON.stringify([overview.vaults, reefs, only, groups]) : '';
   const world = useMemo(
     () =>
       only === null
-        ? buildWorld(overview?.vaults ?? [], overview?.reefs ?? [])
-        : layoutGroups(overview?.vaults ?? [], only, groups ?? [], overview?.reefs ?? [], tall),
+        ? buildWorld(overview?.vaults ?? [], overview ? reefs : [])
+        : layoutGroups(overview?.vaults ?? [], only, groups ?? [], reefs, tall),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by content, not identity
     [worldKey],
   );
@@ -387,10 +455,44 @@ function LiveAtlas({
         setFocusId(loc.folder ? folderRowId(loc.vault, loc.folder) : vaultRowId(loc.vault));
     }
   }
+  // The code of a repository, over the map (code/CodeView.tsx). The map and the selection
+  // stay as they are underneath, so closing it, or Back, shows them again.
+  const code = useMemo(() => placeOf(loc), [loc]);
+  const [arrived, setArrived] = useState(code !== null);
+  if (arrived && code === null) setArrived(false);
+  const [focusedRepo, setFocusedRepo] = useState<string | null>(null);
+  const openCode = useCallback(
+    (place: CodePlace) => {
+      setPanelOpen(false);
+      update(place);
+    },
+    [update],
+  );
+  const closeCode = useCallback(() => {
+    update(NO_CODE);
+  }, [update]);
+  const openRepository = useCallback(
+    (repo: string) => {
+      openCode({ ...NO_CODE, repo });
+    },
+    [openCode],
+  );
   const [focusRequest, setFocusRequest] = useState(0);
   const [treeHasFocus, setTreeHasFocus] = useState(false);
   const canvas = useRef<AtlasCanvasHandle>(null);
   const vaultButton = useRef<HTMLButtonElement>(null);
+  const repositoryButton = useRef<HTMLButtonElement>(null);
+  // Back on the map, the focus goes to the repository that was open, in the list.
+  const openedRepo = useRef(loc.repo);
+  useEffect(() => {
+    const before = openedRepo.current;
+    openedRepo.current = loc.repo;
+    if (before === null || loc.repo !== null || document.activeElement !== document.body) return;
+    const row = document.querySelector<HTMLElement>(`[data-repository="${CSS.escape(before)}"]`);
+    if (row?.offsetParent) row.focus();
+    else if (repositoryButton.current?.offsetParent) repositoryButton.current.focus();
+    else document.getElementById(REPOSITORIES_ID)?.focus();
+  }, [loc.repo]);
 
   // What making room never drops: the vaults on screen and the focused one.
   const keep = useMemo(
@@ -678,6 +780,8 @@ function LiveAtlas({
 
   // Atlas keys fire only while the tree or the toolbar has focus (spec 6).
   const inAtlasControls = () => {
+    // Not while code covers the map they act on.
+    if (code !== null) return false;
     const active = document.activeElement;
     return active instanceof Element && active.closest('[data-atlas-keys]') !== null;
   };
@@ -713,7 +817,11 @@ function LiveAtlas({
   // Before the screen shows the change: the next Escape acts on what is shown.
   useLayoutEffect(() => {
     escape.current = () => {
-      if (sourceKey !== null) update({ source: null });
+      if (code !== null) {
+        const up = parentOf(code);
+        if (up) openCode(up);
+        else closeCode();
+      } else if (sourceKey !== null) update({ source: null });
       else if (sourcesOpen && document.activeElement?.closest('[data-sources]')) {
         setSourcesOpen(false);
         sourcesButton.current?.focus();
@@ -743,7 +851,10 @@ function LiveAtlas({
     (row: TreeRow, fromKeyboard: boolean, clicked = false) => {
       setFocusId(row.id);
       if (fromKeyboard) setFocusRequest((n) => n + 1);
-      const how = fromKeyboard ? 'replace' : 'push';
+      // Tabbing past the tree is not a choice, and leaves the code that is open.
+      else if (!clicked && locRef.current.repo !== null) return;
+      // Leaving the code that is open is a step of its own, for Back to return to.
+      const how = fromKeyboard && locRef.current.repo === null ? 'replace' : 'push';
       const folder =
         row.kind === 'vault' ? null : folderInAddress(row.folder ?? '', row.vault === only);
       if (row.kind === 'note' && row.key) {
@@ -860,6 +971,7 @@ function LiveAtlas({
   // The welcome page of an empty memory is this page too, so the first note ends it.
   useMemoryRefresh(() => {
     void store.refresh();
+    repositories.refresh();
     read.refresh();
     replacedLinks.refresh();
     evidenceLinks.refresh();
@@ -941,6 +1053,7 @@ function LiveAtlas({
   );
 
   const treeFocus = useMemo(() => {
+    if (focusedRepo !== null) return { kind: 'repo' as const, id: focusedRepo };
     if (!treeHasFocus || focusId === null) return null;
     if (focusId.startsWith('n:')) return { kind: 'note' as const, key: focusId.slice(2) };
     const row = rows.find((r) => r.id === focusId);
@@ -948,7 +1061,7 @@ function LiveAtlas({
     return row.kind === 'folder' && row.folder !== undefined
       ? { kind: 'vault' as const, id: row.vault, folder: row.folder }
       : { kind: 'vault' as const, id: row.vault };
-  }, [treeHasFocus, focusId, rows]);
+  }, [treeHasFocus, focusId, rows, focusedRepo]);
 
   const describe = useCallback(
     (row: TreeRow) => {
@@ -1030,12 +1143,19 @@ function LiveAtlas({
     openedAt !== location.key && !location.search && filterCount === 0,
     readyEmpty,
   );
+  // First asked for after the vaults, or without them when the graph failed, and not while
+  // the first run asks the same question: a server that wants time, or cannot answer, is
+  // told of once and asked once.
+  const graphFailed = overview === null && snapshot.status === 'error';
+  const mayAsk =
+    (overview !== null || (graphFailed && waitOf(snapshot.error) === 0)) &&
+    !firstRun.show &&
+    firstRun.settled;
+  if (mayAsk && !codeReady) setCodeReady(true);
   const { ref: frameRef, height } = useFillHeight(firstRun.show, only);
   if (firstRun.show) return <Welcome onOpenAtlas={firstRun.openAtlas} />;
   // A refusal that asks for time is shown before any other failure, the longest wait
   // first: Try again on it is never offered while the store would still hold back.
-  const waitOf = (error: ApiError | null) =>
-    error && (error.status === 429 || error.status === 503) ? 1 + (error.retryAfter ?? 0) : 0;
   const vaultError = vaultErrors
     .map(([, v]) => v.error)
     .reduce<ApiError | null>((shown, e) => (waitOf(e) > waitOf(shown) ? e : (shown ?? e)), null);
@@ -1127,6 +1247,7 @@ function LiveAtlas({
               source: null,
               asOf,
               live,
+              ...NO_CODE,
             },
             filters,
             pins: restored?.pins ?? [],
@@ -1153,6 +1274,14 @@ function LiveAtlas({
             }
             update({ vault, folder: folder || null, note: path, line: null });
           }}
+        />
+        <FindCode place={code} onOpen={openCode} />
+        <RepositoryList
+          repositories={repositories}
+          held={graphFailed || firstRun.error !== undefined}
+          open={code?.repo ?? null}
+          onOpen={openRepository}
+          onFocus={setFocusedRepo}
         />
         <h2 className="px-4 pt-3 pb-1 text-xs text-fg-subtle uppercase">Vaults you can read</h2>
         {/* The tree is the atlas's keyboard home; the canvas only draws its focus. */}
@@ -1274,8 +1403,8 @@ function LiveAtlas({
       wide
       description={
         only === null
-          ? 'Every vault you can read, as islands: notes, their relations, citations and code.'
-          : `The notes of ${only} by folder. Choose a group to see its notes and how they connect.`
+          ? 'Every vault you can read, as islands: notes, their relations, citations and code. Around them, every indexed repository, to explore its code.'
+          : `The notes of ${only} by folder. Choose a group to see its notes and how they connect, or a repository to explore its code.`
       }
       actions={
         <div className="flex items-center gap-2">
@@ -1291,22 +1420,41 @@ function LiveAtlas({
           >
             Vaults
           </button>
-          <AtlasToolbar
-            zoom={view.zoom}
-            filtersOpen={filtersOpen}
-            filterCount={filterCount}
-            neighbourhood={hood !== null}
-            canFocus={selected !== null}
-            onToggleFilters={() => {
-              setFiltersOpen((o) => !o);
+          <button
+            ref={repositoryButton}
+            type="button"
+            aria-expanded={panelOpen}
+            aria-controls="atlas-side-panel"
+            onClick={() => {
               setPanelOpen(true);
+              // Once the panel is shown, its repositories: the vaults can be a long way up.
+              requestAnimationFrame(() => {
+                document.getElementById(REPOSITORIES_ID)?.focus();
+              });
             }}
-            onPan={(dx, dy) => canvas.current?.pan(dx, dy)}
-            onZoom={(f) => canvas.current?.zoomBy(f)}
-            onFit={() => canvas.current?.fit()}
-            onNeighbourhood={toggleHood}
-            {...(liveServed ? { live, onToggleLive: toggleLive } : {})}
-          />
+            className="h-8 rounded-md border border-line-control px-3 text-sm text-fg hover:bg-surface-2 md:hidden"
+          >
+            Repositories
+          </button>
+          {/* It moves the map, so it is out of reach while code covers that. */}
+          <div inert={code !== null} className={code !== null ? 'invisible' : ''}>
+            <AtlasToolbar
+              zoom={view.zoom}
+              filtersOpen={filtersOpen}
+              filterCount={filterCount}
+              neighbourhood={hood !== null}
+              canFocus={selected !== null}
+              onToggleFilters={() => {
+                setFiltersOpen((o) => !o);
+                setPanelOpen(true);
+              }}
+              onPan={(dx, dy) => canvas.current?.pan(dx, dy)}
+              onZoom={(f) => canvas.current?.zoomBy(f)}
+              onFit={() => canvas.current?.fit()}
+              onNeighbourhood={toggleHood}
+              {...(liveServed ? { live, onToggleLive: toggleLive } : {})}
+            />
+          </div>
         </div>
       }
     >
@@ -1325,7 +1473,7 @@ function LiveAtlas({
         />
         <AsOfBanner asOf={asOf} resolved={resolved} />
         <div role="status" aria-label="Linked note">
-          {missing && announceAt === loc ? (
+          {missing && code === null && announceAt === loc ? (
             <p className="bg-warning-soft px-4 py-2 text-sm text-fg">
               {linkedNoteMessage(focusedState, linkedPath)}{' '}
               <Link
@@ -1381,148 +1529,139 @@ function LiveAtlas({
         ) : null}
         <div className="relative flex min-h-0 flex-1">
           {sidePanel}
-          <div className="flex min-w-0 flex-1 flex-col" data-sources="">
-            <MapBar
-              place={place}
-              onAll={
-                openGroup === null
-                  ? null
-                  : () => {
-                      if (filters.folder !== null) onFilters({ ...filters, folder: null });
-                      update({ folder: null, note: null, line: null, source: null });
-                      sourcesButton.current?.focus();
-                    }
-              }
-              sources={scene.vaults.size > 0 ? sources.length : null}
-              open={sourcesOpen}
-              controls="atlas-sources"
-              toggle={sourcesButton}
-              onToggle={() => {
-                if (sourcesOpen && sourceKey !== null) update({ source: null });
-                setSourcesOpen(!sourcesOpen);
-              }}
-            />
-            <div className="relative min-h-0 flex-1">
-              {sourcesOpen ? (
-                <SourcesPanel
-                  id="atlas-sources"
-                  sources={sources}
-                  chosen={sourceKey}
-                  asOf={asOf}
-                  notice={sourceNotice}
-                  onChoose={(entry) => {
-                    if (!entry) {
-                      update({ source: null });
-                      return;
-                    }
-                    update({ vault: entry.vault, note: null, line: null, source: entry.path });
-                  }}
-                  onSelectNote={(key) => {
-                    select(key);
-                    canvas.current?.revealNote(key);
-                  }}
-                />
-              ) : null}
-              <AtlasCanvas
-                ref={canvas}
-                scene={scene}
-                selected={selected ? selected.key : null}
-                focusedVault={focusedVault}
-                completeVaults={completeVaults}
-                neighbourhood={citing ?? hood ?? context?.keys ?? null}
-                filters={filters}
-                asOf={asOf}
-                treeFocus={treeFocus}
-                lineMarks={lineMarks}
-                extraEdges={chosenSource ? chosenSource.citations : extraEdges}
-                openGroup={openGroup}
-                onFocusFolder={focusFolder}
-                counts={counts}
-                onSelectNote={select}
-                onFocusVault={(id) => {
-                  setFocusId(vaultRowId(id));
-                  update({ vault: id, note: null, line: null });
+          <div className="relative flex min-w-0 flex-1 flex-col">
+            <div
+              inert={code !== null}
+              className="flex min-h-0 min-w-0 flex-1 flex-col"
+              data-sources=""
+            >
+              <MapBar
+                place={place}
+                onAll={
+                  openGroup === null
+                    ? null
+                    : () => {
+                        if (filters.folder !== null) onFilters({ ...filters, folder: null });
+                        update({ folder: null, note: null, line: null, source: null });
+                        sourcesButton.current?.focus();
+                      }
+                }
+                sources={scene.vaults.size > 0 ? sources.length : null}
+                open={sourcesOpen}
+                controls="atlas-sources"
+                toggle={sourcesButton}
+                onToggle={() => {
+                  if (sourcesOpen && sourceKey !== null) update({ source: null });
+                  setSourcesOpen(!sourcesOpen);
                 }}
-                onFocusNote={(vault, path) => {
-                  // A note not loaded yet, from a trace step: the address names it, its
-                  // vault loads, and it is selected once there (one history entry).
-                  const folder = path.includes('/') ? (path.split('/')[0] ?? '') : '';
-                  setExpanded((open) => new Set([...open, ...pathTo(vault, folder)]));
-                  setFocusId(noteRowId(noteKey(vault, path)));
-                  update(
-                    { vault, folder: folder || null, note: path, line: null },
-                    openedForStep.current ? 'replace' : 'push',
-                  );
-                }}
-                onOpenNote={open}
-                onView={onView}
-                start={kept?.camera ?? null}
-                onCamera={onCamera}
               />
-              {(snapshot.status === 'loading' && !overview) ||
-              (groups === null && focusedState?.status === 'loading' && only !== null) ||
-              firstRun.loading ? (
-                <div className="absolute inset-0 grid place-items-center bg-sea">
-                  <div className="w-72 rounded-lg border border-line bg-surface p-4 shadow-md">
-                    <p className="mb-3 text-md font-medium text-fg">Loading the atlas</p>
-                    <LoadingState label="Loading the atlas" />
+              <div className="relative min-h-0 flex-1">
+                {sourcesOpen ? (
+                  <SourcesPanel
+                    id="atlas-sources"
+                    sources={sources}
+                    chosen={sourceKey}
+                    asOf={asOf}
+                    notice={sourceNotice}
+                    onChoose={(entry) => {
+                      if (!entry) {
+                        update({ source: null });
+                        return;
+                      }
+                      update({ vault: entry.vault, note: null, line: null, source: entry.path });
+                    }}
+                    onSelectNote={(key) => {
+                      select(key);
+                      canvas.current?.revealNote(key);
+                    }}
+                  />
+                ) : null}
+                <AtlasCanvas
+                  ref={canvas}
+                  scene={scene}
+                  selected={selected ? selected.key : null}
+                  focusedVault={focusedVault}
+                  completeVaults={completeVaults}
+                  neighbourhood={citing ?? hood ?? context?.keys ?? null}
+                  filters={filters}
+                  asOf={asOf}
+                  treeFocus={treeFocus}
+                  lineMarks={lineMarks}
+                  extraEdges={chosenSource ? chosenSource.citations : extraEdges}
+                  openGroup={openGroup}
+                  onFocusFolder={focusFolder}
+                  counts={counts}
+                  onSelectNote={select}
+                  onOpenRepo={openRepository}
+                  onFocusVault={(id) => {
+                    setFocusId(vaultRowId(id));
+                    update({ vault: id, note: null, line: null });
+                  }}
+                  onFocusNote={(vault, path) => {
+                    // A note not loaded yet, from a trace step: the address names it, its
+                    // vault loads, and it is selected once there (one history entry).
+                    const folder = path.includes('/') ? (path.split('/')[0] ?? '') : '';
+                    setExpanded((open) => new Set([...open, ...pathTo(vault, folder)]));
+                    setFocusId(noteRowId(noteKey(vault, path)));
+                    update(
+                      { vault, folder: folder || null, note: path, line: null },
+                      openedForStep.current ? 'replace' : 'push',
+                    );
+                  }}
+                  onOpenNote={open}
+                  onView={onView}
+                  start={kept?.camera ?? null}
+                  onCamera={onCamera}
+                />
+                {(snapshot.status === 'loading' && !overview) ||
+                (groups === null && focusedState?.status === 'loading' && only !== null) ||
+                firstRun.loading ? (
+                  <div className="absolute inset-0 grid place-items-center bg-sea">
+                    <div className="w-72 rounded-lg border border-line bg-surface p-4 shadow-md">
+                      <p className="mb-3 text-md font-medium text-fg">Loading the atlas</p>
+                      <LoadingState label="Loading the atlas" />
+                    </div>
                   </div>
-                </div>
-              ) : null}
-              {readyEmpty && !(firstRun.check && firstRun.error) && !firstRun.loading ? (
-                <div className="absolute inset-0 grid place-items-center bg-sea">
-                  <div className="rounded-lg border border-line bg-surface shadow-md">
-                    <EmptyState
-                      icon={<AtlasIcon size={22} />}
-                      title="No notes you can read yet."
-                      action={
-                        session.vaults.write.length > 0 ? (
+                ) : null}
+                {readyEmpty && !(firstRun.check && firstRun.error) && !firstRun.loading ? (
+                  <NoNotes
+                    repositories={repositories.total}
+                    canWrite={session.vaults.write.length > 0}
+                    pastDate={asOf !== null}
+                    onNew={() => void navigate('/inspect?compose=new')}
+                  />
+                ) : null}
+                {!empty && filterCount > 0 && snapshot.held > 0 && shown === 0 && !listing ? (
+                  <div className="pointer-events-none absolute inset-x-0 top-6 grid place-items-center">
+                    <div className="pointer-events-auto rounded-lg border border-line bg-surface shadow-md">
+                      <EmptyState
+                        title="No notes match these filters."
+                        action={
                           <Button
-                            variant="primary"
-                            aria-disabled={asOf !== null || undefined}
-                            aria-describedby={asOf !== null ? 'atlas-new-note-reason' : undefined}
-                            className="aria-disabled:cursor-not-allowed aria-disabled:border-line-control aria-disabled:bg-surface-2 aria-disabled:text-fg-subtle"
                             onClick={() => {
-                              if (asOf === null) void navigate('/inspect?compose=new');
+                              onFilters(NO_FILTERS);
                             }}
                           >
-                            New note
+                            Clear filters
                           </Button>
-                        ) : undefined
-                      }
-                    >
-                      {asOf !== null ? (
-                        <span id="atlas-new-note-reason">
-                          Writes are off while the map shows a past date.
-                        </span>
-                      ) : (
-                        'Notes you write, and notes agents write for you, appear here as discs on their vault.'
-                      )}
-                    </EmptyState>
+                        }
+                      />
+                    </div>
                   </div>
-                </div>
-              ) : null}
-              {!empty && filterCount > 0 && snapshot.held > 0 && shown === 0 && !listing ? (
-                <div className="pointer-events-none absolute inset-x-0 top-6 grid place-items-center">
-                  <div className="pointer-events-auto rounded-lg border border-line bg-surface shadow-md">
-                    <EmptyState
-                      title="No notes match these filters."
-                      action={
-                        <Button
-                          onClick={() => {
-                            onFilters(NO_FILTERS);
-                          }}
-                        >
-                          Clear filters
-                        </Button>
-                      }
-                    />
-                  </div>
-                </div>
-              ) : null}
+                ) : null}
+              </div>
             </div>
+            {code !== null ? (
+              <CodeView
+                place={code}
+                arrived={arrived}
+                pastDate={asOf !== null}
+                onOpen={openCode}
+                onClose={closeCode}
+              />
+            ) : null}
           </div>
-          {selected ? (
+          {selected && code === null ? (
             <NotePanel
               note={selected}
               lineFocused={decision !== undefined}

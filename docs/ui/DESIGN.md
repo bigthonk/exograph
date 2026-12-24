@@ -71,6 +71,9 @@ Query strings are part of the view and are restored by Back:
   With `q=<query>` it shows the results of a search on the map (section 8.1): `facets`
   holds the search's facets, spelled as Search's own address spells them, and `code=<anchor>`
   the code symbol chosen among the results.
+- `/atlas?repo=<id>&path=<path>&symbol=<name>&at=<line>` opens code (section 8.1). These four go with any
+  of the parameters above and change none of them. A link to a symbol works without `at`, the line that
+  tells two symbols of one name apart.
 - `/search?q=<query>&scope=notes,code&prov=stated&author=<id>&vault=<id>&since=&until=&as_of=&drift=1&defect=1`
 - `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`
 - `/activity?session=<id>&event=<seq>`
@@ -536,6 +539,9 @@ the toolbar. `Cmd+K` and `Escape` always work.
 | Atlas: `f` | Focus the selected note's neighbourhood |
 | Atlas: `[` `]` | Previous or next note in the current folder |
 | Atlas: `Enter` | Open the selected note in the Inspector |
+| Atlas code: arrows, Home, End | Move among the tiles |
+| Atlas code: `Enter` | Open the directory, file or symbol |
+| Atlas code: `Escape` | Go up a level, then back to the map |
 | Atlas: `l` | Toggle live firing |
 | Atlas: `t` | Toggle the trace drawer |
 | Scrubber: Left Right | Step one tick |
@@ -578,6 +584,10 @@ focuses the search field; elsewhere it opens the palette.
   matching disc draws the focus ring on the canvas. Shift+arrows pan.
   `[` and `]` move to the previous or next note. Pan and zoom buttons
   sit in the atlas toolbar and are ordinary tab stops.
+- While code is open on the atlas, the map and its toolbar are `inert`. Opening another
+  level moves focus to its name in the breadcrumb; choosing a symbol of the file shown
+  leaves it on the tile. Going up puts it on the tile just left, and leaving the code on
+  the repository in the list. Each list of tiles is one tab stop.
 - Focused controls are never covered by the scrubber or the trace drawer.
   The view uses `scroll-padding-bottom` equal to the scrubber height plus
   the drawer height when the drawer is open.
@@ -604,8 +614,10 @@ The atlas is the home view. It draws the caller's readable memory as a map:
   citation that is drawn: for the selected note, or for the source chosen
   in Sources. All of them are listed by **Sources (N)** above the map.
   Sources the caller cannot read are absent.
-- A code repository the caller's notes anchor to is a reef off the coast,
-  labelled with the repository id.
+- A code repository in the index is a reef off the coast, labelled with the
+  repository id, whether or not a note anchors to it. The map draws 48; past
+  that, every repository a readable note anchors to and then the others in id
+  order. The Repositories list names them all.
 
 Edges, drawn only when both ends are readable:
 
@@ -774,6 +786,41 @@ Pan and zoom:
 Filters, in a left atlas panel 240px wide, collapsible: vault, folder,
 provenance, author kind, category, drifted anchors, superseded lines.
 Filters hide notes; they do not change layout.
+
+**Repositories and their code**
+
+Repositories are listed by name above the vaults, with a filter once there are
+more than six. The list is the index's own (`status`), so it does not depend on
+notes. A repository in the list and its reef on the map open the same place: its
+top level, fitted to the canvas as tiles. A tile is a directory, a file or a
+symbol, and opens the next level. The breadcrumb, `Escape` and Back lead up. The
+map stays where it was underneath.
+
+- Each level is read when it is opened: `map` for a directory, a page of 100
+  `symbol outline` entries for a file. 60 tiles are drawn at a time, and the rest
+  come with Show more. The whole index is never read or drawn at once.
+- The details panel, beside the tiles, keeps two things apart. "References in the
+  code" are what the index extracted from the code. "Linked notes" are anchors
+  people and agents wrote, with author, provenance and drift. A directory or
+  file tile counts the notes linked at or below it, a symbol tile those linked to
+  the symbol or to lines of it. With none, the panel says "No linked notes yet."
+  and the code is shown just the same. What could not be read is not called none.
+- A symbol shows where it is defined, its lines at the indexed commit, its
+  references, and "Read before writing": lines whose author had been served this code,
+  told apart by the commit it was served at.
+- Find code looks for a symbol, a text or part of a path in the repository that is
+  open, or in all of them; then paths are listed from the first four repositories that
+  hold one, and the page says there is more. It asks for code alone, so notes are never among the
+  results. A name with one definition opens at once, unless something else was
+  chosen while it was looked for. A file without text has no line to find; it is
+  reached through its directory.
+- Vault access and the code index are independent. The index is the same for every
+  caller, as the contract says, and linked notes, their counts and their evidence
+  come only from vaults the caller can read. A repository that is not configured,
+  or a path that is not there, gives one answer: "Not in the code index".
+- A code hit opened in Search has "Show on the Atlas", which opens the same place.
+- Code is shown as it is indexed now. While the map is at a past date, the page
+  says so.
 
 **Saved views**
 
@@ -1469,6 +1516,8 @@ Try again when a retry can help.
 |---|---|---|---|
 | Saved view | Missing items get a dismissible notice. | "Opening saved view…" | Back to Atlas, plus Try again when a retry can help. |
 | Atlas | "No notes you can read yet." Action: New note, if the caller can write. | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. |
+| Atlas repositories | "No repository is configured". One without an index is listed as "not indexed yet". | "Loading the repositories". | Alert in the list, with Try again; the vaults stay. While the server fails or asks for time: "The repositories are listed once the server answers." |
+| Atlas code | A directory or file with nothing in it says so. A file without symbols shows its text. Unknown place: "Not in the code index". Repository without an index: "Not indexed yet". | "Loading the code" in place of the tiles. | Alert in place of the tiles; the breadcrumb stays. Linked notes and references fail on their own. |
 | After a write | n/a | "Superseded (indexing…)" on the original line, re-read for up to 15s. | Pending mark stays, with Retry. |
 | Search | No query: "Search notes, code and history." Query with no hits: "No hits for <q>." plus the vaults searched. | "Searching" in the results region. Previous hits stay until the new answer arrives. | Alert above the results. |
 | Inspector | No note: "Pick a note to inspect." Action: Open Search. Unknown note: "That note is not in a vault you can read." No line selected: the lineage sentence in 8.3. | "Loading the note". | Alert in the note column. |
@@ -1531,6 +1580,9 @@ Nothing in the product depends on motion to be understood.
 - Trace log: `role="log"`, `aria-live="off"`.
 - Below 1100px the inspector drawer is modal and traps focus.
 - Every control has a hit target of at least 24 by 24 CSS pixels.
+- Atlas repositories: list named "Repositories"; the search form is "Find code".
+- Atlas code: `nav` named "Code path"; the tiles are a list named "In <directory>"
+  or "Symbols in <file>"; the panel has regions "Linked notes" and "References in the code".
 - Atlas toolbar buttons: "Pan left", "Pan right", "Pan up", "Pan down",
   "Zoom in", "Zoom out", "Fit the atlas".
 - Filters panel: region name "Atlas filters".

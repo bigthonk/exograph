@@ -162,6 +162,12 @@ function coastOf(id: string, cx: number, cy: number, r: number): Array<readonly 
   return points;
 }
 
+/** A reef's radius, and the sea each has along the ring and between two rings. */
+const REEF_RADIUS = 26;
+const REEF_GAP = 96;
+/** The least sea between a reef and a coast or another reef. */
+const REEF_SEA = 16;
+
 /** Lays out the islands of the readable vaults and the reefs off their coasts. */
 export function layoutWorld(
   vaults: ReadonlyArray<{ id: string; notes: number }>,
@@ -192,7 +198,7 @@ export function layoutWorld(
   islands.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   const bounds: Bounds = islands.length ? around(islands) : { ...NOWHERE };
-  const reefs = placeReefs(bounds, repos);
+  const reefs = placeReefs(bounds, islands, repos);
   return {
     islands,
     byId: new Map(islands.map((i) => [i.id, i])),
@@ -213,20 +219,50 @@ function around(circles: ReadonlyArray<{ cx: number; cy: number; r: number }>): 
   };
 }
 
-/** Rings `bounds` with a reef for each repository, and widens it to hold them. */
-function placeReefs(bounds: Bounds, repos: readonly string[], tall = false): Reef[] {
+/**
+ * Rings `land`, which `bounds` holds, with a reef for each repository, and widens `bounds`
+ * to hold them.
+ */
+function placeReefs(
+  bounds: Bounds,
+  land: ReadonlyArray<{ cx: number; cy: number; r: number }>,
+  repos: readonly string[],
+  tall = false,
+): Reef[] {
   // Starting east and going clockwise, in repository order; on a tall map from the
-  // bottom, which has room where the sides have none.
+  // bottom, which has room where the sides have none. More than a ring has room for go on
+  // in another ring outside it. An ellipse round the bounds still crosses the shoulders of
+  // large islands: a reef there goes further out.
   const cx = (bounds.minX + bounds.maxX) / 2;
   const cy = (bounds.minY + bounds.maxY) / 2;
   const rx = (bounds.maxX - bounds.minX) / 2 + (tall ? 0 : 120);
   const ry = (bounds.maxY - bounds.minY) / 2 + 100;
   const sortedRepos = [...repos].sort();
-  const reefs: Reef[] = sortedRepos.map((repo, i) => {
-    const angle =
-      (tall ? Math.PI / 2 : -Math.PI / 5) + i * ((Math.PI * 2) / Math.max(8, sortedRepos.length));
-    return { repo, x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry, r: 26 };
-  });
+  const reefs: Reef[] = [];
+  for (let ring = 0; reefs.length < sortedRepos.length; ring++) {
+    const a = rx + ring * REEF_GAP;
+    const b = ry + ring * REEF_GAP;
+    // At least the shorter way round the ellipse.
+    const room = Math.max(8, Math.floor((2 * Math.PI * Math.min(a, b)) / REEF_GAP));
+    const here = sortedRepos.slice(reefs.length, reefs.length + room);
+    here.forEach((repo, i) => {
+      const angle =
+        (tall ? Math.PI / 2 : -Math.PI / 5) + i * ((Math.PI * 2) / Math.max(8, here.length));
+      const reef = {
+        repo,
+        x: cx + Math.cos(angle) * a,
+        y: cy + Math.sin(angle) * b,
+        r: REEF_RADIUS,
+      };
+      const near = (x: number, y: number, r: number) =>
+        Math.hypot(reef.x - x, reef.y - y) < reef.r + r + REEF_SEA;
+      while (land.some((i) => near(i.cx, i.cy, i.r)) || reefs.some((o) => near(o.x, o.y, o.r))) {
+        reef.x += Math.cos(angle) * REEF_SEA;
+        reef.y += Math.sin(angle) * REEF_SEA;
+      }
+      reefs.push(reef);
+    });
+  }
   for (const reef of reefs) {
     bounds.minX = Math.min(bounds.minX, reef.x - reef.r);
     bounds.maxX = Math.max(bounds.maxX, reef.x + reef.r);
@@ -306,7 +342,7 @@ export function layoutGroups(
         coast: [],
       };
     });
-  const reefs = placeReefs(bounds, repos, tall);
+  const reefs = placeReefs(bounds, groups, repos, tall);
   return {
     islands,
     byId: new Map(islands.map((i) => [i.id, i])),
