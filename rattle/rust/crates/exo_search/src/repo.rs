@@ -170,10 +170,7 @@ pub fn open_search(path: &Path, rev: &str, repo_id: &str, text_dir: &Path) -> Re
     let (mut source, commit) = open_repo(path, rev)?;
     let indexed = commit_inputs(&mut source, &commit)?;
     let inputs = indexed.indexed.inputs;
-    let graph = match exo_code::build(&inputs) {
-        Ok(graph) => Some(graph),
-        Err(_) => None,
-    };
+    let graph = exo_code::build(&inputs).ok();
     let (dir, built) = sync_text_dir(text_dir, &inputs, &mut source, 8)?;
     let text = match dir.index() {
         Ok(text) => text,

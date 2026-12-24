@@ -885,10 +885,10 @@ impl<H: Host> Hosted<H> {
         let mut lines = lock(&self.lines);
         lines.clear();
         for one in &all {
-            if let (Some(_), Some(expires)) = (&one.parent, one.expires) {
-                if let Some(top) = credential::line_top(&all, one, now) {
-                    lines.note(top, expires);
-                }
+            if let (Some(_), Some(expires)) = (&one.parent, one.expires)
+                && let Some(top) = credential::line_top(&all, one, now)
+            {
+                lines.note(top, expires);
             }
         }
     }
@@ -897,10 +897,7 @@ impl<H: Host> Hosted<H> {
     /// ten minutes) and counts again. Gives how many were removed.
     pub fn prune(&self) -> usize {
         let mut store = self.host.store();
-        let removed = match credential::prune(&mut store, self.host.now()) {
-            Ok(removed) => removed,
-            Err(_) => 0,
-        };
+        let removed = credential::prune(&mut store, self.host.now()).unwrap_or_default();
         self.recount();
         removed
     }
@@ -982,21 +979,21 @@ impl<H: Host> Hosted<H> {
         started: Instant,
     ) -> Response<S> {
         let seconds = self.settings.window.as_secs();
-        if let Some(source) = source {
-            if lock(&self.by_source).failed(source, started) {
-                self.host.log(&format!(
-                    "{source}: {} refused tokens; refusing it for {seconds} seconds",
-                    self.settings.failed_per_source
-                ));
-            }
+        if let Some(source) = source
+            && lock(&self.by_source).failed(source, started)
+        {
+            self.host.log(&format!(
+                "{source}: {} refused tokens; refusing it for {seconds} seconds",
+                self.settings.failed_per_source
+            ));
         }
-        if let Some(key) = presented {
-            if lock(&self.attempts).failed(key, started) {
-                self.host.log(&format!(
-                    "{key}: {} refused tokens for this source and credential id; refusing them for {seconds} seconds",
-                    self.settings.failed_attempts
-                ));
-            }
+        if let Some(key) = presented
+            && lock(&self.attempts).failed(key, started)
+        {
+            self.host.log(&format!(
+                "{key}: {} refused tokens for this source and credential id; refusing them for {seconds} seconds",
+                self.settings.failed_attempts
+            ));
         }
         self.sleep_to_floor(started);
         match locked {
@@ -1059,17 +1056,16 @@ impl<H: Host> Hosted<H> {
         let now = self.host.now();
         let source = policy::source_of(peer.ip()).name();
         let token = policy::bearer(head);
-        let presented = match token.and_then(exo_access::token::token_id) {
-            Some(id) => Some(format!("{source} {id}")),
-            None => None,
-        };
+        let presented = token
+            .and_then(exo_access::token::token_id)
+            .map(|id| format!("{source} {id}"));
         let mut locked = None;
         if token.is_some() {
             locked = lock(&self.by_source).blocked(&source, started);
-            if locked.is_none() {
-                if let Some(key) = &presented {
-                    locked = lock(&self.attempts).blocked(key, started);
-                }
+            if locked.is_none()
+                && let Some(key) = &presented
+            {
+                locked = lock(&self.attempts).blocked(key, started);
             }
         }
         let checked = match token {

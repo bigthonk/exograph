@@ -116,10 +116,11 @@ pub fn accepted_media_types(head: &Head) -> Vec<&str> {
             };
             let mut acceptable = true;
             for parameter in parts.iter().skip(1) {
-                if let Some((key, weight)) = parameter.split_once('=') {
-                    if key.trim().eq_ignore_ascii_case("q") && !quality_is_acceptable(weight.trim()) {
-                        acceptable = false;
-                    }
+                if let Some((key, weight)) = parameter.split_once('=')
+                    && key.trim().eq_ignore_ascii_case("q")
+                    && !quality_is_acceptable(weight.trim())
+                {
+                    acceptable = false;
                 }
             }
             if acceptable {
@@ -267,10 +268,10 @@ pub fn is_legacy_request(message: Option<&Incoming>, head: &Head) -> Result<bool
     validate_version_header(head, has_per_request_version(message))?;
     let request = request_of(message);
     if let Some(message) = message {
-        if let Some(request) = request {
-            if let Some(version) = session::initialize_version(request) {
-                validate_header_matches_init_body(head, &version, &request.id)?;
-            }
+        if let Some(request) = request
+            && let Some(version) = session::initialize_version(request)
+        {
+            validate_header_matches_init_body(head, &version, &request.id)?;
         }
         validate_request_meta_version(head, message)?;
     }
@@ -317,7 +318,7 @@ fn sextet(byte: u8) -> Option<u32> {
 /// it: whole groups of four, `=` only at the end, no stray bits.
 pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);

@@ -55,17 +55,14 @@ pub fn iface(path: &str, bytes: &[u8]) -> (Vec<Api>, Vec<Ref>) {
     if core::str::from_utf8(bytes).is_err() {
         return (apis, refs);
     }
-    match extension(path.as_bytes()) {
-        Some(ext) => {
-            if ext == b"proto" {
-                proto(bytes, &mut apis, &mut refs);
-            } else if ext == b"yaml" || ext == b"yml" {
-                openapi_yaml(bytes, &mut apis);
-            } else if ext == b"json" && base(path.as_bytes()) != b"package.json" {
-                openapi_json(bytes, &mut apis);
-            }
+    if let Some(ext) = extension(path.as_bytes()) {
+        if ext == b"proto" {
+            proto(bytes, &mut apis, &mut refs);
+        } else if ext == b"yaml" || ext == b"yml" {
+            openapi_yaml(bytes, &mut apis);
+        } else if ext == b"json" && base(path.as_bytes()) != b"package.json" {
+            openapi_json(bytes, &mut apis);
         }
-        None => {}
     }
     let mut i = 0;
     while i < apis.len() {
@@ -163,12 +160,11 @@ fn indent_of(line: &[u8]) -> usize {
 
 /// Closes the path being read: a path with no method under it is one row of its own.
 fn flush(current: &mut Option<(Vec<u8>, u32)>, had_method: &mut bool, found: &mut Vec<Api>) {
-    if let Some((path, line)) = current.take() {
-        if !*had_method {
-            if let Some(api) = route_api(&path, None, line) {
-                found.push(api);
-            }
-        }
+    if let Some((path, line)) = current.take()
+        && !*had_method
+        && let Some(api) = route_api(&path, None, line)
+    {
+        found.push(api);
     }
     *had_method = false;
 }
@@ -181,13 +177,12 @@ fn openapi_yaml(text: &[u8], apis: &mut Vec<Api>) {
     let lines = lines_of(text);
     let mut is_openapi = false;
     for (line, _) in &lines {
-        if indent_of(line) == 0 {
-            if let Some((key, _)) = yaml_key(line) {
-                if key == b"openapi" || key == b"swagger" {
-                    is_openapi = true;
-                    break;
-                }
-            }
+        if indent_of(line) == 0
+            && let Some((key, _)) = yaml_key(line)
+            && (key == b"openapi" || key == b"swagger")
+        {
+            is_openapi = true;
+            break;
         }
     }
     if !is_openapi {
@@ -252,12 +247,12 @@ fn openapi_yaml(text: &[u8], apis: &mut Vec<Api>) {
         if indent != methods_at {
             continue;
         }
-        if let Some(method) = http_method(key) {
-            if let Some((path, _)) = &current {
-                had_method = true;
-                if let Some(api) = route_api(path, Some(method), number) {
-                    found.push(api);
-                }
+        if let Some(method) = http_method(key)
+            && let Some((path, _)) = &current
+        {
+            had_method = true;
+            if let Some(api) = route_api(path, Some(method), number) {
+                found.push(api);
             }
         }
     }
@@ -340,27 +335,25 @@ fn openapi_json(text: &[u8], apis: &mut Vec<Api>) {
             None => (1, paths_at),
         };
         let mut any = false;
-        if item.shape == Shape::Object {
-            if let Some(members) = doc.third.get(item.from..item.to) {
-                for member in distinct(members) {
-                    let Some(method) = http_method(member.key.as_bytes()) else {
-                        continue;
-                    };
-                    any = true;
-                    let line = match keys.line(member.key.as_str(), path_end) {
-                        Some((line, _)) => line,
-                        None => path_line,
-                    };
-                    if let Some(api) = route_api(path, Some(method), line) {
-                        found.push(api);
-                    }
+        if item.shape == Shape::Object
+            && let Some(members) = doc.third.get(item.from..item.to)
+        {
+            for member in distinct(members) {
+                let Some(method) = http_method(member.key.as_bytes()) else {
+                    continue;
+                };
+                any = true;
+                let line = match keys.line(member.key.as_str(), path_end) {
+                    Some((line, _)) => line,
+                    None => path_line,
+                };
+                if let Some(api) = route_api(path, Some(method), line) {
+                    found.push(api);
                 }
             }
         }
-        if !any {
-            if let Some(api) = route_api(path, None, path_line) {
-                found.push(api);
-            }
+        if !any && let Some(api) = route_api(path, None, path_line) {
+            found.push(api);
         }
     }
     // File order, whatever order the JSON map iterates in.
@@ -528,19 +521,19 @@ fn proto(text: &[u8], apis: &mut Vec<Api>, refs: &mut Vec<Ref>) {
                 depth = depth.saturating_add(1);
             } else if c == b'}' {
                 depth = depth.saturating_sub(1);
-                if let Some((_, d)) = service {
-                    if depth < d {
-                        service = None;
-                    }
+                if let Some((_, d)) = service
+                    && depth < d
+                {
+                    service = None;
                 }
             }
         } else if token.kind == Tok::Word {
             let w = p.value(i);
             if w == b"package" && depth == 0 {
-                if let Some(name) = p.word(i + 1) {
-                    if p.punct(i + 2, b';') {
-                        package = name;
-                    }
+                if let Some(name) = p.word(i + 1)
+                    && p.punct(i + 2, b';')
+                {
+                    package = name;
                 }
             } else if w == b"import" && depth == 0 {
                 // import [public|weak] "path";
@@ -561,35 +554,35 @@ fn proto(text: &[u8], apis: &mut Vec<Api>, refs: &mut Vec<Ref>) {
                     }
                 }
             } else if w == b"service" && depth == 0 {
-                if let Some(name) = p.word(i + 1) {
-                    if p.punct(i + 2, b'{') {
-                        service = Some((name, 1));
-                    }
+                if let Some(name) = p.word(i + 1)
+                    && p.punct(i + 2, b'{')
+                {
+                    service = Some((name, 1));
                 }
-            } else if w == b"rpc" {
-                if let (Some((name, d)), Some(method)) = (service, p.word(i + 1)) {
-                    if p.punct(i + 2, b'(') && depth == d {
-                        let mut full: Vec<u8> = Vec::new();
-                        if !package.is_empty() {
-                            full.extend_from_slice(package);
-                            full.push(b'.');
-                        }
-                        full.extend_from_slice(name);
-                        full.push(b'/');
-                        full.extend_from_slice(method);
-                        if full.len() <= MAX_NAME_BYTES {
-                            apis.push(Api {
-                                local_id: 0,
-                                kind: "rpc",
-                                role: "provides",
-                                name: string_of(&full),
-                                method: None,
-                                source: "proto",
-                                sym: None,
-                                line: Some(token.line),
-                            });
-                        }
-                    }
+            } else if w == b"rpc"
+                && let (Some((name, d)), Some(method)) = (service, p.word(i + 1))
+                && p.punct(i + 2, b'(')
+                && depth == d
+            {
+                let mut full: Vec<u8> = Vec::new();
+                if !package.is_empty() {
+                    full.extend_from_slice(package);
+                    full.push(b'.');
+                }
+                full.extend_from_slice(name);
+                full.push(b'/');
+                full.extend_from_slice(method);
+                if full.len() <= MAX_NAME_BYTES {
+                    apis.push(Api {
+                        local_id: 0,
+                        kind: "rpc",
+                        role: "provides",
+                        name: string_of(&full),
+                        method: None,
+                        source: "proto",
+                        sym: None,
+                        line: Some(token.line),
+                    });
                 }
             }
         }

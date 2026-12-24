@@ -276,12 +276,12 @@ impl<'a> Lexer<'a> {
         let mut i = start;
         while i < self.limit {
             let b = src[i];
-            if is_name_byte(b) || b == b'.' {
-                i += 1;
-            } else if (b == b'+' || b == b'-')
-                && !radix
-                && i > start
-                && matches!(src[i - 1], b'e' | b'E')
+            if is_name_byte(b)
+                || b == b'.'
+                || ((b == b'+' || b == b'-')
+                    && !radix
+                    && i > start
+                    && matches!(src[i - 1], b'e' | b'E'))
             {
                 i += 1;
             } else {
@@ -322,14 +322,27 @@ fn operator_len(src: &[u8], i: usize, limit: usize) -> usize {
     {
         return 3;
     }
-    let two = match (a, b) {
-        (b'-', b'>') | (b':', b'=') | (b'=', b'=') | (b'!', b'=') | (b'<', b'=') | (b'>', b'=') => {
-            true
-        }
-        (b'*', b'*') | (b'/', b'/') | (b'<', b'<') | (b'>', b'>') => true,
-        (b'+', b'=') | (b'-', b'=') | (b'*', b'=') | (b'/', b'=') | (b'%', b'=') => true,
-        (b'&', b'=') | (b'|', b'=') | (b'^', b'=') | (b'@', b'=') => true,
-        _ => false,
-    };
+    let two = matches!(
+        (a, b),
+        (b'-', b'>')
+            | (b':', b'=')
+            | (b'=', b'=')
+            | (b'!', b'=')
+            | (b'<', b'=')
+            | (b'>', b'=')
+            | (b'*', b'*')
+            | (b'/', b'/')
+            | (b'<', b'<')
+            | (b'>', b'>')
+            | (b'+', b'=')
+            | (b'-', b'=')
+            | (b'*', b'=')
+            | (b'/', b'=')
+            | (b'%', b'=')
+            | (b'&', b'=')
+            | (b'|', b'=')
+            | (b'^', b'=')
+            | (b'@', b'=')
+    );
     if two { 2 } else { 1 }
 }

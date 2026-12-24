@@ -72,10 +72,10 @@ pub fn parse_ref_file(data: &[u8]) -> Result<RefValue> {
             None => rest,
         };
         let name = trim_end(trim_start(line));
-        if let Ok(name) = std::str::from_utf8(name) {
-            if !name.is_empty() {
-                return Ok(RefValue::Symbolic(name.to_string()));
-            }
+        if let Ok(name) = std::str::from_utf8(name)
+            && !name.is_empty()
+        {
+            return Ok(RefValue::Symbolic(name.to_string()));
         }
         return Err(corrupt("ref: a symbolic ref without a name"));
     }
@@ -112,10 +112,8 @@ pub fn parse_packed_refs(data: &[u8]) -> Result<Vec<PackedRef>> {
             let Some(id) = Oid::from_hex_bytes(line.get(1..).unwrap_or(&[])) else {
                 return Err(corrupt("packed-refs: bad peeled id"));
             };
-            if last_kept {
-                if let Some(last) = refs.last_mut() {
-                    last.peeled = Some(id);
-                }
+            if last_kept && let Some(last) = refs.last_mut() {
+                last.peeled = Some(id);
             }
             continue;
         }

@@ -407,8 +407,7 @@ fn dash(value: Option<u32>) -> String {
 /// `local_id|parent|kind|qname|lines|bytes|doc|signature`.
 pub(crate) fn sym_rows(x: &Extracted) -> Vec<String> {
     let mut out = Vec::new();
-    let mut id = 0;
-    for s in &x.syms {
+    for (id, s) in x.syms.iter().enumerate() {
         let doc = match s.doc {
             Some((start, end)) => format!("{start}..{end}"),
             None => String::from("-"),
@@ -427,7 +426,6 @@ pub(crate) fn sym_rows(x: &Extracted) -> Vec<String> {
             s.start_byte,
             s.end_byte
         ));
-        id += 1;
     }
     out
 }
@@ -477,8 +475,7 @@ pub(crate) fn check_invariants(name: &str, source: &[u8], x: &Extracted) {
     }
     let line_of = |byte: u32| starts.partition_point(|start| *start <= byte) as u32;
     let len = source.len() as u32;
-    let mut id = 0;
-    for s in &x.syms {
+    for (id, s) in x.syms.iter().enumerate() {
         let what = format!("{name}: symbol {} ({})", s.qname, s.kind.as_str());
         assert_eq!(s.local_id as usize, id, "{what}: local id");
         assert!(s.start_byte < s.end_byte && s.end_byte <= len, "{what}: bytes");
@@ -544,10 +541,8 @@ pub(crate) fn check_invariants(name: &str, source: &[u8], x: &Extracted) {
                 "{what}: file order"
             );
         }
-        id += 1;
     }
-    let mut id = 0;
-    for r in &x.refs {
+    for (id, r) in x.refs.iter().enumerate() {
         let what = format!("{name}: reference {} ({})", r.name, r.kind.as_str());
         assert_eq!(r.local_id as usize, id, "{what}: local id");
         assert!(r.start_byte < r.end_byte && r.end_byte <= len, "{what}: bytes");
@@ -574,7 +569,6 @@ pub(crate) fn check_invariants(name: &str, source: &[u8], x: &Extracted) {
             assert!(before.start_byte <= r.start_byte, "{what}: file order");
             assert!(before != r, "{what}: twice");
         }
-        id += 1;
     }
 }
 

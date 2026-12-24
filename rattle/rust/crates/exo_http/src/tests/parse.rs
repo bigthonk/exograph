@@ -411,16 +411,17 @@ fn the_body_limit_is_exact() {
 
 /// Inputs whose outcome must not depend on how they are split.
 fn samples() -> Vec<Vec<u8>> {
-    let mut all: Vec<Vec<u8>> = Vec::new();
-    all.push(b"GET /mcp?x=1 HTTP/1.1\r\nHost: localhost\r\nAccept: a, b\r\n\r\n".to_vec());
-    all.push(b"\r\n\r\nPOST /a HTTP/1.1\r\nContent-Length: 2\r\n\r\nhiGET /b HTTP/1.0\r\n\r\nPOST /c HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0a\r\n0123456789\r\n0\r\n\r\nDELETE /d HTTP/1.1\r\nMcp-Session-Id: s\r\n\r\n".to_vec());
-    // Whole requests, then a refusal, then more that must never be read.
-    all.push(b"GET /ok HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nA: b\rc\r\n\r\nGET /never HTTP/1.1\r\n\r\n".to_vec());
-    // An unfinished head, and an unfinished body of each kind.
-    all.push(b"GET /ok HTTP/1.1\r\n\r\nPOST /cut HTTP/1.1\r\nContent-Le".to_vec());
-    all.push(b"POST /cut HTTP/1.1\r\nContent-Length: 9\r\n\r\nabc".to_vec());
-    all.push(b"POST /cut HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r".to_vec());
-    all.push(b"POST /cut HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r".to_vec());
+    let mut all = vec![
+        b"GET /mcp?x=1 HTTP/1.1\r\nHost: localhost\r\nAccept: a, b\r\n\r\n".to_vec(),
+        b"\r\n\r\nPOST /a HTTP/1.1\r\nContent-Length: 2\r\n\r\nhiGET /b HTTP/1.0\r\n\r\nPOST /c HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0a\r\n0123456789\r\n0\r\n\r\nDELETE /d HTTP/1.1\r\nMcp-Session-Id: s\r\n\r\n".to_vec(),
+        // Whole requests, then a refusal, then more that must never be read.
+        b"GET /ok HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nA: b\rc\r\n\r\nGET /never HTTP/1.1\r\n\r\n".to_vec(),
+        // An unfinished head, and an unfinished body of each kind.
+        b"GET /ok HTTP/1.1\r\n\r\nPOST /cut HTTP/1.1\r\nContent-Le".to_vec(),
+        b"POST /cut HTTP/1.1\r\nContent-Length: 9\r\n\r\nabc".to_vec(),
+        b"POST /cut HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r".to_vec(),
+        b"POST /cut HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r".to_vec(),
+    ];
     for (input, _) in refusals() {
         all.push(input.to_vec());
     }

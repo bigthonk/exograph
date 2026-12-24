@@ -648,8 +648,10 @@ pub struct NoteFile {
 pub struct Walk {
     /// The notes, in path order.
     pub files: Vec<NoteFile>,
-    /// Symbolic links and names that are not UTF-8.
+    /// Links, plus non-UTF-8 names of regular .md files and non-dot directories.
     pub skipped: u64,
+    /// The walk already counted a link at the vault's own .exograph entry.
+    pub internal_link: bool,
     /// Directories that could not be listed, entries whose kind could not be told, and
     /// notes and directories whose name no note path holds ([`exo_vault::path`]).
     pub unreadable: u64,
@@ -723,10 +725,27 @@ fn walk_from(start: PathBuf, prefix: String) -> Walk {
                     continue;
                 }
             };
+            // A link can stand for a folder. Count the entry once without
+            // inspecting the target, even for a dangling or non-UTF-8 link.
+            if kind.is_symlink() {
+                if prefix.is_empty()
+                    && entry.file_name().as_os_str().as_encoded_bytes() == b".exograph"
+                {
+                    walk.internal_link = true;
+                }
+                walk.skipped += 1;
+                continue;
+            }
             let name = match entry.file_name().into_string() {
                 Ok(name) => name,
-                Err(_) => {
-                    walk.skipped += 1;
+                Err(name) => {
+                    // The dot-directory and note suffix rules are ASCII.
+                    let bytes = name.as_os_str().as_encoded_bytes();
+                    if (kind.is_dir() && !bytes.starts_with(b"."))
+                        || (kind.is_file() && bytes.ends_with(b".md"))
+                    {
+                        walk.skipped += 1;
+                    }
                     continue;
                 }
             };
@@ -738,10 +757,6 @@ fn walk_from(start: PathBuf, prefix: String) -> Walk {
                     pending.push((entry.path(), format!("{prefix}{name}/")));
                 } else {
                     walk.unreadable += 1;
-                }
-            } else if kind.is_symlink() {
-                if !name.starts_with('.') {
-                    walk.skipped += 1;
                 }
             } else if kind.is_file() && name.ends_with(".md") {
                 if is_file_name(&name) {

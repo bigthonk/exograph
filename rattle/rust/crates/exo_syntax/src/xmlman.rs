@@ -270,23 +270,30 @@ pub(crate) fn pom(text: &[u8], out: &mut Vec<Dep>) {
             }
             Xml::Close(name) => {
                 close_to(&mut stack, &name);
-                if name == "dependency" && path_is(&stack, &["project", "dependencies"]) {
-                    if let Some(found) = current.take() {
-                        if let (Some(group), Some(artifact)) = (&found.group, &found.artifact) {
-                            let scope = if found.optional {
-                                "optional"
-                            } else if found.scope.as_deref() == Some("test") {
-                                "dev"
-                            } else {
-                                "runtime"
-                            };
-                            let mut package = String::new();
-                            package.push_str(group);
-                            package.push(':');
-                            package.push_str(artifact);
-                            requires.push(dep("maven", "requires", &package, found.version.as_deref(), Some(scope), found.line));
-                        }
-                    }
+                if name == "dependency"
+                    && path_is(&stack, &["project", "dependencies"])
+                    && let Some(found) = current.take()
+                    && let (Some(group), Some(artifact)) = (&found.group, &found.artifact)
+                {
+                    let scope = if found.optional {
+                        "optional"
+                    } else if found.scope.as_deref() == Some("test") {
+                        "dev"
+                    } else {
+                        "runtime"
+                    };
+                    let mut package = String::new();
+                    package.push_str(group);
+                    package.push(':');
+                    package.push_str(artifact);
+                    requires.push(dep(
+                        "maven",
+                        "requires",
+                        &package,
+                        found.version.as_deref(),
+                        Some(scope),
+                        found.line,
+                    ));
                 }
             }
             Xml::Text(value) => {
@@ -351,14 +358,21 @@ pub(crate) fn csproj(text: &[u8], out: &mut Vec<Dep>) {
         match event {
             Xml::Open(name, attributes, line, self_closing) => {
                 last_open_line = line;
-                if name == "PackageReference" {
-                    if let Some(include) = attribute(&attributes, "Include") {
-                        let version = attribute(&attributes, "Version");
-                        if self_closing {
-                            requires.push(dep("nuget", "requires", &include, version.as_deref(), Some("runtime"), line));
-                        } else {
-                            open = Some((include, version, line));
-                        }
+                if name == "PackageReference"
+                    && let Some(include) = attribute(&attributes, "Include")
+                {
+                    let version = attribute(&attributes, "Version");
+                    if self_closing {
+                        requires.push(dep(
+                            "nuget",
+                            "requires",
+                            &include,
+                            version.as_deref(),
+                            Some("runtime"),
+                            line,
+                        ));
+                    } else {
+                        open = Some((include, version, line));
                     }
                 }
                 if !self_closing && stack.len() < MAX_STACK {
@@ -367,10 +381,17 @@ pub(crate) fn csproj(text: &[u8], out: &mut Vec<Dep>) {
             }
             Xml::Close(name) => {
                 close_to(&mut stack, &name);
-                if name == "PackageReference" {
-                    if let Some((include, version, line)) = open.take() {
-                        requires.push(dep("nuget", "requires", &include, version.as_deref(), Some("runtime"), line));
-                    }
+                if name == "PackageReference"
+                    && let Some((include, version, line)) = open.take()
+                {
+                    requires.push(dep(
+                        "nuget",
+                        "requires",
+                        &include,
+                        version.as_deref(),
+                        Some("runtime"),
+                        line,
+                    ));
                 }
             }
             Xml::Text(value) => {

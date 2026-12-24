@@ -177,9 +177,7 @@ type Value = (String, u32, &'static str, u8);
 
 /// Keeps the first value found for a key.
 fn put(rows: &mut BTreeMap<Key, Value>, key: Key, value: Value) {
-    if !rows.contains_key(&key) {
-        rows.insert(key, value);
-    }
+    rows.entry(key).or_insert(value);
 }
 
 /// The segments of a normalised route, as `str::split('/')` gives them.
@@ -217,7 +215,7 @@ pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge> {
     let mut rows: BTreeMap<Key, Value> = BTreeMap::new();
 
     // ---- package ----
-    let mut provided: BTreeMap<(String, String), Vec<(usize, &str, &str, u32)>> = BTreeMap::new();
+    let mut provided: BTreeMap<(String, String), Vec<Provider<'_>>> = BTreeMap::new();
     for (index, repo) in repos.iter().enumerate() {
         for (ecosystem, package, role, path, line) in &repo.deps {
             if role == "provides" {

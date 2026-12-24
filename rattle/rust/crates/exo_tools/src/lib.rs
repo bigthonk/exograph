@@ -109,10 +109,7 @@ impl<'a> Ctx<'a> {
     /// with a chain the organisation does not accept.
     pub fn reach(&self) -> Reach {
         match self.caller {
-            Some(caller) => match exo_access::reach(&self.config.org, &caller.chain) {
-                Ok(reach) => reach,
-                Err(_) => Reach::default(),
-            },
+            Some(caller) => exo_access::reach(&self.config.org, &caller.chain).unwrap_or_default(),
             None => Reach::default(),
         }
     }
@@ -276,14 +273,8 @@ impl Tools {
     /// `indexer` while this process holds the indexer lease, else `reader`.
     pub fn role(&self) -> &'static str {
         match &self.background {
-            Some(background) => {
-                if background.is_indexer() {
-                    "indexer"
-                } else {
-                    "reader"
-                }
-            }
-            None => "reader",
+            Some(background) if background.is_indexer() => "indexer",
+            _ => "reader",
         }
     }
 

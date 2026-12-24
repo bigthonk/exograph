@@ -430,7 +430,7 @@ impl<'o, 'a> Rs<'o, 'a> {
         }
         if self.is_punct(after, b'!') && self.kind(after + 1) == Some(Kind::Open) {
             // A macro in a type's place.
-            name.push_str("!");
+            name.push('!');
             self.out
                 .add_ref(RefKind::Call, name.as_bytes(), self.start(i), self.end(last));
             self.token_tree(after + 1);
@@ -649,7 +649,7 @@ impl<'o, 'a> Rs<'o, 'a> {
         if self.is_punct(after, b'!') && self.kind(after + 1) == Some(Kind::Open) {
             let mut name = String::new();
             name.push_str(path.name.as_str());
-            name.push_str("!");
+            name.push('!');
             self.out.add_ref(
                 RefKind::Call,
                 name.as_bytes(),

@@ -283,10 +283,7 @@ fn owned(text: Option<&str>) -> Option<String> {
 impl Plan {
     fn of(call: &Call<'_>) -> Result<Plan> {
         let mode = match call.str("mode") {
-            Some(text) => match SearchMode::parse(text) {
-                Some(mode) => mode,
-                None => SearchMode::default(),
-            },
+            Some(text) => SearchMode::parse(text).unwrap_or_default(),
             None => SearchMode::default(),
         };
         let pattern = Pattern {
@@ -741,10 +738,7 @@ fn place<'a>(entry: &Entry, searches: &'a [CodeSearch], commit_hits: &'a [commit
 }
 
 fn is_note(entry: &Entry) -> bool {
-    match entry.item {
-        Item::Note(_) => true,
-        _ => false,
-    }
+    matches!(entry.item, Item::Note(_))
 }
 
 /// Each score as a share of the best finite one.

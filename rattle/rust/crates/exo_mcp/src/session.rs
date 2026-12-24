@@ -384,10 +384,13 @@ fn dispatch(state: &mut Session, request: &Request, catalog: &Catalog, opening: 
     let discover = is_discover(request);
     let mut needs_meta = false;
     if initialize.is_none() {
-        if let Some(requested) = requested {
-            if !SUPPORTED_VERSIONS.contains(&requested) {
-                return Reply::Out(Outgoing::Error { id: Some(id), error: unsupported_version(requested) });
-            }
+        if let Some(requested) = requested
+            && !SUPPORTED_VERSIONS.contains(&requested)
+        {
+            return Reply::Out(Outgoing::Error {
+                id: Some(id),
+                error: unsupported_version(requested),
+            });
         }
         needs_meta = discover
             || state.inline

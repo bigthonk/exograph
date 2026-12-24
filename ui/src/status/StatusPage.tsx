@@ -46,6 +46,39 @@ function Stat({
   );
 }
 
+/**
+ * What the index leaves out of the vaults the caller reads, by reason (contract 3.2,
+ * `vault.skipped`), so that a note missing from Search has an explanation. The server
+ * gives counts and no names. `unreadable` holds more than notes: a folder counts once,
+ * and a file of the write log counts too.
+ */
+function LeftOut({ skipped }: { skipped: StatusResult['vault']['skipped'] }) {
+  const { oversize, unreadable } = skipped;
+  if (oversize + unreadable === 0) return null;
+  return (
+    <div className="mt-4 max-w-prose text-sm text-fg-muted">
+      <p>Search and the Atlas do not show what is left out:</p>
+      <ul className="mt-1 list-disc space-y-1 pl-5">
+        {oversize > 0 ? (
+          <li>
+            {oversize === 1 ? '1 note is' : `${oversize.toLocaleString()} notes are`} larger than 8
+            MiB, the most the server reads.
+          </li>
+        ) : null}
+        {unreadable > 0 ? (
+          <li>
+            {unreadable === 1
+              ? '1 file or folder'
+              : `${unreadable.toLocaleString()} files or folders`}{' '}
+            of notes or of the write log could not be read or indexed, for example because of a
+            backslash in the name. A folder counts once, whatever it holds.
+          </li>
+        ) : null}
+      </ul>
+    </div>
+  );
+}
+
 function VaultChips({ vaults, empty }: { vaults: readonly string[]; empty: string }) {
   if (vaults.length === 0) return <p className="text-md text-fg-muted">{empty}</p>;
   return (
@@ -214,7 +247,7 @@ export default function StatusPage() {
         {status.data ? (
           <>
             <Card title="Notes" className="md:col-span-2">
-              <dl className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+              <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
                 <Stat label="Notes" value={status.data.vault.notes} />
                 <Stat label="Lines" value={status.data.vault.lines} />
                 <Stat label="Defects" value={status.data.vault.defects} tone="warning" />
@@ -224,7 +257,13 @@ export default function StatusPage() {
                   value={status.data.vault.rejected_authors}
                   tone="danger"
                 />
+                <Stat
+                  label="Left out"
+                  value={status.data.vault.skipped.oversize + status.data.vault.skipped.unreadable}
+                  tone="warning"
+                />
               </dl>
+              <LeftOut skipped={status.data.vault.skipped} />
             </Card>
             <Card title="Repositories" className="md:col-span-2">
               <Repositories status={status.data} />

@@ -100,8 +100,8 @@ impl Code {
             place[len] = place[len - 1] + before;
             word[len] = (word[len - 1] + before) * 2;
         }
-        for symbol in 0..lengths.len() {
-            let len = lengths[symbol] as usize;
+        for (symbol, &length) in lengths.iter().enumerate() {
+            let len = length as usize;
             if len == 0 {
                 continue;
             }
@@ -170,7 +170,7 @@ pub fn reversed(word: usize, len: usize) -> usize {
     let mut from = word;
     let mut to = 0;
     for _ in 0..len {
-        to = to * 2 | (from & 1);
+        to = (to * 2) | (from & 1);
         from >>= 1;
     }
     to

@@ -501,8 +501,8 @@ fn run(rx: Receiver<Job>, progress: &Mutex<Progress>) {
             if append(&root, &batch).is_err() {
                 DROPPED.fetch_add(batch.len(), Ordering::Relaxed);
                 warned.retain(|_, when| when.elapsed() < Duration::from_secs(60));
-                if !warned.contains_key(&root) {
-                    warned.insert(root, Instant::now());
+                if let std::collections::btree_map::Entry::Vacant(e) = warned.entry(root) {
+                    e.insert(Instant::now());
                     let _ = std::io::stderr()
                         .lock()
                         .write_all(b"exograph: could not write live activity, dropping events\n");
@@ -632,7 +632,7 @@ mod tests {
         let root = root();
         let dir = root.join("index");
         let call = format!("{}\t\"s\"\t{{}}", millis());
-        append(&root, &[call.clone()]).unwrap();
+        append(&root, std::slice::from_ref(&call)).unwrap();
         let guard = lock(&dir).unwrap();
         let result = publish(&dir, &guard, identity(&dir).unwrap(), |f| {
             f.write_all(b"old")?;

@@ -1,0 +1,90 @@
+// The Status page of a vault that holds entries the server leaves out of the index
+// (contract 3.2, `vault.skipped`): the person is told, not only an assistant.
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { removeRoot, startUi, sync, tempRoot, type UiServer } from './support/exograph.ts';
+import { expect, expectAccessible, open, test } from './support/test.ts';
+import { CONFIG } from './support/vaults.ts';
+
+const NOTE = '# On call\n\nOrchard rotates support weekly.\n';
+
+test('Status says how many entries were left out of the index, and why, at every width', async ({
+  page,
+}) => {
+  const root = tempRoot('left-out');
+  const vault = join(root, 'vaults', 'person', 'alice');
+  const huge = join(vault, 'huge.md');
+  const locked = join(vault, 'locked');
+  let server: UiServer | undefined;
+  mkdirSync(locked, { recursive: true });
+  try {
+    writeFileSync(join(root, 'exograph.toml'), CONFIG);
+    writeFileSync(join(vault, 'rota.md'), NOTE);
+    // One byte over what the server reads.
+    writeFileSync(huge, NOTE.padEnd(8 * 1024 * 1024 + 1, 'x'));
+    // A folder that cannot be listed counts once, whatever it holds.
+    writeFileSync(join(locked, 'one.md'), NOTE);
+    writeFileSync(join(locked, 'two.md'), NOTE);
+    chmodSync(locked, 0o000);
+    sync(root);
+    server = await startUi(root, 'person:alice');
+    const status = await server.api('status', {});
+    expect(status.body, 'needs a user whom file modes hold, so not root').toMatchObject({
+      vault: { notes: 1, skipped: { oversize: 1, unreadable: 1 } },
+    });
+
+    await open(page, server, '/status');
+    const card = page
+      .locator('section')
+      .filter({ has: page.getByRole('heading', { level: 2, name: 'Notes', exact: true }) });
+    const leftOut = card.locator('dt', { hasText: /^Left out$/ }).locator('xpath=../dd');
+    const reasons = card.getByRole('listitem');
+    for (const size of [
+      { width: 1440, height: 900 },
+      { width: 1024, height: 800 },
+      { width: 640, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size);
+      await expect(leftOut).toHaveText('2');
+      await expect(
+        card.getByText('Search and the Atlas do not show what is left out:'),
+      ).toBeVisible();
+      await expect(reasons).toHaveText([
+        '1 note is larger than 8 MiB, the most the server reads.',
+        /^1 file or folder of notes or of the write log could not be read or indexed, .* A folder counts once, whatever it holds\.$/,
+      ]);
+      for (const reason of await reasons.all()) await expect(reason).toBeVisible();
+      // Every label fits on one line of its column.
+      const heights = await card
+        .locator('dt')
+        .evaluateAll((labels) => labels.map((label) => label.getBoundingClientRect().height));
+      expect(heights).toHaveLength(6);
+      expect(new Set(heights).size, `label heights at ${String(size.width)} px`).toBe(1);
+      // The card grows down, not out of the page.
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+      await expectAccessible(page, `Status with entries left out, ${String(size.width)} px wide`);
+    }
+
+    // Once every note can be read, the numbers say so and the reasons go.
+    chmodSync(locked, 0o755);
+    writeFileSync(huge, NOTE);
+    // The running server takes the change up by itself.
+    const ui = server;
+    await expect
+      .poll(async () => (await ui.api('status', {})).body, { timeout: 60_000 })
+      .toMatchObject({ vault: { notes: 4, skipped: { oversize: 0, unreadable: 0 } } });
+    await page.getByRole('main').getByRole('button', { name: 'Refresh' }).click();
+    await expect(leftOut).toHaveText('0');
+    await expect(reasons).toHaveCount(0);
+    await expect(card.locator('dt', { hasText: /^Notes$/ }).locator('xpath=../dd')).toHaveText('4');
+  } finally {
+    // First, so that the folder can be removed whatever happens to the server.
+    chmodSync(locked, 0o755);
+    await server?.stop();
+    removeRoot(root);
+  }
+});

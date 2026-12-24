@@ -43,9 +43,11 @@ pub struct Stub {
     pub gate: CallGate,
 }
 
+type GateState = (std::sync::Mutex<(bool, Vec<String>)>, std::sync::Condvar);
+
 /// Lets a test keep the calls of its tools from ending, and see which ones ran.
 #[derive(Clone, Default)]
-pub struct CallGate(std::sync::Arc<(std::sync::Mutex<(bool, Vec<String>)>, std::sync::Condvar)>);
+pub struct CallGate(std::sync::Arc<GateState>);
 
 impl CallGate {
     fn at(&self) -> std::sync::MutexGuard<'_, (bool, Vec<String>)> {

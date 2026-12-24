@@ -140,17 +140,13 @@ impl<'a> Builder<'a> {
     }
 
     fn kind_ahead(&self, ahead: usize) -> Option<EventKind> {
-        match self.events.get(self.at.saturating_add(ahead)) {
-            Some(event) => Some(event.kind),
-            None => None,
-        }
+        self.events
+            .get(self.at.saturating_add(ahead))
+            .map(|event| event.kind)
     }
 
     fn raw(&self, span: Span) -> &'a str {
-        match self.input.get(span.start..span.end) {
-            Some(text) => text,
-            None => "",
-        }
+        self.input.get(span.start..span.end).unwrap_or_default()
     }
 
     fn more_key(&self) -> bool {
@@ -293,18 +289,14 @@ impl<'a> Builder<'a> {
     fn start_table(&mut self, header: Header) -> Result<(), TomlError> {
         if !header.is_array {
             let parent = descend_path(&mut self.root, &header.path, false)?;
-            if let Some(key) = &header.key {
-                if let Some(old) = parent.entries.remove(&key.text) {
-                    match old.item.value {
-                        Value::Table(table) => {
-                            if table.implicit && !table.dotted {
-                                self.current_table = table;
-                            } else {
-                                return Err(duplicate(key));
-                            }
-                        }
-                        _ => return Err(duplicate(key)),
+            if let Some(key) = &header.key
+                && let Some(old) = parent.entries.remove(&key.text)
+            {
+                match old.item.value {
+                    Value::Table(table) if table.implicit && !table.dotted => {
+                        self.current_table = table;
                     }
+                    _ => return Err(duplicate(key)),
                 }
             }
         }

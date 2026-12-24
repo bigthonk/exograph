@@ -10,12 +10,9 @@ const METHODS: [&str; 8] = [
 
 /// The HTTP method a name spells (`get`, `Get`, `GET`), in upper case.
 pub(crate) fn http_method(name: &[u8]) -> Option<&'static str> {
-    for method in METHODS {
-        if eq_ignore_case(method.as_bytes(), name) {
-            return Some(method);
-        }
-    }
-    None
+    METHODS
+        .into_iter()
+        .find(|&method| eq_ignore_case(method.as_bytes(), name))
 }
 
 /// What follows `http://` or `https://`, in either case; `None` for any other text.
@@ -30,12 +27,7 @@ fn after_scheme(text: &[u8]) -> Option<&[u8]> {
 }
 
 fn find_byte(text: &[u8], a: u8, b: u8) -> Option<usize> {
-    for i in 0..text.len() {
-        if text[i] == a || text[i] == b {
-            return Some(i);
-        }
-    }
-    None
+    text.iter().position(|&byte| byte == a || byte == b)
 }
 
 /// True when the text has a white-space or control character.
@@ -324,10 +316,10 @@ pub(crate) fn is_client_call(callee: &[u8], literal: &[u8]) -> bool {
     // A bare path needs a receiver, or a function, that is named like a client.
     let named = if parts.len() == 1 { 1 } else { parts.len() - 1 };
     for k in 0..named {
-        if let Some(span) = parts.get(k) {
-            if is_client_word(sub(callee, span.0, span.1)) {
-                return true;
-            }
+        if let Some(span) = parts.get(k)
+            && is_client_word(sub(callee, span.0, span.1))
+        {
+            return true;
         }
     }
     false
@@ -381,10 +373,7 @@ pub fn routes_match(a: &str, b: &str) -> bool {
 
 /// [`normalize_route`] for callers outside the crate: the route as `api.name` holds it.
 pub fn normalized_route(raw: &str) -> Option<String> {
-    match normalize_route(raw.as_bytes()) {
-        Some(name) => Some(crate::text::string_of(&name)),
-        None => None,
-    }
+    normalize_route(raw.as_bytes()).map(|name| crate::text::string_of(&name))
 }
 
 /// [`is_grpc_method`] for callers outside the crate.

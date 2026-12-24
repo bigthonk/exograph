@@ -464,7 +464,10 @@ impl<'a> Gate<'a> {
                 None => continue,
             };
             sum.rejected_authors += row.rejected_authors;
-            sum.unreadable += row.unreadable;
+            sum.unreadable = sum
+                .unreadable
+                .saturating_add(row.unreadable)
+                .saturating_add(row.skipped);
             sum.oversize += self.index.oversize_of_vault(vault.v).len() as u64;
             for note in vault.notes() {
                 sum.notes += 1;

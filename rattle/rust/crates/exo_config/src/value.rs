@@ -16,31 +16,19 @@ pub struct Integer {
 
 impl Integer {
     pub fn to_i64(&self) -> Option<i64> {
-        match i64::from_str_radix(&self.digits, self.radix) {
-            Ok(v) => Some(v),
-            Err(_) => None,
-        }
+        i64::from_str_radix(&self.digits, self.radix).ok()
     }
 
     pub fn to_u64(&self) -> Option<u64> {
-        match u64::from_str_radix(&self.digits, self.radix) {
-            Ok(v) => Some(v),
-            Err(_) => None,
-        }
+        u64::from_str_radix(&self.digits, self.radix).ok()
     }
 
     pub fn to_i128(&self) -> Option<i128> {
-        match i128::from_str_radix(&self.digits, self.radix) {
-            Ok(v) => Some(v),
-            Err(_) => None,
-        }
+        i128::from_str_radix(&self.digits, self.radix).ok()
     }
 
     pub fn to_u128(&self) -> Option<u128> {
-        match u128::from_str_radix(&self.digits, self.radix) {
-            Ok(v) => Some(v),
-            Err(_) => None,
-        }
+        u128::from_str_radix(&self.digits, self.radix).ok()
     }
 }
 

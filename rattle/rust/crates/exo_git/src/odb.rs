@@ -333,10 +333,10 @@ impl Odb {
             let Some(path) = self.loose_file(d, id) else {
                 continue;
             };
-            if let Ok(meta) = std::fs::metadata(&path) {
-                if meta.is_file() {
-                    return Ok(Some(Loc::Loose { dir: d }));
-                }
+            if let Ok(meta) = std::fs::metadata(&path)
+                && meta.is_file()
+            {
+                return Ok(Some(Loc::Loose { dir: d }));
             }
         }
         Ok(None)

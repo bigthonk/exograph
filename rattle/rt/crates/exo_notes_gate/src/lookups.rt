@@ -251,7 +251,7 @@ impl Gate {
     pub fn counts(&self) -> VaultCounts
         ensures {
             (result.rejected_authors ≡ specs.sum_vaults self.now (λ r. r.rejected_authors) 0 (specs.parts self.now).vaults)
-            × (result.unreadable ≡ specs.sum_vaults self.now (λ r. r.unreadable) 0 (specs.parts self.now).vaults)
+            × (result.unreadable ≡ specs.sum_vaults self.now (λ r. specs.sat (r.unreadable + r.skipped)) 0 (specs.parts self.now).vaults)
             × (result.oversize ≡ specs.count_oversize self.now 0 (specs.parts self.now).oversize)
             × (result.notes ≡ specs.count_notes self.now 0 (specs.parts self.now).notes)
             × (result.anchors ≡ specs.count_links self.now 0 (specs.parts self.now).links)
@@ -265,7 +265,7 @@ impl Gate {
         for row in &p.vaults {
             if admits(self.read.as_slice(), p.strings.get(row.name)) {
                 rejected_authors = sat_add(rejected_authors, row.rejected_authors);
-                unreadable = sat_add(unreadable, row.unreadable);
+                unreadable = sat_add(unreadable, sat_add(row.unreadable, row.skipped));
             }
         }
         let mut oversize: u64 = 0;
