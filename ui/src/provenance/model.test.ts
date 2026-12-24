@@ -23,11 +23,14 @@ import {
   lineBody,
   parseLine,
   parseRelation,
+  parseTextPlace,
   pointerText,
   provenanceLabel,
   replacementAction,
   shortChecksum,
   textParts,
+  textPlace,
+  versionOf,
   worstDrift,
 } from './model';
 import { buildNote, noteTitle, rawLine, textByLine } from './note';
@@ -501,5 +504,33 @@ describe('a note from read answers', () => {
     });
     expect(parseRelation('- depends_on [[Team#^aaaaaaaaaaaa]]')?.target).toBe('Team');
     expect(parseRelation('- depends_on [[ | x]]')).toBeUndefined();
+  });
+});
+
+describe('a place in the text of a note', () => {
+  const checksum = `sha256:ab12cd34${'0'.repeat(56)}`;
+
+  it('names a line without an id, and the version it was found in', () => {
+    expect(textPlace({ checksum, lines: [12, 12] })).toBe('12.ab12cd34');
+    expect(parseTextPlace('12.ab12cd34')).toEqual({ number: 12, version: 'ab12cd34' });
+    expect(versionOf(checksum)).toBe('ab12cd34');
+  });
+
+  it('is of no observation, which its id names, and of no title, which is on no line', () => {
+    expect(textPlace({ checksum, lines: [12, 12], line_id: 'd7e2abc9b87a' })).toBeUndefined();
+    expect(textPlace({ checksum })).toBeUndefined();
+  });
+
+  it.each(['', '12', '0.ab12cd34', '-1.ab12cd34', '1.ab12', '1.ab12cd34x', 'x.ab12cd34'])(
+    'takes nothing from %j',
+    (value) => {
+      expect(parseTextPlace(value)).toBeUndefined();
+    },
+  );
+
+  it('goes into the Inspector’s address', () => {
+    expect(inspectHref({ vault: 'org', note: 'sources/a.md', at: '3.ab12cd34' })).toBe(
+      '/inspect?vault=org&note=sources%2Fa.md&at=3.ab12cd34',
+    );
   });
 });

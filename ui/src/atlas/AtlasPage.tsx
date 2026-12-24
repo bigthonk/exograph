@@ -144,15 +144,19 @@ function waitOf(error: ApiError | null): number {
 }
 
 /**
- * Said when the caller can read no note. It leaves the map in sight and in reach, for the
+ * Said when the map has no note to draw: the caller can read none, or only sources, which
+ * are drawn where a note cites them. It leaves the map in sight and in reach, for the
  * repositories around the vaults.
  */
 function NoNotes({
+  sources,
   repositories,
   canWrite,
   pastDate,
   onNew,
 }: {
+  /** How many sources the caller can read; undefined while that is not known. */
+  sources: number | undefined;
   repositories: number;
   canWrite: boolean;
   pastDate: boolean;
@@ -162,7 +166,15 @@ function NoNotes({
     <div className="pointer-events-none absolute inset-x-0 bottom-4 grid place-items-center px-4">
       <div className="pointer-events-auto flex max-w-[640px] flex-wrap items-center gap-4 rounded-lg border border-line bg-surface p-4 shadow-md">
         <div className="min-w-0 flex-1 basis-60">
-          <h2 className="text-md font-medium text-fg">No notes you can read yet.</h2>
+          <h2 className="text-md font-medium text-fg">
+            {sources === undefined
+              ? 'No notes on the map yet.'
+              : sources === 0
+                ? 'No notes you can read yet.'
+                : sources === 1
+                  ? '1 note in sources/ is ready to search.'
+                  : `${sources.toLocaleString()} notes in sources/ are ready to search.`}
+          </h2>
           <p className="mt-1 text-sm text-fg-muted">
             {pastDate ? (
               <span id="atlas-new-note-reason">
@@ -171,9 +183,18 @@ function NoNotes({
             ) : (
               'Notes you write, and notes agents write for you, appear here as discs on their vault.'
             )}
+            {sources ? ' A note in sources/ is drawn once a note cites it.' : ''}
             {repositories > 0 ? ' Choose a repository to explore its code.' : ''}
           </p>
         </div>
+        {sources ? (
+          <Link
+            to="/search"
+            className="inline-flex h-9 items-center rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
+          >
+            Open Search
+          </Link>
+        ) : null}
         {canWrite ? (
           <Button
             aria-disabled={pastDate || undefined}
@@ -1630,6 +1651,9 @@ function LiveAtlas({
                 ) : null}
                 {readyEmpty && !(firstRun.check && firstRun.error) && !firstRun.loading ? (
                   <NoNotes
+                    // The map counts every note but the sources, and has none: what the
+                    // server counts are sources, unless it left some of the map out.
+                    sources={overview.cut ? undefined : repositories.notes}
                     repositories={repositories.total}
                     canWrite={session.vaults.write.length > 0}
                     pastDate={asOf !== null}

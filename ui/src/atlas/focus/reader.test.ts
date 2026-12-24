@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ApiError } from '../../api/client';
+import type { NoteLoc, SearchResult } from '../../api/generated';
 import { EMPTY_STATE, type SearchState } from '../../search/grammar';
 import {
   CONTEXT_CAP,
@@ -51,6 +52,26 @@ function hub(n: number): FakeNote[] {
 }
 
 describe('the three notes of issue 564', () => {
+  it('keep the place of a matching line that has no id, as in a source', async () => {
+    const memory = new FakeMemory(threeHits());
+    const withoutIds = {
+      call: async (tool: string, args: never) => {
+        const answer = (await memory.call(tool as 'search', args)) as SearchResult;
+        if (tool !== 'search') return answer;
+        const hits = answer.hits?.map((hit) => {
+          const { vault, note, checksum, lines } = hit.loc as NoteLoc;
+          return { ...hit, loc: { vault, note, checksum, lines }, line: undefined };
+        });
+        return { ...answer, hits };
+      },
+    };
+    const reader = new FocusReader(withoutIds as never, asked(), null, []);
+    const { nodes } = await reader.load(FIRST, new AbortController().signal);
+    const match = nodes.find((n) => n.kind === 'match');
+    expect(match?.lines[0]?.id).toBeUndefined();
+    expect(match?.lines[0]?.at).toMatch(/^\d+\.0{8}$/);
+  });
+
   it('shows the matches, one shared source, the code link, and nothing else', async () => {
     const memory = new FakeMemory(threeHits());
     const answer = await reading(memory)();

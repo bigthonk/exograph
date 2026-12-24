@@ -23,8 +23,11 @@ import {
   inspectHref,
   isComposeKind,
   isDefect,
+  isSource,
+  parseTextPlace,
   replacementAction,
   shortChecksum,
+  versionOf,
   type ComposeKind,
   type ComposeRequest,
   type NoteRow,
@@ -37,6 +40,7 @@ import { REASON_NOT_A_PERSON, writeGate, type WriteGate } from './gate';
 import { optionId, provisionalId, type ProvisionalRow } from './ids';
 import { LineList } from './LineList';
 import { LineageDrawer } from './LineageDrawer';
+import { NoteText, type Match } from './NoteText';
 import { Resume } from './Resume';
 import { complete } from './resume-draft';
 import { WhyPanel } from './WhyPanel';
@@ -147,6 +151,7 @@ export function NoteInspector({
   const { overlayOpen } = useKeyboard();
   const [params, setParams] = useSearchParams();
   const lineParam = params.get('line') ?? undefined;
+  const atParam = params.get('at');
   const composeParam = params.get('compose');
   const compose: ComposeKind | undefined = isComposeKind(composeParam) ? composeParam : undefined;
 
@@ -169,6 +174,24 @@ export function NoteInspector({
     () => rows.filter((r): r is Observation => r.kind === 'observation'),
     [rows],
   );
+
+  // The text of the file, where the list of lines would leave nothing to read: a source,
+  // whose lines a search finds by number, or a note with no lines.
+  const match = useMemo<Match | undefined>(() => {
+    const place = atParam === null ? undefined : parseTextPlace(atParam);
+    if (!place || !note) return undefined;
+    const moved = query.reads.some(
+      ({ loc }) => !isNoteLoc(loc) || versionOf(loc.checksum) !== place.version,
+    );
+    return { number: place.number, moved };
+  }, [atParam, note, query.reads]);
+  const written = useMemo(() => [...(note?.text.values() ?? [])].some((t) => t.trim()), [note]);
+  const textDue = note !== undefined && (isSource(note.path) || allRows.length === 0);
+  // Once shown it stays, so that a first observation added to a note, or one further
+  // down a note still being read, does not take away what the person is reading.
+  const [textKept, setTextKept] = useState(false);
+  if (textDue && !textKept) setTextKept(true);
+  const textShown = textKept && written;
 
   // The bar's ticks are the dates of every line of the note, whatever date is shown.
   const ticks = useMemo(
@@ -633,6 +656,7 @@ export function NoteInspector({
     defects: observations.filter((o) => isDefect(o.line)).length,
   };
 
+  const whole = !query.busy && !query.paused && !query.error;
   const lineage = (
     <>
       {current ? (
@@ -686,6 +710,12 @@ export function NoteInspector({
             Select a line to see who wrote it, on what evidence, and what replaced it.
           </p>
         </div>
+      ) : allRows.length === 0 && !pending && (whole || isSource(note.path)) ? (
+        <p className="text-md text-fg-muted">
+          {isSource(note.path)
+            ? 'This is a source, kept as it was added. Observations in your notes can cite it.'
+            : 'This note has no observation lines, so there is no author or evidence to show.'}
+        </p>
       ) : (
         <p className="text-md text-fg-muted">
           Select a line to see who wrote it, on what evidence, and what replaced it.
@@ -737,7 +767,17 @@ export function NoteInspector({
                 </span>
               </p>
               <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-fg-muted tabular-nums">
-                <span>{counts.lines === 1 ? '1 line' : `${String(counts.lines)} lines`}</span>
+                {allRows.length === 0 && textShown ? (
+                  whole ? (
+                    <span>
+                      {note.text.size === 1
+                        ? '1 line of text'
+                        : `${String(note.text.size)} lines of text`}
+                    </span>
+                  ) : null
+                ) : (
+                  <span>{counts.lines === 1 ? '1 line' : `${String(counts.lines)} lines`}</span>
+                )}
                 {counts.relations > 0 ? (
                   <span>
                     {counts.relations === 1
@@ -802,11 +842,15 @@ export function NoteInspector({
 
           <div className="p-3">
             {rows.length === 0 && provisional.length === 0 ? (
-              <EmptyState icon={<InspectorIcon size={22} />} title="No lines here">
-                {asOf
-                  ? `No line of this note is valid on ${asOf}.`
-                  : 'This note has no observation or relation lines yet.'}
-              </EmptyState>
+              textShown && allRows.length === 0 ? null : (
+                <EmptyState icon={<InspectorIcon size={22} />} title="No lines here">
+                  {whole && !written
+                    ? 'This note is empty.'
+                    : asOf
+                      ? `No line of this note is valid on ${asOf}.`
+                      : 'None in what is read of this note so far.'}
+                </EmptyState>
+              )
             ) : (
               <LineList
                 onClear={clearSelection}
@@ -824,6 +868,17 @@ export function NoteInspector({
                 startOf={startOf}
               />
             )}
+            {textShown ? (
+              <div className={rows.length > 0 || provisional.length > 0 ? 'mt-6' : undefined}>
+                <NoteText
+                  text={note.text}
+                  match={match}
+                  reading={query.busy}
+                  partial={query.reads.some((read) => read.cut)}
+                  pastDate={asOf !== undefined}
+                />
+              </div>
+            ) : null}
             {pending?.timedOut ? (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
                 <span>

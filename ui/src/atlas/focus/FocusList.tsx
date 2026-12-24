@@ -291,6 +291,7 @@ function Row({
                 vault: node.vault,
                 note: node.path,
                 line: node.lines[0]?.id,
+                at: node.lines[0]?.at,
                 as_of: asOf ?? undefined,
               })}
             >

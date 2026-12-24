@@ -102,7 +102,7 @@ describe('a repository no note points at', () => {
 
   it('keeps the Welcome page away, and leaves the map in reach beside the empty vaults', async () => {
     open();
-    expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+    expect(await screen.findByText('7 notes in sources/ are ready to search.')).toBeVisible();
     expect(await repositories()).toBeVisible();
     expect(screen.getByTestId('atlas-canvas')).toBeVisible();
   });

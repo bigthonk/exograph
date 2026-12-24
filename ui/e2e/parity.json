@@ -505,8 +505,18 @@
     },
     {
       "file": "welcome.e2e.ts",
-      "title": "a single Markdown source keeps the existing Atlas and is searchable",
+      "title": "a single Markdown source keeps the existing Atlas, which leads to Search",
       "areas": ["graph", "search"]
+    },
+    {
+      "file": "welcome.e2e.ts",
+      "title": "a note copied with Bring notes is found and read on a laptop",
+      "areas": ["search", "accessibility"]
+    },
+    {
+      "file": "welcome.e2e.ts",
+      "title": "a note copied with Bring notes is found and read on a phone",
+      "areas": ["search", "accessibility"]
     },
     {
       "file": "why-panel.e2e.ts",

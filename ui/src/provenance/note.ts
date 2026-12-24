@@ -17,6 +17,13 @@ export interface NoteView {
   checksum: string;
   title: string;
   rows: NoteRow[];
+  /** Every line read, by its number in the file, in order. */
+  text: ReadonlyMap<number, string>;
+}
+
+/** Whether a note is a source: its file is kept as it is, and none of it is an observation. */
+export function isSource(path: string): boolean {
+  return path.startsWith('sources/');
 }
 
 function isNoteLoc(loc: ReadResult['loc']): loc is NoteLoc {
@@ -122,7 +129,8 @@ export function noteTitle(text: Map<number, string>, path: string): string {
  * The note of one or more spans read from it, in order. Observation rows are the lines
  * the server parsed (`lines`), so a line inside a fenced code block, which the server
  * never parses, is never shown as one. Relation rows are read from the text lines
- * outside frontmatter and fences, with the server's fence rules (contract 4.1, 4.2).
+ * outside frontmatter and fences, with the server's fence rules (contract 4.1, 4.2). A
+ * source has neither, whatever its lines look like.
  */
 export function buildNote(reads: readonly ReadResult[]): NoteView | undefined {
   const first = reads[0];
@@ -157,7 +165,7 @@ export function buildNote(reads: readonly ReadResult[]): NoteView | undefined {
       continue;
     }
     const raw = text.get(number);
-    if (raw === undefined || kindOf.get(number) !== 'text') continue;
+    if (raw === undefined || kindOf.get(number) !== 'text' || isSource(loc.note)) continue;
     const relation = parseRelation(raw);
     if (relation) rows.push({ kind: 'relation', number, raw, ...relation });
   }
@@ -167,5 +175,6 @@ export function buildNote(reads: readonly ReadResult[]): NoteView | undefined {
     checksum: loc.checksum,
     title: noteTitle(text, loc.note),
     rows,
+    text: new Map(numbered),
   };
 }

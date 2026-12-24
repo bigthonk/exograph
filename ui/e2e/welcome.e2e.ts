@@ -142,7 +142,9 @@ test('first run by keyboard, reset leaves real vaults alone, existing memory ope
   }
 });
 
-test('a single Markdown source keeps the existing Atlas and is searchable', async ({ page }) => {
+test('a single Markdown source keeps the existing Atlas, which leads to Search', async ({
+  page,
+}) => {
   const root = tempRoot('source');
   let server: UiServer | undefined;
   try {
@@ -155,8 +157,13 @@ test('a single Markdown source keeps the existing Atlas and is searchable', asyn
     const status = await server.api('status', {});
     expect(status.body).toMatchObject({ vault: { notes: 1 }, totals: { repos: 0 } });
     await open(page, server, '/');
-    await expect(page.getByRole('heading', { name: 'No notes you can read yet.' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: '1 note in sources/ is ready to search.' }),
+    ).toBeVisible();
     await expect(page.getByRole('button', { name: 'Try the sample' })).toHaveCount(0);
+    await expectAccessible(page, 'the Atlas of imported notes');
+    await page.getByRole('main').getByRole('link', { name: 'Open Search' }).click();
+    await expect(page).toHaveURL(/\/search$/);
     const search = await server.api('search', { query: 'Orchard', scope: ['notes'] });
     expect(JSON.stringify(search.body)).toContain('sources/rota.md');
   } finally {
@@ -164,3 +171,52 @@ test('a single Markdown source keeps the existing Atlas and is searchable', asyn
     removeRoot(root);
   }
 });
+
+// Issue 637: ordinary Markdown, with no observation line in it, copied as the page says to.
+for (const [device, viewport] of [
+  ['a laptop', { width: 1440, height: 900 }],
+  ['a phone', { width: 390, height: 844 }],
+] as const) {
+  test(`a note copied with Bring notes is found and read on ${device}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const root = tempRoot('bring');
+    const phrase = 'We agreed to plant the tomatoes in the south bed because the north bed floods.';
+    // Long enough that the match is far below the window when the note opens.
+    const diary = Array.from({ length: 450 }, (_, i) => `Day ${String(i + 1)}: watered the beds.`);
+    const plain = 'The inspector comes on the first Monday.';
+    let server: UiServer | undefined;
+    try {
+      const vault = join(root, 'vaults', 'person', 'alice');
+      mkdirSync(join(vault, 'sources', 'mynotes'), { recursive: true });
+      writeFileSync(join(root, 'exograph.toml'), CONFIG);
+      writeFileSync(
+        join(vault, 'sources', 'mynotes', 'garden.md'),
+        ['# Garden', '', ...diary, '', phrase, '', '| bed | crop |', '|---|---|', ''].join('\n'),
+      );
+      writeFileSync(join(vault, 'plumbing.md'), `${plain}\n`);
+      sync(root);
+      server = await startUi(root, 'person:alice');
+      const main = page.getByRole('main');
+      await open(page, server, '/search?q=tomatoes%20in%20the%20south%20bed');
+      await main.getByRole('link', { name: new RegExp(phrase) }).click();
+      await expect(page).toHaveURL(/note=sources%2Fmynotes%2Fgarden\.md/);
+      const text = main.getByRole('region', { name: 'Text of the note' });
+      const match = text.locator('mark');
+      await expect(match).toHaveText(new RegExp(`454\\s*${phrase}`));
+      await expect(match).toBeInViewport({ ratio: 1 });
+      await expect(text).toContainText('Day 1: watered the beds.');
+      await expect(main.getByText('No lines here')).toHaveCount(0);
+      await expectAccessible(page, 'the text of a source');
+      await page.screenshot({ path: test.info().outputPath('source-text.png') });
+
+      // A note of one's own that holds only a paragraph is found by its title.
+      await page.goto(server.link('/search?q=plumbing'));
+      await main.getByRole('link', { name: /plumbing/ }).click();
+      await expect(text).toContainText(plain);
+      await expect(match).toHaveCount(0);
+    } finally {
+      await server?.stop();
+      removeRoot(root);
+    }
+  });
+}

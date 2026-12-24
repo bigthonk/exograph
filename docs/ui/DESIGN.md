@@ -88,7 +88,9 @@ Query strings are part of the view and are restored by Back:
 - `/search?q=<query>&scope=notes,code&prov=stated&author=<id>&vault=<id>&since=&until=&as_of=&drift=1&defect=1`.
   `repo=<id>&file=<path>&commit=<id>&lines=<first>-<last>&symbol=<name>` beside them is the code result
   open in the reader (section 8.2). A commit has no `file`; `in=diffs` says it was found by its diff.
-- `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`
+- `/inspect?vault=<id>&note=<path>&line=<line_id>&at=<number>.<version>&as_of=<when>`. `at` is
+  the line of a source that a search found, which has no id: its number in the file, and the first
+  8 digits of the checksum of the version it was found in.
 - `/activity?session=<id>&event=<seq>`
 - `/review?kind=defect|drift|inference`
 - `/setup?os=<platform>&client=<client>` restores the picker. Check the registration again before testing.
@@ -1105,7 +1107,20 @@ not an account of why a line was written.
    the viewer cannot read.
 
 With no line selected, the column says "Select a line to see who
-wrote it, on what evidence, and what replaced it."
+wrote it, on what evidence, and what replaced it." When the note has none, it
+says that instead.
+
+**The text of a note** (issue 637). A source has no observation lines, and a
+note may hold only paragraphs. The note column then shows the file as it is,
+read-only, with line numbers. A search result in a source opens with the
+matching line marked and in the middle of the window, or at its start when it is
+taller than half the window, and a sentence above the text names the line. If the note is no longer the version that was searched, no
+line is marked and the page says so. The text does not follow `as_of`, and says
+that too. When the size limit shortens an answer without observations, the page
+reads on from the first line it does not hold whole. What stays left out (a
+single line over the limit, say) is said to be. Resume is off, with the reason: there are no
+observations to hand over. If observations are written while the text is shown,
+their list comes above it.
 
 Actions on the selected line, when `as_of` is Now and the line's vault is
 in the session's `vaults.write`: one replacement action, Endorse, and New
@@ -1583,7 +1598,7 @@ Try again when a retry can help.
 | View | Empty | Loading | Error |
 |---|---|---|---|
 | Saved view | Missing items get a dismissible notice. | "Opening saved view…" | Back to Atlas, plus Try again when a retry can help. |
-| Atlas | "No notes you can read yet." Action: New note, if the caller can write. | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. |
+| Atlas | "No notes you can read yet." Action: New note, if the caller can write. With sources and no other note: "3 notes in sources/ are ready to search." and Open Search too. Until they are counted, or if they cannot be: "No notes on the map yet." | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. |
 | Atlas repositories | "No repository is configured". One without an index is listed as "not indexed yet". | "Loading the repositories". | Alert in the list, with Try again; the vaults stay. While the server fails or asks for time: "The repositories are listed once the server answers." |
 | Atlas code | A directory or file with nothing in it says so. A file without symbols shows its text. Unknown place: "Not in the code index". Repository without an index: "Not indexed yet". | "Loading the code" in place of the tiles. | Alert in place of the tiles; the breadcrumb stays. Linked notes and references fail on their own. |
 | After a write | n/a | "Superseded (indexing…)" on the original line, re-read for up to 15s. | Pending mark stays, with Retry. |
