@@ -377,6 +377,44 @@ describe('the atlas data', () => {
     expect(eng()?.asOf).toBe('2025-01-06');
     expect(eng()?.error).toBeNull();
     expect(eng()?.folders).not.toBe(before?.folders);
+    expect(eng()?.loaded).toBe(40);
+    const paths = (state: ReturnType<typeof eng>) =>
+      state?.folders.flatMap((f) => f.notes.map((n) => n.path));
+    expect(paths(eng())).toEqual(paths(before));
+  });
+
+  it('lists a vault again after a new date left its listing behind', async () => {
+    const world = makeFixtureWorld(['eng', 'web'], 40);
+    const held: Array<() => void> = [];
+    const source = recordingSource(async (q) => {
+      if (q.vault && q.as_of === '2025-01-06') throw new ApiError(0, 'network', 'Not reached.');
+      if (q.vault && q.as_of === '2025-01-07')
+        await new Promise<void>((resolve) => held.push(resolve));
+      const answer = answerFromWorld(world, q);
+      // The overview of this date is cut, once: it does not name the vault.
+      if (!q.vault && q.as_of === '2025-01-08' && !cutOnce) {
+        cutOnce = true;
+        return { ...answer, cut: true, vaults: answer.vaults.filter((v) => v.id !== 'eng') };
+      }
+      return answer;
+    });
+    let cutOnce = false;
+    const store = new AtlasStore(source, ['eng', 'web']);
+    const eng = () => store.getSnapshot().vaults.get('eng');
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    await store.setAsOf('2025-01-06');
+    await until(() => eng()?.status === 'error' && !eng()?.refreshing);
+    await store.setAsOf('2025-01-07');
+    await until(() => held.length === 1);
+    await store.setAsOf('2025-01-08');
+    held[0]?.();
+    await store.refresh();
+    expect(eng()?.status).toBe('error');
+    store.ensureVault('eng');
+    await until(() => eng()?.status === 'ready');
+    expect(eng()?.asOf).toBe('2025-01-08');
   });
 
   it('keeps the notes drawn when a listing asked for again fails after its first page', async () => {
