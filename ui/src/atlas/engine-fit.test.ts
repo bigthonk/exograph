@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fitBounds, type Viewport } from './camera';
 import { AtlasEngine, type EngineInputs } from './engine';
 import { NO_FILTERS, buildScene, buildWorld } from './model';
-import { quietCanvas } from './test-helpers';
+import { quietCanvas, recordingContext, withPath2D } from './test-helpers';
 
 // The vaults of the end-to-end journeys: one island fills the height of the map.
 const world = buildWorld(
@@ -116,5 +116,67 @@ describe('the first view', () => {
     const camera = { ...engine['camera'] };
     resizeTo(SETTLED);
     expect(engine['camera']).toEqual(camera);
+  });
+});
+
+describe('moving away from a slow first view', () => {
+  let engine: AtlasEngine;
+  let canvas: HTMLCanvasElement;
+  let paint: () => unknown[][];
+
+  beforeEach(() => {
+    withPath2D();
+    const { ctx, calls } = recordingContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
+    document.documentElement.style.setProperty('--duration-slow', '0ms');
+    // A frame costs at least 10 ms to draw, over the 8 ms threshold for reuse.
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 10));
+    let next: FrameRequestCallback;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      next = callback;
+      return 1;
+    });
+    paint = () => {
+      next(now);
+      return calls
+        .splice(0)
+        .filter((call) => call.name === 'drawImage')
+        .map((call) => call.args);
+    };
+    const box = document.createElement('div');
+    vi.spyOn(box, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, MOUNTED.width, MOUNTED.height),
+    );
+    canvas = document.createElement('canvas');
+    engine = new AtlasEngine(canvas, box, inputs);
+  });
+
+  afterEach(() => {
+    engine.dispose();
+    document.documentElement.style.removeProperty('--duration-slow');
+    vi.unstubAllGlobals();
+  });
+
+  it('copies the previous frame just before the first pan and keeps that copy for the next', () => {
+    expect(paint()).toHaveLength(0);
+    engine.pan(20, 0);
+    const draws = paint();
+    expect(draws).toHaveLength(2);
+    expect(draws[0]).toEqual([canvas, 0, 0]);
+    const copy = draws[1]?.[0];
+    expect(copy).toBeInstanceOf(HTMLCanvasElement);
+    expect(copy).not.toBe(canvas);
+    engine.pan(20, 0);
+    const next = paint();
+    expect(next).toHaveLength(1);
+    expect(next[0]?.[0]).toBe(copy);
+  });
+
+  it('discards a frame without copying it when the map changed before a pan', () => {
+    paint();
+    engine.update({ ...inputs, scene: empty });
+    engine.pan(20, 0);
+    expect(paint()).toHaveLength(0);
   });
 });
