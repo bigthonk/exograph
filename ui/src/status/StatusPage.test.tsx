@@ -262,12 +262,12 @@ describe('the Notes card of the Status page', () => {
     let answer: (status: StatusResult) => void = () => undefined;
     const client = fakeClient({});
     const asked: string[] = [];
-    client.call = ((tool: string) => {
+    client.call = (tool: string) => {
       asked.push(tool);
       return new Promise((resolve) => {
         answer = resolve as typeof answer;
       });
-    }) as typeof client.call;
+    };
     show(client);
     // The page's one control: with it out of reach, Tab from the skip link leaves the page.
     const refresh = await screen.findByRole('button', { name: 'Refresh' });

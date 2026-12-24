@@ -13,9 +13,11 @@ import { afterEach } from 'vitest';
 const { setImmediate: immediate } = globalThis as unknown as {
   setImmediate: (run: () => void) => void;
 };
-const { asyncWrapper } = getConfig();
+const { asyncWrapper } = getConfig() as {
+  asyncWrapper: (wait: () => Promise<unknown>) => Promise<unknown>;
+};
 configure({
-  asyncWrapper: (wait) =>
+  asyncWrapper: (wait: () => Promise<unknown>) =>
     asyncWrapper(async () => {
       const result = await wait();
       await new Promise<void>((resolve) => {
