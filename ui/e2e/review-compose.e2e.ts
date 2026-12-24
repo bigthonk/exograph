@@ -11,6 +11,7 @@ import type { Locator, Page } from '@playwright/test';
 
 import { authorRecord, noteLines, stampOf, vaultDigest, writeLog } from './support/disk.ts';
 import {
+  call,
   identityTrust,
   issue,
   makeFixtureRoot,
@@ -114,7 +115,7 @@ function expectHumanLine(
   vault: string,
   path: string,
   before: string[],
-  wrote: { category: string; text: string; evidence: string },
+  wrote: { category: string; text: string; evidence: string; stale?: string[] },
   browsed: string[] = [],
   made = false,
 ) {
@@ -155,16 +156,15 @@ function expectHumanLine(
     // A note made by the write: the session looked it up, found nothing, and read nothing.
     expect(entry?.served.notes ?? [], 'the write session served no note').toEqual([]);
   } else {
+    // A redraft in the same session records both versions, ordered by checksum.
+    const versions = wrote.stale ? [wrote.stale, before] : [before];
+    const checksums = versions.map(
+      (lines) => `sha256:${createHash('sha256').update(lines.join('\n')).digest('hex')}`,
+    );
     expect(
       entry?.served.notes.filter((n) => n.path === path),
       'the write session read the note as it was before the write',
-    ).toEqual([
-      {
-        vault,
-        path,
-        checksum: `sha256:${createHash('sha256').update(before.join('\n')).digest('hex')}`,
-      },
-    ]);
+    ).toEqual(checksums.sort().map((checksum) => ({ vault, path, checksum })));
   }
   for (const other of browsed) {
     expect(
@@ -313,6 +313,71 @@ test.describe('human writes from the browser', () => {
       // It was that line: it leaves the queue.
       await expect(card(page, DEFECT.line)).toHaveCount(0, { timeout: 20_000 });
       await expectWriteSession(desk.alice, sessions, '/api/review/correct');
+    },
+  );
+
+  writes(
+    'a stale Review correction keeps the draft and waits for confirmation before writing',
+    async ({ page, desk }) => {
+      const { root, alice } = desk;
+      const { vault, path: note } = DEFECT;
+      await open(page, alice, '/review?kind=defect');
+      await card(page, DEFECT.line).getByRole('button', { name: 'Correct' }).click();
+      const dialog = page.getByRole('dialog');
+      const text = dialog.getByRole('textbox', { name: /^Text/ });
+      await expect(text).toHaveValue(/\[\[On-call rota#\^[0-9a-f]{12}\]\]$/);
+      const draft = (await text.inputValue()).replace(
+        DEFECT.line,
+        'The staging cluster restarts weekly',
+      );
+      expect(draft).toContain('weekly');
+      await text.fill(draft);
+      await expect(dialog.getByRole('radio', { name: 'Unsourced' })).toBeChecked();
+      const where = 'on-call handover';
+      await dialog.getByRole('textbox', { name: 'Where the owner stated it' }).fill(where);
+      const append = dialog.getByRole('button', { name: 'Append' });
+      await expect(append).toBeEnabled();
+
+      // Another process appends to the note without touching the line under review.
+      const stale = noteLines(root, vault, note);
+      const who = ['--as', 'person:alice'];
+      const read = call(root, who, 'read', { vault, note }) as { loc: { checksum: string } };
+      const change = 'The new rota starts on Monday';
+      call(root, who, 'note_append', {
+        vault,
+        note,
+        expected_checksum: read.loc.checksum,
+        observations: [{ category: 'fact', text: change, provenance: 'stated', unsourced: where }],
+      });
+      const before = noteLines(root, vault, note);
+      expect(before.join('\n')).toContain(change);
+      const files = vaultDigest(root);
+      const refused = page.waitForResponse(
+        (r) => new URL(r.url()).pathname === '/api/review/correct',
+      );
+      const refreshed = page.waitForResponse(
+        (r) => new URL(r.url()).pathname === '/api/review/draft',
+      );
+      const [response, next] = await Promise.all([refused, refreshed, append.click()]);
+      expect(response.status()).toBe(409);
+      expect(await response.json()).toMatchObject({ error: { code: 'stale_checksum' } });
+      expect(await next.json()).toMatchObject({
+        expected_checksum: `sha256:${createHash('sha256').update(before.join('\n')).digest('hex')}`,
+      });
+      await expect(dialog.getByRole('alert')).toContainText(
+        'The note changed since this draft. Your text is kept; submit again.',
+      );
+      await expect(text).toHaveValue(draft);
+      expect(vaultDigest(root)).toEqual(files);
+
+      await append.click();
+      await expect(dialog).toHaveCount(0);
+      expectHumanLine(root, vault, note, before, {
+        category: 'supersedes',
+        text: draft,
+        evidence: unsourced(where),
+        stale,
+      });
     },
   );
 
