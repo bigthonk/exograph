@@ -47,9 +47,11 @@ cargo build --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --l
 cargo test --manifest-path rattle/rust/Cargo.toml --workspace --locked --no-fail-fast
 ```
 
-The repository tests read the committed tree at `HEAD`. CI also fetches its parent
-so `exo_code` can compare an incremental index with a fresh one. The proved builds
-with Rattle and Bazel are a [separate check](rattle/TOOLCHAIN.md).
+The `exo_code` and `exo_search` repository tests read the committed tree at `HEAD`.
+They skip linked worktrees and source archives because they need a `.git` directory.
+CI also fetches the parent commit so `exo_code` can compare an incremental index
+with a fresh one. The proved builds with Rattle and Bazel are a
+[separate check](rattle/TOOLCHAIN.md).
 
 **Other checks**
 
@@ -60,10 +62,11 @@ That package and the fuzz package beside it each have their own `Cargo.lock`.
 If you change exograph's dependencies or their features, run `cargo update -p exograph`
 in each of those directories too, or the locked step fails.
 
-`rust-toolchain.toml` pins the Rust release CI uses, with rustfmt and clippy; rustup
-installs it the first time you run `cargo` in the repository. To switch a lint off, write
-`#[expect(lint, reason = "why")]`: clippy rejects `#[allow]` and an attribute without a
-reason, and an expectation that suppresses nothing is a warning.
+`rust-toolchain.toml` pins the Rust release CI uses, with rustfmt and Clippy. Rustup
+installs it the first time you run `cargo` in the repository. To switch a lint off,
+write `#[expect(lint, reason = "why")]`. In the root workspace, Clippy rejects
+`#[allow]` and lint suppressions without a reason. An expectation that suppresses
+nothing is a warning.
 
 The web UI is built with Node 22.12 or later, in `ui/` (`ui/README.md`):
 
