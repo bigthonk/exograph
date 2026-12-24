@@ -126,17 +126,21 @@ m2 Bob: Thirty minutes. This upgrade also rebuilds the search index.</code></pre
     accepts.</p>
 
   <h3>5. Follow the links</h3>
-<pre class="call"><code>links {"vault": "team/release", "note": "Release call 2026-12-21", "direction": "in", "kind": ["relation"]}</code></pre>
+<pre class="call"><code>links {"vault": "team/release", "note": "Release call 2026-12-21", "direction": "in", "kind": ["relation"], "verbosity": "detailed"}</code></pre>
 <pre><code>{
   "edges": [
-    {"from": {"note": "releases/build-814.md", "lines": [13, 13]}, "name": "src", "by": {"actor": "person:alice"}},
-    {"from": {"note": "releases/build-814.md", "lines": [14, 14]}, "name": "src", "by": {"actor": "agent:claude-code"}},
-    {"from": {"note": "support/upgrade-notice.md", "lines": [12, 12]}, "name": "src", "by": {"actor": "agent:claude-code"}}
+    {"from": {"note": "releases/build-814.md", "lines": [13, 13]}, "name": "src",
+     "text": "- [supersedes] Hold build 814 until the upgrade test passes, then wait for Alice's go-ahead; replaces [[Build 814#^f2388b3b8bff]] #stated (by:alice@8f5c015b 2026-12-24) src:[[Release call 2026-12-21]] @m2 (2026-12-21)"},
+    {"from": {"note": "releases/build-814.md", "lines": [14, 14]}, "name": "src",
+     "text": "- [estimate] Customers will be offline for ten minutes #inferred (by:claude-code@97fe3f6e 2026-12-24) src:[[Release call 2026-12-21]] @m3 (2026-12-21)"},
+    {"from": {"note": "support/upgrade-notice.md", "lines": [12, 12]}, "name": "src",
+     "text": "- [estimate] Tell customers to expect ten minutes offline #inferred (by:claude-code@97fe3f6e 2026-12-24) src:[[Release call 2026-12-21]] @m3 (2026-12-21)"}
   ],
   "more": false
 }</code></pre>
   <p>These are the lines that cite the call. The upgrade notice also says ten minutes, but it
-    cites the same remark. That is one source written down twice, not two people agreeing.</p>
+    cites the same remark, message 3. That is one source written down twice, not two people
+    agreeing.</p>
 
   <h3>6. Look for what is missing</h3>
   <p>Line 13 waits for two things: a passing test and Alice’s go-ahead.</p>
@@ -181,19 +185,22 @@ m2 Bob: Thirty minutes. This upgrade also rebuilds the search index.</code></pre
   <h2 id="evidence-h">When the evidence isn’t clean</h2>
   <ul>
     <li><b>It was replaced.</b> Follow <code>superseded_by</code> to the last line and answer
-      from that. Mention the old line as history. A replacement dated in the future isn’t in
-      force yet, so check <code>valid</code> in a detailed answer.</li>
+      from that. Say whether the replacement is stated, inferred or a hunch, and open its source
+      too. Mention the old line as history. A replacement dated in the future isn’t in force
+      yet, so check <code>valid</code> in a detailed answer.</li>
     <li><b>The code moved.</b> A note can point at code in a commit. If <code>drift</code> is
       <code>changed</code> or <code>gone</code>, read the code as it is now. The decision may
       still stand, so ask rather than declare it dead. If it is <code>unresolved</code>,
       Exograph couldn’t compare them.</li>
     <li><b>People disagree.</b> Give both sides with their authors and sources. Don’t pick the
-      newer line or the more senior name. Only a line that replaces another, or a person,
-      settles it.</li>
+      newer line or the more senior name. Ask the person you work for, or look for a later line
+      in which someone settled it.</li>
     <li><b>Several notes agree.</b> Open what each one cites. Notes that rest on one source
       count once.</li>
     <li><b>The source doesn’t say it.</b> Exograph checks that a cited note exists. It can’t
       check that the note supports the line. Say what the source does say.</li>
+    <li><b>Only some words match.</b> <code>match</code> set to <code>partial</code> means that
+      no hit has all your words. Check that a hit is about your question at all.</li>
     <li><b>Nothing turns up.</b> Try other words, then say “not recorded in what I can read”.
       Notes you have no access to look the same as notes that don’t exist.</li>
     <li><b>The answer was cut short.</b> Fields such as <code>more</code>,
@@ -301,8 +308,9 @@ m2 Bob: Thirty minutes. This upgrade also rebuilds the search index.</code></pre
 <section class="band" id="limits" aria-labelledby="limits-h">
   <h2 id="limits-h">Know the limits</h2>
   <ul>
-    <li><b>Nothing is captured for you.</b> Exograph doesn’t record chats. Its notes hold what
-      someone wrote or imported, so “not recorded” never means “not decided”.</li>
+    <li><b>Your chats aren’t captured.</b> Notes hold what someone wrote or imported, so “not
+      recorded” never means “not decided”. When you do write, Exograph also logs what it showed
+      you in that session.</li>
     <li><b>Someone has to connect you.</b> <a href="../index.html#install">Install Exograph</a>,
       then <code>exograph init</code> registers it with Claude Code, Claude Desktop, Cursor and
       Codex if it finds them. Restart the client afterwards. Other MCP clients need setting up
@@ -316,9 +324,9 @@ m2 Bob: Thirty minutes. This upgrade also rebuilds the search index.</code></pre
       program running as that user can open the files. Treat an author as a label, not as
       proof.</li>
     <li><b>Hosted mode checks a credential.</b> <code>identity_trust</code> is
-      <code>credential</code>, and each client reaches only its own vaults. Indexed code isn’t
-      split up that way: every client of the server can read it. Hosted mode is a preview. Its
-      rules are in the
+      <code>credential</code>, and each client reaches only the vaults its credential allows.
+      Indexed code isn’t split up that way: every client of the server can read it. Hosted mode
+      is a preview. Its rules are in the
       <a href="https://github.com/bigthonk/exograph/blob/main/docs/CONTRACT.md#74-credentials-and-transports">contract</a>.</li>
     <li><b>There is no erase command.</b> Don’t save passwords, keys or anything you weren’t
       asked to share.</li>

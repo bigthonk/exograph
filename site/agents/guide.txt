@@ -113,21 +113,24 @@ Bob gives a reason. It's still one person's estimate, and Alice hasn't said whic
 ### 5. Follow the links
 
 ```
-links {"vault": "team/release", "note": "Release call 2026-12-21", "direction": "in", "kind": ["relation"]}
+links {"vault": "team/release", "note": "Release call 2026-12-21", "direction": "in", "kind": ["relation"], "verbosity": "detailed"}
 ```
 
 ```
 {
   "edges": [
-    {"from": {"note": "releases/build-814.md", "lines": [13, 13]}, "name": "src", "by": {"actor": "person:alice"}},
-    {"from": {"note": "releases/build-814.md", "lines": [14, 14]}, "name": "src", "by": {"actor": "agent:claude-code"}},
-    {"from": {"note": "support/upgrade-notice.md", "lines": [12, 12]}, "name": "src", "by": {"actor": "agent:claude-code"}}
+    {"from": {"note": "releases/build-814.md", "lines": [13, 13]}, "name": "src",
+     "text": "- [supersedes] Hold build 814 until the upgrade test passes, then wait for Alice's go-ahead; replaces [[Build 814#^f2388b3b8bff]] #stated (by:alice@8f5c015b 2026-12-24) src:[[Release call 2026-12-21]] @m2 (2026-12-21)"},
+    {"from": {"note": "releases/build-814.md", "lines": [14, 14]}, "name": "src",
+     "text": "- [estimate] Customers will be offline for ten minutes #inferred (by:claude-code@97fe3f6e 2026-12-24) src:[[Release call 2026-12-21]] @m3 (2026-12-21)"},
+    {"from": {"note": "support/upgrade-notice.md", "lines": [12, 12]}, "name": "src",
+     "text": "- [estimate] Tell customers to expect ten minutes offline #inferred (by:claude-code@97fe3f6e 2026-12-24) src:[[Release call 2026-12-21]] @m3 (2026-12-21)"}
   ],
   "more": false
 }
 ```
 
-These are the lines that cite the call. The upgrade notice also says ten minutes, but it cites the same remark. That is one source written down twice, not two people agreeing.
+These are the lines that cite the call. The upgrade notice also says ten minutes, but it cites the same remark, message 3. That is one source written down twice, not two people agreeing.
 
 ### 6. Look for what is missing
 
@@ -185,11 +188,12 @@ Cursor tells Alice:
 
 ## When the evidence isn't clean
 
-- **It was replaced.** Follow `superseded_by` to the last line and answer from that. Mention the old line as history. A replacement dated in the future isn't in force yet, so check `valid` in a detailed answer.
+- **It was replaced.** Follow `superseded_by` to the last line and answer from that. Say whether the replacement is stated, inferred or a hunch, and open its source too. Mention the old line as history. A replacement dated in the future isn't in force yet, so check `valid` in a detailed answer.
 - **The code moved.** A note can point at code in a commit. If `drift` is `changed` or `gone`, read the code as it is now. The decision may still stand, so ask rather than declare it dead. If it is `unresolved`, Exograph couldn't compare them.
-- **People disagree.** Give both sides with their authors and sources. Don't pick the newer line or the more senior name. Only a line that replaces another, or a person, settles it.
+- **People disagree.** Give both sides with their authors and sources. Don't pick the newer line or the more senior name. Ask the person you work for, or look for a later line in which someone settled it.
 - **Several notes agree.** Open what each one cites. Notes that rest on one source count once.
 - **The source doesn't say it.** Exograph checks that a cited note exists. It can't check that the note supports the line. Say what the source does say.
+- **Only some words match.** `match` set to `partial` means that no hit has all your words. Check that a hit is about your question at all.
 - **Nothing turns up.** Try other words, then say "not recorded in what I can read". Notes you have no access to look the same as notes that don't exist.
 - **The answer was cut short.** Fields such as `more`, `truncated`, `partial`, `unindexed` or `cut` mean you haven't seen everything. Read on, or say that you stopped.
 
@@ -310,11 +314,11 @@ Cursor may release the build because Alice just said so, not because line 17 exi
 
 ## Know the limits
 
-- **Nothing is captured for you.** Exograph doesn't record chats. Its notes hold what someone wrote or imported, so "not recorded" never means "not decided".
+- **Your chats aren't captured.** Notes hold what someone wrote or imported, so "not recorded" never means "not decided". When you do write, Exograph also logs what it showed you in that session.
 - **Someone has to connect you.** [Install Exograph](https://exograph.ai/#install), then `exograph init` registers it with Claude Code, Claude Desktop, Cursor and Codex if it finds them. Restart the client afterwards. Other MCP clients need setting up by hand. Your client may also have a memory of its own, which is not this one.
 - **Someone has to send you here.** Agents don't visit this address by themselves, and connecting Exograph doesn't load this guide. To make it a habit, put the [workflow instructions](https://github.com/bigthonk/exograph/blob/main/examples/memory-workflow/WORKFLOW.md) in your project's `AGENTS.md`.
 - **Local mode takes your word for it.** `identity_trust` is `local`: the name comes from the command that started the server, and any program running as that user can open the files. Treat an author as a label, not as proof.
-- **Hosted mode checks a credential.** `identity_trust` is `credential`, and each client reaches only its own vaults. Indexed code isn't split up that way: every client of the server can read it. Hosted mode is a preview. Its rules are in the [contract](https://github.com/bigthonk/exograph/blob/main/docs/CONTRACT.md#74-credentials-and-transports).
+- **Hosted mode checks a credential.** `identity_trust` is `credential`, and each client reaches only the vaults its credential allows. Indexed code isn't split up that way: every client of the server can read it. Hosted mode is a preview. Its rules are in the [contract](https://github.com/bigthonk/exograph/blob/main/docs/CONTRACT.md#74-credentials-and-transports).
 - **There is no erase command.** Don't save passwords, keys or anything you weren't asked to share.
 
 ## Go further

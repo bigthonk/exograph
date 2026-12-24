@@ -3,6 +3,7 @@
 // printed under them are compared with the ones Exograph gives.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -62,7 +63,7 @@ test('the plain text says what the page says', () => {
 const slug = heading => heading.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replaceAll(' ', '-');
 
 test('every link leads to a file and section that exist', () => {
-  const hrefs = [...html.matchAll(/ (?:href|src)="([^"]+)"/g)].map(m => m[1]);
+  const hrefs = [...html.matchAll(/ (?:(?:href|src)="([^"]+)"|content="(https:[^"]+)")/g)].map(m => m[1] ?? m[2]);
   for (const href of new Set([...hrefs, ...textLinks])) {
     const url = new URL(href, HERE);
     const id = decodeURIComponent(url.hash.slice(1));
@@ -150,6 +151,15 @@ test('every call on the page fits the current schemas', () => {
   assert.equal(violations(bad, tools.note_append.inputSchema, 'note_append').length, 4);
 });
 
+test('every line id on the page is the id of a line on the page', () => {
+  // Contract 4.4: of the line without its marker. A mistyped id would lead a reader nowhere.
+  const lines = textBlocks.flatMap(b => [...b.matchAll(/^- (\[.+)$/gm)].map(m => m[1]));
+  const known = new Set(lines.map(line => createHash('sha256').update(line).digest('hex').slice(0, 12)));
+  const ids = textBlocks.flatMap(b => [...b.matchAll(/(?<=#\^|"line_id": ")[0-9a-f]{12}/g)].map(m => m[0]));
+  assert.ok(ids.length > 0);
+  for (const id of ids) assert.ok(known.has(id), id);
+});
+
 // ---- The disposable memory
 
 const files = {
@@ -231,6 +241,7 @@ function seed(run) {
 /** One MCP session over stdio, as the guide's reader has it. */
 async function session(binary, root, who) {
   const server = spawn(binary, ['serve', '--root', root, ...who], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const ended = new Promise(done => { server.once('exit', done); });
   const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
   let last = 0;
   const send = message => server.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
@@ -251,7 +262,7 @@ async function session(binary, root, who) {
   send({ method: 'notifications/initialized' });
   return {
     call: async (name, args) => (await request('tools/call', { name, arguments: args })).structuredContent,
-    close: () => new Promise(done => { server.once('exit', done); server.stdin.end(); }),
+    close: () => { server.stdin.end(); return ended; },
   };
 }
 
@@ -302,14 +313,17 @@ function shows(page, live, pairs, at) {
 test('the page prints what a real memory answers', { skip: !process.env.EXOGRAPH_BIN && 'EXOGRAPH_BIN names no program' }, async t => {
   const binary = resolve(process.env.EXOGRAPH_BIN);
   const root = mkdtempSync(join(tmpdir(), 'exograph-agents-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let client;
+  t.after(async () => {
+    await client?.close();
+    rmSync(root, { recursive: true, force: true });
+  });
   const env = { PATH: process.env.PATH, HOME: root };
   seed({
     root,
     exograph: (command, ...args) => execFileSync(binary, [command, '--root', root, ...args], { env, encoding: 'utf8' }),
   });
-  const client = await session(binary, root, cursor);
-  t.after(() => client.close());
+  client = await session(binary, root, cursor);
   const pairs = new Pairs();
   for (const [n, { tool, args, shown }] of calls.entries()) {
     const at = `call ${n + 1}, ${tool}`;
