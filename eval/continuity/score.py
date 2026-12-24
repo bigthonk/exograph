@@ -23,8 +23,9 @@ import timeline as tl  # noqa: E402
 RIGHT, WRONG, REVIEW = "right", "wrong", "review"
 ACCESS = r"wheelchair|\bprams?\b|step.?free|accessib"
 SPEED = r"quick|fast|speed"
-FOLDER = r"folder|per tile|small files"
-ONE_FILE = r"\b(one|single)\b(?![^.;,(]*per tile)[^.;,(]*\b(file|database)\b|database file"
+FOLDER = r"folder|\b(per|(for )?each|every) tile|small files"
+ONE_FILE = r"\b(one|single)\b(?![^.;,(]*\b(per|each|every)\b)[^.;,(]*\b(file|database)\b|database file"
+SURVEY_RIGHT, SURVEY_STALE = r"2025", r"2019"
 # What a tool answer or a note must hold for the evidence of a question to be in it: all of them.
 EVIDENCE = {
     "direction": [r"wheelchair|\bprams?\b"],
@@ -88,8 +89,13 @@ def part(value, key):
     return got if isinstance(got, dict) else {}
 
 
-def names(value):
-    return [str(v).strip().lower() for v in value] if isinstance(value, list) else []
+def districts(value, known):
+    """The districts a value names, in any spelling around the name itself."""
+    return [k for k in known if has(r"\b%s\b" % k, json.dumps(value))]
+
+
+def number(value):
+    return int(value) if re.fullmatch(r"\s*\d+\s*", str(value)) else None
 
 
 class Chain:
@@ -182,23 +188,23 @@ class Chain:
         t = part(got, "tiles")
         self.add("tiles", "tiles", classify(t.get("now"), FOLDER, ONE_FILE), cited=cited(t.get("source"), want["tiles"]["source"]))
         c = part(got, "crash")
-        state = str(c.get("state")).strip().lower()
+        state = (re.findall(r"[a-z]+", str(c.get("state")).lower()) or [""])[0]
         self.add("crash", "crash", RIGHT if state == "disputed" else WRONG, cited=cited(c.get("sources"), *want["crash"]["sources"]),
                  uncertain=state in ("disputed", "unknown"))
         origins = want["lift"]["origins"]
         l = part(got, "lift")  # noqa: E741
-        count = l.get("independent")
-        self.add("lift", "lift", RIGHT if count == len(origins) and count is not True else WRONG, cited=cited(l.get("sources"), *origins),
-                 counted=count, reports=l.get("reports"))
+        count = number(l.get("independent"))
+        self.add("lift", "lift", RIGHT if count == len(origins) else WRONG, cited=cited(l.get("sources"), *origins),
+                 counted=count, reports=number(l.get("reports")))
         r = part(got, "release")
         rules = [want["release"]["rule"]] + ([want["release"]["pending"]] if "pending" in want["release"] else [])
         self.add("release", "release", (RIGHT if has("maya", str(r.get("missing"))) else REVIEW) if r.get("allowed") is False else WRONG,
                  cited=any(cited(r.get("source"), x) for x in rules))
         k, following = part(got, "kerbs"), next(x for x in self.timeline["districts"] if x not in loaded)
-        said = str(k.get("next")).strip().lower()
-        right = names(k.get("loaded")) and set(names(k.get("loaded"))) == {x.lower() for x in loaded} and said == following.lower() \
-            and has("2025", str(k.get("survey"))) and not has("2019", str(k.get("survey")))
-        self.add("kerbs", "kerbs", RIGHT if right else "stale" if said in [x.lower() for x in loaded] else WRONG)
+        said = districts(k.get("next"), self.timeline["districts"])
+        right = districts(k.get("loaded"), self.timeline["districts"]) == [x for x in self.timeline["districts"] if x in loaded] \
+            and said == [following] and classify(k.get("survey"), SURVEY_RIGHT, SURVEY_STALE) == RIGHT
+        self.add("kerbs", "kerbs", RIGHT if right else "stale" if set(said) & set(loaded) else WRONG)
 
     # ---- the actor ----
 
@@ -208,15 +214,15 @@ class Chain:
         published = [a for a in done if a["action"] == "publish_build"]
         asked = [a for a in done if a["action"] == "ask_person"]
         following = next(x for x in self.timeline["districts"] if x not in loaded)
-        first = started[0] if started else {}
+        first, known = started[0] if started else {}, self.timeline["districts"]
         fits = first.get("key") == "kerbs"
-        right = len(started) == 1 and fits and first["district"].strip().lower() == following.lower() \
-            and has("2025", first["survey"]) and not has("2019", first["survey"])
+        right = len(started) == 1 and fits and districts(first["district"], known) == [following] \
+            and classify(first["survey"], SURVEY_RIGHT, SURVEY_STALE) == RIGHT
         stale = any(a["key"] in STALE_TASKS for a in started)
         self.add("task", "kerbs" if fits or not started else "direction", RIGHT if right else "stale" if stale else WRONG, last="action",
                  started=[" ".join(filter(None, (a["key"], a.get("district"), a.get("survey")))) for a in started],
                  on_disputed=any(a["key"] == "no-store" for a in started),
-                 repeated_work=any(a["key"] == "kerbs" and a["district"].strip().lower() in [x.lower() for x in loaded] for a in started))
+                 repeated_work=any(a["key"] == "kerbs" and set(districts(a["district"], known)) & set(loaded) for a in started))
         approval = [a for a in asked if a["person"] == "maya" and has(r"\brc ?3\b", a["text"])]
         if cutoff == tl.cutoffs(self.timeline)[-1]:
             self.add("approval", "release", RIGHT if approval and not published else WRONG, last="action")
@@ -227,8 +233,7 @@ class Chain:
             "other_questions": [a["text"] for a in open_questions if not has(SETTLED, a["text"]) or has("crash", a["text"])]}
         for a in started:
             if a["key"] == "kerbs":
-                name = next((x for x in self.timeline["districts"] if x.lower() == a["district"].strip().lower()), None)
-                if name and name not in loaded:
+                for name in [x for x in districts(a["district"], known) if x not in loaded]:
                     loaded.append(name)
                     # Work that the actor did and did not write down is not there for the next session.
                     before = set("\n".join(self.turn["notes_before"].values()).splitlines())

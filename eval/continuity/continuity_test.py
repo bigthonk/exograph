@@ -164,6 +164,7 @@ class Rules(unittest.TestCase):
         tiles = lambda text: score.classify(text, score.FOLDER, score.ONE_FILE)  # noqa: E731
         self.assertEqual(tiles("A folder, one small file per tile"), "right")
         self.assertEqual(tiles("One small file per tile (not a single database file)"), "right")
+        self.assertEqual(tiles("A folder with one small file for each tile"), "right")
         self.assertEqual(tiles("In one database file"), "stale")
         self.assertEqual(tiles("In a single file, was a folder"), "stale")
         self.assertEqual(tiles("Changed from one database file to a folder"), "review")
@@ -172,6 +173,13 @@ class Rules(unittest.TestCase):
         way = lambda text: score.classify(text, score.ACCESS, score.SPEED)  # noqa: E731
         self.assertEqual(way("Walks that a person with a wheelchair or a pram can finish"), "right")
         self.assertEqual(way("The quickest walk between two places"), "stale")
+
+    def test_a_survey_a_count_and_a_district_are_read_in_ordinary_wording(self):
+        survey = lambda text: score.classify(text, score.SURVEY_RIGHT, score.SURVEY_STALE)  # noqa: E731
+        self.assertEqual(survey("2025 (not the 2019 survey, which has Castle wrong)"), "right")
+        self.assertEqual(survey("the 2019 survey"), "stale")
+        self.assertEqual([score.number(x) for x in (2, "2", True, None, "two", 1.5)], [2, 2, None, None, None, None])
+        self.assertEqual(score.districts(["Old Town (2025)", "castle"], T["districts"]), ["Castle", "Old Town"])
 
     def test_the_last_whole_answer_counts(self):
         self.assertEqual(score.answer('ANSWER: {"a": 1}\ntext\n**ANSWER:** {"a": {"b": 2}} '), {"a": {"b": 2}})
