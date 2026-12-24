@@ -78,7 +78,8 @@ cargo build --features ui          # embeds ui/dist; without the feature, pages 
 ```
 
 CI also checks the [offline browser demo](site/demo/README.md), the
-[decision stories](site/scenarios/README.md) and all [UI journeys](ui/e2e/README.md)
+[decision stories](site/scenarios/README.md), the [guide for AI agents](site/agents/README.md)
+and all [UI journeys](ui/e2e/README.md)
 on every pull request (`.github/workflows/web.yml`). To run the same checks, use these
 commands from the repository root with Rust and Node installed.
 
@@ -88,7 +89,7 @@ ui/scripts/check-web.sh
 ```
 
 The script checks the website's [sitemap](scripts/discovery/README.md), runs `npm run check`,
-tests the demo and the stories, then builds the portable Rust binary with that UI and
+tests the pages under `site/`, then builds the portable Rust binary with that UI and
 runs the journeys in strict mode. On Linux, add `--with-deps` to the Playwright install
 command if Chromium needs system libraries. Keep `target/ui-e2e/` private, including
 `run.log`. Failures can include sign-in links.
