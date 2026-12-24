@@ -216,6 +216,8 @@ python3 eval/compare/trials.py --env-file "$EVAL_ENV_FILE" --cap-usd "$APPROVED_
   It stops if either projection or a request exceeds the cap. The $159
   planning case would therefore stop early. Explicit 429 and 529 rejections
   get at most five retries with backoff under the same reservation.
+  Integer `Retry-After` values extend each delay up to 240 seconds.
+  Longer requested delays stop the run.
   The latency gate subtracts time spent on rejections, backoff and budget
   waits. Each row records both elapsed `seconds` and `wait_seconds`.
 - Ambiguous charges stop the run. Completed answers remain on disk but

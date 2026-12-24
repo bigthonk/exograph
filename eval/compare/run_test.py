@@ -118,6 +118,7 @@ class SpendingLimit(unittest.TestCase):
             def response():
                 self.assertEqual(budget.pending, trials.RESERVE)
                 reply = Mock(status=statuses.pop(0))
+                reply.getheader.return_value = "120" if reply.status == 429 else None
                 reply.read.return_value = json.dumps({"usage": dict.fromkeys(trials.RATES, 1)})
                 return reply
 
@@ -126,12 +127,20 @@ class SpendingLimit(unittest.TestCase):
             with patch.object(trials.time, "monotonic", side_effect=[1, 2, 4, 8]):
                 budget.send(self.body, waits)
             self.assertEqual(waits, [7])
-            self.assertEqual(wait.call_count, 2)
+            self.assertEqual([call.kwargs["timeout"] for call in wait.call_args_list], [120, 8])
             self.assertEqual((budget.pending, budget.spent), (0, 292))
-            connect.return_value.getresponse.side_effect = trials.Rejected()
+            connect.return_value.getresponse.side_effect = trials.Rejected(529)
             with self.assertRaises(trials.Rejected):
                 budget.send(self.body)
             self.assertEqual(connect.call_count, 9)
+            self.assertTrue(budget.failed)
+
+    def test_stop_instead_of_retrying_before_a_long_retry_after(self):
+        budget = trials.Budget("test", 6, io.StringIO())
+        with patch.object(trials, "request", side_effect=trials.Rejected(429, "241")) as send:
+            with self.assertRaises(trials.Rejected):
+                budget.send(self.body)
+            send.assert_called_once()
             self.assertTrue(budget.failed)
 
 
@@ -202,6 +211,14 @@ class MatchedTrials(unittest.TestCase):
                     with patch.object(trials, "session"), patch.object(trials.agent, "run", return_value=response):
                         got = trials.answer("candidate", ("test", Path(tmp)), model, q, Mock())
                     self.assertEqual(got["exact"], int(attempted and written == expected))
+                    self.assertEqual(got["note_exists"], written)
+                    if attempted and written and expected:
+                        note.write_text("- " + line.rstrip("."))
+                        with patch.object(trials, "session"), patch.object(trials.agent, "run", return_value=response):
+                            incomplete = trials.answer("candidate", ("test", Path(tmp)), model, q, Mock())
+                        self.assertTrue(incomplete["note_exists"])
+                        self.assertFalse(incomplete["written"])
+                        self.assertEqual(incomplete["exact"], 0)
 
     def test_one_arm_failing_stops_new_requests_and_saves_other_completed_answers(self):
         from pathlib import Path
@@ -233,6 +250,9 @@ class MatchedTrials(unittest.TestCase):
                       output_tokens=1, **{"class": q["class"]}) for q in questions]
         second = [dict(row) for row in first]
         stats = {arm: trials.metrics([first, second]) for arm in trials.ARMS}
+        incomplete = trials.metrics([first])
+        self.assertIsNone(incomplete["both"])
+        self.assertIsNone(incomplete["flips"])
         self.assertEqual(stats["plain"]["questions"], 199)
         for row in second:
             row.update(seconds=31, wait_seconds=30)
@@ -245,6 +265,18 @@ class MatchedTrials(unittest.TestCase):
         self.assertEqual(candidate["both"], 198)
         self.assertEqual(candidate["abstentions"], 39)
         self.assertFalse(trials.passes_set2(dict(stats, candidate=candidate)))
+
+    def test_set2_latency_and_input_limits_independently(self):
+        original = dict(median=100, p95=200, per_exact=100, misses=[])
+        for field, limit, plain in [("median", 120, 100), ("p95", 250, 100),
+                                    ("per_exact", 110, 100), ("per_exact", 63, 20)]:
+            with self.subTest(field=field, plain=plain):
+                candidate = dict(original, exact=[199, 199], both=199, flips=[], abstentions=40)
+                stats = dict(candidate=candidate, original=original, plain=dict(per_exact=plain))
+                candidate[field] = limit
+                self.assertTrue(trials.passes_set2(stats))
+                candidate[field] += 1
+                self.assertFalse(trials.passes_set2(stats))
 
     def test_write_questions_run_last_in_independent_copies_without_plain_agent(self):
         from pathlib import Path

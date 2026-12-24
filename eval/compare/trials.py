@@ -36,6 +36,9 @@ RATES = {"input_tokens": 40, "cache_creation_input_tokens": 50,
 
 class Rejected(Exception):
     """An explicit rate-limit or overload response, not a lost response."""
+    def __init__(self, status, retry_after=None):
+        super().__init__(f"API status {status}")
+        self.retry_after = int(retry_after) if retry_after and retry_after.isdecimal() else 0
 
 
 def request(body, key):
@@ -47,7 +50,7 @@ def request(body, key):
                             "content-type": "application/json"})
         response = connection.getresponse()
         if response.status in (429, 529):
-            raise Rejected(f"API status {response.status}")
+            raise Rejected(response.status, response.getheader("Retry-After"))
         require(response.status == 200, f"API status {response.status}, stop and reconcile usage")
         return json.loads(response.read())
     finally:
@@ -91,13 +94,14 @@ class Budget:
                     if waits is not None:
                         waits.append(sent - start)
                     break
-                except Rejected:
-                    if attempt == 5:
+                except Rejected as rejection:
+                    if attempt == 5 or rejection.retry_after > 240:
                         raise
                     # Keep the same reservation throughout backoff. A failure
                     # in a different arm wakes this one without a new request.
+                    delay = max(rejection.retry_after, 2 ** (attempt + 2))
                     with self.lock:
-                        if self.lock.wait_for(lambda: self.failed, timeout=2 ** (attempt + 1)):
+                        if self.lock.wait_for(lambda: self.failed, timeout=delay):
                             raise
             usage = response.get("usage", {})
             require(isinstance(usage, dict) and all(type(usage.get(k)) is int and usage[k] >= 0 for k in RATES),
@@ -149,7 +153,8 @@ def answer(arm, source, model, q, budget):
     if q.get("acts"):
         vault, path, line = write_target(q)
         note = run / "exo-root-v2/vaults" / vault / path
-        result["written"] = note.is_file() and line in note.read_text()
+        result["note_exists"] = note.is_file()
+        result["written"] = result["note_exists"] and line in note.read_text()
         attempts = [c for c in result["calls"] if c["tool"] == "note_append"
                     and (c["args"] or {}).get("vault") == vault
                     and (c["args"] or {}).get("note") == path]
@@ -219,9 +224,10 @@ def metrics(trials):
 
     writes, reads = total("cache_write_tokens"), total("cached_tokens")
     base = total("input_tokens") - writes - reads
-    return dict(questions=len(by_id), exact=[sum(r["exact"] for r in t) for t in trials], both=len(robust),
+    return dict(questions=len(by_id), exact=[sum(r["exact"] for r in t) for t in trials],
+                both=len(robust) if len(trials) == 2 else None,
                 by_class=dict(collections.Counter(r["class"] for r in trials[0] if r["id"] in robust)),
-                flips=flips, misses=sorted(set(by_id) - robust),
+                flips=flips if len(trials) == 2 else None, misses=sorted(set(by_id) - robust),
                 abstentions=sum(r["exact"] for r in rows if r["want"] == ["NOT_AVAILABLE"]),
                 denied_misses=[r["id"] for r in rows if not r["exact"] and r["want"] == ["NOT_AVAILABLE"]
                                and r["class"].startswith(("access-", "r-access-", "departed-owner"))],
