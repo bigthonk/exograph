@@ -25,6 +25,13 @@ it('reports only named Atlas assertions and their numbers, even among private di
       JSON.stringify({ ...timing, assertion: 'private' }),
       JSON.stringify({ ...timing, longMs: [51, 'private'] }),
       JSON.stringify({ ...timing, drawMaxMs: 'private' }),
+      JSON.stringify({
+        ...timing,
+        assertion: 'drawP95Ms',
+        drawP95Ms: 16.700000000000003,
+        drawMaxMs: 17,
+        longMs: [],
+      }),
       JSON.stringify({ ...timing, extra: 'private' }),
     ].map((description) => ({ type: 'atlas-budget', description }));
     const test = {
@@ -40,6 +47,7 @@ it('reports only named Atlas assertions and their numbers, even among private di
     expect(result.stdout + result.stderr).not.toContain('private');
     expect(result.stderr.split('\n').slice(0, -1)).toEqual([
       'Failed atlas.e2e.ts:118',
+      'drawP95Ms drawP95Ms=16.700000000000003 drawMaxMs=17 scriptPerEventMs=2.5 longMs=[]',
       'longMs drawP95Ms=1.7 drawMaxMs=4 scriptPerEventMs=2.5 longMs=[51,63.2]',
       'Playwright did not pass every journey. Reproduce with ui/scripts/check-web.sh.',
     ]);

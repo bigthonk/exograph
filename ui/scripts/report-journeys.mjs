@@ -48,9 +48,8 @@ function atlasBudget(description) {
     !longMs.every(Number.isFinite)
   )
     return;
-  const ms = (/** @type {number} */ value) => Number(value.toFixed(3));
   console.error(
-    `${assertion} drawP95Ms=${ms(drawP95Ms)} drawMaxMs=${ms(drawMaxMs)} scriptPerEventMs=${ms(scriptPerEventMs)} longMs=[${longMs.map(ms).join(',')}]`,
+    `${assertion} drawP95Ms=${drawP95Ms} drawMaxMs=${drawMaxMs} scriptPerEventMs=${scriptPerEventMs} longMs=[${longMs.join(',')}]`,
   );
 }
 
