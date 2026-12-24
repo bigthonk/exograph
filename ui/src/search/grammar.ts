@@ -322,6 +322,32 @@ export function formatTypedQuery(state: SearchState): string {
   return [state.q, ...tokens].filter(Boolean).join(' ');
 }
 
+/** Values the typed field cannot spell stay on the URL while the draft is parsed. */
+export function draftBase(state: SearchState): SearchState {
+  const author: SearchState['author'] = {};
+  if (state.author.id && !/^[0-9a-fA-F]{8}$/.test(state.author.id)) author.id = state.author.id;
+  if (state.author.kind === 'mixed' || state.author.kind === 'unknown') {
+    author.kind = state.author.kind;
+  }
+  if (state.author.agent && /\s/.test(state.author.agent)) author.agent = state.author.agent;
+  if (state.author.principal && /\s/.test(state.author.principal)) {
+    author.principal = state.author.principal;
+  }
+  if (state.author.model && /\s/.test(state.author.model)) author.model = state.author.model;
+  return {
+    ...EMPTY_STATE,
+    mode: state.mode,
+    scope: state.scope,
+    since: state.since,
+    until: state.until,
+    as_of: /\s/.test(state.as_of) ? state.as_of : '',
+    author,
+    path: /\s/.test(state.path) ? state.path : '',
+    vault: state.vault.filter((vault) => /\s/.test(vault)),
+    cat: state.cat.filter((cat) => /\s/.test(cat)),
+  };
+}
+
 /** Arguments for POST /api/search. Client filters are applied after the answer. */
 export function toSearchArgs(
   state: SearchState,

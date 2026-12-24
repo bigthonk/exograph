@@ -6,6 +6,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
 
 import { AtlasEngine, type EngineInputs } from './engine';
+import type { ShelfCell } from './layout';
 
 export type { ViewInfo } from './engine';
 
@@ -16,7 +17,13 @@ export interface AtlasCanvasHandle {
   revealNote: (key: string) => void;
   revealVault: (id: string) => void;
   frameNotes: (keys: Iterable<string>) => void;
+  showNotes: (
+    keys: Iterable<string>,
+    cell: ShelfCell | null,
+    inset: { left: number; bottom: number },
+  ) => void;
   frameVault: (id: string) => void;
+  frameFolder: (vault: string, folder: string) => void;
 }
 
 export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<AtlasCanvasHandle> }) {
@@ -52,7 +59,9 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
       revealNote: (key) => engine.current?.revealNote(key),
       revealVault: (id) => engine.current?.revealVault(id),
       frameNotes: (keys) => engine.current?.frameNotes(keys),
+      showNotes: (keys, cell, inset) => engine.current?.showNotes(keys, cell, inset),
       frameVault: (id) => engine.current?.frameVault(id),
+      frameFolder: (vault, folder) => engine.current?.frameFolder(vault, folder),
     }),
     [],
   );

@@ -3,8 +3,8 @@
 // frame of 1,000 notes is a few dozen draw calls.
 
 import type { Camera, Viewport } from './camera';
-import type { Island, PlacedNote, VaultKind } from './layout';
-import { edgeEnd, type FramePlan, type Label } from './lod';
+import type { Group, Island, PlacedNote, VaultKind } from './layout';
+import { edgeEnd, keptInside, type FramePlan, type Label } from './lod';
 import type { SceneEdgeKind } from './model';
 
 export interface Palette {
@@ -103,6 +103,10 @@ export interface LivePulse {
   still: boolean;
 }
 
+/** The tree's focused row, as the map can ring it. */
+export type TreeFocus =
+  { kind: 'vault'; id: string; folder?: string } | { kind: 'note'; key: string };
+
 export interface DrawInput {
   plan: FramePlan;
   camera: Camera;
@@ -112,18 +116,17 @@ export interface DrawInput {
   selected: string | null;
   hovered: string | null;
   /** The tree's focused item, ringed while the tree has keyboard focus. */
-  treeFocus: { kind: 'vault'; id: string } | { kind: 'note'; key: string } | null;
+  treeFocus: TreeFocus | null;
   neighbourhood: ReadonlySet<string> | null;
   asOf: string | null;
   lineMarks: readonly LineMark[] | null;
   pulses: readonly LivePulse[];
   counts: ReadonlyMap<string, number>;
   reefs: ReadonlyArray<{ repo: string; x: number; y: number; r: number }>;
-  shelves: ReadonlyMap<string, ReadonlyArray<{ x: number; y: number; w: number; h: number }>>;
   kinds: ReadonlyMap<string, VaultKind>;
 }
 
-function islandPath(island: Island): Path2D {
+function islandPath(island: Pick<Island, 'coast'>): Path2D {
   const path = new Path2D();
   const pts = island.coast;
   const n = pts.length;
@@ -143,8 +146,8 @@ function islandPath(island: Island): Path2D {
   return path;
 }
 
-const coastCache = new WeakMap<Island, Path2D>();
-function coastPath(island: Island): Path2D {
+const coastCache = new WeakMap<Pick<Island, 'coast'>, Path2D>();
+function coastPath(island: Pick<Island, 'coast'>): Path2D {
   let path = coastCache.get(island);
   if (!path) {
     path = islandPath(island);
@@ -305,7 +308,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   ctx.lineCap = 'round';
 
   // Islands: a contour line offshore, the land, the coast.
-  for (const { island, muted } of plan.islands) {
+  for (const { island, muted } of plan.groups.length ? [] : plan.islands) {
     const path = coastPath(island);
     ctx.globalAlpha = muted ? 0.35 : 1;
     ctx.save();
@@ -319,6 +322,16 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     ctx.stroke(path);
     ctx.restore();
     ctx.setLineDash([]);
+    ctx.globalAlpha = muted ? 0.35 : 1;
+    ctx.fillStyle = p.land;
+    ctx.fill(path);
+    ctx.lineWidth = 1.5 / zoom;
+    ctx.strokeStyle = p.coast;
+    ctx.stroke(path);
+  }
+  // The folders of the one vault, in place of its island.
+  for (const { group, muted } of plan.groups) {
+    const path = coastPath(group);
     ctx.globalAlpha = muted ? 0.35 : 1;
     ctx.fillStyle = p.land;
     ctx.fill(path);
@@ -348,6 +361,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     const regions = new Path2D();
     const grounds = new Set<string>();
     for (const { region } of plan.folders) {
+      if (region.group) continue;
       if (!grounds.has(region.vault)) {
         grounds.add(region.vault);
         regions.moveTo(region.cx + region.r, region.cy);
@@ -365,16 +379,19 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     ctx.stroke(regions);
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
+  }
 
-    // The source shelves.
-    const shelves = new Path2D();
-    for (const id of plan.visibleVaults) {
-      for (const cell of input.shelves.get(id) ?? []) shelves.rect(cell.x, cell.y, cell.w, cell.h);
+  // The sources that something drawn cites, each a sheet with its title below.
+  if (plan.sources.length) {
+    const sheets = new Path2D();
+    for (const { cell } of plan.sources) {
+      // Never too small to see: at least 10 by 12 pixels, about the same middle.
+      const w = Math.max(cell.w, 10 / zoom);
+      const h = Math.max(cell.h, 12 / zoom);
+      sheets.rect(cell.x + (cell.w - w) / 2, cell.y + (cell.h - h) / 2, w, h);
     }
     ctx.fillStyle = p.edge.citation;
-    ctx.globalAlpha = 0.7;
-    ctx.fill(shelves);
-    ctx.globalAlpha = 1;
+    ctx.fill(sheets);
   }
 
   // Edges, batched by kind.
@@ -462,8 +479,10 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       }
       const shown = input.asOf === null ? note.note.lines : note.note.valid_lines;
       const target = shown > 0 ? group.solid : group.hollow;
-      target.moveTo(note.x + note.r, note.y);
-      target.arc(note.x, note.y, note.r, 0, Math.PI * 2);
+      // A group shows its discs at any zoom, so there they keep a size that can be seen.
+      const r = plan.groups.length ? Math.max(note.r, 3.5 / zoom) : note.r;
+      target.moveTo(note.x + r, note.y);
+      target.arc(note.x, note.y, r, 0, Math.PI * 2);
     }
     for (const group of groups.values()) {
       ctx.globalAlpha = group.faint ? 0.18 : 1;
@@ -571,17 +590,19 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     const n = notes.get(input.treeFocus.key);
     if (n) ring(n.x, n.y, n.r, p.focus, 2, n.key === input.selected ? 7 : 4);
   } else if (input.treeFocus?.kind === 'vault') {
-    const id = input.treeFocus.id;
-    const island = plan.islands.find((i) => i.island.id === id)?.island;
-    if (island) {
+    const { id, folder } = input.treeFocus;
+    const place: Group | Island | undefined = plan.groups.length
+      ? plan.groups.find((g) => g.group.vault === id && g.group.path === folder)?.group
+      : plan.islands.find((i) => i.island.id === id)?.island;
+    if (place) {
       ctx.save();
-      ctx.translate(island.cx, island.cy);
-      const k = 1 + 6 / zoom / island.r;
+      ctx.translate(place.cx, place.cy);
+      const k = 1 + 6 / zoom / place.r;
       ctx.scale(k, k);
-      ctx.translate(-island.cx, -island.cy);
+      ctx.translate(-place.cx, -place.cy);
       ctx.strokeStyle = p.focus;
       ctx.lineWidth = 2 / zoom / k;
-      ctx.stroke(coastPath(island));
+      ctx.stroke(coastPath(place));
       ctx.restore();
     }
   }
@@ -614,6 +635,15 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     }
   }
   ctx.globalAlpha = 1;
+  for (const { name, count, muted } of plan.groups) {
+    ctx.globalAlpha = muted ? 0.5 : 1;
+    if (name) drawLabel(ctx, name, `600 15px ${sans}`, p.fg, p.land);
+    if (count) drawLabel(ctx, count, `500 12px ${sans}`, p.fgMuted, p.land);
+  }
+  ctx.globalAlpha = 1;
+  for (const { label } of plan.sources) {
+    if (label) drawLabel(ctx, label, `500 12px ${sans}`, p.edge.citation, p.land);
+  }
   for (const { label } of plan.folders) {
     if (label) drawLabel(ctx, label, `600 11px ${sans}`, p.fgMuted, p.land);
   }
@@ -623,7 +653,13 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       const sy = (reef.y - camera.y) * zoom + viewport.height / 2 + Math.max(reef.r * zoom, 9);
       drawLabel(
         ctx,
-        { text: reef.repo, x: sx, y: sy + 12, width: 240, height: 16 },
+        {
+          text: reef.repo,
+          x: keptInside(sx, Math.min(240, reef.repo.length * 6.9), viewport.width),
+          y: sy + 12,
+          width: 240,
+          height: 16,
+        },
         `500 12px ${sans}`,
         p.coast,
         p.sea,

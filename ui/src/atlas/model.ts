@@ -6,6 +6,7 @@ import {
   layoutVault,
   layoutWorld,
   noteKey,
+  type Group,
   type Island,
   type PlacedNote,
   type Reef,
@@ -67,6 +68,12 @@ export function buildWorld(
   return layoutWorld(vaults, reefs);
 }
 
+/** The one vault that holds notes, when the others the caller reads hold none. */
+export function onlyVault(vaults: ReadonlyArray<{ id: string; notes: number }>): string | null {
+  const held = vaults.filter((v) => v.notes > 0);
+  return held.length === 1 ? (held[0]?.id ?? null) : null;
+}
+
 /** Places the loaded vaults' notes on `world` and resolves every edge. */
 export function buildScene(world: WorldLayout, loaded: readonly LoadedVault[]): Scene {
   const vaults = new Map<string, VaultLayout>();
@@ -76,7 +83,7 @@ export function buildScene(world: WorldLayout, loaded: readonly LoadedVault[]): 
     const island: Island | undefined = world.byId.get(vault.id);
     // A vault the overview did not list is never drawn.
     if (!island) continue;
-    const layout = layoutVault(island, vault.folders, vault.sources);
+    const layout = layoutVault(island, vault.folders, vault.sources, world.groups);
     vaults.set(vault.id, layout);
     for (const note of layout.notes) notes.set(note.key, note);
     for (const cell of layout.shelf) shelfByKey.set(noteKey(cell.vault, cell.path), cell);
@@ -158,6 +165,46 @@ export function hitIsland(world: WorldLayout, x: number, y: number): Island | nu
     if (Math.hypot(island.cx - x, island.cy - y) <= island.r) return island;
   }
   return null;
+}
+
+/** The group whose circle holds a world point. */
+export function hitGroup(world: WorldLayout, x: number, y: number): Group | null {
+  return world.groups?.find((g) => Math.hypot(g.cx - x, g.cy - y) <= g.r) ?? null;
+}
+
+/** A source the loaded notes can cite, and the notes that do. */
+export interface SourceEntry {
+  key: string;
+  vault: string;
+  path: string;
+  title: string;
+  /** The citation of each citing note the filters show, in note order. */
+  citations: SceneEdge[];
+}
+
+/** The sources of the loaded vaults, or of `vault` alone: the most cited first. */
+export function sourcesOf(
+  scene: Scene,
+  vault: string | null,
+  visible: (note: PlacedNote) => boolean,
+): SourceEntry[] {
+  const entries = new Map<string, SourceEntry>();
+  for (const [id, layout] of scene.vaults) {
+    if (vault !== null && id !== vault) continue;
+    for (const { path, title } of layout.shelf) {
+      const key = noteKey(id, path);
+      entries.set(key, { key, vault: id, path, title, citations: [] });
+    }
+  }
+  for (const edge of scene.edges) {
+    if (edge.kind !== 'citation' || !edge.toShelf || !visible(edge.from)) continue;
+    entries.get(noteKey(edge.toShelf.vault, edge.toShelf.path))?.citations.push(edge);
+  }
+  return [...entries.values()].sort(
+    (a, b) =>
+      b.citations.length - a.citations.length ||
+      (a.title < b.title ? -1 : a.title > b.title ? 1 : a.key < b.key ? -1 : 1),
+  );
 }
 
 export interface Filters {

@@ -67,7 +67,10 @@ read. The composers are hidden. Live follows the chain rule in section
 
 Query strings are part of the view and are restored by Back:
 
-- `/atlas?vault=<id>&folder=<path>&note=<path>&line=<line_id>&compare=<pair>&source=<path>&as_of=<when>&live=1`
+- `/atlas?vault=<id>&folder=<path>&note=<path>&line=<line_id>&compare=<pair>&source=<path>&as_of=<when>&live=1`.
+  With `q=<query>` it shows the results of a search on the map (section 8.1): `facets`
+  holds the search's facets, spelled as Search's own address spells them, and `code=<anchor>`
+  the code symbol chosen among the results.
 - `/search?q=<query>&scope=notes,code&prov=stated&author=<id>&vault=<id>&since=&until=&as_of=&drift=1&defect=1`
 - `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`
 - `/activity?session=<id>&event=<seq>`
@@ -528,7 +531,7 @@ toolbar to have focus. `Cmd+K` and `Escape` always work.
 | Atlas: drag, or Shift+arrows | Pan |
 | Atlas: arrows, Home, End | Move in the vault tree |
 | Atlas: `+` `-` or wheel | Zoom toward the pointer, or toward the centre |
-| Atlas: `0` | Fit every readable vault |
+| Atlas: `0` | Fit the whole map |
 | Atlas: `f` | Focus the selected note's neighbourhood |
 | Atlas: `[` `]` | Previous or next note in the current folder |
 | Atlas: `Enter` | Open the selected note in the Inspector |
@@ -559,6 +562,8 @@ focuses the search field; elsewhere it opens the palette.
 - Modal dialogs trap Tab. The palette's only tab stop is its input; arrows
   move the list.
 - Route changes move focus to the view's `h1`, which is `tabIndex=-1`.
+- A search on the map leaves focus in the field it was typed in. Back from a note it
+  led to, focus is on the row that was open; after Clear search, on the field.
 - After a successful append, the inspector shows a provisional row for
   the new line, marked "Appended (indexing…)", focus moves to that row,
   and a polite live region says "Appended 1 line to <title>."
@@ -593,9 +598,10 @@ The atlas is the home view. It draws the caller's readable memory as a map:
 - A derived note is a disc. Radius grows with the square root of its
   observation count, clamped to 8–22px at zoom 1. A note with no lines is
   a hollow disc.
-- A source under `sources/` sits on a shelf along the bottom of its
-  vault's island, oldest to newest. A citation edge runs from the note
-  to that shelf cell. Sources the caller cannot read are absent.
+- A source under `sources/` is a labelled mark, drawn only at the end of a
+  citation that is drawn: for the selected note, or for the source chosen
+  in Sources. All of them are listed by **Sources (N)** above the map.
+  Sources the caller cannot read are absent.
 - A code repository the caller's notes anchor to is a reef off the coast,
   labelled with the repository id.
 
@@ -626,6 +632,79 @@ keep their places across reloads. A new note takes a free place on its
 folder's ground. Existing notes do not move until the next full reload
 after a vault the caller can read changes size.
 
+**One vault that holds notes**
+
+A person often reads one vault with notes, beside an empty one of their
+own. The map then has no use for islands:
+
+- Each top-level folder is a group: a disc of land whose area grows with
+  its notes, with its name and its count ("41 notes", or "12 of 41 notes"
+  under a filter). Notes at the vault's top are the group "Top level". No
+  name covers another in the fit view, on a laptop or a phone.
+- Choosing a group, on the map or in the tree, frames it and draws its
+  notes. The place is written above the map ("org · services · 157
+  notes"), with "All groups" to return. It is `folder` in the address.
+- The vault is named above the map and in the tree. The Vault filter is
+  left out: there is nothing to choose.
+
+With two or more vaults that hold notes the map is one of islands, as above.
+
+**Sources (N)**, a button above the map, opens a panel of the vault's
+sources, most cited first, each with the count of notes that cite it.
+Choosing one lists those notes and lights them on the map, joined to the
+source; "Open this source" goes to it. The count and the list follow the
+filters and the day. The slider under the map is labelled "As of" and only
+moves the date.
+
+**Search this map** (#564)
+
+A field above the map takes the words and tokens of section 8.2. **Show on
+Atlas** in Search leads to the same results for the same search; where the
+map cannot show one (no notes in its scope, or a commit for `as_of`) Search says why.
+The results take the place of the overview:
+
+- Above: the query, the count and the vaults searched ("3 matching notes
+  for “retry budget” in org"), and the day.
+- The map draws only the matching notes, what they connect to, and the
+  connections. Nothing else is on it. A match, a source, a code symbol
+  and a context note differ by outline and by a word on the card, not by
+  colour alone. A match with no connection to the others stands apart
+  under "Not connected to the other matches shown". Each source is drawn
+  once, however many matches cite it.
+- Beside it a list says the same: matching notes, sources, code and
+  context notes, each with its connections in words. Choosing a card or a
+  row lights its edges, with the relation's name and its direction, and
+  opens the matching lines and the note's link to the Inspector. No card
+  moves when one is chosen.
+- At first 12 matches and at most 12 neighbours, one step from a match:
+  first what joins or is shared by several matches, then at most 3 of each
+  match's own. What is left out is counted on its match ("+ 4 more
+  connections") and shown from there. "Showing 12 of 40 matching notes"
+  has "Show more results". Where the server has further pages the count
+  says "or more"; where a filter may leave out some neighbours not yet
+  read, "up to".
+
+The matches come from `search`, over every vault in reach and not only the
+notes the map had loaded, and the neighbours from `links` and `read`. The
+filters in force on the overview become facets in the field; one that no
+facet can say is named above the results. Facets and the vaults in scope
+hold for the neighbours too. A neighbour that cannot be read is neither shown nor counted.
+
+On a past day `search` is asked `as_of` that day, and a connection is
+shown only if the line that carries it held then; a typed
+relation needs a line valid that day at each end. Titles are today's, and the view says so. A date that is no
+date is refused before anything is asked.
+
+A new search calls off the one before it. When a neighbour's read fails
+the matches stay, with the names of the notes whose connections are
+missing and Try again. While the memory changes the results are read again
+in the background, and stay if that fails.
+
+Back from a note restores the results: what was chosen, what was opened
+further, and the map's pan and zoom. Clear search restores the overview
+the search began from: its filters, folder, open rows, pan and zoom, on
+the day now shown.
+
 **Level of detail at 1,000+ notes**
 
 | Zoom | Drawn |
@@ -645,6 +724,9 @@ moved in from the side of the canvas so that it is not cut there, as far
 as it can go and still lie over the centre of its island; a name too wide
 to keep 4px of sea on both sides stays centred on its island. Folder names
 hide before vault names.
+
+With one vault that holds notes the fit view names every group instead. Its
+notes are drawn once their group is open, or from 0.70.
 
 Pan and zoom:
 
@@ -1369,6 +1451,7 @@ Try again when a retry can help.
 | Trace | "No steps in this session." | Same as Live. | Same as Live. |
 | Sign-in | n/a | "Opening the inspector". | Rejected token, or unreachable, with Try again. |
 | Atlas filters | "No notes match these filters." Action: Clear filters. | n/a | n/a |
+| Search on the map | "No notes match “<q>”." plus the vaults searched. Action: Clear search. | "Searching the memory…" | Alert under the count, with Try again. If only some connections failed, the results stay and the alert names the notes. |
 
 `not_indexed` says the index cannot answer yet and offers Retry.
 `cursor_expired` restarts the listing from the first page and says so.
@@ -1420,6 +1503,11 @@ Nothing in the product depends on motion to be understood.
 - Atlas toolbar buttons: "Pan left", "Pan right", "Pan up", "Pan down",
   "Zoom in", "Zoom out", "Fit the atlas".
 - Filters panel: region name "Atlas filters".
+- Search on the map: field "Search this map". The drawn results are
+  decorative (`aria-hidden="true"`); the list beside them has regions
+  "Matching notes (n)", "Sources (n)", "Code (n)" and "Context notes (n)",
+  and each row is a button with `aria-expanded`. Its count is `role="status"`.
+- Sources: button "Sources (n)", region "Sources".
 - Saved views: "View name", "Pinned notes", "Local bookmarks" and, on
   hosted servers, "View reference".
 - Live toggle: "Live firing", `aria-pressed`.
@@ -1492,6 +1580,29 @@ once a second except for the event stream.
 |        +----------------------------------------------------------+
 |        | as of [========|Now]  2026-06-01          [Now] [Live]   |
 +--------+----------------------------------------------------------+
+```
+
+With one vault that holds notes:
+
+```
+| [ Search this map                                      ] [Search] |
+| org       500 | org · 500 notes                    [Sources (220)] |
+|  decisions 111|    .-----------.   .---------.   .--------.        |
+|  glossary   41|    | services  |   |decisions|   |runbooks|        |
+|  services  157|    | 157 notes |   |111 notes|   |91 notes|        |
+| Filters       |    '-----------'   '---------'   '--------'        |
+```
+
+Searched:
+
+```
+| [ retry budget                           ] [Search] [Clear search] |
+| 3 matching notes for “retry budget” in org                         |
+| MATCHING NOTES (3)| [Client retries]--cites--(Outage review)       |
+|  Client retries   |        |                       |               |
+|  Gateway limits   |    <spend_budget>         [Gateway limits]     |
+|  Batch import ... |  Not connected to the other matches shown      |
+| SOURCES (1) ...   | [Batch import rules]                           |
 ```
 
 ### 13.2 Atlas, note focused
