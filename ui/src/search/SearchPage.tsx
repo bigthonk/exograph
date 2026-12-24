@@ -347,7 +347,9 @@ export default function SearchPage() {
             const loc = JSON.stringify(reader.hit.loc);
             const index = reader.fromField
               ? -1
-              : hits.findIndex((hit) => JSON.stringify(hit.loc) === loc);
+              : hits.findIndex(
+                  (hit) => hit.scope === reader.hit.scope && JSON.stringify(hit.loc) === loc,
+                );
             const link = index < 0 ? null : document.getElementById(`${listId}-${String(index)}`);
             (link ?? field.current)?.focus();
           }}
@@ -392,7 +394,7 @@ function sameHit(before: readonly Hit[], index: number, after: readonly Hit[]): 
 function hitKey(hit: Hit, index: number): string {
   if (isNoteLoc(hit.loc)) return `${hit.loc.vault}:${hit.loc.note}:${hit.loc.line_id ?? index}`;
   if ('path' in hit.loc) return `${hit.loc.repo}:${hit.loc.path}:${String(index)}`;
-  if ('commit' in hit.loc) return `${hit.loc.repo}:${hit.loc.commit}`;
+  if ('commit' in hit.loc) return `${hit.scope}:${hit.loc.repo}:${hit.loc.commit}`;
   return String(index);
 }
 

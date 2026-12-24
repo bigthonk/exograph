@@ -350,6 +350,24 @@ describe('the Search view', () => {
     });
   });
 
+  it('returns to the diff hit when the same commit also matched by message', async () => {
+    const user = userEvent.setup();
+    const loc = { repo: 'payments', commit: '3c9d0e1f2a' };
+    const client = fakeClient({
+      search: result([
+        { loc, scope: 'commits', score: 1, text: ['Check the refund window'] },
+        { loc, scope: 'diffs', score: 1, text: ['+fn check_window() {}'] },
+      ]),
+      read: { loc, text: '+fn check_window() {}', truncated: false },
+    });
+    renderApp(client, '/search?q=window&scope=commits,diffs');
+    const diff = await screen.findByRole('link', { name: /check_window/ });
+    await user.click(diff);
+    const pane = screen.getByRole('complementary', { name: 'Code reader' });
+    await user.click(within(pane).getByRole('button', { name: 'Close' }));
+    expect(diff).toHaveFocus();
+  });
+
   it('returns to the search field when Back removes the focused reader', async () => {
     const user = userEvent.setup();
     const client = fakeClient({
