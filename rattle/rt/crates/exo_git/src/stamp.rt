@@ -11,11 +11,15 @@
 
 use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt;
+use std::time::Instant;
 
 /// How many whole seconds a file's times must lie behind the clock. The coarsest clock
 /// in use counts by two seconds (FAT); the third is for a clock that is a little apart
 /// from the file system's.
 pub const SETTLE_SECONDS: i64 = 3;
+
+/// How many whole seconds a process waits by its own clock ([`has_waited`]).
+pub const OWN_WAIT_SECONDS: u64 = 3;
 
 /// The length, the times and the place of a file, as the system gives them.
 #[derive(Clone, Copy, Drop, Debug, PartialEq, Eq)]
@@ -61,4 +65,12 @@ pub fn clock_seconds() -> i64 {
         },
         Err(_) => i64::MIN,
     }
+}
+
+/// True when a process that first met a stamp before `since` trusts it at a look that
+/// began at `began`, whatever the times in the stamp say: by then the file system's clock
+/// has moved on from them. They can lie ahead of this machine's clock, and then
+/// [`FileStamp::is_settled`] would be false for as long.
+pub fn has_waited(since: Instant, began: Instant) -> bool {
+    began.saturating_duration_since(since).as_secs() >= OWN_WAIT_SECONDS
 }

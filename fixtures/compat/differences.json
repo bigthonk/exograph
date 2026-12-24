@@ -232,7 +232,7 @@
   },
   "exo_tools/17": {
    "kind": "deliberate",
-   "what": "A note written twice within one tick of the file system's clock, with the same length, is read again: a running server and one that starts answer with the last text. The original compares length, times and inode only, and answers with the first text until the note changes again.",
+   "what": "A note written twice in place within one tick of the file system's clock, with the same length, keeps its length, times and inode. A running server and one that starts read it again and answer with the last text. The original goes by those alone, and then answers with the first text until it next builds its vault index.",
    "not_recorded": "The recorded calls run on vaults that do not change. The tests under same_stamp in exo_tools and exo_tools_rt write the files and compare the two rewrites."
   },
   "exograph/fallback": {

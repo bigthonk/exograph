@@ -8,7 +8,7 @@ use exo_config::Config;
 
 use super::{FakeRemote, call, quiet, synced};
 use crate::indexer::{Background, Indexer};
-use crate::notes::{Files, NotesState, look, stored_len, vault_stamp};
+use crate::notes::{Files, NotesState, Stored, load, look, stored_len, vault_stamp};
 use crate::testkit::{NOTE, TINY, TestRoot};
 use crate::{Tools, store};
 
@@ -68,17 +68,11 @@ fn indexer(root: &TestRoot, config: &Config) -> Indexer<FakeRemote> {
 }
 
 /// Gives the stored stamp the stamp the files have now, as if what was written since had
-/// been written within one tick of the clock. `settled` leaves the digests out.
-fn forge(root: &TestRoot, before: &str, settled: bool) {
+/// been written within one tick of the clock.
+fn forge(root: &TestRoot, before: &str) {
     let path = store::vault_stamp_path(&root.dir);
     let stored = std::fs::read_to_string(&path).unwrap();
-    let mut forged = vault_stamp(&root.dir);
-    for line in stored.strip_prefix(before).unwrap().lines() {
-        if !settled || !line.starts_with("read ") {
-            forged.push_str(line);
-            forged.push('\n');
-        }
-    }
+    let forged = vault_stamp(&root.dir) + stored.strip_prefix(before).unwrap();
     std::fs::write(&path, forged).unwrap();
 }
 
@@ -127,22 +121,29 @@ fn an_edit_that_keeps_length_and_time_is_seen_and_an_old_vault_is_not_read_again
 
 /// The second of two writes in one tick leaves the stamp of the first. A session that
 /// read the first, a server that starts on the index of the first, and the indexer each
-/// find the second, in a note and in the write log.
+/// find the second, in a note, an author record and the write log.
 #[test]
 fn a_second_write_in_the_same_tick_is_seen() {
     let (root, config) = synced("same-tick");
     let log = vault(&root).join(LOG);
     std::fs::create_dir_all(log.parent().unwrap()).unwrap();
     std::fs::write(&log, "{\"a\":1}\n").unwrap();
+    let author = vault(&root).join(".exograph/authors/00000000.md");
+    std::fs::create_dir_all(author.parent().unwrap()).unwrap();
+    std::fs::write(&author, "one").unwrap();
     let mut indexer = indexer(&root, &config);
-    for (path, text) in [(ledger(&root), said("write-once.")), (log, "{\"a\":2}\n".to_string())] {
+    for (path, text) in [
+        (ledger(&root), said("write-once.")),
+        (log, "{\"a\":2}\n".to_string()),
+        (author, "two".to_string()),
+    ] {
         let mut notes = NotesState::new();
         assert!(refreshed(&mut notes, &root, &config).0);
         let before = vault_stamp(&root.dir);
         let index = std::fs::read(store::vault_stamp_path(&root.dir)).unwrap();
         edit(&path, &text, false);
         notes.take_stamp(&root.dir);
-        forge(&root, &before, false);
+        forge(&root, &before);
         assert!(!refreshed(&mut notes, &root, &config).0, "{}", path.display());
         assert!(!refreshed(&mut NotesState::new(), &root, &config).0, "{}", path.display());
         indexer.tick();
@@ -170,11 +171,13 @@ fn writes_in_quick_succession_are_each_answered() {
 #[test]
 fn a_server_that_starts_leaves_no_note_out_whatever_the_stamp_says() {
     let (root, config) = synced("no-change-time");
-    let before = vault_stamp(&root.dir);
     edit(&ledger(&root), &said("write-once."), false);
-    forge(&root, &before, true);
-    let stored = std::fs::read_to_string(store::vault_stamp_path(&root.dir)).unwrap();
-    assert!(stored_len(&stored, &vault_stamp(&root.dir)).is_some());
+    // The stamp fits the files as they are, and its index is of what they were.
+    let index = std::fs::read(store::vault_index_path(&root.dir)).unwrap();
+    let found = look(&root.dir);
+    let stored = Files::found(&root.dir, look(&root.dir)).stored_with(&index);
+    assert!(Stored::parse(&stored, &found).unwrap().files.are_unchanged(&root.dir, &found));
+    std::fs::write(store::vault_stamp_path(&root.dir), stored).unwrap();
     assert_eq!(refreshed(&mut NotesState::new(), &root, &config), (false, said("write-once.")));
     assert!(answer(&mut Tools::new(), &root).contains("write-once."));
 }
@@ -192,6 +195,10 @@ fn only_files_the_index_is_made_from_are_read_for_a_digest() {
         ("with space\n.md", "name"),
         ("closed.md", "closed"),
         ("picture.png", "no"),
+        (".exograph/unrelated.tmp", "no"),
+        (".exograph/authors/old/x.md", "no"),
+        (".exograph/writes/loose.jsonl", "no"),
+        (".exograph/writes/2026-12/x.tmp", "no"),
         (".draft.md", "a note"),
         (".git/refs.md", "no"),
         ("decisions/.trash/old.md", "no"),
@@ -226,10 +233,69 @@ fn only_files_the_index_is_made_from_are_read_for_a_digest() {
     expected.sort();
     assert_eq!(digests, expected);
 
+    // Each digest is of a file the index is made from, once, and none is missing.
+    let first = stored.lines().find(|line| line.starts_with("read ")).unwrap().to_string() + "\n";
+    let found = look(&root.dir);
+    let probe = exo_hash::hex_encode(b"probe");
+    let png = exo_hash::hex_encode(b"picture.png");
+    let alex = exo_hash::hex_encode(b"alex");
+    assert!(Stored::parse(&stored, &found).is_some());
+    for bad in [
+        stored.replacen(&first, "", 1),
+        stored.replacen(&first, &format!("{first}{first}"), 1),
+        stored.replacen(&first, &format!("{first}read - ../{probe}\n"), 1),
+        stored.replacen(&first, &format!("{first}read - person/{alex}/{png}\n"), 1),
+    ] {
+        assert_ne!(bad, stored);
+        assert!(Stored::parse(&bad, &found).is_none(), "{bad}");
+    }
+
     // Cut short or misshapen, it is of no index.
     let files = vault_stamp(&root.dir);
     for bad in [format!("{files}read x"), format!("{files}read x y\n"), stored.replacen("read ", "reed ", 1)] {
         assert_eq!(stored_len(&bad, &files), None);
+    }
+}
+
+/// A note can hold something else while it is indexed than when its digest was taken, and
+/// be put back within the tick. The digest that is kept is of what was indexed.
+#[test]
+fn the_digest_of_a_note_is_of_the_bytes_that_were_indexed() {
+    let (root, config) = synced("put-back");
+    let read = |files: &Files| {
+        let stored = files.stored_with(b"index");
+        let line = stored.lines().find(|line| line.starts_with("read ")).unwrap().to_string();
+        line.split(' ').nth(1).unwrap().to_string()
+    };
+    edit(&ledger(&root), NOTE, false);
+    let mut files = Files::found(&root.dir, look(&root.dir));
+    assert_eq!(read(&files), exo_hash::sha256_hex(NOTE.as_bytes()));
+    edit(&ledger(&root), &said("write-once."), false);
+    let loaded = load(&root.dir, &config).unwrap();
+    edit(&ledger(&root), NOTE, false);
+    files.take_notes(&loaded.index);
+    assert_eq!(read(&files), exo_hash::sha256_hex(said("write-once.").as_bytes()));
+}
+
+/// Each file is read again until it is settled, on its own. One whose time lies ahead of
+/// the clock is, until `OWN_WAIT_SECONDS` after the first look had ended, however long it took.
+#[test]
+fn each_file_is_read_again_until_it_is_settled() {
+    let (root, _) = synced("until-settled");
+    std::fs::write(vault(&root).join("other.md"), "other").unwrap();
+    let ahead = std::time::SystemTime::now() + Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(ledger(&root)).unwrap().set_modified(ahead).unwrap();
+    let first = look(&root.dir);
+    std::thread::sleep(Duration::from_millis(4100));
+    let mut files = Files::found(&root.dir, first);
+    for reread in [2, 3, 4] {
+        assert!(files.are_unchanged(&root.dir, &look(&root.dir)));
+        assert_eq!(files.reread(), reread);
+    }
+    std::thread::sleep(Duration::from_millis(3100));
+    for _ in 0..3 {
+        assert!(files.are_unchanged(&root.dir, &look(&root.dir)));
+        assert_eq!(files.reread(), 5);
     }
 }
 

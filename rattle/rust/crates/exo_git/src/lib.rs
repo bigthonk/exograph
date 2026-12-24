@@ -61,5 +61,5 @@ pub use refs::{
 };
 pub use refstore::Head;
 pub use repo::Repo;
-pub use stamp::{FileStamp, SETTLE_SECONDS, clock_seconds};
+pub use stamp::{FileStamp, OWN_WAIT_SECONDS, SETTLE_SECONDS, clock_seconds, has_waited};
 pub use walk::{Change, ChangeStatus, CommitWalk, FileEntry, FirstParentChain, TreeListing};

@@ -660,9 +660,10 @@ pub fn sync_one(
 pub fn sync_vault(root_dir: &Path, config: &Config) -> Result<VaultSync> {
     // Stamp first so that sessions can detect changes during the load. This
     // is a metadata comparison, not an atomic snapshot of the file system.
-    let files = crate::notes::Files::found(root_dir, crate::notes::look(root_dir));
+    let mut files = crate::notes::Files::found(root_dir, crate::notes::look(root_dir));
     let loaded = crate::notes::load(root_dir, config)?;
     let index = &loaded.index;
+    files.take_notes(index);
     let mut out = VaultSync { notes: index.notes().len() as u64, ..VaultSync::default() };
     for obs in index.obs() {
         out.lines = out.lines.saturating_add(1);

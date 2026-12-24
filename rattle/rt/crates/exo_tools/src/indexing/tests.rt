@@ -76,6 +76,10 @@ fn shown(root: &Path, rel: &str, bytes: &[u8], started: i64) -> String {
             if line.starts_with("read ") {
                 continue;
             }
+            if line.starts_with("exo_tools vault stamp ") {
+                out.push_str(&format!("{line}\n"));
+                continue;
+            }
             let parts: Vec<&str> = line.splitn(5, ' ').collect();
             // `<length> <time> <change time> <device and inode> <kind, mode and name>`.
             match parts.len() {

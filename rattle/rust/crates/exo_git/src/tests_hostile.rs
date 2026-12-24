@@ -70,9 +70,21 @@ fn a_packed_ref_that_moved_is_seen_when_the_file_keeps_its_length_and_time() {
     let stamp = edit('3');
     repo.packed.as_mut().unwrap().stamp = stamp;
     assert_eq!(tag(&mut repo), id('2'), "the file was read again");
-    // The change time tells of the next edit.
+    // Another file in its place is told by its inode, whatever the times.
+    std::fs::rename(&path, tmp.0.join("aside")).unwrap();
     edit('4');
     assert_eq!(tag(&mut repo), id('4'));
+    // A time that lies ahead of the clock is waited for no longer than `OWN_WAIT_SECONDS`.
+    let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(ahead).unwrap();
+    for held in [true, true, false] {
+        assert_eq!(tag(&mut repo), id('4'));
+        assert_eq!(repo.packed.as_ref().unwrap().unsettled.is_some(), held);
+        if held {
+            let cache = repo.packed.as_mut().unwrap();
+            cache.since = cache.since.checked_sub(std::time::Duration::from_millis(OWN_WAIT_SECONDS * 500)).unwrap();
+        }
+    }
 }
 
 /// A stamp answers for the bytes only when both times are whole seconds old.

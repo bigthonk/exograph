@@ -93,19 +93,23 @@ every tick of the indexer, and reads no file that cannot have changed. `exo_git`
 program can put a change time back, and a file renamed into place has another inode.
 Two writes within one tick of the file system's clock still leave one stamp. So a stamp
 answers for a file's bytes only when both its times were more than 3 whole seconds old
-at the look (`is_settled`, the rule of git's index). Until then the file is read
-again at each look and compared by SHA-256, for the last time at the first look that
-finds it settled, or 3 seconds after the process first met the stamp, for times that
-lie ahead of its clock. `vault/stamp` keeps the digests of the files that were that
-fresh when the index was built. A session that starts reads every note anyway, and
+at the look (`is_settled`, the rule of git's index). Until then a note, an author record
+or a write log is read again at each look and compared by SHA-256, for the last time at
+the first look that finds it settled, or 3 seconds after the process first met the
+stamp, for times that lie ahead of its clock. `vault/stamp` keeps the digests of the
+files that were that fresh when the index was built, for a note that of the very bytes
+that were indexed. A session that starts reads every note anyway, and
 compares their checksums with the index it loads: it builds its own when one differs,
 whatever the stamp says. `packed-refs` (`exo_git`) goes by the same rule. An open
-view goes by the stamp of its state file and compares the heads as well.
+view goes by the stamp of its state file and compares the heads as well: every build
+writes that file anew and renames it into place, so it never changes under its inode.
 
 What is left: a running server on a file system that keeps no change time does not
 see an edit of the same length whose modification time is put back, once the file is
 settled, and neither does one on a network file system whose clock is more than 3 seconds behind
-the server's see a second write in one tick.
+the server's see a second write in one tick. And an author record or a write log that is
+changed and put back within one tick, just while the index reads it, stays indexed as
+it was in between until the vaults are indexed again. The log is only ever appended to.
 
 **Incremental.** A second `sync` with nothing moved reads only refs and `state`
 (7 ms on the test root). When a head moves: contents already in the facts cache are
@@ -569,10 +573,10 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
    Stamp version 3 distinguishes raw names, links and empty folders
    (`docs/decisions/2026-12-24-vault-skipped-counts.md`).
 17. **A second write within one tick of the file system's clock is noticed**, when it
-   keeps the note's length, by a running server as well as by one that starts. The
-   reference compares length, times and inode, as this build does, and stops there: it
-   answers with the first text until the note changes again
-   (`docs/ASSUMPTIONS.md`, "How often the vault is looked at"). Here a file is read
+   leaves the note's length, times and inode as they were, by a running server as well as
+   by one that starts. The reference goes by those alone, and then answers with the first
+   text until it next builds its vault index (`docs/ASSUMPTIONS.md`, "How often the vault
+   is looked at"). Here a file is read
    again until its times are old ("Whether a file changed"), and a starting session
    compares every note with the index. Stamp version 4 has the change time, the device,
    the inode and the digests, so an index of an earlier build is built again.

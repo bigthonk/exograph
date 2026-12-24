@@ -1,6 +1,7 @@
 //! Opening a repository, and its objects by type.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crate::error::{Error, Limits, Result};
 use crate::id::{HashKind, Kind, Oid, Prefix};
@@ -16,6 +17,8 @@ pub(crate) struct PackedCache {
     /// What the file held, until its stamp is settled: the file is read again each
     /// time and compared with this. `None` when the stamp alone answers for it.
     pub(crate) unsettled: Option<Vec<u8>>,
+    /// From after the first look that found this stamp.
+    pub(crate) since: Instant,
     pub(crate) refs: Vec<PackedRef>,
 }
 
