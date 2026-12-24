@@ -52,7 +52,8 @@ an attributed line (g041), a hidden vault (g099) and a refused session
 (g128). No paid smoke, full agent trial, Set 3 store or UI comparison ran.
 A startup race on refused chains sometimes broke the initialize pipe.
 Only an explicit refusal of the selected identity now becomes a status
-tool. An unrelated startup failure stops the comparison.
+tool. An unrelated startup failure stops `retirement.py` and `trials.py`.
+The older `run.py` records a harness error and continues.
 
 ## Recompute offline
 
@@ -168,7 +169,9 @@ every checkout, workspace and store. The plain adapter has access to all
 synthetic notes. Run in an isolated environment. Keep the private logs,
 full answers, paths and key out of version control. Only after approval,
 set `EVAL_ENV_FILE` to the file containing `ANTHROPIC_API_KEY=...` and
-`APPROVED_USD` to the approved whole-dollar ceiling, at most 160. Run once:
+`APPROVED_USD` to the approved whole-dollar ceiling, from 6 to 160.
+Allow at least $95 for even the optimistic two-set estimate including
+the request reserve. No cap guarantees completion. Run once:
 
 ```sh
 python3 eval/compare/trials.py --env-file "$EVAL_ENV_FILE" --cap-usd "$APPROVED_USD"
@@ -177,6 +180,9 @@ python3 eval/compare/trials.py --env-file "$EVAL_ENV_FILE" --cap-usd "$APPROVED_
 - Follow the [audit and acceptance table](https://github.com/bigthonk/exograph/issues/571#issuecomment-8019761524)
   with **two trials**. Require both correct for a majority. Report ties as
   unresolved, and require all 40 Set 2 abstentions across the two trials.
+  The archived wording of g041 and g043 is [ambiguous](../../../docs/EVAL.md).
+  A miss on either in a full candidate trial keeps Set 3 closed, even
+  though the smoke check accepts a parsed answer on g041.
   No product or prompt tuning on Set 3. The 202 holdout IDs include 24
   familiar forms. Report t032–t039, eight exact Set 2 copies, separately.
   No published tuning run was found. Prior private exposure remains unknown.
@@ -186,6 +192,8 @@ python3 eval/compare/trials.py --env-file "$EVAL_ENV_FILE" --cap-usd "$APPROVED_
   result. Before billing, the runner seeds both Set 3 stores, checks all
   17 indexed heads and verifies both Set 2 stores. It opens each distinct
   session on both binaries for both sets to check refusals and write tools.
+  If seeding stops before billing, move the incomplete
+  `target/571/set3-<arm>` directory aside before trying again.
   It asks no Set 3 question until Set 2 passes. Each arm gets all 17
   repository names on Set 3. Eight vault-role cases run last on fresh
   copies, with no plain write arm. The totals show each arm's question
@@ -202,8 +210,10 @@ python3 eval/compare/trials.py --env-file "$EVAL_ENV_FILE" --cap-usd "$APPROVED_
   spend limit before running. The shared ledger reserves up to 1,048,576
   input tokens at the write rate plus the full output budget before each
   request. At a $160 cap the last request must start by about $154.60.
-  The runner stops early if that allowance no longer fits or if repeating
-  the first Set 3 trial would leave less than this reserve. The $159
+  Before opening Set 3, the runner requires room to spend the full Set 2
+  amount again (including smoke) plus one reserve. After the first Set 3
+  trial it checks the cost of repeating that trial plus one reserve.
+  It stops if either projection or a request exceeds the cap. The $159
   planning case would therefore stop early. Explicit 429 and 529 rejections
   get at most five retries with backoff under the same reservation.
   The latency gate subtracts time spent on rejections, backoff and budget
@@ -212,6 +222,7 @@ python3 eval/compare/trials.py --env-file "$EVAL_ENV_FILE" --cap-usd "$APPROVED_
   the runner cannot resume them. It refuses an existing `target/571/paid/`.
   Reconcile interrupted runs before any further spend. The ledger uses
   tenths of a microdollar.
-  The program prints totals and stores private per-arm JSONL and frozen
+  The program prints confirmed and reserved totals even on early stops
+  during trials and stores private per-arm JSONL and frozen
   hashes. No release action follows. Billing adjustments, machine time,
   storage and subsequent operating costs are outside these estimates.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline checks of the comparison, replay and matched-trial runners."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io, json, os, sys, tempfile, unittest
 from unittest.mock import Mock, patch
 
@@ -35,10 +35,13 @@ class Retirement(unittest.TestCase):
     def test_frozen_questions_and_holdout(self):
         questions, model = retirement.dataset(2)
         self.assertEqual(", ".join(model["heads"]), trials.agent.REPOS)
+        for path in (retirement.SETS[2][0], retirement.HERE / "sets/set2-questions.json"):
+            self.assertEqual(", ".join(json.loads(path.read_bytes())["heads"]), trials.agent.REPOS)
         self.assertEqual(len(questions), 199)
         self.assertIn("If the memory records only who wrote it",
                       next(q for q in questions if q["id"] == "g041")["q"])
         holdout, model = retirement.dataset(3)
+        self.assertEqual(list(json.loads(retirement.SETS[3][0].read_bytes())["heads"]), list(model["heads"]))
         self.assertEqual(len(set(q["id"] for q in holdout) - trials.SEEN), 202)
         self.assertEqual({q["id"] for q in holdout if "from" in q}, trials.SEEN)
         self.assertEqual(sum(bool(q.get("acts")) for q in holdout), 8)
@@ -85,6 +88,13 @@ class SpendingLimit(unittest.TestCase):
                 trials.Budget("test", 5, io.StringIO()).send(self.body)
             send.assert_not_called()
 
+    def test_unusable_cap_is_rejected_before_setup(self):
+        with patch.object(sys, "argv", ["trials.py", "--env-file", "test", "--cap-usd", "5"]), \
+                patch.object(trials.agent, "_key") as key, redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                trials.main()
+            key.assert_not_called()
+
     def test_cost_accounts_for_cache_writes_and_hits_separately(self):
         budget = trials.Budget("test", 160, io.StringIO())
         with patch.object(trials, "request", return_value={"usage": dict.fromkeys(trials.RATES, 1)}):
@@ -126,6 +136,27 @@ class SpendingLimit(unittest.TestCase):
 
 
 class MatchedTrials(unittest.TestCase):
+    def test_check_the_projection_before_opening_or_repeating_set3(self):
+        from pathlib import Path
+        for limit, expected, spent in [(90, [2, 2, 2], 47), (100, [2, 2, 2, 3], 72)]:
+            runs = []
+            output = io.StringIO()
+            budget = trials.Budget("test", limit, io.StringIO())
+
+            def trial(out, sources, n, budget, smoke=False):
+                runs.append(n)
+                budget.spent += (1 if smoke else 23 if n == 2 else 25) * trials.USD
+                return {"candidate": [dict(id="c1", given=["ok"], exact=1, stop="end_turn")]}
+
+            with self.subTest(limit=limit), redirect_stdout(output), patch.object(trials, "trial", trial), \
+                    patch.object(trials, "passes_set2", return_value=True), \
+                    patch.object(trials, "summary", return_value={}):
+                with self.assertRaisesRegex(ValueError, "projected cost"):
+                    trials.run_trials(Path("test"), {2: {}, 3: {}}, budget)
+                self.assertEqual(runs, expected)
+                self.assertIn(f"Confirmed API usage USD {spent}.000000", output.getvalue())
+                self.assertEqual("Set 3 trial 1 only" in output.getvalue(), 3 in expected)
+
     def test_set3_preflight_checks_both_sessions_and_write_tools_before_billing(self):
         from pathlib import Path
         questions, model = retirement.dataset(3)

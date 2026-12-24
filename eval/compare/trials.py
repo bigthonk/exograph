@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two matched release trials. Only --env-file makes paid requests. See retirement/README.md."""
+"""Paid comparison of two matched release trials. See retirement/README.md."""
 import argparse
 import collections
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -283,7 +283,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, default=Path("target/571"))
     parser.add_argument("--env-file", type=Path, required=True)
-    parser.add_argument("--cap-usd", type=int, required=True, choices=range(1, 161), metavar="1..160")
+    parser.add_argument("--cap-usd", type=int, required=True, choices=range(6, 161), metavar="6..160")
     args = parser.parse_args()
     work = args.work.resolve(strict=True)
     key = agent._key(args.env_file)
@@ -313,6 +313,11 @@ def main():
                                                      model=agent.MODEL, effort=agent.EFFORT, cap=args.cap_usd)))
     with (out / "ledger.jsonl").open("x") as ledger:
         budget = Budget(key, args.cap_usd, ledger)
+        run_trials(out, prepared, budget)
+
+
+def run_trials(out, prepared, budget):
+    try:
         for n in (2, 3):
             sources = prepared[n]
             if n == 2:
@@ -321,10 +326,15 @@ def main():
                             for rows in smoke.values() for r in rows)
                         and all(r["exact"] for r in smoke["candidate"] if r["id"] != "g041"),
                         "smoke failed")
+            else:
+                # Require room for two more trials at the observed Set 2 cost.
+                require(budget.fits_repeat(0), "projected cost too high, keep holdout closed")
             before = budget.spent
             first = trial(out / f"set{n}-1", sources, n, budget)
-            if n == 3:
-                require(budget.fits_repeat(before), "projected cost plus request reserve above cap")
+            if n == 3 and not budget.fits_repeat(before):
+                print("Set 3 trial 1 only", json.dumps(summary([first]), indent=2))
+                print("Eight seen questions", json.dumps(summary([first], seen=True)))
+                raise ValueError("projected cost plus request reserve above cap")
             second = trial(out / f"set{n}-2", sources, n, budget)
             stats = summary([first, second])
             print(json.dumps(stats, indent=2))
@@ -332,7 +342,9 @@ def main():
                 require(passes_set2(stats), "set 2 did not pass, keep holdout closed")
             else:
                 print("Eight seen questions", json.dumps(summary([first, second], seen=True)))
-            print(f"Total API usage USD {budget.spent / USD:.6f}")
+    finally:
+        print(f"Confirmed API usage USD {budget.spent / USD:.6f}, "
+              f"reserved USD {budget.pending / USD:.6f}", flush=True)
 
 
 if __name__ == "__main__":
