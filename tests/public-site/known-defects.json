@@ -1,0 +1,26 @@
+[
+  {
+    "check": "section-opened",
+    "path": "#markdown",
+    "observed": "the section is inside a closed disclosure",
+    "issue": 590
+  },
+  {
+    "check": "section-clicked",
+    "path": "#markdown",
+    "observed": "the section is inside a closed disclosure",
+    "issue": 590
+  },
+  {
+    "check": "markdown-clicked",
+    "path": "#markdown",
+    "observed": "the lines are on the page but hidden",
+    "issue": 590
+  },
+  {
+    "check": "markdown-opened",
+    "path": "#markdown",
+    "observed": "the lines are on the page but hidden",
+    "issue": 590
+  }
+]

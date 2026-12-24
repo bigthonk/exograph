@@ -615,7 +615,7 @@ The atlas is the home view. It draws the caller's readable memory as a map:
   in Sources. All of them are listed by **Sources (N)** above the map.
   Sources the caller cannot read are absent.
 - A code repository in the index is a reef off the coast, labelled with the
-  repository id, whether or not a note anchors to it. The map draws 48; past
+  repository's name, whether or not a note anchors to it. The map draws 48; past
   that, every repository a readable note anchors to and then the others in id
   order. The Repositories list names them all.
 
@@ -797,12 +797,19 @@ Filters hide notes; they do not change layout.
 
 **Repositories and their code**
 
+A repository is called by its id, except one without a remote, whose id is
+`localhost/` and its whole path on the disk. That one is called by its folder's
+name, with as much more of the path as tells it from another repository of the
+index. The Atlas and Search both do this. The id stays in the address and in the
+tooltip, and under "Full repository name" in the details of the repository's top
+level, or below the reason when there is no code to show.
+
 Repositories are listed by name above the vaults, with a filter once there are
-more than six. The list is the index's own (`status`), so it does not depend on
-notes. A repository in the list and its reef on the map open the same place: its
-top level, fitted to the canvas as tiles. A tile is a directory, a file or a
-symbol, and opens the next level. The breadcrumb, `Escape` and Back lead up. The
-map stays where it was underneath.
+more than six, which looks in the whole id. The list is the index's own
+(`status`), so it does not depend on notes. A repository in the list and its reef
+on the map open the same place: its top level, fitted to the canvas as tiles. A
+tile is a directory, a file or a symbol, and opens the next level. The breadcrumb,
+`Escape` and Back lead up. The map stays where it was underneath.
 
 - Each level is read when it is opened: `map` for a directory, a page of 100
   `symbol outline` entries for a file. 60 tiles are drawn at a time, and the rest
@@ -953,9 +960,9 @@ filter is on, the page keeps fetching pages until it has 20 matching hits
 or has read 5 pages, then offers More.
 
 Results are a list. Each row: scope badge, title or path, vault or
-repository, snippet with the matched words marked, author kind, provenance,
-and a drift or defect mark when present. `superseded_by` shows "superseded"
-on the row.
+repository name (section 8.1), snippet with the matched words marked, author
+kind, provenance, and a drift or defect mark when present. `superseded_by` shows
+"superseded" on the row.
 
 `skipped`, `unindexed`, `partial`, `cut` and `match: "partial"` each
 produce a banner in the server's terms, never a silent omission.

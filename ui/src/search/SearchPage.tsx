@@ -5,6 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
 import type { Hit, Scope } from '../api/generated';
+import { useNamesAmongAll, type RepositoryNames } from '../atlas/code/names';
 import { atlasHref } from '../atlas/focus/request';
 import { useReadySession } from '../app/session-context';
 import { rememberNote } from '../command/recent';
@@ -50,6 +51,10 @@ export default function SearchPage() {
   const searching = hasSearch(state) && state.q.trim().length > 0;
   const search = useFacetedSearch(searching ? state : null);
   const hits = search.hits;
+  const names = useNamesAmongAll(
+    useMemo(() => repositoriesIn(hits, search.result, reader), [hits, search.result, reader]),
+    search.error !== undefined,
+  );
   // A write made elsewhere while the results are open: the search is run again and the
   // hits stay until its answer. The field and what is typed in it are not touched.
   useMemoryRefresh(search.refresh);
@@ -227,7 +232,7 @@ export default function SearchPage() {
         </div>
       ) : null}
 
-      <Banners result={search.result} />
+      <Banners result={search.result} names={names} />
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
         <div aria-live="polite">
@@ -280,6 +285,7 @@ export default function SearchPage() {
                 asOf={state.as_of}
                 active={index === selected}
                 id={`${listId}-${String(index)}`}
+                names={names}
                 onOpenCode={setReader}
                 onOpenNote={(opened) => {
                   if (!isNoteLoc(opened.loc)) return;
@@ -313,6 +319,7 @@ export default function SearchPage() {
       {reader ? (
         <CodeReader
           hit={reader}
+          names={names}
           onClose={() => {
             setReader(null);
           }}
@@ -648,37 +655,54 @@ function TextField({
   );
 }
 
-function Banners({
-  result,
-}: {
-  result:
-    | {
-        skipped?: { scope: string; filter: string }[];
-        unindexed?: { repos?: string[]; notes?: true };
-        partial?: { repo?: string; vault?: string; note?: string }[];
-        cut?: true;
-        match?: 'partial';
-        resolved?: { input: string; commit: string; repo: string }[];
-      }
-    | undefined;
-}) {
+type Answered =
+  | {
+      skipped?: { scope: string; filter: string }[];
+      unindexed?: { repos?: string[]; notes?: true };
+      partial?: { repo?: string; vault?: string; note?: string }[];
+      cut?: true;
+      match?: 'partial';
+      resolved?: { input: string; commit: string; repo: string }[];
+    }
+  | undefined;
+
+/** The repositories the page names: those of the hits, the banners and the code reader. */
+function repositoriesIn(hits: readonly Hit[], result: Answered, reader: Hit | null): string[] {
+  return [
+    ...(reader ? [...hits, reader] : hits).flatMap((hit) =>
+      isReadableHit(hit) ? hit.loc.repo : [],
+    ),
+    ...(result?.unindexed?.repos ?? []),
+    ...(result?.partial ?? []).flatMap((part) => part.repo ?? []),
+    ...(result?.resolved ?? []).map((resolved) => resolved.repo),
+  ];
+}
+
+function Banners({ result, names }: { result: Answered; names: RepositoryNames }) {
   if (!result) return null;
-  const lines: string[] = [];
+  // One that names a repository has its id in the tooltip.
+  const lines: { text: string; title?: string }[] = [];
+  const say = (text: string) => lines.push({ text });
+  const about = (repos: string[], text: string) => lines.push({ text, title: repos.join(', ') });
   for (const skip of result.skipped ?? []) {
-    lines.push(`Skipped ${skip.scope}: ${skip.filter}`);
+    say(`Skipped ${skip.scope}: ${skip.filter}`);
   }
-  if (result.unindexed?.notes) lines.push('Notes are not indexed yet.');
+  if (result.unindexed?.notes) say('Notes are not indexed yet.');
   if (result.unindexed?.repos?.length) {
-    lines.push(`Unindexed repositories: ${result.unindexed.repos.join(', ')}`);
+    const { repos } = result.unindexed;
+    about(repos, `Unindexed repositories: ${repos.map(names.of).join(', ')}`);
   }
   for (const part of result.partial ?? []) {
-    const where = part.repo ?? part.vault ?? part.note ?? 'a source';
-    lines.push(`Partial scan of ${where}`);
+    if (part.repo) about([part.repo], `Partial scan of ${names.of(part.repo)}`);
+    else say(`Partial scan of ${part.vault ?? part.note ?? 'a source'}`);
   }
-  if (result.cut) lines.push('The answer was cut to the size cap.');
-  if (result.match === 'partial') lines.push('Partial match: not every word was found.');
+  if (result.cut) say('The answer was cut to the size cap.');
+  if (result.match === 'partial') say('Partial match: not every word was found.');
   for (const resolved of result.resolved ?? []) {
-    lines.push(`${resolved.input} resolved to ${resolved.commit} in ${resolved.repo}`);
+    about(
+      [resolved.repo],
+      `${resolved.input} resolved to ${resolved.commit} in ${names.of(resolved.repo)}`,
+    );
   }
   if (lines.length === 0) return null;
   return (
@@ -686,8 +710,10 @@ function Banners({
       role="status"
       className="mt-4 rounded-md border border-line bg-surface-2 p-3 text-md text-fg"
     >
-      {lines.map((line) => (
-        <p key={line}>{line}</p>
+      {lines.map(({ text, title }, i) => (
+        <p key={`${String(i)} ${text}`} title={title}>
+          {text}
+        </p>
       ))}
     </div>
   );

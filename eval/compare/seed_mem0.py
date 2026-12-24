@@ -112,6 +112,20 @@ class ScopeError(RuntimeError):
     """The backend returned a record outside the caller's reach."""
 
 
+def fingerprint(memory):
+    """A digest of every stored record with its vectors. Left out: the random ids and the
+    times of writing, which say nothing about what a search can find."""
+    rows, offset = [], None
+    while True:
+        points, offset = memory.vector_store.client.scroll(
+            memory.collection_name, limit=256, offset=offset, with_payload=True, with_vectors=True)
+        for point in points:
+            payload = {k: v for k, v in point.payload.items() if k not in ("created_at", "updated_at")}
+            rows.append(json.dumps([payload, point.vector], sort_keys=True, default=lambda v: v.model_dump()))
+        if offset is None:
+            return "sha256:" + hashlib.sha256("\n".join(sorted(rows)).encode()).hexdigest()
+
+
 def search(memory, vaults, query):
     if not vaults:
         return []
@@ -137,7 +151,7 @@ def run_worker(mode, output):
         count = populate(memory, request) if mode == "seed" else request["count"]
         if memory.vector_store.client.count(memory.collection_name).count != count:
             raise RuntimeError("Incomplete Mem0 index. Reset and seed again.")
-        print(json.dumps({"count": count}), file=output, flush=True)
+        print(json.dumps({"count": count, "content": fingerprint(memory)}), file=output, flush=True)
         if mode == "search":
             for line in sys.stdin:
                 try:

@@ -90,7 +90,9 @@ Anthropic credential. **After spend approval only**, run
 as the seeder. The worker inherits the runner's Python interpreter. This
 command bills all 199 questions to keep IDs aligned. Report the unsupported
 classes alongside the total and break out the supported classes separately.
-Preserve `packages.txt`, `mem0/seed-summary.json` (pins,
+Each question's worker compares a digest of all stored records and vectors with
+the one of the seeding, and refuses a store that was changed.
+Preserve `packages.txt`, `mem0/seed-summary.json` (pins, that digest,
 input digest, counts and seed time), prompts, tool definitions, raw results
 and failures. The runner excludes worker startup from timed agent calls.
 Record startup as unknown unless measured separately.

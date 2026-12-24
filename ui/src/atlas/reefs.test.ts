@@ -140,6 +140,17 @@ describe('the names of the repositories', () => {
     const { reefs } = plan(names(48), { repo: hidden.reef.repo }, small);
     expect(reefs.find((r) => r.reef.repo === hidden.reef.repo)?.label?.text).toBe(hidden.reef.repo);
   });
+
+  it('are the ones given, as wide as they read, and not the ids', () => {
+    const long = `localhost/home/ada/${'deep/'.repeat(20)}my-project`;
+    const repoName = (id: string) => (id === long ? 'my-project' : id);
+    const label = (patch: Partial<FrameState>) => plan([long], patch).reefs[0]?.label;
+    expect(label({ repoName })?.text).toBe('my-project');
+    const [named, whole] = [label({ repoName, repo: long }), label({ repo: long })];
+    expect(whole?.text).toBe(long);
+    expect(named?.width).toBeLessThan(120);
+    expect(whole?.width).toBeGreaterThan(600);
+  });
 });
 
 describe('a press on the map', () => {

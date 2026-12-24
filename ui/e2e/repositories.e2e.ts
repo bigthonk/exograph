@@ -324,6 +324,68 @@ test.describe('exploring a repository on the Atlas', () => {
     });
   });
 
+  test('is called by its folder when it has no remote, with its whole path on request', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // The words the map draws: they are nowhere else to be read.
+    await page.addInitScript(() => {
+      const drawn: string[] = [];
+      const { prototype } = CanvasRenderingContext2D;
+      const fillText = Reflect.get(prototype, 'fillText') as (...args: unknown[]) => void;
+      prototype.fillText = function (...args) {
+        drawn.push(args[0]);
+        Reflect.apply(fillText, this, args);
+      };
+      Object.assign(window, { drawn });
+    });
+    const drawn = () => page.evaluate(() => (window as unknown as { drawn: string[] }).drawn);
+    const FOLDERS = 'localhost/home/ada/work/clients/northwind/2026';
+    const LEDGER = `${FOLDERS}/ledger`;
+    const [MINE, OLD] = [`${FOLDERS}/my-project`, 'localhost/home/ada/archive/my-project'];
+    const root = tempRoot('local');
+    writeFixtureRoot(root, { atlasNotes: 40 });
+    for (const id of [LEDGER, MINE, OLD]) addRepository(root, { id });
+    syncWithRepositories(root);
+    await serving(root, [ALICE], async (alice) => {
+      await open(page, alice);
+      const names = ['2026/my-project', 'archive/my-project', 'ledger'];
+      const rows = list(page).getByRole('button');
+      await expect(rows).toHaveText(names);
+      await expect(rows.nth(2)).toHaveAttribute('title', LEDGER);
+      for (const name of names) await expect.poll(drawn).toContain(name);
+      expect((await drawn()).filter((text) => text.includes('home/ada'))).toEqual([]);
+      await expect(page.locator('body')).not.toContainText('home/ada');
+      await page.screenshot({ path: test.info().outputPath('local-overview.png') });
+
+      const form = await findCode(page, 'rules/disc');
+      const found = form.getByRole('list', { name: 'Code found' }).getByRole('button');
+      await expect(found).toHaveCount(3);
+      for (const name of names) await expect(found.filter({ hasText: name })).toHaveCount(1);
+      await rows.nth(2).click();
+      await expect(heading(page, 'ledger')).toBeFocused();
+      expect(new URL(page.url()).searchParams.get('repo')).toBe(LEDGER);
+      const id = page.getByText(LEDGER, { exact: true });
+      await expect(id).toBeHidden();
+      await page.getByText('Full repository name').click();
+      await expect(id).toBeVisible();
+      await expectAccessible(page, 'a repository without a remote');
+      await page.screenshot({ path: test.info().outputPath('local-code.png') });
+
+      // On a phone the way back to the map and the name are on one line.
+      await page.setViewportSize({ width: 390, height: 844 });
+      const path = page.getByRole('navigation', { name: 'Code path' });
+      const box = await path.boundingBox();
+      expect(box?.height).toBeLessThan(40);
+
+      await page.goto(new URL('/search?q=bulk_discount&scope=code', page.url()).href);
+      const hits = page.getByRole('list', { name: 'Search results' });
+      await expect(hits.getByTitle(LEDGER).first()).toHaveText('ledger');
+      await expect(hits.getByTitle(OLD).first()).toHaveText('archive/my-project');
+      await expect(page.locator('body')).not.toContainText('home/ada');
+    });
+  });
+
   test('shows a person only the linked notes of vaults they read, and counts no other', async ({
     page,
     browser,

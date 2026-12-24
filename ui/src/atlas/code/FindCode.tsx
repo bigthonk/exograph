@@ -2,7 +2,7 @@
 // the repository (design spec 8.1). It asks for code alone, so what notes hold neither
 // fills the answer nor hides it.
 
-import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import { useLocation } from 'react-router';
 
 import { ApiError } from '../../api/client';
@@ -12,6 +12,7 @@ import { ServerError } from '../../components/RetryLater';
 import { LoadingState } from '../../components/states';
 import { findCode, type FindAnswer, type Found } from './find';
 import { KindIcon } from './icons';
+import { useRepositoryNames } from './names';
 import { placeKey, type CodePlace } from './place';
 import { useRoving } from './useRoving';
 
@@ -59,6 +60,7 @@ export function FindCode({
     offer === null ? null : { text, repo, n: 0, offered: true },
   );
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const names = useRepositoryNames();
   const here = place === null ? null : placeKey(place);
   // The address holds every choice made on the Atlas: a note, a vault, a date, code.
   const address = useLocation().search;
@@ -135,8 +137,12 @@ export function FindCode({
         />
         <Button type="submit">Find</Button>
       </div>
-      <p id={`${id}-where`} className="mt-1 text-xs break-words text-fg-muted">
-        {repo === null ? 'In every repository' : `In ${repo}`}
+      <p
+        id={`${id}-where`}
+        title={repo ?? undefined}
+        className="mt-1 text-xs break-words text-fg-muted"
+      >
+        {repo === null ? 'In every repository' : `In ${names.of(repo)}`}
       </p>
       {ask !== null && settled === null ? (
         <div className="pt-2">
@@ -191,6 +197,7 @@ function Results({
 }) {
   const box = useRef<HTMLUListElement>(null);
   const roving = useRoving(box, found.length);
+  const names = useRepositoryNames(useMemo(() => found.map((f) => f.place.repo), [found]));
   return (
     <ul ref={box} role="list" aria-label="Code found" {...roving.list} className="mt-1">
       {found.map((item, i) => (
@@ -217,7 +224,9 @@ function Results({
               {everywhere ? (
                 <>
                   {' '}
-                  <span className="block text-xs break-all text-fg-muted">{item.place.repo}</span>
+                  <span title={item.place.repo} className="block text-xs break-all text-fg-muted">
+                    {names.of(item.place.repo)}
+                  </span>
                 </>
               ) : null}
             </span>

@@ -3,7 +3,9 @@
 Written 2026-12-06, revised 2026-12-11; Exograph's set-2 rows revised 2026-12-18. Exograph against the nine tools looked at in
 this landscape (Basic Memory, mcp-memory-service, Graphiti, Cognee, Krimto, PipesHub,
 codebase-memory-mcp, Sourcebot and Zoekt), with Sourcegraph listed as not run, and the
-plain agent the evaluation uses as its baseline.
+plain agent the evaluation uses as its baseline. Further candidates (Mem0, Letta, Zep, the
+OpenMemory projects, native assistants, vector retrieval and an agent with a shell) are in
+[eligibility.md](eligibility.md); none of them has been scored.
 
 ## How this page was made, and how to check it
 

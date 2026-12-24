@@ -108,6 +108,90 @@ describe('a repository no note points at', () => {
   });
 });
 
+describe('a repository on this disk', () => {
+  const LOCAL = 'localhost/home/ada/work/clients/2026/tidepool';
+  const OTHER = 'localhost/home/ada/archive/tidepool';
+  const path = /home|ada|clients/;
+
+  it('is called by its folder, from the list down, with its id on request', async () => {
+    const { user, calls, router } = open('/atlas', codeServer(LOCAL));
+    const entry = await within(await repositories()).findByRole('button', { name: 'tidepool' });
+    expect(entry).toHaveAttribute('title', LOCAL);
+    await user.click(entry);
+    expect(await heading('tidepool')).toHaveFocus();
+    expect(await heading('tidepool')).toHaveAttribute('title', LOCAL);
+    expect(screen.getByRole('region', { name: 'Code of tidepool' })).toBeVisible();
+    expect(screen.getByRole('search', { name: 'Find code' })).toHaveTextContent('In tidepool');
+    const src = within(await tiles('In tidepool')).getByRole('button', { name: /^src/ });
+    // The address and the server have the id.
+    expect(new URLSearchParams(router.state.location.search).get('repo')).toBe(LOCAL);
+    expect(calls.find((c) => c.tool === 'map')?.args['node']).toBe(LOCAL);
+
+    // All of it is one press away, and nowhere before that.
+    const panel = await details();
+    expect(within(panel).getByRole('heading', { level: 3 })).toHaveTextContent(/^tidepool$/);
+    const whole = within(panel).getByText(LOCAL);
+    expect(whole).not.toBeVisible();
+    expect(screen.getAllByText(path)).toEqual([whole]);
+    await user.click(within(panel).getByText('Full repository name'));
+    expect(whole).toBeVisible();
+
+    await user.click(src);
+    expect(await heading('src')).toHaveFocus();
+    const crumbs = screen.getByRole('navigation', { name: 'Code path' });
+    expect(within(crumbs).getByRole('button', { name: 'tidepool' })).toHaveAttribute(
+      'title',
+      LOCAL,
+    );
+    expect(screen.queryByText(path)).toBeNull();
+  });
+
+  it('is told from another of the same folder name, in the list and in what is found', async () => {
+    const server = codeServer(LOCAL);
+    server.waiting = [OTHER];
+    const { user } = open('/atlas', server);
+    const list = await repositories();
+    expect(await within(list).findByRole('button', { name: '2026/tidepool' })).toBeVisible();
+    expect(within(list).getByRole('button', { name: /^archive\/tidepool/ })).toBeVisible();
+    const form = await screen.findByRole('search', { name: 'Find code' });
+    await user.type(within(form).getByRole('searchbox'), 'api/ord{Enter}');
+    const found = await within(form).findByRole('button', { name: /^orders\.rs/ });
+    expect(found).toHaveTextContent(/2026\/tidepool$/);
+    expect(within(found).getByTitle(LOCAL)).toBeVisible();
+    expect(screen.queryByText(path)).toBeNull();
+  });
+
+  it('gives its id on request when it has no code to show, too', async () => {
+    const server = codeServer(LOCAL);
+    server.waiting = [OTHER];
+    const { user } = open(q({ repo: OTHER }), server);
+    expect(await screen.findByText('Not indexed yet')).toBeVisible();
+    expect(await heading('archive/tidepool')).toBeVisible();
+    expect(screen.getByText(OTHER)).not.toBeVisible();
+    await user.click(screen.getByText('Full repository name'));
+    expect(screen.getByText(OTHER)).toBeVisible();
+  });
+
+  it('is listed in the order of the names, and filtered by its folders too', async () => {
+    const server = codeServer(LOCAL);
+    server.waiting = [OTHER, 'localhost/zoo/abalone', 'b/b', 'c/c', 'd/d', 'e/e'];
+    const { user } = open('/atlas', server);
+    await user.click(await screen.findByRole('button', { name: /^Show 1 more/ }));
+    const list = within(await repositories());
+    const order = () => list.getAllByRole('button').map((b) => b.title);
+    expect(order()).toEqual([LOCAL, 'localhost/zoo/abalone', OTHER, 'b/b', 'c/c', 'd/d', 'e/e']);
+    await user.type(screen.getByRole('searchbox', { name: 'Filter repositories by name' }), 'zoo');
+    expect(order()).toEqual(['localhost/zoo/abalone']);
+  });
+
+  it('has more to its name than one with a remote, which is called by its id', async () => {
+    open(q({ repo: REPO }));
+    expect(await heading(REPO)).toBeVisible();
+    const panel = await details();
+    expect(within(panel).queryByText('Full repository name')).toBeNull();
+  });
+});
+
 describe('finding code from the Atlas', () => {
   const find = async (user: ReturnType<typeof userEvent.setup>, text: string) => {
     const form = await screen.findByRole('search', { name: 'Find code' });

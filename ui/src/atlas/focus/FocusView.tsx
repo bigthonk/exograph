@@ -17,7 +17,9 @@ import { formatTypedQuery, type SearchState } from '../../search/grammar';
 import { ResultsToolbar } from '../AtlasToolbar';
 import { ZOOM_STEP } from '../camera';
 import { FindCode } from '../code/FindCode';
+import { repositoryNames, RepositoryNamesContext } from '../code/names';
 import type { CodePlace } from '../code/place';
+import { useRepositories } from '../code/repositories';
 import { asOfDay } from '../day';
 import type { AtlasStore, Overview } from '../data';
 import { noteKey } from '../layout';
@@ -359,22 +361,15 @@ function Results({
             ) : null}
           </EmptyState>
           {answer.moreMatches ? null : (
-            <section aria-label="In the code" className="mx-auto -mt-4 max-w-md px-3 pb-8">
-              <FindCode
-                place={null}
-                // As it is now: the form may have come and gone as the memory changed.
-                offer={memoryOf(api).placeOf(run).code ?? state.q}
-                onAsk={(code) => {
-                  onPlace({ code });
-                }}
-                onOpen={openCode}
-              />
-              {day === null ? null : (
-                <p className="px-3 pt-2 text-sm text-fg-muted">
-                  Code is found as it is now. The date applies to the notes.
-                </p>
-              )}
-            </section>
+            <CodeBelow
+              // As it is now: the form may have come and gone as the memory changed.
+              offer={memoryOf(api).placeOf(run).code ?? state.q}
+              pastDate={day !== null}
+              onAsk={(code) => {
+                onPlace({ code });
+              }}
+              onOpen={openCode}
+            />
           )}
         </div>
       ) : null}
@@ -408,6 +403,34 @@ function Results({
         </div>
       ) : null}
     </>
+  );
+}
+
+/** Find code where no note matches. It calls the repositories what the overview does. */
+function CodeBelow({
+  offer,
+  pastDate,
+  onAsk,
+  onOpen,
+}: {
+  offer: string;
+  pastDate: boolean;
+  onAsk: (text: string) => void;
+  onOpen: (place: CodePlace) => void;
+}) {
+  const { list } = useRepositories(true);
+  const names = useMemo(() => repositoryNames(list.map((r) => r.id)), [list]);
+  return (
+    <section aria-label="In the code" className="mx-auto -mt-4 max-w-md px-3 pb-8">
+      <RepositoryNamesContext value={names}>
+        <FindCode place={null} offer={offer} onAsk={onAsk} onOpen={onOpen} />
+      </RepositoryNamesContext>
+      {pastDate ? (
+        <p className="px-3 pt-2 text-sm text-fg-muted">
+          Code is found as it is now. The date applies to the notes.
+        </p>
+      ) : null}
+    </section>
   );
 }
 
