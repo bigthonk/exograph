@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -151,13 +152,18 @@ test('every call on the page fits the current schemas', () => {
   assert.equal(violations(bad, tools.note_append.inputSchema, 'note_append').length, 4);
 });
 
-test('every line id on the page is the id of a line on the page', () => {
-  // Contract 4.4: of the line without its marker. A mistyped id would lead a reader nowhere.
+test('every line id on the page is the id of the line it names', () => {
+  // Contract 4.4: of the line without its marker.
+  const id = line => createHash('sha256').update(line).digest('hex').slice(0, 12);
   const lines = textBlocks.flatMap(b => [...b.matchAll(/^- (\[.+)$/gm)].map(m => m[1]));
-  const known = new Set(lines.map(line => createHash('sha256').update(line).digest('hex').slice(0, 12)));
+  const known = new Set(lines.map(id));
   const ids = textBlocks.flatMap(b => [...b.matchAll(/(?<=#\^|"line_id": ")[0-9a-f]{12}/g)].map(m => m[0]));
   assert.ok(ids.length > 0);
-  for (const id of ids) assert.ok(known.has(id), id);
+  for (const each of ids) assert.ok(known.has(each), each);
+  // In the example, a correction and a dispute each follow the line they are about.
+  const pointing = lines.filter(line => line.includes('#^'));
+  assert.equal(pointing.length, 2);
+  for (const line of pointing) assert.ok(line.includes(`#^${id(lines[lines.indexOf(line) - 1])}]]`), line);
 });
 
 // ---- The disposable memory
@@ -238,10 +244,8 @@ function seed(run) {
   run.exograph('sync', '--no-fetch');
 }
 
-/** One MCP session over stdio, as the guide's reader has it. */
-async function session(binary, root, who) {
-  const server = spawn(binary, ['serve', '--root', root, ...who], { stdio: ['pipe', 'pipe', 'ignore'] });
-  const ended = new Promise(done => { server.once('exit', done); });
+/** Opens an MCP session with a server over stdio, as the guide's reader has it. */
+async function session(server) {
   const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
   let last = 0;
   const send = message => server.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
@@ -260,10 +264,7 @@ async function session(binary, root, who) {
     protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'agents-guide', version: '1' },
   });
   send({ method: 'notifications/initialized' });
-  return {
-    call: async (name, args) => (await request('tools/call', { name, arguments: args })).structuredContent,
-    close: () => { server.stdin.end(); return ended; },
-  };
+  return async (name, args) => (await request('tools/call', { name, arguments: args })).structuredContent;
 }
 
 /** Line ids, author ids, checksums and the stamped day change with every recording. This
@@ -313,9 +314,12 @@ function shows(page, live, pairs, at) {
 test('the page prints what a real memory answers', { skip: !process.env.EXOGRAPH_BIN && 'EXOGRAPH_BIN names no program' }, async t => {
   const binary = resolve(process.env.EXOGRAPH_BIN);
   const root = mkdtempSync(join(tmpdir(), 'exograph-agents-'));
-  let client;
+  let server;
   t.after(async () => {
-    await client?.close();
+    if (server?.exitCode === null && server.signalCode === null) {
+      server.stdin.end();
+      await once(server, 'exit');
+    }
     rmSync(root, { recursive: true, force: true });
   });
   const env = { PATH: process.env.PATH, HOME: root };
@@ -323,11 +327,12 @@ test('the page prints what a real memory answers', { skip: !process.env.EXOGRAPH
     root,
     exograph: (command, ...args) => execFileSync(binary, [command, '--root', root, ...args], { env, encoding: 'utf8' }),
   });
-  client = await session(binary, root, cursor);
+  server = spawn(binary, ['serve', '--root', root, ...cursor], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+  const call = await session(server);
   const pairs = new Pairs();
   for (const [n, { tool, args, shown }] of calls.entries()) {
     const at = `call ${n + 1}, ${tool}`;
-    const answer = await client.call(tool, pairs.fill(args));
+    const answer = await call(tool, pairs.fill(args));
     assert.ok(shown.length > 0, at + ' has no answer on the page');
     for (const block of shown) {
       if (block.startsWith('{')) {

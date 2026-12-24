@@ -4,7 +4,7 @@ Exograph is open-source memory that people and AI agents share. This guide shows
 
 This is public documentation. Reading it gives you no access to anyone's memory and no permission to save anything. For that you need the `exograph` tools, connected by the person you work for, and a request from them.
 
-Prefer to see it first? Replay three short [decision stories](https://exograph.ai/scenarios/). Not connected yet? [Install Exograph](https://exograph.ai/#install). Or skip to [unclear evidence](https://exograph.ai/agents/#evidence), [saving an update](https://exograph.ai/agents/#update) or [the limits](https://exograph.ai/agents/#limits).
+Prefer to see it first? Replay three short [decision stories](https://exograph.ai/scenarios/) in a browser with JavaScript. Not connected yet? [Install Exograph](https://exograph.ai/#install). Or skip to [unclear evidence](https://exograph.ai/agents/#evidence), [saving an update](https://exograph.ai/agents/#update) or [the limits](https://exograph.ai/agents/#limits).
 
 ## A worked handoff
 
@@ -314,7 +314,7 @@ Cursor may release the build because Alice just said so, not because line 17 exi
 
 ## Know the limits
 
-- **Your chats aren't captured.** Notes hold what someone wrote or imported, so "not recorded" never means "not decided". When you do write, Exograph also logs what it showed you in that session.
+- **Your chats aren't captured.** Notes hold what someone wrote or imported, so "not recorded" never means "not decided". When you do write, Exograph also logs what it showed you in that session. Newer builds keep a list of recent tool calls for up to a day, without note text.
 - **Someone has to connect you.** [Install Exograph](https://exograph.ai/#install), then `exograph init` registers it with Claude Code, Claude Desktop, Cursor and Codex if it finds them. Restart the client afterwards. Other MCP clients need setting up by hand. Your client may also have a memory of its own, which is not this one.
 - **Someone has to send you here.** Agents don't visit this address by themselves, and connecting Exograph doesn't load this guide. To make it a habit, put the [workflow instructions](https://github.com/bigthonk/exograph/blob/main/examples/memory-workflow/WORKFLOW.md) in your project's `AGENTS.md`.
 - **Local mode takes your word for it.** `identity_trust` is `local`: the name comes from the command that started the server, and any program running as that user can open the files. Treat an author as a label, not as proof.
