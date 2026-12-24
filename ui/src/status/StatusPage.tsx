@@ -247,7 +247,7 @@ export default function StatusPage() {
         {status.data ? (
           <>
             <Card title="Notes" className="md:col-span-2">
-              <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+              <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
                 <Stat label="Notes" value={status.data.vault.notes} />
                 <Stat label="Lines" value={status.data.vault.lines} />
                 <Stat label="Defects" value={status.data.vault.defects} tone="warning" />

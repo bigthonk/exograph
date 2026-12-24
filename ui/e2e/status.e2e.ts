@@ -64,7 +64,11 @@ test('Status says how many notes were left out of the index, and why, at both wi
     // Once every note can be read, the numbers say so and the reasons go.
     chmodSync(locked, 0o755);
     writeFileSync(huge, NOTE);
-    sync(root);
+    // The running server takes the change up by itself.
+    const ui = server;
+    await expect
+      .poll(async () => (await ui.api('status', {})).body, { timeout: 60_000 })
+      .toMatchObject({ vault: { notes: 4, skipped: { oversize: 0, unreadable: 0 } } });
     await page.getByRole('main').getByRole('button', { name: 'Refresh' }).click();
     await expect(leftOut).toHaveText('0');
     await expect(reasons).toHaveCount(0);
