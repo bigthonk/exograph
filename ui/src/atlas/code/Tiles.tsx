@@ -20,6 +20,13 @@ export interface Tile {
   notes: number;
 }
 
+/** How the server is asked for the rest of a level. */
+export interface More {
+  label: string;
+  loading: boolean;
+  load: () => void;
+}
+
 /** Tiles drawn at first, and by each press of Show more. */
 export const TILES = 60;
 
@@ -30,6 +37,7 @@ export function Tiles({
   notesCut,
   focusOn,
   onOpen,
+  more,
   after,
 }: {
   tiles: readonly Tile[];
@@ -41,6 +49,8 @@ export function Tiles({
   /** The key of the tile to put the focus on, once it is drawn. */
   focusOn: string | null;
   onOpen: (key: string) => void;
+  /** The level goes on past `tiles`: offered once all of them are drawn. */
+  more?: More | null;
   /** What follows the tiles, once all of them are drawn. */
   after?: ReactNode;
 }) {
@@ -68,6 +78,19 @@ export function Tiles({
     if (active !== null && active !== document.body && !active.closest('[data-atlas-code]')) return;
     box.current?.querySelectorAll<HTMLElement>('[data-roving]')[wanted]?.focus();
   }, [focusOn, wanted, limit]);
+  // How many tiles there were when more was asked for: the focus goes on to the first tile
+  // that adds, unless the person has moved it meanwhile.
+  const asked = useRef<number | null>(null);
+  const loading = more?.loading === true;
+  useEffect(() => {
+    const first = asked.current;
+    if (first === null || loading) return;
+    asked.current = null;
+    const active = document.activeElement;
+    if (tiles.length <= first || (active !== document.body && !active?.closest('[data-more]')))
+      return;
+    box.current?.querySelectorAll<HTMLElement>('[data-roving]')[first]?.focus();
+  }, [tiles.length, loading]);
   return (
     <div className="flex min-h-full flex-col gap-3 p-4">
       <ul
@@ -122,6 +145,7 @@ export function Tiles({
       {tiles.length > limit ? (
         <Button
           className="self-start"
+          data-more=""
           onClick={() => {
             // The focus goes on to the first tile this adds.
             const next = limit;
@@ -132,6 +156,21 @@ export function Tiles({
           }}
         >
           Show {Math.min(TILES, tiles.length - limit)} more of {tiles.length}
+        </Button>
+      ) : more ? (
+        <Button
+          className="self-start"
+          data-more=""
+          aria-disabled={more.loading || undefined}
+          onClick={() => {
+            if (more.loading) return;
+            asked.current = tiles.length;
+            // Room for the first of them.
+            setLimit(Math.max(limit, Math.ceil((tiles.length + 1) / TILES) * TILES));
+            more.load();
+          }}
+        >
+          {more.loading ? 'Loading more…' : more.label}
         </Button>
       ) : (
         after

@@ -574,7 +574,6 @@ describe('a large index', () => {
       })),
     };
     const { user, calls, router } = open(q({ repo: REPO, path: 'gen' }), server);
-    const count = (list: HTMLElement) => within(list).getAllByRole('button').length;
     const list = await tiles('In gen');
     expect(count(list)).toBe(TILES);
     await user.click(screen.getByRole('button', { name: `Show ${String(TILES)} more of 150` }));
@@ -607,20 +606,124 @@ describe('a large index', () => {
     return server;
   };
 
-  it('says that a listing restarted, and keeps the focus in it', async () => {
+  const count = (list: HTMLElement) => within(list).getAllByRole('button').length;
+  const press = async (user: ReturnType<typeof userEvent.setup>, name: string) =>
+    user.click(await screen.findByRole('button', { name }));
+
+  it('says that a listing restarted, and keeps its place', async () => {
     const server = many();
     const { user } = open(q({ repo: REPO, path: 'many.rs' }), server);
-    await tiles('Symbols in many.rs');
-    await user.click(screen.getByRole('button', { name: 'Show 40 more of 100' }));
+    const list = await tiles('Symbols in many.rs');
+    await press(user, 'Show 40 more of 100');
+    const panel = await details();
     server.instead = (tool, args) =>
       tool === 'symbol' && args['cursor']
         ? new ApiError(400, 'cursor_expired', 'The index changed')
         : undefined;
-    await user.click(await screen.findByRole('button', { name: 'Load more symbols' }));
-    const notice = await screen.findByText(/The listing restarted from the first page/);
-    expect(notice).toBeVisible();
-    expect(notice).toHaveFocus();
-    expect(await tiles('Symbols in many.rs')).toBeVisible();
+    await press(user, 'Load more symbols');
+    expect(await screen.findByText(/The listing restarted from the first page/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Load more symbols' })).toHaveFocus();
+    expect(count(list)).toBe(100);
+    expect(panel).toBeInTheDocument();
+  });
+
+  it('puts the focus on the notice when a restart leaves nothing more to load', async () => {
+    const server = many();
+    const { user } = open(q({ repo: REPO, path: 'many.rs' }), server);
+    await tiles('Symbols in many.rs');
+    await press(user, 'Show 40 more of 100');
+    server.instead = (tool, args) => {
+      if (tool !== 'symbol' || !args['cursor']) return undefined;
+      const file = server.files['many.rs'];
+      if (file) file.symbols = file.symbols.slice(0, 3);
+      return new ApiError(400, 'cursor_expired', 'The index changed');
+    };
+    await press(user, 'Load more symbols');
+    expect(await screen.findByText(/The listing restarted from the first page/)).toHaveFocus();
+    expect(count(await tiles('Symbols in many.rs'))).toBe(3);
+  });
+
+  it.each([
+    ['a page', undefined],
+    ['the restart of a listing', 'restart'],
+  ])('keeps what it lists when %s fails, and goes on from there', async (_, restart) => {
+    const server = many();
+    const { user } = open(q({ repo: REPO, path: 'many.rs' }), server);
+    const list = await tiles('Symbols in many.rs');
+    await press(user, 'Show 40 more of 100');
+    server.instead = (tool, args) => {
+      if (tool !== 'symbol') return undefined;
+      return args['cursor'] && restart
+        ? new ApiError(400, 'cursor_expired', 'The index changed')
+        : new ApiError(500, 'internal', 'The index is busy');
+    };
+    await press(user, 'Load more symbols');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The index is busy');
+    expect(count(list)).toBe(100);
+    server.instead = () => undefined;
+    await press(user, 'Try again');
+    await waitFor(() => expect(count(list)).toBe(TILES * 2));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.body).not.toHaveFocus();
+  });
+
+  describe('a directory the server cuts', () => {
+    const children = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        node: `${REPO}/gen/f${String(i).padStart(3, '0')}.rs`,
+        kind: 'file',
+        files: 1,
+        bytes: 1,
+      }));
+    /** 40 files at first; what a larger question answers is the test's. */
+    const cutAt40 = (rest: () => unknown) => {
+      const server = codeServer();
+      server.instead = (tool, args) => {
+        if (tool !== 'map') return undefined;
+        if (Number(args['budget_tokens']) > 8000) return rest();
+        return { node: `${REPO}/gen`, children: children(40), notes: [], truncated: true };
+      };
+      return server;
+    };
+
+    it('keeps its tiles and the button while more is on its way, then goes on to the first', async () => {
+      let answer = () => {};
+      const held = new Promise((resolve) => {
+        answer = () => resolve({ children: children(55), notes: [], truncated: false });
+      });
+      const { user } = open(
+        q({ repo: REPO, path: 'gen' }),
+        cutAt40(() => held),
+      );
+      const list = await tiles('In gen');
+      await press(user, 'Load more');
+      const button = await screen.findByRole('button', { name: 'Loading more…' });
+      expect(button).toHaveFocus();
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.queryByText(/lists no more/)).toBeNull();
+      expect(count(list)).toBe(40);
+      answer();
+      await waitFor(() => expect(count(list)).toBe(55));
+      expect(within(list).getAllByRole('button')[40]).toHaveFocus();
+      expect(screen.queryByText(/lists no more/)).toBeNull();
+    });
+
+    it('keeps its tiles when more cannot be had, and says when the server has told all', async () => {
+      let fails = true;
+      const rest = () =>
+        fails
+          ? new ApiError(500, 'internal', 'The index is busy')
+          : { children: children(50), notes: [], truncated: true };
+      const { user } = open(q({ repo: REPO, path: 'gen' }), cutAt40(rest));
+      const list = await tiles('In gen');
+      await press(user, 'Load more');
+      expect(await screen.findByRole('alert')).toHaveTextContent('The index is busy');
+      expect(count(list)).toBe(40);
+      fails = false;
+      await press(user, 'Try again');
+      await waitFor(() => expect(count(list)).toBe(50));
+      expect(screen.getByText(/lists no more of this directory at once/)).toBeVisible();
+    });
   });
 
   it('goes up from a symbol the outline has not come to, to its tile', async () => {
@@ -661,5 +764,12 @@ describe('a large index', () => {
         .getAllByRole('button')
         .map((b) => b.title),
     ).toEqual([REPO]);
+    // A list that got short keeps the field that filters it.
+    server.waiting = [];
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(() => expect(screen.queryByText(/The map has room/)).toBeNull());
+    expect(screen.getByRole('searchbox', { name: 'Filter repositories by name' })).toBeVisible();
   });
 });

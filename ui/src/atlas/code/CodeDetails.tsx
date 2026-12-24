@@ -274,7 +274,12 @@ function References({
   );
   return (
     <Section title="References in the code">
-      {list.error ? <ServerError error={list.error} onRetry={list.reload} /> : null}
+      {list.error ? (
+        <ServerError
+          error={list.error}
+          onRetry={list.items.length > 0 ? list.loadMore : list.reload}
+        />
+      ) : null}
       {list.loading ? <LoadingState label="Loading the references" lines={2} /> : null}
       {list.restarted && !list.loading ? <Restarted /> : null}
       {mine.length > 0 ? (

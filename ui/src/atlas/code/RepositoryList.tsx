@@ -74,7 +74,7 @@ export function RepositoryList({
           exograph.toml, and its code can be explored here.
         </p>
       ) : null}
-      {list.length > FIRST ? (
+      {list.length > FIRST || filter !== '' ? (
         <div className="px-3 pb-1">
           <label htmlFor={filterId} className="sr-only">
             Filter repositories by name

@@ -27,7 +27,7 @@ import {
   type CodePlace,
 } from './place';
 import { Restarted } from './Restarted';
-import { Tiles, type Tile } from './Tiles';
+import { Tiles, type More, type Tile } from './Tiles';
 
 /** What `map` may answer with at first, in tokens (four bytes each), and at most. */
 const MAP_BUDGET = 8000;
@@ -186,16 +186,12 @@ function Level(props: LevelProps) {
   // A symbol is in a file. Of a path alone, `map` says whether it is a directory: it
   // refuses a file, naming its argument.
   const [startedInFile] = useState(place.symbol !== null);
-  const [budget, setBudget] = useState(MAP_BUDGET);
-  const map = useToolQuery(
-    'map',
-    startedInFile
-      ? null
-      : {
-          node: container.path === null ? container.repo : `${container.repo}/${container.path}`,
-          budget_tokens: budget,
-        },
-  );
+  const node = container.path === null ? container.repo : `${container.repo}/${container.path}`;
+  const map = useToolQuery('map', startedInFile ? null : { node, budget_tokens: MAP_BUDGET });
+  // The rest of a long directory is a question of its own: what is shown stays while it is
+  // on its way, and when it fails.
+  const [wantsRest, setWantsRest] = useState(false);
+  const rest = useToolQuery('map', wantsRest ? { node, budget_tokens: MAP_BUDGET_MAX } : null);
   const links: Links = useToolQuery('links', {
     repo: container.repo,
     ...(container.path === null ? {} : { path: container.path }),
@@ -205,6 +201,7 @@ function Level(props: LevelProps) {
   });
   useMemoryRefresh(() => {
     map.refresh();
+    rest.refresh();
     links.refresh();
   });
   const anchors = useMemo(() => anchorsOf(links.data?.edges), [links.data]);
@@ -214,30 +211,26 @@ function Level(props: LevelProps) {
   }
   if (map.error) return <Failure error={map.error} onRetry={map.reload} onClose={onClose} />;
   if (!map.data) return <Waiting />;
+  const answer = rest.data ?? map.data;
   return (
     <DirectoryLevel
       {...props}
-      items={map.data.children}
+      items={answer.children}
       links={links}
       anchors={anchors}
-      after={
-        !map.data.truncated ? null : budget < MAP_BUDGET_MAX ? (
-          <Button
-            className="self-start"
-            aria-disabled={map.loading || undefined}
-            onClick={() => {
-              setBudget(MAP_BUDGET_MAX);
-            }}
-          >
-            {map.loading ? 'Loading more…' : 'Load more'}
-          </Button>
-        ) : (
-          <p className="text-sm text-fg-muted">
-            The server lists no more of this directory at once. Find code opens the other files that
-            have text by path.
-          </p>
-        )
+      notice={rest.error ? <ServerError error={rest.error} onRetry={rest.reload} /> : null}
+      more={
+        map.data.truncated && !rest.data && !rest.error
+          ? {
+              label: 'Load more',
+              loading: rest.loading,
+              load: () => {
+                setWantsRest(true);
+              },
+            }
+          : null
       }
+      cut={answer.truncated && rest.data !== undefined}
     />
   );
 }
@@ -248,13 +241,18 @@ function DirectoryLevel({
   items,
   links,
   anchors,
-  after,
+  notice,
+  more,
+  cut,
   onOpen,
 }: LevelProps & {
   items: readonly MapChild[];
   links: Links;
   anchors: readonly Anchor[];
-  after: ReactNode;
+  notice: ReactNode;
+  more: More | null;
+  /** The server has told of all it will at once, and there is more. */
+  cut: boolean;
 }) {
   const tiles = useMemo(() => {
     const at = container.repo.length + 1;
@@ -281,6 +279,7 @@ function DirectoryLevel({
   const what = container.path === null ? 'Repository' : 'Directory';
   return (
     <Frame
+      notice={notice}
       canvas={
         tiles.length === 0 ? (
           <EmptyState icon={<KindIcon kind="repo" />} title="No files here">
@@ -298,14 +297,22 @@ function DirectoryLevel({
             onOpen={(path) => {
               onOpen({ ...container, path });
             }}
-            after={after}
+            more={more}
+            after={
+              cut ? (
+                <p className="text-sm text-fg-muted">
+                  The server lists no more of this directory at once. Find code opens the other
+                  files that have text by path.
+                </p>
+              ) : null
+            }
           />
         )
       }
       details={
         <PlaceDetails
           title={container.path ?? container.repo}
-          kind={after ? what : `${what}, ${filesText(files)}`}
+          kind={more || cut ? what : `${what}, ${filesText(files)}`}
           links={links}
         />
       }
@@ -408,14 +415,19 @@ function FileLevel({
   if (list.error && list.items.length === 0) {
     return <Failure error={list.error} onRetry={list.reload} onClose={onClose} />;
   }
-  if (list.loading && !list.restarted) return <Waiting />;
+  if (list.loading && list.items.length === 0) return <Waiting />;
   return (
     <Frame
-      notice={list.restarted && !list.loading ? <Restarted /> : null}
+      // Trying a page again goes on from the last one: the place in the listing is kept.
+      notice={
+        list.error ? (
+          <ServerError error={list.error} onRetry={list.loadMore} />
+        ) : list.restarted && !list.loading ? (
+          <Restarted />
+        ) : null
+      }
       canvas={
-        list.loading ? (
-          <Waiting />
-        ) : tiles.length === 0 ? (
+        tiles.length === 0 ? (
           <EmptyState icon={<KindIcon kind="file" />} title="No symbols in this file">
             The index found no function, type or other definition in it. Its text is in the details.
           </EmptyState>
@@ -430,18 +442,14 @@ function FileLevel({
               const chosen = symbols[tiles.findIndex((t) => t.key === key)];
               if (chosen) onOpen(placeOfDefinition(chosen.loc));
             }}
-            after={
-              list.error ? (
-                <ServerError error={list.error} onRetry={list.reload} />
-              ) : list.more ? (
-                <Button
-                  className="self-start"
-                  aria-disabled={list.loadingMore || undefined}
-                  onClick={list.loadMore}
-                >
-                  {list.loadingMore ? 'Loading more…' : 'Load more symbols'}
-                </Button>
-              ) : null
+            more={
+              list.more
+                ? {
+                    label: 'Load more symbols',
+                    loading: list.loadingMore || list.loading,
+                    load: list.loadMore,
+                  }
+                : null
             }
           />
         )
@@ -477,9 +485,23 @@ function Frame({
   details: ReactNode;
   status?: string;
 }) {
+  // A notice that goes, with its Try again, leaves the focus where the listing is.
+  const listing = useRef<HTMLDivElement>(null);
+  const noticed = Boolean(notice);
+  const had = useRef(noticed);
+  useEffect(() => {
+    if (had.current && !noticed && document.activeElement === document.body) {
+      listing.current?.focus({ preventScroll: true });
+    }
+    had.current = noticed;
+  }, [noticed]);
   return (
     <div className="relative flex min-h-0 flex-1 max-[1100px]:flex-col max-[1100px]:overflow-y-auto">
-      <div className="min-w-0 flex-1 overflow-y-auto max-[1100px]:flex-none max-[1100px]:overflow-visible">
+      <div
+        ref={listing}
+        tabIndex={-1}
+        className="min-w-0 flex-1 overflow-y-auto max-[1100px]:flex-none max-[1100px]:overflow-visible"
+      >
         {notice ? <div className="px-4 pt-4">{notice}</div> : null}
         {canvas}
       </div>

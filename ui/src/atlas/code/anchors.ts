@@ -71,7 +71,10 @@ export function linesOfSymbol(
   citedBy: readonly NoteLoc[],
 ): LinkedLine[] {
   const lines = new Map<string, LinkedLine>();
-  const byLine = new Map(anchors.map((a) => [lineKey(a.from), a]));
+  // Of a line with several anchors, one that names another symbol is not why it is here.
+  const byLine = new Map(
+    anchors.filter((a) => a.to.symbol === undefined).map((a) => [lineKey(a.from), a]),
+  );
   for (const anchor of anchors) {
     if (pointsAt(anchor, loc)) lines.set(lineKey(anchor.from), { loc: anchor.from, anchor });
   }
