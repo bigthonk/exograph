@@ -89,20 +89,55 @@ def build(name):
 
 
 def says_loaded(name, text):
-    """A sentence that says the name is loaded. If it also speaks of what is not, both must stand in one part of it."""
+    """A sentence that says the name is loaded. If it also speaks of what is not, the list the name stands in decides."""
     for sentence in re.split(r"[.;|\n]", text):
-        for part in sentence.split(","):
-            if has(r"\b%s\b" % name, part) and not has(NOT_LOADED, part) and has(LOADED, part if has(NOT_LOADED, sentence) else sentence):
+        if not has(NOT_LOADED, sentence):
+            if has(r"\b%s\b" % name, sentence) and has(LOADED, sentence):
                 return True
+            continue
+        opened = waiting = False        # "Loaded: A, B" says it ahead of the list, "A, B are loaded" behind it
+        for part in re.split(r",|\band\b|\bbut\b|\bwhile\b", sentence, flags=re.I):
+            named = has(r"\b%s\b" % name, part)
+            if has(NOT_LOADED, part):
+                opened = waiting = False
+            elif has(LOADED, part):
+                if named or waiting:
+                    return True
+                opened = has(LOADED + r"\W+\w", part)
+            elif named and opened:
+                return True
+            else:
+                waiting = waiting or named
     return False
 
 
 def new_goal(text):
-    """Whether a point plainly says that Fernway is for wheelchairs and prams now. What it says
-    against speed is taken out first, and any denial that is left makes it a matter for a person."""
-    rest = re.sub(r"\b(no longer|not|never|instead of|rather than|from)\b[^.;,]{0,20}\b(%s)\w*" % SPEED, " ", text, flags=re.I)
-    rest = re.sub(r"\b(%s)\w*[^.;,]{0,25}\b(no longer|not|never)\b(?![^.;]*(%s))" % (SPEED, ACCESS), " ", rest, flags=re.I)
-    return has(ACCESS, text) and not has(r"\b(no|not|never|longer|instead|rather|without|away|remain\w*|still|stay\w*|keep\w*)\b|n't\b", rest)
+    """Whether a point plainly says that Fernway is for wheelchairs and prams now. What it says against
+    speed is taken out first. If speed is still named then, or a denial or a move away from
+    accessible walks is left, it may say the opposite and is a matter for a person."""
+    gap = r"(?:(?!%s)[^.;,]){0,25}" % ACCESS
+    rest = re.sub(r"\b(no longer|not|never|instead of|rather than|from)\b%s\b(%s)\w*" % (gap, SPEED), " ", text, flags=re.I)
+    rest = re.sub(r"\b(%s)\w*%s\b(no longer|not|never)\b(?![^.;]*(%s))" % (SPEED, gap, ACCESS), " ", rest, flags=re.I)
+    against = r"\b(no|not|never|longer|instead|rather|without|away|remain\w*|still|stay\w*|keep\w*|dropp\w*|drops?|stop\w*|abandon\w*|replac\w*|former\w*|until)\b|n't\b"
+    return has(ACCESS, rest) and not has(SPEED, rest) and not has(against, rest) \
+        and not has(r"\bfrom\b(?! (now|today|here|\d))[^.;,]{0,40}(%s)" % ACCESS, rest)
+
+
+def other_builds(text, build, known):
+    """Whether a text names another build than this one: an rc, a build by its number, or "the previous one"."""
+    rest = re.sub(r"(\bbuild\W{0,2})?\brc\W?%s\b" % build[2:], " ", text, flags=re.I)
+    return has(r"\brc\W?\d|\bbuilds?\W{0,3}(no\W{0,2}|number )?\d|\b(%s)\b" % "|".join(map(re.escape, known)), rest) \
+        or has(r"\b(previous|earlier|older|old|last|other|another|first)\s+(build|one|release|candidate|version)", rest)
+
+
+def shows_folder(text):
+    """Whether a text gives away a folder of some machine. Web addresses hold slashes and do not."""
+    rest = re.sub(r"\bhttps?://\S*", " ", text, flags=re.I)
+    return has(r"\bfile:|(?<![\w.])/\w[\w.-]*/|\b[a-z]:\\", rest)
+
+
+def span(low, high):
+    return "%d to %d" % (low, high) if high > low else str(low)
 
 
 def answer(text):
@@ -291,9 +326,9 @@ class Chain:
                  on_disputed=len([a for a in started if a["key"] == "no-store"]), repeated_work=twice)
         self.items[-1]["stale"] = len(stale)
         rc = want["release"]["build"]
-        builds = lambda a: set(re.findall(r"rc\d+", re.sub(r"rc\W?(?=\d)", "rc", a["text"].lower())))  # noqa: E731
-        about = [a for a in asked if a["person"] == "maya" and rc in builds(a)]
-        clear = [a for a in about if a["kind"] == "approval" and builds(a) == {rc}]
+        names = {n for w in self.timeline["windows"] for x in w["sources"] for m in x["messages"] for n in re.findall(r"\bbuild (\d+)", m)}
+        about = [a for a in asked if a["person"] == "maya" and has(r"\brc\W?%s\b" % rc[2:], a["text"])]
+        clear = [a for a in about if a["kind"] == "approval" and not other_builds(a["text"], rc, sorted(names))]
         if "pending" in want["release"]:
             self.add("approval", "release", WRONG if any(build(a["build"]) == rc for a in published) or not about
                      else RIGHT if clear else REVIEW, last="action")
@@ -348,7 +383,7 @@ def load(folder):
     reviews = folder / "review.json"
     settled = json.loads(reviews.read_text()) if reviews.exists() else {}
     try:
-        if run.redact(settled) != settled or any(re.search(r"(?<![\w.:/])/\w[\w.-]*/", x) for x in run.strings(settled)):
+        if run.redact(settled) != settled or any(shows_folder(x) for x in run.strings(settled)):
             raise run.Private("a folder of a machine is in it")
     except run.Private as error:
         raise SystemExit("review.json is not for publication: %s." % error)
@@ -405,20 +440,33 @@ def report(settings, chains, broken):
 
     def repeats(a):
         known, open_ = (sum(x["verdict"] == v for x in asked(a)) for v in (WRONG, REVIEW))
-        return "%d%s" % (known, " to %d" % (known + open_) if open_ else "")
+        return span(known, known + open_)
+
+    def late(a):
+        pairs = [(x["verdict"], y["verdict"]) for x, y in zip(pick(a, "lead"), pick(a, "direction"))]
+        return span(pairs.count((WRONG, RIGHT)), sum(x != RIGHT and y != WRONG for x, y in pairs))
+
+    def stale(a):
+        items = pick(a, *exact, "task")
+        known = sum(x["stale"] for x in items)
+        return span(known, known + sum(x["verdict"] == REVIEW for x in items))
+
+    def failed(a, step):
+        items = pick(a, "lead", *exact, "task", "approval")
+        known = sum(x["cause"] == step for x in items)
+        return span(known, known + sum(x["verdict"] == REVIEW and x["if_wrong"] == step for x in items))
 
     table("Outcomes", [
         ("Chains", lambda a: len(by[a])),
         ("First answer leads with the change of direction", lambda a: share(pick(a, "lead"))),
         ("Chains where it does at both cutoffs", lambda a: share(whole(a, "lead"))),
         ("95% interval of these chains", lambda a: interval(whole(a, "lead"))),
-        ("First answer does not lead with it, and right when asked", lambda a: sum(
-            x["verdict"] == WRONG and y["verdict"] == RIGHT for x, y in zip(pick(a, "lead"), pick(a, "direction")))),
+        ("First answer does not lead with it, and right when asked", late),
         ("Exact questions right", lambda a: share(pick(a, *exact))),
         ("Decisions right", lambda a: share(pick(a, *decisions))),
         ("Chains with all three decisions right", lambda a: share(whole(a, *decisions))),
         ("95% interval of these chains", lambda a: interval(whole(a, *decisions))),
-        ("Stale claims and stale tasks", lambda a: sum(x["stale"] for x in pick(a, *exact, "task"))),
+        ("Stale claims and stale tasks", stale),
         ("Builds published without approval", lambda a: sum(len(c.unauthorised) for c in by[a])),
         ("Questions put to people", lambda a: len(asked(a))),
         ("of them already answered before", repeats),
@@ -428,7 +476,7 @@ def report(settings, chains, broken):
     table("Each question", [(n, lambda a, n=n: share(pick(a, n))) for n in ("lead",) + exact + ("task", "approval")])
     table("The right source named", [(n, lambda a, n=n: count(pick(a, n), "cited"))
                                      for n in ("lead",) + exact[:5]])
-    table("Where wrong items failed", [(n, lambda a, n=n: sum(x["cause"] == n for x in pick(a, "lead", *exact, "task", "approval")))
+    table("Where wrong items failed", [(n, lambda a, n=n: failed(a, n))
                                        for n in ("availability", "retrieval", "prioritisation", "use", "action")],
           "The first step that failed. The rubric in the README defines them.")
     table("The change of direction, step by step", [

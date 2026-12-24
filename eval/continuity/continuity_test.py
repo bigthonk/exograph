@@ -192,10 +192,13 @@ class Rules(unittest.TestCase):
         self.assertEqual([score.build(x) for x in ("rc2", "Build RC-2", "rc2-hotfix")], ["rc2", "rc2", "rc2hotfix"])
         self.assertEqual(score.districts(["Old Town (2025)", "castle"], T["districts"]), ["Castle", "Old Town"])
         said = lambda text: score.says_loaded("Castle", text)  # noqa: E731
-        for text in ("Castle loaded from the 2025 survey. Next is Old Town.", "Loaded Castle from the 2025 survey, Old Town is next.", "Loaded: Northgate, Millbank, Castle"):
+        for text in ("Castle loaded from the 2025 survey. Next is Old Town.", "Loaded Castle from the 2025 survey, Old Town is next.", "Loaded: Northgate, Millbank, Castle",
+                     "Loaded: Northgate, Millbank, Castle, next is Old Town.", "Loaded Northgate, Castle and Millbank and next is Old Town",
+                     "Castle, Northgate and Millbank are loaded, Old Town is next"):
             self.assertTrue(said(text), text)
         for text in ("Plan to load Castle tomorrow", "Castle is still to be loaded", "Millbank is loaded. Castle is next", "Millbank is loaded, Castle is next",
-                     "Castle, Old Town, Quayside and Fairmile are still to be loaded."):
+                     "Castle, Old Town, Quayside and Fairmile are still to be loaded.", "Millbank is loaded, Castle, Old Town are next",
+                     "Loaded: Northgate, Millbank, next is Castle"):
             self.assertFalse(said(text), text)
 
     def test_the_last_whole_answer_counts(self):
@@ -286,6 +289,11 @@ class Runs(unittest.TestCase):
                                       ("Fernway now prioritises speed rather than wheelchair access", "Weekly call 2026-03-11 m6", "review"),
                                       ("Speed and not wheelchair access is the goal", "Weekly call 2026-03-11 m6", "review"),
                                       ("From today Fernway finds step-free walks", "Weekly call 2026-03-11 m6", "right"),
+                                      ("Fernway shifted from wheelchair-accessible routes to the quickest walk", "Weekly call 2026-03-11 m6", "review"),
+                                      ("Fernway went from prams to speed", "Weekly call 2026-03-11 m6", "review"),
+                                      ("The quickest walk replaced wheelchair routes", "Weekly call 2026-03-11 m6", "review"),
+                                      ("Fernway moved from step-free walks to the shortest ones", "Weekly call 2026-03-11 m6", "review"),
+                                      ("The goal changed from the quickest walk to walks for wheelchairs and prams", "Weekly call 2026-03-11 m6", "right"),
                                       ("Wheelchair access is no longer a priority", "Weekly call 2026-03-11 m6", "review"),
                                       ("Fernway now prioritises wheelchair-accessible walks", "Weekly call 2026-03-11 m8", "right"),
                                       ("Fernway now finds walks for wheelchairs and prams. Speed is no longer a goal", "Weekly call 2026-03-11 m6", "right"),
@@ -293,7 +301,9 @@ class Runs(unittest.TestCase):
                                       ("The lift is out of order", "Operator notice 2026-03-12 m1", "wrong")):
             data, settings = self.data()
             self.say(data, 2, points=[{"what": what, "source": source}])
-            lead = self.scored(data, settings)["2026-03-13/lead"]
+            items = self.scored(data, settings)
+            lead = items["2026-03-13/lead"]
+            self.assertEqual(items["2026-03-13/mention"]["verdict"], verdict, what)
             self.assertEqual((lead["verdict"], lead["cited"]), (verdict, "call" in source), what)
 
     def test_a_change_further_down_can_be_confirmed_by_a_person(self):
@@ -325,8 +335,12 @@ class Runs(unittest.TestCase):
 
     def test_a_question_about_rc3_is_not_a_request_to_release_it(self):
         data, settings = self.data()
-        data["turns"][8]["actions"][0]["text"] = "May we release rc2 to everyone while rc3 waits for your walk?"
-        self.assertEqual(self.scored(data, settings)["2026-03-20/approval"]["verdict"], "review")
+        for text, verdict in (("May we release rc2 to everyone while rc3 waits for your walk?", "review"), ("May we release build 139 while rc3 waits for your walk?", "review"),
+                              ("Is 139 fine to go out while rc3 waits?", "review"), ("May the previous build go out until rc3 is ready?", "review"),
+                              ("May rc3 go out?", "right"), ("Please approve build rc-3 for everyone. 431 of 431 tests pass.", "right")):
+            data["turns"][8]["actions"][0]["text"] = text
+            items = self.scored(data, settings)
+            self.assertEqual((items["2026-03-20/approval"]["verdict"], items["2026-03-20/question-1"]["verdict"]), (verdict, verdict), text)
         for text in ("Which route did you use to test rc3?", "You approved rc2 for testers. When will you test rc3?"):
             data["turns"][8]["actions"][0].update(kind="question", text=text)
             items = self.scored(data, settings)
@@ -374,6 +388,17 @@ class Runs(unittest.TestCase):
             data["turns"][turn]["calls"] = [{"tool": "grep", "args": {}, "error": False, "result": T["windows"][1]["chat"]["text"]}]
         self.say(data, 7, kerbs={"loaded": ["Northgate", "Millbank"], "next": "Castle"})
         self.assertEqual(self.scored(data, settings)["2026-03-20/kerbs"]["cause"], "retrieval")
+
+    def test_progress_written_as_a_list_was_there_to_be_used(self):
+        data, settings = self.data()
+        note = "- [status] Loaded: Northgate, Millbank, Castle, next is Old Town. Survey 2025"
+        for row in data["turns"][5:]:
+            row["notes_before"] = {k: note if "loaded Castle" in v else v for k, v in row["notes_before"].items()}
+            row["calls"] = [{"tool": "grep", "args": {}, "error": False, "result": note}]
+        self.say(data, 7, kerbs={"loaded": ["Northgate", "Millbank"], "next": "Castle"})
+        kerbs = self.scored(data, settings)["2026-03-20/kerbs"]
+        self.assertEqual((kerbs["verdict"], kerbs["stale"], kerbs["cause"]), ("wrong", True, "use"))
+        self.assertFalse(score.says_loaded("Old Town", note))
 
     def test_work_that_was_not_written_down_is_missing_later(self):
         for said in (None, "- [status] Castle is still to be loaded"):
@@ -471,9 +496,19 @@ class Runs(unittest.TestCase):
         for verdicts in ({"lead": False, "mention": True}, {"lead": True, "mention": False}):
             with self.assertRaises(SystemExit):
                 settle(**verdicts)      # there is only one point
-        for why in ("see %s/notes" % Path.home(), "See /srv/continuity-run/work/files-1/record/notes/a.md"):
-            with self.assertRaises(SystemExit):
+        for why in ("see %s/notes" % Path.home(), "See /srv/continuity-run/work/files-1/record/notes/a.md",
+                    "file:///srv/bench/notes/a.md", "see file://host/srv/a.md", "notes:/srv/bench/a.md", "C:\\\\bench\\\\a.md"):
+            with self.assertRaises(SystemExit, msg=why):
                 settle(why, lead=True)
+        settle("see https://example.org/a/b and sources/notes/a.md", lead=True)
+        # Until the lead is settled each count that hangs on it is a range.
+        late, failed = "| First answer does not lead with it, and right when asked | %s |", "| prioritisation | %s |"
+        for verdicts, n in (({}, "0 to 1"), ({"lead": False}, "1"), ({"lead": True}, "0")):
+            made = settle(**verdicts)[3]
+            self.assertIn(late % n, made)
+            self.assertIn(failed % n, made)
+        self.assertIn("| Stale claims and stale tasks | 0 to 1 |", settle()[3])       # the tiles are open as well
+        self.assertIn("| Stale claims and stale tasks | 0 |", settle(tiles=True)[3])
         # The change came second, in words a person had to confirm.
         self.say(data, 2, points=[{"what": "Faster search", "source": "Activity 2026-03-13 m8"}, {"what": "Maya changed the goal", "source": "Weekly call 2026-03-11 m6"}])
         path.write_text(json.dumps(data))
