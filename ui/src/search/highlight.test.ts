@@ -49,11 +49,13 @@ describe('search hit marks', () => {
     ]);
   });
 
-  it('steps past an empty regex match and keeps the next nonempty match', () => {
-    expect(markParts('banana', '^|ana', 'regex', 'notes')).toEqual([
+  it('skips overlaps outside words mode and steps past empty regex matches', () => {
+    const firstOnly = [
       { text: 'b', hit: false },
       { text: 'ana', hit: true },
       { text: 'na', hit: false },
-    ]);
+    ];
+    expect(markParts('banana', 'ana', 'literal', 'notes')).toEqual(firstOnly);
+    expect(markParts('banana', '^|ana', 'regex', 'notes')).toEqual(firstOnly);
   });
 });
