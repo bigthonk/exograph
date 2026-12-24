@@ -8,7 +8,7 @@ database does, and ranks by shared words where Letta ranks by embedding distance
 tests put a scripted model in place of the API, so they check the path from a Letta result to a
 scored row, and say nothing about how well Letta does.
 """
-import contextlib, io, json, os, re, socket, sys, tempfile, threading, unittest, urllib.parse, warnings
+import contextlib, io, json, os, re, socket, subprocess, sys, tempfile, threading, unittest, urllib.parse, warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
@@ -39,6 +39,7 @@ class FakeLetta(ThreadingHTTPServer):
         self.archives, self.agents, self.seen = {}, {}, []
         self.fail_batch_after = None  # refuse passage batches after this many
         self.on_create = lambda: None  # called before an archive or agent is made
+        self.redirect_to = None  # answer everything with a redirect
         self.url = "http://127.0.0.1:%d" % self.server_address[1]
         threading.Thread(target=self.serve_forever, args=(0.01,), daemon=True).start()
 
@@ -53,7 +54,12 @@ class FakeLetta(ThreadingHTTPServer):
             return 200, [{"name": SCHEMA["name"], "json_schema": SCHEMA}] if q("name") == SCHEMA["name"] else []
         for kind, store in (("archives", self.archives), ("agents", self.agents)):
             if path == "/v1/%s/" % kind and method == "GET":
-                return 200, [x for x in store.values() if q("name") in (None, x["name"])]
+                found = [x for x in store.values() if q("name") in (None, x["name"])]
+                if q("agent_id"):
+                    if q("agent_id") not in self.agents:
+                        return 404, {"detail": "Agent not found"}
+                    found = [x for x in found if x["id"] == self.agents[q("agent_id")]["archive"]]
+                return 200, found
             if path == "/v1/%s/" % kind and method == "POST":
                 self.on_create()
                 x = dict(body, id=self.new(kind[:-1]), passages=[], archive=None)
@@ -118,7 +124,9 @@ class Handler(BaseHTTPRequestHandler):
                 status, out = self.server.answer(self.command, url.path, urllib.parse.parse_qs(url.query),
                                                  json.loads(raw) if raw else None)
             data = b"" if status == 204 else json.dumps(out).encode()
-        self.send_response(status)
+        self.send_response(302 if self.server.redirect_to else status)
+        if self.server.redirect_to:
+            self.send_header("Location", self.server.redirect_to + self.path)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -234,10 +242,34 @@ class Prerequisites(Case):
         self.refused("refused the password", letta_password_file=None)
         self.refused("cannot read the Letta password file", letta_password_file=self.pw + "-missing")
 
-    def test_a_deleted_agent(self):
+    def test_a_deleted_agent_or_one_that_holds_another_archive(self):
         self.seed()
-        self.server.agents.clear()
+        mine, theirs = [self.state()["agents"][system_letta.reach_key(sorted(reach.reach(ORG, [who])))] for who in ("bo", "ana")]
+        self.server.agents[mine["agent_id"]]["archive"] = theirs["archive_id"]
+        self.refused("no longer holds the archive it was given", "bo")
+        self.open("ana")
+        del self.server.agents[theirs["agent_id"]]
         self.refused("the seeded agent is gone")
+
+    def test_the_password_goes_to_the_named_server_only(self):
+        self.seed()
+        other = FakeLetta()
+        self.addCleanup(other.server_close)
+        self.addCleanup(other.shutdown)
+        env = {k: v for k, v in os.environ.items() if k.lower() != "no_proxy"}  # read once, at import
+        subprocess.run([sys.executable, "-B", "-c", "import sys, system_letta; system_letta.Client(*sys.argv[1:]).check()",
+                        self.server.url, self.pw], env=dict(env, http_proxy=other.url), cwd=HERE, check=True)
+        self.server.redirect_to = other.url
+        self.refused("Letta HTTP 302")
+        self.assertEqual(other.seen, [])
+
+    def test_a_server_error_does_not_quote_the_server(self):
+        self.seed()
+        letta = self.open("ana")
+        with mock.patch.object(self.server, "answer", lambda *a: (500, {"detail": "/srv/secret/path.py"})):
+            with self.assertRaisesRegex(LettaError, "HTTP 500") as got:
+                letta.call("archival_memory_search", {"query": "Tern"})
+        self.assertNotIn("secret", str(got.exception))
 
     def test_an_org_that_changed_after_the_seeding(self):
         self.seed()
@@ -299,6 +331,28 @@ class Isolation(Case):
         self.seed()
         self.assertEqual(recorded, [set(self.state()["agents"])] * (2 * len(self.state()["agents"])))
 
+    def test_a_second_seeding_started_at_the_same_time_creates_nothing(self):
+        first = json.dumps({"run_id": "first"})
+        check = system_letta.Client.check
+
+        def slow_check(client):  # the other seeding records itself while this one waits
+            check(client)
+            self.write(system_letta.STATE, first)
+        with mock.patch.object(system_letta.Client, "check", slow_check), \
+                self.assertRaisesRegex(SystemExit, "another seeding"):
+            self.seed()
+        self.assertEqual((self.server.archives, self.server.agents, self.state()), ({}, {}, {"run_id": "first"}))
+
+    def test_reset_goes_by_the_recorded_ids(self):
+        self.seed()
+        entry = self.state()["agents"][system_letta.reach_key(["org", "person/bo", "agent/loner"])]
+        name = self.server.agents.pop(entry["agent_id"])["name"]
+        self.server.answer("POST", "/v1/agents/", {}, {"name": name})  # somebody took the name
+        self.server.archives[entry["archive_id"]]["name"] = "renamed"
+        self.reset()
+        self.assertEqual(self.server.archives, {})
+        self.assertEqual([a["name"] for a in self.server.agents.values()], [name])
+
     def test_a_reset_that_cannot_reach_the_server_keeps_the_record_of_the_run(self):
         self.seed()
         state = dict(self.state(), url="http://127.0.0.1:9")
@@ -358,20 +412,58 @@ class Seeding(Case):
         self.assertEqual(ask(), [EVENTS[0]["text"], EVENTS[5]["text"]])
         self.assertNotIn(EVENTS[5]["text"], ask(end_datetime="2026-09-01"))
 
+    def test_the_digest_is_of_the_bytes_that_were_seeded(self):
+        check = system_letta.Client.check
+
+        def slow_check(client):  # org.json is edited while the seeder waits for the server
+            check(client)
+            self.write("org.json", json.dumps({"org": ORG, "events": EVENTS[:1]}))
+        with mock.patch.object(system_letta.Client, "check", slow_check):
+            self.seed()
+        with self.assertRaisesRegex(LettaError, "org.json changed"):
+            self.open("ana")
+
+    def test_every_search_argument_reaches_letta(self):
+        self.seed()
+        letta = self.open("ana")
+        ask = lambda **kw: sorted(r["content"][:12] for r in json.loads(letta.call(
+            "archival_memory_search", dict({"query": "Tern launch targeted", "top_k": 50}, **kw))))
+        both = ["written-by:bo", "note:notes/e1.md"]
+        self.assertEqual(ask(tags=both), sorted(EVENTS[i]["text"][:12] for i in (0, 1, 5)))
+        self.assertEqual(ask(tags=both, tag_match_mode="all"), [])
+        self.assertEqual(ask(tags=["written-by:ana", "note:notes/e1.md"], tag_match_mode="all"), [EVENTS[0]["text"][:12]])
+        self.assertEqual(ask(start_datetime="2026-03-01"), [EVENTS[5]["text"][:12]])
+        self.assertEqual(ask(end_datetime="2026-01-05T09:00:00+00:00", tags=["category:fact"]), [EVENTS[0]["text"][:12]])
+        self.assertEqual(ask(tags=["note:notes/e4.md"], top_k=1), [])  # cut first, then filtered
+
     def test_events_of_one_day_keep_their_order(self):
         times = [p["created_at"] for _, p in seed_letta.passages({"org": ORG, "events": EVENTS})][-6:-4]
         self.assertEqual(times, ["2026-01-05T09:00:00+00:00", "2026-01-05T09:01:00+00:00"])
 
-    def test_set_2_seeds_every_event_once_per_reach_that_holds_its_vault(self):
+    def test_the_whole_of_set_2_is_stored_once_per_reach_that_holds_its_vault(self):
         with open(os.path.join(HERE, "sets", "set2-org.json")) as f:
-            model = json.load(f)
+            self.write("org.json", f.read())
         with open(os.path.join(HERE, "sets", "set2-questions.json")) as f:
+            self.write("questions.json", f.read())
+        self.seed()
+        with open(os.path.join(self.dir, "org.json")) as f:
+            model = json.load(f)
+        with open(os.path.join(self.dir, "questions.json")) as f:
             questions = json.load(f)["questions"]
-        every = seed_letta.passages(model)
-        self.assertEqual(len(every), 529 + len(model["org"]["people"]) + len(model["org"]["agents"]))
-        reaches = {tuple(sorted(reach.reach(model["org"], system_letta.chain_of(q)))) for q in questions}
-        self.assertEqual(len({system_letta.reach_key(r) for r in reaches}), len(reaches))
-        self.assertEqual(len(reaches), 20)
+        members, total = len(model["org"]["people"]) + len(model["org"]["agents"]), 0
+        agents, want = self.state()["agents"], {}
+        for q in questions:
+            vaults = reach.reach(model["org"], system_letta.chain_of(q))
+            want[tuple(sorted(vaults))] = sorted((e["text"], e["date"], e["by"]) for e in model["events"] if e["vault"] in vaults)
+        self.assertEqual((len(agents), len(want)), (20, 20))
+        for a in agents.values():
+            held = self.server.archives[a["archive_id"]]["passages"]
+            by = lambda p: [t[len("written-by:"):] for t in p["tags"] if t.startswith("written-by:")][0]
+            events = sorted((p["text"], p["created_at"][:10], by(p)) for p in held if "organisation" not in p["tags"])
+            self.assertEqual(events, want[tuple(a["vaults"])])
+            self.assertEqual(len(held) - len(events), members if "org" in a["vaults"] else 0)
+            total += len(held)
+        self.assertEqual(total, 8194)
 
 
 def scripted(question_to_answer):

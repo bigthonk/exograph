@@ -107,13 +107,17 @@ The second command spends money on the scoring model and needs approval first. T
 - **Isolation.** Every seeding has a random run id, which names its agents and archives. The
   adapter offers only the search, so a question changes nothing that a later one could see. Use a
   server and database made for the evaluation, never one with personal agents in it.
-- **Reset.** `--reset` deletes exactly the run's agents and archives, checks that they are gone,
-  and works after a seeding that stopped half way. For a full wipe, drop the database.
-- **Missing pieces.** With no server, another version, a refused password, a missing agent or a
-  changed `org.json`, the run stops with the reason before a question is asked.
+- **Reset.** `--reset` deletes the run's agents and archives and no others, checks that they are
+  gone, and works after a seeding that stopped half way. Do not run it while a seeding is still
+  running. For a full wipe, drop the database.
+- **Missing pieces.** Before each question the adapter checks the server, its version, the
+  password, `org.json` and that the asker's agent still holds its own archive. If one is wrong the
+  run stops with the reason. `run.py` saves only at the end, so a server lost half way through
+  loses the answers so far.
 - **No hosted services by accident.** Letta's own free embedding model, `letta/letta-free`, runs
   on Letta's servers. The seeder accepts only a server and an embedding endpoint on this machine,
-  unless another host is named with `--allow-host`.
+  unless another host is named with `--allow-host`. The scripts ignore proxy settings and refuse
+  redirects.
 
 ## Cost estimate
 

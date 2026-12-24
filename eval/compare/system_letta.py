@@ -27,7 +27,8 @@ archives, and no others.
 
 Python standard library only: the letta-client SDK is not needed, and importing this module
 needs no server. A missing server, another version, a refused password, an unseeded run
-directory or a deleted agent raises LettaError before the first question is asked.
+directory, or an agent that is gone or holds another archive raises LettaError when run.py opens
+the system for a question, so before that question is asked.
 
 Settings (run dir settings.json, optional):
   letta_password_file   file holding LETTA_SERVER_PASSWORD, for a server run with --secure
@@ -44,6 +45,16 @@ ARGS = ("query", "tags", "tag_match_mode", "top_k", "start_datetime", "end_datet
 
 class LettaError(RuntimeError):
     """Something this evaluation needs from Letta is missing or refused."""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a):
+        return None  # the redirect is then an HTTPError
+
+
+# Straight to the named host: a proxy from the environment, or a redirect, would take the password
+# and the corpus somewhere else.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
 
 
 class Client:
@@ -65,13 +76,14 @@ class Client:
             headers["Authorization"] = "Bearer " + self.password
         data = None if body is None else json.dumps(body).encode()
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, data, headers, method=method),
-                                        timeout=self.timeout) as r:
+            with OPENER.open(urllib.request.Request(url, data, headers, method=method), timeout=self.timeout) as r:
                 raw = r.read().decode(errors="replace")
         except urllib.error.HTTPError as e:
             text = e.read().decode(errors="replace")[:500]
             if e.code == 401:
                 raise LettaError("Letta refused the password (HTTP 401); set letta_password_file or --password-file")
+            if not 400 <= e.code < 500:  # may quote the server's own files; a 4xx says what to change
+                text = "see the Letta server's log"
             err = LettaError("Letta HTTP %d on %s %s: %s" % (e.code, method, path, text))
             err.status = e.code
             raise err
@@ -109,27 +121,28 @@ def reach_key(vaults):
     return "r-" + hashlib.sha1(",".join(sorted(vaults)).encode()).hexdigest()[:10] if vaults else "r-none"
 
 
-def digest(path):
-    with open(path, "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()
+def read_org(run_dir):
+    """org.json and the digest of the very bytes it was parsed from."""
+    with open(os.path.join(run_dir, "org.json"), "rb") as f:
+        raw = f.read()
+    return json.loads(raw), hashlib.sha256(raw).hexdigest()
 
 
 class Letta:
     def __init__(self, user, cfg):
         run_dir = cfg["run_dir"]
-        path, org_path = os.path.join(run_dir, STATE), os.path.join(run_dir, "org.json")
+        path = os.path.join(run_dir, STATE)
         if not os.path.exists(path):
             raise LettaError("no %s in the run directory; run seed_letta.py first" % STATE)
         with open(path) as f:
             state = json.load(f)
         if not state.get("complete"):
             raise LettaError("the last seeding did not finish; run seed_letta.py --reset, then seed again")
-        if state["org_sha256"] != digest(org_path):
+        model, sha256 = read_org(run_dir)
+        if state["org_sha256"] != sha256:
             raise LettaError("org.json changed since the seeding; run seed_letta.py --reset, then seed again")
-        with open(org_path) as f:
-            org = json.load(f)["org"]
         chain = chain_of({"as": user, "for": cfg.get("acting_for")})
-        vaults = sorted(reach.reach(org, chain))
+        vaults = sorted(reach.reach(model["org"], chain))
         entry = state["agents"].get(reach_key(vaults))
         if entry is None or entry["vaults"] != vaults:
             raise LettaError("no agent was seeded for what %s may read; seed with this question set" % " > ".join(chain))
@@ -137,11 +150,14 @@ class Letta:
         self.client = Client(state["url"], cfg.get("letta_password_file"))
         self.client.check()
         try:
-            self.client.request("GET", "/v1/agents/" + self.agent)
+            held = self.client.request("GET", "/v1/archives/", query={"agent_id": self.agent})
         except LettaError as e:
             if getattr(e, "status", None) != 404:
                 raise
-            raise LettaError("the seeded agent is gone from the Letta server; run seed_letta.py --reset, then seed again")
+            held = []
+        if [a["id"] for a in held] != [entry["archive_id"]]:
+            raise LettaError("the seeded agent is gone, or no longer holds the archive it was given; "
+                             "run seed_letta.py --reset, then seed again")
 
     def tools(self):
         t = self.client.tool()

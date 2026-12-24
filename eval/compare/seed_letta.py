@@ -35,14 +35,15 @@ archive of every reach that includes it.
 
 <run dir>/letta-state.json names the run and everything it is about to create, and is written
 before anything is created, so that --reset also cleans up after a seeding that stopped half way.
-Objects are named exo-eval-<run id>-<reach>; --reset deletes exactly those names.
+Objects are named exo-eval-<run id>-<reach>. --reset deletes the ids that were recorded, and by
+name whatever an interrupted seeding created and did not come to record.
 """
 import argparse, concurrent.futures, json, os, sys, threading, time, urllib.parse, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import reach
-from system_letta import STATE, VERSION, Client, LettaError, chain_of, digest, reach_key
+from system_letta import STATE, VERSION, Client, LettaError, chain_of, reach_key, read_org
 
 LOCAL = ("127.0.0.1", "localhost", "::1", "host.docker.internal")
 BATCH = 100
@@ -121,11 +122,10 @@ def build(client, name, mine, embedding):
 
 
 def seed(run_dir, client, embedding):
-    path, org_path = os.path.join(run_dir, STATE), os.path.join(run_dir, "org.json")
+    path = os.path.join(run_dir, STATE)
     if os.path.exists(path):
         raise LettaError("%s exists: this run directory is seeded, or a seeding stopped half way; run --reset first" % STATE)
-    with open(org_path) as f:
-        model = json.load(f)
+    model, sha256 = read_org(run_dir)
     with open(os.path.join(run_dir, "questions.json")) as f:
         questions = json.load(f)["questions"]
     client.check()
@@ -134,8 +134,12 @@ def seed(run_dir, client, embedding):
         vaults = sorted(reach.reach(model["org"], chain_of(q)))
         reaches[reach_key(vaults)] = vaults
     state = {"complete": False, "run_id": uuid.uuid4().hex[:12], "url": client.url, "letta": VERSION,
-             "embedding": embedding, "org_sha256": digest(org_path), "planned": sorted(reaches), "agents": {}}
-    save(path, state)
+             "embedding": embedding, "org_sha256": sha256, "planned": sorted(reaches), "agents": {}}
+    try:
+        with open(path, "x") as f:  # of two seedings started together, one stops here
+            json.dump(state, f, indent=1)
+    except FileExistsError:
+        raise LettaError("another seeding of this run directory has just started")
     everything, t0 = passages(model), time.time()
     lock, pool = threading.Lock(), concurrent.futures.ThreadPoolExecutor(WORKERS)
 
@@ -163,15 +167,25 @@ def reset(run_dir, client, state):
     client.check()
     deleted = 0
     for key in state["planned"]:
-        name = object_name(state, key)
-        for kind in ("agents", "archives"):  # an agent first: it refers to its archive
-            here = lambda: [x["id"] for x in client.request("GET", "/v1/%s/" % kind, query={"name": name})
+        name, entry = object_name(state, key), state["agents"].get(key)
+        for kind, field in (("agents", "agent_id"), ("archives", "archive_id")):  # an agent refers to its archive
+
+            def here():
+                if entry is None:  # not recorded, so found by its name
+                    return [x["id"] for x in client.request("GET", "/v1/%s/" % kind, query={"name": name})
                             if x["name"] == name]
+                try:
+                    return [client.request("GET", "/v1/%s/%s" % (kind, entry[field]))["id"]]
+                except LettaError as e:
+                    if getattr(e, "status", None) != 404:
+                        raise
+                    return []
+
             for ident in here():
                 client.request("DELETE", "/v1/%s/%s" % (kind, ident))
                 deleted += 1
             if here():
-                raise LettaError("Letta still lists %s %s after deleting it" % (kind, name))
+                raise LettaError("Letta still has %s %s after deleting it" % (kind, name))
     os.remove(os.path.join(run_dir, STATE))
     return deleted
 
