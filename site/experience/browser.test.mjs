@@ -2,6 +2,7 @@
 // come back to where they were? record.test.mjs checks what the page quotes.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +49,36 @@ async function visit(t, url, options) {
   return page;
 }
 
+// The same files from a real server, for what depends on the browser's cache: a test that
+// answers requests for the page turns it off. Links to GitHub lead to a stand-in here.
+async function serve(t) {
+  const types = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' };
+  const refused = [];
+  const server = createServer(({ url }, response) => {
+    if (url.startsWith('/github/')) {
+      response.setHeader('Content-Type', 'text/html');
+      return response.end('<title>GitHub</title>');
+    }
+    const asset = url.slice('/exograph/'.length);
+    if (!url.startsWith('/exograph/') || !assets.has(asset)) {
+      refused.push(url);
+      response.statusCode = 404;
+      return response.end();
+    }
+    const type = types[asset.split('.').pop()];
+    const body = readFileSync(new URL('../' + asset, import.meta.url));
+    // As long as GitHub Pages lets a browser keep them.
+    response.setHeader('Cache-Control', 'max-age=600');
+    response.setHeader('Content-Type', type);
+    response.end(type === 'text/html' ? String(body).replaceAll(github, `${origin}/github/`) : body);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  t.after(() => assert.deepEqual(refused, []));
+  return { origin, story: `${origin}/exograph/experience/index.html`, github: `${origin}/github/` };
+}
+
 const top = locator => locator.evaluate(el => el.getBoundingClientRect().top);
 
 for (const [width, height, colorScheme] of [
@@ -85,7 +116,7 @@ test('each step has a link of its own that opens at that step', async t => {
   }
 });
 
-test('every step says who, and each source opens and comes back to its step', async t => {
+test('every step says who, and links to its sources', async t => {
   const page = await visit(t, story, { viewport: { width: 390, height: 844 } });
   for (const id of steps.slice(0, -1)) {
     const step = page.locator('#' + id);
@@ -96,6 +127,19 @@ test('every step says who, and each source opens and comes back to its step', as
   await page.locator('summary').click();
   const links = await page.locator('main a[href^="https:"]').evaluateAll(all => all.map(a => a.href));
   assert.ok(links.every(href => href.startsWith(github)), links.join('\n'));
+});
+
+test('Back from each source comes to where the reader was', async t => {
+  const { origin, story, github } = await serve(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  const elsewhere = [];
+  page.on('pageerror', e => elsewhere.push(e.message));
+  page.on('request', request => { if (!request.url().startsWith(origin + '/')) elsewhere.push(request.url()); });
+  t.after(() => assert.deepEqual(elsewhere, []));
   for (const id of steps.slice(0, -1)) {
     for (const [n, path] of sources[id].entries()) {
       await page.goto(`${story}#${id}`);
@@ -121,7 +165,7 @@ test('a keyboard reaches everything in reading order, without JavaScript', async
   }
   for (let i = 0; i < 2; i += 1) await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Enter');
-  assert.equal(page.url(), story + '#main');
+  await page.waitForURL(story + '#main');
   // From the main part on, Tab goes through its links and the list of rounds as they stand.
   const expected = await page.locator('main a, main summary').allTextContents();
   const rounds = await page.locator('.rounds a').allTextContents();
