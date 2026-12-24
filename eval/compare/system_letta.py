@@ -32,6 +32,7 @@ the system for a question, so before that question is asked.
 
 Settings (run dir settings.json, optional):
   letta_password_file   file holding LETTA_SERVER_PASSWORD, for a server run with --secure
+  letta_allow_hosts     list of hosts, for a server that is not on this machine
 """
 import hashlib, json, os, urllib.error, urllib.parse, urllib.request
 import reach
@@ -40,6 +41,7 @@ SYSTEM_NAME = "letta"
 VERSION = "0.16.8"
 STATE = "letta-state.json"
 TOOL = "archival_memory_search"
+LOCAL = ("127.0.0.1", "localhost", "::1", "host.docker.internal")
 ARGS = ("query", "tags", "tag_match_mode", "top_k", "start_datetime", "end_datetime")
 
 
@@ -112,6 +114,15 @@ class Client:
         raise LettaError("the Letta server does not list the tool %s" % TOOL)
 
 
+def local_only(url, what, allowed=()):
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise LettaError("%s is not an http address: %s" % (what, url))
+    if parts.hostname not in LOCAL and parts.hostname not in allowed:
+        raise LettaError("%s is on %s, not on this machine, and may cost money or publish the corpus; "
+                         "name it with --allow-host (seed_letta.py) or letta_allow_hosts (settings.json) to use it" % (what, parts.hostname))
+
+
 def chain_of(q):
     """The asking chain, first the identity the work is for, last the caller."""
     return [x for x in (q.get("for") or "").split(" > ") if x] + [q["as"]]
@@ -121,11 +132,14 @@ def reach_key(vaults):
     return "r-" + hashlib.sha1(",".join(sorted(vaults)).encode()).hexdigest()[:10] if vaults else "r-none"
 
 
-def read_org(run_dir):
-    """org.json and the digest of the very bytes it was parsed from."""
+def read_org(run_dir, seeded=None):
+    """org.json and the digest of the very bytes it was parsed from, which must be `seeded`."""
     with open(os.path.join(run_dir, "org.json"), "rb") as f:
         raw = f.read()
-    return json.loads(raw), hashlib.sha256(raw).hexdigest()
+    sha256 = hashlib.sha256(raw).hexdigest()
+    if seeded not in (None, sha256):
+        raise LettaError("org.json changed since the seeding; run seed_letta.py --reset, then seed again")
+    return json.loads(raw), sha256
 
 
 class Letta:
@@ -138,9 +152,8 @@ class Letta:
             state = json.load(f)
         if not state.get("complete"):
             raise LettaError("the last seeding did not finish; run seed_letta.py --reset, then seed again")
-        model, sha256 = read_org(run_dir)
-        if state["org_sha256"] != sha256:
-            raise LettaError("org.json changed since the seeding; run seed_letta.py --reset, then seed again")
+        local_only(state["url"], "the seeded Letta server", cfg.get("letta_allow_hosts", ()))
+        model, _ = read_org(run_dir, state["org_sha256"])
         chain = chain_of({"as": user, "for": cfg.get("acting_for")})
         vaults = sorted(reach.reach(model["org"], chain))
         entry = state["agents"].get(reach_key(vaults))

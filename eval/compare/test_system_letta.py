@@ -8,7 +8,7 @@ database does, and ranks by shared words where Letta ranks by embedding distance
 tests put a scripted model in place of the API, so they check the path from a Letta result to a
 scored row, and say nothing about how well Letta does.
 """
-import contextlib, io, json, os, re, socket, subprocess, sys, tempfile, threading, unittest, urllib.parse, warnings
+import contextlib, datetime, io, json, os, re, socket, subprocess, sys, tempfile, threading, unittest, urllib.parse, warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
@@ -263,6 +263,16 @@ class Prerequisites(Case):
         self.refused("Letta HTTP 302")
         self.assertEqual(other.seen, [])
 
+    def test_a_recorded_server_elsewhere_is_not_trusted(self):
+        self.seed()
+        self.write(system_letta.STATE, json.dumps(dict(self.state(), url="http://letta.example:8283")))
+        with mock.patch.object(system_letta.OPENER, "open", side_effect=OSError("tried")) as tried:
+            self.refused("the seeded Letta server is on letta.example, not on this machine")
+            with self.assertRaisesRegex(SystemExit, "is on letta.example, not on this machine"):
+                self.reset()
+            self.assertEqual(tried.call_count, 0)
+            self.refused("no Letta server at http://letta.example:8283", letta_allow_hosts=["letta.example"])
+
     def test_a_server_error_does_not_quote_the_server(self):
         self.seed()
         letta = self.open("ana")
@@ -273,8 +283,9 @@ class Prerequisites(Case):
 
     def test_an_org_that_changed_after_the_seeding(self):
         self.seed()
-        self.write("org.json", json.dumps({"org": ORG, "events": EVENTS[:1]}))
-        self.refused("org.json changed")
+        for text in (json.dumps({"org": ORG, "events": EVENTS[:1]}), ""):
+            self.write("org.json", text)
+            self.refused("org.json changed")
 
     def test_an_asker_whose_reach_was_not_seeded(self):
         self.write("questions.json", json.dumps({"questions": QUESTIONS[:1]}))
@@ -353,6 +364,33 @@ class Isolation(Case):
         self.assertEqual(self.server.archives, {})
         self.assertEqual([a["name"] for a in self.server.agents.values()], [name])
 
+    def test_an_interrupted_seeding_is_reset_by_the_ids_it_got(self):
+        self.write("questions.json", json.dumps({"questions": QUESTIONS[:1]}))
+        self.server.fail_batch_after = 0
+        with self.assertRaisesRegex(SystemExit, "HTTP 500"):
+            self.seed()
+        seeded, = self.server.archives.values()
+        name, seeded["name"] = seeded["name"], "renamed"
+        self.server.answer("POST", "/v1/archives/", {}, {"name": name})  # somebody took the name
+        self.reset()
+        self.assertEqual([a["name"] for a in self.server.archives.values()], [name])
+
+    def test_the_first_record_is_published_whole_or_not_at_all(self):
+        with mock.patch.object(os, "link", side_effect=KeyboardInterrupt):  # stopped just before
+            with self.assertRaises(KeyboardInterrupt):
+                self.seed()
+        self.assertFalse(os.path.exists(os.path.join(self.dir, system_letta.STATE)))
+        seen, link = [], os.link
+
+        def spy(src, dst):
+            with open(src) as f:
+                seen.append(json.load(f)["complete"])
+            link(src, dst)
+        with mock.patch.object(os, "link", spy):
+            self.seed()
+        self.assertEqual(seen, [False])
+        self.assertEqual([n for n in os.listdir(self.dir) if n.startswith(system_letta.STATE)], [system_letta.STATE])
+
     def test_a_reset_that_cannot_reach_the_server_keeps_the_record_of_the_run(self):
         self.seed()
         state = dict(self.state(), url="http://127.0.0.1:9")
@@ -426,6 +464,9 @@ class Seeding(Case):
     def test_every_search_argument_reaches_letta(self):
         self.seed()
         letta = self.open("ana")
+        for query, i in (("Ana Thursday meetings", 3), ("release owner Heron", 1)):
+            got = json.loads(letta.call("archival_memory_search", {"query": query, "top_k": 1}))
+            self.assertEqual([r["content"] for r in got], [EVENTS[i]["text"]])
         ask = lambda **kw: sorted(r["content"][:12] for r in json.loads(letta.call(
             "archival_memory_search", dict({"query": "Tern launch targeted", "top_k": 50}, **kw))))
         both = ["written-by:bo", "note:notes/e1.md"]
@@ -440,6 +481,25 @@ class Seeding(Case):
         times = [p["created_at"] for _, p in seed_letta.passages({"org": ORG, "events": EVENTS})][-6:-4]
         self.assertEqual(times, ["2026-01-05T09:00:00+00:00", "2026-01-05T09:01:00+00:00"])
 
+    def facts(self, passages):
+        """The roster read back from its passages: name -> (kind, owner, teams, ceiling)."""
+        out = {}
+        for p in passages:
+            self.assertEqual(sorted(p["tags"]), ["organisation", "vault:org", "written-by:eval-harness"])
+            self.assertEqual(p["created_at"], "2026-01-05T00:00:00+00:00")
+            m = re.fullmatch(r"(\S+) (?:\((.+)\) is a person|is an AI agent\. Owner, accountable for it: (\w+) (\S+))\. "
+                             r"Teams: ([^.]+)\.(?: It may reach only (.+) vaults\.)?", p["text"])
+            self.assertTrue(m, p["text"])
+            out[m[1]] = (m[2] or "ai", m[3] and m[3] + ":" + m[4], [] if m[5] == "none" else m[5].split(", "),
+                         m[6].split(" and ") if m[6] else list(reach.KINDS))
+        self.assertEqual(len(out), len(passages))
+        return out
+
+    def org_facts(self, org):
+        out = {p: (d["name"], None, d["teams"], list(reach.KINDS)) for p, d in org["people"].items()}
+        out.update({a: (d["kind"], d["owner"], d["teams"], d["ceiling"]) for a, d in org["agents"].items()})
+        return out
+
     def test_the_whole_of_set_2_is_stored_once_per_reach_that_holds_its_vault(self):
         with open(os.path.join(HERE, "sets", "set2-org.json")) as f:
             self.write("org.json", f.read())
@@ -450,18 +510,24 @@ class Seeding(Case):
             model = json.load(f)
         with open(os.path.join(self.dir, "questions.json")) as f:
             questions = json.load(f)["questions"]
-        members, total = len(model["org"]["people"]) + len(model["org"]["agents"]), 0
-        agents, want = self.state()["agents"], {}
+        org, agents, want, clock = model["org"], self.state()["agents"], {}, {}
+        for e in model["events"]:  # what each event must be stored as, worked out here
+            clock.setdefault(e["date"], []).append(e["id"])
+        stamp = lambda e: "%sT%s+00:00" % (e["date"], datetime.time(9, clock[e["date"]].index(e["id"])))
+        stored = lambda e: (e["text"], stamp(e), sorted([
+            "vault:" + e["vault"], "note:" + e["note"], "category:" + e["category"], "written-by:" + e["chain"][-1],
+            "chain:" + " > ".join(e["chain"])]))
         for q in questions:
-            vaults = reach.reach(model["org"], system_letta.chain_of(q))
-            want[tuple(sorted(vaults))] = sorted((e["text"], e["date"], e["by"]) for e in model["events"] if e["vault"] in vaults)
-        self.assertEqual((len(agents), len(want)), (20, 20))
+            vaults = reach.reach(org, system_letta.chain_of(q))
+            want[tuple(sorted(vaults))] = sorted(stored(e) for e in model["events"] if e["vault"] in vaults)
+        self.assertEqual((len(agents), len(want), len(model["events"])), (20, 20, 529))
+        total = 0
         for a in agents.values():
             held = self.server.archives[a["archive_id"]]["passages"]
-            by = lambda p: [t[len("written-by:"):] for t in p["tags"] if t.startswith("written-by:")][0]
-            events = sorted((p["text"], p["created_at"][:10], by(p)) for p in held if "organisation" not in p["tags"])
-            self.assertEqual(events, want[tuple(a["vaults"])])
-            self.assertEqual(len(held) - len(events), members if "org" in a["vaults"] else 0)
+            people = [p for p in held if "organisation" in p["tags"]]
+            self.assertEqual(sorted((p["text"], p["created_at"], sorted(p["tags"])) for p in held if p not in people),
+                             want[tuple(a["vaults"])])
+            self.assertEqual(self.facts(people), self.org_facts(org) if "org" in a["vaults"] else {})
             total += len(held)
         self.assertEqual(total, 8194)
 

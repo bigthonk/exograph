@@ -116,7 +116,8 @@ The second command spends money on the scoring model and needs approval first. T
   loses the answers so far.
 - **No hosted services by accident.** Letta's own free embedding model, `letta/letta-free`, runs
   on Letta's servers. The seeder accepts only a server and an embedding endpoint on this machine,
-  unless another host is named with `--allow-host`. The scripts ignore proxy settings and refuse
+  unless another host is named with `--allow-host`. The adapter holds the recorded server to the
+  same rule (`letta_allow_hosts` in `settings.json`). The scripts ignore proxy settings and refuse
   redirects.
 
 ## Cost estimate

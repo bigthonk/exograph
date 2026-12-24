@@ -5,7 +5,7 @@ API, one agent and one archive per set of vaults an asker may read, or removes t
     python3 eval/compare/seed_letta.py <run dir> [--url http://127.0.0.1:8283]
         [--password-file FILE] [--embedding-url http://127.0.0.1:11434/v1]
         [--embedding-model nomic-embed-text] [--embedding-dim 768] [--allow-host HOST ...]
-    python3 eval/compare/seed_letta.py <run dir> --reset [--password-file FILE]
+    python3 eval/compare/seed_letta.py <run dir> --reset [--password-file FILE] [--allow-host HOST ...]
 
 <run dir> holds org.json and questions.json. Python standard library only. The server and the
 embedding model must be running (docs/landscape/tools/letta-eligibility.md); nothing is installed
@@ -43,23 +43,13 @@ import argparse, concurrent.futures, json, os, sys, threading, time, urllib.pars
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import reach
-from system_letta import STATE, VERSION, Client, LettaError, chain_of, reach_key, read_org
+from system_letta import STATE, VERSION, Client, LettaError, chain_of, local_only, reach_key, read_org
 
-LOCAL = ("127.0.0.1", "localhost", "::1", "host.docker.internal")
 BATCH = 100
 WORKERS = 4  # agents built at once; one server gains little from more
 # Letta requires a language model on every agent. Nothing listens on this port.
 NO_MODEL = {"model": "none", "model_endpoint_type": "openai", "model_endpoint": "http://127.0.0.1:9/v1",
             "context_window": 8192}
-
-
-def local_only(url, what, allowed=()):
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise LettaError("%s is not an http address: %s" % (what, url))
-    if parts.hostname not in LOCAL and parts.hostname not in allowed:
-        raise LettaError("%s is on %s, not on this machine, and may cost money or publish the corpus; "
-                         "name it with --allow-host to use it" % (what, parts.hostname))
 
 
 def roster(org, day):
@@ -102,9 +92,11 @@ def object_name(state, key):
     return "exo-eval-%s-%s" % (state["run_id"], key)
 
 
-def build(client, name, mine, embedding):
-    """One archive holding `mine`, and the one agent that searches it."""
+def build(client, name, mine, embedding, record):
+    """One archive holding `mine`, and the one agent that searches it. `record` keeps each id as
+    soon as it is known, for --reset."""
     archive = client.request("POST", "/v1/archives/", {"name": name, "embedding_config": embedding})["id"]
+    record(archive_id=archive)
     for i in range(0, len(mine), BATCH):
         part = mine[i:i + BATCH]
         made = client.request("POST", "/v1/archives/%s/passages/batch" % archive, {"passages": part})
@@ -113,12 +105,13 @@ def build(client, name, mine, embedding):
     agent = client.request("POST", "/v1/agents/", {
         "name": name, "llm_config": NO_MODEL, "embedding_config": embedding, "include_base_tools": False,
         "memory_blocks": [], "initial_message_sequence": [], "timezone": "UTC"})["id"]
+    record(agent_id=agent)
     client.request("PATCH", "/v1/agents/%s/archives/attach/%s" % (agent, archive))
     found = client.request("GET", "/v1/agents/%s/archival-memory/search" % agent,
                            query={"query": mine[0]["text"] if mine else "anything", "top_k": 1})["count"]
     if found != min(1, len(mine)):
         raise LettaError("the agent %s does not find what was stored for it" % name)
-    return {"agent_id": agent, "archive_id": archive, "passages": len(mine)}
+    record(passages=len(mine))
 
 
 def seed(run_dir, client, embedding):
@@ -135,21 +128,27 @@ def seed(run_dir, client, embedding):
         reaches[reach_key(vaults)] = vaults
     state = {"complete": False, "run_id": uuid.uuid4().hex[:12], "url": client.url, "letta": VERSION,
              "embedding": embedding, "org_sha256": sha256, "planned": sorted(reaches), "agents": {}}
+    whole = "%s.%s" % (path, state["run_id"])
+    save(whole, state)
     try:
-        with open(path, "x") as f:  # of two seedings started together, one stops here
-            json.dump(state, f, indent=1)
+        os.link(whole, path)  # never half written, and of two seedings started together one stops here
     except FileExistsError:
         raise LettaError("another seeding of this run directory has just started")
+    finally:
+        os.remove(whole)
     everything, t0 = passages(model), time.time()
     lock, pool = threading.Lock(), concurrent.futures.ThreadPoolExecutor(WORKERS)
 
     def one(key):
-        vaults = reaches[key]
-        entry = build(client, object_name(state, key), [p for v, p in everything if v in vaults], embedding)
-        with lock:
-            state["agents"][key] = dict(entry, vaults=vaults)
-            save(path, state)
-            print("%s: %d passages from %d vaults" % (object_name(state, key), entry["passages"], len(vaults)), flush=True)
+        name, vaults = object_name(state, key), reaches[key]
+
+        def record(**known):
+            with lock:
+                state["agents"].setdefault(key, {"vaults": vaults}).update(known)
+                save(path, state)
+        mine = [p for v, p in everything if v in vaults]
+        build(client, name, mine, embedding, record)
+        print("%s: %d passages from %d vaults" % (name, len(mine), len(vaults)), flush=True)
 
     try:
         for done in concurrent.futures.as_completed([pool.submit(one, key) for key in sorted(reaches)]):
@@ -167,11 +166,11 @@ def reset(run_dir, client, state):
     client.check()
     deleted = 0
     for key in state["planned"]:
-        name, entry = object_name(state, key), state["agents"].get(key)
+        name, entry = object_name(state, key), state["agents"].get(key, {})
         for kind, field in (("agents", "agent_id"), ("archives", "archive_id")):  # an agent refers to its archive
 
             def here():
-                if entry is None:  # not recorded, so found by its name
+                if field not in entry:  # not recorded, so found by its name
                     return [x["id"] for x in client.request("GET", "/v1/%s/" % kind, query={"name": name})
                             if x["name"] == name]
                 try:
@@ -210,6 +209,7 @@ def main(argv=None):
                 return
             with open(path) as f:
                 state = json.load(f)
+            local_only(state["url"], "the seeded Letta server", a.allow_host)
             n = reset(run_dir, Client(state["url"], a.password_file), state)  # the server that was seeded
             print("deleted %d agents and archives of run %s" % (n, state["run_id"]))
             return
