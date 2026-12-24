@@ -192,7 +192,7 @@ Notes:
 - **BSD-3-Clause is new to the allowlist.** It is permissive and compatible with
   Apache-2.0; its one obligation for a binary, reproducing the copyright notice and the
   licence, is met by `THIRD-PARTY-LICENSES.txt`, which
-  `.github/workflows/third_party_licenses.py` writes from the crate's own `LICENSE`
+  `packaging/third_party_licenses.py` writes from the crate's own `LICENSE`
   (checked on 2026-12-13: `subtle 2.6.1  (BSD-3-Clause)` and its licence text are in the
   output for `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu`, now 186 and 187
   crates). The script needs no change. `subtle` is the only crate under it.
@@ -350,7 +350,7 @@ default feature sets, not the set this repository now enables.
 ### Notices in the release archives (2026-12-06)
 
 Each archive that `.github/workflows/release.yml` builds carries
-`THIRD-PARTY-LICENSES.txt`, written by `.github/workflows/third_party_licenses.py` (Python
+`THIRD-PARTY-LICENSES.txt`, written by `packaging/third_party_licenses.py` (Python
 standard library, no new dependency). It follows `cargo metadata --filter-platform <target>`
 from `exograph` through normal dependencies only (build scripts, proc macros and
 dev-dependencies are not in the binary) and copies each crate's own `LICENSE*`,

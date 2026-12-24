@@ -1,16 +1,19 @@
 [package]
 name = "exo_history"
-version = "0.0.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [dependencies]
-exo_code = { path = "../exo_code" }
-exo_diff = { path = "../exo_diff" }
-exo_git = { path = "../exo_git" }
-exo_json = { path = "../exo_json" }
-exo_syntax = { path = "../exo_syntax" }
-exo_text = { path = "../exo_text" }
+exo_code.workspace = true
+exo_diff.workspace = true
+exo_git.workspace = true
+exo_json.workspace = true
+exo_syntax.workspace = true
+exo_text.workspace = true
 
 [lints]
 workspace = true

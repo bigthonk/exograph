@@ -161,7 +161,7 @@ fn a_missing_release_fails_with_its_url() {
 fn the_copy_attached_to_a_release_installs_that_release() {
     let r = Release::new("v9.9.9", false);
     assert_eq!(SCRIPT.matches("__EXOGRAPH_VERSION__").count(), 1);
-    // What .github/workflows/release.yml does to the copy it attaches.
+    // What packaging/checksums.sh does to the copy it attaches.
     let attached = SCRIPT.replace("__EXOGRAPH_VERSION__", "v9.9.9");
     let out = r.run(&attached, &[]);
     assert!(out.status.success(), "{}", text(&out));

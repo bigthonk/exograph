@@ -1,7 +1,8 @@
 #!/bin/sh
-# Builds exograph from the rewrite, the Cargo workspace in rattle/rust/, for one target
-# and packs it as <out>/exograph-<name>-<target>.tar.gz, laid out as release.yml's
-# archives are. release.yml itself still builds the original (issue #351).
+# Builds exograph from the Cargo workspace in rattle/rust/ for one target, with the web UI
+# inside (packaging/build-ui.sh, which needs Node), and packs it as
+# <out>/exograph-<name>-<target>.tar.gz. .github/workflows/release.yml does that for each
+# target of a release.
 #
 #   packaging/build.sh <target> <name> <out>
 #   packaging/build.sh x86_64-unknown-linux-musl "$(packaging/version.sh --name)" dist
@@ -27,11 +28,8 @@ fail() {
 }
 
 "$root/packaging/version.sh" --check "$name"
-manifest="$root/rattle/rust/Cargo.toml"
-# Named here, so that no setting of cargo's puts the binary somewhere else than $bin.
+"$root/packaging/build-ui.sh" --release --target "$target"
 build="$root/rattle/rust/target"
-cargo build --release --locked --manifest-path "$manifest" --package exograph --bin exograph \
-    --target "$target" --target-dir "$build"
 bin="$build/$target/release/exograph"
 
 file "$bin"
@@ -50,6 +48,12 @@ cp "$bin" "$root/LICENSE" "$root/README.md" "$tmp/$stem/"
 licences="$tmp/$stem/THIRD-PARTY-LICENSES.txt"
 python3 "$root/packaging/third_party_licenses.py" --target "$target" \
     --manifest-path "$root/rattle/rust/crates/exograph/Cargo.toml" --out "$licences"
+# The npm packages in the web UI. The program serves the same text at /licenses.txt.
+[ -s "$root/ui/dist/licenses.txt" ] || fail "the UI's build left no ui/dist/licenses.txt"
+{
+    printf '\n%s\n' "=============================================================================="
+    cat "$root/ui/dist/licenses.txt"
+} >> "$licences"
 case "$target" in
     *-musl)
         # The binary holds a copy of musl, whose MIT licence asks for its notice in copies.

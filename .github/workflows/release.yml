@@ -1,15 +1,20 @@
 name: Release
 
-# Builds exograph for Linux and macOS and packages each build as a tar.gz with LICENSE,
-# THIRD-PARTY-LICENSES.txt and README.md, plus a SHA-256 checksum file and install.sh,
-# the script behind `curl -fsSL .../releases/latest/download/install.sh | sh`. The Linux
-# builds are static (musl), so they run on any distribution, old glibc or none.
+# Builds exograph, the Cargo workspace in rattle/rust/ with the web UI of ui/ inside, for
+# Linux and macOS and packages each build as a tar.gz with LICENSE,
+# THIRD-PARTY-LICENSES.txt and README.md, plus a SHA-256 checksum file and install.sh, the
+# script behind `curl -fsSL .../releases/latest/download/install.sh | sh`. The Linux builds
+# are static (musl), so they run on any distribution, old glibc or none. Each archive is
+# then installed on its platform with install.sh, clean and over the original
+# implementation, and with Homebrew. The steps are scripts in packaging/, which run on any
+# machine too.
 #
-#   A pushed tag v*      builds, then creates a draft GitHub Release with the archives,
-#                        SHA256SUMS and install.sh. The owner reviews the draft and
+#   A pushed tag v*      builds and installs, then creates a draft GitHub Release with the
+#                        archives, SHA256SUMS and install.sh; a tag with a hyphen, such
+#                        as v0.2.0-rc.1, as a prerelease. The owner reviews the draft and
 #                        publishes it by hand; publishing runs publish.yml (Homebrew,
 #                        crates.io).
-#   Run by hand          builds and keeps the archives as workflow artifacts only. No
+#   Run by hand          builds, installs and keeps the archives as workflow artifacts. No
 #                        release, no tag. GitHub offers this only once this file is on the
 #                        default branch.
 on:
@@ -28,12 +33,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Each target builds natively on its own runner, so no cross toolchain is needed
-          # for the C code (SQLite and the tree-sitter grammars, all C, no C++), and each
-          # binary can be run once before it is packaged. On Linux the C code is compiled
-          # with musl-gcc and the binary is linked statically: a glibc build from
-          # ubuntu-24.04 would need glibc 2.39 and not start on Ubuntu 22.04, Debian 12 or
-          # Amazon Linux 2023.
+          # Each target builds natively on its own runner, so each binary can be run once
+          # before it is packaged. A glibc build from ubuntu-24.04 would need glibc 2.39
+          # and not start on Ubuntu 22.04, Debian 12 or Amazon Linux 2023, so the Linux
+          # targets are musl.
           - target: x86_64-unknown-linux-musl
             os: ubuntu-24.04
           - target: aarch64-unknown-linux-musl
@@ -49,22 +52,12 @@ jobs:
           # The token stays out of .git/config, where build scripts could read it.
           persist-credentials: false
 
-      # A tag must name the version in Cargo.toml, so `exograph --version` and the archive
-      # name agree. A run by hand is named after the commit instead.
+      # A tag must name the version in rattle/rust/Cargo.toml, so `exograph --version` and
+      # the archive name agree. A run by hand is named after the commit instead.
       - name: Decide the version name
         id: version
-        shell: bash
         run: |
-          crate_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            if [ "$GITHUB_REF_NAME" != "v$crate_version" ]; then
-              echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $crate_version"
-              exit 1
-            fi
-            name="$GITHUB_REF_NAME"
-          else
-            name="v$crate_version-dev.${GITHUB_SHA:0:12}"
-          fi
+          name=$(packaging/version.sh --name)
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "version name: $name"
 
@@ -80,76 +73,26 @@ jobs:
           rustup default "$RUST_RELEASE"
           rustc --version --verbose
 
-      - name: Install musl-gcc (Linux)
+      # Builds the web UI, which the binary holds. Nothing of Node is needed to run it.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      # rustc brings its own musl and needs no musl-gcc. The package is here for the licence
+      # of musl, which the archive carries.
+      - name: Install musl's licence (Linux)
         if: endsWith(matrix.target, '-musl')
-        shell: bash
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools
-          musl-gcc --version | head -n 1
+          sudo apt-get install -y -qq musl
 
-      - name: Build
-        shell: bash
+      # Fails when two builds of the web UI differ, or the binary does not start here, reports another version, or is a Linux
+      # binary that is not static.
+      - name: Build and package
         env:
           TARGET: ${{ matrix.target }}
-        run: |
-          if [[ "$TARGET" == *-musl ]]; then
-            # The cc crate reads CC_<target>; musl-gcc compiles against musl's headers.
-            export "CC_${TARGET//-/_}=musl-gcc"
-          fi
-          cargo build --release --locked --target "$TARGET"
-
-      # The runner's own architecture matches the target, so the binary must start. A
-      # Linux binary must be static: one that links a libc would not run everywhere.
-      - name: Run the binary once
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          bin="target/$TARGET/release/exograph"
-          file "$bin"
-          if [[ "$TARGET" == *-musl ]]; then
-            file "$bin" | grep -Eq 'statically linked|static-pie linked' || {
-              echo "::error::$bin is not statically linked"
-              exit 1
-            }
-          fi
-          "$bin" --version
-
-      # The licence files of every crate linked into the binary, as published: MIT, Zlib,
-      # Unicode-3.0 and BSD-3-Clause ask for their notices in copies, binaries included.
-      - name: Collect third-party licences
-        shell: bash
-        run: python3 .github/workflows/third_party_licenses.py --target "${{ matrix.target }}" --out THIRD-PARTY-LICENSES.txt
-
-      # A Linux build links musl libc in statically, so the binary holds a copy of musl,
-      # whose MIT licence asks for its notice in copies. The musl package that
-      # musl-tools installs carries it.
-      - name: Add musl's licence (Linux)
-        if: endsWith(matrix.target, '-musl')
-        shell: bash
-        run: |
-          notice=/usr/share/doc/musl/copyright
-          grep -q "Permission is hereby granted" "$notice"
-          {
-            printf '\n%s\n' "================================================================================"
-            printf '%s\n\n' "musl libc, statically linked into this build (https://musl.libc.org), as packaged by Ubuntu:"
-            cat "$notice"
-          } >> THIRD-PARTY-LICENSES.txt
-
-      # exograph-<version>-<target>/{exograph, LICENSE, THIRD-PARTY-LICENSES.txt, README.md},
-      # as a tar.gz. COPYFILE_DISABLE stops macOS tar from adding ._ metadata files.
-      - name: Package
-        shell: bash
-        env:
-          COPYFILE_DISABLE: "1"
-        run: |
-          stem="exograph-${{ steps.version.outputs.name }}-${{ matrix.target }}"
-          mkdir -p "dist/$stem"
-          cp "target/${{ matrix.target }}/release/exograph" LICENSE THIRD-PARTY-LICENSES.txt README.md "dist/$stem/"
-          tar -C dist -czf "dist/$stem.tar.gz" "$stem"
-          rm -rf "dist/$stem"
-          tar -tzvf "dist/$stem.tar.gz"
+          NAME: ${{ steps.version.outputs.name }}
+        run: packaging/build.sh "$TARGET" "$NAME" dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -161,6 +104,8 @@ jobs:
     name: checksums and install.sh
     needs: build
     runs-on: ubuntu-24.04
+    outputs:
+      name: ${{ steps.version.outputs.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -172,34 +117,18 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # The copy of install.sh attached to a release installs that release: the version
-      # name, as the build job decides it, replaces the script's placeholder.
-      - name: Write install.sh
-        shell: bash
+      # The copy of install.sh attached to a release installs that release.
+      - name: Write install.sh and SHA256SUMS
+        id: version
         run: |
-          crate_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            name="$GITHUB_REF_NAME"
-          else
-            name="v$crate_version-dev.${GITHUB_SHA:0:12}"
-          fi
-          test "$(grep -c '__EXOGRAPH_VERSION__' install.sh)" -eq 1
-          sed "s/__EXOGRAPH_VERSION__/$name/" install.sh > dist/install.sh
-          grep -n "^SCRIPT_VERSION=" dist/install.sh
-
-      # One SHA256SUMS file for all archives and install.sh, checkable with
-      # `sha256sum -c SHA256SUMS` (or `shasum -a 256 -c SHA256SUMS` on macOS).
-      - name: Write SHA256SUMS
-        working-directory: dist
-        run: |
-          count=$(find . -maxdepth 1 -name '*.tar.gz' | wc -l)
+          count=$(find dist -maxdepth 1 -name '*.tar.gz' | wc -l)
           if [ "$count" -ne 4 ]; then
             echo "::error::expected 4 archives, found $count"
             exit 1
           fi
-          sha256sum -- *.tar.gz install.sh > SHA256SUMS
-          sha256sum -c SHA256SUMS
-          cat SHA256SUMS
+          name=$(packaging/version.sh --name)
+          packaging/checksums.sh "$name" dist
+          echo "name=$name" >> "$GITHUB_OUTPUT"
 
       # On a run by hand, this artifact is the whole result.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -211,9 +140,41 @@ jobs:
             dist/install.sh
           if-no-files-found: error
 
+  # What a user does with the release, on every platform it is for.
+  install:
+    name: install on ${{ matrix.os }}
+    needs: checksums
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    env:
+      NAME: ${{ needs.checksums.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: exograph-release
+          path: dist
+
+      - name: install.sh, clean and over the original implementation
+        run: python3 packaging/test_install.py --release dist --name "$NAME"
+
+      # The Linux runner images have Homebrew, but not on PATH.
+      - name: Homebrew
+        run: |
+          if ! command -v brew >/dev/null; then
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          fi
+          packaging/homebrew/test.sh "$NAME" dist
+
   release:
     name: draft GitHub Release
-    needs: checksums
+    needs: [checksums, install]
     # Only for a pushed v* tag, never for a run by hand.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
@@ -227,7 +188,9 @@ jobs:
           path: dist
 
       # A draft: nothing is public until the owner publishes it. --verify-tag refuses to
-      # create a tag that is not already on GitHub.
+      # create a tag that is not already on GitHub. A prerelease never becomes the latest
+      # release, which install.sh and the README's links install, and publish.yml leaves
+      # the Homebrew formula alone for it.
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -235,9 +198,14 @@ jobs:
         run: |
           cd dist
           sha256sum -c SHA256SUMS
+          case "$TAG" in
+            *-*) prerelease=true; brew= ;;
+            *) prerelease=false; brew=$'# or\nbrew install bigthonk/tap/exograph\n' ;;
+          esac
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --draft \
+            --prerelease="$prerelease" \
             --verify-tag \
             --title "$TAG" \
             --notes-file - \
@@ -248,9 +216,7 @@ jobs:
 
           \`\`\`sh
           curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sh
-          # or
-          brew install bigthonk/tap/exograph
-          \`\`\`
+          $brew\`\`\`
 
           Then run \`exograph init\`.
 

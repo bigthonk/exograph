@@ -1,14 +1,17 @@
 [package]
 name = "exo_write"
-version = "0.0.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
-exo_access = { path = "../exo_access" }
-exo_hash = { path = "../exo_hash" }
-exo_json = { path = "../exo_json" }
-exo_vault = { path = "../exo_vault" }
+exo_access.workspace = true
+exo_hash.workspace = true
+exo_json.workspace = true
+exo_vault.workspace = true
