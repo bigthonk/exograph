@@ -404,7 +404,10 @@ describe('the atlas data', () => {
     failure = new DOMException('Aborted', 'AbortError');
     const asked = source.queries.length;
     store.retry();
-    await until(() => source.queries.length > asked && source.inFlight() === 0);
+    expect(eng()?.refreshing).toBe(true);
+    await until(() => source.queries.length > asked && !eng()?.refreshing);
+    expect(eng()?.status).toBe('error');
+    expect(eng()?.loaded).toBe(40);
     failure = null;
     store.retry();
     await until(() => eng()?.status === 'ready');

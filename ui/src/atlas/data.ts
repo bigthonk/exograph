@@ -22,7 +22,7 @@ export function sourceFor(api: Pick<ApiClient, 'get'>): GraphSource {
   return { graph: (query, options) => api.get('graph', query, options) };
 }
 
-/** Most notes held in memory (spec 12). */
+/** Most notes the map holds (spec 12). A refresh's pages count once they are put in. */
 export const MEMORY_CAP = 2000;
 /** Most graph requests in flight (spec 8.1). */
 export const MAX_IN_FLIGHT = 4;
@@ -723,9 +723,13 @@ export class AtlasStore {
       }
     } catch (error) {
       ended();
-      if (isAbort(error) || stale()) return;
-      const failure = toApiError(error);
+      if (stale()) return;
       const current = this.snapshot.vaults.get(id);
+      if (isAbort(error)) {
+        if (current?.refreshing) this.putVault(id, { ...current, refreshing: false });
+        return;
+      }
+      const failure = toApiError(error);
       // Nothing of the vault was changed for a quiet listing: it stays as drawn.
       if (quiet && current?.status === 'ready') {
         quietFailure(failure);
