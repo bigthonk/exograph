@@ -85,11 +85,11 @@ test('without JavaScript the link leads to the heading, which opens the lines', 
   }
 });
 
-test('server users are sent to how hosted mode works', async t => {
+test('server users are sent to the hosted quickstart', async t => {
   const page = await visit(t, home);
   const server = page.locator('#data li').filter({ hasText: 'On a server you run' });
   await expect(server.getByRole('link')).toHaveAttribute('href',
-    'https://github.com/bigthonk/exograph/blob/main/docs/CONTRACT.md#74-credentials-and-transports');
+    'https://github.com/bigthonk/exograph/blob/main/docs/GUIDE.md#self-hosted-quickstart');
 });
 
 for (const colorScheme of ['light', 'dark']) {
