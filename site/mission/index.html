@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>The model is one node · Exograph</title>
+  <meta name="description" content="Why I want people, deterministic software and AI agents to think together, and how people can keep control of what they share.">
+  <link rel="canonical" href="https://exograph.ai/mission/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Exograph">
+  <meta property="og:title" content="The model is one node">
+  <meta property="og:description" content="Why I want people, deterministic software and AI agents to think together, and how people can keep control of what they share.">
+  <meta property="og:url" content="https://exograph.ai/mission/">
+  <meta property="og:image" content="https://exograph.ai/social/card.png">
+  <meta property="og:image:alt" content="The model is one node.">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="mission.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <div class="band top">
+    <a class="name" href="../"><img src="../favicon.svg" width="32" height="32" alt="">Exograph</a>
+    <nav aria-label="Main">
+      <a href="../engineering/">Engineering</a>
+      <a href="../#install">Install</a>
+    </nav>
+  </div>
+</header>
+<main class="band" id="main" tabindex="-1">
+  <article>
+    <p class="eyebrow">The mission</p>
+    <h1 id="mission"><a href="#mission">The model is <em>one node.</em></a></h1>
+    <p class="intro">I started with a small annoyance. I was using several AI assistants
+      on the same project and spending a surprising amount of time telling each one
+      what the others had done.</p>
+
+    <p>I thought I wanted a better memory for my assistant. Then I watched two agents
+      use Exograph to help build Exograph.</p>
+    <p>One summarized a long code review. It said there had never been a clean round.
+      It also described thirteen rounds in a row with no blockers. A second agent
+      read the summary and thought it had found a contradiction.</p>
+    <p>Both statements could be true. A reviewer can flag small problems without
+      finding anything serious enough to hold up a release. We could go back to the
+      review history and check.</p>
+    <p>How often does a team remember the words perfectly and lose the distinction
+      that mattered?</p>
+
+    <h2 id="connections"><a href="#connections">Who knew to ask Sarah?</a></h2>
+    <p>“You need to talk to Sarah. She was here when we tried that.”</p>
+    <p>The org chart tells you who Sarah reports to. A commit tells you who changed
+      the code. Your colleague knows who remembers why the first attempt failed.
+      Where would a new teammate find that connection?</p>
+    <p>I think we can design more of that network deliberately. I want to build a
+      shared memory that helps people, deterministic software and AI agents think
+      together, while leaving people in control of what they share.</p>
+
+    <h2 id="evidence"><a href="#evidence">The part that almost fits</a></h2>
+    <p>A mechanic tries a replacement part and finds that it catches on the housing.
+      The catalog says it fits. She knows exactly which machine she tried it on.
+      She hasn’t tried the newer model.</p>
+    <p>A program can compare the serial number with a manufacturing record and repeat
+      the calculation exactly. An agent can read years of service reports and suggest
+      that the housing changed halfway through a production run. The mechanic can
+      tell us what to measure next.</p>
+    <p>She might have the wrong part. Someone might have mistyped the serial number.
+      What if the five reports the agent found all copied the same mistake?</p>
+    <p class="observation">Five copies of one observation are still one observation.</p>
+    <p>I’d like the next person who asks about that part to be able to tell the
+      difference. Keep the catalog entry and the mechanic’s disagreement together.
+      Say who saw what firsthand, which machine they tried and where their certainty
+      ends. If a correction arrives tomorrow, which decisions depended on the old answer?</p>
+
+    <h2 id="control"><a href="#control">How far should a correction travel?</a></h2>
+    <p>Sometimes the most useful thing a network could do is help you find a person
+      willing to answer a question while leaving their notebook private.</p>
+    <p>That’s the world memory I’d like to help build. People and organizations
+      could keep their own accounts, connect the parts they choose to share and
+      preserve the places where they disagree. No one would have to accept a single
+      account of the truth.</p>
+
+    <h2 id="today"><a href="#today">Where we start</a></h2>
+    <p><strong>Exograph today is pre-alpha.</strong> It works at the scale of a person
+      or a team. Connect agents to shared Markdown notes, follow a correction back
+      to the original line and check a claim against a particular revision of code.
+      Run it locally or try the self-hosted preview.</p>
+    <p>There’s no worldwide network behind your installation. Exograph only knows
+      what you record or index. A note can tell an agent that a test passed.
+      If you asked it to wait for your approval, it still needs to ask.</p>
+    <p>I’d like to hear about a time your group knew everything it needed to know
+      and still got the answer wrong. Which connection failed?</p>
+
+    <p class="small">Adapted from
+      <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/docs/WHY.md">The model is one node</a>
+      and <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/README.md#the-mission">the mission in the README</a>
+      at revision <code>68d04fe66</code>.</p>
+    <div class="actions">
+      <a class="button" href="../engineering/">Why Rust and Rattle <span aria-hidden="true">→</span></a>
+      <a class="button quiet" href="../#install">Install Exograph</a>
+    </div>
+  </article>
+</main>
+</body>
+</html>

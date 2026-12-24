@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 
 import type { Hit, Loc, ReadArgs } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
+import { codeHref, placeOfLoc } from '../atlas/code/place';
 import { Button } from '../components/Button';
 import { ServerError } from '../components/RetryLater';
 import { LoadingState } from '../components/states';
@@ -29,9 +30,19 @@ export function CodeReader({ hit, onClose }: { hit: Hit; onClose: () => void }) 
             {isCodeLoc(loc) || isCommitLoc(loc) ? ` · ${loc.commit}` : ''}
           </p>
         </div>
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          {isCodeLoc(loc) ? (
+            <Link
+              to={codeHref(placeOfLoc(loc))}
+              className="rounded-sm text-md text-accent underline underline-offset-2 hover:text-accent-hover"
+            >
+              Show on the Atlas
+            </Link>
+          ) : null}
+          <Button variant="ghost" onClick={onClose}>
+            Close
+          </Button>
+        </div>
       </div>
       {read.loading && !read.data ? <LoadingState label="Reading the span" /> : null}
       {read.error ? <ServerError error={read.error} onRetry={read.reload} /> : null}
