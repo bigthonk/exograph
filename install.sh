@@ -22,8 +22,8 @@
 set -eu
 
 REPO_URL="https://github.com/bigthonk/exograph"
-# .github/workflows/release.yml writes the release's tag here when it attaches this
-# script to a release.
+# packaging/checksums.sh writes the release's tag here in the copy that
+# .github/workflows/release.yml attaches to a release.
 SCRIPT_VERSION="__EXOGRAPH_VERSION__"
 
 say() {
@@ -97,7 +97,7 @@ detect_target() {
 }
 
 unsupported() {
-    fail "there is no prebuilt exograph for $1 $2. With a Rust toolchain and a C compiler, build it: cargo install exograph"
+    fail "there is no prebuilt exograph for $1 $2. To build it from source: $REPO_URL/blob/main/docs/GUIDE.md#install"
 }
 
 # sha256 <file>: the file's SHA-256 in hex.

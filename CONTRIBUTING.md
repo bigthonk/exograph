@@ -24,24 +24,51 @@ you have already made, `git rebase --signoff main` and force-push your branch.
 
 ## The gates every change passes
 
-CI runs these on every pull request (`.github/workflows/ci.yml`). Run them locally first:
+CI checks both Cargo workspaces on every pull request and push to `main`
+(`.github/workflows/ci.yml`). Run both sets of commands from the repository root.
+
+**Root workspace**
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo build --workspace --all-targets --locked
+cargo test --workspace --locked --no-fail-fast
 ```
 
-and, if you have it installed, `cargo deny check` (licences, advisories, sources; see
-`deny.toml`). CI also runs the audit's property tests, `cargo test --locked --release` in
-`docs/audits/harness/2026-12-p1-props`. That package and the fuzz package beside it keep
-their own `Cargo.lock`: a change to exograph's dependencies or their features needs
-`cargo update -p exograph` in each of the two directories too, or the locked step fails.
+**Rattle rewrite**
 
-`rust-toolchain.toml` pins the Rust release CI uses, with rustfmt and clippy; rustup
-installs it the first time you run `cargo` in the repository. To switch a lint off, write
-`#[expect(lint, reason = "why")]`: clippy rejects `#[allow]` and an attribute without a
-reason, and an expectation that suppresses nothing is a warning.
+The rewrite has its own workspace and lockfile. CI uses Ubuntu 24.04's Git 2.43
+because the HTTPS fixtures check how the rewrite classifies Git's error messages.
+Run these checks on Linux with Git, Python 3 and OpenSSL installed.
+
+```sh
+cargo fmt --manifest-path rattle/rust/Cargo.toml --all --check
+cargo clippy --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --locked -- -D warnings
+cargo build --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --locked
+GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.test \
+  cargo test --manifest-path rattle/rust/Cargo.toml --workspace --locked --no-fail-fast
+```
+
+Use a full clone to run the repository tests. They skip linked worktrees and
+source archives because they need a `.git` directory. CI fetches the full history
+because `exo_git` and `exo_history` compare the ancestry of `HEAD` with `git rev-list`.
+The proved builds with Rattle and Bazel are a [separate check](rattle/TOOLCHAIN.md).
+
+**Other checks**
+
+If you have cargo-deny installed, run `cargo deny check` in the root workspace to check
+licences, advisories and sources against `deny.toml`. CI also runs the audit's property
+tests with `cargo test --locked --release` in `docs/audits/harness/2026-12-p1-props`.
+That package and the fuzz package beside it each have their own `Cargo.lock`.
+If you change exograph's dependencies or their features, run `cargo update -p exograph`
+in each of those directories too, or the locked step fails.
+
+`rust-toolchain.toml` pins the Rust release CI uses, with rustfmt and Clippy. Rustup
+installs it the first time you run `cargo` in the repository. To switch a lint off,
+write `#[expect(lint, reason = "why")]`. In the root workspace, Clippy rejects
+`#[allow]` and lint suppressions without a reason. An expectation that suppresses
+nothing is a warning.
 
 The web UI is built with Node 22.12 or later, in `ui/` (`ui/README.md`):
 
@@ -108,16 +135,26 @@ estimates as estimates. `docs/EVAL.md` describes the harness.
 
 The owner releases; the steps are in the workflows' headers.
 
-1. Raise `version` in `Cargo.toml`, merge, and push the tag `v<version>`.
-   `.github/workflows/release.yml` builds the four archives, writes `SHA256SUMS` and the
-   release's `install.sh`, and drafts a GitHub Release.
+1. Raise the version, merge, and push the tag `v<version>`. The version is
+   `[workspace.package] version` in `rattle/rust/Cargo.toml`. cargo stops at any line below
+   it that still has the old one, and `cargo test -p exo_cli --test version` in
+   `rattle/rust/` names the two copies that Bazel needs. `cargo update --workspace` there
+   brings `Cargo.lock` along. `.github/workflows/release.yml` builds the four archives from
+   `rattle/rust/`, writes `SHA256SUMS` and the release's `install.sh`, installs them on
+   each platform, and drafts a GitHub Release. Run by hand, it does all but the draft.
 2. Check the draft and publish it. Publishing runs `.github/workflows/publish.yml`,
-   which pushes the Homebrew formula to `bigthonk/homebrew-tap` and publishes the crate
-   to crates.io (once `publish = false` is gone from `Cargo.toml`).
+   which pushes the Homebrew formula to `bigthonk/homebrew-tap` (with the secret
+   `HOMEBREW_TAP_DEPLOY_KEY`) and publishes the crates of `rattle/rust/` to crates.io
+   (once `rattle/rust/Cargo.toml` says `publish = true`; the workflow's header says what
+   comes before that).
 
 `curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh`
 and `brew install bigthonk/tap/exograph` then install the new version
 (`docs/decisions/2026-12-16-install-and-init.md`).
+
+A version with a hyphen, such as `0.2.0-rc.1`, is a prerelease: those two commands keep
+installing the last release before it, and the tap is not touched. To try one, use the
+installer at `https://github.com/bigthonk/exograph/releases/download/v<version>/install.sh`.
 
 ## Reporting a security problem
 

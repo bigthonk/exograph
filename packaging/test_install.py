@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Installs a built release on this machine with its install.sh, twice: on a clean
-machine, and over the original implementation, version 0.1.0, on a root that the
-original made and indexed.
+machine, where the web UI is asked for its pages too, and over the original
+implementation, version 0.1.0, on a root that the original made and indexed.
 
     packaging/build.sh <target> <name> dist && packaging/checksums.sh <name> dist
     python3 packaging/test_install.py --release dist --name <name>
@@ -17,11 +17,13 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -109,6 +111,7 @@ class Machine:
         check("Installed exograph %s at %s" % (release.version, self.bin) in out, out)
         check([p.name for p in self.bin.parent.iterdir()] == ["exograph"], "files left beside the binary")
         # Two releases can report one version, so the bytes say which is installed.
+        self.archive = release.files / release.archive
         check(self.digest() == release.binary(), self.bin, "is not the executable of", release.archive)
         check(self.run("exograph", "--version") == "exograph %s\n" % release.version, "another version is reported")
 
@@ -126,6 +129,51 @@ class Machine:
     def sync(self, *flags):
         check(json.loads(self.run("exograph", "sync", *flags))["ok"], "sync is not ok")
 
+    def web_ui(self):
+        """The installed executable must serve the built web UI, and its API."""
+        server = subprocess.Popen(["exograph", "ui", "--root", str(self.root), "--as", "person:alice",
+                                   "--port", "0"], env=self.env, cwd=self.home, text=True,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        # Ends the read below when the server says nothing, and the server in any case.
+        timer = threading.Timer(60, server.kill)
+        timer.start()
+        try:
+            said, link = "", None
+            while link is None:
+                line = server.stderr.readline()
+                check(line, "exograph ui gave no link:\n" + said)
+                said += line
+                link = re.search(r"(http://127\.0\.0\.1:\d+)/#token=(\S+)", line)
+            # Reads on, so that a full pipe cannot stop the server.
+            threading.Thread(target=server.stderr.read, daemon=True).start()
+            # No proxy of the caller's: the server is on this machine.
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+            def get(path, media, **headers):
+                request = urllib.request.Request(link[1] + path, headers=headers)
+                with opener.open(request, timeout=30) as r:
+                    kind, text = r.headers.get("Content-Type", "").split(";")[0], r.read().decode()
+                check(kind == media and text.strip(), path, "is", kind, "of", len(text), "characters")
+                return text
+
+            page = get("/", "text/html")
+            check('<div id="root">' in page, "the web UI is not built in:\n" + page)
+            files = re.findall(r'"(/assets/[^"]+)"', page)
+            check({f.rsplit(".", 1)[1] for f in files} >= {"js", "css"}, "no script or no style in", page)
+            for f in files:
+                get(f, "text/css" if f.endswith(".css") else "text/javascript")
+            # The archive has the notices that the web UI serves.
+            with tarfile.open(self.archive) as t:
+                stem = self.archive.name[:-len(".tar.gz")]
+                notices = t.extractfile(stem + "/THIRD-PARTY-LICENSES.txt").read().decode()
+            check(get("/licenses.txt", "text/plain").strip() in notices, "the archive lacks the notices of the web UI")
+            session = get("/api/session", "application/json", Authorization="Bearer " + link[2])
+            check("person:alice" in session, session)
+        finally:
+            timer.cancel()
+            server.kill()
+            server.wait()
+
     def must_find(self, query, scope, file):
         """The one hit for `query` must be in `file`, of the vault or of the repository."""
         hits = self.call("search", query=query)["hits"]
@@ -141,6 +189,7 @@ def clean_install(base, new):
     m.write("harbour.md", "Harbour", TEAL)
     m.sync()
     m.must_find("teal", "notes", "harbour.md")
+    m.web_ui()
 
 
 def upgrade(base, old, new):
@@ -166,10 +215,11 @@ def upgrade(base, old, new):
     check(m.digest() != original, "the original's executable is still installed")
     check([p.read_bytes() for p in kept] == before, "installing changed the root")
     # The root is used as it is: no init, and no step between the two versions. The rewrite
-    # keeps an index of its own beside the original's, so notes are read at once and
-    # searches wait for the first index, which `sync` or a running server makes.
+    # keeps an index of its own beside the original's. Notes are read and found at once, and
+    # a repository after the first index, which `sync` or a running server makes.
     check(m.call("status")["server"]["version"] == new.version, "status reports another version")
     check(TEAL in json.dumps(m.call("read", note="harbour.md")), "the original's note is not read")
+    m.must_find("teal", "notes", "harbour.md")
     m.sync("--no-fetch")
     m.must_find("teal", "notes", "harbour.md")
     m.must_find("larkspur_total", "code", "lib.rs")
