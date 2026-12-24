@@ -49,9 +49,22 @@ it('only answers one of two simultaneous requests for the same temporary address
   const requests = [1, 2].map(() => {
     history.replaceState(null, '', address);
     const pending = receiveLocalToken();
+    if (!pending) throw new Error('The tab did not request the local token');
     expect(location.hash).toBe('#bookmark=one');
     return pending;
   });
   storeToken(token);
   expect((await Promise.all(requests)).filter(Boolean)).toEqual([token]);
+});
+
+it('refuses an unused address after ten seconds even if the closing timer was delayed', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const address = follow(noteLink());
+  vi.setSystemTime(Date.now() + 10_001);
+  clearToken();
+  history.replaceState(null, '', address);
+  const pending = receiveLocalToken();
+  if (!pending) throw new Error('The tab did not request the local token');
+  storeToken(token);
+  expect(await pending).toBeNull();
 });

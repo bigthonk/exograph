@@ -54,7 +54,7 @@ export function offerLocalToken(event: MouseEvent) {
 }
 
 /** Before the router starts, remove only the temporary fragment and ask once. */
-export async function receiveLocalToken() {
+export function receiveLocalToken() {
   const match = FRAGMENT.exec(location.hash);
   if (!match?.[1]) return null;
   history.replaceState(history.state, '', location.href.slice(0, -match[0].length));
@@ -66,14 +66,12 @@ export async function receiveLocalToken() {
   if (reply) channel.postMessage(id);
   channel.close();
   if (!reply) return null;
-  const token = await new Promise<string | null>((resolve) => {
+  return new Promise<string | null>((resolve) => {
     const timeout = window.setTimeout(() => resolve(null), 1500);
     reply.onmessage = ({ data }: MessageEvent<unknown>) => {
       if (typeof data !== 'string' || !/^exgui_[a-f0-9]{64}$/.test(data)) return;
       window.clearTimeout(timeout);
       resolve(data);
     };
-  });
-  reply.close();
-  return token;
+  }).finally(() => reply.close());
 }

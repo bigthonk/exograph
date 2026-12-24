@@ -7,13 +7,18 @@ import { SessionContext, type SessionState, type SessionValue } from './session-
 export function SessionProvider({
   children,
   client,
+  pendingToken,
 }: {
   children: ReactNode;
   /** For tests: a client of their own. */
   client?: ApiClient;
+  /** A tab opened from a local inspector can ask it for a token once. */
+  pendingToken?: Promise<string | null> | null;
 }) {
   const [state, setState] = useState<SessionState>(() =>
-    readToken() || client ? { status: 'loading' } : { status: 'signed-out', reason: 'none' },
+    readToken() || client || pendingToken
+      ? { status: 'loading' }
+      : { status: 'signed-out', reason: 'none' },
   );
   const [attempt, setAttempt] = useState(0);
 
@@ -64,6 +69,23 @@ export function SessionProvider({
     setState({ status: 'loading' });
     setAttempt((n) => n + 1);
   }, []);
+
+  // Mount the regular starting screen and hash listener while waiting. An
+  // explicit sign-in always wins, even if it arrived before the listener.
+  useEffect(() => {
+    if (!pendingToken || attempt !== 0) return;
+    let active = true;
+    void pendingToken.then((offered) => {
+      if (!active || readToken()) return;
+      const token = captureTokenFromLocation() ?? offered;
+      if (token) signIn(token);
+      else setState({ status: 'signed-out', reason: 'none' });
+    });
+    return () => {
+      active = false;
+    };
+  }, [pendingToken, attempt, signIn]);
+
   // A link with #token= opened in a tab already showing this page changes only the
   // fragment, so the page does not load again: take the token from it here.
   useEffect(() => {

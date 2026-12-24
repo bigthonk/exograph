@@ -117,6 +117,15 @@ test.describe('the single binary', () => {
             replay.getByRole('heading', { name: 'Sign in to the inspector' }),
           ).toBeVisible();
           await expect(replay).toHaveURL(href);
+          // A printed link can arrive while the tab waits for a missing sender.
+          await replay.goto(initial.href);
+          await replay.reload();
+          await expect(replay.getByText('Opening the inspector')).toBeVisible();
+          await replay.evaluate((token) => {
+            location.hash = `token=${token}`;
+          }, world.alice.token);
+          await expect(replay.getByRole('heading', { level: 1, name: 'Status' })).toBeVisible();
+          await expect(replay).toHaveURL(href);
           await replay.close();
         }
       }
@@ -142,21 +151,27 @@ test.describe('the single binary', () => {
         await hosted.stop();
       }
 
-      for (const blocked of [false, true]) {
-        // The API can be absent or present but disabled by the browser.
-        await page.evaluate((blocked) => {
+      // First disable the channel in a new tab alone. Then try both ways in
+      // which the browser can refuse the source tab access to the API.
+      for (const blocked of ['destination', 'missing', 'denied']) {
+        function disableChannel(denied: boolean) {
           function BlockedChannel() {
             throw new DOMException('Channel blocked', 'SecurityError');
           }
           Object.defineProperty(window, 'BroadcastChannel', {
-            value: blocked ? BlockedChannel : undefined,
+            value: denied ? BlockedChannel : undefined,
             configurable: true,
           });
-        }, blocked);
+        }
+        if (blocked === 'destination') await page.context().addInitScript(disableChannel, true);
+        else await page.evaluate(disableChannel, blocked === 'denied');
         const opened = page.context().waitForEvent('page');
         await status.click({ modifiers: ['ControlOrMeta'] });
         const tab = await opened;
         await tab.getByLabel('Token').fill(world.alice.link());
+        const initial = await tab.evaluate(() => (window as NewTab).initial);
+        expect(initial.href.includes('#exograph-tab=')).toBe(blocked === 'destination');
+        await expect(tab).toHaveURL(`${world.alice.origin}/status`);
         await tab.getByRole('button', { name: 'Sign in' }).click();
         await expect(tab.getByRole('heading', { level: 1, name: 'Status' })).toBeVisible();
         await expect(tab).toHaveURL(`${world.alice.origin}/status`);
