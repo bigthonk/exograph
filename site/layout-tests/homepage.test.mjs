@@ -13,8 +13,9 @@ const { default: AxeBuilder } = require('@axe-core/playwright');
 const site = 'https://example.test/';
 const phone = { width: 390, height: 844 };
 const desktop = { width: 1280, height: 800 };
-// Where the opening screen and the navigation send a visitor for evidence.
-const evidence = 'scenarios/index.html';
+// Where the opening screen sends a visitor for evidence, and the navigation for more.
+const evidence = 'experience/index.html';
+const stories = 'scenarios/index.html';
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -92,7 +93,7 @@ test('the navigation keeps whole links in shared rows at every width', async t =
   const page = await open(t, '', phone);
   const links = page.locator('.top nav a');
   assert.deepEqual(await links.evaluateAll(all => all.map(a => a.getAttribute('href'))), [
-    '#mission', '#agents', evidence, '#install', '#benchmarks', 'https://github.com/bigthonk/exograph',
+    '#mission', '#agents', stories, '#install', '#benchmarks', 'https://github.com/bigthonk/exograph',
   ]);
   // Every 20 px, and both sides of the style sheet's breakpoints.
   const widths = [641, 861, ...Array.from({ length: 57 }, (_, i) => 320 + 20 * i)];
@@ -129,15 +130,16 @@ test('a header with two links keeps them beside the name at 390 px', async t => 
 });
 
 test('nothing reaches past the sides of the screen', async t => {
-  // The other two pages share the style sheet.
-  for (const path of ['', 'scenarios/index.html', 'demo/index.html']) {
+  // Every page shares the style sheet.
+  const pages = ['', 'scenarios/', 'demo/', 'experience/', 'mission/', 'engineering/', 'agents/'];
+  await Promise.all(pages.map(async path => {
     const page = await open(t, path, phone);
     await page.locator('details').evaluateAll(all => all.forEach(el => { el.open = true; }));
     for (const width of [320, 360, 390, 480, 540, 640, 768, 860, 861, 1024, 1280]) {
       await page.setViewportSize({ width, height: 844 });
       assert.deepEqual(await spills(page), [], `${path || 'index.html'} at ${width}`);
     }
-  }
+  }));
 });
 
 test('the tables are readable without scrolling sideways', async t => {
@@ -196,7 +198,7 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
         main: el.closest('main') !== null,
       };
     });
-    const order = ['#main', './', '#mission', '#agents', evidence, '#install', '#benchmarks',
+    const order = ['#main', './', '#mission', '#agents', stories, '#install', '#benchmarks',
       'https://github.com/bigthonk/exograph', '#mission', '#install', evidence, '#data', '#limits'];
     for (const href of order) {
       await page.keyboard.press('Tab');
@@ -225,6 +227,17 @@ test('without JavaScript the page still fits and every step is there', async t =
   assert.ok(inside(await page.locator(`.pitch a[href="${evidence}"]`).boundingBox(), phone));
   await page.locator('#benchmarks summary').click();
   await page.getByText(/6bc1419/).waitFor();
+});
+
+test('the homepage leads to each page beside it', async t => {
+  for (const [folder, section] of [['experience', '.pitch'], ['mission', '#mission'], ['agents', '#agents'], ['engineering', 'main']]) {
+    for (const from of [section, 'footer']) {
+      const page = await open(t, '', phone);
+      await page.locator(`${from} a[href="${folder}/index.html"]`).click();
+      await page.waitForURL(site + folder + '/index.html');
+      await page.locator('h1').waitFor();
+    }
+  }
 });
 
 test('the removed demo button stays off the homepage', async t => {
