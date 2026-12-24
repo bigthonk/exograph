@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A small stand-in for the homepage</title>
+<link rel="canonical" href="https://exograph.ai/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<meta property="og:title" content="A small stand-in">
+<meta property="og:description" content="Invented content for the tests of the public site check.">
+<meta property="og:url" content="https://exograph.ai/">
+<meta property="og:image" content="https://exograph.ai/social/card.png">
+<script type="application/ld+json">{ "url": "https://exograph.ai/" }</script>
+<script src="copy.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><a href="./">Home</a> <a href="#install">Install</a></header>
+<main id="main" tabindex="-1">
+<h1>A small stand-in</h1>
+<p>Read the <a href="scenarios/index.html">decision stories</a> or
+  <a href="https://example.test/guide">another site</a>.</p>
+<section id="file">
+<h2>Inside a note</h2>
+<p>These lines are <a href="#markdown">real output</a>.</p>
+<details>
+<summary>Open the Markdown</summary>
+<div id="markdown">
+<pre><code>- [supersedes] The launch is Friday</code></pre>
+</div>
+</details>
+</section>
+<section id="install">
+<h2>Install</h2>
+<pre><code>curl -fsSL https://example.test/install.sh | sh</code></pre>
+<pre><code>exograph init</code></pre>
+<table>
+<caption>One client only</caption>
+<tr><th scope="col">Client</th><th scope="col">Command</th></tr>
+<tr><th scope="row">Claude Code</th><td><code>exograph init --client claude-code</code></td></tr>
+<tr><th scope="row">Claude Desktop</th><td><code>exograph init --client claude-desktop</code></td></tr>
+<tr><th scope="row">Cursor</th><td><code>exograph init --client cursor</code></td></tr>
+<tr><th scope="row">Codex</th><td><code>exograph init --client codex</code></td></tr>
+</table>
+</section>
+</main>
+</body>
+</html>
