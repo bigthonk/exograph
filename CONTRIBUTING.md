@@ -47,17 +47,18 @@ cargo build --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --l
 cargo test --manifest-path rattle/rust/Cargo.toml --workspace --locked --no-fail-fast
 ```
 
-The proved builds with Rattle and Bazel are a separate check (see
-[`rattle/TOOLCHAIN.md`](rattle/TOOLCHAIN.md)).
+The repository tests read the committed tree at `HEAD`. CI also fetches its parent
+so `exo_code` can compare an incremental index with a fresh one. The proved builds
+with Rattle and Bazel are a [separate check](rattle/TOOLCHAIN.md).
 
 **Other checks**
 
 If you have cargo-deny installed, run `cargo deny check` in the root workspace to check
 licences, advisories and sources against `deny.toml`. CI also runs the audit's property
 tests with `cargo test --locked --release` in `docs/audits/harness/2026-12-p1-props`.
-That package and the fuzz package beside it keep
-their own `Cargo.lock`: a change to exograph's dependencies or their features needs
-`cargo update -p exograph` in each of the two directories too, or the locked step fails.
+That package and the fuzz package beside it each have their own `Cargo.lock`.
+If you change exograph's dependencies or their features, run `cargo update -p exograph`
+in each of those directories too, or the locked step fails.
 
 `rust-toolchain.toml` pins the Rust release CI uses, with rustfmt and clippy; rustup
 installs it the first time you run `cargo` in the repository. To switch a lint off, write
