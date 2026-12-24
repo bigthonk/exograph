@@ -390,7 +390,9 @@ and waits for the owner's approval. What is there, and checked with no model:
   Needs fastembed in a virtual environment outside the repository.
 - `system_mem0.py`, `seed_mem0.py`: Mem0's open-source library with its local store
   (`docs/landscape/tools/mem0-eligibility.md`). `system_zep.py` is not part of the step
-  below: Zep's terms ask for its consent first.
+  below: Zep's terms ask for its consent first. Nor are `system_openmemory.py` and
+  `system_letta.py`, which each need a set-up of their own, given on their pages in
+  `docs/landscape/tools/`.
 - `measures.py <results dir>`: what `report.py` leaves out: answers refused and answers
   that disclose a withheld fact, exact answers over the classes a system can answer at
   all, time per question, and an estimate of the cost from `prices.json`. Known limit: the
