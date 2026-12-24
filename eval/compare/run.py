@@ -158,12 +158,12 @@ def started(results, names):
                 start(results, json.load(f))
 
 
-def describe(name, system, questions, seen):
+def describe(name, system, questions, seen, repos=agent.REPOS):
     """What produced the rows of one file, besides the rows."""
     native = hasattr(system, "answer")
     about = system.about() if hasattr(system, "about") else {}
     return {"system": name, "model": agent.MODEL, "effort": agent.EFFORT, "limits": agent.limits(), "code": code(), "asked": report.fingerprint(questions),
-            "loop": "its own" if native else "agent.py", "prompt": system.PROMPT if native else agent.SYSTEM,
+            "loop": "its own" if native else "agent.py", "prompt": system.PROMPT if native else agent.SYSTEM.replace("{repos}", repos),
             "tools": [] if native else system.tools(), "versions": about.get("versions", {}), "inputs": dict(seen, **about.get("inputs", {})), "setup": about.get("setup", {})}
 
 
@@ -244,7 +244,10 @@ def go(a, run_dir, names, price):
     if os.path.exists(extra):
         cfg.update(json.load(open(extra)))
     qfile = os.path.abspath(a.questions) if a.questions else os.path.join(run_dir, "questions.json")
-    every = json.load(open(qfile))["questions"]
+    with open(qfile) as source:
+        dataset = json.load(source)
+    every = dataset["questions"]
+    repos = ", ".join(dataset.get("heads", {})) or agent.REPOS
     if len(set(q["id"] for q in every)) < len(every):
         sys.exit("%s has two questions with one id" % qfile)
     questions = [q for q in every if not a.ids or q["id"] in a.ids]
@@ -283,7 +286,7 @@ def go(a, run_dir, names, price):
         # Described as the first asker of the set is given it, whichever questions this run asks.
         first = SYSTEMS[name](every[0]["as"], dict(cfg, acting_for=every[0].get("for"), acts=every[0].get("acts")))
         try:
-            about = dict(describe(name, first, every, seen), questions=recorded_path(qfile, run_dir))
+            about = dict(describe(name, first, every, seen, repos), questions=recorded_path(qfile, run_dir))
         finally:
             first.close()
         if old:
@@ -301,11 +304,12 @@ def go(a, run_dir, names, price):
         path, partial = paths[name], paths[name] + ".partial"
         rows, merged = [], before
         for at, q in enumerate(todo):
-            system = SYSTEMS[name](q["as"], dict(cfg, acting_for=q.get("for"), acts=q.get("acts")))
+            system = None
             who = q["as"] + (" (an AI agent acting for the user \"%s\")" % q["for"] if q.get("for") else "")
-            with contextlib.closing(system):  # closed after the answer is saved
+            try:
                 try:
-                    r = system.answer(who, q["q"], budget) if hasattr(system, "answer") else agent.run(system, who, q["q"], budget)
+                    system = SYSTEMS[name](q["as"], dict(cfg, acting_for=q.get("for"), acts=q.get("acts")))
+                    r = system.answer(who, q["q"], budget) if hasattr(system, "answer") else agent.run(system, who, q["q"], budget, repos=repos)
                     agent.interrupts.hold()  # agent.run has it held already
                 except (agent.Stop, KeyboardInterrupt) as e:
                     agent.interrupts.hold()
@@ -327,6 +331,9 @@ def go(a, run_dir, names, price):
                 merged = sorted([x for x in before if x["id"] not in done] + rows, key=lambda x: order.index(x["id"]))
                 about["when"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 write(partial, dict(about, left=[x["id"] for x in todo[at + 1:]], rows=merged))
+            finally:  # after the answer is saved
+                if system is not None:
+                    system.close()
             print("%-9s %-4s %-18s exact=%d overlap=%.2f calls=%-2d in=%-7d out=%-5d %5.1fs  %s" % (
                 name, q["id"], q["class"], exact, overlap, r["tool_calls"], r["input_tokens"], r["output_tokens"], r["seconds"],
                 json.dumps(given)[:90]), flush=True)

@@ -262,6 +262,10 @@ CI does not run it.
 
 ## Comparison set 2: a generated organisation
 
+For the packaged Cargo rewrite, see the [retirement benchmark](../eval/compare/retirement/README.md).
+It records the binary hashes, indexed heads, direct checks and a replay of
+423 tool requests. The historical agent scores below remain separate.
+
 `eval/compare/` scores systems with one agent loop (stage 3 in
 `docs/landscape/hands-on.md`). Its first set, 22 questions plus a1 to a8 over fourteen
 planted facts, fits in a grep. Set 2 (decision 9 of `docs/landscape/reviews/2026-12.md`)

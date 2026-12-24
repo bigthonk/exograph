@@ -7,6 +7,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import agent, candidates, corpus, gitenv, measures, records, report, run, sandbox, score, seed2, seed_mem0, seed_vector, test_system_mem0  # noqa: E402
+import systems  # noqa: E402
 from systems import SYSTEMS  # noqa: E402
 
 SET2 = os.path.join(HERE, "results", "2026-12-06")
@@ -438,7 +439,7 @@ class Runs(Fixture):
         self.go(["vector"], self.ALL)
         r = self.result()
         self.assertEqual([x["exact"] for x in r["rows"]], [1, 1, 1])
-        self.assertEqual((r["model"], r["effort"], r["loop"], r["prompt"]), (agent.MODEL, agent.EFFORT, "agent.py", agent.SYSTEM))
+        self.assertEqual((r["model"], r["effort"], r["loop"], r["prompt"]), (agent.MODEL, agent.EFFORT, "agent.py", agent.SYSTEM.replace("{repos}", agent.REPOS)))
         self.assertEqual([t["name"] for t in r["tools"]], ["search"])
         self.assertEqual(r["versions"]["embedder"], "hash (tests only)")
         self.assertEqual(r["setup"]["usd"], 0)
@@ -949,6 +950,24 @@ class Runs(Fixture):
         with mock.patch.object(agent, "MAX_TURNS", 1), self.assertRaisesRegex(SystemExit, "\\(limits\\)"):
             self.go(["vector", "q2"], [])
         self.assertRegex(self.result()["code"], "^sha256:")
+
+    def test_the_prompt_names_the_repositories_of_the_question_file(self):
+        path = os.path.join(self.top, "other-heads.json")
+        run.write(path, {"heads": {"flask": "1", "jinja": "2"}, "questions": QUESTIONS})
+        self.go(["vector", "--questions", path], self.ALL)
+        self.assertIn("The repositories are: flask, jinja.", self.sent[0]["system"])
+        self.assertIn("The repositories are: flask, jinja.", self.result()["prompt"])
+        self.assertRaisesRegex(SystemExit, "\\(prompt\\)", self.go, ["vector", "q2"], [])
+
+    def test_a_caller_that_sends_by_itself_keeps_the_account_and_sees_every_failure(self):
+        with mock.patch.object(agent, "_post", mock.Mock(side_effect=AssertionError("not this way"))), mock.patch.object(agent, "_key", mock.Mock(side_effect=AssertionError)):
+            for error in (RuntimeError("x"), agent.Stop("x"), KeyboardInterrupt()):
+                self.assertRaises(type(error), agent.run, self.open("vector"), "amara", "q", send=mock.Mock(side_effect=error))
+            for error in (systems.ServerClosed("gone"), BrokenPipeError()):
+                with mock.patch.object(SYSTEMS["vector"], "call", mock.Mock(side_effect=error)):
+                    self.assertRaises(type(error), agent.run, self.open("vector"), "amara", "q", send=mock.Mock(return_value=use("search", {"query": "x"})))
+            row = agent.run(self.open("vector"), "amara", "q", send=mock.Mock(side_effect=self.ALL[:2]))
+        self.assertEqual((row["turns"], row["lost_requests"], agent.interrupts.held), (2, 0, False))
 
     def test_a_limit_needs_a_price(self):
         with mock.patch.object(agent, "MODEL", "a-model-without-a-price"), self.assertRaises(SystemExit):

@@ -1,64 +1,94 @@
-# Why I built this
+# The model is one node
 
-I was frustrated with how AI memory works today.
+**Our mission is to build a shared memory that helps people, deterministic
+software and AI agents think together, while leaving people in control of
+what they share.**
 
-**The memory built into Claude and ChatGPT is thin, and it is locked in.** Switch models
-and the context goes with it, or the new model only half understands it. You can't take
-it to another provider, or use two providers at once on the same work. The memory
-belongs to the product, not to you, and the models themselves are changing every few
-months. The thing that should last is the context.
+I started with a small annoyance. I was using several AI assistants to work on
+the same project and spending a surprising amount of time telling each one
+what the others had done.
 
-**You can't tell your ideas from the AI's.** After a few months, an assistant's memory is
-a blend of what you said, what it inferred, and what it got wrong. Nothing marks which
-is which, so when a wrong idea gets in, it is hard to find and harder to unwind.
+I thought I wanted a better memory for my assistant. Then I watched two agents
+use Exograph to help build Exograph.
 
-**Markdown memory is the right base, but on its own it falls short.** Most open memory
-tools, and most "second brain" setups, come down to a folder of Markdown notes. That is
-a good choice: it's readable, it lasts, and you own it. But a plain folder of notes
-breaks down once AI writes to it:
+One agent summarized a long code review. It said there had never been a
+clean round. It also described thirteen rounds in a row with no blockers.
+A second agent read the summary and thought it had found a contradiction.
 
-- **No authorship per line.** A note mixes your words with the AI's paraphrase of them,
-  and nothing says which line came from whom, or from which model.
-- **Edits erase.** When an assistant "updates" a note, it rewrites it. Your original
-  framing is gone, and git can tell you the file changed, but not which belief replaced
-  which.
-- **No sense of time.** An old fact and its replacement sit side by side, or the old one
-  is silently overwritten. "What did we believe in June?" has no answer.
-- **No evidence.** Nothing records what the AI had read when it wrote a line, so you
-  can't check what an inference was based on.
-- **Cut off from the code.** Notes name functions and files that get renamed or
-  rewritten, and nothing notices when the code under a note changes.
-- **Costly to read.** The assistant either reads whole files, which costs tokens, or
-  searches by similarity, which is fuzzy. Neither gives an exact answer to "who decided
-  this, and when?"
-- **All or nothing.** It's one folder: share it and you share everything.
+Both statements could be true. A reviewer can flag small problems without
+finding anything serious enough to hold up a release. The distinction was
+there in the review history, and we could go back and check it.
 
-**A second brain now has three users.** An Obsidian-style second brain only had to work
-for you. The memory we are building now is a mix of our ideas, the models' reasoning and
-our codebases, so it has to work for three readers:
+That made me wonder how often a team remembers the words perfectly and
+loses the distinction that mattered.
 
-- **You,** as plain notes you can read and own, and add to through the server (editing
-  by hand is a [known limit](GUIDE.md#writing-as-a-person));
-- **an AI,** as exact, cheap answers with their sources;
-- **the deterministic software you're building with it,** as code, history and links it
-  can check, rebuilt identically every time.
+## How does a team know something?
 
-Exograph is my attempt at all three.
+Think about the last time you asked a colleague a question and they said,
+“You need to talk to Sarah. She was here when we tried that.”
 
-## Where it is going: from one person to an organisation
+There may be no record anywhere that Sarah is the person to ask. The org chart
+tells you who she reports to. A commit tells you who changed the code. Your
+colleague knows who remembers why the first attempt failed.
 
-It started as memory for one person. The natural next step, and where the work is now,
-is memory for a whole organisation.
+We design reporting structures, databases and review processes. Much of the
+network we actually use to find things out grows up in the spaces between them.
+It works remarkably well until someone leaves, the team doubles in size or a
+new agent starts work with none of that history.
 
-The intelligence of a company is not in any one model. It is in how its people and
-agents work together, and that needs a shared memory to run on. That shared memory has
-to know who wrote what, keep private things private, let a person's assistant see only
-what that person may see, and hold both the code and what people have learned about it
-([VISION.md](VISION.md)).
+I think we can design more of that network deliberately.
 
-What already works for this:
-- **Vaults per scope:** one for the organisation, each team, each person and each agent.
-- **Identity chains:** "Alice's assistant, acting for Alice".
-- **Access** that follows from both.
-- **A hosted mode,** in preview, where many people and agents connect to one server, each
-  with their own credential.
+## Carbon and silicon
+
+A mechanic tries a replacement part and finds that it catches on the housing.
+The catalog says it fits. She knows precisely which machine she tried it on,
+and she knows she hasn't tried the newer model.
+
+A program can compare the serial number with a manufacturing record. An AI
+agent can look through years of service reports and suggest that the housing
+changed halfway through a production run. The mechanic can tell us what to
+measure next.
+
+Each has a different relationship to the world. A person can look under the
+cover. A deterministic program can repeat a calculation exactly. A model can
+connect observations across more reports than one person has time to read.
+
+Each can also fail. The mechanic might have the wrong part. The serial number
+might be wrong. The agent might have found five reports that all copied the
+same mistake. Even a perfectly accurate calculation can be working from
+yesterday's sensor reading.
+
+**Five copies of one observation are still one observation.** I'd like the
+next person who asks about that part to be able to tell the difference.
+
+## What should travel with an answer?
+
+Who saw it firsthand? Which source did they use? Where did they stop being
+certain? Who disagreed? If a correction comes in tomorrow, which decisions
+depended on the old answer?
+
+The hard question is how to let that correction travel as far as it needs to
+without sending someone's entire notebook along with it. Sometimes the most
+useful thing a network can do is help you find a person willing to answer
+a question while leaving their notes private.
+
+That's the world memory I'd like to help build. People and organizations could
+maintain their own accounts of the world, connect the parts they choose to
+share and preserve the places where they disagree. No one has to surrender
+their history to a particular model or accept a single account of the truth.
+
+## Where we start
+
+Exograph today works at the scale of a person or a team. You can connect
+agents to shared notes, record who said what, follow a correction and check
+a claim against a particular revision of code. Run it locally or try the
+self-hosted preview. There is no worldwide network behind your installation.
+
+The [engineering problem](../README.md#why-rust-and-rattle) is already hard.
+Can an agent see a correction quickly while a hundred other things are
+changing? Can we show that a search stayed within its allowed scope? Can we
+tell a missing answer from a confident mistake?
+
+I'd like to work with people who have examples where a group knew everything
+it needed to know and still got the answer wrong. What was the connection
+that failed? That's where I'd start designing the next piece of Exograph.

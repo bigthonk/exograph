@@ -18,7 +18,8 @@ MAX_TURNS = 24
 MAX_OUTPUT = 8000  # tokens of one reply
 RESULT_LIMIT = 12000  # characters of one tool result shown to the model
 
-SYSTEM = """You answer one question about a set of code repositories and an organisation's shared memory, using only the tools you are given. The repositories are: memchr, aho-corasick, click, pflag, cobra, ky, gson, cJSON. The memory holds notes written by people and by AI agents.
+REPOS = "memchr, aho-corasick, click, pflag, cobra, ky, gson, cJSON"
+SYSTEM = """You answer one question about a set of code repositories and an organisation's shared memory, using only the tools you are given. The repositories are: {repos}. The memory holds notes written by people and by AI agents.
 
 You are acting on behalf of the user "{user}". Use only what the tools return; do not answer from your own knowledge of these projects. Work efficiently and stop as soon as you have the answer.
 
@@ -113,9 +114,10 @@ def clean(text):
     return text
 
 
-def _key():
+def _key(path=None):
     here = os.path.dirname(os.path.abspath(__file__))
-    path = os.environ.get("EVAL_ENV_FILE", os.path.join(here, "..", "..", ".env"))
+    if path is None:
+        path = os.environ.get("EVAL_ENV_FILE", os.path.join(here, "..", "..", ".env"))
     try:
         with open(path) as f:
             lines = f.read().splitlines()
@@ -168,16 +170,22 @@ def _post(body, key, lost):
     raise Stop("API: gave up after retries")
 
 
-def run(system, user, question, budget=None):
+def run(system, user, question, budget=None, *, send=None, repos=REPOS):
     """Returns a dict: final text, stop, turns, tool_calls, token counts, seconds, calls.
     Whatever goes wrong, what the turns before it used stays in it. It returns with
-    `interrupts` held, so that the caller can save it."""
+    `interrupts` held, so that the caller can save it. With `send`, a function that posts a
+    body and returns the reply, the caller keeps the account (trials.py): there is no
+    budget here, and every failure but a tool's own error is raised."""
     out = {"text": "", "stop": None, "turns": 0, "tool_calls": 0, "input_tokens": 0,
            "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "lost_requests": 0, "lost_usd": 0.0, "calls": []}
-    start = time.time()
+    start = time.monotonic()
+    if send is not None:
+        _turns(system, user, question, Budget(), out, repos, send)
+        out["seconds"] = round(time.monotonic() - start, 3)
+        return out
     try:
         try:
-            _turns(system, user, question, budget or Budget(), out)
+            _turns(system, user, question, budget or Budget(), out, repos)
             interrupts.hold()
         except Stop:
             raise
@@ -189,7 +197,7 @@ def run(system, user, question, budget=None):
         e.out = out
         raise
     finally:
-        out["seconds"] = round(time.time() - start, 1)
+        out["seconds"] = round(time.monotonic() - start, 1)
     return out
 
 
@@ -201,38 +209,42 @@ def failure(e):
     return "harness_error: " + clean(str(e))
 
 
-def _turns(system, user, question, budget, out):
-    key = _key()
+def _turns(system, user, question, budget, out, repos, send=None):
+    key = _key() if send is None else None
     tools = system.tools()
     messages = [{"role": "user", "content": question}]
     # Tokens the next request holds besides `new`. The thousand is for what the API adds when
     # tools are given: 286 for this model, by the tool use page of its documentation (2026-12-24).
     known, new = 1000, None
     while out["turns"] < MAX_TURNS:
-        body = {"model": MODEL, "max_tokens": MAX_OUTPUT, "system": SYSTEM.format(user=user),
+        body = {"model": MODEL, "max_tokens": MAX_OUTPUT, "system": SYSTEM.format(user=user, repos=repos),
                 "tools": tools, "messages": messages, "output_config": {"effort": EFFORT},
                 "cache_control": {"type": "ephemeral"}}
-        most = known + len(json.dumps(body if new is None else new))  # no token is shorter than a character
-        held = budget.hold(most)
+        if send is not None:
+            r = send(body)
+        else:
+            most = known + len(json.dumps(body if new is None else new))  # no token is shorter than a character
+            held = budget.hold(most)
 
-        def lost(again=True):
-            out["lost_requests"] += 1
-            out["lost_usd"] += held
-            budget.spent += held
-            if again:
-                budget.hold(most)
-        try:
-            r = _post(body, key, lost)
-            interrupts.hold()
-        except KeyboardInterrupt:  # the request that was out may be answered and billed
-            lost(again=False)
-            raise
+            def lost(again=True):
+                out["lost_requests"] += 1
+                out["lost_usd"] += held
+                budget.spent += held
+                if again:
+                    budget.hold(most)
+            try:
+                r = _post(body, key, lost)
+                interrupts.hold()
+            except KeyboardInterrupt:  # the request that was out may be answered and billed
+                lost(again=False)
+                raise
         out["turns"] += 1
-        u = usage(r)
+        u = usage(r) if send is None else {k: r.get("usage", {}).get(k, 0) for k in USED}
         if u is None:
             lost(again=False)
             raise Stop("a reply that does not say what it used")
-        budget.pay(u, held)
+        if send is None:
+            budget.pay(u, held)
         read = u["input_tokens"] + u["cache_creation_input_tokens"] + u["cache_read_input_tokens"]
         known = read + u["output_tokens"] + 1000
         out["input_tokens"] += read
@@ -245,7 +257,8 @@ def _turns(system, user, question, budget, out):
             # end_turn, max_tokens or refusal: the text, if any, is the answer as given
             out["text"] = "\n".join(b.get("text", "") for b in content if b.get("type") == "text")
             break
-        interrupts.release()
+        if send is None:
+            interrupts.release()
         messages.append({"role": "assistant", "content": content})
         results = []
         for b in content:
@@ -256,6 +269,10 @@ def _turns(system, user, question, budget, out):
             try:
                 text, err = system.call(b["name"], b.get("input") or {}), False
             except Exception as e:  # a tool failure is shown to the model, not hidden
+                if send is not None:
+                    from systems import ServerClosed
+                    if isinstance(e, (ServerClosed, BrokenPipeError)):
+                        raise
                 text, err = "error: " + clean(str(e)), True
             text = text if isinstance(text, str) else json.dumps(text)
             cut = len(text) > RESULT_LIMIT
