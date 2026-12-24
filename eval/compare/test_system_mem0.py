@@ -32,7 +32,7 @@ class LocalMemory:
     def add(self, text, *, user_id, metadata, infer):
         if infer or user_id != "set2":
             raise AssertionError("expected verbatim local writes")
-        row = {"user_id": user_id, "memory": text, "metadata": metadata}
+        row = {"user_id": user_id, "memory": text, "metadata": metadata, "vector": [len(text), 1.0]}
         self.rows.append(row)
         with self.path.open("a") as out:
             print(json.dumps(row), file=out)
@@ -50,6 +50,11 @@ class LocalMemory:
 
     def count(self, collection):
         return SimpleNamespace(count=len(self.rows))
+
+    def scroll(self, collection, *, limit, offset, with_payload, with_vectors):
+        start = offset or 0
+        points = [SimpleNamespace(payload={k: v for k, v in r.items() if k != "vector"}, vector=r["vector"]) for r in self.rows[start:start + limit]]
+        return points, start + limit if start + limit < len(self.rows) else None
 
     def close(self):
         pass
@@ -95,9 +100,16 @@ class Mem0Test(unittest.TestCase):
         shutil.rmtree(self.root / "mem0")
         seed_mem0.seed(self.root)
         self.assertEqual(about()["inputs"], first["inputs"])  # the same store again
-        summary = self.root / "mem0" / "seed-summary.json"
-        summary.write_text(json.dumps(dict(json.loads(summary.read_text()), count=547, events=1)))
-        self.assertNotEqual(about()["inputs"], first["inputs"])
+        # One record or one vector edited, the count and the summary as they were.
+        rows = self.root / "mem0" / "vectors" / "rows"
+        whole = rows.read_text().splitlines()
+        for change in ({"memory": "LARK-1 is closed"}, {"vector": [0, 0.5]}, {"metadata": {"vault": "person/amara"}}):
+            for at in (0, len(whole) - 1):  # on the first page and on the last
+                rows.write_text("\n".join(whole[:at] + [json.dumps(dict(json.loads(whole[at]), **change))] + whole[at + 1:]) + "\n")
+                with self.assertRaisesRegex(RuntimeError, "not the one that was seeded"):
+                    about()
+        rows.write_text("\n".join(whole) + "\n")
+        about()
 
     def test_set2_scores_from_visible_records(self):
         seed_mem0.seed(self.root)

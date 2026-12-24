@@ -34,6 +34,30 @@ class Stop(Exception):
     out = None
 
 
+class Interrupts:
+    """Ctrl-C for a run. Once a reply is there it waits, until what the reply used is counted
+    and, for the last one of a question, until the answer is saved (run.py). Anywhere else
+    it interrupts at once. run.py makes this the handler of SIGINT."""
+    held = pending = False
+
+    def __call__(self, *_):
+        if not self.held:
+            raise KeyboardInterrupt
+        self.pending = True
+
+    def hold(self):
+        self.held = True
+
+    def release(self):
+        self.held = False
+        if self.pending:
+            self.pending = False
+            raise KeyboardInterrupt
+
+
+interrupts = Interrupts()
+
+
 class Budget:
     """What a run may still spend. `hold` is asked before every request and raises Stop when
     the most the request should cost is not left. That is an upper estimate of ours, not a
@@ -138,7 +162,7 @@ def _post(body, key, lost):
                 lost()
             elif e.code not in (409, 429, 529):
                 raise Stop("API %d: %s" % (e.code, text))
-        except (OSError, http.client.HTTPException, ValueError):  # no connection, cut off, timed out, not JSON
+        except (OSError, http.client.HTTPException, ValueError, RecursionError):  # no connection, cut off, timed out, not JSON or too deep
             lost()
         time.sleep(min(60, 2 ** attempt * 2))
     raise Stop("API: gave up after retries")
@@ -146,17 +170,24 @@ def _post(body, key, lost):
 
 def run(system, user, question, budget=None):
     """Returns a dict: final text, stop, turns, tool_calls, token counts, seconds, calls.
-    Whatever goes wrong, what the turns before it used stays in it."""
+    Whatever goes wrong, what the turns before it used stays in it. It returns with
+    `interrupts` held, so that the caller can save it."""
     out = {"text": "", "stop": None, "turns": 0, "tool_calls": 0, "input_tokens": 0,
            "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "lost_requests": 0, "lost_usd": 0.0, "calls": []}
     start = time.time()
     try:
-        _turns(system, user, question, budget or Budget(), out)
+        try:
+            _turns(system, user, question, budget or Budget(), out)
+            interrupts.hold()
+        except Stop:
+            raise
+        except Exception as e:
+            interrupts.hold()
+            out["text"], out["stop"] = "", failure(e)
     except (Stop, KeyboardInterrupt) as e:
+        interrupts.hold()
         e.out = out
         raise
-    except Exception as e:
-        out["text"], out["stop"] = "", failure(e)
     finally:
         out["seconds"] = round(time.time() - start, 1)
     return out
@@ -192,6 +223,7 @@ def _turns(system, user, question, budget, out):
                 budget.hold(most)
         try:
             r = _post(body, key, lost)
+            interrupts.hold()
         except KeyboardInterrupt:  # the request that was out may be answered and billed
             lost(again=False)
             raise
@@ -213,6 +245,7 @@ def _turns(system, user, question, budget, out):
             # end_turn, max_tokens or refusal: the text, if any, is the answer as given
             out["text"] = "\n".join(b.get("text", "") for b in content if b.get("type") == "text")
             break
+        interrupts.release()
         messages.append({"role": "assistant", "content": content})
         results = []
         for b in content:

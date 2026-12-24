@@ -15,12 +15,13 @@ command. The command is held by the kernel, not by a check of its text:
   every socket and socket pair, and io_uring, so there is no network and no way to a
   service of the host that listens on a local socket; changing the permissions, owner,
   times or attributes of a file, anywhere, scratch included (`chmod` and `touch` say so);
+  reading or listing extended attributes, which then look as if no file system had any;
   the limits and priority of other processes; System V and POSIX queues and shared
   memory, and keyrings. It refuses `uname` too, which would tell the machine's name.
 - The environment is only what the caller gives. No variable of the harness, so no key,
   reaches the command.
-- The launcher stops the command at the deadline and kills everything it started,
-  background processes included.
+- The launcher stops the command at the deadline, or when the caller is interrupted, and
+  kills everything it started, background processes included.
 
 What it does not do: Landlock does not hide that a path exists, its size and dates or
 where a link points (`stat`, `readlink` and `cd` work, listing and reading do not), the
@@ -29,7 +30,7 @@ an evaluation against a model that wanders, not a host against an attacker with 
 exploit. `run()` refuses to start anything when the kernel lacks what is listed above
 (Landlock ABI 6, Linux 6.12, and the list of a process's children in /proc).
 """
-import ctypes, json, os, platform, select, signal, subprocess, sys, time
+import ctypes, errno, json, os, platform, select, signal, subprocess, sys, time
 
 MIN_ABI = 6
 CHILDREN = "/proc/%d/task/%s/children"
@@ -67,6 +68,11 @@ REFUSED = {
         "msgget": 186, "msgctl": 187, "msgrcv": 188, "msgsnd": 189, "mq_open": 180, "mq_unlink": 181,
         "add_key": 217, "request_key": 218, "keyctl": 219}}
 REFUSED_EVERYWHERE = {"io_uring_setup": 425, "fchmodat2": 452, "setxattrat": 463, "removexattrat": 466, "file_setattr": 469}
+# Refused as "not supported", which programs such as ls and cp take for a file without any.
+UNSUPPORTED = {
+    "x86_64": {"getxattr": 191, "lgetxattr": 192, "fgetxattr": 193, "listxattr": 194, "llistxattr": 195, "flistxattr": 196},
+    "aarch64": {"getxattr": 8, "lgetxattr": 9, "fgetxattr": 10, "listxattr": 11, "llistxattr": 12, "flistxattr": 13}}
+UNSUPPORTED_EVERYWHERE = {"getxattrat": 464, "listxattrat": 465}
 # machine: (AUDIT_ARCH, ioctl, prlimit64); these two are refused for some arguments only
 SECCOMP = {"x86_64": (0xC000003E, 16, 302), "aarch64": (0xC00000B7, 29, 261)}
 SET_FILE_FLAGS = (0x40086602, 0x401C5820)  # FS_IOC_SETFLAGS, FS_IOC_FSSETXATTR
@@ -149,6 +155,8 @@ def _filter(libc):
             (load, 0, 0, 0), (above, 0, 1, 0x40000000), (ret, 0, 0, refuse)]  # the x32 calls of x86_64
     for number in list(REFUSED[platform.machine()].values()) + list(REFUSED_EVERYWHERE.values()):
         code += [(equal, 0, 1, number), (ret, 0, 0, refuse)]
+    for number in list(UNSUPPORTED[platform.machine()].values()) + list(UNSUPPORTED_EVERYWHERE.values()):
+        code += [(equal, 0, 1, number), (ret, 0, 0, 0x00050000 | errno.EOPNOTSUPP)]
     # The lower half of an argument, on these little-endian machines: 16 is the first, 24 the second.
     code += [(equal, 0, 5, nr_ioctl), (load, 0, 0, 24), (equal, 1, 0, SET_FILE_FLAGS[0]), (equal, 0, 1, SET_FILE_FLAGS[1]),
              (ret, 0, 0, refuse), (ret, 0, 0, allow),
@@ -207,7 +215,24 @@ def _kill_all():
 
 
 def launch(spec):
-    """The launcher: starts the command, holds the deadline, returns its result."""
+    """The launcher: starts the command, holds the deadline, returns its result. SIGINT and
+    SIGTERM end it early; whatever ends it, nothing it started is left."""
+    stopped = []
+
+    def stop(number, _):
+        if not stopped:  # one is enough, and a second must not interrupt the killing
+            stopped.append(number)
+            raise KeyboardInterrupt
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, stop)
+    try:
+        return _launch(spec)
+    finally:
+        stopped.append(None)
+        _kill_all()
+
+
+def _launch(spec):
     _ok(_libc().prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), "subreaper")
     r, w = os.pipe()
     pid = os.fork()
@@ -253,11 +278,17 @@ def run(argv, cwd, env, read=(), write=(), timeout=60, limit=1 << 20):
     real = lambda ps: [os.path.realpath(p) for p in ps]
     spec = {"argv": list(argv), "cwd": os.path.realpath(cwd), "env": dict(env), "read": real(read), "write": real(write),
             "timeout": timeout, "limit": limit}
-    p = subprocess.run([sys.executable, "-I", os.path.abspath(__file__)], input=json.dumps(spec), capture_output=True,
-                       text=True, env={"PATH": "/usr/bin:/bin"}, timeout=timeout + 30)
+    p = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, env={"PATH": "/usr/bin:/bin"})
+    with p:
+        try:
+            answer, errors = p.communicate(json.dumps(spec), timeout=timeout + 30)
+        except BaseException:
+            p.terminate()  # and not kill: the launcher still has to stop what it started
+            raise          # leaving `with` waits for it
     if p.returncode != 0:
-        raise RuntimeError("the sandbox launcher failed: " + p.stderr[-500:])
-    out = json.loads(p.stdout)
+        raise RuntimeError("the sandbox launcher failed: " + errors[-500:])
+    out = json.loads(answer)
     if out["code"] == 126 and out["output"].startswith("sandbox: "):
         raise RuntimeError(out["output"].strip())
     return out

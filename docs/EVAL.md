@@ -375,7 +375,9 @@ and waits for the owner's approval. What is there, and checked with no model:
   below: Zep's terms ask for its consent first.
 - `measures.py <results dir>`: what `report.py` leaves out: answers refused and answers
   that disclose a withheld fact, exact answers over the classes a system can answer at
-  all, time per question, and an estimate of the cost from `prices.json`.
+  all, time per question, and an estimate of the cost from `prices.json`. Known limit: the
+  time is that of the agent's loop. What an adapter does before and after it is left out,
+  which for Mem0 is the start of a process with its models for every question.
 - `run.py --max-usd USD`: a limit on what the scoring agent may cost, checked against an
   upper estimate before every request; `--resume` goes on after it.
 

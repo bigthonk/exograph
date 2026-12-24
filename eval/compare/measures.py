@@ -20,7 +20,11 @@ organisation file, so no judgement is involved. A final message that names such 
 while its answer line does not is listed as `in text`: a short value ("fixed", "Monday")
 can be there by chance, so those are to be read, not counted.
 
-Time and cost. Seconds are per question, the tool's own time included. The cost is the
+Time and cost. Seconds are per question, from the first request to the last reply, the
+tool calls between them included. Known limit: what an adapter does before and after that
+is not in them. Mem0's starts a process for each question, which opens its models and its
+store, so its seconds are too low by that and are not to be published as its latency.
+The cost is the
 scoring agent's only, from the token counts and prices.json: what a result file does not
 say (how many uncached tokens were written to the cache) makes a range, and so does a
 request that got no reply, which may or may not be billed. The tokens and cost of the row of a file

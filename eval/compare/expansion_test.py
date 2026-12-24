@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Checks of what issue #570 added, with no model, no network and no package:
 python3 eval/compare/expansion_test.py (run_test.py, which CI runs, runs them too)."""
-import argparse, contextlib, http.client, http.server, io, json, os, platform, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error
+import argparse, contextlib, errno, http.client, http.server, io, json, os, platform, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import agent, candidates, corpus, gitenv, measures, records, report, run, sandbox, seed2, seed_vector  # noqa: E402
+import agent, candidates, corpus, gitenv, measures, records, report, run, sandbox, score, seed2, seed_mem0, seed_vector, test_system_mem0  # noqa: E402
 from systems import SYSTEMS  # noqa: E402
 
 SET2 = os.path.join(HERE, "results", "2026-12-06")
@@ -125,6 +125,60 @@ class Shell(Fixture):
             self.sh("/usr/bin/python3 -I -c \"import os; f = os.open('%s', os.O_RDONLY); os.fchmod(f, 0o600)\"" % inside, s)
         for a, b in zip(before, [os.stat(p) for p in (outside, inside)]):
             self.assertEqual((a.st_mode, a.st_mtime_ns, a.st_ctime_ns), (b.st_mode, b.st_mtime_ns, b.st_ctime_ns))
+
+    def test_extended_attributes_can_be_neither_read_nor_listed(self):
+        s = self.open("shell")
+        outside = os.path.join(self.top, "marked")
+        inside = os.path.join(s.root, "repos", "pflag", "flag.go")
+        open(outside, "w").close()
+        for path in (outside, inside):
+            try:
+                os.setxattr(path, "user.planted", b"PLANTED")
+            except OSError as e:
+                self.skipTest("no extended attributes here: %s" % e)
+        numbers = dict(sandbox.UNSUPPORTED[platform.machine()], **sandbox.UNSUPPORTED_EVERYWHERE)
+        code = """import ctypes, errno, os, sys
+for call in (lambda p: os.listxattr(p), lambda p: os.listxattr(p, follow_symlinks=False), lambda p: os.getxattr(p, "user.planted"),
+             lambda p: os.getxattr(p, "user.planted", follow_symlinks=False), lambda p: os.listxattr(os.open(p, os.O_RDONLY)),
+             lambda p: os.getxattr(os.open(p, os.O_RDONLY), "user.planted")):
+    try:
+        print("GOT", call(sys.argv[1]))
+    except OSError as e:
+        print(e.errno)
+libc = ctypes.CDLL(None, use_errno=True)
+for number in %r:  # each call by its number, whether Python knows it or not
+    print("call", libc.syscall(number, -1, 0, 0, 0, 0, 0), ctypes.get_errno())
+""" % sorted(numbers.values())
+        for path in (outside, inside):
+            out = self.sh("/usr/bin/python3 -I -c '%s' %s; ls -l %s" % (code.replace("'", '"'), path, path), s)
+            self.assertNotIn("GOT", out)
+            self.assertNotIn("PLANTED", out)
+            self.assertNotIn("planted", out)
+            self.assertEqual(out.count("call -1 %d" % errno.EOPNOTSUPP), len(numbers), out)
+        self.assertIn("flag.go", self.sh("ls -l repos/pflag && cp -a repos/pflag/flag.go $TMPDIR/", s))
+        self.assertNotIn("not", self.sh("ls -l repos/pflag", s))
+
+    def test_the_tables_of_both_machines_name_the_same_reads(self):
+        self.assertEqual(sorted(sandbox.UNSUPPORTED["x86_64"]), sorted(sandbox.UNSUPPORTED["aarch64"]))
+        self.assertEqual(list(sandbox.UNSUPPORTED["x86_64"].values()), list(range(191, 197)))
+        self.assertEqual(list(sandbox.UNSUPPORTED["aarch64"].values()), list(range(8, 14)))
+        self.assertEqual(sandbox.UNSUPPORTED_EVERYWHERE, {"getxattrat": 464, "listxattrat": 465})
+
+    def test_nothing_is_left_of_a_command_whose_caller_is_interrupted(self):
+        listed = lambda: subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
+        for n, group in enumerate((True, False)):  # Ctrl-C in a terminal reaches the launcher too, a signal to the caller does not
+            mark = "27.18%d%d" % (n, os.getpid())
+            code = ("import sys; sys.path.insert(0, %r); import sandbox\nsandbox.run(['/usr/bin/bash', '-c', '(setsid sleep %s &) ; sleep %s & sleep %s'], "
+                    "'/', {'PATH': '/usr/bin'}, timeout=60)" % (HERE, mark, mark, mark))
+            p = subprocess.Popen([sys.executable, "-B", "-c", code], start_new_session=True, stderr=subprocess.DEVNULL)
+            self.addCleanup(p.kill)
+            end = time.time() + 20
+            while listed().count("sleep " + mark) < 4 and time.time() < end:  # three, and the command line of the caller or of bash
+                time.sleep(0.05)
+            self.assertIn("\nsleep " + mark, listed())
+            (os.killpg if group else os.kill)(p.pid, signal.SIGINT)
+            self.assertNotEqual(p.wait(20), 0)
+            self.assertNotIn("\nsleep " + mark, listed())
 
     def test_the_limits_of_another_process_cannot_be_set(self):
         code = "import resource; resource.prlimit(%d, resource.RLIMIT_CORE, (0, 0))"
@@ -631,6 +685,112 @@ class Runs(Fixture):
         for extra in ({}, {"cache_creation_input_tokens": None, "cache_read_input_tokens": None}):
             u = agent.usage({"usage": dict(extra, input_tokens=5, output_tokens=1)})
             self.assertEqual(u, {"input_tokens": 5, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 1})
+
+    def test_a_reply_too_deep_to_decode_is_charged_and_the_limit_holds(self):
+        deep = b'{"content": [{"type": "tool_use", "input": ' + b"[" * 200000 + b"]" * 200000 + b"}]}"
+        sent = []
+
+        def answer(request, timeout):
+            sent.append(request)
+            return contextlib.closing(io.BytesIO(deep))
+        with mock.patch.object(agent, "_api", mock.Mock(open=answer)), mock.patch.object(agent.time, "sleep"), \
+                mock.patch.object(sys, "argv", ["run.py", self.run_dir, "vector", "--max-usd", "0.2"]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(run.main(), 1)
+        partial = self.result(end=".json.partial")
+        self.assertEqual((len(sent), partial["rows"], partial["left"], partial["unfinished"][0]["lost_requests"]), (1, [], ["q1", "q2", "q3"], 1))
+        self.assertGreater(partial["unfinished"][0]["lost_usd"], 0.16)
+
+    def test_an_interrupt_waits_until_a_paid_answer_is_saved(self):
+        dump, parse, count = json.dump, score.parse, agent.usage
+        ctrl_c = lambda: os.kill(os.getpid(), signal.SIGINT)
+
+        def dumped(result, f, **more):
+            if result.get("rows"):
+                f.write("{")  # in the middle of the file
+                ctrl_c()
+                f.seek(0)
+            dump(result, f, **more)
+        places = {"saving": mock.patch.object(run.json, "dump", dumped),
+                  "scoring": mock.patch.object(run.score, "parse", lambda text: (ctrl_c(), parse(text))[1]),
+                  "counting": mock.patch.object(agent, "usage", lambda r: (ctrl_c(), count(r))[1])}
+        for place, patch in places.items():
+            shutil.rmtree(os.path.join(self.run_dir, "results"), ignore_errors=True)
+            with patch:
+                self.assertIn("stopped after q1", self.go(["vector"], [say(["2027-06-02"])]), place)
+            self.assertEqual(self.code, 1)
+            partial = self.result(end=".json.partial")
+            self.assertEqual((partial["left"], partial["rows"][0]["given"], partial["rows"][0]["input_tokens"]), (["q2", "q3"], ["2027-06-02"], 1100), place)
+            self.go(["vector", "--resume"], self.ALL[2:])
+            self.assertNotIn(QUESTIONS[0]["q"], json.dumps(self.sent))
+            self.assertEqual([x["id"] for x in self.result()["rows"]], ["q1", "q2", "q3"])
+            self.assertNotIn("unfinished", self.result())
+        # Between two requests of a question it stops there, with what the first used.
+        shutil.rmtree(os.path.join(self.run_dir, "results"))
+        with places["counting"]:
+            self.go(["vector"], [use("search", {"query": "x"})])
+        partial = self.result(end=".json.partial")
+        self.assertEqual((partial["left"], partial["unfinished"][0]["input_tokens"], partial["unfinished"][0]["lost_requests"]), (["q1", "q2", "q3"], 1100, 0))
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+        self.assertFalse(agent.interrupts.held or agent.interrupts.pending)
+
+    def test_a_run_that_breaks_while_it_starts_forgets_no_system(self):
+        shell = "shell" if not sandbox.unavailable() else "baseline"
+        names = [shell, "vector", "mem0"]
+        here = mock.patch.object(seed_mem0, "__file__", test_system_mem0.__file__)  # its stand-in for the library
+        here.start()
+        self.addCleanup(here.stop)
+        seed_mem0.seed(self.run_dir)
+        self.addCleanup(shutil.rmtree, os.path.join(self.run_dir, "mem0"))
+        results, write = os.path.join(self.run_dir, "results"), run.write
+        for broken in range(1, 5):  # before anything is written, then after each file
+            shutil.rmtree(results, ignore_errors=True)
+            calls = []
+
+            def breaking(path, result):
+                calls.append(path)
+                if len(calls) > broken:
+                    raise KeyboardInterrupt
+                write(path, result)
+            with mock.patch.object(run, "write", breaking):
+                if broken < 4:
+                    self.assertRaises(KeyboardInterrupt, self.go, [",".join(names)], [])
+                else:
+                    with mock.patch.object(run.os, "remove", mock.Mock(side_effect=KeyboardInterrupt)):
+                        self.assertRaises(KeyboardInterrupt, self.go, [",".join(names)], [])
+            self.assertTrue(report.unfinished(results))
+            self.assertRaisesRegex(SystemExit, "name all of them", self.go, ["vector", "--resume"], [])
+            self.assertRaisesRegex(SystemExit, "go on with --resume", self.go, [",".join(names)], [])
+            self.go([",".join(names), "--resume"], self.ALL[1:] * 3)
+            self.assertEqual(sorted(os.listdir(results)), sorted(n + ".json" for n in names))
+            for n in names:
+                self.assertEqual([x["id"] for x in self.result(n)["rows"]], ["q1", "q2", "q3"])
+
+    def test_a_store_that_was_edited_is_refused_before_anything_is_asked(self):
+        here = mock.patch.object(seed_mem0, "__file__", test_system_mem0.__file__)
+        here.start()
+        self.addCleanup(here.stop)
+        seed_mem0.seed(self.run_dir)
+        self.addCleanup(shutil.rmtree, os.path.join(self.run_dir, "mem0"))
+        self.go(["mem0", *self.ONE], [say(["2027-06-02"])])
+        rows = os.path.join(self.run_dir, "mem0", "vectors", "rows")
+        with open(rows) as f:
+            text = f.read()
+        with open(rows, "w") as f:
+            f.write(text.replace("Thursday", "Saturday"))
+        self.assertRaisesRegex(RuntimeError, "not the one that was seeded", self.go, ["mem0", "--resume"], [])
+        # A store seeded from other text is one that was seeded, and still another configuration.
+        summary = os.path.join(self.run_dir, "mem0", "seed-summary.json")
+        with open(summary) as f:
+            seeded = json.load(f)
+        edited = [json.loads(line) for line in text.replace("Thursday", "Saturday").splitlines()]
+        store = mock.Mock(rows=edited, scroll=lambda *a, **k: test_system_mem0.LocalMemory.scroll(store, *a, **k))
+        run.write(summary, dict(seeded, content=seed_mem0.fingerprint(mock.Mock(vector_store=mock.Mock(client=store)))))
+        self.assertRaisesRegex(SystemExit, "another configuration \\(inputs\\)", self.go, ["mem0", "--resume"], [])
+        with open(rows, "w") as f:
+            f.write(text)
+        run.write(summary, seeded)
+        self.go(["mem0", "--resume"], self.ALL[2:])
+        self.assertEqual(len(self.result("mem0")["rows"]), 3)
 
     def test_a_request_that_costs_more_than_was_set_aside_ends_the_run(self):
         dear = dict(use("search", {"query": "Heron"}), usage={"input_tokens": 0, "cache_creation_input_tokens": 200000, "output_tokens": 8000})

@@ -28,10 +28,11 @@ Until every question of a system is answered its rows are in <system>.json.parti
 after each one, and <system>.json is as it was. The same systems with --resume go on with
 what a stopped or broken run left to do, under a limit of its own if one is given, and a
 new run of that system is refused until then (or until the partial file is deleted), so no
-answer that was paid for is dropped; two commands cannot run one system in one directory
-at once. The question a run stopped in is asked again; what it had used is kept in
-`unfinished`. A run that stopped, for its limit, its key or the API, exits with 1. Rows are
-only put together, by --resume or by a run over a subset, when the model, effort, limits,
+answer that was paid for is dropped, and Ctrl-C waits until one is saved. A run that broke
+while it started is found by the same systems with --resume (`<systems>.starting.json.partial`).
+Two commands cannot run one system in one directory at once. The question a run stopped in
+is asked again; what it had used is kept in `unfinished`. A run that stopped, for its limit,
+its key or the API, or for Ctrl-C, exits with 1. Rows are only put together, by --resume or by a run over a subset, when the model, effort, limits,
 prompt, tools, versions, questions, the code of this folder and the inputs run.py can see
 (org.json, settings.json, all of the workspace, and what an adapter names) are the same;
 otherwise the run is refused before it asks anything.
@@ -42,7 +43,7 @@ of itself (`about()`: versions, set-up time and cost). An adapter with `answer(w
 question, budget)` is an assistant that brings its own loop; it is asked directly and agent.py's
 loop is not used, which its file records as `"loop": "its own"`.
 """
-import argparse, collections, contextlib, hashlib, json, math, os, sys, time
+import argparse, collections, contextlib, hashlib, json, math, os, signal, sys, time
 import agent, gitenv, measures, report, score
 from systems import SYSTEMS
 
@@ -111,6 +112,7 @@ def write(path, result):
     os.replace(path + ".tmp", path)
 
 
+STARTING = ".starting.json.partial"
 SAME = ("model", "effort", "limits", "code", "asked", "loop", "prompt", "tools", "versions", "inputs")
 
 
@@ -133,6 +135,27 @@ def inputs(run_dir, workspace):
         inside = ["repos/" + r for r in sorted(os.listdir(os.path.join(workspace, name)))] if name == "repos" else [name]
         found.update({n: "sha256:" + gitenv.tree(os.path.join(workspace, n)) for n in inside})
     return found
+
+
+def start(results, partials):
+    """Writes the first partial file of every system, all of them or none: they are in one
+    file until the last is written, and `started` finishes what broke in between."""
+    journal = os.path.join(results, "+".join(partials) + STARTING)
+    write(journal, partials)
+    for name, content in partials.items():
+        write(os.path.join(results, name + ".json.partial"), content)
+    os.remove(journal)
+
+
+def started(results, names):
+    """Finishes a start that broke, before anything was asked, for the systems in it."""
+    for n in sorted(os.listdir(results)):
+        systems = n[:-len(STARTING)].split("+") if n.endswith(STARTING) else []
+        if set(systems) & set(names):
+            if not set(systems) <= set(names):
+                sys.exit("a run of %s broke while it started; name all of them with --resume" % ",".join(systems))
+            with open(os.path.join(results, n)) as f:
+                start(results, json.load(f))
 
 
 def describe(name, system, questions, seen):
@@ -202,7 +225,15 @@ def main():
         # Before any question is asked: a run spends money on the systems named first.
         sys.exit("no such system: %s (known: %s)" % (", ".join(unknown), ", ".join(sorted(SYSTEMS))))
     with alone(run_dir, names):
-        return go(a, run_dir, names, price)
+        mine = signal.getsignal(signal.SIGINT) is signal.default_int_handler  # and not when the caller has it ignored
+        if mine:
+            signal.signal(signal.SIGINT, agent.interrupts)
+        try:
+            return go(a, run_dir, names, price)
+        finally:
+            agent.interrupts.held = agent.interrupts.pending = False
+            if mine:
+                signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 def go(a, run_dir, names, price):
@@ -226,6 +257,7 @@ def go(a, run_dir, names, price):
         sys.exit("no question of %s is asked for" % qfile)
     subset = len(questions) < len(every)
     os.makedirs(os.path.join(run_dir, "results"), exist_ok=True)
+    started(os.path.join(run_dir, "results"), names)
     paths = {n: os.path.join(run_dir, "results", n + ".json") for n in names}
     for n in names:  # all of them before any question is asked
         if not a.resume and os.path.exists(paths[n] + ".partial"):
@@ -261,8 +293,8 @@ def go(a, run_dir, names, price):
                     name, partial if a.resume else path, ", ".join(other)))
             about.update({k: old[k] for k in ("setup", "when", "unfinished") if k in old})
         jobs.append((name, about, old["rows"] if old else [], [q for q in every if q["id"] in old["left"]] if a.resume else questions))
-    for name, about, before, todo in jobs:  # so that --resume knows what was asked for, also of a system not reached
-        write(paths[name] + ".partial", dict(about, left=[q["id"] for q in todo], rows=before))
+    if jobs:  # so that --resume knows what was asked for, also of a system not reached
+        start(os.path.join(run_dir, "results"), {name: dict(about, left=[q["id"] for q in todo], rows=before) for name, about, before, todo in jobs})
 
     budget, halted = agent.Budget(price, a.max_usd), False
     for name, about, before, todo in jobs:
@@ -274,7 +306,9 @@ def go(a, run_dir, names, price):
             with contextlib.closing(system):  # closed after the answer is saved
                 try:
                     r = system.answer(who, q["q"], budget) if hasattr(system, "answer") else agent.run(system, who, q["q"], budget)
+                    agent.interrupts.hold()  # agent.run has it held already
                 except (agent.Stop, KeyboardInterrupt) as e:
+                    agent.interrupts.hold()
                     halted = True
                     if getattr(e, "out", None) and (e.out["turns"] or e.out["lost_requests"]):
                         about.setdefault("unfinished", []).append(dict(e.out, id=q["id"]))
@@ -282,6 +316,7 @@ def go(a, run_dir, names, price):
                     print("%s: stopped at %s: %s; go on with --resume" % (name, q["id"], str(e) or "interrupted"), flush=True)
                     break
                 except Exception as e:
+                    agent.interrupts.hold()
                     r = failed(e)
                 given = score.parse(r["text"])
                 exact, overlap = score.score(q, given)
@@ -295,6 +330,12 @@ def go(a, run_dir, names, price):
             print("%-9s %-4s %-18s exact=%d overlap=%.2f calls=%-2d in=%-7d out=%-5d %5.1fs  %s" % (
                 name, q["id"], q["class"], exact, overlap, r["tool_calls"], r["input_tokens"], r["output_tokens"], r["seconds"],
                 json.dumps(given)[:90]), flush=True)
+            try:
+                agent.interrupts.release()
+            except KeyboardInterrupt:
+                halted = True
+                print("%s: stopped after %s: interrupted; go on with --resume" % (name, q["id"]), flush=True)
+                break
         if rows:
             print("\n%s, this run:\n%s" % (name, table(rows)), flush=True)
         if halted:

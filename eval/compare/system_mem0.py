@@ -30,8 +30,8 @@ class Mem0:
         self.process = worker(root, "search")
         try:
             reply = self._request({"count": seed["count"], "vaults": vaults}, startup=True)
-            if reply != {"count": seed["count"]}:
-                raise RuntimeError("Unexpected Mem0 startup response")
+            if reply != {"count": seed["count"], "content": seed.get("content")}:
+                raise RuntimeError("The Mem0 store is not the one that was seeded. Reset and seed again.")
         except BaseException:
             self.close()
             raise
@@ -52,10 +52,10 @@ class Mem0:
         return json.loads(reply)
 
     def about(self):
-        """For the result file: what seed_mem0.py recorded when it made the store."""
-        store = {k: v for k, v in self.seed.items() if k != "seconds"}
+        """For the result file: what seed_mem0.py recorded when it made the store, and the
+        digest of the records and vectors in it, which was compared when it was opened."""
         return {"versions": {**self.seed["packages"], **self.seed["models"]},
-                "inputs": {"mem0": "sha256:" + hashlib.sha256(json.dumps(store, sort_keys=True).encode()).hexdigest()},
+                "inputs": {"mem0": self.seed["content"]},
                 "setup": {"seconds": self.seed["seconds"], "usd": 0, "note": "embedding on this machine"}}
 
     def tools(self):
