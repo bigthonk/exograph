@@ -106,7 +106,8 @@ describe('the inspector', () => {
   it('reads the note at detailed and lists every observation and relation in file order', async () => {
     const client = server();
     renderApp(client, HREF);
-    expect(await screen.findByText('Loading the note')).toBeInTheDocument();
+    // Shown until the note is in: finding it is the check, as it may be gone a moment later.
+    await screen.findByText('Loading the note');
     expect(screen.getByRole('slider', { name: 'View the brain as of' })).toBeInTheDocument();
     const list = await listbox();
     expect(client.calls[0]).toEqual({

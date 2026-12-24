@@ -149,6 +149,31 @@ describe('the atlas data', () => {
     expect([...store.getSnapshot().vaults.values()].every((v) => v.status === 'ready')).toBe(true);
   });
 
+  it('leaves what is drawn alone while another vault loads, so the map is not laid out again', async () => {
+    const world = makeFixtureWorld(['a', 'b'], 40);
+    const source = recordingSource((q) => answerFromWorld(world, q, { pageSize: 5 }));
+    const store = new AtlasStore(source, ['a', 'b']);
+    await store.load();
+    store.ensureVault('a');
+    await settle(store);
+    const { drawn } = store.getSnapshot();
+    expect(drawn.map((v) => v.id)).toEqual(['a']);
+    let whileLoading = 0;
+    store.subscribe(() => {
+      const s = store.getSnapshot();
+      if (s.vaults.get('b')?.status !== 'loading') return;
+      whileLoading += 1;
+      expect(s.drawn).toBe(drawn);
+    });
+    store.ensureVault('b');
+    await settle(store);
+    expect(whileLoading).toBeGreaterThan(1);
+    const after = store.getSnapshot().drawn;
+    expect(after.map((v) => v.id)).toEqual(['a', 'b']);
+    expect(after[0]?.folders).toBe(drawn[0]?.folders);
+    expect(after[1]?.folders).toBe(store.getSnapshot().vaults.get('b')?.folders);
+  });
+
   it('holds at most 2,000 notes: a bigger vault stops there and says so', async () => {
     const world = makeFixtureWorld(['huge'], 2600);
     const source = recordingSource((q) => answerFromWorld(world, q, { pageSize: 500 }));

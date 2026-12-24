@@ -166,7 +166,8 @@ function renderInbox({
 }
 
 async function confirmUnsourced(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) {
-  await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
+  // The form is there once the write session has opened.
+  await user.click(await within(dialog).findByRole('radio', { name: 'Unsourced' }));
   await user.type(within(dialog).getByLabelText('Where the owner stated it'), 'support review');
   await waitFor(() => {
     expect(within(dialog).getByRole('button', { name: 'Append' })).not.toHaveAttribute(
@@ -289,7 +290,7 @@ describe('the review inbox', () => {
       session: 'w1',
     });
     expect(api.opened).toEqual(['w1']);
-    const text = within(dialog).getByLabelText('Text');
+    const text = await within(dialog).findByLabelText('Text');
     expect(text).toHaveValue('Customers asked about it, replaces [[Refund window#^0f1e2d3c4b5a]]');
     await confirmUnsourced(user, dialog);
     await user.click(within(dialog).getByRole('button', { name: 'Append' }));
@@ -489,7 +490,7 @@ describe('the review inbox', () => {
     if (!drift) throw new Error('drift');
     await user.click(within(drift).getByRole('button', { name: 'Endorse' }));
     const dialog = await screen.findByRole('dialog', { name: 'Endorse line 7eb7bae91f7a' });
-    const text = within(dialog).getByLabelText('Text');
+    const text = await within(dialog).findByLabelText('Text');
     await waitFor(() => {
       expect(text).toHaveValue('Accepted [[Refund window#^7eb7bae91f7a]]');
     });
@@ -598,7 +599,7 @@ describe('the review inbox', () => {
     await screen.findByRole('list', { name: 'Review inbox' });
     await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
     const dialog = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
-    const text = within(dialog).getByLabelText('Text');
+    const text = await within(dialog).findByLabelText('Text');
     await user.type(text, ' checked');
     const typed = (text as HTMLTextAreaElement).value;
     await confirmUnsourced(user, dialog);
@@ -754,7 +755,7 @@ describe('the inbox left open while the memory is written to elsewhere', () => {
     await screen.findByRole('list', { name: 'Review inbox' });
     await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
     const dialog = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
-    await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
+    await user.click(await within(dialog).findByRole('radio', { name: 'Unsourced' }));
     const where = within(dialog).getByLabelText('Where the owner stated it');
     await user.type(where, 'support review');
     const asked = api.calls.filter((c) => c.tool === 'review').length;

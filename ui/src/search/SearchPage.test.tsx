@@ -436,6 +436,29 @@ describe('the Search view', () => {
     expect(field).toHaveValue('alpha');
   });
 
+  it('restores the field on Back also when the page moved on before showing its own write', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(fakeClient({ search: result([NOTE]) }), '/search');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    // In one go with the page's own write of the address, so that it is never rendered.
+    let moved: Promise<void> | undefined;
+    const stop = router.subscribe((state) => {
+      if (moved || !state.location.search.includes('q=alpha')) return;
+      moved = router.navigate('/search?q=beta');
+    });
+    await user.type(field, 'alpha');
+    await waitFor(() => {
+      expect(moved).toBeDefined();
+    });
+    stop();
+    await waitFor(() => {
+      expect(field).toHaveValue('beta');
+    });
+    await act(() => router.navigate(-1));
+    expect(router.state.location.search).toContain('q=alpha');
+    expect(field).toHaveValue('alpha');
+  });
+
   it('does not open a stale hit while the next query is still loading', async () => {
     const user = userEvent.setup();
     const client = fakeClient({ search: result([NOTE]) });

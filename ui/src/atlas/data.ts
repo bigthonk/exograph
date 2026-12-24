@@ -74,6 +74,12 @@ export interface VaultState {
   notice: string | null;
 }
 
+/** What the map draws of a vault, and the day it was listed at. */
+export type DrawnVault = { id: string } & Pick<
+  VaultState,
+  'folders' | 'sources' | 'edges' | 'asOf'
+>;
+
 export interface AtlasSnapshot {
   status: 'loading' | 'ready' | 'error';
   overview: Overview | null;
@@ -86,6 +92,11 @@ export interface AtlasSnapshot {
   /** Why the server refused the `as_of` asked for. */
   asOfError: ApiError | null;
   vaults: ReadonlyMap<string, VaultState>;
+  /**
+   * The vaults whose notes are on the map. The same array while what they hold is the
+   * same, whatever else changes in `vaults`: the map is laid out again when it changes.
+   */
+  drawn: readonly DrawnVault[];
   /** Notes in memory. */
   held: number;
   /** Notes in readable vaults not in memory, when the cap kept them out. */
@@ -244,6 +255,7 @@ export class AtlasStore {
       pendingAsOf: undefined,
       asOfError: null,
       vaults: new Map(),
+      drawn: [],
       held: 0,
       notDrawn: 0,
     };
@@ -285,6 +297,8 @@ export class AtlasStore {
     const capped = [...vaults.values()].some((v) => v.partial) || this.evicted.size > 0;
     next.held = held;
     next.notDrawn = capped ? Math.max(0, total - held) : 0;
+    const drawn = drawnOf(vaults);
+    if (!sameDrawn(drawn, next.drawn)) next.drawn = drawn;
     this.snapshot = next;
     for (const listener of this.listeners) listener();
   }
@@ -743,6 +757,33 @@ export class AtlasStore {
       });
     }
   }
+}
+
+/**
+ * A vault is drawn once its listing is in, so its notes take their places once and keep
+ * them (spec 8.1); the tree lists them as they come.
+ */
+function drawnOf(vaults: ReadonlyMap<string, VaultState>): DrawnVault[] {
+  return [...vaults]
+    .filter(([, v]) => v.loaded > 0 && v.status !== 'loading')
+    .map(([id, { folders, sources, edges, asOf }]) => ({ id, folders, sources, edges, asOf }));
+}
+
+/** Whether both draw the same: a listing's parts are never changed, only put in anew. */
+function sameDrawn(a: readonly DrawnVault[], b: readonly DrawnVault[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((vault, at) => {
+      const other = b[at];
+      return (
+        vault.id === other?.id &&
+        vault.folders === other.folders &&
+        vault.sources === other.sources &&
+        vault.edges === other.edges &&
+        vault.asOf === other.asOf
+      );
+    })
+  );
 }
 
 /** Whether two states of a vault say the same: `refreshing`, never set by one, aside. */

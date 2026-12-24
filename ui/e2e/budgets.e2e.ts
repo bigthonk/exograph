@@ -3,6 +3,9 @@
 // the page, against the real server, on the production build. First load, the
 // JavaScript sizes and pan and zoom are in shell.e2e.ts and atlas.e2e.ts, the live
 // event in live.e2e.ts.
+//
+// The tests share the page's main thread, so nothing of theirs may run between an input
+// and its paint: no trace, and no query of the page until the probe has seen the paint.
 
 import type { Page } from '@playwright/test';
 
@@ -108,6 +111,14 @@ function installProbe(page: Page) {
   });
 }
 
+/** Waits until the probe has timed `count` inputs of this name, to after their paint. */
+async function painted(page: Page, name: string, count: number) {
+  await page.waitForFunction(
+    ([wanted, n]) => window.__budget.inputs.filter((i) => i.name === wanted).length >= n,
+    [name, count] as const,
+  );
+}
+
 /** Takes the inputs and Event Timing entries recorded so far, and starts afresh. */
 async function takeInputs(page: Page) {
   // Let the last input's paint land.
@@ -121,6 +132,10 @@ async function takeInputs(page: Page) {
 }
 const fmt = (values: number[]) => values.map((v) => v.toFixed(1)).join(', ');
 
+// Playwright's trace snapshots the DOM on every action, on the page's main thread; that
+// would be measured as the page's own work.
+test.use({ trace: 'off' });
+
 test.describe('performance budgets (spec 12)', () => {
   test('palette open: the chord to the focused input within 50 ms', async ({ page, world }) => {
     await installProbe(page);
@@ -128,8 +143,8 @@ test.describe('performance budgets (spec 12)', () => {
     const input = page.getByRole('combobox', { name: 'Search commands, views and notes' });
     for (let i = 0; i < 6; i++) {
       await page.keyboard.press('ControlOrMeta+k');
-      await expect(input).toBeFocused();
       await page.waitForFunction((n) => window.__budget.palette.length > n, i);
+      await expect(input).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(input).toHaveCount(0);
     }
@@ -276,8 +291,14 @@ test.describe('performance budgets (spec 12)', () => {
     await expect(lines).toContainText(HANDBOOK.line);
     await lines.focus();
     await takeInputs(page);
-    for (const key of ['j', 'j', 'k', 'j']) {
+    for (const [key, nth] of [
+      ['j', 1],
+      ['j', 2],
+      ['k', 1],
+      ['j', 3],
+    ] as const) {
       await page.keyboard.press(key);
+      await painted(page, `keydown ${key}`, nth);
       await expect(lines.getByRole('option', { selected: true })).toHaveCount(1);
     }
     await check('select (j, k)', /^keydown [jk]$/, 4);
@@ -286,8 +307,9 @@ test.describe('performance budgets (spec 12)', () => {
     const chip = page.getByRole('button', { name: 'inferred', exact: true });
     await expect(chip).toBeVisible();
     await takeInputs(page);
-    for (const pressed of ['true', 'false', 'true']) {
+    for (const [i, pressed] of ['true', 'false', 'true'].entries()) {
       await chip.click();
+      await painted(page, 'click', i + 1);
       await expect(chip).toHaveAttribute('aria-pressed', pressed);
     }
     await check('facet toggle', /^click$/, 3);
@@ -299,8 +321,10 @@ test.describe('performance budgets (spec 12)', () => {
     await takeInputs(page);
     for (let i = 0; i < 2; i++) {
       await page.keyboard.press('t');
+      await painted(page, 'keydown t', 2 * i + 1);
       await expect(page.locator('[data-trace-panel]')).toBeVisible();
       await page.keyboard.press('t');
+      await painted(page, 'keydown t', 2 * i + 2);
       await expect(page.locator('[data-trace-panel]')).toHaveCount(0);
     }
     await check('drawer (t)', /^keydown t$/, 4);

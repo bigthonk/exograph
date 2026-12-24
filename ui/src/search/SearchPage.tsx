@@ -77,10 +77,10 @@ export default function SearchPage() {
       setDraft(formatTypedQuery(state));
       setCursor(0);
       setReader(null);
-    } else {
-      // Consume the mark so a later Back to this URL still restores the field.
-      setOwnWrite(null);
     }
+    // The mark is good for one change: a later Back to this URL restores the field, also
+    // when the page moved on before its own write was ever shown.
+    setOwnWrite(null);
   }
 
   useEffect(() => {

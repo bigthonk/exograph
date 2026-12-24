@@ -141,8 +141,12 @@ test.describe('the atlas at 1,200 notes', () => {
       if (!PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')) {
         throw new Error('this browser does not report long animation frames');
       }
+      // The frame under way now is the load's: it can hold the end of the big listing.
+      const from = performance.now();
       new PerformanceObserver((list) => {
-        for (const entry of list.getEntries()) w.__e2eLong?.push(entry.duration);
+        for (const entry of list.getEntries()) {
+          if (entry.startTime >= from) w.__e2eLong?.push(entry.duration);
+        }
       }).observe({ type: 'long-animation-frame' });
     });
     // The draw is not all of a frame: profile the page's JavaScript (handlers, React, the

@@ -186,7 +186,15 @@ export default function StatusPage() {
       title="Status"
       description="Who you are on this server, the vaults you reach, and how current the index is."
       actions={
-        <Button onClick={status.reload} disabled={status.loading}>
+        // Never `disabled`: it is the page's one control, so while the status loads the
+        // skip link would lead past the page, and a press of Refresh would lose the focus.
+        <Button
+          aria-disabled={status.loading || undefined}
+          className="aria-disabled:cursor-not-allowed aria-disabled:border-line-control aria-disabled:bg-surface-2 aria-disabled:text-fg-subtle"
+          onClick={() => {
+            if (!status.loading) status.reload();
+          }}
+        >
           Refresh
         </Button>
       }
