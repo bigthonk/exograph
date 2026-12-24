@@ -25,13 +25,16 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 | Plain agent with a shell | Plain agent | this repository: `system_shell.py`, `sandbox.py`; bash and git of the host, recorded in the result file | Apache-2.0 (this repository) | All but read-set | 4 to 6 USD (the plain agent's run cost 3.78 to 4.29) | **Included** | Adapter ready, not scored |
 | Vector retrieval | Retrieval baseline | this repository: `system_vector.py`; fastembed 0.10.0, `bge-small-en-v1.5` | Apache-2.0 (this repository, fastembed); MIT (the model) | All but read-set and git history | 10 to 15 USD (from the runs of mcp-memory-service and Basic Memory). Embedding is local and free | **Included** | Adapter ready, not scored |
 | Mem0, open source | Memory tool | `mem0ai` 2.2.1 (2026-09-25) | Apache-2.0 | Memory questions. No code, history or read-set | 10 to 15 USD for the questions. Set-up is free with `infer=False`; with its default, a model reads every write and the cost is unknown | **Eligible** | Untested |
+| OpenMemory, by Mem0 | Memory tool | the `openmemory/` folder of the Mem0 repository at `540d23d` (2026-07-29), the last commit before it was removed | Apache-2.0 | As Mem0 | As Mem0 | **Eligible** | Untested |
 | LongMemory, formerly OpenMemory, by CaviraOSS | Memory tool | `longmemory` 2.1.5 (2026-12-22) | Apache-2.0 | Memory questions. Its code graph was not looked at | Unknown; no model key is needed, but without an embedding provider it matches hashed words and not meaning | **Eligible** | Untested |
 | Letta Code | Agent with its own memory | `@letta-ai/letta-code` 0.34.119 (2026-12-24) | Apache-2.0 | Memory questions, and code and history through its own tools | Unknown: the agent writes its memory with a model, so set-up costs tokens too | **Eligible** | Untested |
-| Claude Code project memory | Native assistant | Claude Code 2.1.354 | Proprietary (Anthropic's Commercial Terms) | All but read-set | 15 to 30 USD, a guess: its own system prompt and tools are sent with every turn | **Eligible** | Untested |
+| Claude Code project memory: `CLAUDE.md` | Native assistant | Claude Code 2.1.354 | Proprietary (Anthropic's Commercial Terms) | 87 of the 199 questions as planned on its page: current facts, code and history. Its file would hold no writers, dates or access rules | 6 to 9 USD, without its own system prompt and tools, whose size is unknown | **Eligible** | Untested |
+| Codex project instructions: `AGENTS.md` | Native assistant | Codex 0.179.0 | Apache-2.0 (the client) | 87 of the 199 questions as planned on its page: current facts, code and history. Its file would hold no writers, dates or access rules | 12 to 17 USD, without its own system prompt and tools, whose size is unknown | **Eligible** | Untested |
 | Mem0 Platform | Memory tool | hosted, no version to pin | Commercial service | As Mem0 | Unknown | **Excluded** | Untested |
-| OpenMemory, by Mem0 | Memory tool | the `openmemory/` folder of the Mem0 repository, removed on 2026-07-29 (commit `ea2ee07`) | Apache-2.0 | As Mem0 | Not applicable | **Excluded** | Untested |
 | Letta server, V1 | Agent with its own memory | 0.16.8 (2026-05-14) | Apache-2.0 | Memory questions | Not applicable | **Excluded** | Untested |
-| Zep | Memory tool | hosted, no version to pin | Commercial service; the public repository (Apache-2.0) holds examples | Memory questions | A free plan with 10,000 credits a month, then from 125 USD a month; the credits a run needs are unknown | **Excluded** | Untested |
+| Zep | Memory tool | hosted (REST API v4), no version to pin | Commercial service; the public repository (Apache-2.0) holds examples | Memory questions | A free plan with 10,000 credits a month, then from 125 USD a month. The 529 writes would take about 529 credits; the scoring model comes on top | **Excluded** | Untested |
+| Claude Code auto memory | Native assistant | Claude Code 2.1.354 | Proprietary (Anthropic's Commercial Terms) | 87 of the 199 questions as planned on its page: current facts, code and history. Its file would hold no writers, dates or access rules | As with `CLAUDE.md`, and about 2.40 USD and unknown background work to have it write the memory | **Excluded** | Untested |
+| Claude.ai Projects | Native assistant | hosted, no version to pin | Proprietary (consumer terms) | 16 current facts in principle; no code or history | No charge on a free plan; usage unknown | **Excluded** | Untested |
 | Codex memories | Native assistant | Codex 0.180.0 (2026-12-23); source read at `c38deaa` | Apache-2.0 (the client) | Memory questions, and code and history through its shell | Unknown | **Excluded** | Untested |
 
 ## Access, reset and reasons
@@ -57,6 +60,13 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 - **Reset:** `Memory.reset()`, or delete its Qdrant folder and history file.
 - **Sources:** <https://github.com/mem0ai/mem0/tree/v2.2.1>
 
+### OpenMemory, by Mem0
+
+- **Eligible.** Discontinued, and a server over Mem0's own library, so it counts with Mem0 as one backend and not as an independent system. With current versions of its dependencies it no longer runs, so it would have to be pinned to old ones.
+- **Access:** No accounts: the address names the user, so an adapter would enforce access.
+- **Reset:** A new store; not tried.
+- **Sources:** <https://github.com/mem0ai/mem0/commit/ea2ee0758635a9230bd60855c3fe339170f6cd18>
+
 ### LongMemory, formerly OpenMemory, by CaviraOSS
 
 - **Eligible.** Another project than Mem0's OpenMemory, with the same former name. Rewritten and renamed weeks ago, with three releases in December, so its adapter waits for a version that stands still.
@@ -71,12 +81,19 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 - **Reset:** A new agent with a new memory folder; not tried.
 - **Sources:** <https://github.com/letta-ai/letta-code>
 
-### Claude Code project memory
+### Claude Code project memory: `CLAUDE.md`
 
-- **Eligible.** The same model and effort can be set, the memory folder is documented and can be placed anywhere, and nothing of the user's own configuration needs to be read.
-- **Access:** None: memory is Markdown files on one machine, so an adapter would give each asker only the notes it may read. Needs an API key.
-- **Reset:** A new `CLAUDE_CONFIG_DIR` and project folder for each question.
-- **Sources:** <https://code.claude.com/docs/en/memory>, <https://github.com/anthropics/claude-code/blob/main/LICENSE.md>
+- **Eligible.** The same model and effort can be set, and the file is written by us, so its content is known. To be run only once its isolation has been checked.
+- **Access:** None of its own: the file is given to whoever opens the project, so an adapter would write only what each asker may read. Needs an API key.
+- **Reset:** A new profile (`CLAUDE_CONFIG_DIR`) and project folder for each question; not tried.
+- **Sources:** [docs/landscape/tools/native-assistants-eligibility.md](tools/native-assistants-eligibility.md), <https://code.claude.com/docs/en/memory>, <https://github.com/anthropics/claude-code/blob/main/LICENSE.md>
+
+### Codex project instructions: `AGENTS.md`
+
+- **Eligible.** As for `CLAUDE.md`. It would also change the scoring model, which every other row holds constant, so it can only stand in a track of its own.
+- **Access:** As Claude Code's `CLAUDE.md`. Needs an OpenAI key.
+- **Reset:** A new `CODEX_HOME` and project folder for each question; not tried.
+- **Sources:** [docs/landscape/tools/native-assistants-eligibility.md](tools/native-assistants-eligibility.md), <https://github.com/openai/codex/blob/rust-v0.179.0/LICENSE>
 
 ### Mem0 Platform
 
@@ -84,13 +101,6 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 - **Access:** Account and API key.
 - **Reset:** Through its API; not tried.
 - **Sources:** <https://docs.mem0.ai/platform/overview>
-
-### OpenMemory, by Mem0
-
-- **Excluded.** A server and interface over Mem0's own store, no longer maintained. Mem0 stands for it.
-- **Access:** One local user.
-- **Reset:** Not applicable.
-- **Sources:** <https://github.com/mem0ai/mem0/commit/ea2ee0758635a9230bd60855c3fe339170f6cd18>
 
 ### Letta server, V1
 
@@ -101,17 +111,31 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 
 ### Zep
 
-- **Excluded.** It needs an account and would send the corpus to a service. Its self-hosted Community Edition is "deprecated and no longer supported". Graphiti, the open engine underneath, is already scored.
+- **Excluded.** Its terms (2.3(i)) forbid benchmarking for publication without prior written consent, which nobody here has. It also needs an account and would send the corpus to a service, and its self-hosted Community Edition is "deprecated and no longer supported". Graphiti, the open engine underneath, is already scored and is the same family.
 - **Access:** Account and API key.
 - **Reset:** Through its API; not tried.
-- **Sources:** <https://www.getzep.com/pricing/>, <https://help.getzep.com/faq>, <https://github.com/getzep/zep>
+- **Sources:** <https://www.getzep.com/legal/terms/>, <https://www.getzep.com/pricing/>, <https://help.getzep.com/faq>, <https://github.com/getzep/zep>
+
+### Claude Code auto memory
+
+- **Excluded.** Deferred. The assistant writes this memory itself, and that it writes, reloads and can be put back as it was has not been shown. It is the same client as the row for `CLAUDE.md`, not a second system.
+- **Access:** None of its own: the file is given to whoever opens the project, so an adapter would write only what each asker may read. Needs an API key.
+- **Reset:** A new profile (`CLAUDE_CONFIG_DIR`) and project folder for each question; not tried.
+- **Sources:** [docs/landscape/tools/native-assistants-eligibility.md](tools/native-assistants-eligibility.md), <https://code.claude.com/docs/en/memory>, <https://github.com/anthropics/claude-code/blob/main/LICENSE.md>
+
+### Claude.ai Projects
+
+- **Excluded.** The state of a hosted project cannot be restored between questions, and it needs a personal account.
+- **Access:** A personal account.
+- **Reset:** No verified way to put a hosted project back.
+- **Sources:** [docs/landscape/tools/native-assistants-eligibility.md](tools/native-assistants-eligibility.md), <https://support.claude.com/en/articles/9517075-what-are-projects>
 
 ### Codex memories
 
-- **Excluded.** Its memory cannot be planted reproducibly: it is written by a model, in the background, from interactive sessions that have been idle for hours (6 by default) and at most two per start, and the files are generated. The feature is off by default. It would also change the scoring model, which every other row holds constant.
+- **Excluded.** Its memory cannot be planted reproducibly: it is written by a model, in the background, from interactive sessions that have been idle for hours (6 by default) and at most two per start, and the files are generated. The feature is off by default. It would also change the scoring model, which every other row holds constant. It is the same client as the row for `AGENTS.md`.
 - **Access:** One user's `CODEX_HOME`. Needs an OpenAI account or key.
 - **Reset:** A new `CODEX_HOME`.
-- **Sources:** <https://github.com/openai/codex/blob/c38deaad741577294d6fc4769532ec6c3d07dc79/codex-rs/memories/README.md>, <https://github.com/openai/codex/blob/c38deaad741577294d6fc4769532ec6c3d07dc79/codex-rs/config/src/types.rs>
+- **Sources:** [docs/landscape/tools/native-assistants-eligibility.md](tools/native-assistants-eligibility.md), <https://github.com/openai/codex/blob/c38deaad741577294d6fc4769532ec6c3d07dc79/codex-rs/memories/README.md>, <https://github.com/openai/codex/blob/c38deaad741577294d6fc4769532ec6c3d07dc79/codex-rs/config/src/types.rs>
 
 ## What cannot be held constant
 
@@ -128,6 +152,6 @@ has to say so:
   so the access questions measure the adapter; the plain agents have none.
 - **Models inside a tool.** What a tool spends on a model of its own is not in the token
   counts. `candidates.json` names the scored tools that do so.
-- **Retained state.** The included configurations write nothing while questions are asked, so
-  no question can teach the next one. A tool that learns from its own sessions would have to
+- **Retained state.** The included configurations keep nothing from one question to the next:
+  the shell's scratch folder is deleted with the question, and the index is only read. A tool that learns from its own sessions would have to
   be put back before every question.

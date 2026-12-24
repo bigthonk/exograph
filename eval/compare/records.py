@@ -7,7 +7,19 @@ the entry it replaced. What a writer had read is left out: these tools, like a f
 have no place for it. The roster is a document per person and per agent (the baseline's
 organisation.toml). Only a tool's own seeder decides how a document is stored.
 """
-import reach
+import hashlib, os
+import gitenv, reach
+
+
+def sources(run_dir, repos=False):
+    """What a store is built from, as digests: a seeder records them and its adapter holds
+    the store to them, since access is decided by org.json as it is when a question is asked."""
+    with open(os.path.join(run_dir, "org.json"), "rb") as f:
+        found = {"org.json": "sha256:" + hashlib.sha256(f.read()).hexdigest()}
+    folder = os.path.join(run_dir, "workspace", "repos")
+    for r in sorted(os.listdir(folder)) if repos else []:
+        found["repos/" + r] = gitenv.git(os.path.join(folder, r), "rev-parse", "HEAD").strip()
+    return found
 
 
 def documents(model):

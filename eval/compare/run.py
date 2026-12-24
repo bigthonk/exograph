@@ -28,14 +28,14 @@ new run of that system is refused until then (or until the partial file is delet
 answer that was paid for is dropped. The question a run stopped in is asked again; what it
 had used is kept in `unfinished`. A run that stopped, for its limit, its key or the API,
 exits with 1. Rows are only put together, by --resume or by a run over a subset, when the
-model, effort, prompt, tools, versions, questions and the inputs run.py can see (org.json,
-settings.json, the workspace, and what an adapter names) are the same; otherwise the run
-is refused before it asks anything.
+model, effort, limits, prompt, tools, versions, questions, the code of this folder and the
+inputs run.py can see (org.json, settings.json, the workspace, and what an adapter names)
+are the same; otherwise the run is refused before it asks anything.
 
 Besides the rows, a result file holds what the run was: the model and effort, the system
 prompt, the tools as the first question's agent was given them, and what the adapter says
 of itself (`about()`: versions, set-up time and cost). An adapter with `answer(who,
-question)` is an assistant that brings its own loop; it is asked directly and agent.py's
+question, budget)` is an assistant that brings its own loop; it is asked directly and agent.py's
 loop is not used, which its file records as `"loop": "its own"`.
 """
 import argparse, collections, hashlib, json, math, os, sys, time
@@ -102,16 +102,25 @@ def write(path, result):
     os.replace(path + ".tmp", path)
 
 
-SAME = ("model", "effort", "asked", "loop", "prompt", "tools", "versions", "inputs")
+SAME = ("model", "effort", "limits", "code", "asked", "loop", "prompt", "tools", "versions", "inputs")
 
 
 def fingerprint(questions):
     return "sha256:" + hashlib.sha256(json.dumps(questions, sort_keys=True).encode()).hexdigest()
 
 
-def inputs(run_dir):
+def code():
+    """A digest of the harness: its loop, scoring, adapters and what they import."""
+    here, total = os.path.dirname(os.path.abspath(__file__)), hashlib.sha256()
+    for name in sorted(n for n in os.listdir(here) if n.endswith(".py") and not n.endswith("_test.py") and not n.startswith("test_")):
+        with open(os.path.join(here, name), "rb") as f:
+            total.update(name.encode() + b"\0" + hashlib.sha256(f.read()).digest())
+    return "sha256:" + total.hexdigest()
+
+
+def inputs(run_dir, workspace):
     """Digests of what the systems are run on, as far as run.py can see it."""
-    found, workspace = {}, os.path.join(run_dir, "workspace")
+    found = {}
     for base, name in ((run_dir, "org.json"), (run_dir, "settings.json"), (workspace, "organisation.toml"), (workspace, "organisation-history.toml")):
         if os.path.exists(os.path.join(base, name)):
             with open(os.path.join(base, name), "rb") as f:
@@ -127,9 +136,15 @@ def describe(name, system, questions, seen):
     """What produced the rows of one file, besides the rows."""
     native = hasattr(system, "answer")
     about = system.about() if hasattr(system, "about") else {}
-    return {"system": name, "model": agent.MODEL, "effort": agent.EFFORT, "asked": fingerprint(questions),
+    return {"system": name, "model": agent.MODEL, "effort": agent.EFFORT, "limits": agent.limits(), "code": code(), "asked": fingerprint(questions),
             "loop": "its own" if native else "agent.py", "prompt": system.PROMPT if native else agent.SYSTEM,
             "tools": [] if native else system.tools(), "versions": about.get("versions", {}), "inputs": dict(seen, **about.get("inputs", {})), "setup": about.get("setup", {})}
+
+
+def positive(text):
+    if int(text) < 1:
+        raise argparse.ArgumentTypeError("at least 1")
+    return int(text)
 
 
 def usd_limit(text):
@@ -146,7 +161,7 @@ def main():
     ap.add_argument("ids", nargs="*")
     ap.add_argument("--questions", help="question set file (default <run dir>/questions.json)")
     ap.add_argument("--classes", help="comma-separated classes to keep")
-    ap.add_argument("--sample", type=int, help="take N questions, stratified by class")
+    ap.add_argument("--sample", type=positive, help="take N questions, stratified by class")
     ap.add_argument("--sample-seed", default="0")
     ap.add_argument("--max-usd", type=usd_limit, help="stop before the next question once the run has cost this much")
     ap.add_argument("--resume", action="store_true", help="go on with the questions a stopped run left")
@@ -160,6 +175,8 @@ def main():
     run_dir = os.path.abspath(a.run_dir)
     names = a.systems.split(",")
     unknown = [n for n in names if n not in SYSTEMS]
+    if len(set(names)) < len(names):
+        sys.exit("a system is named twice")
     if unknown:
         # Before any question is asked: a run spends money on the systems named first.
         sys.exit("no such system: %s (known: %s)" % (", ".join(unknown), ", ".join(sorted(SYSTEMS))))
@@ -196,7 +213,7 @@ def main():
 
     if any(not hasattr(SYSTEMS[n], "answer") for n in names):
         agent._key()  # a missing key is found before the first question, not in each of them
-    seen, jobs = inputs(run_dir), []
+    seen, jobs = inputs(cfg["run_dir"], cfg["workspace"]), []
     for name in names:
         path, partial = paths[name], paths[name] + ".partial"
         old = None
@@ -228,12 +245,12 @@ def main():
             who = q["as"] + (" (an AI agent acting for the user \"%s\")" % q["for"] if q.get("for") else "")
             try:
                 r = system.answer(who, q["q"], budget) if hasattr(system, "answer") else agent.run(system, who, q["q"], budget)
-            except agent.Stop as e:
+            except (agent.Stop, KeyboardInterrupt) as e:
                 halted = True
-                if e.out and (e.out["turns"] or e.out["lost_requests"]):
+                if getattr(e, "out", None) and (e.out["turns"] or e.out["lost_requests"]):
                     about.setdefault("unfinished", []).append(dict(e.out, id=q["id"]))
                 write(partial, dict(about, left=[x["id"] for x in todo[at:]], rows=merged))
-                print("%s: stopped at %s: %s; go on with --resume" % (name, q["id"], e), flush=True)
+                print("%s: stopped at %s: %s; go on with --resume" % (name, q["id"], str(e) or "interrupted"), flush=True)
                 break
             except Exception as e:
                 r = failed(e)

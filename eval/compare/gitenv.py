@@ -37,10 +37,23 @@ def head_files(repo):
 
 
 def state(repo):
-    """A digest of what the repository holds: its head, every ref, and any change to a
-    tracked file or untracked file that is not committed."""
-    text = git(repo, "rev-parse", "HEAD") + git(repo, "for-each-ref") + git(repo, "status", "--porcelain") + git(repo, "diff", "HEAD")
-    return hashlib.sha256(text.encode()).hexdigest()
+    """A digest of what someone reading the repository can see: its head and branch, every
+    ref, changes that are not committed, and the content of untracked and ignored files."""
+    total = hashlib.sha256()
+    for args in (["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"], ["for-each-ref"], ["diff", "--binary", "HEAD"], ["diff", "--binary", "--cached", "HEAD"]):
+        total.update(git(repo, *args).encode() + b"\0")
+    for path in sorted(filter(None, git(repo, "ls-files", "-o", "-z").split("\0"))):
+        full = os.path.join(repo, path)
+        data = os.readlink(full).encode() if os.path.islink(full) else open_bytes(full)
+        total.update(path.encode(errors="replace") + b"\0" + hashlib.sha256(data).digest())
+    return total.hexdigest()
+
+
+def open_bytes(path):
+    if not os.path.isfile(path):  # a repository inside the repository is listed as a folder
+        return b""
+    with open(path, "rb") as f:
+        return f.read()
 
 
 def copy(source, target):

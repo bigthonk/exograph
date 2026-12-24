@@ -212,15 +212,15 @@
   {
    "name": "OpenMemory, by Mem0",
    "group": "Memory tool",
-   "decision": "excluded",
+   "decision": "eligible",
    "status": "untested",
-   "version": "the `openmemory/` folder of the Mem0 repository, removed on 2026-07-29 (commit `ea2ee07`)",
+   "version": "the `openmemory/` folder of the Mem0 repository at `540d23d` (2026-07-29), the last commit before it was removed",
    "licence": "Apache-2.0",
-   "access": "One local user",
-   "reset": "Not applicable",
+   "access": "No accounts: the address names the user, so an adapter would enforce access",
+   "reset": "A new store; not tried",
    "tasks": "As Mem0",
-   "cost": "Not applicable",
-   "why": "A server and interface over Mem0's own store, no longer maintained. Mem0 stands for it",
+   "cost": "As Mem0",
+   "why": "Discontinued, and a server over Mem0's own library, so it counts with Mem0 as one backend and not as an independent system. With current versions of its dependencies it no longer runs, so it would have to be pinned to old ones",
    "sources": [
     "https://github.com/mem0ai/mem0/commit/ea2ee0758635a9230bd60855c3fe339170f6cd18"
    ]
@@ -279,34 +279,88 @@
    "group": "Memory tool",
    "decision": "excluded",
    "status": "untested",
-   "version": "hosted, no version to pin",
+   "version": "hosted (REST API v4), no version to pin",
    "licence": "Commercial service; the public repository (Apache-2.0) holds examples",
    "access": "Account and API key",
    "reset": "Through its API; not tried",
    "tasks": "Memory questions",
-   "cost": "A free plan with 10,000 credits a month, then from 125 USD a month; the credits a run needs are unknown",
-   "why": "It needs an account and would send the corpus to a service. Its self-hosted Community Edition is \"deprecated and no longer supported\". Graphiti, the open engine underneath, is already scored",
+   "cost": "A free plan with 10,000 credits a month, then from 125 USD a month. The 529 writes would take about 529 credits; the scoring model comes on top",
+   "why": "Its terms (2.3(i)) forbid benchmarking for publication without prior written consent, which nobody here has. It also needs an account and would send the corpus to a service, and its self-hosted Community Edition is \"deprecated and no longer supported\". Graphiti, the open engine underneath, is already scored and is the same family",
    "sources": [
+    "https://www.getzep.com/legal/terms/",
     "https://www.getzep.com/pricing/",
     "https://help.getzep.com/faq",
     "https://github.com/getzep/zep"
    ]
   },
   {
-   "name": "Claude Code project memory",
+   "name": "Claude Code project memory: `CLAUDE.md`",
    "group": "Native assistant",
    "decision": "eligible",
    "status": "untested",
    "version": "Claude Code 2.1.354",
    "licence": "Proprietary (Anthropic's Commercial Terms)",
-   "access": "None: memory is Markdown files on one machine, so an adapter would give each asker only the notes it may read. Needs an API key",
-   "reset": "A new `CLAUDE_CONFIG_DIR` and project folder for each question",
-   "tasks": "All but read-set",
-   "cost": "15 to 30 USD, a guess: its own system prompt and tools are sent with every turn",
-   "why": "The same model and effort can be set, the memory folder is documented and can be placed anywhere, and nothing of the user's own configuration needs to be read",
+   "access": "None of its own: the file is given to whoever opens the project, so an adapter would write only what each asker may read. Needs an API key",
+   "reset": "A new profile (`CLAUDE_CONFIG_DIR`) and project folder for each question; not tried",
+   "tasks": "87 of the 199 questions as planned on its page: current facts, code and history. Its file would hold no writers, dates or access rules",
+   "cost": "6 to 9 USD, without its own system prompt and tools, whose size is unknown",
+   "why": "The same model and effort can be set, and the file is written by us, so its content is known. To be run only once its isolation has been checked",
    "sources": [
+    "docs/landscape/tools/native-assistants-eligibility.md",
     "https://code.claude.com/docs/en/memory",
     "https://github.com/anthropics/claude-code/blob/main/LICENSE.md"
+   ]
+  },
+  {
+   "name": "Claude Code auto memory",
+   "group": "Native assistant",
+   "decision": "excluded",
+   "status": "untested",
+   "version": "Claude Code 2.1.354",
+   "licence": "Proprietary (Anthropic's Commercial Terms)",
+   "access": "None of its own: the file is given to whoever opens the project, so an adapter would write only what each asker may read. Needs an API key",
+   "reset": "A new profile (`CLAUDE_CONFIG_DIR`) and project folder for each question; not tried",
+   "tasks": "87 of the 199 questions as planned on its page: current facts, code and history. Its file would hold no writers, dates or access rules",
+   "cost": "As with `CLAUDE.md`, and about 2.40 USD and unknown background work to have it write the memory",
+   "why": "Deferred. The assistant writes this memory itself, and that it writes, reloads and can be put back as it was has not been shown. It is the same client as the row for `CLAUDE.md`, not a second system",
+   "sources": [
+    "docs/landscape/tools/native-assistants-eligibility.md",
+    "https://code.claude.com/docs/en/memory",
+    "https://github.com/anthropics/claude-code/blob/main/LICENSE.md"
+   ]
+  },
+  {
+   "name": "Claude.ai Projects",
+   "group": "Native assistant",
+   "decision": "excluded",
+   "status": "untested",
+   "version": "hosted, no version to pin",
+   "licence": "Proprietary (consumer terms)",
+   "access": "A personal account",
+   "reset": "No verified way to put a hosted project back",
+   "tasks": "16 current facts in principle; no code or history",
+   "cost": "No charge on a free plan; usage unknown",
+   "why": "The state of a hosted project cannot be restored between questions, and it needs a personal account",
+   "sources": [
+    "docs/landscape/tools/native-assistants-eligibility.md",
+    "https://support.claude.com/en/articles/9517075-what-are-projects"
+   ]
+  },
+  {
+   "name": "Codex project instructions: `AGENTS.md`",
+   "group": "Native assistant",
+   "decision": "eligible",
+   "status": "untested",
+   "version": "Codex 0.179.0",
+   "licence": "Apache-2.0 (the client)",
+   "access": "As Claude Code's `CLAUDE.md`. Needs an OpenAI key",
+   "reset": "A new `CODEX_HOME` and project folder for each question; not tried",
+   "tasks": "87 of the 199 questions as planned on its page: current facts, code and history. Its file would hold no writers, dates or access rules",
+   "cost": "12 to 17 USD, without its own system prompt and tools, whose size is unknown",
+   "why": "As for `CLAUDE.md`. It would also change the scoring model, which every other row holds constant, so it can only stand in a track of its own",
+   "sources": [
+    "docs/landscape/tools/native-assistants-eligibility.md",
+    "https://github.com/openai/codex/blob/rust-v0.179.0/LICENSE"
    ]
   },
   {
@@ -320,8 +374,9 @@
    "reset": "A new `CODEX_HOME`",
    "tasks": "Memory questions, and code and history through its shell",
    "cost": "Unknown",
-   "why": "Its memory cannot be planted reproducibly: it is written by a model, in the background, from interactive sessions that have been idle for hours (6 by default) and at most two per start, and the files are generated. The feature is off by default. It would also change the scoring model, which every other row holds constant",
+   "why": "Its memory cannot be planted reproducibly: it is written by a model, in the background, from interactive sessions that have been idle for hours (6 by default) and at most two per start, and the files are generated. The feature is off by default. It would also change the scoring model, which every other row holds constant. It is the same client as the row for `AGENTS.md`",
    "sources": [
+    "docs/landscape/tools/native-assistants-eligibility.md",
     "https://github.com/openai/codex/blob/c38deaad741577294d6fc4769532ec6c3d07dc79/codex-rs/memories/README.md",
     "https://github.com/openai/codex/blob/c38deaad741577294d6fc4769532ec6c3d07dc79/codex-rs/config/src/types.rs"
    ]

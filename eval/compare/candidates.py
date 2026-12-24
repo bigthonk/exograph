@@ -52,8 +52,8 @@ has to say so:
   so the access questions measure the adapter; the plain agents have none.
 - **Models inside a tool.** What a tool spends on a model of its own is not in the token
   counts. `candidates.json` names the scored tools that do so.
-- **Retained state.** The included configurations write nothing while questions are asked, so
-  no question can teach the next one. A tool that learns from its own sessions would have to
+- **Retained state.** The included configurations keep nothing from one question to the next:
+  the shell's scratch folder is deleted with the question, and the index is only read. A tool that learns from its own sessions would have to
   be put back before every question.
 """
 
@@ -64,6 +64,8 @@ def load():
 
 
 def link(s):
+    if s.startswith("docs/landscape/"):
+        return "[%s](%s)" % (s, s[len("docs/landscape/"):])
     return "[%s](../../%s)" % (s, s) if s.startswith("eval/") else "<%s>" % s
 
 

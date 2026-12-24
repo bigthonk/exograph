@@ -8,7 +8,7 @@ A system is any object with `tools()` (a list of Messages API tool definitions) 
 `call(name, args)` (returns text). The loop, the prompt, the model and the limits are
 identical across systems; only the tools differ.
 """
-import http.client, json, os, time, urllib.request, urllib.error
+import http.client, json, os, sys, time, urllib.request, urllib.error
 
 API = "https://api.anthropic.com/v1/messages"
 VERSION = "2026-10-21"
@@ -55,6 +55,21 @@ class Budget:
                            + usage.get("cache_read_input_tokens", 0) * self.price["cache_read"] + usage.get("output_tokens", 0) * self.price["output"]) / 1e6
 
 
+_hidden = {}  # what no text may hold -> what stands for it; the key is added when it is read
+for _path, _name in ((sys.executable or "", "python"), (os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")), "<repository>"),
+                     (os.path.expanduser("~"), "~")):
+    if len(_path) > 1:
+        _hidden[_path] = _name
+
+
+def clean(text):
+    """An error as it may be shown, stored or sent to the model: without the key and without
+    the paths of this machine that name its user."""
+    for secret, name in sorted(_hidden.items(), key=lambda kv: -len(kv[0])):
+        text = text.replace(secret, name)
+    return text
+
+
 def _key():
     here = os.path.dirname(os.path.abspath(__file__))
     path = os.environ.get("EVAL_ENV_FILE", os.path.join(here, "..", "..", ".env"))
@@ -65,7 +80,9 @@ def _key():
         raise SystemExit("cannot read the env file with the key (EVAL_ENV_FILE, or .env of the repository): %s" % e.strerror)
     for line in lines:
         if line.startswith("ANTHROPIC_API_KEY=") and line.split("=", 1)[1].strip(" \"'"):
-            return line.split("=", 1)[1].strip().strip('"').strip("'")
+            key = line.split("=", 1)[1].strip().strip('"').strip("'")
+            _hidden[key] = "<key>"
+            return key
     raise SystemExit("no ANTHROPIC_API_KEY in the env file (EVAL_ENV_FILE, or .env of the repository)")
 
 
@@ -76,20 +93,24 @@ def _once(data, key):
 
 
 def _post(body, key, lost):
-    """The reply. `lost` is called for each attempt that got none and may have been billed;
-    an answer with an error status is not billed, but for a timeout on the way."""
+    """The reply. `lost` is called for each attempt that got none and may have been billed:
+    any but those the API itself turned away (429, 409, 529). An error that would come back
+    for every question stops the run; a prompt that is too long is this question's own."""
     data = json.dumps(body).encode()
     for attempt in range(6):
         try:
             return _once(data, key)
         except urllib.error.HTTPError as e:
-            text = e.read().decode(errors="replace")[:500]
-            if e.code in (401, 402, 403, 404) or "credit balance" in text:
-                raise Stop("API %d: %s" % (e.code, text))
-            if e.code in (408, 504):
-                lost()
-            elif not (e.code in (409, 429, 529) or e.code >= 500):
+            try:
+                text = clean(e.read().decode(errors="replace"))[:500]
+            except (OSError, http.client.HTTPException) as cut:
+                text = "no text: %s" % type(cut).__name__
+            if e.code == 413 or (e.code == 400 and "prompt is too long" in text):
                 raise RuntimeError("API %d: %s" % (e.code, text))
+            if e.code == 408 or (e.code >= 500 and e.code != 529):
+                lost()
+            elif e.code not in (409, 429, 529):
+                raise Stop("API %d: %s" % (e.code, text))
         except (OSError, http.client.HTTPException, ValueError):  # no connection, cut off, timed out, not JSON
             lost()
         time.sleep(min(60, 2 ** attempt * 2))
@@ -104,7 +125,7 @@ def run(system, user, question, budget=None):
     start = time.time()
     try:
         _turns(system, user, question, budget or Budget(), out)
-    except Stop as e:
+    except (Stop, KeyboardInterrupt) as e:
         e.out = out
         raise
     except Exception as e:
@@ -114,8 +135,12 @@ def run(system, user, question, budget=None):
     return out
 
 
+def limits():
+    return {"turns": MAX_TURNS, "output_tokens": MAX_OUTPUT, "result_characters": RESULT_LIMIT}
+
+
 def failure(e):
-    return "harness_error: " + str(e).replace(os.path.expanduser("~"), "~")
+    return "harness_error: " + clean(str(e))
 
 
 def _turns(system, user, question, budget, out):
@@ -137,9 +162,13 @@ def _turns(system, user, question, budget, out):
             budget.hold(most)
         r = _post(body, key, lost)
         out["turns"] += 1
-        u = r.get("usage", {})
+        u = r.get("usage") if isinstance(r, dict) else None
+        if not isinstance(u, dict) or not all(isinstance(u.get(k), int) for k in ("input_tokens", "output_tokens")):
+            lost()
+            raise Stop("a reply that does not say what it used")
+        u = {k: v or 0 for k, v in u.items()}
         budget.pay(u)
-        read = u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0)
+        read = u["input_tokens"] + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0)
         known = read + u.get("output_tokens", 0) + 1000
         out["input_tokens"] += read
         out["cached_tokens"] += u.get("cache_read_input_tokens", 0)
@@ -161,7 +190,7 @@ def _turns(system, user, question, budget, out):
             try:
                 text, err = system.call(b["name"], b.get("input") or {}), False
             except Exception as e:  # a tool failure is shown to the model, not hidden
-                text, err = "error: %s" % e, True
+                text, err = "error: " + clean(str(e)), True
             text = text if isinstance(text, str) else json.dumps(text)
             cut = len(text) > RESULT_LIMIT
             shown = text[:RESULT_LIMIT] + ("\n[truncated: %d of %d characters shown]" % (RESULT_LIMIT, len(text)) if cut else "")

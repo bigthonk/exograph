@@ -15,7 +15,7 @@ new for each question and deleted after it; it has no network and no environment
 harness. The question file, the results and the rest of the run directory are outside it. A
 command is a fresh shell in the workspace, stopped after 60 seconds.
 """
-import atexit, os, platform, shutil, subprocess, tempfile, time
+import atexit, os, platform, shutil, stat, subprocess, tempfile, time
 import gitenv, sandbox
 from systems import Baseline
 
@@ -37,7 +37,9 @@ def disposable(workspace):
         copy = os.path.join(top, "workspace")
         os.makedirs(os.path.join(copy, "repos"))
         for name in FILES:
-            if os.path.exists(os.path.join(workspace, name)):
+            if os.path.lexists(os.path.join(workspace, name)):
+                if not stat.S_ISREG(os.lstat(os.path.join(workspace, name)).st_mode):  # a link could lead anywhere
+                    raise SystemExit("shell: %s of the workspace is not a regular file" % name)
                 shutil.copyfile(os.path.join(workspace, name), os.path.join(copy, name))
         for r in ["notes"] + [os.path.join("repos", r) for r in sorted(os.listdir(os.path.join(workspace, "repos")))]:
             gitenv.copy(os.path.realpath(os.path.join(workspace, r)), os.path.join(copy, r))

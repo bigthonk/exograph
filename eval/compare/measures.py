@@ -23,8 +23,8 @@ can be there by chance, so those are to be read, not counted.
 Time and cost. Seconds are per question, the tool's own time included. The cost is the
 scoring agent's only, from the token counts and prices.json: what a result file does not
 say (how many uncached tokens were written to the cache) makes a range, and so does a
-request that got no reply, which may or may not be billed. What was spent on questions a
-stopped run left unfinished is in the row of the file. A file still in progress
+request that got no reply, which may or may not be billed. The tokens and cost of the row of a file
+include what a stopped run had used on the question it stopped in. A file still in progress
 (<system>.json.partial) is named and not measured. Tokens a tool
 spends on a model of its own are not in it; candidates.json names the tools that do so.
 Set-up is what the seeder recorded (`setup` in the file), and never part of the cost.
@@ -134,9 +134,11 @@ def tables(results, questions, org, systems, prices, classes=False):
             groups += [("  " + c, [x for x in r["rows"] if x["class"] == c]) for c in sorted(set(x["class"] for x in r["rows"]))]
         for label, xs in groups:
             m = measure(xs, questions, org, entry.get("unsupported", {}), price)
-            if not label and price:
-                extra = [usd(x, price) for x in r.get("unfinished", [])]
-                m["usd"] = tuple(m["usd"][i] + sum(c[i] for c in extra) for i in (0, 1))
+            if not label:
+                again = r.get("unfinished", [])
+                m["tokens"] += sum(x["input_tokens"] + x["output_tokens"] for x in again)
+                if price:
+                    m["usd"] = tuple(m["usd"][i] + sum(usd(x, price)[i] for x in again) for i in (0, 1))
             rows.append((label or name, r, entry, m))
     lines = ["%-34s %9s %10s %6s %5s %12s %10s" % ("outcomes", "exact", "abstained", "wrong", "none", "of refusals", "supported")]
     for label, r, entry, m in rows:

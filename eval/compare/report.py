@@ -20,7 +20,8 @@ not fail.
 a full run with a run over the sample.
 
 A run that has not finished (<system>.json.partial) is named and not in the tables, and
-fails --check, as does a directory without any result.
+fails --check, as do a file without answers or with two to one question, and a directory
+without any result.
 
 gate.py prints input tokens per exact answer rounded down; this prints them rounded to
 the nearest token, as docs/BENCHMARKS.md does. Python standard library only.
@@ -90,7 +91,9 @@ def abstentions(rows):
 def check(rows, questions):
     """(problems, notes): what fails the check, and what is only reported."""
     by_id = {q["id"]: q for q in questions}
-    problems, other_asker, no_text = [], [], 0
+    ids = [x["id"] for x in rows]
+    problems, other_asker, no_text = [] if rows else ["no answers"], [], 0
+    problems += ["%s: answered %d times" % (i, ids.count(i)) for i in sorted(set(ids)) if ids.count(i) > 1]
     for x in rows:
         q = by_id.get(x["id"])
         if q is None:
@@ -167,6 +170,8 @@ def main():
             questions = json.load(f)["questions"]
     results, stopped = load(a.results_dir), unfinished(a.results_dir)
     code, lines = report(results, questions, a.check, a.sample)
+    lines += ["%s: %d input tokens of questions a stopped run asked again are not in the tables" % (
+        n, sum(x["input_tokens"] for x in r["unfinished"])) for n, r in results if r.get("unfinished")]
     lines += ["UNFINISHED, not in the tables: " + n for n in stopped] + ([] if results else ["no result file in " + a.results_dir])
     if a.check and (stopped or not results):
         code = 1

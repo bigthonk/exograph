@@ -50,11 +50,13 @@ def load(folder):
 class Vector:
     def __init__(self, user, cfg):
         self.chunks, self.vectors, self.embedder, self.info = load(os.path.join(cfg["run_dir"], "vector"))
+        if self.info["sources"] != records.sources(cfg["run_dir"], repos=True):
+            raise SystemExit("vector: org.json or a repository is not what the index was made from. Index again")
         with open(os.path.join(cfg["run_dir"], "org.json")) as f:
             self.vaults = set(records.vaults(json.load(f), user, cfg.get("acting_for")))
 
     def about(self):
-        return {"versions": {k: v for k, v in self.info.items() if k not in ("seconds", "content")}, "inputs": {"vector": self.info["content"]},
+        return {"versions": {k: v for k, v in self.info.items() if k not in ("seconds", "content", "sources")}, "inputs": {"vector": self.info["content"]},
                 "setup": {"seconds": self.info["seconds"], "usd": 0, "note": "embedding on this machine; seed2.py's time is not in it"}}
 
     def tools(self):

@@ -145,6 +145,7 @@ def build(run_dir, embedder):
     with open(os.path.join(out_dir, "vectors.f32"), "wb") as f:
         vectors.tofile(f)
     info = {"name": next(n for n, e in EMBEDDERS.items() if isinstance(embedder, e)), "embedder": embedder.identity, "dims": dims, "notes": notes, "code": len(code), "files_skipped": skipped,
+            "sources": records.sources(run_dir, repos=True),
             "seconds": round(time.time() - start, 1)}
     with open(os.path.join(out_dir, "index.json"), "w") as f:
         json.dump(info, f, indent=1)
