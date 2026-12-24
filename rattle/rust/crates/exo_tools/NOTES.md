@@ -536,12 +536,17 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
    note, its search finds the row, cannot open the file and leaves the hit out without a
    mark. The rule is `exo_vault::path`, which the walk and the lookup share
    (`every_note_a_search_finds_can_be_opened`, `exo_write`'s `tests/names.rs`). The
-   stamp's first line says `2` since then: an index that the earlier walk made, which can
-   hold such a note, is not used (`an_index_of_the_earlier_walk_is_not_used`).
-15. **A note's name is looked for as it is given first** (the same row and note), and
-   without the white space around it only when nothing has that name. The reference trims
-   first: for a hit in ` pair.md` its `read` answers with `pair.md` when the vault has
-   one, else `not_found`.
+   stamp changed to version 2 to exclude indexes made by the earlier walk
+   (`an_index_of_the_earlier_walk_is_not_used`).
+15. **`read` and `links` look for the name as given first** (row 107). They remove
+   surrounding white space only when the name means no note by path (with or without
+   `.md`) or title (case ignored last). The reference trims first, so a hit in
+   ` pair.md` can open `pair.md` instead or give `not_found`.
+16. **`status` counts symbolic links and non-UTF-8 note and folder names** under
+   `vault.skipped.unreadable` in the caller's readable vaults (row 107). `sync`
+   counts them over the whole root. The reference keeps a separate count internally.
+   Stamp version 3 distinguishes raw names, links and empty folders
+   (`docs/decisions/2026-12-24-vault-skipped-counts.md`).
 
 ## The differential harness
 

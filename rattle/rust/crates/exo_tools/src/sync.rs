@@ -658,8 +658,8 @@ pub fn sync_one(
 
 /// Indexes the vaults: the index and the stamp of the files it was built from.
 pub fn sync_vault(root_dir: &Path, config: &Config) -> Result<VaultSync> {
-    // The stamp is taken first: a file that changes while the vaults are read then
-    // leaves a stamp that no longer matches, and sessions build their own index.
+    // Stamp first so that sessions can detect changes during the load. This
+    // is a metadata comparison, not an atomic snapshot of the file system.
     let stamp = crate::notes::vault_stamp(root_dir);
     let loaded = crate::notes::load(root_dir, config)?;
     let index = &loaded.index;
@@ -672,7 +672,10 @@ pub fn sync_vault(root_dir: &Path, config: &Config) -> Result<VaultSync> {
     }
     out.skipped_oversize = index.oversize().len() as u64;
     for vault in index.vaults() {
-        out.skipped_unreadable = out.skipped_unreadable.saturating_add(vault.unreadable);
+        out.skipped_unreadable = out
+            .skipped_unreadable
+            .saturating_add(vault.unreadable)
+            .saturating_add(vault.skipped);
     }
     // The repositories were indexed before the vaults, so the heads are this run's.
     let tables = index.tables();

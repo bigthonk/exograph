@@ -559,6 +559,127 @@ fn a_name_with_white_space_around_it_still_means_the_note() {
     }
 }
 
+/// Even an empty skipped folder changes a synced count. A caller outside the
+/// vault sees the same vault counts with or without the skipped entries.
+#[test]
+fn skipped_entries_are_counted_only_in_readable_vaults() {
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::symlink;
+
+    let (root, config) = synced("skipped");
+    let vault = root.dir.join("vaults/person/alex");
+    let other = ask_as(&root, "person:blake", "status", "{}").unwrap();
+    let mut tools = Tools::new();
+    let mut check = |expected| {
+        let status = call(&mut tools, &root, "status", "{}").unwrap();
+        assert_eq!(
+            status
+                .pointer("/vault/skipped/unreadable")
+                .and_then(Value::as_u64),
+            Some(expected)
+        );
+        assert_eq!(
+            status.pointer("/vault/notes").and_then(Value::as_u64),
+            Some(1)
+        );
+        assert!(!exo_json::to_string(&status).contains("private"));
+        let hidden = ask_as(&root, "person:blake", "status", "{}").unwrap();
+        assert_eq!(hidden.get("vault"), other.get("vault"));
+    };
+    check(0);
+    let folder = vault.join(std::ffi::OsStr::from_bytes(b"private\xff"));
+    std::fs::create_dir(&folder).unwrap();
+    check(1);
+    // The lossy text of both names is identical.
+    let replacement = vault.join("private\u{fffd}");
+    std::fs::rename(&folder, &replacement).unwrap();
+    check(0);
+    std::fs::rename(&replacement, &folder).unwrap();
+    symlink("decisions/ledger.md", vault.join("private.md")).unwrap();
+    check(2);
+    assert_eq!(
+        sync(&root.dir, &config, &SyncOptions::default())
+            .unwrap()
+            .vault
+            .skipped_unreadable,
+        2
+    );
+    assert_eq!(
+        ask(&root, "status", "{}")
+            .unwrap()
+            .pointer("/vault/skipped/unreadable")
+            .and_then(Value::as_u64),
+        Some(2)
+    );
+    std::fs::remove_dir(folder).unwrap();
+    check(1);
+}
+
+/// A link above a vault is allowed. Its children still decide the counts.
+#[test]
+fn the_stamp_sees_entries_below_a_linked_kind_directory() {
+    use std::os::unix::fs::symlink;
+
+    let root = testkit::root("linked-kind");
+    let people = root.dir.join("vaults/person");
+    let old = root.dir.join("old");
+    let new = root.dir.join("new");
+    std::fs::rename(&people, &old).unwrap();
+    std::fs::create_dir_all(new.join("alex")).unwrap();
+    symlink("missing", old.join("alex/link")).unwrap();
+    symlink(&old, &people).unwrap();
+    let config = Config::load(&root.dir).unwrap();
+    let report = sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    assert_eq!(report.vault.skipped_unreadable, 1);
+    std::fs::remove_file(&people).unwrap();
+    symlink(&new, &people).unwrap();
+    // An identical empty vault under another parent has a different identity.
+    let copy = root.dir.join("copy");
+    std::fs::create_dir_all(copy.join("alex")).unwrap();
+    let before = crate::notes::vault_stamp(&root.dir);
+    std::fs::remove_file(&people).unwrap();
+    symlink(&copy, &people).unwrap();
+    assert_ne!(before, crate::notes::vault_stamp(&root.dir));
+    std::fs::remove_file(&people).unwrap();
+    symlink(&new, &people).unwrap();
+    let mut tools = Tools::new();
+    for expected in [0, 1] {
+        if expected == 1 {
+            symlink("missing", new.join("alex/link")).unwrap();
+        }
+        let status = call(&mut tools, &root, "status", "{}").unwrap();
+        assert_eq!(
+            status
+                .pointer("/vault/skipped/unreadable")
+                .and_then(Value::as_u64),
+            Some(expected)
+        );
+    }
+}
+
+/// A stamp cut off by its depth budget cannot certify the count below it.
+#[test]
+fn a_partial_stamp_cannot_hide_a_deep_link() {
+    let root = testkit::root("partial-stamp");
+    let deep = root.dir.join("vaults/person/alex").join("d/".repeat(65));
+    std::fs::create_dir_all(&deep).unwrap();
+    let config = Config::load(&root.dir).unwrap();
+    sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    let mut tools = Tools::new();
+    for expected in [0, 1] {
+        if expected == 1 {
+            std::os::unix::fs::symlink("missing", deep.join("link")).unwrap();
+        }
+        let status = call(&mut tools, &root, "status", "{}").unwrap();
+        assert_eq!(
+            status
+                .pointer("/vault/skipped/unreadable")
+                .and_then(Value::as_u64),
+            Some(expected)
+        );
+    }
+}
+
 /// An index of a build before the walk left such names out holds them, and its stamp
 /// names the same files: it is not used.
 #[test]
@@ -566,9 +687,11 @@ fn an_index_of_the_earlier_walk_is_not_used() {
     let (root, config) = synced("earlier-walk");
     let path = store::vault_stamp_path(&root.dir);
     let stamp = std::fs::read_to_string(&path).unwrap();
-    let earlier = stamp.replacen("exo_tools vault stamp 2\n", "exo_tools vault stamp 1\n", 1);
-    assert_ne!(stamp, earlier);
-    for (stored, used) in [(&earlier, false), (&stamp, true)] {
+    let first = stamp.replacen("exo_tools vault stamp 3\n", "exo_tools vault stamp 1\n", 1);
+    let second = stamp.replacen("exo_tools vault stamp 3\n", "exo_tools vault stamp 2\n", 1);
+    assert_ne!(stamp, first);
+    assert_ne!(stamp, second);
+    for (stored, used) in [(&first, false), (&second, false), (&stamp, true)] {
         std::fs::write(&path, stored).unwrap();
         let mut notes = crate::notes::NotesState::new();
         notes.refresh(&root.dir, &config).unwrap();
