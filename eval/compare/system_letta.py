@@ -115,6 +115,8 @@ class Client:
 
 
 def local_only(url, what, allowed=()):
+    if isinstance(allowed, str):  # `in` would accept any part of the name
+        raise LettaError("letta_allow_hosts must be a list of host names")
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise LettaError("%s is not an http address: %s" % (what, url))
@@ -132,12 +134,12 @@ def reach_key(vaults):
     return "r-" + hashlib.sha1(",".join(sorted(vaults)).encode()).hexdigest()[:10] if vaults else "r-none"
 
 
-def read_org(run_dir, seeded=None):
-    """org.json and the digest of the very bytes it was parsed from, which must be `seeded`."""
+def read_org(run_dir, *seeded):
+    """org.json and the digest of the very bytes it was parsed from, which must be `seeded` if given."""
     with open(os.path.join(run_dir, "org.json"), "rb") as f:
         raw = f.read()
     sha256 = hashlib.sha256(raw).hexdigest()
-    if seeded not in (None, sha256):
+    if seeded and seeded != (sha256,):
         raise LettaError("org.json changed since the seeding; run seed_letta.py --reset, then seed again")
     return json.loads(raw), sha256
 

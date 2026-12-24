@@ -272,6 +272,7 @@ class Prerequisites(Case):
                 self.reset()
             self.assertEqual(tried.call_count, 0)
             self.refused("no Letta server at http://letta.example:8283", letta_allow_hosts=["letta.example"])
+            self.refused("must be a list", letta_allow_hosts="private-letta.example")
 
     def test_a_server_error_does_not_quote_the_server(self):
         self.seed()
@@ -286,6 +287,8 @@ class Prerequisites(Case):
         for text in (json.dumps({"org": ORG, "events": EVENTS[:1]}), ""):
             self.write("org.json", text)
             self.refused("org.json changed")
+        self.write(system_letta.STATE, json.dumps(dict(self.state(), org_sha256=None)))
+        self.refused("org.json changed")
 
     def test_an_asker_whose_reach_was_not_seeded(self):
         self.write("questions.json", json.dumps({"questions": QUESTIONS[:1]}))
@@ -366,14 +369,20 @@ class Isolation(Case):
 
     def test_an_interrupted_seeding_is_reset_by_the_ids_it_got(self):
         self.write("questions.json", json.dumps({"questions": QUESTIONS[:1]}))
-        self.server.fail_batch_after = 0
-        with self.assertRaisesRegex(SystemExit, "HTTP 500"):
-            self.seed()
-        seeded, = self.server.archives.values()
-        name, seeded["name"] = seeded["name"], "renamed"
-        self.server.answer("POST", "/v1/archives/", {}, {"name": name})  # somebody took the name
-        self.reset()
-        self.assertEqual([a["name"] for a in self.server.archives.values()], [name])
+        for kind, stop in (("archives", "/passages/batch"), ("agents", "/archives/attach/")):
+            with self.subTest(kind=kind):
+                answer = self.server.answer
+                with mock.patch.object(self.server, "answer", lambda method, path, *a: (
+                        (500, {}) if stop in path else answer(method, path, *a))), \
+                        self.assertRaisesRegex(SystemExit, "HTTP 500"):
+                    self.seed()
+                store = getattr(self.server, kind)
+                seeded, = store.values()
+                name, seeded["name"] = seeded["name"], "renamed"
+                answer("POST", "/v1/%s/" % kind, {}, {"name": name})  # somebody took the name
+                self.reset()
+                self.assertEqual([x["name"] for x in store.values()], [name])
+                store.clear()
 
     def test_the_first_record_is_published_whole_or_not_at_all(self):
         with mock.patch.object(os, "link", side_effect=KeyboardInterrupt):  # stopped just before
@@ -513,7 +522,8 @@ class Seeding(Case):
         org, agents, want, clock = model["org"], self.state()["agents"], {}, {}
         for e in model["events"]:  # what each event must be stored as, worked out here
             clock.setdefault(e["date"], []).append(e["id"])
-        stamp = lambda e: "%sT%s+00:00" % (e["date"], datetime.time(9, clock[e["date"]].index(e["id"])))
+        stamp = lambda e: (datetime.datetime.fromisoformat(e["date"] + "T09:00:00+00:00") + datetime.timedelta(
+            minutes=clock[e["date"]].index(e["id"]))).isoformat()
         stored = lambda e: (e["text"], stamp(e), sorted([
             "vault:" + e["vault"], "note:" + e["note"], "category:" + e["category"], "written-by:" + e["chain"][-1],
             "chain:" + " > ".join(e["chain"])]))
