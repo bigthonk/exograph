@@ -1,7 +1,10 @@
 # Vision: memory for an organisation
 
-Stated by the owner on 2026-12-03. This file says what Exograph is for. `KICKOFF.md`
-governs how the work is done and `docs/ARCHITECTURE.md` describes what is built; where
+The [project mission](WHY.md) describes the wider goal of collective intelligence.
+This document preserves the original organizational vision from 2026-12-03.
+For what you can run today, see the [README](../README.md#what-works-today).
+
+`KICKOFF.md` governs how the work is done and `docs/ARCHITECTURE.md` describes what is built; where
 either serves only a single user, this file is the reason to change it, through a
 decision note.
 
@@ -30,7 +33,7 @@ people and agents, and that needs a shared memory to run on.
 - **Open source.** The project is Apache-2.0 and is meant to be adopted and contributed
   to widely.
 
-## Not decided
+## Open questions at the time
 
 - How private and shared memory are stored and combined: one root with visibility on
   each line, separate roots queried together, or promotion from private to shared.
