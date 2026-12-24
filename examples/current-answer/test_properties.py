@@ -91,7 +91,9 @@ def for_index(word):
 
 
 def indexed(word, text):
-    """Whether the full-text index has `word`: its parts in a row, the last of them a start."""
+    """Whether the full-text index has `word`: its parts in a row, the last of them a start. This comes near
+    to the tokenizer of the original, unicode61 of SQLite, and is not the same: it takes the accents of every
+    script away, and that one those of some only."""
     def tokens(text):   # without accents, unlike the comparison that follows, and with an old idea of case and letters
         text = "".join(c.lower() if unicodedata.ucd_3_2_0.category(c) == unicodedata.category(c) else c for c in text)
         text = unicodedata.normalize("NFD", text)
@@ -146,8 +148,8 @@ class Model:
     def into(self, line, category):
         return [x for x in self.lines if x.category == category and line in x.targets]
 
-    def valid(self, line):
-        """The dates the server gives; none for a line without a date of its own."""
+    def valid(self, line, at):
+        """The dates the server gives for the line, written in this row; none for one without a date of its own."""
         if not line.dated:
             return None
         closes = [x.start for x in self.into(line, "supersedes")]
@@ -196,7 +198,7 @@ class Model:
             if "as_of" not in args and 2 * named >= len(words) and some:
                 partial.append({**itself, "matched": named})
             for at, line in enumerate(rows, 1 + len(self.head(note))):
-                valid, held = self.valid(line), sum(holds(word, line.text) for word in words)
+                valid, held = self.valid(line, at), sum(holds(word, line.text) for word in words)
                 if "as_of" in args and not (self.on(valid, args["as_of"])):
                     continue
                 hit = {"loc": self.loc(line, at), "text": [line.text], "line": self.observation(at, line),
@@ -217,7 +219,7 @@ class Model:
                 if "as_of" not in args and pattern.search(self.title(note)):
                     hits.append({"loc": {"vault": "org", "note": note, "checksum": self.checksums[note]}})
                 for at, line in enumerate(rows, 1 + len(self.head(note))):
-                    valid = self.valid(line)
+                    valid = self.valid(line, at)
                     if pattern.search(line.text) and ("as_of" not in args or (
                             valid and self.on(valid, args["as_of"]))):
                         hits.append({"loc": self.loc(line, at), "text": [line.text], "line": self.observation(at, line),
@@ -253,7 +255,7 @@ class Model:
         points = POINTS.get(line.category)
         return {"loc": self.loc(line, at), "category": line.category, "provenance": line.provenance,
                 "author": {"actor": line.kind, "kind": line.kind, "chain": [line.kind]},
-                "written": line.start, "valid": self.valid(line), "sources": [],
+                "written": line.start, "valid": self.valid(line, at), "sources": [],
                 "write_id": "w%d" % at, "anchors": [
                     {"anchor": x, "drift": "none", "basis": "blob", "line": at} for x in ANCHORS if x in line.text],
                 "pointers": [{"type": points, "target": t.note[0], "line_id": t.id, "resolved": True}
@@ -311,10 +313,12 @@ def ask(lines, query="apple", again=()):
 
 class Linked(Model):
     """The original server just after an edit, for the pointers `[[name#^id]]` of a line that replaces, objects
-    or endorses. It has the names, the words, the links and what replaces a line from its last look at the
-    files (`before`), with the places and checksums of then, and the lines as they are now: with the `late`
-    ones, without the `gone` ones, and under the titles that `now` has. By these lines it says whether a
-    pointer is resolved (Resolver::resolve_line() in src/vault/index.rs). The tests with it show what the
+    or endorses. It has the names, the words and the links from its last look at the files (`before`), with the
+    places and checksums of then, and the lines as they are now: with the `late` ones, without the `gone` ones,
+    and under the titles that `now` has. By these lines it says whether a pointer is resolved
+    (Resolver::candidates() in src/vault/index.rs). A line that replaces another is listed as long as it stands
+    in its row of then, and ends that other line only while this does (Env::superseded() and obs_line() in
+    src/vault/query.rs). The tests with it show what the
     client notices in the seconds until the next look, and not that it notices everything: README, Limits."""
     def __init__(self, lines, titles, now=None, late=(), gone=()):
         self.titles, self.now = titles, {}
@@ -341,18 +345,34 @@ class Linked(Model):
         return self.before.links(args)
 
     def replaced(self, line):
-        return self.before.replaced(line)
+        by = [{**loc, "checksum": self.checksums[loc["note"]]} for loc in self.before.replaced(line).get("superseded_by", [])
+              if any(x.id == loc["line_id"] and loc["lines"][0] in self.places(x) for x in self.notes[loc["note"]])]
+        return {"superseded_by": by} if by else {}
+
+    def valid(self, line, at):
+        valid = self.before.valid(line, at)
+        if valid and not line.end and at not in self.before.places(line):   # this row held another line, or none
+            valid.pop("to", None)
+        return valid
 
     def meant(self, name, line_id):
-        """The line: of the notes found in the first way that finds any, the first that has it."""
+        """The line: of the notes found in the first way that finds any, the first that has it. If the name
+        finds none, what stands before a `#` in it is looked for."""
         name = name.strip(WHITE).removeprefix("./").removeprefix("/")
-        found = ([x for x in (name, name + ".md") if x in self.notes][:1] or [x for x in self.notes if self.titles[x] == name]
-                 or [x for x in self.notes if x.rsplit("/", 1)[-1] == name + ".md"])
+        before = name.split("#")[0].strip(WHITE)
+        for name in (name, before) if before else (name,):
+            found = ([x for x in (name, name + ".md") if x in self.notes][:1] or [x for x in self.notes if self.titles[x] == name]
+                     or [x for x in self.notes if x.rsplit("/", 1)[-1] == name + ".md"])
+            if found:
+                break
         return next((line for note in found for line in self.notes[note] if line.id == line_id), None)
 
     @staticmethod
     def pointers(line):
-        return re.findall(r"\[\[([^\[\]#]+)#\^([0-9a-f]{12})\]\]", line.text) if line.category in POINTS else []
+        """The name and line id of each. What stands after a bar in it is not of the name."""
+        found = [re.fullmatch(r"(.*)#\^([0-9a-f]{12})", link.split("|")[0].strip(WHITE), re.DOTALL)
+                 for link in re.findall(r"\[\[([^\[\]]+)\]\]", line.text) if line.category in POINTS]
+        return [(x[1].strip(WHITE), x[2]) for x in found if x and x[1].strip(WHITE)]
 
     def observation(self, at, line):
         return {**super().observation(at, line), "pointers": [
@@ -854,6 +874,82 @@ class Properties(unittest.TestCase):
         model = Linked([ten, nine, noon], titles, {"n.md": "South"}, [late])
         self.assertEqual([found(model, x) for x in ("fig", "nine", "nine north")], [[], [nine.id], []])   # `fig` is in no index yet
         self.assertEqual(found(Linked([ten, nine, noon, late], {**titles, "n.md": "South"}), "fig"), [late.id])
+        # What replaces a line is listed while it stands in its row, with the checksum of now, and the line has its
+        # end from it while this does: both as they were indexed.
+        last = Line("supersedes", "plum", "stated", "ai", "2026-12-03", None, [], note="m.md")
+        lines = [ten, nine, last, noon]
+        for late, gone, by, end in (([], [], [3], "2026-12-02"), ([Line("fact", "fig", "stated", "ai", "2026-12-01", None, [], note="m.md")], [], [3], "2026-12-02"),
+                                    ([], [noon], [], "2026-12-02"), ([], [last], [], "2026-12-02"), ([], [ten], [3], None)):
+            model = Linked(lines, titles, late=late, gone=gone)
+            [at] = model.places(nine)
+            told = model.observation(at, nine)
+            with self.subTest(late=len(late), gone=[x.text for x in gone]):
+                self.assertEqual([(x["lines"][0], x["checksum"]) for x in told.get("superseded_by", [])], [(row, model.checksums["m.md"]) for row in by])
+                self.assertEqual(told["valid"].get("to"), end)
+
+    def test_the_names_in_a_pointer_that_the_model_reads(self):
+        """As the server does: with a heading, with another text to show, and a title that ends with `#`."""
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        for title, link, want in (("North", "North#dock#^%s", True), ("North", "North#^%s|the old one", True), ("C#", "C##^%s", True), ("C", "C##^%s", True),
+                                  ("North", "n # x #^%s", True), ("North", "#dock#^%s", False), ("North", "South#dock#^%s", False), ("North", "North|#^%s", False)):
+            noon = Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [], note="m.md")
+            noon = with_text(noon, noon.text.replace(" #stated", " [[%s]] #stated" % (link % nine.id)))
+            model = Linked([nine, noon], {"n.md": title, "m.md": "m"})
+            with self.subTest(title=title, link=link):
+                self.assertEqual(model.lines[1].targets, [nine] * want)
+                self.assertEqual([x["resolved"] for x in model.observation(1, noon)["pointers"]], [want] * ("|#" not in link))
+                answer = ca.current_answer(model, "apple", ON, waits=(), settle=0)
+                self.assertEqual([x["id"] for x in answer["current"]], [noon.key if want else nine.key])
+
+    def test_a_plain_line_means_the_note_that_its_name_finds_first(self):
+        """`- contradicts [[n#^id]]` finds n.md by its path, and not dir/n.md, which has the line."""
+        for name, note, sure in (("contradicts", "n.md", True), ("supersedes", "n.md", True), ("contradicts", "a.md", False)):
+            over = Line("fact", "apple nine", "stated", "ai", "2026-12-01", "2026-12-05", [], note=note)
+            ten = Line("fact", "apple ten", "stated", "ai", "2026-12-06", None, [], note="dir/n.md")
+
+            class Plain(Linked):
+                def rows(self, note):
+                    return super().rows(note) + ["- %s [[n#^%s]]%s" % (name, ten.id, self.ending)] * (note == "dir/n.md")
+            answer = ca.current_answer(Plain([over, ten], {note: "North", "dir/n.md": "South"}), "apple", ON, waits=(), settle=0)
+            with self.subTest(name=name, note=note):
+                self.assertEqual((answer["state"], [x["id"] for x in answer["current"]]), ("current", [ten.key]) if sure else ("unknown", []))
+
+    def test_a_note_missing_from_one_call(self):
+        """The rewrite can leave a note out of a call for which it changes just while the server reads it. The
+        next call has it."""
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        noon = Line("supersedes", "apple noon", "stated", "ai", "2026-12-02", None, [nine], note="m.md")
+
+        class Missing(Model):
+            calls = 0
+
+            def call(self, tool, args):
+                self.calls += 1
+                if self.calls != self.at:
+                    return super().call(tool, args)
+                if self.named(args.get("note", "")) == [self.gone]:
+                    return False, {"error": {"code": "not_found", "message": ""}}
+                ok, body = super().call(tool, args)
+                if tool == "search":
+                    body["hits"] = [hit for hit in body["hits"] if hit["loc"]["note"] != self.gone]
+                return ok, body
+        for project in (None, "n", "m"):
+            for gone in ("n.md", "m.md"):
+                model = Missing([nine, noon])
+                model.at, model.gone = 0, gone
+                want = ca.current_answer(model, "apple", ON, project=project, waits=(), settle=0)
+                self.assertEqual([x["id"] for x in want["current"]], [noon.key])
+                given = 0
+                for at in range(1, model.calls + 1):
+                    model.calls, model.at = 0, at
+                    try:
+                        self.assertEqual(ca.current_answer(model, "apple", ON, project=project, waits=(), settle=0), want)
+                        given += 1
+                    except ca.Moved:
+                        pass
+                self.assertLess(given, at)   # some call needs the note
+                model.calls, model.at = 0, 1
+                self.assertEqual(ca.current_answer(model, "apple", ON, project=project, waits=(0,), settle=0), want)
 
     def test_a_row_of_text_like_a_line_pointed_at_is_looked_up(self):
         """Only the first rows of m.md were read, for its title, and these have no observations. A row
@@ -2332,6 +2428,9 @@ class Properties(unittest.TestCase):
                 self.assertEqual((reader.named(name, [loc]), reader.full), (loc if want or path else None, not want and not path))
             reader = ca.Reader(One())
             self.assertEqual((reader.named("sources/a.md", [loc]), reader.full), (loc, False))
+            for names in (("sources/a.md", "Rad\ufffdo"), ("Rad\ufffdo", "sources/a.md")):   # to ask for the path shows the title
+                reader = ca.Reader(One())
+                self.assertEqual([reader.named(name, [loc]) for name in names], [loc if want or name == "sources/a.md" else None for name in names])
 
     def test_an_endorsement_that_is_not_utf8_confirms_nothing(self):
         guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])

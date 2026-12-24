@@ -452,7 +452,7 @@ class Reader:
         if "text" in body and (body["loc"].get("lines") or [1])[0] == 1:   # whatever it was read for
             stem = body["loc"]["note"].rsplit("/", 1)[-1].removesuffix(".md")
             title = title_in(body["text"], "lines" not in args and not body.get("truncated", True), stem)
-            if title is not None:
+            if title is not None and "\ufffd" not in title:   # which written_title() has to check first
                 self.headings[note_of(body["loc"])] = title
         if "text" in body and not body["loc"]["note"].startswith("sources/"):   # where no line is a relation
             self.keep_text(body)
@@ -503,8 +503,8 @@ class Reader:
     def gone(self, name, error):
         """What to raise if the server does not read the note `name` by its path. It looks for a path
         first: the name, or else the name with `.md` after it. Only then for a title. So the note is
-        gone. But it trims a name, and reads none with a backslash as a path: such a name can fail
-        with nothing changed, and then `error` says what is wrong."""
+        gone. But it reads no name with a backslash as a path, and the original trims a name: such a
+        name can fail with nothing changed, and then `error` says what is wrong."""
         return Moved(name, error if name != name.strip(SPACE) or "\\" in name else None)
 
     def read_of(self, loc, **args):
@@ -697,7 +697,8 @@ class Reader:
             known = {key_of(o["loc"]) for o in self.observed.values()}
             for row, loc in rows:   # a plain line can be too new to be among the links
                 for target, at in plain_pointers(row):
-                    self.full |= any(self.may_mean(target, line.obs["loc"]) for line in by_id.get((loc["vault"], at), []))
+                    self.full |= any(self.misled({"target": target, "resolved": False}, loc["vault"], [], {line.obs["loc"]["note"]: line.obs["loc"]})
+                                     for line in by_id.get((loc["vault"], at), []))
                 if (re.match(MARKER + r"\[", row) and key_of({**loc, "line_id": line_id(row)}) not in known
                         and any((loc["vault"], at) in by_id for _, at, _, _ in links_of(row))):
                     self.whole(loc)   # the server says if it is an observation, and what it points at
@@ -1286,8 +1287,8 @@ def _answer(client, query, on, project, vault):
 def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAITS, settle=SETTLE):
     """The answer to `query` on the day `on` (YYYY-MM-DD), as a dict (README.md).
 
-    `project` is a note's title or path, without space around it: the server would trim that, and
-    could read another note than the one whose path has it. None is for all notes, and an empty name,
+    `project` is a note's title or path, without space around it: the original server would trim that,
+    and could read another note than the one whose path has it. None is for all notes, and an empty name,
     as from a variable that is not set, is refused. So is an empty `vault`.
 
     One answer takes many calls, and another writer can change a note between any two of them. So
@@ -1299,7 +1300,9 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
     last indexed them. Until an edit is indexed the two differ, both times alike, and the answer can
     be old or wrong. So `settle` seconds pass between the two: if indexing takes less, an edit made
     before the question is in the index for the second. The tools do not say whether it is. The
-    rewrite (rattle/rust/) answers each call from one snapshot of the files and does not need that.
+    rewrite (rattle/rust/) looks for changed files at each call, and does not need that. But it knows
+    a file as changed only by its path, its length and the time of its last change: after an edit that
+    keeps all three, the answer can stay the old one, however long one waits (README.md, Limits).
     """
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", on):
         raise ValueError("on must be a day, YYYY-MM-DD: %r" % on)

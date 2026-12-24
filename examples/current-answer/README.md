@@ -88,10 +88,12 @@ that line carries its own later `@effective` end date.
 
 - It does not understand text. Two matching lines that hold on the day and could both be true are
   reported as `disputed` if each was stated or endorsed, or is an inference that can dispute the
-  other (step 4). Narrow the words, or name the project.
+  other (step 4). Narrow the words, or name the project. If the two are in notes with the same
+  title, the answer is `unknown` instead, and lists those projects.
 - It finds a contradiction only when a line says `[contradiction]` and points at the other,
-  or when both lines match your words. An inference of another category than the answer and all it
-  goes back to is listed as unconfirmed, even if it says something else than the answer.
+  or when both lines match your words. An inference that no `[contradiction]` ties to the answer, or
+  to a line that this goes back to, is listed as unconfirmed if its category is that of none of
+  them, even if it says something else than the answer.
 - To settle a dispute, write one `[supersedes]` line that points at both. Replacing only
   the line objected to leaves the objection open, since the client cannot tell whether the
   new line answers it.
@@ -106,22 +108,28 @@ that line carries its own later `@effective` end date.
   with a backslash for a title, and refuses an empty one and one with space around it. `--vault`
   refuses an empty name and one with `*`.
 - **On the original server, an answer can be old or wrong until an edit is indexed.** It reads the
-  text of a note as it is now, and knows titles, words and links as it last indexed them. It looks
-  for edited files at least every 5 seconds, or as soon as it has finished what it is doing if
-  that takes longer. From an edit until that look is done, the client can take a pointer for
-  another line than it means, or miss a line. It can then give the answer from before the edit, or
-  one that was never right: a line as `current` that was replaced, disputed or never confirmed. It
-  notices many such cases, such as a new title in a note that it reads, and not all. No tool says
-  whether an edit is indexed. So the client works each answer out twice, 7 seconds apart, and
-  answers only if both agree. That covers an edit made before the question if it is indexed within
-  those 7 seconds, and does not if indexing takes longer or with `--settle 0`. Once the edit is
-  indexed, a new question is answered from the notes as they are. This limit is accepted, because
-  the original is frozen and will be retired.
-- **The rewrite does not have that limit.** It looks at the files for every call and answers it
-  from one snapshot of them, so the text, titles and links in it always fit together. An edit made
-  before the question is in the answer. One made during it is noticed or comes too late for it, as
-  step 6 says. The server knows an edited file by its length and the time it was changed, so an
-  edit that keeps both, as some copying tools do, is not seen.
+  text of a note as it is now, and knows titles, words and links as it last indexed them. Between
+  two looks for edited files it waits 5 seconds at most, and work such as a long sync comes on top
+  of that. From an edit until that look is done, the client can take a pointer for another line than
+  it means, or miss a line. It can then give the answer from before the edit, or one that was never
+  right: a line as `current` that was replaced, disputed or never confirmed. It notices many such
+  cases, such as a new title in a note that it reads, and not all. No tool says whether an edit is
+  indexed. So the client works each answer out twice, 7 seconds apart, and answers only if both
+  agree. That covers an edit made before the question if it is indexed within those 7 seconds, and
+  does not if indexing takes longer or with `--settle 0`. Once the edit is indexed, a new question
+  is answered from the notes as they are. This limit is accepted, because the original is frozen and
+  will be retired.
+- **The rewrite does not have that limit.** At each call it looks whether a file was changed, and
+  reads the notes again if so. The text that it gives of a note is always the one that its title,
+  words and links were taken from. So an edit made before the question is in the answer, but for the
+  next point. One made during it is noticed or comes too late for it, as step 6 says. A call for
+  which a file changes just while the server reads it can miss that note; the next call has it.
+- **The rewrite does not see an edit that keeps the length of the file and the time of its last
+  change.** Ordinary saving changes the time. But a tool can set it back, and two saves within one
+  tick of the file system's clock can have the same, if the new text is as long as the old. A
+  running server then goes on with the old text, and a newly started one can leave the note out. The
+  answer can be old or wrong, and no wait helps, until another file in a vault is changed too, or
+  the server is stopped, `exograph sync` run and the server started again.
 - The search finds a line only if it holds at least one of the words itself: one that matches only
   by its note's title is not found. Such a line still counts through its links with a line that is
   found: it can replace or contradict that one.
@@ -169,7 +177,7 @@ that line carries its own later `@effective` end date.
   even as an example in a code fence, if the client reads it on the way.
 - If a line that the client reads has a pointer that the server did not resolve, at a line that
   bears on the answer and by a name that this line's note has, the answer is `unknown`, unless the
-  client read another note that has the name in a way that goes first, such as its path. The title
+  client was told of another note that has the name in a way that goes first, such as its path. The title
   can be too new for the index. So it is if a line points at one line by two names and `read` does
   not take one of them, such as `./n` or the file name alone of a note in a directory: it cannot
   be told that no other line is meant. And so it is if, by the notes as the client read them, a
