@@ -78,19 +78,19 @@ export function Tiles({
     if (active !== null && active !== document.body && !active.closest('[data-atlas-code]')) return;
     box.current?.querySelectorAll<HTMLElement>('[data-roving]')[wanted]?.focus();
   }, [focusOn, wanted, limit]);
-  // How many tiles there were when more was asked for: the focus goes on to the first tile
-  // that adds, unless the person has moved it meanwhile.
-  const asked = useRef<number | null>(null);
+  // The tiles there were when more was asked for: the focus goes on to the first new one,
+  // unless the person has moved it meanwhile.
+  const asked = useRef<ReadonlySet<string> | null>(null);
   const loading = more?.loading === true;
   useEffect(() => {
-    const first = asked.current;
-    if (first === null || loading) return;
+    const before = asked.current;
+    if (before === null || loading) return;
     asked.current = null;
+    const first = tiles.findIndex((t) => !before.has(t.key));
     const active = document.activeElement;
-    if (tiles.length <= first || (active !== document.body && !active?.closest('[data-more]')))
-      return;
+    if (first < 0 || (active !== document.body && !active?.closest('[data-more]'))) return;
     box.current?.querySelectorAll<HTMLElement>('[data-roving]')[first]?.focus();
-  }, [tiles.length, loading]);
+  }, [tiles, loading]);
   return (
     <div className="flex min-h-full flex-col gap-3 p-4">
       <ul
@@ -164,7 +164,7 @@ export function Tiles({
           aria-disabled={more.loading || undefined}
           onClick={() => {
             if (more.loading) return;
-            asked.current = tiles.length;
+            asked.current = new Set(tiles.map((t) => t.key));
             // Room for the first of them.
             setLimit(Math.max(limit, Math.ceil((tiles.length + 1) / TILES) * TILES));
             more.load();

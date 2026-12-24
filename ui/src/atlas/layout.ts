@@ -145,6 +145,8 @@ function coastOf(id: string, cx: number, cy: number, r: number): Array<readonly 
 /** A reef's radius, and the sea each has along the ring and between two rings. */
 const REEF_RADIUS = 26;
 const REEF_GAP = 96;
+/** The least sea between a reef and a coast or another reef. */
+const REEF_SEA = 16;
 
 /** Lays out the islands of the readable vaults and the reefs off their coasts. */
 export function layoutWorld(
@@ -185,7 +187,8 @@ export function layoutWorld(
     : { minX: -200, minY: -150, maxX: 200, maxY: 150 };
 
   // Reefs ring the archipelago, starting east and going clockwise, in repository order.
-  // More than a ring has room for go on in another ring outside it.
+  // More than a ring has room for go on in another ring outside it. An ellipse round the
+  // bounds still crosses the shoulders of large islands: a reef there goes further out.
   const cx = (bounds.minX + bounds.maxX) / 2;
   const cy = (bounds.minY + bounds.maxY) / 2;
   const rx = (bounds.maxX - bounds.minX) / 2 + 120;
@@ -200,12 +203,19 @@ export function layoutWorld(
     const here = sortedRepos.slice(reefs.length, reefs.length + room);
     here.forEach((repo, i) => {
       const angle = -Math.PI / 5 + i * ((Math.PI * 2) / Math.max(8, here.length));
-      reefs.push({
+      const reef = {
         repo,
         x: cx + Math.cos(angle) * a,
         y: cy + Math.sin(angle) * b,
         r: REEF_RADIUS,
-      });
+      };
+      const near = (x: number, y: number, r: number) =>
+        Math.hypot(reef.x - x, reef.y - y) < reef.r + r + REEF_SEA;
+      while (islands.some((i) => near(i.cx, i.cy, i.r)) || reefs.some((o) => near(o.x, o.y, o.r))) {
+        reef.x += Math.cos(angle) * REEF_SEA;
+        reef.y += Math.sin(angle) * REEF_SEA;
+      }
+      reefs.push(reef);
     });
   }
   for (const reef of reefs) {

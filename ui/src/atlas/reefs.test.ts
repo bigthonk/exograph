@@ -38,8 +38,19 @@ const overlap = (a: Label, b: Label) =>
   Math.abs(a.x - b.x) * 2 < a.width + b.width && Math.abs(a.y - b.y) * 2 < a.height + b.height;
 
 describe('the places of the repositories', () => {
-  it.each([1, 8, 48, 200])('are apart, clear of the vaults and in the fit view: %i', (count) => {
-    const world = buildWorld(VAULTS, names(count));
+  const sized = (...notes: number[]) => notes.map((n, i) => ({ id: `v${String(i)}`, notes: n }));
+  it.each([
+    [1, VAULTS],
+    [8, VAULTS],
+    [48, VAULTS],
+    [200, VAULTS],
+    // Large islands side by side reach past an ellipse round them all.
+    [1, sized(5000, 5000)],
+    [48, sized(5000, 5000)],
+    [48, sized(4000, 4000, 4000)],
+    [48, sized(3000, 2500, 2000, 1000, 500, 20, 5)],
+  ])('are apart, clear of the vaults and in the fit view: %i, %o', (count, vaults) => {
+    const world = buildWorld(vaults, names(count));
     expect(world.reefs.map((r) => r.repo).sort()).toEqual(names(count));
     for (const [i, a] of world.reefs.entries()) {
       for (const b of world.reefs.slice(i + 1)) {

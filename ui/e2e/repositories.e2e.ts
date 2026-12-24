@@ -176,6 +176,29 @@ test.describe('exploring a repository on the Atlas', () => {
     });
   });
 
+  test('in a narrow window, a symbol brings its details into view each time it is chosen', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await serving(bareRoot('narrow', addRepository), [ALICE], async (alice) => {
+      await open(page, alice, place(SYMBOL));
+      const tile = level(page, `Symbols in ${KNOWN.path}`).getByRole('button', {
+        name: new RegExp(`^${KNOWN.symbol}`),
+      });
+      const details = page.getByRole('heading', { level: 3, name: KNOWN.symbol, exact: true });
+      await expect(details).toBeVisible();
+      await page.getByRole('button', { name: 'discount.rs', exact: true }).click();
+      for (let i = 0; i < 2; i++) {
+        await tile.click();
+        await expect(details).toBeFocused();
+        await expect(details).toBeInViewport();
+        await page.keyboard.press('Escape');
+        await expect(tile).toBeFocused();
+      }
+      await expectAccessible(page, 'code in a narrow window');
+    });
+  });
+
   test('beside a full vault that never mentions it, a symbol is found without its notes', async ({
     page,
   }) => {

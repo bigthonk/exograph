@@ -667,6 +667,18 @@ describe('a large index', () => {
     expect(document.body).not.toHaveFocus();
   });
 
+  it('goes on to the first symbol that is new, past one that was shown before its page', async () => {
+    const { user } = open('/atlas', many());
+    const form = await screen.findByRole('search', { name: 'Find code' });
+    await user.type(within(form).getByRole('searchbox'), 's120{Enter}');
+    const list = await tiles('Symbols in many.rs');
+    await screen.findByTitle('s120');
+    await press(user, 'Show 41 more of 101');
+    await press(user, 'Load more symbols');
+    await waitFor(() => expect(screen.getByTitle('s100')).toHaveFocus());
+    expect(within(list).getAllByTitle('s120')).toHaveLength(1);
+  });
+
   describe('a directory the server cuts', () => {
     const children = (n: number) =>
       Array.from({ length: n }, (_, i) => ({
@@ -706,6 +718,25 @@ describe('a large index', () => {
       await waitFor(() => expect(count(list)).toBe(55));
       expect(within(list).getAllByRole('button')[40]).toHaveFocus();
       expect(screen.queryByText(/lists no more/)).toBeNull();
+    });
+
+    it('loads on by itself to the file it is returned to', async () => {
+      const server = cutAt40(() => ({ children: children(55), notes: [], truncated: false }));
+      const { user } = open(q({ repo: REPO, path: 'gen' }), server);
+      const list = await tiles('In gen');
+      await press(user, 'Load more');
+      await waitFor(() => expect(count(list)).toBe(55));
+      const inDirectory = server.instead;
+      server.instead = (tool, args) =>
+        tool === 'map' && String(args['node']).endsWith('.rs')
+          ? new ApiError(400, 'invalid_argument', 'a file', undefined, 'node')
+          : tool === 'symbol'
+            ? { symbols: [], more: false, exhaustive: false }
+            : inDirectory(tool, args);
+      await user.click(screen.getByTitle('f050.rs'));
+      await screen.findByText('No symbols in this file');
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.getByTitle('f050.rs')).toHaveFocus());
     });
 
     it('keeps its tiles when more cannot be had, and says when the server has told all', async () => {
@@ -754,7 +785,7 @@ describe('a large index', () => {
   it('lists some repositories at first, and finds the others by name', async () => {
     const server = codeServer();
     server.waiting = Array.from({ length: 199 }, (_, i) => `acme/r${String(i).padStart(3, '0')}`);
-    const { user } = open('/atlas', server);
+    const { user, router } = open('/atlas', server);
     const list = await repositories();
     expect(within(list).getAllByRole('button')).toHaveLength(6);
     expect(screen.getByText(/The map has room for only some of these/)).toBeVisible();
@@ -764,6 +795,16 @@ describe('a large index', () => {
         .getAllByRole('button')
         .map((b) => b.title),
     ).toEqual([REPO]);
+    // One opened from elsewhere has its row for the way back, however far down it is.
+    await user.clear(screen.getByRole('searchbox', { name: 'Filter repositories by name' }));
+    expect(within(list).queryByTitle(REPO)).toBeNull();
+    await act(() => router.navigate(q({ repo: REPO })));
+    expect(within(list).getByTitle(REPO)).toHaveAttribute('aria-current', 'true');
+    await user.click(screen.getByRole('button', { name: 'Atlas map' }));
+    await waitFor(() => {
+      expect(within(list).getByTitle(REPO)).not.toHaveAttribute('aria-current');
+    });
+    await user.type(screen.getByRole('searchbox', { name: 'Filter repositories by name' }), 'tide');
     // A list that got short keeps the field that filters it.
     server.waiting = [];
     act(() => {

@@ -182,7 +182,7 @@ interface LevelProps {
 }
 
 function Level(props: LevelProps) {
-  const { container, place, onClose } = props;
+  const { container, place, from, onClose } = props;
   // A symbol is in a file. Of a path alone, `map` says whether it is a directory: it
   // refuses a file, naming its argument.
   const [startedInFile] = useState(place.symbol !== null);
@@ -191,6 +191,15 @@ function Level(props: LevelProps) {
   // The rest of a long directory is a question of its own: what is shown stays while it is
   // on its way, and when it fails.
   const [wantsRest, setWantsRest] = useState(false);
+  // So is the child to go back to, when the first answer was cut before it.
+  if (
+    !wantsRest &&
+    from !== null &&
+    map.data?.truncated === true &&
+    !map.data.children.some((child) => child.node === `${from.repo}/${from.path ?? ''}`)
+  ) {
+    setWantsRest(true);
+  }
   const rest = useToolQuery('map', wantsRest ? { node, budget_tokens: MAP_BUDGET_MAX } : null);
   const links: Links = useToolQuery('links', {
     repo: container.repo,
@@ -392,13 +401,14 @@ function FileLevel({
     const placeOf = (s: SymbolInfo) => placeKey(placeOfDefinition(s.loc));
     const listed = new Set(shown.map(placeOf));
     const own = named === null ? [] : definitionsOf(found, named);
-    return [...own.filter((s) => !listed.has(placeOf(s))), ...shown];
+    const all = [...own.filter((s) => !listed.has(placeOf(s))), ...shown];
+    // Two of one name on one line are one place.
+    return [...new Map(all.map((s) => [placeOf(s), s])).values()];
   }, [shown, found, named]);
   const tiles = useMemo(() => symbols.map((s) => symbolTile(s, anchors)), [symbols, anchors]);
 
   const details = useRef<HTMLHeadingElement>(null);
   const symbol = place.symbol;
-  const [firstSymbol] = useState(symbol);
   useEffect(() => {
     const heading = details.current;
     if (symbol === null || heading === null) return;
@@ -407,10 +417,8 @@ function FileLevel({
     // Where the details are under the tiles, or what had the focus is gone with the last
     // symbol's details, the focus goes to the details, which also brings them in view.
     const under = panel !== null && panel.offsetTop > 0;
-    if ((under && symbol !== firstSymbol) || document.activeElement === document.body) {
-      heading.focus();
-    }
-  }, [symbol, place.at, firstSymbol]);
+    if (under || document.activeElement === document.body) heading.focus();
+  }, [symbol, place.at]);
 
   if (list.error && list.items.length === 0) {
     return <Failure error={list.error} onRetry={list.reload} onClose={onClose} />;

@@ -318,6 +318,11 @@ function References({
       {!list.loading && !list.error && mine.length === 0 && !list.more ? (
         <p className="text-md text-fg-muted">The index resolved no reference to it.</p>
       ) : null}
+      {!list.loading && mine.length === 0 && list.more ? (
+        <p className="text-md text-fg-muted">
+          None in the part listed: those are to other symbols whose name ends the same.
+        </p>
+      ) : null}
       {list.more ? (
         <Button className="self-start" onClick={list.loadMore} aria-disabled={list.loadingMore}>
           {list.loadingMore ? 'Loading more…' : 'Show more references'}

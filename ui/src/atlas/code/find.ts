@@ -127,7 +127,11 @@ export async function findCode(
     ),
     orNone<FindAnswer>(findFiles(api, text, repo, options), { found: [], more: false }),
   ]);
-  const definitions = (defined.symbols ?? []).map(fromSymbol);
+  // One place is one row, also for two definitions on one line.
+  const defs = new Map(
+    (defined.symbols ?? []).map(fromSymbol).map((found) => [placeKey(found.place), found]),
+  );
+  const definitions = [...defs.values()];
   const found = [...definitions];
   // A hit in the body of a definition listed above, or in a file listed twice, adds
   // nothing: one place is one row.

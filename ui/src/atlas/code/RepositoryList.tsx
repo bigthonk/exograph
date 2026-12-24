@@ -41,7 +41,10 @@ export function RepositoryList({
   const box = useRef<HTMLUListElement>(null);
   const wanted = filter.trim().toLowerCase();
   const matching = wanted ? list.filter((r) => r.id.toLowerCase().includes(wanted)) : list;
-  const shown = matching.slice(0, limit);
+  // The repository opened last has its row, for the way back, however far down it is.
+  const [kept, setKept] = useState(open);
+  if (open !== null && open !== kept) setKept(open);
+  const shown = matching.filter((r, i) => i < limit || r.id === kept);
   const roving = useRoving(box, shown.length);
   return (
     <section aria-labelledby={REPOSITORIES_ID} className="border-b border-line pb-3">
@@ -153,13 +156,13 @@ export function RepositoryList({
       {wanted && matching.length === 0 ? (
         <p className="px-4 py-1 text-sm text-fg-muted">No repository has that in its name.</p>
       ) : null}
-      {matching.length > limit ? (
+      {matching.length > shown.length ? (
         <Button
           variant="ghost"
           className="mx-2"
           onClick={() => {
             // The focus goes on to the first repository this adds.
-            const next = shown.length;
+            const next = Math.min(limit, matching.length - 1);
             setLimit((n) => n + MORE);
             requestAnimationFrame(() => {
               box.current?.querySelectorAll<HTMLElement>('[data-roving]')[next]?.focus();
