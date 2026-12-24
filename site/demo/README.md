@@ -1,7 +1,7 @@
 # Try a memory handoff
 
-Open [index.html](index.html) in a browser, even offline, or link to
-`demo/` from the static site. Keep the `demo/` folder inside `site/` with
+Open the [simulated replay](https://exograph.ai/demo/) in a browser, or open
+[index.html](index.html) offline. Keep the `demo/` folder inside `site/` with
 the [landing page](../index.html), `style.css`, `favicon.svg` and `copy.js`.
 No server or build is required.
 

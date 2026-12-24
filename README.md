@@ -10,7 +10,10 @@ learn from one another as we put into making a single model smarter?
 
 Exograph is an open-source memory system for people and AI agents. It connects
 decisions to their authors, supporting evidence and the code they concern. You
-can run it locally or [host it yourself](docs/GUIDE.md#the-eight-tools) in preview.
+can run it locally or [host it yourself](docs/GUIDE.md#self-hosted-quickstart) in preview.
+
+**[exograph.ai](https://exograph.ai/)** · [Decision stories](https://exograph.ai/scenarios/) ·
+[Try a handoff (simulated replay)](https://exograph.ai/demo/)
 
 **[Install](#install)** · [The mission](docs/WHY.md) · [Why Rust and Rattle](#why-rust-and-rattle) ·
 [For AI agents](#for-ai-agents) · [Example](#try-a-handoff-without-installing) ·
@@ -222,33 +225,25 @@ word. [How to read a line](docs/GUIDE.md#read-a-line) has examples with sources 
 
 ## Try a handoff without installing
 
-A handoff like the one above is a page you can click through, `site/demo/index.html`
-([about it](site/demo/README.md)). You move a launch from Thursday to Friday, switch to an
-assistant that saw none of it, and look at what its answer rests on. The page is not
-hosted anywhere yet, so you need a copy of this repository, and nothing else: no Exograph,
-no server and no build. Once you have the copy, the page uses no network.
+In the [simulated replay](https://exograph.ai/demo/), move a launch from Thursday
+to Friday, switch assistants and check who changed the date. The page replays a
+[public sample](demo/memory/replay-v1.json) in your browser. It calls no model
+and saves nothing. [How the replay works](site/demo/README.md).
 
-```sh
-git clone https://github.com/bigthonk/exograph exograph-demo
-```
+The [decision stories](https://exograph.ai/scenarios/) let you trace three changes
+back to their evidence. One date moves, another contradicts the calendar the AI
+cites, and a retry rule no longer matches the code.
+[See the samples](site/scenarios/README.md).
 
-Then open `exograph-demo/site/demo/index.html` in a browser. Without `git`,
-[download the ZIP](https://github.com/bigthonk/exograph/archive/refs/heads/main.zip),
-unpack it and open `site/demo/index.html` in the folder it makes. The two assistants on
-the page are simulated: it replays a [public sample](demo/memory/replay-v1.json), calls
-no model and saves nothing.
-
-The same copy holds three decision stories, `site/scenarios/index.html`
-([about them](site/scenarios/README.md)): a launch date that moves, an AI's date that its
-own citation contradicts, and a retry rule that the code no longer follows. Each replays a
-public sample in three steps and leads on to the handoff page.
+To use either page offline, [download the ZIP](https://github.com/bigthonk/exograph/archive/refs/heads/main.zip),
+unpack it and open `site/demo/index.html` or `site/scenarios/index.html` in a browser.
+Both work without a server or build.
 
 ## The Larkspur demo
 
-The larger demo is not hosted either. Larkspur is an invented company whose launch date
-moves twice, and the demo runs a real Exograph on your machine: it needs Exograph on your
-`PATH`, `git` and Python 3.9 or later. It has its own memory and does not touch
-`~/exograph`. If you cloned the repository above, leave out the first line.
+This separate tour runs Exograph on your machine. Larkspur is an invented company
+whose launch date moves twice. You need Exograph on your `PATH`, Git and Python
+3.9 or later. The tour uses its own memory in `demo/.root`.
 
 ```sh
 git clone https://github.com/bigthonk/exograph exograph-demo
