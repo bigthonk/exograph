@@ -20,7 +20,7 @@ export interface Around {
 /**
  * The lines to show around `match`, from the outline of its file there: the innermost
  * definition, or a part of it when it is long. The reader opens at the first of them, so
- * the match is never so far down that a phone would not show it.
+ * the match is among the 28 lines that a window of 390 by 844 pixels shows.
  */
 export function linesAround(match: Lines, outline: readonly SymbolInfo[]): Around {
   const [first, last] = match;

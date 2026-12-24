@@ -494,6 +494,19 @@ describe('the Search view', () => {
     expect(within(pane).queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('shows only the failure when the match itself cannot be read', async () => {
+    const user = userEvent.setup();
+    const busy = Promise.reject(new ApiError(500, 'internal', 'the mirror is busy'));
+    const client = answerReads(fakeClient({ search: result([CODE]) }), () => busy);
+    renderApp(client, '/search?q=window&scope=code');
+    await user.click(await screen.findByRole('link', { name: /src\/refund.rs/i }));
+    const pane = await screen.findByRole('complementary', { name: 'Code reader' });
+    expect(await within(pane).findByRole('alert')).toHaveTextContent('the mirror is busy');
+    expect(within(pane).queryByText('Reading the span')).not.toBeInTheDocument();
+    expect(pane.querySelector('pre')).toBeNull();
+    expect(client.calls.filter((call) => call.tool === 'read')).toHaveLength(1);
+  });
+
   it('returns to the diff hit when the same commit also matched by message', async () => {
     const user = userEvent.setup();
     const loc = { repo: 'payments', commit: '3c9d0e1f2a' };

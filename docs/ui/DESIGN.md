@@ -984,7 +984,8 @@ code around it, with the matching line marked:
 - the innermost definition of more than one line that holds the match, from
   the `outline` of a `read` of the hit's location
 - at most 36 lines of it: from its start, or from 10 lines above a match that
-  is further down than its 24th line, so that the match opens in sight
+  is further down than its 24th line, so that the match opens in sight in a
+  window of 390 by 844 pixels
 - outside every definition, 10 lines on each side
 
 A line above the code says which lines these are, of what, and where the
