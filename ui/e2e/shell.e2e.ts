@@ -54,11 +54,48 @@ test.describe('the single binary', () => {
     page,
     world,
   }) => {
-    await page.goto(`${world.alice.origin}/atlas`);
+    const requested = `${world.alice.origin}/atlas?vault=org`;
+    await page.goto(requested);
     await expect(page.getByRole('textbox')).toBeVisible();
     await expect(page.getByRole('tree')).toHaveCount(0);
     const refused = await page.request.get(`${world.alice.origin}/api/session`);
     expect(refused.status()).toBe(401);
+    await expect(page.getByText(/Each tab has its own sign-in/)).toBeVisible();
+    await page.getByLabel('Token').fill(world.alice.link());
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('tree', { name: 'Vaults you can read' })).toBeVisible();
+    await expect(page).toHaveURL(requested);
+  });
+
+  test('links open signed in only on the local server', async ({ page, world, mode }) => {
+    await open(page, world.alice, '/search?q=Kestrelquill');
+    const hit = page.getByRole('link', { name: /Vendor shortlist|vendor-shortlist/ }).first();
+    const status = page
+      .getByRole('navigation', { name: 'Views' })
+      .getByRole('link', { name: 'Status' });
+    for (const [link, heading] of [
+      [hit, 'Inspector'],
+      [status, 'Status'],
+    ] as const) {
+      const href = await link.evaluate((a: HTMLAnchorElement) => a.href);
+      expect(href).not.toContain(world.alice.token);
+      for (const middle of [false, true]) {
+        const opened = page.context().waitForEvent('page');
+        await link.click(middle ? { button: 'middle' } : { modifiers: ['ControlOrMeta'] });
+        const tab = await opened;
+        await expect(
+          tab.getByRole('heading', {
+            level: 1,
+            name: mode === 'local' ? heading : 'Sign in to the inspector',
+            exact: true,
+          }),
+        ).toBeVisible();
+        await expect(tab).toHaveURL(href);
+        expect(await tab.evaluate(() => window.opener === null)).toBe(true);
+        await tab.close();
+      }
+    }
+    await expect(page.getByRole('heading', { level: 1, name: 'Search' })).toBeVisible();
   });
 
   test('first load: the shell answers the palette chord within 1.5s, the 1,200-note fit view within 3s', async ({

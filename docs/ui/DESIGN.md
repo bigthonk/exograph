@@ -43,7 +43,12 @@ the address bar with `history.replaceState`. The local token is 32 random
 bytes, valid for the life of the process, compared in constant time, and
 subject to the same `401` and `429` rules as a hosted credential. "One
 time" means the link is printed once; reloads of the same tab keep
-working from session storage. Hosted mode asks for the credential token.
+working from session storage. In local mode, Ctrl-click, Command-click and
+middle-click on an internal link open a tab with a copy of that session
+storage. The page drops the opener before the destination loads. Other
+tabs, including those opened from the browser's context menu, may need
+to sign in separately. Hosted mode asks for the credential token in each
+new tab.
 The token is sent only as `Authorization: Bearer`. It is never written to
 `localStorage`, a cookie, or a query string.
 
@@ -1430,9 +1435,9 @@ and "Failing since" with the time in the reader's zone. "Not checked
 yet" is only a ref with a `null` lag and no `sync_error`.
 
 Sign-in: the product mark, one heading, one paragraph, a token field, and
-Sign in. Local mode tells the person to open the link `exograph ui`
-printed. Hosted mode asks for the credential token. A rejected token says
-so and keeps the field.
+Sign in. The field accepts the whole link `exograph ui` printed for this
+origin or a credential token. Signing in keeps the requested page. A
+rejected token says so and keeps the field.
 
 Starting: the mark and "Opening the inspector".
 

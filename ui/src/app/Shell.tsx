@@ -340,7 +340,34 @@ function useStoredSwitch(key: string): [boolean, (on: boolean) => void] {
   return [on, set];
 }
 
+// A browser's ordinary new tab can start with empty session storage. Opening it
+// here gives it a copy, without putting the local token in any link. Drop the
+// opener before the new page loads. If pop-ups are blocked, leave the click alone.
+function openLocalTab(event: MouseEvent) {
+  if (event.defaultPrevented || event.altKey || event.shiftKey) return;
+  if (event.button !== 1 && !(event.button === 0 && (event.ctrlKey || event.metaKey))) return;
+  if (!(event.target instanceof Element)) return;
+  const link = event.target.closest('a[href]');
+  if (!(link instanceof HTMLAnchorElement) || link.hasAttribute('download')) return;
+  if (link.origin !== window.location.origin || link.protocol !== window.location.protocol) return;
+  const tab = window.open(link.href, '_blank');
+  if (tab) {
+    tab.opener = null;
+    event.preventDefault();
+  }
+}
+
 export function Shell() {
+  const { mode } = useReadySession();
+  useEffect(() => {
+    if (mode !== 'local') return;
+    document.addEventListener('click', openLocalTab);
+    document.addEventListener('auxclick', openLocalTab);
+    return () => {
+      document.removeEventListener('click', openLocalTab);
+      document.removeEventListener('auxclick', openLocalTab);
+    };
+  }, [mode]);
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const { setPreference } = useTheme();

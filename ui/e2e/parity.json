@@ -460,6 +460,11 @@
     },
     {
       "file": "shell.e2e.ts",
+      "title": "the single binary › links open signed in only on the local server",
+      "areas": ["sign-in", "access"]
+    },
+    {
+      "file": "shell.e2e.ts",
       "title": "the single binary › first load: the shell answers the palette chord within 1.5s, the 1,200-note fit view within 3s",
       "areas": ["assets", "performance"]
     },

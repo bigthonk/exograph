@@ -457,6 +457,25 @@ describe('signing in', () => {
     expect(window.sessionStorage.getItem('exograph.token')).toBe('exg_pasted');
     expect(window.localStorage.getItem('exograph.token')).toBeNull();
   });
+
+  it('accepts a whole sign-in link only for this server and keeps the requested page', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(
+      fakeClient({}, new ApiError(401, 'refused', 'unauthorized')),
+      '/status',
+    );
+    const field = await screen.findByLabelText('Token');
+    await user.click(field);
+    await user.paste('https://other.example/#token=exgui_other');
+    await user.keyboard('{Enter}');
+    expect(window.sessionStorage.getItem('exograph.token')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('this server');
+    await user.clear(field);
+    await user.paste(`  ${window.location.origin}/#token=exgui_pasted  `);
+    await user.keyboard('{Enter}');
+    expect(window.sessionStorage.getItem('exograph.token')).toBe('exgui_pasted');
+    expect(router.state.location.pathname).toBe('/status');
+  });
 });
 
 describe('the session', () => {
