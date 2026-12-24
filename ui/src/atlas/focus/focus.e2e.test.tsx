@@ -35,7 +35,7 @@ function open(
         ? {
             ...answer,
             vaults: [...answer.vaults, { id: 'person/alice', notes: 0 }],
-            reefs: [...answer.reefs, ...reefs],
+            reefs: [...answer.reefs, ...reefs.map((repo) => ({ repo }))],
           }
         : answer;
     },
