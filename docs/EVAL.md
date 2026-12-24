@@ -200,7 +200,7 @@ git with Exograph and with one agent that never hands over. The timeline and the
 were fixed before any run, and there are no results yet.
 
 ```sh
-python3 eval/continuity/continuity_test.py    # no model, no network, about ten seconds
+python3 eval/continuity/continuity_test.py    # no model, no network, under a minute
 ```
 
 `eval/continuity/README.md` has the rubric, the paid run and what it cannot show. CI does not run it.

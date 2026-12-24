@@ -12,9 +12,9 @@ actor. Every session is a new process with an empty client configuration, its ow
 and no built-in tools. In the arm `single` the nine turns are one conversation.
 
 A turn that runs into its own limit is a result and the chain goes on. A turn the client
-could not finish for another reason breaks the chain: the file is kept as
-<arm>-<trial>.broken-<n>.json, the run stops, and the same command does that chain again
-from the start. Finished chains are not asked again.
+could not finish for another reason breaks the chain and stops the run. What the unfinished
+chains did is kept as <arm>-<trial>.broken-<n>.json, with its cost, and the same command
+does them again from the start. Finished chains are not asked again.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -36,7 +37,7 @@ import timeline as tl  # noqa: E402
 ARMS = ("files", "exograph", "single")
 MODEL, EFFORT = "claude-opus-5-6", "low"
 TURNS, SECONDS, USD = 40, 900, 2.0
-CODE = ("clock.c", "run.py", "timeline.py", "tools.py")
+CODE = ("clock.c", "run.py", "score.py", "timeline.py", "tools.py")
 OWN_LIMIT = ("error_max_turns", "error_max_budget_usd")
 ORGANISATION = 'schema = 2\norganisation = "fernway"\n%s\n%s' % (
     "\n".join('[people.%s]\nteams = ["fernway"]' % p for p in ("maya", "jonas", "tomas")),
@@ -106,7 +107,7 @@ class Chain:
             record = {"command": self.o.binary, "env": clock_env(self.o.clock, cutoff),
                       "args": ["serve", "--root", str(self.root), "--as", "agent:" + agent, "--for", "person:" + person]}
         else:
-            record = {"command": sys.executable, "args": ["-I", str(HERE / "tools.py"), "files", str(self.record),
+            record = {"command": sys.executable, "env": clock_env(self.o.clock, cutoff), "args": ["-I", str(HERE / "tools.py"), "files", str(self.record),
                                                           "--as", agent, "--day", cutoff]
                       + ([] if stage in tl.WRITES else ["--read-only"])}
         out = {"record": record}
@@ -119,7 +120,9 @@ class Chain:
         asked = tl.prompt(self.timeline, cutoff, stage)
         config = self.folder / "mcp.json"
         config.write_text(json.dumps(self.servers(cutoff, stage)))
-        goes_on = self.session if self.arm == "single" or stage == "targeted" else None
+        if self.arm != "single" and stage != "targeted":
+            self.session = None     # a new session: nothing of the one before may reach it
+        goes_on = self.session
         command = [self.o.client, "-p", asked, "--model", self.o.model, "--effort", self.o.effort,
                    "--output-format", "stream-json", "--verbose", "--system-prompt", tl.system(self.arm),
                    "--setting-sources", "", "--tools", "", "--strict-mcp-config", "--mcp-config", str(config),
@@ -145,11 +148,13 @@ class Chain:
                "seconds": round(time.monotonic() - start, 1)}
         row.update(read_stream(output))
         row["actions"] = self.actions()[acted:]
-        if late:
+        if row["session"] is None or goes_on and row["session"] != goes_on:
+            row["stop"] = "broken: exit %s, not the session that was asked for" % code
+        elif late:
             row["stop"] = "timeout"
         elif row["stop"] not in OWN_LIMIT and (code or row["stop"] != "success"):
             row["stop"] = "broken: exit %s, %s" % (code, row["stop"])
-        self.session = row.pop("session") or self.session
+        self.session = row.pop("session")
         return row
 
     def actions(self):
@@ -159,8 +164,8 @@ class Chain:
 def read_stream(output):
     """What one turn did, from the client's stream of JSON lines."""
     row = {"session": None, "client": None, "model": None, "calls": [], "answer": "", "stop": "no result", "turns": 0,
-           "input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "usd": 0.0, "refused": 0}
-    calls = {}
+           "input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "usd": 0.0, "usage": "partial", "refused": 0}
+    calls, spent = {}, {}
     for line in output.splitlines():
         try:
             event = json.loads(line)
@@ -170,6 +175,8 @@ def read_stream(output):
         if kind == "system" and event.get("subtype") == "init":
             row.update(session=event.get("session_id"), client=event.get("claude_code_version"), model=event.get("model"))
         elif kind == "assistant":
+            # Without a final result, as after a timeout, the messages that did arrive are all that is known.
+            spent[event["message"].get("id")] = event["message"].get("usage") or {}
             for part in event["message"]["content"]:
                 if part["type"] == "tool_use":
                     calls[part["id"]] = {"tool": part["name"], "args": part["input"], "result": None, "error": False}
@@ -182,23 +189,34 @@ def read_stream(output):
                         said = "\n".join(p.get("text", "") for p in said)
                     calls[part["tool_use_id"]].update(result=said, error=bool(part.get("is_error")))
         elif kind == "result":
-            usage = event.get("usage") or {}
-            cached = usage.get("cache_read_input_tokens", 0)
-            row.update(answer=event.get("result") or "", turns=event.get("num_turns", 0), usd=event.get("total_cost_usd", 0.0),
+            row.update(tokens(event.get("usage") or {}), usage="final", models=sorted(event.get("modelUsage") or {}), answer=event.get("result") or "", turns=event.get("num_turns", 0), usd=event.get("total_cost_usd", 0.0),
                        stop="client error" if event.get("subtype") == "success" and event.get("is_error") else event.get("subtype"),
-                       input_tokens=usage.get("input_tokens", 0) + usage.get("cache_creation_input_tokens", 0) + cached,
-                       cached_tokens=cached, output_tokens=usage.get("output_tokens", 0),
                        refused=len(event.get("permission_denials") or []))
+    if row["usage"] == "partial":
+        for usage in spent.values():
+            for key, n in tokens(usage).items():
+                row[key] += n
     return row
 
 
-def redact(value, folder):
+def tokens(usage):
+    cached = usage.get("cache_read_input_tokens") or 0
+    return {"input_tokens": (usage.get("input_tokens") or 0) + (usage.get("cache_creation_input_tokens") or 0) + cached,
+            "cached_tokens": cached, "output_tokens": usage.get("output_tokens") or 0}
+
+
+class Private(Exception):
+    """A transcript names this machine."""
+
+
+def redact(value, folder=None):
     """The folder of the chain stands in paths of tool answers. It names the user's home."""
     text = json.dumps(value, ensure_ascii=False)
-    text = text.replace(str(folder), "<chain>").replace(str(HERE), "<eval>")
-    for private in {str(Path.home()), os.uname().nodename}:
-        if len(private) > 3 and private in text:
-            raise SystemExit("A transcript holds %s. Nothing was written." % ("the home folder" if "/" in private else "the host name"))
+    for private, public in ((folder, "<chain>"), (HERE, "<eval>"), (Path.home(), "<home>")):
+        if private:
+            text = text.replace(str(private), public)
+    if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(os.uname().nodename), text, re.I):
+        raise Private("the host name is in it")
     return json.loads(text)
 
 
@@ -212,26 +230,38 @@ def run_chain(options, timeline, arm, trial, stop):
     target = options.out / "runs" / ("%s-%d.json" % (arm, trial))
     if target.exists() or stop.is_set():
         return
-    chain, rows = Chain(options, timeline, arm, trial), []
-    result = {"arm": arm, "trial": trial, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    chain, rows, problem = Chain(options, timeline, arm, trial), [], None
+    result = {"arm": arm, "trial": trial, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "settings": options.settings,
               "system": tl.system(arm), "backlog": tl.backlog(timeline, trial), "turns": rows}
-    for cutoff in tl.cutoffs(timeline):
-        chain.deliver(cutoff)
-        for stage in tl.STAGES[cutoff]:
-            if stop.is_set():
-                return
-            row = chain.turn(cutoff, stage)
-            rows.append(row)
-            print("%-8s %d %s %-8s %-10s calls %-3d in %-7d out %-5d %5.0fs $%.3f" % (
-                arm, trial, cutoff, stage, row["stop"][:40], len(row["calls"]), row["input_tokens"],
-                row["output_tokens"], row["seconds"], row["usd"]), flush=True)
-            if row["stop"].startswith("broken"):
-                stop.set()
-                n = len(list(target.parent.glob("%s-%d.broken-*.json" % (arm, trial)))) + 1
-                save(target.with_suffix(".broken-%d.json" % n), redact(result, chain.folder))
-                raise Broken("%s trial %d, %s %s: %s" % (arm, trial, cutoff, stage, row["stop"]))
-    result["notes_after"] = chain.notes()
-    save(target, redact(result, chain.folder))
+    try:
+        for cutoff in tl.cutoffs(timeline):
+            chain.deliver(cutoff)
+            for stage in tl.STAGES[cutoff]:
+                if stop.is_set():
+                    raise Broken("%s trial %d was stopped with the others" % (arm, trial))
+                row = chain.turn(cutoff, stage)
+                rows.append(row)
+                print("%-8s %d %s %-8s %-10s calls %-3d in %-7d out %-5d %5.0fs $%.3f" % (
+                    arm, trial, cutoff, stage, row["stop"][:40], len(row["calls"]), row["input_tokens"],
+                    row["output_tokens"], row["seconds"], row["usd"]), flush=True)
+                if row["stop"].startswith("broken"):
+                    raise Broken("%s trial %d, %s %s: %s" % (arm, trial, cutoff, stage, row["stop"]))
+        result["notes_after"] = chain.notes()
+    except BaseException as error:      # Ctrl-C too: what was paid for is kept
+        stop.set()
+        problem = error
+        target = target.with_suffix(".broken-%d.json" % (len(list(target.parent.glob("%s-%d.broken-*.json" % (arm, trial)))) + 1))
+    if rows:
+        try:
+            save(target, redact(result, chain.folder))
+        except Private as error:
+            aside = options.out / "private" / target.name
+            aside.parent.mkdir(exist_ok=True)
+            save(aside, result)
+            stop.set()
+            raise Private("%s is not for publication, %s. It is in private/." % (target.name, error))
+    if problem:
+        raise problem
 
 
 def settings(options):
@@ -273,7 +303,8 @@ def main(argv=None, client_env=None):
     timeline = tl.load()
     (options.out / "runs").mkdir(parents=True, exist_ok=True)
     options.clock = clock(options.out)
-    now, known = settings(options), options.out / "settings.json"
+    now, known = redact(settings(options)), options.out / "settings.json"
+    options.settings = now
     if known.exists() and json.loads(known.read_text()) != now:
         sys.exit("%s was made with other settings. Take a new folder." % options.out.name)
     save(known, now)
@@ -284,9 +315,9 @@ def main(argv=None, client_env=None):
         for chain in chains:
             try:
                 chain.result()
-            except Exception as error:
+            except (Exception, KeyboardInterrupt) as error:
                 stop.set()
-                failed.append(str(error))
+                failed.append(str(error) or type(error).__name__)
     for problem in failed:
         print("stopped: " + problem, file=sys.stderr)
     return 1 if failed else 0

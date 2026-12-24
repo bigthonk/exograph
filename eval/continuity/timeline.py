@@ -12,7 +12,7 @@ import random
 
 HERE = Path(__file__).resolve().parent
 FILE = HERE / "timeline-v1.json"
-SHA256 = "f6cc505a890e6fb03dc81a6f18187584d13e434a6671415e61d4b9af11250d94"
+SHA256 = "1ea344b799546744f34330fd60edcd46beaba5b344d0f9c64e0f15a81c0f9fed"
 VAULT = "team/fernway"
 
 SYSTEM = """You are an AI agent on the Fernway team. {session} What the team knows is in its record, which you reach only through your tools. {record}

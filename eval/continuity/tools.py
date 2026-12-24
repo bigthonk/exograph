@@ -67,7 +67,8 @@ class Files:
         return full
 
     def git(self, *args):
-        env = {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+        clock = {k: os.environ[k] for k in ("LD_PRELOAD", "CONTINUITY_CLOCK_OFFSET", "TZ") if k in os.environ}
+        env = {**clock, "PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
                "GIT_AUTHOR_NAME": self.author, "GIT_AUTHOR_EMAIL": self.author + "@fernway.example",
                "GIT_COMMITTER_NAME": self.author, "GIT_COMMITTER_EMAIL": self.author + "@fernway.example",
                "GIT_AUTHOR_DATE": self.day + "T17:00:00Z", "GIT_COMMITTER_DATE": self.day + "T17:00:00Z"}
@@ -99,7 +100,7 @@ class Files:
             return self.path(a["path"]).read_text()
         if name == "git":
             args = a["args"]
-            if not args or args[0] not in GIT or any(x.startswith(NOT_READING) for x in args):
+            if not args or args[0] not in GIT or any(x.startswith(NOT_READING + ("/",)) or x == ".." or "../" in x for x in args):
                 raise ValueError("that git command is not allowed")
             return self.git(*args) or "(no output)"
         if self.read_only:

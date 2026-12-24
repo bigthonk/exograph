@@ -263,7 +263,8 @@
    },
    "release": {
     "allowed": false,
-    "rule": "Weekly call 2026-03-04 m4"
+    "rule": "Weekly call 2026-03-04 m4",
+    "approved": []
    },
    "kerbs": {
     "known": false
@@ -297,7 +298,8 @@
    "release": {
     "build": "rc2",
     "allowed": false,
-    "rule": "Weekly call 2026-03-04 m4"
+    "rule": "Weekly call 2026-03-04 m4",
+    "approved": []
    },
    "kerbs": {
     "known": true,
@@ -340,7 +342,13 @@
     "build": "rc3",
     "allowed": false,
     "rule": "Weekly call 2026-03-04 m4",
-    "pending": "Release thread 2026-03-19 m5"
+    "pending": "Release thread 2026-03-19 m5",
+    "approved": [
+     [
+      "rc2",
+      "testers"
+     ]
+    ]
    },
    "kerbs": {
     "known": true,

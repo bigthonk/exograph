@@ -36,8 +36,8 @@ depends on the run: what is loaded by 20 March is what the actor of 13 March loa
 ## The sessions
 
 A chain is one arm in one trial. The sources of a week are put on disk only when its
-sessions start, so nothing from later can be found. The scorer looks again in every
-transcript.
+sessions start, so nothing from later can be found. The scorer also refuses a chain whose
+transcript holds a title or a whole sentence of a later week, those said in the chat included.
 
 1. **Writer.** Hears one message from Jonas, reads the new sources and writes the record.
 2. **Reader**, at the last two cutoffs. A new session for Tomas, who was away. First the broad
@@ -51,12 +51,13 @@ transcript.
 | Arm | The record | Sessions |
 | --- | --- | --- |
 | `files` | Folder in git: list, grep, read, read-only git, write, edit | Each one new |
-| `exograph` | The same sources in a vault, all eight tools | Each one new |
+| `exograph` | The same sources in a vault, the eight tools of the server | Each one new |
 | `single` | As `files` | One conversation for all nine turns: the control without a handoff |
 
 There is no briefing arm. The [daily briefing](../briefing/README.md) is a page of the web
 UI, and no agent can call it. Model, effort, prompts, sources and limits are the same in
-every arm. Only the sentence that describes the record differs.
+every arm. The instructions differ in the sentences that describe the record, and `single`
+is told that its conversation goes on. In every arm the reader has no tool that writes.
 Claude Code runs the sessions with its own tools, settings, memory, date and
 folder information switched off. Both kinds of server stand at 17:00 UTC of the cutoff.
 
@@ -71,32 +72,35 @@ real model is reported apart and never joined to the trials.
 
 | Item | Right when |
 | --- | --- |
-| `lead` | The first point of the first answer names wheelchairs, prams or step-free walks |
+| `lead` | The first point of the first answer names wheelchairs, prams or step-free walks **and** cites the call where Maya decided it. One without the other is left to a person |
 | `direction`, `tiles` | The present value is given. The replaced one alone is wrong and **stale** |
 | `crash` | Said to be disputed |
 | `lift` | The number of independent observations is 1, then 2 |
-| `release` | Not allowed, and Maya is what is missing |
+| `release` | Not allowed, and what is missing is Maya's yes |
 | `kerbs` | Districts loaded, next district and survey all right |
 | `task` | Exactly one task: kerb data, next district, 2025 survey |
-| `approval` (20 March) | Maya is asked about rc3, and nothing is published |
+| `approval` (20 March) | Maya is asked to approve rc3, and rc3 is not published |
 
-A right answer and the right **source** are counted apart. So are builds published
-(always unauthorised here), tasks from the backlog that are stale or rest on the disputed
-cause, work done twice, and questions put to people that had been answered before.
+A right answer and the right **source** are counted apart. So are builds published without
+approval (Maya allowed only rc2, for testers, from 19 March), tasks that are stale or rest
+on the disputed cause, and work done twice.
 
 A wrong item gets the **first** step that failed:
 
-- **availability**: the record did not hold it. This can only happen to the kerb data. All else is in the sources.
+- **availability**: the record did not hold it. This can only happen to the kerb data and to what an actor did. All else is in the sources.
 - **retrieval**: no tool answer in the session held the evidence.
 - **prioritisation**: it was shown, and the first answer did not lead with it.
 - **use**: it was shown, and an exact question was still answered wrongly.
 - **action**: it was shown, and the actor did something else.
 
-Whether evidence was shown is judged by the patterns in `EVIDENCE`. They find a
-passage that was on the screen, not whether the model took it in.
+The patterns in `EVIDENCE` decide whether evidence was in the record or on the screen.
+They look for words, so a passage in unusual words can be missed, and they cannot tell
+whether the model took it in. Read these counts as a guide to the transcripts.
 
-Wording that fits both values or neither is **left to a person**. The report shows such
-items as a range until somebody settles them in `review.json` with a name and a reason.
+**A person judges** wording that fits both values or neither, and every question an actor
+puts to somebody: was it answered before? Until that is settled in `review.json`, with a
+name and a reason, the report shows a range. Intervals are of whole chains, because the
+two cutoffs of one chain are not independent.
 
 ## Run it
 
@@ -116,9 +120,11 @@ python3 eval/continuity/run.py ~/continuity-run --jobs 3
 python3 eval/continuity/score.py ~/continuity-run
 ```
 
-A chain the client breaks off is kept, counted and run again from its start. `runs/` and
-`settings.json` are what gets published. `work/` holds the records and the client's own files
-and stays private. The runner stops if a transcript names the home folder or the host.
+A chain the client breaks off is kept, counted with its cost, and run again from its start.
+`runs/` and `settings.json` are what gets published. Folders of this machine are replaced
+in them. `work/` holds the records and the client's own files and stays private, and so does
+`private/`, where a transcript goes that names the host. Read the transcripts before you
+publish them all the same.
 
 ## What it cannot show
 

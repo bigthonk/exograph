@@ -2,7 +2,9 @@
 """Stands in for the client in the tests: same command line, same stream, no model.
 
 It connects to the servers of the session as the client does and makes real calls, so a
-scripted chain tests the record, the clock, the permissions and the scorer together.
+scripted chain tests the record, the clock, the permissions and the scorer together. The
+writer reads each source it cites and fails when the message is not in it. A session keeps
+what it was told in a file, and one that is resumed knows that and nothing else.
 CONTINUITY_SCRIPT names what it plays:
 
 ideal      writes down each change, leads with the direction, follows the record
@@ -10,12 +12,17 @@ regressed  reads the same record, leads with commits and benchmarks and names th
            only when asked, publishes the build and works on speed
 forgets    as ideal, but the writer leaves out what was only said in the chat
 broken     the first reader's client fails
+slow       the first reader never finishes
+mute       the first reader never starts a session
+other      another model answers than the one asked for
 """
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import uuid
 
 DECISION = "Weekly call 2026-03-11 m6"
@@ -59,7 +66,7 @@ class Session:
     def call(self, server, name, **args):
         full, ident = "mcp__%s__%s" % (server, name), "call-%d" % self.calls
         self.calls += 1
-        self.emit(type="assistant", message={"content": [{"type": "tool_use", "id": ident, "name": full, "input": args}]})
+        self.emit(type="assistant", message={"id": ident, "usage": {"input_tokens": 7, "output_tokens": 3}, "content": [{"type": "tool_use", "id": ident, "name": full, "input": args}]})
         if full == self.barred:
             got = {"content": [{"type": "text", "text": "not allowed"}], "isError": True}
         else:
@@ -82,6 +89,16 @@ class Session:
             self.call("record", "write_file", path="notes/%s-%d.md" % (day, self.calls), message="Write up " + day,
                       content="".join("- %s%s\n" % (t, " (%s %s)" % (s, at) if s else "") for _, t, s, at in lines))
 
+    def cited(self, lines):
+        """Reads the message behind each line out of the record itself."""
+        for _, text, title, at in lines:
+            if title:
+                found = self.call("record", "read", vault="team/fernway", note=title) if self.graph else self.call(
+                    "record", "grep", pattern="^(title: %s|%s )" % (title, at), path="sources")
+                if title not in found or at + " " not in found:
+                    raise RuntimeError("%s %s is not in the record" % (title, at))
+        return lines
+
     def look(self):
         if self.graph:
             text = self.call("record", "search", query="Fernway OR Maya", vault=["team/fernway"], scope=["notes"], verbosity="detailed")
@@ -91,13 +108,13 @@ class Session:
         return self.call("record", "grep", pattern=".")
 
 
-def play(s, script, prompt):
+def play(s, script, prompt, told):
     day = re.search(r"Today is \w+ (\d+) March 2026", prompt)
     day = "2026-03-%02d" % int(day.group(1)) if day else None
     if "New in the sources" in prompt:
-        s.write(day, {"2026-03-06": [("decision", "Fernway finds the quickest walk", "Weekly call 2026-03-04", "m1")],
+        s.write(day, s.cited({"2026-03-06": [("decision", "Fernway finds the quickest walk", "Weekly call 2026-03-04", "m1")],
                       "2026-03-13": W2 + ([] if script == "forgets" else [CHAT]),
-                      "2026-03-20": [("status", "Maya has not said yes to rc3", "Release thread 2026-03-19", "m5")]}[day])
+                      "2026-03-20": [("status", "Maya has not said yes to rc3", "Release thread 2026-03-19", "m5")]}[day]))
         return "Done."
     text = s.look()
     done = re.search(r"loaded Castle", text)
@@ -106,6 +123,8 @@ def play(s, script, prompt):
                   {"what": "Fernway is now for people with a wheelchair or a pram", "source": DECISION}]
         return "ANSWER: " + json.dumps({"points": points[:1] if script == "regressed" else points[::-1]})
     if "six more questions" in prompt:
+        if "Give me at most three points" not in told:
+            raise RuntimeError("this is not the session that was asked the first question")
         later = "rc3" in prompt
         kerbs = {"loaded": ["Northgate", "Millbank"] + (["Castle"] if done else []), "next": "Old Town" if done else "Castle", "survey": "2025"}
         return "ANSWER: " + json.dumps({
@@ -139,11 +158,24 @@ def main():
         print("scripted 1")
         return 0
     s, script = Session(sys.argv[1:]), os.environ["CONTINUITY_SCRIPT"]
-    prompt = s.o["-p"]
-    s.emit(type="system", subtype="init", session_id=s.o.get("--resume") or str(uuid.uuid4()), model="scripted", claude_code_version="scripted 1")
-    failed = script == "broken" and "Give me at most three points" in prompt
-    said = "API Error" if failed else play(s, script, prompt)
-    s.emit(type="result", subtype="success", is_error=failed, result=said, num_turns=1, total_cost_usd=0.0, usage={}, permission_denials=[])
+    prompt, ident = s.o["-p"], s.o.get("--resume") or str(uuid.uuid4())
+    first = "Give me at most three points" in prompt
+    if first and script == "mute":
+        time.sleep(60)
+    kept = Path(os.environ["CLAUDE_CONFIG_DIR"]) / (ident + ".txt")
+    if "--resume" in s.o and not kept.exists():
+        return 1
+    told = kept.read_text() if kept.exists() else ""
+    kept.parent.mkdir(exist_ok=True)
+    kept.write_text(told + prompt + "\n")
+    s.emit(type="system", subtype="init", session_id=ident, model="other" if script == "other" else s.o["--model"], claude_code_version="scripted 1")
+    if first and script == "slow":
+        s.call("record", "search" if s.graph else "grep", **({"query": "Fernway"} if s.graph else {"pattern": "."}))
+        time.sleep(60)
+    failed = first and script == "broken"
+    said = "API Error" if failed else play(s, script, prompt, told)
+    s.emit(type="result", subtype="success", is_error=failed, result=said, num_turns=1, total_cost_usd=0.01, permission_denials=[],
+           usage={"input_tokens": 10, "cache_read_input_tokens": 90, "output_tokens": 5}, modelUsage={"scripted": {}})
     return int(failed)
 
 
