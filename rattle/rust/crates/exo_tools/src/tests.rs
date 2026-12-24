@@ -648,6 +648,29 @@ fn the_stamp_sees_entries_below_a_linked_kind_directory() {
     }
 }
 
+/// A stamp cut off by its depth budget cannot certify the count below it.
+#[test]
+fn a_partial_stamp_cannot_hide_a_deep_link() {
+    let root = testkit::root("partial-stamp");
+    let deep = root.dir.join("vaults/person/alex").join("d/".repeat(65));
+    std::fs::create_dir_all(&deep).unwrap();
+    let config = Config::load(&root.dir).unwrap();
+    sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    let mut tools = Tools::new();
+    for expected in [0, 1] {
+        if expected == 1 {
+            std::os::unix::fs::symlink("missing", deep.join("link")).unwrap();
+        }
+        let status = call(&mut tools, &root, "status", "{}").unwrap();
+        assert_eq!(
+            status
+                .pointer("/vault/skipped/unreadable")
+                .and_then(Value::as_u64),
+            Some(expected)
+        );
+    }
+}
+
 /// An index of a build before the walk left such names out holds them, and its stamp
 /// names the same files: it is not used.
 #[test]

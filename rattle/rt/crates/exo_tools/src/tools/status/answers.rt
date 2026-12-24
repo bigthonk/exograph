@@ -633,10 +633,21 @@ fn must(holds: bool, what: &str) {
 #[unconfined]
 #[partial]
 fn served_by_both(dir: &std::path::Path, config: &exo_config::Config, native_config: &exo_config_rt::Config, text: &str) -> String {
+    let mut ours = exo_cli_rt::ToolSource::open(&crate::Source::new(), dir, native_config);
+    served_in_sessions(dir, config, native_config, text, &mut ours, &mut exo_tools::Tools::new())
+}
+
+#[unconfined]
+#[partial]
+fn served_in_sessions(
+    dir: &std::path::Path,
+    config: &exo_config::Config,
+    native_config: &exo_config_rt::Config,
+    text: &str,
+    ours: &mut crate::source::Set,
+    twin_tools: &mut exo_tools::Tools,
+) -> String {
     let catalog = exo_mcp::Catalog::contract().unwrap();
-    let source = crate::Source::new();
-    let mut ours = exo_cli_rt::ToolSource::open(&source, dir, native_config);
-    let mut twin_tools = exo_tools::Tools::new();
     let twin_caller = exo_access::Caller::local(exo_access::Chain::parse("person:alex").unwrap());
     let native_caller = exo_access_rt::Caller::local(exo_access_rt::Chain::parse("person:alex").ok().unwrap());
     let session = exo_cli_rt::SessionInfo { root_dir: dir, config: native_config, config_error: None };
@@ -652,7 +663,7 @@ fn served_by_both(dir: &std::path::Path, config: &exo_config::Config, native_con
     let (mut before, mut native, mut after) = (String::new(), String::new(), String::new());
     for _ in 0..5 {
         before = outcome_text(&twin_tools.run("status", &validated, &args, Some(&twin_caller), None, dir, config));
-        let answer = match exo_cli_rt::ToolSet::call(&mut ours, "status", &rt_map(&validated), Some(&native_caller), &context, &session) {
+        let answer = match exo_cli_rt::ToolSet::call(ours, "status", &rt_map(&validated), Some(&native_caller), &context, &session) {
             Some(Ok(value)) => value,
             _ => {
                 eprintln!("status: {text}: the native status did not answer");
@@ -797,6 +808,16 @@ fn every_kind_of_entry_left_out_of_a_vault_is_accounted_for() {
     symlink(&elsewhere, private.join("secret")).unwrap();
     std::fs::write(private.join(std::ffi::OsStr::from_bytes(b"secret\xff.md")), NOTE).unwrap();
 
+    // Keep sessions open across changes under a linked kind directory. The
+    // loader can reach it even when it cannot list the parent.
+    let people = dir.join("vaults/person");
+    let target = dir.join("people");
+    std::fs::rename(&people, &target).unwrap();
+    symlink(&target, &people).unwrap();
+    std::fs::set_permissions(dir.join("vaults"), std::fs::Permissions::from_mode(0o111)).unwrap();
+    let mut ours = exo_cli_rt::ToolSource::open(&crate::Source::new(), &dir, &native);
+    let mut theirs = exo_tools::Tools::new();
+
     // kind, name as bytes, indexed, oversize, unreadable
     let cases: &[(&str, &[u8], u64, u64, u64)] = &[
         ("missing", b"gone", 0, 0, 0),
@@ -853,7 +874,11 @@ fn every_kind_of_entry_left_out_of_a_vault_is_accounted_for() {
                 assert_eq!(report.get("vault"), twin.to_json().get("vault"), "{kind}");
                 assert_eq!(report.pointer("/vault/skipped/unreadable").and_then(Value::as_u64), Some(unreadable + 2), "{kind}");
             }
-            let text = served_by_both(&dir, &config, &native, "{}");
+            let text = if synced {
+                served_by_both(&dir, &config, &native, "{}")
+            } else {
+                served_in_sessions(&dir, &config, &native, "{}", &mut ours, &mut theirs)
+            };
             assert!(!text.contains("secret") && !text.contains("outside") && !text.contains("blake"), "{text}");
             let status = exo_json::parse(&text).unwrap();
             assert_eq!(status.pointer("/vault/notes").and_then(Value::as_u64), Some(indexed), "{kind} {text}");
@@ -866,5 +891,6 @@ fn every_kind_of_entry_left_out_of_a_vault_is_accounted_for() {
         std::fs::remove_dir_all(&vault).unwrap();
         std::fs::create_dir(&vault).unwrap();
     }
+    std::fs::set_permissions(dir.join("vaults"), std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }

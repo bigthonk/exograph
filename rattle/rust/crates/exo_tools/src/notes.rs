@@ -7,13 +7,15 @@
 //! the index is another one, it builds the index again in memory from the files as they
 //! are, and never writes it.
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use exo_config::Config;
 use exo_notes::build::World;
 use exo_notes::gate::Snapshot;
 use exo_notes::rows::Index;
-use exo_write::store::{Root, RootState};
+use exo_write::fsio::read_dir_entered;
+use exo_write::store::{Root, RootState, is_plain_dir};
 
 use crate::err::{Result, internal};
 use crate::store;
@@ -21,6 +23,8 @@ use crate::store;
 /// How deep the stamp walks under `vaults/`, and how many entries it lists.
 const STAMP_MAX_DEPTH: usize = 64;
 const STAMP_MAX_ENTRIES: usize = 4_000_000;
+/// A partial listing cannot tell whether the number of skipped entries changed.
+const INCOMPLETE: &str = "incomplete\n";
 
 /// One line per entry under `<root>/vaults`, including the write log. Even an
 /// empty folder or a link can change the counts. Hex keeps each name on one line
@@ -28,41 +32,68 @@ const STAMP_MAX_ENTRIES: usize = 4_000_000;
 pub fn vault_stamp(root_dir: &Path) -> String {
     let base = root_dir.join("vaults");
     let mut lines: Vec<String> = Vec::new();
-    let mut stack: Vec<(PathBuf, String, usize)> = vec![(base, String::new(), 0)];
+    // Open the same paths as vaults_on_disk. The parent can be searchable
+    // without being listable, and only the three kind directories may be links.
+    let mut stack: Vec<(PathBuf, String, usize)> = Vec::new();
+    for kind in ["person", "team", "agent"] {
+        stack.push((base.join(kind), String::from(kind), 1));
+    }
+    let org = base.join("org");
+    if is_plain_dir(&org) {
+        lines.push(String::from("dir org"));
+        stack.push((org, String::from("org"), 1));
+    }
     let mut listed = 0usize;
     while let Some((dir, rel, depth)) = stack.pop() {
-        let entries = match std::fs::read_dir(&dir) {
+        let entries = match read_dir_entered(&dir) {
             Ok(entries) => entries,
-            Err(_) => continue,
+            Err(_) => {
+                lines.push(format!("unlisted {rel}"));
+                continue;
+            }
         };
         for entry in entries {
             let entry = match entry {
                 Ok(entry) => entry,
-                Err(_) => continue,
+                Err(_) => return String::from(INCOMPLETE),
             };
             listed = listed.saturating_add(1);
             if listed > STAMP_MAX_ENTRIES {
-                lines.push("truncated".to_string());
-                break;
+                return String::from(INCOMPLETE);
             }
             let name = exo_hash::hex_encode(entry.file_name().as_os_str().as_encoded_bytes());
-            let child = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-            let meta = match std::fs::symlink_metadata(entry.path()) {
-                Ok(meta) => meta,
+            let child = format!("{rel}/{name}");
+            // The listing can tell us the kind even if the full path is too
+            // long for a metadata lookup. Use it just as the note walk does.
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
                 Err(_) => {
-                    // Even when the full path is too long to stat, the walk
-                    // can count this entry from the directory listing.
                     lines.push(format!("unknown {child}"));
                     continue;
                 }
             };
-            if meta.is_dir() {
+            if kind.is_dir() {
                 lines.push(format!("dir {child}"));
-                if depth < STAMP_MAX_DEPTH {
-                    stack.push((entry.path(), child, depth + 1));
+                if depth >= STAMP_MAX_DEPTH {
+                    return String::from(INCOMPLETE);
                 }
+                stack.push((entry.path(), child, depth + 1));
                 continue;
             }
+            let tag = if kind.is_symlink() {
+                "link"
+            } else if kind.is_file() {
+                "file"
+            } else {
+                "special"
+            };
+            let meta = match std::fs::symlink_metadata(entry.path()) {
+                Ok(meta) => meta,
+                Err(_) => {
+                    lines.push(format!("{tag} {child}"));
+                    continue;
+                }
+            };
             let modified = match meta.modified() {
                 Ok(time) => match time.duration_since(std::time::UNIX_EPOCH) {
                     Ok(d) => d.as_nanos(),
@@ -70,23 +101,8 @@ pub fn vault_stamp(root_dir: &Path) -> String {
                 },
                 Err(_) => 0,
             };
-            let kind = if meta.file_type().is_symlink() {
-                // As in vaults_on_disk, a kind directory can be a link above
-                // the vaults. Never follow a link at or inside a vault.
-                if depth == 0 {
-                    let raw = entry.file_name();
-                    let bytes = raw.as_os_str().as_encoded_bytes();
-                    if bytes == b"person" || bytes == b"team" || bytes == b"agent" {
-                        stack.push((entry.path(), child.clone(), 1));
-                    }
-                }
-                "link"
-            } else if meta.is_file() {
-                "file"
-            } else {
-                "special"
-            };
-            lines.push(format!("{} {} {kind} {child}", meta.len(), modified));
+            let mode = meta.permissions().mode();
+            lines.push(format!("{} {} {tag} {mode} {child}", meta.len(), modified));
         }
     }
     lines.sort();
@@ -109,6 +125,9 @@ pub fn stored_stamp(files: &str, index: &[u8]) -> String {
 /// The length of the index that `stored` was written for, when it was built from the
 /// files that `files` describes and from no more: the digest ends the stamp.
 pub fn stored_len(stored: &str, files: &str) -> Option<u64> {
+    if files == INCOMPLETE {
+        return None;
+    }
     let index = stored.strip_prefix(files)?.strip_prefix("index ")?.strip_suffix('\n')?;
     let (len, digest) = index.split_once(' ')?;
     if digest.len() != 64 {
@@ -197,7 +216,10 @@ impl NotesState {
     /// Brings the state in line with the vault files as they are now.
     pub fn refresh(&mut self, root_dir: &Path, config: &Config) -> Result<()> {
         let now = vault_stamp(root_dir);
-        if self.index.is_some() && self.stamp.as_deref() == Some(now.as_str()) {
+        if now.as_str() != INCOMPLETE
+            && self.index.is_some()
+            && self.stamp.as_deref() == Some(now.as_str())
+        {
             return Ok(());
         }
         // The index sync wrote, when it still describes these files and is the one its

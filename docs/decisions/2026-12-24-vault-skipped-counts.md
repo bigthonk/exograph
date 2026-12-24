@@ -26,7 +26,7 @@ index. That count never reached the caller.
 - Keep the two numbers separate in the index. Version 3 of the vault stamp
   distinguishes links, directories (even empty ones) and raw names. A
   version 2 index can have different counts because the old walk skipped
-  dot-prefixed links silently and counted every non-UTF-8 name before it
+  dot-prefixed links with UTF-8 names silently and counted every non-UTF-8 name before it
   checked for a dot-directory or a note suffix.
 - The [frozen original](2026-12-23-freeze-the-original.md) keeps its old
   behaviour. No tool gains a field or an argument.
