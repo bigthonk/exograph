@@ -4,19 +4,12 @@
 
 import type { Locator, Page } from '@playwright/test';
 
+import { startWalk } from './support/atlas-walk.ts';
 import { ATLAS_NOTES, DEFECT, HANDBOOK, platformTitle } from './support/vaults.ts';
 import { expect, test } from './support/test.ts';
 
 /** The p95 frame cost the spec sets for pan and zoom at 1,000 notes (60 frames a second). */
 const FRAME_P95_MS = Number(process.env['E2E_FRAME_P95_MS'] ?? 16.7);
-
-interface PerfWindow {
-  __exographAtlasPerf?: { frames: number[]; crisp: number[] };
-  /** Input events the page received during the walk. */
-  __e2eEvents?: number;
-  /** Durations of long animation frames (over 50 ms) seen during the walk. */
-  __e2eLong?: () => number[];
-}
 
 function p95(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -121,43 +114,7 @@ test.describe('the atlas at 1,200 notes', () => {
     const box = await canvas.boundingBox();
     if (!box) throw new Error('no canvas');
     const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-    await page.evaluate(() => {
-      const w = window as PerfWindow;
-      const perf = w.__exographAtlasPerf;
-      if (!perf) throw new Error('the atlas frame probe is off');
-      perf.frames.length = 0;
-      perf.crisp.length = 0;
-      w.__e2eEvents = 0;
-      let firstInput = Infinity;
-      for (const type of ['wheel', 'pointermove', 'pointerdown', 'pointerup', 'keydown']) {
-        window.addEventListener(
-          type,
-          (event) => {
-            if (!w.__e2eEvents) firstInput = event.timeStamp;
-            w.__e2eEvents = (w.__e2eEvents ?? 0) + 1;
-          },
-          { capture: true, passive: true },
-        );
-      }
-      if (!PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')) {
-        throw new Error('this browser does not report long animation frames');
-      }
-      // The frame under way now is the load's: it can hold the end of the big listing.
-      const from = performance.now();
-      // Profiling and locating Fit can take a whole frame before the first input.
-      // Decide at the end: a frame delaying a queued input may be reported before
-      // the listener runs. Count it if it overlaps the event's original timestamp.
-      const candidates: { startTime: number; duration: number }[] = [];
-      w.__e2eLong = () =>
-        candidates
-          .filter(({ startTime, duration }) => startTime + duration >= firstInput)
-          .map(({ duration }) => duration);
-      new PerformanceObserver((list) => {
-        for (const { startTime, duration } of list.getEntries()) {
-          if (startTime >= from) candidates.push({ startTime, duration });
-        }
-      }).observe({ type: 'long-animation-frame' });
-    });
+    const walk = await page.evaluateHandle(startWalk);
     // The draw is not all of a frame: profile the page's JavaScript (handlers, React, the
     // draw, GC) over the whole walk. The browser's own rendering is timed beside it.
     const cdp = await page.context().newCDPSession(page);
@@ -203,16 +160,7 @@ test.describe('the atlas at 1,200 notes', () => {
       if (!notScript.has(name)) scriptMs += (deltas[i] ?? 0) / 1000;
     }
     await cdp.detach();
-    const { frames, crisp, events, long } = await page.evaluate(() => {
-      const w = window as PerfWindow;
-      const perf = w.__exographAtlasPerf;
-      return {
-        frames: perf?.frames ?? [],
-        crisp: perf?.crisp ?? [],
-        events: w.__e2eEvents ?? 0,
-        long: w.__e2eLong?.() ?? [],
-      };
-    });
+    const { frames, crisp, events, long } = await walk.evaluate((read) => read());
     const perEvent = scriptMs / Math.max(events, 1);
     const zooms = Object.values(levels);
     test.info().annotations.push({

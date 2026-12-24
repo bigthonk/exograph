@@ -93,7 +93,18 @@ it('keeps a vault in place when another finishes loading, until its listing or i
   // A relation across the water appears when its other end arrives and goes when it leaves.
   const across = (edge: Scene['edges'][number]) =>
     edge.from.note.vault === first.id && edge.toNote && edge.toNote.note.vault !== first.id;
-  expect(both.edges.some(across)).toBe(true);
+  const other = loaded[1];
+  const target = both.edges.find(across)?.toNote;
+  if (!other || !target) throw new Error('no cross-vault link');
+  const updated = { ...target.note, title: 'Updated' };
+  const folders = other.folders.map((folder) => ({
+    ...folder,
+    notes: folder.notes.map((note) => (note.path === updated.path ? updated : note)),
+  }));
+  const refreshed = [first, { ...other, folders }];
+  const next = buildScene(world, refreshed, cache);
+  expect(next.edges.find(across)?.toNote?.note).toBe(updated);
+  expect(next.edges).toEqual(buildScene(world, refreshed).edges);
   expect(buildScene(world, [first], cache).edges.some(across)).toBe(false);
   expect(buildScene(world, [{ ...first, sources: [] }], cache).vaults.get(first.id)?.shelf).toEqual(
     [],
