@@ -135,7 +135,6 @@ function paint(
     pulses: [],
     counts,
     reefs: scene.world.reefs,
-    shelves: new Map([...scene.vaults].map(([id, v]) => [id, v.shelf])),
     kinds: new Map<string, VaultKind>(scene.world.islands.map((i) => [i.id, i.kind])),
   });
   if (finish) ctx.getImageData(0, 0, 1, 1);
@@ -193,6 +192,7 @@ export function runProfile(
       loaded: notes,
       total: counts.get(input.vault) ?? notes,
       folder: null,
+      asOf: null,
       partial: false,
       cut: false,
       error: null,

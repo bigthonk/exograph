@@ -34,7 +34,7 @@ export const atlas: Feature = {
     { keys: ['→', '←'], action: 'Atlas: open or close a vault or folder' },
     { keys: ['Shift', '←↑→↓'], action: 'Atlas: pan the map' },
     { keys: ['+', '−'], action: 'Atlas: zoom in or out' },
-    { keys: ['0'], action: 'Atlas: fit every readable vault' },
+    { keys: ['0'], action: 'Atlas: fit the whole map' },
     { keys: ['f'], action: "Atlas: focus the selected note's neighbourhood" },
     { keys: ['[', ']'], action: 'Atlas: previous or next note in the folder' },
     { keys: ['Enter'], action: 'Atlas: open the selected note in the Inspector' },

@@ -3,21 +3,24 @@
 // one per canvas and hands it the page's latest inputs.
 
 import {
+  FIT_MARGIN,
   fitBounds,
   interpolate,
   isOnScreen,
   panBy,
   screenToWorld,
+  worldToScreen,
   zoomAt,
   ZOOM_STEP,
   type Camera,
   type Viewport,
 } from './camera';
 import { subscribeAtlas, type AtlasPulse, type FiringPlace } from './firing';
-import { noteKey, type VaultKind } from './layout';
+import { noteKey, type VaultKind, type ShelfCell } from './layout';
 import { lodFor, planFrame, type Lod } from './lod';
 import {
   boundsOf,
+  hitGroup,
   hitIsland,
   hitNote,
   passes,
@@ -25,7 +28,14 @@ import {
   type Scene,
   type SceneEdge,
 } from './model';
-import { drawFrame, readPalette, type LineMark, type LivePulse, type Palette } from './render';
+import {
+  drawFrame,
+  readPalette,
+  type LineMark,
+  type LivePulse,
+  type Palette,
+  type TreeFocus,
+} from './render';
 
 export interface ViewInfo {
   zoom: number;
@@ -45,17 +55,24 @@ export interface EngineInputs {
   neighbourhood: ReadonlySet<string> | null;
   filters: Filters;
   asOf: string | null;
-  treeFocus: { kind: 'vault'; id: string } | { kind: 'note'; key: string } | null;
+  treeFocus: TreeFocus | null;
   lineMarks: readonly LineMark[] | null;
-  /** The selection's supersedes and evidence edges, from `links`. */
+  /** The selection's supersedes and evidence edges, from `links`, or a source's citations. */
   extraEdges: readonly SceneEdge[];
+  /** The group in view, when one vault alone holds notes: its notes show at any zoom. */
+  openGroup?: string | null;
   counts: ReadonlyMap<string, number>;
   onSelectNote: (key: string | null) => void;
   onFocusVault: (id: string) => void;
+  onFocusFolder?: (vault: string, folder: string) => void;
   /** Names a note in the address that the map has not loaded, so its vault loads. */
   onFocusNote: (vault: string, path: string) => void;
   onOpenNote: (key: string) => void;
   onView: (view: ViewInfo) => void;
+  /** Where to start, in place of a first fit: the overview a search took the place of. */
+  start?: Camera | null;
+  /** Each place the camera is sent to, once someone or something has moved it. */
+  onCamera?: (camera: Camera) => void;
 }
 
 /** How long a focus request waits for its note to load. */
@@ -108,6 +125,8 @@ export class AtlasEngine {
    */
   private untouched = true;
   private hovered: string | null = null;
+  /** The discs of the last frame, when some notes have none (groups): only those are hit. */
+  private drawn: ReadonlySet<string> | null = null;
   private frame = 0;
   private palette: Palette | null = null;
   private flight: { from: Camera; to: Camera; start: number; duration: number } | null = null;
@@ -135,6 +154,11 @@ export class AtlasEngine {
     inputs: EngineInputs,
   ) {
     this.inputs = inputs;
+    if (inputs.start) {
+      this.camera = inputs.start;
+      this.fitted = true;
+      this.untouched = false;
+    }
     if (new URLSearchParams(window.location.search).has('perf')) {
       window.__exographAtlasPerf = { frames: [], crisp: [], ends: [], updates: [], drawn: [] };
     }
@@ -182,7 +206,11 @@ export class AtlasEngine {
   /** The page's latest inputs; the next frame draws them. */
   update(inputs: EngineInputs) {
     window.__exographAtlasPerf?.updates.push(performance.now());
+    const before = this.inputs.scene.world;
     this.inputs = inputs;
+    // The groups come with the vault's listing, after its count: the first fit is theirs.
+    const regrouped = inputs.scene.world !== before && (inputs.scene.world.groups ?? before.groups);
+    if (regrouped && this.untouched && inputs.selected === null) this.fitted = false;
     if (!this.fitted && this.viewport.width > 0 && inputs.scene.world.islands.length > 0) {
       this.fitted = true;
       this.camera = fitBounds(inputs.scene.world.bounds, this.viewport);
@@ -219,6 +247,7 @@ export class AtlasEngine {
 
   private setCamera(next: Camera, animate = false) {
     this.untouched = false;
+    this.inputs.onCamera?.(next);
     const duration = animate ? readDuration('--duration-slow') : 0;
     const now = performance.now();
     if (duration > 0) {
@@ -277,6 +306,43 @@ export class AtlasEngine {
     if (bounds) this.setCamera(fitBounds(bounds, this.viewport, 48, 2), true);
   }
 
+  /**
+   * Makes a set of notes, and the source they cite, visible beside a panel that covers
+   * part of the map (`inset`, in CSS pixels). The map stays where it is when they all are.
+   */
+  showNotes(
+    keys: Iterable<string>,
+    cell: ShelfCell | null,
+    inset: { left: number; bottom: number },
+  ) {
+    const notes = [...keys].flatMap((k) => this.inputs.scene.notes.get(k) ?? []);
+    const bounds = boundsOf(notes);
+    if (!bounds) return;
+    if (cell) {
+      bounds.minX = Math.min(bounds.minX, cell.x);
+      bounds.maxX = Math.max(bounds.maxX, cell.x + cell.w);
+      bounds.minY = Math.min(bounds.minY, cell.y);
+      bounds.maxY = Math.max(bounds.maxY, cell.y + cell.h);
+    }
+    const { width, height } = this.viewport;
+    const from = worldToScreen(this.camera, this.viewport, bounds.minX, bounds.minY);
+    const to = worldToScreen(this.camera, this.viewport, bounds.maxX, bounds.maxY);
+    if (
+      from.x >= inset.left + 16 &&
+      from.y >= 16 &&
+      to.x <= width - 16 &&
+      to.y <= height - inset.bottom - 32
+    )
+      return;
+    const room = {
+      width: Math.max(1, width - inset.left),
+      height: Math.max(1, height - inset.bottom),
+    };
+    const { x, y, zoom } = fitBounds(bounds, room, 64, 1.2);
+    this.pendingFrame = null;
+    this.setCamera({ x: x - inset.left / 2 / zoom, y: y + inset.bottom / 2 / zoom, zoom }, true);
+  }
+
   /** Frames one island. */
   frameVault(id: string) {
     const island = this.inputs.scene.world.byId.get(id);
@@ -286,6 +352,25 @@ export class AtlasEngine {
       fitBounds(
         { minX: island.cx - r, minY: island.cy - r, maxX: island.cx + r, maxY: island.cy + r },
         this.viewport,
+      ),
+      true,
+    );
+  }
+
+  /** Frames one group. */
+  frameFolder(vault: string, folder: string) {
+    const group = this.inputs.scene.world.groups?.find(
+      (g) => g.vault === vault && g.path === folder,
+    );
+    if (!group) return;
+    this.pendingFrame = null;
+    const { cx, cy, r } = group;
+    this.setCamera(
+      fitBounds(
+        { minX: cx - r, minY: cy - r, maxX: cx + r, maxY: cy + r },
+        this.viewport,
+        FIT_MARGIN,
+        2,
       ),
       true,
     );
@@ -405,9 +490,10 @@ export class AtlasEngine {
         filters: p.filters,
         asOf: p.asOf,
         extraEdges: p.extraEdges,
+        openGroup: p.openGroup ?? null,
       });
+      this.drawn = p.scene.world.groups ? new Set(plan.discs.map((n) => n.key)) : null;
       const kinds = new Map<string, VaultKind>(p.scene.world.islands.map((i) => [i.id, i.kind]));
-      const shelves = new Map([...p.scene.vaults].map(([id, v]) => [id, v.shelf]));
       drawFrame(ctx, {
         plan,
         camera: this.camera,
@@ -423,7 +509,6 @@ export class AtlasEngine {
         pulses: active,
         counts: p.counts,
         reefs: p.scene.world.reefs,
-        shelves,
         kinds,
       });
       const cost = performance.now() - started;
@@ -609,13 +694,25 @@ export class AtlasEngine {
       return { x: event.clientX - rect.left, y: event.clientY - rect.top };
     };
     const noteAt = (x: number, y: number) => {
-      if (lodFor(this.camera.zoom) === 0) return null;
+      const drawn = this.drawn;
+      if (lodFor(this.camera.zoom) === 0 && drawn === null) return null;
       const world = screenToWorld(this.camera, this.viewport, x, y);
       const p = this.inputs;
       // A disc's hit area is at least 24 by 24 CSS pixels (spec 8.1).
-      return hitNote(p.scene, world.x, world.y, 12 / this.camera.zoom, (n) =>
-        passes(p.filters, n, p.focusedVault),
+      return hitNote(
+        p.scene,
+        world.x,
+        world.y,
+        12 / this.camera.zoom,
+        (n) => passes(p.filters, n, p.focusedVault) && (drawn === null || drawn.has(n.key)),
       );
+    };
+
+    /** The group under a point, unless it is the one in view. */
+    const groupAt = (x: number, y: number) => {
+      const world = screenToWorld(this.camera, this.viewport, x, y);
+      const group = hitGroup(this.inputs.scene.world, world.x, world.y);
+      return group && group.path !== (this.inputs.openGroup ?? null) ? group : null;
     };
 
     const onDown = (event: PointerEvent) => {
@@ -644,7 +741,7 @@ export class AtlasEngine {
       const before = pointers.get(event.pointerId);
       if (!before) {
         const key = noteAt(at.x, at.y)?.key ?? null;
-        canvas.style.cursor = key ? 'pointer' : 'grab';
+        canvas.style.cursor = key || groupAt(at.x, at.y) ? 'pointer' : 'grab';
         if (key !== this.hovered) {
           this.hovered = key;
           this.schedule();
@@ -682,6 +779,12 @@ export class AtlasEngine {
       const note = noteAt(at.x, at.y);
       if (note) {
         p.onSelectNote(note.key);
+        return;
+      }
+      if (p.scene.world.groups) {
+        const group = groupAt(at.x, at.y);
+        if (group) p.onFocusFolder?.(group.vault, group.path);
+        else p.onSelectNote(null);
         return;
       }
       const world = screenToWorld(this.camera, this.viewport, at.x, at.y);
