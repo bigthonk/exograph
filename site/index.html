@@ -211,9 +211,24 @@
       <h3>macOS or Linux</h3>
       <pre><code>curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh</code></pre>
       <p>Checks the download and puts one program in <code>~/.local/bin</code>,
-        and says what to do if that is not on your <code>PATH</code>.
-        <a href="https://github.com/bigthonk/exograph/blob/main/install.sh">Read the script</a> first
-        if you like.</p>
+        and says what to do if that is not on your <code>PATH</code>.</p>
+      <details>
+      <summary class="small">Read the script before you run it</summary>
+      <p>Each release has its own <a href="https://github.com/bigthonk/exograph/releases/latest/download/install.sh">install.sh</a>
+        and <a href="https://github.com/bigthonk/exograph/releases/latest/download/SHA256SUMS">checksums</a>.
+        Download both into a new folder:</p>
+      <pre><code>mkdir exograph-installer &amp;&amp; cd exograph-installer &amp;&amp;
+curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/install.sh -O https://github.com/bigthonk/exograph/releases/latest/download/SHA256SUMS</code></pre>
+      <p>Compare them. On macOS, write <code>shasum -a 256</code> for <code>sha256sum</code>:</p>
+      <pre><code>grep ' install.sh$' SHA256SUMS | sha256sum -c -</code></pre>
+      <p>Go on only if it prints <code>install.sh: OK</code>. The file is then the one that the
+        release lists; who made the release, a checksum cannot say. Read it.
+        <code>SCRIPT_VERSION</code> is the release it installs, unless you have set
+        <code>EXOGRAPH_VERSION</code>:</p>
+      <pre><code>less install.sh</code></pre>
+      <p>Then run the file you read:</p>
+      <pre><code>sh install.sh</code></pre>
+      </details>
     </div>
     <div class="route">
       <h3>Homebrew</h3>
@@ -245,6 +260,12 @@
       <tr role="row"><th scope="row" role="rowheader">Codex</th><td role="cell"><code>exograph init --client codex</code></td></tr>
     </tbody>
   </table>
+  <h3>Check that it remembers</h3>
+  <p>Once your assistant says the launch is saved, start a new session, in the same client or
+    another that <code>init</code> registered, and ask: <q>When does Kestrel launch? Check
+    Exograph.</q> The answer should be Thursday 2027-06-03, from a note in your memory. If it
+    finds nothing, ask the first session which Exograph note it wrote: it may have used a
+    memory of its own.</p>
   <p>One assistant is enough: a new chat in the same client reads the same memory. For any other
     MCP client, <code>exograph init --no-clients</code> prints the command it should run.</p>
  </div>
@@ -264,7 +285,7 @@
     </figure>
     <ul class="facts">
       <li><b>On your computer</b> Connect your tools to a local folder of Markdown notes. No Exograph account is required.</li>
-      <li><b>On a server you run · Preview</b> Give each client a credential and control access by vault. You provide the server and TLS. <a href="https://github.com/bigthonk/exograph/blob/main/docs/GUIDE.md">Read the setup guide ↗</a></li>
+      <li><b>On a server you run · Preview</b> You provide the machine, its name and a proxy for TLS, and issue each client a credential. A credential reads the notes of its own vaults, but the code you index is open to every credential, and whoever can read the server’s disk can read everything. <a href="https://github.com/bigthonk/exograph/blob/main/docs/GUIDE.md#self-hosted-quickstart">Set up a server ↗</a></li>
       <li><b>Your assistant still talks to its provider.</b> What it reads from your memory
         becomes part of that chat, and goes where the rest of the chat goes.</li>
       <li><b>Leaving is copying a folder.</b> The notes stay readable without Exograph. In local

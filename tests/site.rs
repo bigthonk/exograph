@@ -320,7 +320,7 @@ fn the_first_prompt_names_exograph() {
     assert!(said[0].starts_with(" in Exograph: "), "{}", said[0]);
 }
 
-/// The headings of a Markdown file are not checked, so the page links to whole files.
+/// A link to a section of a Markdown file here needs the file and the section.
 #[test]
 fn every_link_leads_somewhere() {
     let html = page();
@@ -339,9 +339,25 @@ fn every_link_leads_somewhere() {
             } else if let Some(rest) = link.strip_prefix(REPO) {
                 // The pages GitHub itself makes are named here; files are looked up.
                 match rest.strip_prefix("/blob/main/") {
-                    Some(file) => assert!(root().join(file).is_file(), "no file for {link}"),
+                    Some(file) => {
+                        let (file, section) = file.split_once('#').unwrap_or((file, ""));
+                        assert!(root().join(file).is_file(), "no file for {link}");
+                        assert!(
+                            section.is_empty()
+                                || sections(&read(file)).iter().any(|s| s == section),
+                            "no section for {link}"
+                        );
+                    }
+                    // Every release has the two files; packaging/checksums.sh writes them.
                     None => assert!(
-                        ["", "/issues", "/releases/latest"].contains(&rest),
+                        [
+                            "",
+                            "/issues",
+                            "/releases/latest",
+                            "/releases/latest/download/install.sh",
+                            "/releases/latest/download/SHA256SUMS",
+                        ]
+                        .contains(&rest),
                         "{link}"
                     ),
                 }

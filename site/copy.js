@@ -5,6 +5,19 @@ if (location.protocol === "file:") {
   }
 }
 
+// A link to the Markdown opens it, from this page or from elsewhere. Without this script
+// the link leads to its heading, which opens it.
+const markdown = document.getElementById("markdown");
+function openMarkdown() {
+  if (location.hash === "#markdown") markdown.open = true;
+}
+openMarkdown();
+addEventListener("hashchange", openMarkdown);
+// Followed again after closing the lines, the link changes no address.
+for (const link of document.querySelectorAll('a[href="#markdown"]')) {
+  link.addEventListener("click", openMarkdown);
+}
+
 // Adds a Copy button to each command. Without this script the commands are still there to
 // select. It reads the page and writes the clipboard; it makes no request.
 for (const pre of document.querySelectorAll("#install pre")) {
