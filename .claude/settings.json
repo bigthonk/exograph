@@ -11,6 +11,7 @@
       "Bash(git remote -v)"
     ],
     "ask": [
+      "mcp__exograph__note_append",
       "Bash(git push --force*)",
       "Bash(git push -f*)",
       "Bash(git push * --force*)",

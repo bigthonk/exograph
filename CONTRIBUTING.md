@@ -95,6 +95,12 @@ Evaluation runs that call a model cost money and need an API key: run only the q
 ids your change concerns, and report the numbers as measured, misses included. Label
 estimates as estimates. `docs/EVAL.md` describes the harness.
 
+## Working with an assistant
+
+[AGENTS.md](AGENTS.md) is what an assistant reads here, and `CLAUDE.md` imports it. If you
+[opt in](examples/dev-memory/README.md), the assistant looks up earlier decisions in your
+own Exograph memory and offers to save new ones.
+
 ## Where things are written down
 
 - How the system is built: `docs/ARCHITECTURE.md`. Data layout and tool signatures:

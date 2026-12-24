@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+"""Runs both commands against a real `exograph serve` on invented code and notes.
+
+    EXOGRAPH_BINARY=... python3 examples/dev-memory/test_dev_memory.py"""
+import io
+import json
+import os
+from contextlib import redirect_stdout
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import check
+import links
+import memory
+from memory import Session, Stop, REPO, REVIEWS
+
+HERE = Path(__file__).resolve().parent
+BINARY = os.environ.get("EXOGRAPH_BINARY") or str(REPO / "rattle/rust/target/release/exograph")
+PROJECT = "example.test/lantern/atlas"
+VAULT = "person/mara"
+FILES = {
+    "src/overview.py": "def repo_markers(anchors):\n    \"\"\"The repositories the overview draws.\"\"\"\n"
+                       "    return sorted({a.repo for a in anchors})\n\n\ndef load_rows(path):\n    return open(path)\n",
+    "src/palette.py": "GOLD = '#c90'\n\n\ndef load_rows(path):\n    return []\n",
+    "src/canvas/__init__.py": "\"\"\"Draws the map.\"\"\"\n",
+    "docs/architecture.md": "# How it is built\n\n## Lanterns and tides\n\nA lantern is a saved place.\n",
+    "README.md": "# Atlas\n",
+}
+ISSUE = ("# Issue 7\n\nm1 mara: Show every indexed repository in the overview, because a repository "
+         "nobody wrote about yet is still worth opening.\n")
+OLD = {
+    "markers": "The overview draws what repo_markers returns",
+    "rows": "Rows come from load_rows",
+    "canvas": "The Canvas redraws on every pan",
+    "tides": "Tides are recomputed at midnight",
+    "none": "We meet on Mondays",
+}
+PRIVATE = "Mara is leaving the project in March"
+
+
+def git(where, *args):
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    return subprocess.run(["git", "-C", str(where), "-c", "user.name=Mara", "-c", "user.email=mara@example.test",
+                           *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+
+def commit(repo, files):
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "change")
+    return git(repo, "rev-parse", "HEAD")
+
+
+def sync(root):
+    subprocess.run([BINARY, "sync", "--root", str(root)], check=True, capture_output=True)
+
+
+class DevMemory(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        base = Path(cls.tmp.name)
+        (base / "code").mkdir()
+        git(base / "code", "init", "-q", "-b", "main")
+        cls.base, cls.first = base, commit(base / "code", FILES)
+        (base / "seed").mkdir()
+        (base / "seed/exograph.toml").write_text(
+            'schema = 2\norganisation = "lantern"\n[people.mara]\nteams = ["map"]\n[people.theo]\nteams = ["map"]\n'
+            '[agents.helper]\nowner = "person:mara"\n[agents.outsider]\nowner = "person:theo"\n'
+            '[[repo]]\nurl = "file://%s"\nid = "%s"\nrefs = ["main"]\n' % (base / "code", PROJECT))
+        for vault in ("person/mara", "team/map"):
+            source = base / "seed/vaults" / vault / "sources/issue-7.md"
+            source.parent.mkdir(parents=True)
+            source.write_text(ISSUE)
+        sync(base / "seed")
+        with Session(cls.config(base / "seed"), ["person:mara"]) as mara:
+            mara.must("note_append", vault=VAULT, note="log.md", title="Log", observations=[
+                {"category": "fact" if k != "none" else "rule", "text": t, "provenance": "stated",
+                 "sources": [{"title": "Issue 7"}], "date": "2026-11-0%d" % n}
+                for n, (k, t) in enumerate(OLD.items(), 1)])
+            mara.must("note_append", vault=VAULT, note="private.md", title="Private", observations=[
+                {"category": "decision", "text": PRIVATE, "provenance": "stated", "unsourced": "to myself"}])
+
+    @classmethod
+    def config(cls, root, **more):
+        return dict({"project": PROJECT, "root": str(root), "person": "person:mara", "agent": "agent:helper",
+                     "vault": VAULT, "capture": "ask", "binary": BINARY}, **more)
+
+    def setUp(self):
+        self.root = self.base / self.id().rsplit(".", 1)[1]
+        shutil.copytree(self.base / "seed", self.root)
+        self.addCleanup(shutil.rmtree, self.root)
+        self.cfg = self.config(self.root)
+
+    # ---- helpers
+
+    def finding(self, **more):
+        return dict({"category": "finding", "provenance": "inferred",
+                     "text": "The overview can only draw a repository that some anchor names",
+                     "code": [{"target": "src/overview.py#repo_markers", "shows": "a.repo for a in anchors"}],
+                     "related": ["https://github.com/example/atlas/issues/7"]}, **more)
+
+    def proposal(self, *claims, **more):
+        decision = {"category": "decision", "provenance": "stated", "text": "The overview shows every indexed repository",
+                    "sources": [{"title": "Issue 7", "at": "m1", "quote": "Show every indexed repository"}]}
+        return dict({"note": "decisions/overview.md", "title": "Overview",
+                     "claims": list(claims) or [decision, self.finding()], "read_not_cited": ["src/palette.py"]}, **more)
+
+    def run_check(self, proposal, vault=VAULT, **config):
+        config = dict(self.cfg, **config)
+        with Session(config, [config["person"], config["agent"]]) as m:
+            args, lines, unused = check.check(m, proposal, vault)
+        return args, check.preview(config, vault, proposal, args, lines, unused)
+
+    def refused(self, saying, *claims, **more):
+        with self.assertRaises(Stop) as why:
+            self.run_check(self.proposal(*claims, **more))
+        self.assertIn(saying, str(why.exception))
+
+    def send(self, args):
+        """What the assistant does after the person said save, in its own session."""
+        with Session(self.cfg, ["person:mara", "agent:helper"]) as m:
+            m.must("read", repo=PROJECT, path="src/palette.py")
+            return m.must("note_append", **args)
+
+    def files(self):
+        return {str(p.relative_to(self.root)): p.read_bytes()
+                for p in sorted((self.root / "vaults").rglob("*")) if p.is_file() and ".git" not in p.parts}
+
+    def review(self, *answers, config=None):
+        """A review with the answers typed in order. Returns what was printed and counted."""
+        typed, out = iter(answers), io.StringIO()
+        with redirect_stdout(out):
+            counts, _ = links.review(config or self.cfg, VAULT, ask=lambda prompt: next(typed, "stop"))
+        return out.getvalue(), dict(counts)
+
+    def suggested(self):
+        with Session(self.cfg, ["person:mara"]) as m:
+            return links.suggestions(m, VAULT)
+
+    def cli(self, script, *args, stdin="", config=None):
+        path = self.root / "opt-in.json"
+        path.write_text(json.dumps(config or self.cfg))
+        return subprocess.run([sys.executable, str(HERE / script), "--config", str(path), *args],
+                              input=stdin, capture_output=True, text=True)
+
+    # ---- capture
+
+    def test_a_finding_is_saved_with_its_anchor_issue_and_author(self):
+        before = self.files()
+        args, preview = self.run_check(self.proposal())
+        self.assertEqual(self.files(), before, "a check writes nothing")
+        self.assertIn("\u201cShow every indexed repository\u201d", preview)
+        self.assertIn("src/overview.py:1-3 at " + self.first[:12], preview)
+        self.assertIn("person/mara (private)", preview)
+        written = self.send(args)
+        with Session(self.cfg, ["person:mara"]) as fresh:
+            decision, finding = fresh.note(VAULT, "decisions/overview.md")["lines"]
+            anchor = "code://%s/src/overview.py#repo_markers@%s" % (PROJECT, self.first)
+            self.assertEqual([a["anchor"] for a in finding["anchors"]], [anchor])
+            self.assertEqual(finding["anchors"][0]["drift"], "none")
+            self.assertIn("anchors", fresh.must("read", anchor=anchor)["text"])
+            self.assertIn("see https://github.com/example/atlas/issues/7", finding["text"])
+            self.assertEqual((decision["provenance"], finding["provenance"]), ("stated", "inferred"))
+            self.assertEqual(decision["anchors"], [], "a decision stands without code")
+            self.assertEqual(finding["author"]["chain"], ["person:mara", "agent:helper"])
+            # The session also read the palette. The server keeps that apart from the claim.
+            edges = fresh.must("links", vault=VAULT, note="decisions/overview.md",
+                               line_id=written["written"][1]["line_id"], direction="out", limit=50)["edges"]
+        paths = {kind: {e["to"].get("path") for e in edges if e["kind"] == kind} for kind in ("anchor", "evidence")}
+        self.assertEqual(paths["anchor"], {"src/overview.py"})
+        self.assertIn("src/palette.py", paths["evidence"])
+
+    def test_a_fresh_reader_gets_from_the_question_to_the_code_and_the_replacement(self):
+        self.send(self.run_check(self.proposal())[0])
+
+        def ask():
+            with Session(self.cfg, ["person:mara", "agent:helper"]) as fresh:
+                hits = fresh.must("search", query="overview indexed repository", scope=["notes"], verbosity="detailed")["hits"]
+                line = next(h["line"] for h in hits if h.get("line", {}).get("category") == "decision")
+                body = fresh.note(VAULT, line["loc"]["note"])
+                now = [l for l in body["lines"] if memory.standing(l)]
+                return [(l["category"], memory.claim(l["text"]), [a["anchor"] for a in l["anchors"]]) for l in now]
+        self.assertEqual([c for c, _, _ in ask()], ["decision", "finding"])
+        with Session(self.cfg, ["person:mara"]) as m:
+            old = m.note(VAULT, "decisions/overview.md")["lines"][0]["loc"]
+        later = {"category": "decision", "provenance": "stated", "text": "The overview hides archived repositories",
+                 "unsourced": "review call", "supersedes": {"note": old["note"], "line_id": old["line_id"]}}
+        args, preview = self.run_check(self.proposal(later))
+        self.assertIn("replaces  person/mara / decisions/overview.md", preview)
+        self.assertNotIn("title", args)
+        self.send(args)
+        self.assertEqual([(c, t) for c, t, _ in ask()], [
+            ("finding", self.finding()["text"]), ("supersedes", "The overview hides archived repositories")])
+        self.refused("superseded already", later)
+
+    def test_what_does_not_support_a_claim_is_refused(self):
+        code = lambda **c: self.finding(code=[dict({"target": "src/overview.py#repo_markers", "shows": "a.repo"}, **c)])
+        self.refused("does not hold", code(target="src/palette.py", shows="a.repo for a in anchors"))
+        self.refused("has no src/nowhere.py", code(target="src/nowhere.py"))
+        self.refused("has no src/overview.py#gone", code(target="src/overview.py#gone"))
+        self.refused("whole commit id", code(commit=self.first[:12]))
+        self.refused("has no src/overview.py#repo_markers at 000000000000", code(commit="0" * 40))
+        self.refused("both cited and not cited", self.finding(), read_not_cited=["src/overview.py"])
+        self.refused("states nothing", self.finding(provenance="stated"))
+        self.refused("no evidence", self.finding(code=[]))
+        self.refused("does not say", self.finding(sources=[{"title": "Issue 7", "quote": "Hide them"}]))
+        self.refused("no one message m2", self.finding(sources=[{"title": "Issue 7", "at": "m2", "quote": "Show"}]))
+        self.refused("has no source", self.finding(sources=[{"title": "Log", "quote": "We meet"}]))
+        self.refused("unsourced is for", self.finding(code=[], unsourced="chat"))
+        self.refused("full URL", self.finding(related=["#7"]))
+        self.refused("out of the text", self.finding(text="It is so #stated"))
+        self.refused("takes only", self.finding(confidence="high"))
+
+    def test_repeats_are_dropped_and_neighbours_are_shown(self):
+        args, _ = self.run_check(self.proposal())
+        self.send(args)
+        again, preview = self.run_check(self.proposal())
+        self.assertIsNone(again)
+        self.assertIn("Nothing new to save.", preview)
+        self.assertNotIn("note_append", preview)
+        reworded = self.finding(text="Only anchors decide which repository the overview can draw")
+        args, preview = self.run_check(self.proposal(reworded))
+        self.assertIn("also cited by person/mara / decisions/overview.md", preview)
+        self.assertIn("compare   person/mara / decisions/overview.md", preview)
+        # A preview made before somebody else wrote is refused by the server.
+        self.send(self.run_check(self.proposal(self.finding(text="A new thing about the overview")))[0])
+        with self.assertRaisesRegex(Stop, "(?i)checksum|changed"):
+            self.send(args)
+
+    def test_two_quotes_of_one_source_cite_it_once(self):
+        quotes = [{"title": "Issue 7", "quote": q} for q in ("every indexed repository", "still worth opening")]
+        args, preview = self.run_check(self.proposal(self.finding(code=[], provenance="stated", sources=quotes)))
+        self.assertEqual(args["observations"][0]["sources"], [{"title": "Issue 7"}])
+        self.assertTrue(all(q["quote"] in preview for q in quotes))
+        self.send(args)
+
+    def test_off_denied_and_shared(self):
+        proposal = json.dumps(self.proposal())
+        before = self.files()
+        off = {k: v for k, v in self.cfg.items() if k != "capture"}
+        for config, saying in ((off, "Capture is off"), (dict(self.cfg, capture="always"), 'capture is "off" or "ask"'),
+                               (dict(self.cfg, vault="team/map"), "--share team/map"),
+                               (dict(self.cfg, vault="person/theo"), "not a vault this session can write to"),
+                               (dict(self.cfg, agent="agent:outsider"), "did not answer"),
+                               (dict(self.cfg, project="example.test/other/code"), "is not indexed")):
+            result = self.cli("check.py", stdin=proposal, config=config)
+            self.assertEqual((result.returncode, result.stdout), (1, ""), config)
+            self.assertIn(saying, result.stderr)
+        with self.assertRaisesRegex(Stop, "development memory is off"):
+            memory.load(self.root / "none.json")
+        shared = self.cli("check.py", "--share", "team/map", stdin=proposal)
+        self.assertIn("SHARED with everyone", shared.stdout)
+        self.assertNotIn(PRIVATE, shared.stdout)
+        self.assertEqual(self.files(), before)
+
+    def test_nothing_of_the_memory_lands_in_the_checkout(self):
+        status = lambda: subprocess.run(["git", "status", "--porcelain", "--ignored=no"], cwd=REPO, capture_output=True, text=True).stdout
+        before = status()
+        self.assertEqual(self.cli("check.py", stdin=json.dumps(self.proposal())).returncode, 0)
+        self.assertEqual(self.cli("links.py", "list").returncode, 0)
+        self.assertEqual(status(), before)
+        ignored = subprocess.run(["git", "check-ignore", "-q", memory.CONFIG], cwd=REPO)
+        self.assertEqual(ignored.returncode, 0, "the opt-in file names a private folder")
+
+    # ---- older notes
+
+    def test_suggestions_are_explained_and_ambiguity_stays_open(self):
+        ask, unclear, left = self.suggested()
+        self.assertEqual({memory.claim(i["line"]["text"]): i["target"] for i in ask}, {
+            OLD["markers"]: "src/overview.py#repo_markers", OLD["canvas"]: "src/canvas/__init__.py",
+            OLD["tides"]: "docs/architecture.md#L3"})
+        self.assertEqual([(memory.claim(i["line"]["text"]), i["targets"]) for i in unclear],
+                         [(OLD["rows"], ["src/overview.py#load_rows", "src/palette.py#load_rows"])])
+        self.assertEqual(left, {"naming no code": 2})
+        listed = self.cli("links.py", "list").stdout
+        for part in (self.first, "return sorted({a.repo for a in anchors})", "the symbol name 'repo_markers' matches this",
+                     "does not show what the author of the note had read", "stays unresolved", "3 to review, 1 unresolved"):
+            self.assertIn(part, listed)
+
+    def test_no_loose_guess_beside_an_anchored_line(self):
+        decision = {"category": "decision", "provenance": "stated", "unsourced": "call", "text": "The Canvas keeps its zoom"}
+        self.send(self.run_check(self.proposal(decision, self.finding()))[0])
+        self.assertNotIn("The Canvas keeps its zoom", [memory.claim(i["line"]["text"]) for i in self.suggested()[0]])
+        self.send(self.run_check(self.proposal(dict(decision, text="load_rows and the Canvas agree")))[0])
+        self.assertIn("load_rows and the Canvas agree", [memory.claim(i["line"]["text"]) for i in self.suggested()[1]])
+
+    def test_a_replaced_line_gets_no_suggestion(self):
+        old = self.suggested()[0][0]["line"]["loc"]
+        later = {"category": "fact", "provenance": "stated", "text": "The overview draws every repository",
+                 "sources": [{"title": "Issue 7", "quote": "every indexed repository"}],
+                 "supersedes": {"note": old["note"], "line_id": old["line_id"]}}
+        self.send(self.run_check(self.proposal(later))[0])
+        ask, _, left = self.suggested()
+        self.assertNotIn(old["line_id"], [i["line"]["loc"]["line_id"] for i in ask])
+        self.assertEqual(left["superseded"], 1)
+
+    def test_accept_correct_reject_and_rerun(self):
+        log = self.files()["vaults/person/mara/log.md"]
+        shown, counts = self.review("accept", "reject", "correct", "src/overview.py#L1-L3", "accept", "")
+        self.assertEqual(counts, {"accept": 1, "reject": 1, "correct": 1, "left": 1})
+        self.assertEqual(self.files()["vaults/person/mara/log.md"], log, "the older note is untouched")
+        with Session(self.cfg, ["person:mara"]) as m:
+            old = {memory.claim(l["text"]): l["loc"]["line_id"] for l in m.note(VAULT, "log.md")["lines"]}
+            made = m.note(VAULT, REVIEWS)["lines"]
+            back = m.must("links", vault=VAULT, note="log.md", line_id=old[OLD["markers"]], direction="in", kind=["relation"])
+        self.assertEqual([e["from"]["note"] for e in back["edges"]], [REVIEWS])
+        self.assertEqual([l["category"] for l in made], ["linked", "not_linked", "linked"])
+        for line in made:
+            self.assertEqual(line["author"]["chain"], ["person:mara"])
+            self.assertTrue(line["written"])
+        self.assertEqual([[a["anchor"] for a in l["anchors"]] for l in made], [
+            ["code://%s/src/overview.py#repo_markers@%s" % (PROJECT, self.first)], [],
+            ["code://%s/src/overview.py#L1-L3@%s" % (PROJECT, self.first)]])
+        self.assertIn("corrected from <%s/docs/architecture.md#L3>" % PROJECT, made[2]["text"])
+        # Asked again, only the ambiguous one is left, also after the code moved on.
+        commit(self.base / "code", {"src/new_%s.py" % self.root.name: "X = 1\n"})
+        sync(self.root)
+        before = self.files()
+        ask, unclear, left = self.suggested()
+        self.assertEqual((ask, len(unclear), left["already reviewed"]), ([], 1, 3))
+        self.assertEqual(self.files(), before)
+        with Session(self.cfg, ["person:mara"]) as m:
+            counted = links.tally(m, VAULT)
+        self.assertEqual({k: counted[k] for k in ("linked by review", "suggestions accepted", "suggestions corrected",
+                                                  "suggestions rejected", "decisions with neither", "lines said twice")},
+                         {"linked by review": 2, "suggestions accepted": 1, "suggestions corrected": 1,
+                          "suggestions rejected": 1, "decisions with neither": 1, "lines said twice": 0})
+
+    def test_only_a_whole_answer_records_anything(self):
+        before = self.files()
+        for answers in (("",) * 4, ("a", "yes", "y", "accept"), ("correct", "src/none.py", "stop"),
+                        ("correct", "src/palette.py", "yes", "stop"), ("stop",)):
+            self.review(*answers)
+            self.assertEqual(self.files(), before, answers)
+        piped = self.cli("links.py", "review", stdin="accept\n")
+        self.assertEqual((piped.returncode, piped.stderr.strip()), (1, "A review needs a person at a terminal."))
+        # The fourth suggestion is ambiguous: accept means nothing there, a correction does.
+        _, counts = self.review("", "", "", "correct", "src/overview.py#load_rows", "accept")
+        self.assertEqual(counts, {"left": 3, "correct": 1})
+        self.assertIn(b", chosen by the reviewer among several", self.files()["vaults/person/mara/" + REVIEWS])
+        with Session(self.cfg, ["person:mara"]) as m:
+            counted = links.tally(m, VAULT)
+        self.assertEqual([counted[k] for k in ("suggestions accepted", "suggestions corrected", "ambiguous, chosen by hand")], [0, 0, 1])
+
+    def test_two_reviewers_do_not_record_the_same_pair_twice(self):
+        item = self.suggested()[0][0]
+        self.assertIn("Recorded at", links.record(self.cfg, item, item["target"], "reject"))
+        before = self.files()
+        self.assertIn("Already answered at", links.record(self.cfg, item, item["target"], "accept"))
+        self.assertEqual(self.files(), before)
+
+    def test_drift_is_reported_and_does_not_replace_a_decision(self):
+        self.send(self.run_check(self.proposal())[0])
+        code = self.base / ("code-" + self.root.name)
+        shutil.copytree(self.base / "code", code)
+        self.addCleanup(shutil.rmtree, code)
+        toml = self.root / "exograph.toml"
+        commit(code, {"src/overview.py": FILES["src/overview.py"].replace("a.repo for a in anchors", "r for r in anchors")})
+        toml.write_text(toml.read_text().replace("file://%s\"" % (self.base / "code"), "file://%s\"" % code))
+        shutil.rmtree(self.root / "mirrors")
+        sync(self.root)
+        with Session(self.cfg, ["person:mara"]) as m:
+            self.assertEqual(links.tally(m, VAULT)["anchors that drifted"], 1)
+            self.assertTrue(all(memory.standing(l) for l in m.note(VAULT, "decisions/overview.md")["lines"]))
+        self.refused("does not hold", self.finding(text="The overview still reads anchors"))
+
+
+if __name__ == "__main__":
+    unittest.main()

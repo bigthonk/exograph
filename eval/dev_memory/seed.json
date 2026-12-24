@@ -1,0 +1,13 @@
+{
+ "note": "atlas/walkthrough.md",
+ "title": "Atlas walkthrough notes",
+ "source": "atlas-walkthrough.md",
+ "lines": [
+  {"at": "m1", "category": "decision", "text": "Atlas draws a repository as a reef when the caller's notes anchor to it"},
+  {"at": "m2", "category": "fact", "text": "buildWorld lays out the overview from the readable vaults, their counts and the reefs"},
+  {"at": "m3", "category": "fact", "text": "The server sends `reefs` with the overview"},
+  {"at": "m4", "category": "fact", "text": "PAGE_NOTES caps a page of a vault at 200 notes"},
+  {"at": "m5", "category": "fact", "text": "The as-of day comes from scrub.ts"},
+  {"at": "m6", "category": "fact", "text": "Search opens over the map"}
+ ]
+}

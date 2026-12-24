@@ -31,3 +31,6 @@ demo/as-*/.mcp.json
 
 # the local cargo check of the Rattle sources
 /rattle/rust/target
+
+# the local opt-in to development memory: it names a private folder (examples/dev-memory)
+/.exograph-dev.json

@@ -1,0 +1,195 @@
+"""What both commands share: the local opt-in file, a session with the server, and how a
+line's own words are told apart from its anchors, links and stamps."""
+import json
+from pathlib import Path
+import re
+import shutil
+import sys
+import threading
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "eval"))
+import mcp  # noqa: E402
+
+CONFIG = ".exograph-dev.json"
+KEYS = {"project", "root", "person", "agent", "vault", "capture", "binary"}
+PAGE = 50
+PAGES = 40
+ANSWER = 60     # seconds before a server that does not answer is stopped
+REVIEWS = "reviews/code-links.md"
+WHOLE_COMMIT = re.compile("[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+class Stop(Exception):
+    """The command cannot go on. It has written nothing."""
+
+
+def load(path=None):
+    """The local opt-in. No file means that nobody opted in."""
+    path = Path(path) if path else REPO / CONFIG
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise Stop("This checkout has no %s, so development memory is off." % CONFIG) from None
+    except (OSError, ValueError) as why:
+        raise Stop("%s cannot be read: %s" % (path.name, why)) from None
+    if not isinstance(config, dict) or set(config) - KEYS or not all(isinstance(v, str) for v in config.values()):
+        raise Stop("%s takes only these keys, each a string: %s" % (path.name, ", ".join(sorted(KEYS))))
+    for key, form in (("project", r"[^\s/]+(/[^\s/]+)+"), ("root", r"/.+"), ("person", r"person:[a-z0-9][a-z0-9-]*"),
+                      ("agent", r"agent:[a-z0-9][a-z0-9-]*")):
+        if not re.fullmatch(form, config.get(key, "")):
+            raise Stop("%s needs %s (see examples/dev-memory/README.md)" % (path.name, key))
+    config.setdefault("vault", config["person"].replace(":", "/"))
+    if config.setdefault("capture", "off") not in ("off", "ask"):
+        raise Stop('capture is "off" or "ask". Nothing is ever written unasked.')
+    return config
+
+
+def private(vault):
+    return vault.startswith(("person/", "agent/"))
+
+
+class Session:
+    """One `exograph serve`, as the person or as their agent."""
+
+    def __init__(self, config, chain):
+        binary = config.get("binary") or shutil.which("exograph")
+        if not binary or not shutil.which(binary):
+            raise Stop("exograph was not found. Name it as binary in %s." % CONFIG)
+        self.config, self.chain, self.repo = config, chain, config["project"]
+        self.server = mcp.Server(binary, config["root"],
+                                 ["--as", chain[-1]] + [x for who in chain[:-1] for x in ("--for", who)])
+
+    def __enter__(self):
+        try:
+            self.guarded(self.server.handshake, "exograph-dev-memory", "1")
+            me = self.must("status", repo=None)["server"]
+            if me["chain"] != self.chain:
+                raise Stop("The server knows this session as %s, not %s."
+                           % (" > ".join(me["chain"]), " > ".join(self.chain)))
+            self.write_vaults = me["write_vaults"]
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        self.server.close()
+        self.server.proc.stdout.close()
+
+    def guarded(self, ask, *args):
+        timer = threading.Timer(ANSWER, self.server.proc.kill)
+        timer.start()
+        try:
+            return ask(*args)
+        except (RuntimeError, OSError, ValueError):
+            raise Stop("The server did not answer. Does it start with this root and identity?") from None
+        finally:
+            timer.cancel()
+
+    def call(self, tool, **args):
+        ok, body, _ = self.guarded(self.server.call, tool, {k: v for k, v in args.items() if v is not None})
+        return ok, body
+
+    def must(self, tool, **args):
+        ok, body = self.call(tool, **args)
+        if not ok:
+            raise Stop("%s: %s" % (tool, body["error"]["message"]))
+        return body
+
+    def found(self, tool, **args):
+        """The answer, or None for what does not exist or may not be read: the server does
+        not say which, and neither does this."""
+        ok, body = self.call(tool, **args)
+        if not ok and body["error"]["code"] == "not_found":
+            return None
+        if not ok:
+            raise Stop("%s: %s" % (tool, body["error"]["message"]))
+        return body
+
+    def writable(self, vault):
+        if vault not in self.write_vaults:
+            raise Stop("%s is not a vault this session can write to." % vault)
+
+    def head(self):
+        """The commit the project is indexed at."""
+        for repo in self.must("status", verbosity="detailed")["repos"]:
+            if repo["repo"] == self.repo and repo.get("indexed"):
+                return repo["indexed"]
+        raise Stop("%s is not indexed in this memory." % self.repo)
+
+    def pages(self, tool, key, **args):
+        """Every item, or a stop: half a list must not pass for all of it."""
+        items = []
+        for _ in range(PAGES):
+            body = self.must(tool, limit=PAGE, **args)
+            if any(body.get(k) for k in ("partial", "unindexed", "skipped", "cut")) or any(i.get("cut") for i in body[key]):
+                raise Stop("The server could not show everything. Try again, or narrow it.")
+            items += body[key]
+            if not body["more"]:
+                return items, body
+            args["cursor"] = body["cursor"]
+        raise Stop("There is more to read than this looks at.")
+
+    def note(self, vault, path):
+        """A whole note: checksum, text by line, typed lines. None when there is none."""
+        body, text, lines, span = None, [], [], None
+        while True:
+            last, body = body, self.found("read", vault=vault, note=path, lines=span, verbosity="detailed")
+            if body is None and last is None:
+                return None
+            if body is None or body.get("cut") or (last and last["loc"]["checksum"] != body["loc"]["checksum"]):
+                raise Stop("%s changed or came shortened while it was read. Try again." % path)
+            text += body["text"].splitlines()
+            lines += [dict(line, text=None) for line in body.get("lines") or []]
+            if not body["truncated"]:
+                break
+            span = body["next"]
+        for line in lines:
+            line["text"] = text[line["loc"]["lines"][0] - 1]
+        return {"path": body["loc"]["note"], "checksum": body["loc"]["checksum"], "text": text, "lines": lines}
+
+    def code(self, target, commit):
+        """What `path`, `path#symbol` or `path#L1-L9` holds at a commit, or None."""
+        first = body = self.found("read", anchor=self.anchor(target, commit), max_lines=2000, verbosity="detailed")
+        if body is None:
+            return None
+        text = body["text"]
+        while body["truncated"]:
+            body = self.must("read", repo=self.repo, path=first["loc"]["path"], as_of=commit,
+                             lines=body["next"], max_lines=2000)
+            text += body["text"]
+        return {"loc": first["loc"], "text": text, "cited_by": first.get("cited_by") or []}
+
+    def anchor(self, target, commit):
+        return "code://%s/%s@%s" % (self.repo, target, commit)
+
+
+def squeeze(text):
+    return " ".join(text.split())
+
+
+STAMP = re.compile(r" #(?:stated|inferred|hunch)(?= \(by:| src:| \(|$)")
+
+
+def claim(line):
+    """A line's own words: no category, label, stamp, citation, anchor or pointer."""
+    text = re.sub(r"^\s*- \[[^\]]+\]\s*(@effective\S*\s*)?", "", line)
+    text = STAMP.split(text)[0]
+    text = re.sub(r"code://\S+|;? ?replaces \[\[[^\]]*\]\]|see https://\S+", " ", text)
+    text = re.sub(r"\[\[[^\]]*#\^[0-9a-f]{12}\]\]", " ", text)
+    return squeeze(text).rstrip(" .;,")
+
+
+def standing(line):
+    """Whether no later line has replaced this one."""
+    return not line.get("superseded_by")
+
+
+def place(loc):
+    return "%s / %s:%d ^%s" % (loc["vault"], loc["note"], loc["lines"][0], loc["line_id"])
+
+
+def shown(text):
+    """Text of the memory or the code, safe to print to a terminal."""
+    return "".join(c if c.isprintable() or c in "\n\t" else "\N{REPLACEMENT CHARACTER}" for c in text)
