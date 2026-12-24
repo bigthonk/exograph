@@ -12,7 +12,7 @@ A change under `site/` on `main` goes live at <https://exograph.ai/> by itself.
 | Merge into `main` | The same, then the export is published and the live site is checked. |
 | By hand on `main`: Actions, "Site", "Run workflow" | The same as a merge. With "Build and check only", or on another branch, nothing is published. |
 
-GitHub looks at the first 300 changed files of a push to decide whether it touches
+GitHub looks at the first 3,000 changed files of a push to decide whether it touches
 `site/`. After a merge larger than that, run the workflow by hand.
 
 **The export** holds the files of one commit's `site/`. READMEs, tests (`*.test.*`,
