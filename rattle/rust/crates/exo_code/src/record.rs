@@ -17,7 +17,9 @@ pub struct Options {
 }
 
 impl Options {
-    pub const DEFAULT: Options = Options { max_text_bytes: DEFAULT_MAX_TEXT_BYTES };
+    pub const DEFAULT: Options = Options {
+        max_text_bytes: DEFAULT_MAX_TEXT_BYTES,
+    };
 }
 
 /// Whether a content is text, and if not, why (the reference's `TextSkip`, first
@@ -268,7 +270,11 @@ pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record {
     if let Some(lang) = how.lang {
         match exo_syntax::extract(lang.name(), bytes) {
             Ok(extracted) => {
-                record.meta.parse = if extracted.partial { Parse::Partial } else { Parse::Ok };
+                record.meta.parse = if extracted.partial {
+                    Parse::Partial
+                } else {
+                    Parse::Ok
+                };
                 for sym in extracted.syms {
                     record.syms.push(sym_fact(sym));
                 }

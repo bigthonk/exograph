@@ -39,7 +39,12 @@ pub enum LinkSubject {
 
 /// The location an anchor names, as one end of a link. An anchor whose commit is not
 /// known in full has no location, only its repository.
-fn anchor_end(repo: &str, path: &str, fragment: Option<&Fragment>, commit: Option<String>) -> LinkEnd {
+fn anchor_end(
+    repo: &str,
+    path: &str,
+    fragment: Option<&Fragment>,
+    commit: Option<String>,
+) -> LinkEnd {
     let commit = match commit {
         Some(commit) => commit,
         None => return LinkEnd::Repo(repo.to_string()),
@@ -282,7 +287,16 @@ fn anchor_link(gate: &Gate<'_>, note: &VNote<'_>, row: &LinkRow, detailed: bool)
         fragment.as_ref(),
         full_commit(gate.str(row.commit)),
     );
-    link(gate, LinkKind::Anchor, note, row.line, to, None, Some(row), detailed)
+    link(
+        gate,
+        LinkKind::Anchor,
+        note,
+        row.line,
+        to,
+        None,
+        Some(row),
+        detailed,
+    )
 }
 
 /// The anchor of an anchor edge whose commit is not written in full: an abbreviation,
@@ -315,7 +329,12 @@ pub fn pin_anchor(link: &mut Link, commit: &str) {
                 Some(text) => Some(Fragment::from_text(text)),
                 None => None,
             };
-            anchor_end(&anchor.repo, &anchor.path, fragment.as_ref(), Some(commit.to_string()))
+            anchor_end(
+                &anchor.repo,
+                &anchor.path,
+                fragment.as_ref(),
+                Some(commit.to_string()),
+            )
         }
         None => return,
     };
@@ -578,7 +597,14 @@ pub fn links(
             line_id,
         } => {
             let note = named(gate, vault.as_deref(), note)?;
-            links_of_note(gate, &note, line_id.as_deref(), outgoing, incoming, detailed)
+            links_of_note(
+                gate,
+                &note,
+                line_id.as_deref(),
+                outgoing,
+                incoming,
+                detailed,
+            )
         }
         LinkSubject::Code { repo, path, symbol } => Ok(code_links(
             gate,
@@ -748,7 +774,10 @@ pub fn link_groups(gate: &Gate<'_>, links: &[Link], group_by: &str) -> Result<Ve
 /// [`link_groups`] by `"drift"`: `states[i]` is the drift of the anchor of
 /// `links[i]`, `None` for a link that is no anchor. Keys are the contract's names
 /// (`none`, `changed`, `gone`, `unresolved`) and the empty key for the rest.
-pub fn link_groups_by_drift(links: &[Link], states: &[Option<crate::drift::DriftState>]) -> Vec<Group> {
+pub fn link_groups_by_drift(
+    links: &[Link],
+    states: &[Option<crate::drift::DriftState>],
+) -> Vec<Group> {
     crate::drift::groups_by_drift(links, states)
 }
 

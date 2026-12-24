@@ -2,10 +2,10 @@
 //! (`src/syntax/manifest.rs`), and text meant to break the readers.
 
 use super::manifest::{check, rows};
-use super::odd::{damage, Rng};
+use super::odd::{Rng, damage};
+use crate::MAX_FIELD_BYTES;
 use crate::gem::leading_strings;
 use crate::pypi::parse_requirement;
-use crate::MAX_FIELD_BYTES;
 
 #[test]
 fn pyproject_manifest() {
@@ -31,12 +31,40 @@ dev = ["pytest>=8", {include-group = "docs"}]
         "tools/pyproject.toml",
         text,
         &[
-            ("pypi", "requires", "setuptools", Some(">=61"), Some("build"), 2),
+            (
+                "pypi",
+                "requires",
+                "setuptools",
+                Some(">=61"),
+                Some("build"),
+                2,
+            ),
             ("pypi", "requires", "wheel", None, Some("build"), 2),
             ("pypi", "provides", "acme-tools", Some("0.1.0"), None, 5),
-            ("pypi", "requires", "acme-pricing", Some(">=0.1"), Some("runtime"), 8),
-            ("pypi", "requires", "requests", Some(">=2.0,<3"), Some("runtime"), 9),
-            ("pypi", "requires", "local-pkg", Some("@ file:///tmp/x"), Some("runtime"), 10),
+            (
+                "pypi",
+                "requires",
+                "acme-pricing",
+                Some(">=0.1"),
+                Some("runtime"),
+                8,
+            ),
+            (
+                "pypi",
+                "requires",
+                "requests",
+                Some(">=2.0,<3"),
+                Some("runtime"),
+                9,
+            ),
+            (
+                "pypi",
+                "requires",
+                "local-pkg",
+                Some("@ file:///tmp/x"),
+                Some("runtime"),
+                10,
+            ),
             ("pypi", "requires", "sphinx", None, Some("optional"), 14),
             ("pypi", "requires", "pytest", Some(">=8"), Some("dev"), 17),
         ],
@@ -62,8 +90,22 @@ pytest = "^8"
         text,
         &[
             ("pypi", "provides", "svc", Some("2.0.0"), None, 2),
-            ("pypi", "requires", "httpx", Some("^0.27"), Some("runtime"), 7),
-            ("pypi", "requires", "orjson", Some("^3"), Some("optional"), 8),
+            (
+                "pypi",
+                "requires",
+                "httpx",
+                Some("^0.27"),
+                Some("runtime"),
+                7,
+            ),
+            (
+                "pypi",
+                "requires",
+                "orjson",
+                Some("^3"),
+                Some("optional"),
+                8,
+            ),
             ("pypi", "requires", "pytest", Some("^8"), Some("dev"), 11),
         ],
     );
@@ -76,12 +118,30 @@ fn requirements_files() {
         "requirements.txt",
         text,
         &[
-            ("pypi", "requires", "flask", Some("==3.0.0"), Some("runtime"), 4),
-            ("pypi", "requires", "Requests", Some(">=2"), Some("runtime"), 5),
+            (
+                "pypi",
+                "requires",
+                "flask",
+                Some("==3.0.0"),
+                Some("runtime"),
+                4,
+            ),
+            (
+                "pypi",
+                "requires",
+                "Requests",
+                Some(">=2"),
+                Some("runtime"),
+                5,
+            ),
             ("pypi", "requires", "uvicorn", None, Some("runtime"), 9),
         ],
     );
-    check("requirements-dev.txt", "pytest\n", &[("pypi", "requires", "pytest", None, Some("dev"), 1)]);
+    check(
+        "requirements-dev.txt",
+        "pytest\n",
+        &[("pypi", "requires", "pytest", None, Some("dev"), 1)],
+    );
 }
 
 #[test]
@@ -92,7 +152,14 @@ fn setup_cfg_manifest() {
         text,
         &[
             ("pypi", "provides", "acme-legacy", None, None, 2),
-            ("pypi", "requires", "requests", Some(">=2"), Some("runtime"), 8),
+            (
+                "pypi",
+                "requires",
+                "requests",
+                Some(">=2"),
+                Some("runtime"),
+                8,
+            ),
             ("pypi", "requires", "click", None, Some("runtime"), 10),
             ("pypi", "requires", "wheel", None, Some("build"), 11),
             ("pypi", "requires", "pytest", None, Some("optional"), 15),
@@ -138,9 +205,30 @@ fn pom_manifest() {
         "pom.xml",
         text,
         &[
-            ("maven", "provides", "com.acme:pricing", Some("1.0.0"), None, 9),
-            ("maven", "requires", "com.acme:core", Some("${core.version}"), Some("runtime"), 17),
-            ("maven", "requires", "org.junit.jupiter:junit-jupiter", None, Some("dev"), 22),
+            (
+                "maven",
+                "provides",
+                "com.acme:pricing",
+                Some("1.0.0"),
+                None,
+                9,
+            ),
+            (
+                "maven",
+                "requires",
+                "com.acme:core",
+                Some("${core.version}"),
+                Some("runtime"),
+                17,
+            ),
+            (
+                "maven",
+                "requires",
+                "org.junit.jupiter:junit-jupiter",
+                None,
+                Some("dev"),
+                22,
+            ),
             ("maven", "requires", "a & b:opt", None, Some("optional"), 27),
         ],
     );
@@ -170,8 +258,22 @@ fn csproj_manifest() {
         text,
         &[
             ("nuget", "provides", "Acme.Pricing", Some("1.2.3"), None, 4),
-            ("nuget", "requires", "Newtonsoft.Json", Some("13.0.3"), Some("runtime"), 8),
-            ("nuget", "requires", "Acme.Core", Some("2.0.0"), Some("runtime"), 9),
+            (
+                "nuget",
+                "requires",
+                "Newtonsoft.Json",
+                Some("13.0.3"),
+                Some("runtime"),
+                8,
+            ),
+            (
+                "nuget",
+                "requires",
+                "Acme.Core",
+                Some("2.0.0"),
+                Some("runtime"),
+                9,
+            ),
             ("nuget", "requires", "NoVersion", None, Some("runtime"), 12),
         ],
     );
@@ -184,10 +286,24 @@ fn gemfile_manifest() {
         "Gemfile",
         text,
         &[
-            ("gem", "requires", "rails", Some("~> 7.1, >= 7.1.2"), Some("runtime"), 3),
+            (
+                "gem",
+                "requires",
+                "rails",
+                Some("~> 7.1, >= 7.1.2"),
+                Some("runtime"),
+                3,
+            ),
             ("gem", "requires", "pg", None, Some("runtime"), 4),
             ("gem", "requires", "debug", None, Some("dev"), 5),
-            ("gem", "requires", "rspec-rails", Some("~> 6.0"), Some("dev"), 8),
+            (
+                "gem",
+                "requires",
+                "rspec-rails",
+                Some("~> 6.0"),
+                Some("dev"),
+                8,
+            ),
             ("gem", "requires", "puma", None, Some("runtime"), 12),
         ],
     );
@@ -201,13 +317,31 @@ fn gemspec_manifest() {
         text,
         &[
             ("gem", "provides", "acme-pricing", None, None, 2),
-            ("gem", "requires", "faraday", Some("~> 2.0"), Some("runtime"), 4),
+            (
+                "gem",
+                "requires",
+                "faraday",
+                Some("~> 2.0"),
+                Some("runtime"),
+                4,
+            ),
             ("gem", "requires", "json", None, Some("runtime"), 5),
-            ("gem", "requires", "rspec", Some("~> 3.0, >= 3.1"), Some("dev"), 6),
+            (
+                "gem",
+                "requires",
+                "rspec",
+                Some("~> 3.0, >= 3.1"),
+                Some("dev"),
+                6,
+            ),
         ],
     );
     let text = "Gem::Specification.new do |s|\n  s.name = 'x'\n  s.version = '1.0'\nend\n";
-    check("x.gemspec", text, &[("gem", "provides", "x", Some("1.0"), None, 2)]);
+    check(
+        "x.gemspec",
+        text,
+        &[("gem", "provides", "x", Some("1.0"), None, 2)],
+    );
 }
 
 #[test]
@@ -218,11 +352,20 @@ fn broken_and_hostile_manifests_give_no_rows_and_no_panic() {
         ("pyproject.toml", deep_toml),
         ("pom.xml", deep_xml.clone()),
         ("a.csproj", deep_xml),
-        ("pyproject.toml", "[project]\ndependencies = \"not a list\"\n".to_string()),
-        ("pom.xml", "<project><dependencies><dependency><groupId>x".to_string()),
+        (
+            "pyproject.toml",
+            "[project]\ndependencies = \"not a list\"\n".to_string(),
+        ),
+        (
+            "pom.xml",
+            "<project><dependencies><dependency><groupId>x".to_string(),
+        ),
         ("pom.xml", "</project></x><<<>>>".to_string()),
         ("a.csproj", "<PackageReference Include=".to_string()),
-        ("a.csproj", "<PackageReference Include=\"x\" Version='1'".to_string()),
+        (
+            "a.csproj",
+            "<PackageReference Include=\"x\" Version='1'".to_string(),
+        ),
         ("Gemfile", "gem\ngem \"\nend\nend\nend\n".to_string()),
         ("x.gemspec", ".name = \n.add_dependency(".to_string()),
         ("setup.cfg", "[\n=\n  x\n".to_string()),
@@ -238,7 +381,11 @@ fn broken_and_hostile_manifests_give_no_rows_and_no_panic() {
 fn overlong_names_are_dropped() {
     let long = "x".repeat(MAX_FIELD_BYTES + 1);
     let text = format!("{long}==1\nok==1\n");
-    check("requirements.txt", &text, &[("pypi", "requires", "ok", Some("==1"), Some("runtime"), 2)]);
+    check(
+        "requirements.txt",
+        &text,
+        &[("pypi", "requires", "ok", Some("==1"), Some("runtime"), 2)],
+    );
 }
 
 #[test]
@@ -264,13 +411,31 @@ fn requirement_strings() {
 #[test]
 fn damaged_manifests_never_panic() {
     let seeds: [(&str, &str); 7] = [
-        ("pyproject.toml", "[project]\nname = \"a\"\nversion = \"1\"\ndependencies = [\"b>=1\", \"c\"]\n[tool.poetry.dependencies]\nd = { version = \"1\" }\n"),
+        (
+            "pyproject.toml",
+            "[project]\nname = \"a\"\nversion = \"1\"\ndependencies = [\"b>=1\", \"c\"]\n[tool.poetry.dependencies]\nd = { version = \"1\" }\n",
+        ),
         ("requirements.txt", "a==1\n-r x\nb[c]>=2 ; x\n"),
-        ("setup.cfg", "[metadata]\nname = a\n[options]\ninstall_requires =\n  b\n"),
-        ("pom.xml", "<project><groupId>g</groupId><artifactId>a</artifactId><dependencies><dependency><groupId>x</groupId><artifactId>y</artifactId></dependency></dependencies></project>"),
-        ("a.csproj", "<Project><PropertyGroup><PackageId>A</PackageId></PropertyGroup><ItemGroup><PackageReference Include=\"B\" Version=\"1\"/></ItemGroup></Project>"),
-        ("Gemfile", "group :test do\n  gem 'a', '1'\nend\ngem \"b\"\n"),
-        ("a.gemspec", "Gem::Specification.new do |s|\n  s.name = 'a'\n  s.add_dependency 'b', '1'\nend\n"),
+        (
+            "setup.cfg",
+            "[metadata]\nname = a\n[options]\ninstall_requires =\n  b\n",
+        ),
+        (
+            "pom.xml",
+            "<project><groupId>g</groupId><artifactId>a</artifactId><dependencies><dependency><groupId>x</groupId><artifactId>y</artifactId></dependency></dependencies></project>",
+        ),
+        (
+            "a.csproj",
+            "<Project><PropertyGroup><PackageId>A</PackageId></PropertyGroup><ItemGroup><PackageReference Include=\"B\" Version=\"1\"/></ItemGroup></Project>",
+        ),
+        (
+            "Gemfile",
+            "group :test do\n  gem 'a', '1'\nend\ngem \"b\"\n",
+        ),
+        (
+            "a.gemspec",
+            "Gem::Specification.new do |s|\n  s.name = 'a'\n  s.add_dependency 'b', '1'\nend\n",
+        ),
     ];
     let mut rng = Rng(0x5eed_2026);
     for (path, text) in seeds {
@@ -278,7 +443,10 @@ fn damaged_manifests_never_panic() {
             let damaged = damage(text, &mut rng);
             if let Ok(deps) = crate::manifest(path, damaged.as_bytes()) {
                 for dep in deps {
-                    assert!(!dep.package.is_empty() && dep.package.len() <= MAX_FIELD_BYTES, "{path}");
+                    assert!(
+                        !dep.package.is_empty() && dep.package.len() <= MAX_FIELD_BYTES,
+                        "{path}"
+                    );
                 }
             }
         }

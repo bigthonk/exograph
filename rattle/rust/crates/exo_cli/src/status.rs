@@ -101,7 +101,10 @@ pub fn repo_glob_match(pattern: &str, repo_id: &str) -> bool {
 /// The configured repositories a `Repos` argument selects, in ascending id order and
 /// without duplicates. `None` selects every configured repository. An entry without a
 /// `*` that names no configured repository is `not_found`.
-pub fn expand_repos(config: &Config, patterns: Option<&[String]>) -> Result<Vec<String>, ToolError> {
+pub fn expand_repos(
+    config: &Config,
+    patterns: Option<&[String]>,
+) -> Result<Vec<String>, ToolError> {
     let mut selected: Vec<String> = Vec::new();
     match patterns {
         None => {
@@ -118,7 +121,9 @@ pub fn expand_repos(config: &Config, patterns: Option<&[String]>) -> Result<Vec<
                     }
                 }
                 if selected.len() == before && !pattern.contains('*') {
-                    return Err(ToolError::not_found(&format!("no such repository: {pattern}")));
+                    return Err(ToolError::not_found(&format!(
+                        "no such repository: {pattern}"
+                    )));
                 }
             }
         }
@@ -194,7 +199,12 @@ pub fn writable_vaults(config: &Config, caller: Option<&Caller>) -> Vec<String> 
 /// the session's writes would be refused: no caller, or a chain that may not act.
 fn author_json(config: &Config, session: &Session<'_>) -> Result<Option<Value>, ToolError> {
     let write_config = config.write_config();
-    let author = match exo_write::authors::session_author(&write_config, session.caller, None, session.client) {
+    let author = match exo_write::authors::session_author(
+        &write_config,
+        session.caller,
+        None,
+        session.client,
+    ) {
         Ok(author) => author,
         Err(e) => {
             if e.code() == "refused" {
@@ -278,7 +288,10 @@ pub fn status(
     }
     let mut server = server
         .field("vaults", strings(&readable_vaults(config, session.caller)))
-        .field("write_vaults", strings(&writable_vaults(config, session.caller)));
+        .field(
+            "write_vaults",
+            strings(&writable_vaults(config, session.caller)),
+        );
     if let Some(why) = session.config_error {
         server = server.field("config_error", why);
     }
@@ -295,7 +308,13 @@ pub fn status(
         .field("defects", 0u64)
         .field("drifted", 0u64)
         .field("rejected_authors", 0u64)
-        .field("skipped", ObjectBuilder::new().field("oversize", 0u64).field("unreadable", 0u64).build())
+        .field(
+            "skipped",
+            ObjectBuilder::new()
+                .field("oversize", 0u64)
+                .field("unreadable", 0u64)
+                .build(),
+        )
         .build();
 
     let mut out = ObjectBuilder::new()

@@ -42,15 +42,24 @@ fn accessors_return_none_for_other_types() {
 #[test]
 fn number_views() {
     let small = Number::from(7i64);
-    assert_eq!((small.as_i64(), small.as_u64(), small.as_f64()), (Some(7), Some(7), 7.0));
+    assert_eq!(
+        (small.as_i64(), small.as_u64(), small.as_f64()),
+        (Some(7), Some(7), 7.0)
+    );
     assert!(small.is_i64() && small.is_u64() && !small.is_f64());
     let negative = Number::from(-7i64);
-    assert_eq!((negative.as_i64(), negative.as_u64(), negative.as_f64()), (Some(-7), None, -7.0));
+    assert_eq!(
+        (negative.as_i64(), negative.as_u64(), negative.as_f64()),
+        (Some(-7), None, -7.0)
+    );
     let large = Number::from(u64::MAX);
     assert_eq!((large.as_i64(), large.as_u64()), (None, Some(u64::MAX)));
     assert_eq!(large.as_f64(), 18446744073709551616.0);
     let float = Number::from_f64(2.0).unwrap();
-    assert_eq!((float.as_i64(), float.as_u64(), float.as_f64()), (None, None, 2.0));
+    assert_eq!(
+        (float.as_i64(), float.as_u64(), float.as_f64()),
+        (None, None, 2.0)
+    );
     assert!(float.is_f64());
     // The same integer is the same number, however it was made.
     assert_eq!(Number::from(1i64), Number::from(1u64));
@@ -89,7 +98,8 @@ fn index_gives_null_for_anything_missing() {
 
 #[test]
 fn pointers() {
-    let value = ok(r#"{"a":{"b":[10,20,{"c":"d"}]},"":1,"x/y":2,"m~n":3,"~1":4," ":5,"01":6,"arr":[[7]]}"#);
+    let value =
+        ok(r#"{"a":{"b":[10,20,{"c":"d"}]},"":1,"x/y":2,"m~n":3,"~1":4," ":5,"01":6,"arr":[[7]]}"#);
     assert_eq!(value.pointer(""), Some(&value));
     assert_eq!(value.pointer("/a/b/0"), Some(&Value::from(10)));
     assert_eq!(value.pointer("/a/b/2/c").and_then(Value::as_str), Some("d"));
@@ -130,11 +140,18 @@ fn pointer_mut_edits_in_place() {
 #[test]
 fn mutable_access() {
     let mut value = ok(r#"{"hits":[1,2,3],"more":false}"#);
-    value.get_mut("hits").and_then(Value::as_array_mut).unwrap().truncate(1);
+    value
+        .get_mut("hits")
+        .and_then(Value::as_array_mut)
+        .unwrap()
+        .truncate(1);
     value.as_object_mut().unwrap().insert("cut", true);
     *value.get_mut("more").unwrap() = Value::from(true);
     *value.get_mut("hits").unwrap().at_mut(0).unwrap() = Value::from("one");
-    assert_eq!(value.to_string(), r#"{"hits":["one"],"more":true,"cut":true}"#);
+    assert_eq!(
+        value.to_string(),
+        r#"{"hits":["one"],"more":true,"cut":true}"#
+    );
     assert!(Value::Null.get_mut("a").is_none());
     assert!(Value::Null.at_mut(0).is_none());
     assert!(Value::Null.as_array_mut().is_none() && Value::Null.as_object_mut().is_none());
@@ -156,7 +173,10 @@ fn map_insert_get_remove() {
     *map.get_mut("a").unwrap() = Value::from(false);
     assert_eq!(map.remove("b"), Some(Value::from(2)));
     assert_eq!(map.remove("b"), None);
-    assert_eq!(Value::Object(map.clone()).to_string(), r#"{"a":false,"c":null}"#);
+    assert_eq!(
+        Value::Object(map.clone()).to_string(),
+        r#"{"a":false,"c":null}"#
+    );
     let pairs: Vec<(&str, &Value)> = map.iter().collect();
     assert_eq!(pairs, [("a", &Value::from(false)), ("c", &Value::Null)]);
     let mut seen = Vec::new();
@@ -185,7 +205,10 @@ fn map_from_entries_drops_repeats() {
 
 #[test]
 fn map_equality_ignores_order() {
-    assert_eq!(ok(r#"{"a":1,"b":[{"x":1,"y":2}]}"#), ok(r#"{"b":[{"y":2,"x":1}],"a":1}"#));
+    assert_eq!(
+        ok(r#"{"a":1,"b":[{"x":1,"y":2}]}"#),
+        ok(r#"{"b":[{"y":2,"x":1}],"a":1}"#)
+    );
     assert_ne!(ok(r#"{"a":1,"b":2}"#), ok(r#"{"a":1,"b":3}"#));
     assert_ne!(ok(r#"{"a":1,"b":2}"#), ok(r#"{"a":1,"c":2}"#));
     assert_ne!(ok(r#"{"a":1}"#), ok(r#"{"a":1,"b":2}"#));
@@ -197,7 +220,10 @@ fn map_equality_ignores_order() {
 fn sorting_keys() {
     let mut value = ok(r#"{"b":1,"a":{"z":[{"y":1,"x":2}],"k":"v"},"B":0,"aa":0,"":0}"#);
     value.sort_all_keys();
-    assert_eq!(value.to_string(), r#"{"":0,"B":0,"a":{"k":"v","z":[{"x":2,"y":1}]},"aa":0,"b":1}"#);
+    assert_eq!(
+        value.to_string(),
+        r#"{"":0,"B":0,"a":{"k":"v","z":[{"x":2,"y":1}]},"aa":0,"b":1}"#
+    );
     let mut map = Map::new();
     map.insert("\u{e9}", 1);
     map.insert("z", 2);
@@ -211,7 +237,10 @@ fn unknown_keys() {
     let value = ok(r#"{"query":"x","limit":3,"verbose":true}"#);
     let map = value.as_object().unwrap();
     assert_eq!(map.unknown_key(&["query", "limit"]), Some("verbose"));
-    assert_eq!(map.unknown_key(&["query", "limit", "verbose", "extra"]), None);
+    assert_eq!(
+        map.unknown_key(&["query", "limit", "verbose", "extra"]),
+        None
+    );
     assert_eq!(map.unknown_key(&[]), Some("query"));
 }
 
@@ -227,7 +256,10 @@ fn builder() {
         .field_if(true, "more", false)
         .field("path", "b.rs")
         .build();
-    assert_eq!(value.to_string(), r#"{"path":"b.rs","lines":[1,20],"status":"A","lag_seconds":null,"more":false}"#);
+    assert_eq!(
+        value.to_string(),
+        r#"{"path":"b.rs","lines":[1,20],"status":"A","lag_seconds":null,"more":false}"#
+    );
     assert_eq!(ObjectBuilder::new().build().to_string(), "{}");
     assert_eq!(ObjectBuilder::new().field("a", 1).into_map().len(), 1);
 }
@@ -262,15 +294,36 @@ fn typed_field_errors() {
     let value = ok(r#"{"s":"x","i":-3,"f":1.5,"n":null}"#);
     let map = value.as_object().unwrap();
     let missing = map.req_str("gone").unwrap_err();
-    assert_eq!(missing, FieldError { field: "gone".to_string(), expected: "string", found: None });
+    assert_eq!(
+        missing,
+        FieldError {
+            field: "gone".to_string(),
+            expected: "string",
+            found: None
+        }
+    );
     assert_eq!(missing.to_string(), "missing field `gone`");
     let wrong = map.req_str("i").unwrap_err();
-    assert_eq!(wrong.to_string(), "field `i`: expected string, found number");
+    assert_eq!(
+        wrong.to_string(),
+        "field `i`: expected string, found number"
+    );
     assert_eq!(map.opt_bool("s").unwrap_err().found, Some("string"));
-    assert_eq!(map.req_u64("i").unwrap_err().expected, "non-negative integer");
+    assert_eq!(
+        map.req_u64("i").unwrap_err().expected,
+        "non-negative integer"
+    );
     assert_eq!(map.req_i64("f").unwrap_err().expected, "integer");
-    assert_eq!(map.req_str("n").unwrap_err().to_string(), "field `n`: expected string, found null");
-    assert_eq!(map.req("gone").unwrap_err().to_string(), "missing field `gone`");
-    assert!(map.req_array("s").is_err() && map.req_object("s").is_err() && map.req_bool("s").is_err());
+    assert_eq!(
+        map.req_str("n").unwrap_err().to_string(),
+        "field `n`: expected string, found null"
+    );
+    assert_eq!(
+        map.req("gone").unwrap_err().to_string(),
+        "missing field `gone`"
+    );
+    assert!(
+        map.req_array("s").is_err() && map.req_object("s").is_err() && map.req_bool("s").is_err()
+    );
     assert!(map.req_f64("s").is_err());
 }

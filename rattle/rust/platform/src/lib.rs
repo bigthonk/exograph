@@ -35,10 +35,16 @@ pub struct Programs;
 
 impl Runner for Programs {
     fn run(&mut self, program: &Path, args: &[OsString]) -> std::result::Result<RunOutput, String> {
-        match Command::new(program).args(args).stdin(Stdio::null()).output() {
-            Ok(output) => {
-                Ok(RunOutput { success: output.status.success(), stdout: output.stdout, stderr: output.stderr })
-            }
+        match Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+        {
+            Ok(output) => Ok(RunOutput {
+                success: output.status.success(),
+                stdout: output.stdout,
+                stderr: output.stderr,
+            }),
             Err(e) => Err(e.to_string()),
         }
     }
@@ -53,7 +59,11 @@ impl Runner for Programs {
 }
 
 fn open_browser(page: &Path) -> std::io::Result<()> {
-    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
     let mut child = Command::new(opener)
         .arg(page)
         .stdin(Stdio::null())
@@ -149,16 +159,41 @@ mod tests {
     fn a_program_is_run_with_its_arguments_and_no_input() {
         let ran = Programs.run(
             Path::new("/bin/sh"),
-            &["-c", "cat; printf '%s|' \"$@\"; echo said >&2", "sh", "a b", "", "'c'"].map(OsString::from),
+            &[
+                "-c",
+                "cat; printf '%s|' \"$@\"; echo said >&2",
+                "sh",
+                "a b",
+                "",
+                "'c'",
+            ]
+            .map(OsString::from),
         );
-        assert_eq!(ran, Ok(RunOutput { success: true, stdout: b"a b||'c'|".to_vec(), stderr: b"said\n".to_vec() }));
+        assert_eq!(
+            ran,
+            Ok(RunOutput {
+                success: true,
+                stdout: b"a b||'c'|".to_vec(),
+                stderr: b"said\n".to_vec()
+            })
+        );
     }
 
     #[test]
     fn a_failure_and_a_program_that_cannot_start_are_told_apart() {
-        assert_eq!(sh("echo no >&2; exit 3"), Ok(RunOutput { success: false, stdout: Vec::new(), stderr: b"no\n".to_vec() }));
+        assert_eq!(
+            sh("echo no >&2; exit 3"),
+            Ok(RunOutput {
+                success: false,
+                stdout: Vec::new(),
+                stderr: b"no\n".to_vec()
+            })
+        );
         let missing = Programs.run(Path::new("/nonexistent/claude"), &[]);
-        assert_eq!(missing, Err("No such file or directory (os error 2)".to_string()));
+        assert_eq!(
+            missing,
+            Err("No such file or directory (os error 2)".to_string())
+        );
     }
 
     /// More than a pipe holds on both streams at once does not block the program.

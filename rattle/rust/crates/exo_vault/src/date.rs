@@ -274,7 +274,10 @@ mod tests {
         }
         assert!(NoteDate::parse("2024-02-29").is_some());
         assert_eq!(NoteDate::parse("0000").unwrap().to_string(), "0000");
-        assert_eq!(NoteDate::parse("9999-12-31").unwrap().day_after(), "10000-01-01");
+        assert_eq!(
+            NoteDate::parse("9999-12-31").unwrap().day_after(),
+            "10000-01-01"
+        );
         assert_eq!(NoteDate::from_unix(1_796_076_845).to_string(), "2026-11-30");
         assert_eq!(NoteDate::from_unix(-1).to_string(), "1969-12-31");
         assert!(

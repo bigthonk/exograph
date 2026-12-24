@@ -11,7 +11,11 @@ fn run(input: &[u8]) -> (String, String, End) {
     let mut log = Vec::new();
     let mut tools = stub();
     let end = serve(input, &mut out, &mut log, server(), None, &mut tools);
-    (String::from_utf8(out).unwrap(), String::from_utf8(log).unwrap(), end)
+    (
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(log).unwrap(),
+        end,
+    )
 }
 
 #[test]
@@ -25,7 +29,9 @@ fn a_client_speaks_mcp_over_lines() {
     let (out, log, end) = run(input.as_bytes());
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 3);
-    assert!(lines[0].starts_with(r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-06-18""#));
+    assert!(
+        lines[0].starts_with(r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-06-18""#)
+    );
     assert_eq!(lines[1], r#"{"jsonrpc":"2.0","id":1,"result":{}}"#);
     assert!(lines[2].contains(r#""isError":true"#));
     assert!(out.ends_with('\n') && !out.contains('\r'));
@@ -35,9 +41,16 @@ fn a_client_speaks_mcp_over_lines() {
 
 #[test]
 fn a_client_that_leaves_before_saying_anything_is_not_an_error() {
-    for input in [&b""[..], b"\n\n", b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"] {
+    for input in [
+        &b""[..],
+        b"\n\n",
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}",
+    ] {
         let (out, _, end) = run(input);
-        assert!(out.is_empty(), "a last line without its end is an unfinished message");
+        assert!(
+            out.is_empty(),
+            "a last line without its end is an unfinished message"
+        );
         assert!(matches!(end, End::Closed));
     }
 }
@@ -52,9 +65,15 @@ fn lines_that_are_not_messages() {
     let lines: Vec<&str> = out.lines().collect();
     let refusal = r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid request"}}"#;
     assert_eq!(lines.len(), 4, "{out}");
-    assert!(lines[0].contains("serverInfo"), "a byte order mark may start a line");
+    assert!(
+        lines[0].contains("serverInfo"),
+        "a byte order mark may start a line"
+    );
     assert_eq!(lines[1], refusal, "a batch");
-    assert_eq!(lines[2], refusal, "a value that is no message, whatever follows it");
+    assert_eq!(
+        lines[2], refusal,
+        "a value that is no message, whatever follows it"
+    );
     assert_eq!(lines[3], r#"{"jsonrpc":"2.0","id":4,"result":{}}"#);
     assert!(matches!(end, End::Closed));
 }
@@ -64,7 +83,10 @@ fn the_handshake_can_fail() {
     let (out, _, end) = run(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
     assert!(out.is_empty());
     match end {
-        End::Fatal(why) => assert_eq!(why, "the MCP handshake failed: expect initialized request, but received the notification \"notifications/initialized\""),
+        End::Fatal(why) => assert_eq!(
+            why,
+            "the MCP handshake failed: expect initialized request, but received the notification \"notifications/initialized\""
+        ),
         other => panic!("{other:?}"),
     }
 }
@@ -81,10 +103,24 @@ fn a_line_over_the_limit_is_dropped_whole() {
     let mut log = Vec::new();
     let mut tools = stub();
     // The limit counts the line end: a line of exactly the limit is read.
-    let end = serve_with(&input[..], &mut out, &mut log, server(), None, &mut tools, ping_len);
+    let end = serve_with(
+        &input[..],
+        &mut out,
+        &mut log,
+        server(),
+        None,
+        &mut tools,
+        ping_len,
+    );
     assert!(matches!(end, End::Closed));
-    assert_eq!(String::from_utf8(out).unwrap(), "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}\n");
-    assert_eq!(String::from_utf8(log).unwrap(), format!("an incoming line was longer than {ping_len} bytes and was dropped\n"));
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}\n"
+    );
+    assert_eq!(
+        String::from_utf8(log).unwrap(),
+        format!("an incoming line was longer than {ping_len} bytes and was dropped\n")
+    );
 }
 
 /// A reader that gives one byte at a time, then fails.
@@ -115,7 +151,13 @@ impl Read for Trickle<'_> {
 #[test]
 fn lines_come_out_whole_however_the_bytes_arrive() {
     let text = b"ab\n\ncdefgh\nijk\nlast";
-    let mut reader = LineReader::new(Trickle { bytes: text, fail: false }, 4);
+    let mut reader = LineReader::new(
+        Trickle {
+            bytes: text,
+            fail: false,
+        },
+        4,
+    );
     let mut seen = Vec::new();
     loop {
         match reader.next() {
@@ -126,11 +168,27 @@ fn lines_come_out_whole_however_the_bytes_arrive() {
         }
     }
     assert_eq!(seen, ["ab\n", "\n", "<too long>", "ijk\n"]);
-    let mut failing = LineReader::new(Trickle { bytes: b"a\nb", fail: true }, 10);
+    let mut failing = LineReader::new(
+        Trickle {
+            bytes: b"a\nb",
+            fail: true,
+        },
+        10,
+    );
     assert!(matches!(failing.next(), Line::Whole(_)));
     assert!(matches!(failing.next(), Line::Failed(_)));
     let mut tools = stub();
-    let end = serve(Trickle { bytes: b"\n", fail: true }, &mut Vec::new(), &mut Vec::new(), server(), None, &mut tools);
+    let end = serve(
+        Trickle {
+            bytes: b"\n",
+            fail: true,
+        },
+        &mut Vec::new(),
+        &mut Vec::new(),
+        server(),
+        None,
+        &mut tools,
+    );
     assert!(matches!(end, End::Io(_)));
 }
 
@@ -150,6 +208,13 @@ impl std::io::Write for Closed {
 fn a_reader_that_went_away_ends_the_server() {
     let mut tools = stub();
     let input = format!("{INIT}\n{INIT}\n");
-    let end = serve(input.as_bytes(), &mut Closed, &mut Vec::new(), server(), None, &mut tools);
+    let end = serve(
+        input.as_bytes(),
+        &mut Closed,
+        &mut Vec::new(),
+        server(),
+        None,
+        &mut tools,
+    );
     assert!(matches!(end, End::Io(_)));
 }

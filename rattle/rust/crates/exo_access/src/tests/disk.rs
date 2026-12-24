@@ -26,7 +26,10 @@ fn the_rules_hold_over_files() {
     run("issued", bodies::issued_token_authenticates);
     run("wrong", bodies::wrong_tokens_are_refused);
     run("secret", bodies::a_malformed_secret_names_no_credential);
-    run("version", bodies::another_version_or_a_bad_parent_is_refused);
+    run(
+        "version",
+        bodies::another_version_or_a_bad_parent_is_refused,
+    );
     run("state", bodies::the_state_of_a_child_follows_its_own_parent);
     run("issue", bodies::issue_checks_the_chain);
     run("exchange", bodies::exchange_adds_one_agent);
@@ -222,8 +225,24 @@ fn the_systems_random_source_fills_and_differs() {
     let tmp = TempRoot::new("os-random");
     let mut store = DirStore::new(tmp.dir());
     let org = small_org();
-    let one = issue(&mut store, &mut OsRandom, &org, chain("person:bob"), None, NOW).unwrap();
-    let two = issue(&mut store, &mut OsRandom, &org, chain("person:bob"), None, NOW).unwrap();
+    let one = issue(
+        &mut store,
+        &mut OsRandom,
+        &org,
+        chain("person:bob"),
+        None,
+        NOW,
+    )
+    .unwrap();
+    let two = issue(
+        &mut store,
+        &mut OsRandom,
+        &org,
+        chain("person:bob"),
+        None,
+        NOW,
+    )
+    .unwrap();
     assert_ne!(one.credential.id, two.credential.id);
     assert_ne!(one.token, two.token);
     assert!(authenticate(&store, &one.token, NOW).is_some());

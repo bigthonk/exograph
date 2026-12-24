@@ -45,11 +45,21 @@ pub(crate) fn serve<S: ToolSource, R: Runner, D: Shutdown>(
             ),
         ));
     }
-    let Platform { tools: source, runner, mut shutdown } = platform;
+    let Platform {
+        tools: source,
+        runner,
+        mut shutdown,
+    } = platform;
     shutdown.listen()?;
     let server = bind(port)?;
     let addr = server.local_addr();
-    let host = CliHost::new(&root.dir, &root.config, contract_catalog()?, source, StderrLog);
+    let host = CliHost::new(
+        &root.dir,
+        &root.config,
+        contract_catalog()?,
+        source,
+        StderrLog,
+    );
     let settings = Settings::contract(server_info(), addr.ip(), &[]);
     let hosted = Arc::new(Hosted::new(host, settings));
     let source = &hosted.host().source;
@@ -96,7 +106,11 @@ pub(crate) fn serve<S: ToolSource, R: Runner, D: Shutdown>(
 // Rattle's std has no process launcher. Cargo builds can use the platform opener.
 // The file name, never the secret, is passed to the process.
 #[cfg(feature = "browser")]
-fn open_browser(link: &str, opener: Option<BrowserOpener>, dir: &std::path::Path) -> Option<std::path::PathBuf> {
+fn open_browser(
+    link: &str,
+    opener: Option<BrowserOpener>,
+    dir: &std::path::Path,
+) -> Option<std::path::PathBuf> {
     use std::io::Write;
     let Some(opener) = opener else {
         StderrLog.line("this build cannot launch a browser; open the link above");
@@ -148,7 +162,11 @@ fn open_browser(link: &str, opener: Option<BrowserOpener>, dir: &std::path::Path
 }
 
 #[cfg(not(feature = "browser"))]
-fn open_browser(_link: &str, _opener: Option<BrowserOpener>, _dir: &std::path::Path) -> Option<std::path::PathBuf> {
+fn open_browser(
+    _link: &str,
+    _opener: Option<BrowserOpener>,
+    _dir: &std::path::Path,
+) -> Option<std::path::PathBuf> {
     StderrLog.line("this build cannot launch a browser; open the link above");
     None
 }

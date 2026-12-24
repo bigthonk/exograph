@@ -55,4 +55,7 @@ pub use hits::{
 pub use index::{BuildStats, CodeIndex, memory_index, text_batch};
 pub use matcher::{Matcher, SearchError, engine_config, regex_literal, required_literals};
 pub use needle::Needle;
-pub use repo::{DEFAULT_CACHE_BYTES, RepoError, RepoSearch, RepoSource, commit_inputs, open_repo, open_search, sync_text_dir};
+pub use repo::{
+    DEFAULT_CACHE_BYTES, RepoError, RepoSearch, RepoSource, commit_inputs, open_repo, open_search,
+    sync_text_dir,
+};

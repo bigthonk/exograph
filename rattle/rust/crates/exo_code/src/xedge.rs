@@ -61,7 +61,10 @@ fn is_proto_path(path: &str) -> bool {
 impl RepoFacts {
     /// The rows of the files of `inputs`, the tree of one commit.
     pub fn from_inputs(name: &str, inputs: &Inputs) -> RepoFacts {
-        let mut facts = RepoFacts { name: name.to_string(), ..RepoFacts::default() };
+        let mut facts = RepoFacts {
+            name: name.to_string(),
+            ..RepoFacts::default()
+        };
         // By path, bytewise, as SQLite orders text.
         let mut order: Vec<usize> = Vec::with_capacity(inputs.files.len());
         let mut i = 0;
@@ -69,7 +72,12 @@ impl RepoFacts {
             order.push(i);
             i += 1;
         }
-        order.sort_by(|a, b| inputs.files[*a].path.as_bytes().cmp(inputs.files[*b].path.as_bytes()));
+        order.sort_by(|a, b| {
+            inputs.files[*a]
+                .path
+                .as_bytes()
+                .cmp(inputs.files[*b].path.as_bytes())
+        });
         for at in order {
             let file = &inputs.files[at];
             let path = file.path.as_str();
@@ -98,16 +106,29 @@ impl RepoFacts {
             apis.sort_by_key(|a| a.local_id);
             for api in apis {
                 if api.role == "provides" {
-                    facts.apis.push((api.kind.clone(), api.name.clone(), path.to_string(), api.line.unwrap_or(0)));
+                    facts.apis.push((
+                        api.kind.clone(),
+                        api.name.clone(),
+                        path.to_string(),
+                        api.line.unwrap_or(0),
+                    ));
                 }
             }
             let mut refs: Vec<&exo_graph::RefFact> = blob.refs.iter().collect();
             refs.sort_by_key(|r| r.local_id);
             for reference in refs {
                 if reference.kind == "client_url" {
-                    facts.client_urls.push((reference.name.clone(), path.to_string(), reference.line));
+                    facts.client_urls.push((
+                        reference.name.clone(),
+                        path.to_string(),
+                        reference.line,
+                    ));
                 } else if proto && reference.kind == "import" {
-                    facts.proto_imports.push((reference.name.clone(), path.to_string(), reference.line));
+                    facts.proto_imports.push((
+                        reference.name.clone(),
+                        path.to_string(),
+                        reference.line,
+                    ));
                 }
             }
         }
@@ -234,7 +255,9 @@ pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge> {
             if role != "requires" {
                 continue;
             }
-            let Some(providers) = provided.get(&(ecosystem.clone(), package_key(ecosystem, package))) else {
+            let Some(providers) =
+                provided.get(&(ecosystem.clone(), package_key(ecosystem, package)))
+            else {
                 continue;
             };
             // A workspace that provides the package itself depends on its own copy.
@@ -250,7 +273,14 @@ pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge> {
             for (provider, name, dst_path, dst_line) in providers {
                 put(
                     &mut rows,
-                    (repo.name.clone(), repos[*provider].name.clone(), "package", name.to_string(), path.clone(), *line),
+                    (
+                        repo.name.clone(),
+                        repos[*provider].name.clone(),
+                        "package",
+                        name.to_string(),
+                        path.clone(),
+                        *line,
+                    ),
                     (dst_path.to_string(), *dst_line, "manifest", 1),
                 );
             }
@@ -309,7 +339,14 @@ pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge> {
                 for (provider, dst_path, dst_line) in providers {
                     put(
                         &mut rows,
-                        (repo.name.clone(), repos[*provider].name.clone(), "schema", method.to_string(), path.clone(), *line),
+                        (
+                            repo.name.clone(),
+                            repos[*provider].name.clone(),
+                            "schema",
+                            method.to_string(),
+                            path.clone(),
+                            *line,
+                        ),
                         (dst_path.to_string(), *dst_line, "proto", 2),
                     );
                 }
@@ -372,7 +409,14 @@ pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge> {
                 if allowed.contains(&provider) {
                     put(
                         &mut rows,
-                        (repo.name.clone(), repos[provider].name.clone(), "route", name.to_string(), path.clone(), *line),
+                        (
+                            repo.name.clone(),
+                            repos[provider].name.clone(),
+                            "route",
+                            name.to_string(),
+                            path.clone(),
+                            *line,
+                        ),
                         (dst_path.to_string(), dst_line, "route-literal", 4),
                     );
                 }
@@ -429,7 +473,14 @@ pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge> {
                     for (service, dst_line) in services {
                         put(
                             &mut rows,
-                            (repo.name.clone(), other.name.clone(), "schema", service.to_string(), path.clone(), *line),
+                            (
+                                repo.name.clone(),
+                                other.name.clone(),
+                                "schema",
+                                service.to_string(),
+                                path.clone(),
+                                *line,
+                            ),
                             (file.clone(), dst_line, "proto", 2),
                         );
                     }
@@ -440,7 +491,18 @@ pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge> {
 
     let mut out: Vec<XEdge> = Vec::with_capacity(rows.len());
     for ((src, dst, kind, name, src_path, src_line), (dst_path, dst_line, resolver, tier)) in rows {
-        out.push(XEdge { src, dst, kind, name, src_path, src_line, dst_path, dst_line, resolver, tier });
+        out.push(XEdge {
+            src,
+            dst,
+            kind,
+            name,
+            src_path,
+            src_line,
+            dst_path,
+            dst_line,
+            resolver,
+            tier,
+        });
     }
     out
 }

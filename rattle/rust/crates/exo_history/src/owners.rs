@@ -94,7 +94,11 @@ pub fn parse_codeowners(text: &str) -> Vec<OwnerLine> {
                 owners.push(owner.clone());
             }
         }
-        out.push(OwnerLine { line: number, pattern, owners });
+        out.push(OwnerLine {
+            line: number,
+            pattern,
+            owners,
+        });
     }
     out
 }
@@ -105,10 +109,18 @@ pub fn owner_rows(rules: &[OwnerLine]) -> Vec<OwnerRow> {
     let mut rows = Vec::new();
     for rule in rules {
         if rule.owners.is_empty() {
-            rows.push(OwnerRow { ord: rule.line, pattern: rule.pattern.clone(), owner: String::new() });
+            rows.push(OwnerRow {
+                ord: rule.line,
+                pattern: rule.pattern.clone(),
+                owner: String::new(),
+            });
         }
         for owner in &rule.owners {
-            rows.push(OwnerRow { ord: rule.line, pattern: rule.pattern.clone(), owner: owner.clone() });
+            rows.push(OwnerRow {
+                ord: rule.line,
+                pattern: rule.pattern.clone(),
+                owner: owner.clone(),
+            });
         }
     }
     rows
@@ -292,7 +304,13 @@ mod tests {
         );
         let got: Vec<(u32, &str, Vec<&str>)> = rules
             .iter()
-            .map(|r| (r.line, r.pattern.as_str(), r.owners.iter().map(String::as_str).collect()))
+            .map(|r| {
+                (
+                    r.line,
+                    r.pattern.as_str(),
+                    r.owners.iter().map(String::as_str).collect(),
+                )
+            })
             .collect();
         assert_eq!(
             got,
@@ -305,14 +323,19 @@ mod tests {
             ]
         );
         assert!(parse_codeowners("").is_empty());
-        assert!(parse_codeowners("\\\n\\ \n").len() <= 2, "a lone backslash does not panic");
+        assert!(
+            parse_codeowners("\\\n\\ \n").len() <= 2,
+            "a lone backslash does not panic"
+        );
     }
 
     #[test]
     fn owner_rows_are_one_per_owner_and_one_for_none() {
         let rules = parse_codeowners("*  @a @b\n/vendor/\n");
-        let rows: Vec<(u32, String, String)> =
-            owner_rows(&rules).into_iter().map(|r| (r.ord, r.pattern, r.owner)).collect();
+        let rows: Vec<(u32, String, String)> = owner_rows(&rules)
+            .into_iter()
+            .map(|r| (r.ord, r.pattern, r.owner))
+            .collect();
         assert_eq!(
             rows,
             [
@@ -339,17 +362,36 @@ mod tests {
         let owner = |path: &str| owners_of(&rules, path).join(",");
         assert_eq!(owner("README.md"), "@everyone");
         assert_eq!(owner("src/lib.rs"), "@rust");
-        assert_eq!(owner("docs/guide/a.md"), "@writers", "docs/* is direct children only");
+        assert_eq!(
+            owner("docs/guide/a.md"),
+            "@writers",
+            "docs/* is direct children only"
+        );
         assert_eq!(owner("docs/a.md"), "@docs-top");
-        assert_eq!(owner("x/apps/y/z.txt"), "@apps", "a bare directory name matches at any depth");
-        assert_eq!(owner("apps"), "@everyone", "apps/ names a directory, not a file");
+        assert_eq!(
+            owner("x/apps/y/z.txt"),
+            "@apps",
+            "a bare directory name matches at any depth"
+        );
+        assert_eq!(
+            owner("apps"),
+            "@everyone",
+            "apps/ names a directory, not a file"
+        );
         assert_eq!(owner("src/gen/a/b.rs"), "@gen");
         assert_eq!(owner("build/logs/x.txt"), "@logs");
         assert_eq!(owner("build/logs"), "@logs");
-        assert_eq!(owner("vendor/x.rs"), "", "a rule without owners takes them away");
+        assert_eq!(
+            owner("vendor/x.rs"),
+            "",
+            "a rule without owners takes them away"
+        );
         assert_eq!(owning_rule(&rules, "vendor/x.rs").map(|r| r.line), Some(8));
         assert_eq!(owner("deep/a b.md"), "@spaces");
         assert_eq!(owning_rule(&[], "a").map(|r| r.line), None);
-        assert_eq!(owners_of(&parse_codeowners("/only/ @x\n"), "other/file"), Vec::<String>::new());
+        assert_eq!(
+            owners_of(&parse_codeowners("/only/ @x\n"), "other/file"),
+            Vec::<String>::new()
+        );
     }
 }

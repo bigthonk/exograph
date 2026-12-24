@@ -68,7 +68,12 @@ impl Attempts {
     }
 
     pub fn with(limit: u32, window: Duration, capacity: usize) -> Attempts {
-        Attempts { windows: Vec::new(), limit, window, capacity }
+        Attempts {
+            windows: Vec::new(),
+            limit,
+            window,
+            capacity,
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -87,7 +92,11 @@ impl Attempts {
     pub fn blocked(&self, key: &str, now: Instant) -> Option<Duration> {
         let window = self.windows.get(self.find(key)?)?;
         let end = window.end(self.window);
-        if window.failures >= self.limit && now < end { Some(end.saturating_duration_since(now)) } else { None }
+        if window.failures >= self.limit && now < end {
+            Some(end.saturating_duration_since(now))
+        } else {
+            None
+        }
     }
 
     /// Counts one failure. True when this one reached the limit.
@@ -124,7 +133,11 @@ impl Attempts {
         let at = match self.find(key) {
             Some(at) => at,
             None => {
-                self.windows.push(Window { key: key.to_string(), start: now, failures: 0 });
+                self.windows.push(Window {
+                    key: key.to_string(),
+                    start: now,
+                    failures: 0,
+                });
                 self.windows.len().saturating_sub(1)
             }
         };
@@ -151,7 +164,8 @@ impl Attempts {
 
 /// A wait in whole seconds, rounded up, for `Retry-After`.
 pub fn whole_seconds(wait: Duration) -> u64 {
-    wait.as_secs().saturating_add(u64::from(wait.subsec_nanos() > 0))
+    wait.as_secs()
+        .saturating_add(u64::from(wait.subsec_nanos() > 0))
 }
 
 /// For each issued credential, when its live exchanged credentials expire.
@@ -167,7 +181,10 @@ impl Lines {
     }
 
     pub fn with_limit(limit: usize) -> Lines {
-        Lines { live: Vec::new(), limit }
+        Lines {
+            live: Vec::new(),
+            limit,
+        }
     }
 
     fn find(&self, top: &str) -> Option<usize> {
@@ -266,12 +283,18 @@ impl SessionCaps {
     /// to sessions, and one line may hold half of those.
     pub fn for_free_descriptors(free: usize) -> SessionCaps {
         let total = (free / 2 / DESCRIPTORS_PER_SESSION).clamp(2, MAX_SESSIONS);
-        SessionCaps { total, per_line: (total / 2).min(MAX_SESSIONS_PER_LINE) }
+        SessionCaps {
+            total,
+            per_line: (total / 2).min(MAX_SESSIONS_PER_LINE),
+        }
     }
 
     /// The contract's caps: 128 sessions, 32 for a line.
     pub fn contract() -> SessionCaps {
-        SessionCaps { total: MAX_SESSIONS, per_line: MAX_SESSIONS_PER_LINE }
+        SessionCaps {
+            total: MAX_SESSIONS,
+            per_line: MAX_SESSIONS_PER_LINE,
+        }
     }
 }
 
@@ -296,7 +319,9 @@ impl NoRoom {
                 "this credential, and those exchanged from the same issued credential, have {cap} sessions open (MCP sessions and the web UI's write sessions together), the most they may; end one (DELETE /mcp with its Mcp-Session-Id) or wait until one has had no request for five minutes"
             ),
             NoRoom::Server(cap) => {
-                format!("the server has {cap} sessions open (MCP sessions and the web UI's write sessions together), the most it serves at once; try again later")
+                format!(
+                    "the server has {cap} sessions open (MCP sessions and the web UI's write sessions together), the most it serves at once; try again later"
+                )
             }
         }
     }

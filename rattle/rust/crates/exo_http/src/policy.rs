@@ -18,7 +18,11 @@ pub fn bearer(head: &Head) -> Option<&str> {
     let space = value.find(' ')?;
     let scheme = value.get(..space)?;
     let token = value.get(space.saturating_add(1)..)?.trim();
-    if scheme.eq_ignore_ascii_case("bearer") && !token.is_empty() { Some(token) } else { None }
+    if scheme.eq_ignore_ascii_case("bearer") && !token.is_empty() {
+        Some(token)
+    } else {
+        None
+    }
 }
 
 /// The loopback names every hosted server answers to, whatever its flags.
@@ -44,7 +48,10 @@ impl AllowedHost {
 
     /// `ip`, on any port.
     pub fn ip(ip: IpAddr) -> AllowedHost {
-        AllowedHost { host: ip.to_string(), port: None }
+        AllowedHost {
+            host: ip.to_string(),
+            port: None,
+        }
     }
 
     /// As a `Host` header would write it: an IPv6 address in brackets, then the port.
@@ -88,7 +95,10 @@ pub fn split_authority(authority: &str) -> Option<AllowedHost> {
         }
     } else {
         match authority.find(':') {
-            Some(colon) => (authority.get(..colon)?, Some(authority.get(colon.saturating_add(1)..)?)),
+            Some(colon) => (
+                authority.get(..colon)?,
+                Some(authority.get(colon.saturating_add(1)..)?),
+            ),
             None => (authority, None),
         }
     };
@@ -102,7 +112,10 @@ pub fn split_authority(authority: &str) -> Option<AllowedHost> {
         None => None,
         Some(digits) => Some(parse_port(digits)?),
     };
-    Some(AllowedHost { host: host.to_ascii_lowercase(), port })
+    Some(AllowedHost {
+        host: host.to_ascii_lowercase(),
+        port,
+    })
 }
 
 fn all_bytes(text: &str, allowed: fn(u8) -> bool) -> bool {
@@ -146,7 +159,10 @@ fn parse_port(digits: &str) -> Option<u16> {
 pub fn hosts_served(local: IpAddr, extra: &[AllowedHost]) -> Vec<AllowedHost> {
     let mut hosts: Vec<AllowedHost> = Vec::new();
     for name in LOOPBACK_NAMES {
-        hosts.push(AllowedHost { host: name.to_string(), port: None });
+        hosts.push(AllowedHost {
+            host: name.to_string(),
+            port: None,
+        });
     }
     let bound = AllowedHost::ip(local);
     if !local.is_unspecified() && !hosts.contains(&bound) {
@@ -219,10 +235,14 @@ pub fn refused_host_or_origin(head: &Head, hosts: &[AllowedHost]) -> Option<Refu
 pub fn refused_host_or_foreign_origin(head: &Head, hosts: &[AllowedHost]) -> Option<Refusal> {
     if head.headers.count("origin") > 0 {
         let own = match (head.header("host"), head.header("origin")) {
-            (Some(host), Some(origin)) if head.headers.count("origin") == 1 && head.headers.count("host") == 1 => origin
-                .strip_prefix("http://")
-                .or_else(|| origin.strip_prefix("https://"))
-                .is_some_and(|authority| authority.eq_ignore_ascii_case(host)),
+            (Some(host), Some(origin))
+                if head.headers.count("origin") == 1 && head.headers.count("host") == 1 =>
+            {
+                origin
+                    .strip_prefix("http://")
+                    .or_else(|| origin.strip_prefix("https://"))
+                    .is_some_and(|authority| authority.eq_ignore_ascii_case(host))
+            }
             _ => false,
         };
         if !own {
@@ -244,7 +264,11 @@ fn refused_host(head: &Head, hosts: &[AllowedHost]) -> Option<Refusal> {
         Some(authority) => names_allowed_host(authority, hosts),
         None => true,
     };
-    if host_ok && target_ok { None } else { Some(Refusal::Host) }
+    if host_ok && target_ok {
+        None
+    } else {
+        Some(Refusal::Host)
+    }
 }
 
 /// Where a connection comes from, as the limits count it: the peer's address, an

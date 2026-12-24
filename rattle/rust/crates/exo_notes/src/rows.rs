@@ -1042,7 +1042,9 @@ impl Index {
     /// The rows of `obs` a write wrote, in (note, line) order.
     pub fn obs_of_write(&self, write: u32) -> &[u32] {
         let list = &self.obs_by_write;
-        let a = lower_bound_by(list.len(), |i| self.parts.obs[list[i] as usize].write < write);
+        let a = lower_bound_by(list.len(), |i| {
+            self.parts.obs[list[i] as usize].write < write
+        });
         let b = lower_bound_by(list.len(), |i| {
             self.parts.obs[list[i] as usize].write <= write
         });
@@ -1227,7 +1229,9 @@ impl Tables {
         let vault_of = |name: &str| -> Result<u32, String> {
             match vault_at.get(name) {
                 Some(i) => Ok(*i),
-                None => Err(format!("a row names the vault {name:?}, which is not listed")),
+                None => Err(format!(
+                    "a row names the vault {name:?}, which is not listed"
+                )),
             }
         };
 
@@ -1496,8 +1500,7 @@ impl Index {
                 actor: self.str(a.actor).to_string(),
                 chain: self.str(a.chain).to_string(),
                 owners: self.str(a.owners).to_string(),
-                identity_trust: identity_trust_of(a.identity_trust)
-                    .unwrap_or(IdentityTrust::Local),
+                identity_trust: identity_trust_of(a.identity_trust).unwrap_or(IdentityTrust::Local),
                 model: self.opt(a.model),
                 model_trust: trust_of(a.model_trust).unwrap_or(None),
                 harness: self.opt(a.harness),
