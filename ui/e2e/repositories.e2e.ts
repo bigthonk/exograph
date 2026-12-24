@@ -105,6 +105,54 @@ test('Search opens a code result at the matching line', async ({ page }) => {
   });
 });
 
+test('Search brings the code into view past a full page of results', async ({ page }) => {
+  const root = bareRoot('search-page', (at) => addRepository(at, { more: manyFiles(25) }));
+  await serving(root, [ALICE], async (alice) => {
+    await open(page, alice, '/search?q=part_&mode=literal&scope=code');
+    const hits = page.getByRole('list', { name: 'Search results' }).getByRole('link');
+    await expect(hits).toHaveCount(20);
+    const first = hits.first();
+    const reader = page.getByRole('complementary', { name: 'Code reader' });
+    const code = reader.locator('pre');
+
+    await first.click();
+    await expect(code).toContainText('pub fn part_');
+    await expect(code).toBeInViewport({ ratio: 1 });
+    await expect(reader).toBeFocused();
+
+    // Return to the same hit without closing the reader, this time on a phone.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await first.focus();
+    await expect(code).not.toBeInViewport();
+    await first.press('Enter');
+    await expect(code).toBeInViewport({ ratio: 1 });
+    await expect(reader).toBeFocused();
+    await reader.getByRole('button', { name: 'Close' }).press('Enter');
+    await expect(first).toBeFocused();
+    await expect(first).toBeInViewport();
+
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await expect(hits).toHaveCount(25);
+    const field = page.getByRole('textbox', { name: 'Search notes, code and history' });
+    await field.press('Enter');
+    await expect(code).toBeInViewport({ ratio: 1 });
+    await expect(reader).toBeFocused();
+    await reader.getByRole('button', { name: 'Close' }).click();
+    await expect(field).toBeFocused();
+
+    // A commit opens a diff taller than the window in the same reader.
+    await open(page, alice, '/search?q=shop&scope=commits');
+    await hits.getByText('Open the shop', { exact: true }).first().click();
+    await expect(code).toContainText('part_0024');
+    const top = await reader.evaluate(
+      (pane) =>
+        pane.getBoundingClientRect().top - (pane.closest('main')?.getBoundingClientRect().top ?? 0),
+    );
+    expect(top).toBeGreaterThanOrEqual(4);
+    expect(top).toBeLessThanOrEqual(24);
+  });
+});
+
 test.describe('exploring a repository on the Atlas', () => {
   test('with no note at all, it is found by name and read down to a symbol', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });

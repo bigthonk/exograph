@@ -1,7 +1,7 @@
 // Faceted search (design spec 8.2 and 13.3). The field carries data-search-field so /
 // focuses it. Facets live in the URL. Up, Down and Enter move and open hits.
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Link,
   NavigationType,
@@ -52,7 +52,7 @@ export default function SearchPage() {
   const state = useMemo(() => parseSearchParams(params), [params]);
   const [draft, setDraft] = useState(() => formatTypedQuery(state));
   const [cursor, setCursor] = useState(0);
-  const [reader, setReader] = useState<Hit | null>(null);
+  const [reader, setReader] = useState<{ hit: Hit; fromField: boolean } | null>(null);
   const address = params.toString();
   const { key, state: entry } = useLocation() as { key: string; state: unknown };
   const navigation = useNavigationType();
@@ -63,7 +63,10 @@ export default function SearchPage() {
   const search = useFacetedSearch(searching ? state : null);
   const hits = search.hits;
   const names = useNamesAmongAll(
-    useMemo(() => repositoriesIn(hits, search.result, reader), [hits, search.result, reader]),
+    useMemo(
+      () => repositoriesIn(hits, search.result, reader?.hit ?? null),
+      [hits, search.result, reader],
+    ),
     search.error !== undefined,
   );
   // A write made elsewhere while the results are open: the search is run again and the
@@ -122,18 +125,19 @@ export default function SearchPage() {
     };
   }, [draft, params, setParams, state]);
 
-  const openHit = (hit: Hit | undefined) => {
-    if (!hit) return;
-    if (isNoteLoc(hit.loc)) {
-      rememberNote({
-        vault: hit.loc.vault,
-        note: hit.loc.note,
-        title: hit.loc.note.split('/').pop()?.replace(/\.md$/i, '') ?? hit.loc.note,
-      });
-      return;
-    }
-    if (isReadableHit(hit)) setReader(hit);
-  };
+  // Move on each opening, even of the same hit, but never steal focus when a read finishes.
+  const focusReader = useCallback(
+    (pane: HTMLElement | null) => {
+      if (!pane || !reader) return;
+      pane.focus({ preventScroll: true });
+      pane.scrollIntoView({ block: 'start' });
+      return () => {
+        // Back can remove the reader without going through Close.
+        if (pane.contains(document.activeElement)) field.current?.focus();
+      };
+    },
+    [reader],
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -168,9 +172,9 @@ export default function SearchPage() {
           event.preventDefault();
           const link = document.getElementById(`${listId}-${String(focusedIndex)}`);
           link?.click();
-        } else if (!isNoteLoc(hit.loc)) {
+        } else if (isReadableHit(hit)) {
           event.preventDefault();
-          openHit(hit);
+          setReader({ hit, fromField: inField });
         }
       }
     };
@@ -299,7 +303,9 @@ export default function SearchPage() {
                 active={index === selected}
                 id={`${listId}-${String(index)}`}
                 names={names}
-                onOpenCode={setReader}
+                onOpenCode={(opened) => {
+                  setReader({ hit: opened, fromField: false });
+                }}
                 onOpenNote={(opened) => {
                   if (!isNoteLoc(opened.loc)) return;
                   rememberNote({
@@ -331,11 +337,21 @@ export default function SearchPage() {
 
       {reader ? (
         <CodeReader
-          key={JSON.stringify(reader.loc)}
-          hit={reader}
+          key={JSON.stringify(reader.hit.loc)}
+          ref={focusReader}
+          hit={reader.hit}
           names={names}
           onClose={() => {
             setReader(null);
+            // A refresh may have reused the original link for a different line.
+            const loc = JSON.stringify(reader.hit.loc);
+            const index = reader.fromField
+              ? -1
+              : hits.findIndex(
+                  (hit) => hit.scope === reader.hit.scope && JSON.stringify(hit.loc) === loc,
+                );
+            const link = index < 0 ? null : document.getElementById(`${listId}-${String(index)}`);
+            (link ?? field.current)?.focus();
           }}
         />
       ) : null}
@@ -378,7 +394,7 @@ function sameHit(before: readonly Hit[], index: number, after: readonly Hit[]): 
 function hitKey(hit: Hit, index: number): string {
   if (isNoteLoc(hit.loc)) return `${hit.loc.vault}:${hit.loc.note}:${hit.loc.line_id ?? index}`;
   if ('path' in hit.loc) return `${hit.loc.repo}:${hit.loc.path}:${String(index)}`;
-  if ('commit' in hit.loc) return `${hit.loc.repo}:${hit.loc.commit}`;
+  if ('commit' in hit.loc) return `${hit.scope}:${hit.loc.repo}:${hit.loc.commit}`;
   return String(index);
 }
 

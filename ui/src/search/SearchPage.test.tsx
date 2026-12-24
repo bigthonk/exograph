@@ -350,6 +350,40 @@ describe('the Search view', () => {
     });
   });
 
+  it('returns to the diff hit when the same commit also matched by message', async () => {
+    const user = userEvent.setup();
+    const loc = { repo: 'payments', commit: '3c9d0e1f2a' };
+    const client = fakeClient({
+      search: result([
+        { loc, scope: 'commits', score: 1, text: ['Check the refund window'] },
+        { loc, scope: 'diffs', score: 1, text: ['+fn check_window() {}'] },
+      ]),
+      read: { loc, text: '+fn check_window() {}', truncated: false },
+    });
+    renderApp(client, '/search?q=window&scope=commits,diffs');
+    const diff = await screen.findByRole('link', { name: /check_window/ });
+    await user.click(diff);
+    const pane = screen.getByRole('complementary', { name: 'Code reader' });
+    await user.click(within(pane).getByRole('button', { name: 'Close' }));
+    expect(diff).toHaveFocus();
+  });
+
+  it('returns to the search field when Back removes the focused reader', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      search: result([CODE]),
+      read: { loc: CODE.loc, text: 'pub fn check_window', truncated: false },
+    });
+    const router = renderApp(client, '/search?q=refund');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    await act(() => router.navigate('/search?q=window'));
+    await user.click(await screen.findByRole('link', { name: /check_window/ }));
+    expect(screen.getByRole('complementary', { name: 'Code reader' })).toHaveFocus();
+    await act(() => router.navigate(-1));
+    expect(field).toHaveValue('refund');
+    expect(field).toHaveFocus();
+  });
+
   it.each(['src/order.rs', 'src/refund.rs'])(
     'clears the previous code and citations while another hit in %s loads',
     async (path) => {
@@ -762,6 +796,58 @@ describe('results left open while the memory is written to elsewhere', () => {
     const again = client.calls.filter((c) => c.tool === 'search');
     expect(again).toHaveLength(asked.length + 1);
     expect(again.at(-1)).toEqual(asked[0]);
+  });
+
+  it('leaves focus alone on a late read and returns to the field if the opener disappeared', async () => {
+    const user = userEvent.setup();
+    let finish!: (data: unknown) => void;
+    const answers = {
+      search: result([CODE]),
+      read: new Promise((resolve) => {
+        finish = resolve;
+      }),
+    };
+    renderApp(fakeClient(answers), '/search?q=refund');
+    const hit = await screen.findByRole('link', { name: /check_window/ });
+    await user.click(hit);
+    const pane = screen.getByRole('complementary', { name: 'Code reader' });
+    expect(pane).toHaveFocus();
+    const close = within(pane).getByRole('button', { name: 'Close' });
+    close.focus();
+    finish({ loc: CODE.loc, text: 'pub fn check_window', truncated: false });
+    await within(pane).findByText(/check_window/);
+    expect(close).toHaveFocus();
+
+    answers.search = result([NOTE]);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => expect(hit).not.toBeInTheDocument(), SOON);
+    await user.click(close);
+    expect(screen.getByPlaceholderText('Search notes, code and history')).toHaveFocus();
+  });
+
+  it('returns to the opened line when a refresh reuses its row for another line', async () => {
+    const user = userEvent.setup();
+    const answers = {
+      search: result([CODE]),
+      read: { loc: CODE.loc, text: 'pub fn check_window', truncated: false },
+    };
+    renderApp(fakeClient(answers), '/search?q=window');
+    await user.click(await screen.findByRole('link', { name: /check_window/ }));
+    const earlier: Hit = {
+      ...CODE,
+      loc: { ...CODE.loc, lines: [3, 3] },
+      text: ['const WINDOW_DAYS: u32 = 30;'],
+    };
+    answers.search = result([earlier, { ...CODE }]);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await screen.findByRole('link', { name: /WINDOW_DAYS/ }, SOON);
+    const pane = screen.getByRole('complementary', { name: 'Code reader' });
+    await user.click(within(pane).getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('link', { name: /check_window/ })).toHaveFocus();
   });
 
   it('keeps the hits, with no error, when that search fails', async () => {
