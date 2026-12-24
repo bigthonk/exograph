@@ -113,6 +113,15 @@ function installProbe(page: Page) {
   });
 }
 
+/**
+ * Has Playwright put its script for these waits into the document. It does so at the first
+ * wait after a navigation, and compiling it takes tens of milliseconds of the page's main
+ * thread: before the first input, not between that and its paint.
+ */
+async function readyToWait(page: Page) {
+  await page.waitForFunction(() => true);
+}
+
 /** Waits until the probe has timed `count` inputs of this name, to after their paint. */
 async function painted(page: Page, name: string, count: number) {
   await page.waitForFunction(
@@ -123,6 +132,7 @@ async function painted(page: Page, name: string, count: number) {
 
 /** Takes the inputs and Event Timing entries recorded so far, and starts afresh. */
 async function takeInputs(page: Page) {
+  await readyToWait(page);
   // Let the last input's paint land.
   await page.waitForTimeout(200);
   return page.evaluate(() => {
@@ -143,6 +153,7 @@ test.describe('performance budgets (spec 12)', () => {
     await installProbe(page);
     await open(page, world.alice, '/atlas');
     const input = page.getByRole('combobox', { name: 'Search commands, views and notes' });
+    await readyToWait(page);
     for (let i = 0; i < 6; i++) {
       await page.keyboard.press('ControlOrMeta+k');
       await page.waitForFunction((n) => window.__budget.palette.length > n, i);
