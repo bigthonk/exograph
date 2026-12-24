@@ -1,7 +1,9 @@
 # The project website
 
-One static page, `index.html`, with its style sheet, a Copy button script and a social
-card. There is no build step and no dependency. Nothing here is deployed yet. Until it is,
+The static homepage addresses people who own their notes and agents that consult them.
+Its fictional release example distinguishes a passing test from a person's approval.
+The three perspectives are readable in sequence without JavaScript. With JavaScript,
+`copy.js` adds the participant controls and command copying. There is no build step and no dependency. Nothing here is deployed yet. Until it is,
 the repository's README tells visitors to open `site/demo/index.html` and
 `site/scenarios/index.html` from a copy of the repository.
 
@@ -62,5 +64,5 @@ the page without a network or a browser. The tests verify that
 - **The social card.** `social/card.svg` is the source. After an edit, render it with
   Chrome (its text uses Inter when installed, else the system's font):
   `chrome --headless --hide-scrollbars --window-size=1200,630 --screenshot=site/social/card.png "file://$PWD/site/social/card.svg"`
-- **The headline** has not been tested with readers. The mark and the colours are the ones
-  the app uses now, until an identity is chosen (issue 370).
+- **The headline** has not been tested with readers. Keep the example fictional and distinguish
+  it from the recorded launch demo. Never imply automatic access to private conversations.

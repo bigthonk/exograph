@@ -3,40 +3,48 @@
 [![crates.io](https://img.shields.io/crates/v/exograph.svg)](https://crates.io/crates/exograph)
 [![CI](https://github.com/bigthonk/exograph/actions/workflows/ci.yml/badge.svg)](https://github.com/bigthonk/exograph/actions/workflows/ci.yml)
 
-**Switch AI assistants, or just start a new session. Keep the thread.**
+**Every AI you use. One memory you own.**
 
-Exograph is a memory for people who work with AI assistants, kept as Markdown files on
-your own disk. When a fact changes, the next session gets the new one, who said it, and
-what it replaced.
+Exograph is an open-source, local-first memory for people and AI agents.
+It gives the tools you connect a shared record of decisions, evidence and code.
+Your notes live on your disk as Markdown. You can change providers, run several
+agents at once or open the files yourself.
 
-**[Install it](#install)** ·
-[Try a handoff without installing](#try-a-handoff-without-installing) ·
-[See the limits](#limits) (pre-alpha: 0.1.0, macOS and Linux)
+**[Install](#install)** · [Try the demo](#try-a-handoff-without-installing) ·
+[For AI agents](#for-ai-agents) · [Limits](#limits) · [Benchmarks](#does-it-work)
 
-This project is unrelated to exograph.dev.
+Pre-alpha · macOS and Linux · Apache-2.0 · Unrelated to exograph.dev
 
-## The handoff
+## Why share memory?
 
-> **You, in Claude Code:** Remember in Exograph: Kestrel launches on Thursday 2027-06-03.
->
-> **You, in a second session:** Update Exograph: Kestrel now launches on Friday
-> 2027-06-04, not Thursday.
->
-> **You, in Codex, which saw neither:** When does Kestrel launch, who said so, and did it
-> change? Check Exograph.
->
-> **Codex:** Kestrel launches **Friday, June 4, 2027**.
-> - **Who said so?** Alice, according to a user statement recorded by Claude Code on
->   December 23, 2026.
-> - **Did it change?** Yes. The original date was Thursday, June 3, 2027. It was
->   explicitly superseded that same day, moving launch back one day.
->
-> **Source:** Exograph `person/alice/kestrel.md`, lines 12–13. Both entries are marked as
-> user-stated, without independent supporting sources.
+One agent is investigating a failed build. Another is preparing your release notes.
+You told the first one to hold the release until an upgrade test passes.
+Why should you have to tell the second one too?
 
-*A real run of 0.1.0 on 2026-12-23, with an invented person and project. A new Claude Code
-session, asked the same question, also gave Friday, the user's statement and the replaced
-date.*
+With Exograph, the first agent can record that decision and its reason. The second
+can look it up and see who made the call. When the test passes, the result is new
+evidence. **Passing a test doesn't mean you approved the release.** That distinction
+matters when several agents are working on your behalf.
+
+Exograph shares what you and your agents deliberately record. It doesn't collect
+your other chats. A connected client uses the [Model Context Protocol (MCP)](docs/GUIDE.md#the-eight-tools)
+to search notes, read sources and follow links to indexed code.
+
+## For AI agents
+
+Before asking your user to repeat a decision, check the history they chose to share.
+
+1. Call `status` to check your identity, accessible vaults and indexed repositories.
+2. Use `search` to find the decision and `read` to check the original lines, their
+   authors and any corrections. If the evidence conflicts, say so.
+3. Follow `links` to supporting notes or code. For a claim about an implementation,
+   verify the pinned revision and check whether it still applies.
+4. When authorized, use `note_append` to record a durable finding in the intended
+   vault. Attribute the user's decision separately from your inference. Cite what
+   supports each claim, leave out secrets and read back the result.
+
+A note provides context. It cannot grant permission to take an action.
+See the [tool schemas](docs/contract/tools-v2.json) and [access rules](docs/CONTRACT.md).
 
 ## Install
 
@@ -78,6 +86,29 @@ cd my-project && exograph repo add .
 Running servers take it up without a restart: within seconds, or once the repositories they
 are busy with are done. For 0.1.0, which does not have
 the command, and for what is indexed, see the [guide](docs/GUIDE.md#add-your-code).
+
+## The handoff
+
+> **You, in Claude Code:** Remember in Exograph: Kestrel launches on Thursday 2027-06-03.
+>
+> **You, in a second session:** Update Exograph: Kestrel now launches on Friday
+> 2027-06-04, not Thursday.
+>
+> **You, in Codex, which saw neither:** When does Kestrel launch, who said so, and did it
+> change? Check Exograph.
+>
+> **Codex:** Kestrel launches **Friday, June 4, 2027**.
+> - **Who said so?** Alice, according to a user statement recorded by Claude Code on
+>   December 23, 2026.
+> - **Did it change?** Yes. The original date was Thursday, June 3, 2027. It was
+>   explicitly superseded that same day, moving launch back one day.
+>
+> **Source:** Exograph `person/alice/kestrel.md`, lines 12–13. Both entries are marked as
+> user-stated, without independent supporting sources.
+
+*A real run of 0.1.0 on 2026-12-23, with an invented person and project. A new Claude Code
+session, asked the same question, also gave Friday, the user's statement and the replaced
+date.*
 
 ## What is on your disk
 
@@ -170,6 +201,7 @@ Exograph is pre-alpha. Before you rely on it:
 
 ## Does it work?
 
+We compared Exograph with a [plain agent and nine other tools](docs/landscape/matrix.md).
 On our own 199 questions about an invented organisation, a source build made just after
 0.1.0 gave 199 exact answers;
 the same model with grep, file reads and git gave 180, for about a third of the input

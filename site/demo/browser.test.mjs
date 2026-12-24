@@ -51,6 +51,20 @@ for (const [width, height, colorScheme] of [
     assert.deepEqual(brand, await identity(page));
     await homeLink.click();
     assert.equal(page.url(), home.href);
+    const homeScan = await new AxeBuilder({ page }).analyze();
+    assert.deepEqual(homeScan.violations.map(v => [v.id, v.nodes.map(n => n.target)]), []);
+    const example = page.locator('.example');
+    for (const [person, text] of [
+      ['You', 'final go-ahead'],
+      ['Build agent', 'added the test result'],
+      ['Release agent', 'haven’t approved'],
+    ]) {
+      const participant = example.getByRole('button', { name: person, exact: true });
+      await participant.press('Enter');
+      await expect(participant).toHaveAttribute('aria-pressed', 'true');
+      await expect(example.locator('.voices > div:visible')).toHaveCount(1);
+      await expect(example.locator('.voices > div:visible')).toContainText(text);
+    }
     const tryDemo = page.getByRole('link', { name: 'Try it in your browser' });
     await expect(tryDemo).toHaveCount(3); // Hero, install section and footer.
     for (const link of await tryDemo.all()) {

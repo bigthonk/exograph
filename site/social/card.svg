@@ -1,33 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" font-family="Inter, system-ui, sans-serif">
-  <rect width="1200" height="630" fill="#3529c4"/>
-  <g fill="#fff">
-    <text x="72" y="104" font-size="34" font-weight="700">Exograph</text>
-    <g font-size="86" font-weight="800" letter-spacing="-3.5">
-      <text x="68" y="246">Switch</text>
-      <text x="68" y="336">assistants.</text>
-      <text x="68" y="426">Keep the</text>
-      <text x="68" y="516">thread.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" font-family="Arial, sans-serif" fill="#17123f">
+  <rect width="1200" height="630" fill="#faf9f5"/>
+  <text x="70" y="96" font-weight="bold" font-size="36">Exograph</text>
+  <g font-size="75" letter-spacing="-3" font-weight="bold">
+    <text x="66" y="250">Every AI you use.</text>
+    <text x="66" y="334">One memory</text>
+  </g>
+  <text x="66" y="424" fill="#523bce" font-family="Georgia, serif" font-size="96" font-style="italic" letter-spacing="-4">you own.</text>
+  <text x="70" y="552" font-size="26">Open-source memory for people and AI agents</text>
+  <g transform="translate(646 133) scale(1.07)" fill="none">
+    <g opacity=".4" stroke="#523bce">
+     <ellipse cx="250" cy="160" rx="216" ry="105" transform="rotate(-17 250 160)"/>
+     <ellipse cx="250" cy="160" rx="216" ry="105" transform="rotate(17 250 160)"/>
+     <ellipse cx="250" cy="160" rx="154" ry="119" stroke-dasharray="3 5"/>
+     <circle cx="250" cy="160" r="95"/>
     </g>
-  </g>
-  <path d="M700 -10C700 60 1090 40 1090 145S680 210 680 315S1090 380 1090 485S900 560 900 640" fill="none" stroke="#ffc928" stroke-width="9"/>
-  <g fill="#fff">
-    <rect x="640" y="84" width="490" height="122" rx="10"/>
-    <rect x="640" y="254" width="490" height="122" rx="10"/>
-    <rect x="640" y="424" width="490" height="122" rx="10"/>
-  </g>
-  <g fill="#3529c4" stroke="#ffc928" stroke-width="9">
-    <circle cx="1090" cy="145" r="15"/>
-    <circle cx="680" cy="315" r="15"/>
-    <circle cx="1090" cy="485" r="15"/>
-  </g>
-  <g fill="#17123f" font-size="24">
-    <text x="668" y="130">Alice</text>
-    <text x="722" y="300">Claude Code, a guess</text>
-    <text x="668" y="470">Alice</text>
-    <g font-size="34" font-weight="700" letter-spacing="-0.6">
-      <text x="668" y="176" text-decoration="line-through">The launch is Thursday</text>
-      <text x="722" y="346" font-size="31">May depend on a review</text>
-      <text x="668" y="516">The launch is Friday</text>
+    <g stroke="#523bce" stroke-width="2">
+     <path d="M250 48V149M78 222Q159 238 250 155M422 222Q341 238 250 155"/>
     </g>
+    <g fill="#523bce">
+     <circle cx="99" cy="66" r="4"/><circle cx="405" cy="72" r="4"/><circle cx="42" cy="114" r="3"/>
+     <circle cx="358" cy="205" r="5"/><circle cx="250" cy="88" r="5"/><circle cx="157" cy="219" r="5"/>
+     <circle cx="250" cy="279" r="4"/><circle cx="458" cy="206" r="3"/>
+    </g>
+    <g stroke="#4936cd" stroke-width="2" stroke-linejoin="round">
+     <path fill="#c7c1ff" d="M182 173l68-36 68 36v9l-68 36-68-36z"/>
+     <path fill="#e9e6ff" d="M182 173l68-36 68 36-68 36z"/>
+     <path fill="#a89afa" d="M182 155l68-36 68 36v9l-68 36-68-36z"/>
+     <path fill="#faf9ff" d="M182 155l68-36 68 36-68 36z"/>
+     <path fill="#3823ba" d="M182 137l68-36 68 36v9l-68 36-68-36z"/>
+     <path fill="#5c46ef" d="M182 137l68-36 68 36-68 36z"/>
+    </g>
+    <path d="M250 119l27 9v18l-27 9-27-9v-18zM250 119v18l27 9m-27-9-27 9" stroke="white" stroke-width="3"/>
+    <circle cx="250" cy="137" r="5" fill="white"/>
+
+    <g fill="#523bce"><circle cx="250" cy="48" r="16"/><circle cx="78" cy="222" r="16"/><circle cx="422" cy="222" r="16"/></g>
   </g>
 </svg>
