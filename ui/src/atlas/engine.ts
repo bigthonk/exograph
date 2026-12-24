@@ -128,7 +128,12 @@ export class AtlasEngine {
   private palette: Palette | null = null;
   private flight: { from: Camera; to: Camera; start: number; duration: number } | null = null;
   private lastMove = 0;
-  private snapshot: { canvas: HTMLCanvasElement; camera: Camera; at: number } | null = null;
+  private snapshot: {
+    canvas: HTMLCanvasElement | null;
+    copied: boolean;
+    camera: Camera;
+    at: number;
+  } | null = null;
   private restTimer = 0;
   private pulses: Array<{ pulse: LivePulse; start: number; duration: number }> = [];
   /**
@@ -382,14 +387,26 @@ export class AtlasEngine {
     const ratio = snap ? this.camera.zoom / snap.camera.zoom : 1;
     const vw = this.viewport.width;
     const vh = this.viewport.height;
-    if (
-      moving &&
-      snap &&
-      now - snap.at < REUSE_MS &&
-      ratio > 0.5 &&
-      ratio < 2 &&
-      active.length === 0
-    ) {
+    const reuse =
+      moving && snap && now - snap.at < REUSE_MS && ratio > 0.5 && ratio < 2 && active.length === 0;
+    if (reuse && !snap.copied) {
+      // Copy only on the first move that needs this frame, before painting over it.
+      // Reading the canvas in the tick that drew it can force the browser to rasterise
+      // the entire scene synchronously, blocking input even when the frame is never reused.
+      let copy = snap.canvas;
+      if (!copy || copy.width !== canvas.width || copy.height !== canvas.height) {
+        copy = document.createElement('canvas');
+        copy.width = canvas.width;
+        copy.height = canvas.height;
+      }
+      const target = copy.getContext('2d');
+      if (target) {
+        target.drawImage(canvas, 0, 0);
+        snap.canvas = copy;
+        snap.copied = true;
+      }
+    }
+    if (reuse && snap.copied && snap.canvas) {
       // Reuse the last crisp frame, moved and scaled to the camera (spec 8.1).
       const dx = (snap.camera.x - this.camera.x) * this.camera.zoom;
       const dy = (snap.camera.y - this.camera.y) * this.camera.zoom;
@@ -435,19 +452,11 @@ export class AtlasEngine {
         kinds,
       });
       const cost = performance.now() - started;
-      // A slow crisp frame is kept, to move and scale while the camera moves.
-      if (cost > SLOW_FRAME_MS) {
-        let copy = snap?.canvas;
-        if (!copy || copy.width !== canvas.width || copy.height !== canvas.height) {
-          copy = document.createElement('canvas');
-          copy.width = canvas.width;
-          copy.height = canvas.height;
-        }
-        copy.getContext('2d')?.drawImage(canvas, 0, 0);
-        this.snapshot = { canvas: copy, camera: { ...this.camera }, at: now };
-      } else {
-        this.snapshot = null;
-      }
+      // Keep the buffer across slow frames. Its old pixels are stale until the next copy.
+      this.snapshot =
+        cost > SLOW_FRAME_MS
+          ? { canvas: snap?.canvas ?? null, copied: false, camera: { ...this.camera }, at: now }
+          : null;
       const stats = window.__exographAtlasPerf;
       if (stats) {
         stats.crisp.push(cost);
