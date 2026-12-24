@@ -426,8 +426,8 @@ fn package_json_limits_are_the_reference_s() {
     check("package.json", &nested(126), &one);
     check("package.json", &nested(127), &[]);
     check("package.json", &nested(100_000), &[]);
-    check("package.json", &format!("{}", "[".repeat(200_000)), &[]);
-    check("package.json", &format!("{}", "{\"a\":".repeat(200_000)), &[]);
+    check("package.json", &"[".repeat(200_000), &[]);
+    check("package.json", &"{\"a\":".repeat(200_000), &[]);
     let number = |n: &str| format!("{{\"name\":\"a\",\"x\":{n}}}");
     check("package.json", &number(&"9".repeat(300)), &one);
     check("package.json", &number(&"9".repeat(400)), &[]);
@@ -948,4 +948,3 @@ const GO_CASES: [(&str, &[Row<'_>]); 31] = [
         &[("go", "provides", "a", None, None, 1), ("go", "requires", "b", Some("v1"), Some("runtime"), 2)],
     ),
 ];
-

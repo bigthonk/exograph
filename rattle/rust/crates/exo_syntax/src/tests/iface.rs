@@ -385,7 +385,7 @@ fn damaged_documents_never_panic() {
         ("a.proto", "package p;\nimport public \"x.proto\";\nservice S {\n rpc M (A) returns (B) {}\n}\n"),
         ("b.yml", "swagger: '2'\npaths:\n\t/a:\n\t\tget:\n"),
     ];
-    let mut rng = Rng(0x1face_2026);
+    let mut rng = Rng(0x0001_face_2026);
     for (path, text) in seeds {
         for _ in 0..400 {
             let damaged = damage(text, &mut rng);

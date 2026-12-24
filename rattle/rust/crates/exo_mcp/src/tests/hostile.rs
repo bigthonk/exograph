@@ -39,7 +39,14 @@ fn deep_params() {
     let (_, out, _) = say(state, &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"ping","params":{{"x":{too_deep}}}}}"#), &mut tools);
     assert!(out.is_empty());
     // Deep `_meta`, deep capabilities, deep clientInfo: read, not walked.
-    let line = INIT.replace(r#""capabilities":{}"#, &format!(r#""capabilities":{{"experimental":{{"x":{{"y":{}}}}}}}"#, format!("{}{}", "[".repeat(110), "]".repeat(110))));
+    let line = INIT.replace(
+        r#""capabilities":{}"#,
+        &format!(
+            r#""capabilities":{{"experimental":{{"x":{{"y":{}{}}}}}}}"#,
+            "[".repeat(110),
+            "]".repeat(110)
+        ),
+    );
     let (state, out, _) = say(Session::new(server()), &line, &mut stub());
     assert!(state.is_open() && out.len() == 1);
 }

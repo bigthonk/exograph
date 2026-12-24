@@ -32,10 +32,12 @@ impl Repo {
                 return Ok(());
             }
         };
-        if let Some(cache) = &self.packed {
-            if cache.len == len && cache.modified == modified && modified.is_some() {
-                return Ok(());
-            }
+        if let Some(cache) = &self.packed
+            && cache.len == len
+            && cache.modified == modified
+            && modified.is_some()
+        {
+            return Ok(());
         }
         self.packed = None;
         let Some(data) = read_file(&path, self.limits.max_packed_refs_bytes)? else {

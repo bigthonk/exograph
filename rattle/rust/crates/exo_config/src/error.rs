@@ -186,12 +186,10 @@ fn push_spaces(out: &mut String, count: usize) {
 
 /// Line `line` (from 0) of `input`, without its line feed. Empty past the end.
 fn nth_line(input: &str, line: usize) -> &str {
-    let mut seen = 0;
-    for part in input.split('\n') {
+    for (seen, part) in input.split('\n').enumerate() {
         if seen == line {
             return part;
         }
-        seen += 1;
     }
     ""
 }

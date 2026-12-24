@@ -130,10 +130,9 @@ impl<'a> Parser<'a> {
     }
 
     fn peek_kind(&self, ahead: usize) -> Option<TokenKind> {
-        match self.tokens.get(self.at.saturating_add(ahead)) {
-            Some(token) => Some(token.kind),
-            None => None,
-        }
+        self.tokens
+            .get(self.at.saturating_add(ahead))
+            .map(|token| token.kind)
     }
 
     fn next_if(&mut self, kind: TokenKind) -> Option<Token> {
@@ -405,10 +404,10 @@ impl<'a> Parser<'a> {
         let mut i = self.at;
         while i > 0 {
             i -= 1;
-            if let Some(token) = self.tokens.get(i) {
-                if token.kind != TokenKind::Whitespace {
-                    return token.span;
-                }
+            if let Some(token) = self.tokens.get(i)
+                && token.kind != TokenKind::Whitespace
+            {
+                return token.span;
             }
         }
         open.span

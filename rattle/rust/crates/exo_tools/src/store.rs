@@ -696,6 +696,8 @@ struct OpenRepo {
 /// The most repositories a session keeps open (the reference's `MAX_OPEN`).
 pub const MAX_OPEN: usize = 32;
 
+type CachedEdges = (Vec<(String, Oid)>, Vec<exo_code::XEdge>);
+
 /// The repositories of one session, opened on first use and kept until their state
 /// file or their mirror's `HEAD` changes.
 #[derive(Default)]
@@ -704,7 +706,7 @@ pub struct Views {
     clock: u64,
     /// The edges between repositories, with the default heads they were derived from
     /// (repository id and commit, sorted): `links` derives them again when those move.
-    pub xedges: Option<(Vec<(String, Oid)>, Vec<exo_code::XEdge>)>,
+    pub xedges: Option<CachedEdges>,
 }
 
 impl Views {

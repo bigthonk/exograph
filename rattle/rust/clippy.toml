@@ -1,0 +1,7 @@
+# Keep the root workspace's blocking-lock check, with the dialect's WriteLock path.
+await-holding-invalid-types = [
+    { path = "std::sync::MutexGuard", reason = "drop the blocking guard before the .await" },
+    { path = "std::sync::RwLockReadGuard", reason = "drop the blocking guard before the .await" },
+    { path = "std::sync::RwLockWriteGuard", reason = "drop the blocking guard before the .await" },
+    { path = "exo_write::fsio::WriteLock", reason = "release the root's write lock before the .await" },
+]

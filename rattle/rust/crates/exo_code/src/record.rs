@@ -214,10 +214,7 @@ fn api_fact(api: exo_syntax::Api) -> ApiFact {
         kind: String::from(api.kind),
         role: String::from(api.role),
         name: api.name,
-        method: match api.method {
-            Some(method) => Some(String::from(method)),
-            None => None,
-        },
+        method: api.method.map(String::from),
         source: String::from(api.source),
         sym: api.sym,
         line: api.line,

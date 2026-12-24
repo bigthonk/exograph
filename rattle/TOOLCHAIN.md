@@ -14,8 +14,16 @@ Rattle runs only on x86-64 Linux with AVX2 (Rattle `README.md`, "Limitations" an
 **Where things are.** This folder is one Bazel module (`MODULE.bazel`, `.bazelrc`,
 `.bazelversion`), and every `bazel` command below runs here. The Rust-dialect crates are
 under `rust/crates/`, so their labels are `//rust/crates/NAME`. Their cargo workspace is
-`rust/Cargo.toml`: run cargo from `rust/`, as in
-`cd rattle/rust && cargo test --workspace --locked`. The native `.rt` crates go under
+`rust/Cargo.toml`. Run its checks from `rust/` with the release pinned in the repository's
+`rust-toolchain.toml`, the same one CI uses for the root workspace.
+
+```sh
+cd rattle/rust
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+The native `.rt` crates go under
 `rt/crates/` as `//rt/crates/NAME`, built only by Bazel (`rt/crates/README.md`).
 
 ## 1. How the toolchain is built here

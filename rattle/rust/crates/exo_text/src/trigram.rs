@@ -268,15 +268,13 @@ impl TrigramQuery {
                 }
             }
             budget -= count;
-            let mut i = 0;
-            for tri in tris {
+            for (i, tri) in tris.into_iter().enumerate() {
                 if picked[i] {
                     kept.push(tri);
                 }
-                i += 1;
             }
         }
-        rest.sort_by(|a, b| a.terms().cmp(&b.terms()));
+        rest.sort_by_key(|a| a.terms());
         for part in rest {
             let cost = part.terms();
             if cost <= budget {

@@ -99,12 +99,7 @@ pub fn score_share(score: f64, best: f64) -> f64 {
     if best > 0.0 {
         let mut share = score / best;
         // `clamp(0, 1)`, which keeps a NaN.
-        if share < 0.0 {
-            share = 0.0;
-        }
-        if share > 1.0 {
-            share = 1.0;
-        }
+        share = share.clamp(0.0, 1.0);
         if share.is_finite() { (share * 1e4).round() / 1e4 } else { 0.0 }
     } else {
         1.0

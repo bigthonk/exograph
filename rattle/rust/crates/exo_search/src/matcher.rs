@@ -69,10 +69,7 @@ fn term_bit(index: usize) -> u32 {
 }
 
 fn saturating_u32(n: usize) -> u32 {
-    match u32::try_from(n) {
-        Ok(n) => n,
-        Err(_) => u32::MAX,
-    }
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 /// The flags the reference passes to the engine.
@@ -437,15 +434,11 @@ impl Matcher {
         let mut lines: Vec<LineMatch> = Vec::with_capacity(found.len());
         for (line, bit) in found {
             let same = match lines.last_mut() {
-                Some(last) => {
-                    if last.line == line {
-                        last.terms |= bit;
-                        true
-                    } else {
-                        false
-                    }
+                Some(last) if last.line == line => {
+                    last.terms |= bit;
+                    true
                 }
-                None => false,
+                _ => false,
             };
             if !same {
                 lines.push(LineMatch { line, terms: bit });

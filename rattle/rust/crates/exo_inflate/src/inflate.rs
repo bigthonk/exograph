@@ -63,12 +63,8 @@ fn stored(input: &[u8], bits: &mut Bits, out: &mut [u8], end: usize) -> Result<u
 
 fn fixed(input: &[u8], bits: &mut Bits, out: &mut [u8], end: usize) -> Result<usize, Error> {
     let mut lengths = [8u8; 288];
-    for symbol in 144..256 {
-        lengths[symbol] = 9;
-    }
-    for symbol in 256..280 {
-        lengths[symbol] = 7;
-    }
+    lengths[144..256].fill(9);
+    lengths[256..280].fill(7);
     let (Some(literals), Some(distances)) = (Code::new(&lengths), Code::new(&[5; 32])) else {
         return Err(Error::Invalid);
     };
@@ -183,7 +179,7 @@ fn symbols(
 /// Extra bits come lowest first (3.1.1). The symbols 286 and 287 have words in the fixed
 /// code, and stand for nothing.
 fn match_length(symbol: usize, input: &[u8], bits: &mut Bits) -> Result<usize, Error> {
-    if symbol < 257 || symbol > 285 {
+    if !(257..=285).contains(&symbol) {
         return Err(Error::Invalid);
     }
     let extra = bits.take(input, LENGTH_EXTRAS[symbol - 257])?;

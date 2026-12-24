@@ -79,7 +79,7 @@ impl Index {
             return Err(corrupt("pack index: shorter than its fanout says"));
         }
         let extra = len - fixed;
-        if extra % 8 != 0 || extra / 8 > count {
+        if !extra.is_multiple_of(8) || extra / 8 > count {
             return Err(corrupt("pack index: bad 64-bit offset table"));
         }
         Ok(Index {

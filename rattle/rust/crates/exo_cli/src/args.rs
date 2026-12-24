@@ -415,11 +415,10 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
                 }
             }
             _ => {
-                if command == "call" && (!arg.starts_with("--") || !positional.is_empty()) {
-                    positional.push(arg.to_string());
-                } else if matches!(command, "credential-revoke" | "repo-add" | "repo-remove")
-                    && !arg.starts_with('-')
-                    && positional.is_empty()
+                if (command == "call" && (!arg.starts_with("--") || !positional.is_empty()))
+                    || (matches!(command, "credential-revoke" | "repo-add" | "repo-remove")
+                        && !arg.starts_with('-')
+                        && positional.is_empty())
                 {
                     positional.push(arg.to_string());
                 } else if arg.starts_with('-') {

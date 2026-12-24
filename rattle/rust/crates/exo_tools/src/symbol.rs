@@ -381,7 +381,8 @@ fn detail_items(view: &mut RepoView, head: usize, request: &Request<'_>, limit: 
         return Ok(out_items);
     }
     // Each file is read once and its line starts found once.
-    let mut texts: Vec<(u32, Option<(Vec<u8>, Vec<usize>)>)> = Vec::new();
+    type SourceText = (Vec<u8>, Vec<usize>);
+    let mut texts: Vec<(u32, Option<SourceText>)> = Vec::new();
     for found in walk(graph, request, limit)? {
         let (built, file, line) = match edge(graph, &repo, &commit, &found) {
             Some(parts) => parts,
@@ -402,10 +403,7 @@ fn detail_items(view: &mut RepoView, head: usize, request: &Request<'_>, limit: 
                     Err(_) => None,
                 };
                 let bytes = match oid {
-                    Some(oid) => match exo_code::BlobSource::read(source, &oid) {
-                        Ok(bytes) => Some(bytes),
-                        Err(_) => None,
-                    },
+                    Some(oid) => exo_code::BlobSource::read(source, &oid).ok(),
                     None => None,
                 };
                 let entry = match bytes {
@@ -620,7 +618,7 @@ fn by_name(
             merged.push((target, position, item));
         }
     }
-    merged.sort_by(|a, b| a.2.depth.cmp(&b.2.depth));
+    merged.sort_by_key(|a| a.2.depth);
     let mut all_tier_one = !merged.is_empty();
     for (_, _, item) in &merged {
         if item.tier != Some(1) {
@@ -632,10 +630,7 @@ fn by_name(
     let mut values: Vec<Value> = Vec::with_capacity(on_page.len());
     if request.detailed {
         // How far into each repository's list the page reaches.
-        let mut reach: Vec<usize> = Vec::with_capacity(targets.len());
-        for _ in &targets {
-            reach.push(0);
-        }
+        let mut reach = vec![0usize; targets.len()];
         for (target, position, _) in &on_page {
             if let Some(needed) = reach.get_mut(*target) {
                 let wanted = position.saturating_add(1);

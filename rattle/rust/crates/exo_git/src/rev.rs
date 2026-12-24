@@ -66,15 +66,15 @@ impl Repo {
             return Ok(id);
         }
         // `git describe` output: <tag>-<count>-g<abbreviation>.
-        if let Some(at) = base.rfind("-g") {
-            if let Some(prefix) = base.get(at + 2..).and_then(Prefix::from_hex) {
-                return self.find_prefix(&prefix);
-            }
+        if let Some(at) = base.rfind("-g")
+            && let Some(prefix) = base.get(at + 2..).and_then(Prefix::from_hex)
+        {
+            return self.find_prefix(&prefix);
         }
-        if is_hex(base) {
-            if let Some(prefix) = Prefix::from_hex(base) {
-                return self.find_prefix(&prefix);
-            }
+        if is_hex(base)
+            && let Some(prefix) = Prefix::from_hex(base)
+        {
+            return self.find_prefix(&prefix);
         }
         Err(Error::NotFound(format!("no ref or object named {base}")))
     }

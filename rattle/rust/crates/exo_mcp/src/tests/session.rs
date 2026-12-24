@@ -122,7 +122,7 @@ fn discover() {
     let line = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{{{META_2026}}}}}"#);
     let expected = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"resultType":"complete","supportedVersions":{SUPPORTED},"capabilities":{{"tools":{{}}}},"ttlMs":0,"cacheScope":"private","_meta":{{"io.modelcontextprotocol/serverInfo":{{"name":"exograph","version":"0.1.0"}}}}}}}}"#);
     let (out, state, _) = talk(&[&line]);
-    assert_eq!(out, [expected.clone()]);
+    assert_eq!(out.as_slice(), std::slice::from_ref(&expected));
     assert!(!state.is_open(), "discovering opens nothing");
     let (out, _, _) = talk(&[INIT, &line, r#"{"jsonrpc":"2.0","id":2,"method":"server/discover"}"#, r#"{"jsonrpc":"2.0","id":3,"method":"server/discover","params":{"x":1}}"#]);
     assert_eq!(out[1], expected);

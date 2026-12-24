@@ -321,8 +321,8 @@ impl Repo {
             max_entries: self.limits.max_tree_entries.saturating_mul(2),
             max_path_bytes: self.limits.max_tree_path_bytes.saturating_mul(2),
         };
-        let mut stack: Vec<(Option<Oid>, Option<Oid>, Vec<u8>, usize)> =
-            vec![(old.copied(), new.copied(), Vec::new(), 0)];
+        type PendingTree = (Option<Oid>, Option<Oid>, Vec<u8>, usize);
+        let mut stack: Vec<PendingTree> = vec![(old.copied(), new.copied(), Vec::new(), 0)];
         while let Some((old, new, prefix, depth)) = stack.pop() {
             if old == new {
                 continue;
@@ -539,10 +539,7 @@ impl Repo {
             read += 1;
             let state = walk.flags.get(&id).copied().unwrap_or(0) & !QUEUED;
             walk.flags.insert(id, state);
-            let parents = match walk.parents.remove(&id) {
-                Some(p) => p,
-                None => Vec::new(),
-            };
+            let parents = walk.parents.remove(&id).unwrap_or_default();
             let flag = if state & HIDDEN != 0 {
                 HIDDEN
             } else {

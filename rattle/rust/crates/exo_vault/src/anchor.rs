@@ -213,10 +213,11 @@ impl Fragment {
     /// a symbol name. (A symbol that is itself named like a line span, such as `L10`,
     /// therefore reads back as that span: the column has no way to tell them apart.)
     pub fn from_text(text: &str) -> Fragment {
-        if let Some((first, last)) = line_span(text) {
-            if first >= 1 && first <= last {
-                return Fragment::Lines(first, last);
-            }
+        if let Some((first, last)) = line_span(text)
+            && first >= 1
+            && first <= last
+        {
+            return Fragment::Lines(first, last);
         }
         Fragment::Symbol(text.to_string())
     }
@@ -258,10 +259,10 @@ pub fn format_loc(loc: &CodeLoc) -> String {
     if let Some([first, last]) = loc.lines {
         fragment = Some(Fragment::Lines(first, last));
     }
-    if let Some(symbol) = &loc.symbol {
-        if !symbol.is_empty() {
-            fragment = Some(Fragment::Symbol(symbol.clone()));
-        }
+    if let Some(symbol) = &loc.symbol
+        && !symbol.is_empty()
+    {
+        fragment = Some(Fragment::Symbol(symbol.clone()));
     }
     format_code(&loc.repo, &loc.path, fragment.as_ref(), &loc.commit)
 }
@@ -393,15 +394,15 @@ fn place_of(location: &str, repo_ids: &[&str]) -> Option<(String, bool, String)>
         if id.is_empty() {
             continue;
         }
-        if let Some(after) = location.strip_prefix(*id) {
-            if after.is_empty() || after.starts_with('/') {
-                let longer = match known {
-                    Some((best, _)) => id.len() >= best.len(),
-                    None => true,
-                };
-                if longer {
-                    known = Some((*id, after));
-                }
+        if let Some(after) = location.strip_prefix(*id)
+            && (after.is_empty() || after.starts_with('/'))
+        {
+            let longer = match known {
+                Some((best, _)) => id.len() >= best.len(),
+                None => true,
+            };
+            if longer {
+                known = Some((*id, after));
             }
         }
     }
@@ -582,10 +583,8 @@ impl<'a> LineAnchors<'a> {
             // A new token: the last one ended before this one starts.
             let rest = line.get(start..)?;
             self.token_end = start + find_whitespace(rest).unwrap_or(rest.len());
-            self.marker = match commit_marker(line.get(start..self.token_end)?) {
-                Some((at, digits)) => Some((start + at, digits)),
-                None => None,
-            };
+            self.marker = commit_marker(line.get(start..self.token_end)?)
+                .map(|(at, digits)| (start + at, digits));
             self.fragments = None;
         }
         // The last marker of the token from an earlier start is the last of this one

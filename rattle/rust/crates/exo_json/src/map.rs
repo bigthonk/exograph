@@ -40,12 +40,10 @@ impl Map {
     }
 
     fn position(&self, key: &str) -> Option<usize> {
-        let mut index = 0;
-        for (name, _) in &self.entries {
+        for (index, (name, _)) in self.entries.iter().enumerate() {
             if name == key {
                 return Some(index);
             }
-            index += 1;
         }
         None
     }
@@ -153,10 +151,10 @@ fn compare_entries(entries: &[(String, Value)], a: usize, b: usize) -> std::cmp:
 fn has_repeat(entries: &[(String, Value)], order: &[usize]) -> bool {
     let mut previous: Option<usize> = None;
     for at in order {
-        if let Some(before) = previous {
-            if same_key(entries, before, *at) {
-                return true;
-            }
+        if let Some(before) = previous
+            && same_key(entries, before, *at)
+        {
+            return true;
         }
         previous = Some(*at);
     }
@@ -200,13 +198,11 @@ fn without_repeats(entries: Vec<(String, Value)>, order: &[usize]) -> Vec<(Strin
         values.push(Some(value));
     }
     let mut out: Vec<(String, Value)> = Vec::new();
-    let mut index = 0;
-    for key in keys {
+    for (index, key) in keys.into_iter().enumerate() {
         let from = match source.get(index) {
             Some(from) => *from,
             None => None,
         };
-        index += 1;
         let value = match from {
             Some(from) => values.get_mut(from).and_then(Option::take),
             None => None,

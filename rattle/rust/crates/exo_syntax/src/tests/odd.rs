@@ -599,7 +599,7 @@ fn every_prefix_of_a_fixture_keeps_the_invariants() {
         let mut end = 0;
         while end <= source.len() {
             if source.is_char_boundary(end) {
-                let x = checked(language, "prefix", source[..end].as_bytes());
+                let x = checked(language, "prefix", &source.as_bytes()[..end]);
                 assert!(x.is_some(), "{language} prefix {end}");
             }
             // Every prefix of a short fixture; every seventh byte of a long one.

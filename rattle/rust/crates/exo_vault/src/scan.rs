@@ -71,12 +71,9 @@ fn word_ends_at(text: &str, at: usize) -> bool {
 /// a boundary lies between `6` and `-`.
 fn date_then_boundary(text: &str, at: usize) -> Option<usize> {
     let longest = date_len(text.as_bytes(), at);
-    for len in [10usize, 7, 4] {
-        if len <= longest && word_ends_at(text, at + len) {
-            return Some(len);
-        }
-    }
-    None
+    [10usize, 7, 4]
+        .into_iter()
+        .find(|&len| len <= longest && word_ends_at(text, at + len))
 }
 
 /// The text of `text[from..to]`, or the empty text when the range is not one of the
@@ -127,14 +124,11 @@ fn stamp_at(text: &str, start: usize) -> Option<(usize, Option<Stamp>)> {
         return None;
     }
     let end = date_start + len + 1;
-    let stamp = match NoteDate::parse(part(text, date_start, date_start + len)) {
-        Some(date) => Some(Stamp {
-            name: part(text, name_start, name_end).to_string(),
-            author_id: id.map(|(from, to)| part(text, from, to).to_string()),
-            date,
-        }),
-        None => None,
-    };
+    let stamp = NoteDate::parse(part(text, date_start, date_start + len)).map(|date| Stamp {
+        name: part(text, name_start, name_end).to_string(),
+        author_id: id.map(|(from, to)| part(text, from, to).to_string()),
+        date,
+    });
     Some((end, stamp))
 }
 
@@ -205,10 +199,7 @@ fn effective_at(text: &str, start: usize) -> Option<(usize, Option<Effective>)> 
         Some(b':') => {
             let from = after + 1;
             let len = date_then_boundary(text, from)?;
-            let period = match NoteDate::parse(part(text, from, from + len)) {
-                Some(date) => Some((date, None)),
-                None => None,
-            };
+            let period = NoteDate::parse(part(text, from, from + len)).map(|date| (date, None));
             Some((from + len, period))
         }
         Some(b'[') => {
@@ -233,10 +224,7 @@ fn effective_at(text: &str, start: usize) -> Option<(usize, Option<Effective>)> 
                     if to_len == 0 {
                         Some((first, None))
                     } else {
-                        match NoteDate::parse(part(text, to, to + to_len)) {
-                            Some(last) => Some((first, Some(last))),
-                            None => None,
-                        }
+                        NoteDate::parse(part(text, to, to + to_len)).map(|last| (first, Some(last)))
                     }
                 }
             };

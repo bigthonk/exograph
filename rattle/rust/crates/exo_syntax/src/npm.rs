@@ -120,10 +120,10 @@ impl<'a> Reader<'a> {
                     }
                     self.i += 1;
                 }
-                if let Some(text) = out.as_mut() {
-                    if let Ok(plain) = core::str::from_utf8(sub(self.src, start, self.i)) {
-                        text.push_str(plain);
-                    }
+                if let Some(text) = out.as_mut()
+                    && let Ok(plain) = core::str::from_utf8(sub(self.src, start, self.i))
+                {
+                    text.push_str(plain);
                 }
                 continue;
             }
@@ -145,10 +145,10 @@ impl<'a> Reader<'a> {
                     let Some(first) = self.hex4() else {
                         return false;
                     };
-                    if first >= 0xDC00 && first <= 0xDFFF {
+                    if (0xDC00..=0xDFFF).contains(&first) {
                         return false;
                     }
-                    if first >= 0xD800 && first <= 0xDBFF {
+                    if (0xD800..=0xDBFF).contains(&first) {
                         // Half of a pair: the other half must follow.
                         if at(self.src, self.i) != b'\\' || at(self.src, self.i + 1) != b'u' {
                             return false;
@@ -157,7 +157,7 @@ impl<'a> Reader<'a> {
                         let Some(second) = self.hex4() else {
                             return false;
                         };
-                        if second < 0xDC00 || second > 0xDFFF {
+                        if !(0xDC00..=0xDFFF).contains(&second) {
                             return false;
                         }
                         (((first - 0xD800) << 10) | (second - 0xDC00)) + 0x1_0000
@@ -167,10 +167,10 @@ impl<'a> Reader<'a> {
                 }
                 _ => return false,
             };
-            if let Some(text) = out.as_mut() {
-                if !push_code(text, code) {
-                    return false;
-                }
+            if let Some(text) = out.as_mut()
+                && !push_code(text, code)
+            {
+                return false;
             }
         }
     }
@@ -284,18 +284,18 @@ pub(crate) fn read(src: &[u8], deep: bool) -> Option<Doc> {
                 r.i += 1;
                 stack.pop();
                 if stack.len() == 2 {
-                    if let Some(index) = open_inner {
-                        if let Some(member) = doc.inner.get_mut(index) {
-                            member.to = doc.third.len();
-                        }
+                    if let Some(index) = open_inner
+                        && let Some(member) = doc.inner.get_mut(index)
+                    {
+                        member.to = doc.third.len();
                     }
                     open_inner = None;
                 }
                 if stack.len() == 1 {
-                    if let Some(index) = open_member {
-                        if let Some(member) = doc.top.get_mut(index) {
-                            member.to = doc.inner.len();
-                        }
+                    if let Some(index) = open_member
+                        && let Some(member) = doc.top.get_mut(index)
+                    {
+                        member.to = doc.inner.len();
                     }
                     open_member = None;
                 }
@@ -520,10 +520,10 @@ pub(crate) fn last<'m>(members: &'m [Member], key: &str) -> Option<&'m Member> {
     let mut i = members.len();
     while i > 0 {
         i -= 1;
-        if let Some(member) = members.get(i) {
-            if member.key == key {
-                return Some(member);
-            }
+        if let Some(member) = members.get(i)
+            && member.key == key
+        {
+            return Some(member);
         }
     }
     None
@@ -534,20 +534,27 @@ pub(crate) fn npm(text: &[u8], out: &mut Vec<Dep>) {
         return;
     };
     let index = Index::new(text, &doc.uses);
-    if let Some(name) = last(&doc.top, "name") {
-        if name.shape == Shape::Text {
-            let mut version: Option<&str> = None;
-            if let Some(member) = last(&doc.top, "version") {
-                if member.shape == Shape::Text {
-                    version = Some(member.text.as_str());
-                }
-            }
-            let line = match index.line("name", 0) {
-                Some((line, _)) => line,
-                None => 1,
-            };
-            out.push(dep("npm", "provides", name.text.as_str(), version, None, line));
+    if let Some(name) = last(&doc.top, "name")
+        && name.shape == Shape::Text
+    {
+        let mut version: Option<&str> = None;
+        if let Some(member) = last(&doc.top, "version")
+            && member.shape == Shape::Text
+        {
+            version = Some(member.text.as_str());
         }
+        let line = match index.line("name", 0) {
+            Some((line, _)) => line,
+            None => 1,
+        };
+        out.push(dep(
+            "npm",
+            "provides",
+            name.text.as_str(),
+            version,
+            None,
+            line,
+        ));
     }
     for (section, scope) in SECTIONS {
         let Some(member) = last(&doc.top, section) else {
@@ -556,10 +563,7 @@ pub(crate) fn npm(text: &[u8], out: &mut Vec<Dep>) {
         if member.shape != Shape::Object {
             continue;
         }
-        let (section_line, section_at) = match index.line(section, 0) {
-            Some(found) => found,
-            None => (1, 0),
-        };
+        let (section_line, section_at) = index.line(section, 0).unwrap_or((1, 0));
         let packages = match doc.inner.get(member.from..member.to) {
             Some(packages) => packages,
             None => continue,

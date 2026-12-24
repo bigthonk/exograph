@@ -211,10 +211,7 @@ impl<'o, 'a> Rs<'o, 'a> {
     }
 
     pub fn kind(&self, i: usize) -> Option<Kind> {
-        match self.toks.get(i) {
-            Some(tok) => Some(tok.kind),
-            None => None,
-        }
+        self.toks.get(i).map(|tok| tok.kind)
     }
 
     /// The byte offset where token `i` starts; the end of the source past the last.
@@ -541,7 +538,7 @@ impl<'o, 'a> Rs<'o, 'a> {
                 if self.is_punct(path.after, b'!') && self.kind(path.after + 1) == Some(Kind::Open) {
                     let mut name = String::new();
                     name.push_str(path.name.as_str());
-                    name.push_str("!");
+                    name.push('!');
                     self.out.add_ref(
                         RefKind::Call,
                         name.as_bytes(),
@@ -584,12 +581,13 @@ impl<'o, 'a> Rs<'o, 'a> {
         if self.kind(literal) != Some(Kind::Str) {
             return;
         }
-        if let Some(path) = string_literal(self.text(literal)) {
-            if path.as_bytes().first() == Some(&b'/') {
-                self.add_route(path.as_bytes(), literal);
-                let method = http_method(self.text(last));
-                self.out.add_route(path.as_bytes(), method, self.start(literal), Handler::Next);
-            }
+        if let Some(path) = string_literal(self.text(literal))
+            && path.as_bytes().first() == Some(&b'/')
+        {
+            self.add_route(path.as_bytes(), literal);
+            let method = http_method(self.text(last));
+            self.out
+                .add_route(path.as_bytes(), method, self.start(literal), Handler::Next);
         }
     }
 
@@ -680,10 +678,10 @@ impl<'o, 'a> Rs<'o, 'a> {
                 continue;
             }
             // The innermost call: its callee must be the whole path from `p`.
-            if self.whole_path_last(p, open).is_some() {
-                if let Some(method) = http_method(self.text(callee)) {
-                    found.push((method, handler));
-                }
+            if self.whole_path_last(p, open).is_some()
+                && let Some(method) = http_method(self.text(callee))
+            {
+                found.push((method, handler));
             }
             break;
         }
@@ -710,15 +708,15 @@ impl<'o, 'a> Rs<'o, 'a> {
         if text.len() < 8 || text.len() > MAX_NAME_BYTES {
             return;
         }
-        if let Some(literal) = string_literal(text) {
-            if is_grpc_method(literal.as_bytes()) {
-                self.out.add_ref(
-                    RefKind::ClientUrl,
-                    literal.as_bytes(),
-                    self.start(i),
-                    self.end(i),
-                );
-            }
+        if let Some(literal) = string_literal(text)
+            && is_grpc_method(literal.as_bytes())
+        {
+            self.out.add_ref(
+                RefKind::ClientUrl,
+                literal.as_bytes(),
+                self.start(i),
+                self.end(i),
+            );
         }
     }
 
@@ -731,13 +729,12 @@ impl<'o, 'a> Rs<'o, 'a> {
         while j < close {
             match self.kind(j) {
                 Some(Kind::Str) => self.see_string(j),
-                Some(Kind::Ident) => {
+                Some(Kind::Ident)
                     if self.is_open(j + 1, b'(')
                         && self.adjacent(j)
-                        && !is_token_tree_word(self.text(j))
-                    {
-                        self.token_tree_call(j);
-                    }
+                        && !is_token_tree_word(self.text(j)) =>
+                {
+                    self.token_tree_call(j);
                 }
                 _ => {}
             }
@@ -768,7 +765,7 @@ impl<'o, 'a> Rs<'o, 'a> {
             if j >= 2 && self.is_word(j - 2, b"self") {
                 name.push_str("self");
             }
-            name.push_str(".");
+            name.push('.');
         }
         let mut k = first;
         while k <= j {
@@ -826,7 +823,7 @@ impl<'o, 'a> Rs<'o, 'a> {
                 k += 3;
             }
             if macro_call {
-                name.push_str("!");
+                name.push('!');
                 self.out
                     .add_ref(RefKind::Call, name.as_bytes(), self.start(first), self.end(j));
                 self.token_tree(j + 2);
@@ -860,7 +857,7 @@ impl<'o, 'a> Rs<'o, 'a> {
                 } else if turbofish {
                     start = self.start(from);
                 }
-                method.push_str(".");
+                method.push('.');
                 method.push_str(name.as_str());
                 name = method;
             }
@@ -1267,7 +1264,7 @@ impl<'o, 'a> Rs<'o, 'a> {
                 if plain {
                     push_compact(&mut name, self.out.text(self.start(chain_start), recv_end));
                 }
-                name.push_str(".");
+                name.push('.');
                 push_bytes(&mut name, self.text(field));
                 if plain || turbofish_end != 0 {
                     (self.start(chain_start), before)
@@ -1464,7 +1461,7 @@ impl<'o, 'a> Rs<'o, 'a> {
         if self.is_punct(after, b'!') && self.kind(after + 1) == Some(Kind::Open) {
             let mut name = String::new();
             name.push_str(path.name.as_str());
-            name.push_str("!");
+            name.push('!');
             self.out.add_ref(
                 RefKind::Call,
                 name.as_bytes(),

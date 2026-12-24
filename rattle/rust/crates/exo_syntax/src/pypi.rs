@@ -185,10 +185,17 @@ pub(crate) fn setup_cfg(text: &[u8], out: &mut Vec<Dep>) {
         }
         let continuation = !raw.is_empty() && (raw[0] == b' ' || raw[0] == b'\t');
         if continuation {
-            if let Some(scope) = list_scope {
-                if let Some((package, version)) = parse_requirement(trimmed) {
-                    requires.push(dep("pypi", "requires", &package, version.as_deref(), Some(scope), line_no));
-                }
+            if let Some(scope) = list_scope
+                && let Some((package, version)) = parse_requirement(trimmed)
+            {
+                requires.push(dep(
+                    "pypi",
+                    "requires",
+                    &package,
+                    version.as_deref(),
+                    Some(scope),
+                    line_no,
+                ));
             }
             continue;
         }
@@ -232,24 +239,22 @@ pub(crate) fn setup_cfg(text: &[u8], out: &mut Vec<Dep>) {
             list_scope = Some("optional");
         }
         // A list may start on the key's own line.
-        if let Some(scope) = list_scope {
-            if let Some((package, version)) = parse_requirement(value) {
-                requires.push(dep("pypi", "requires", &package, version.as_deref(), Some(scope), line_no));
-            }
+        if let Some(scope) = list_scope
+            && let Some((package, version)) = parse_requirement(value)
+        {
+            requires.push(dep(
+                "pypi",
+                "requires",
+                &package,
+                version.as_deref(),
+                Some(scope),
+                line_no,
+            ));
         }
     }
     if let Some((name, line)) = name {
         // `attr:` and `file:` versions are computed elsewhere.
-        let version = match version {
-            Some(v) => {
-                if contains(v.as_bytes(), b":") {
-                    None
-                } else {
-                    Some(v)
-                }
-            }
-            None => None,
-        };
+        let version = version.filter(|v| !contains(v.as_bytes(), b":"));
         out.push(dep("pypi", "provides", &name, version.as_deref(), None, line));
     }
     out.extend(requires);
@@ -292,14 +297,14 @@ fn below(entry: &Entry, prefix: &[&str]) -> bool {
 /// The first string value at exactly `path`.
 fn string_at<'e>(entries: &'e [Entry], path: &[&str]) -> Option<(&'e str, u32)> {
     for entry in entries {
-        if under(entry, path, 0) {
-            if let Value::Str(text) = &entry.value {
-                let line = match entry.lines.last() {
-                    Some(line) => *line,
-                    None => 1,
-                };
-                return Some((text.as_str(), line));
-            }
+        if under(entry, path, 0)
+            && let Value::Str(text) = &entry.value
+        {
+            let line = match entry.lines.last() {
+                Some(line) => *line,
+                None => 1,
+            };
+            return Some((text.as_str(), line));
         }
     }
     None
@@ -373,10 +378,10 @@ fn poetry_table(entries: &[Entry], path: &[&str], scope: &str, out: &mut Vec<Dep
             if !below(entry, path) || entry.path[at] != name {
                 continue;
             }
-            if let Some(l) = entry.lines.get(at) {
-                if *l < line {
-                    line = *l;
-                }
+            if let Some(l) = entry.lines.get(at)
+                && *l < line
+            {
+                line = *l;
             }
             let rest = entry.path.len() - at - 1;
             match &entry.value {
@@ -429,24 +434,17 @@ pub(crate) fn pyproject(text: &[u8], out: &mut Vec<Dep>) {
     let has_poetry = has_table(&entries, &["tool", "poetry"]);
     // The package itself: `[project]`, else `[tool.poetry]`.
     let mut provided = false;
-    if has_project {
-        if let Some((name, line)) = string_at(&entries, &["project", "name"]) {
-            let version = match string_at(&entries, &["project", "version"]) {
-                Some((v, _)) => Some(v),
-                None => None,
-            };
-            out.push(dep("pypi", "provides", name, version, None, line));
-            provided = true;
-        }
+    if has_project && let Some((name, line)) = string_at(&entries, &["project", "name"]) {
+        let version = string_at(&entries, &["project", "version"]).map(|(v, _)| v);
+        out.push(dep("pypi", "provides", name, version, None, line));
+        provided = true;
     }
-    if !provided && has_poetry {
-        if let Some((name, line)) = string_at(&entries, &["tool", "poetry", "name"]) {
-            let version = match string_at(&entries, &["tool", "poetry", "version"]) {
-                Some((v, _)) => Some(v),
-                None => None,
-            };
-            out.push(dep("pypi", "provides", name, version, None, line));
-        }
+    if !provided
+        && has_poetry
+        && let Some((name, line)) = string_at(&entries, &["tool", "poetry", "name"])
+    {
+        let version = string_at(&entries, &["tool", "poetry", "version"]).map(|(v, _)| v);
+        out.push(dep("pypi", "provides", name, version, None, line));
     }
     if has_project {
         requirement_array(&entries, &["project", "dependencies"], "runtime", out);

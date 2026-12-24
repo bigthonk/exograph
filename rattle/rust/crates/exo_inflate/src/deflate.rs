@@ -157,7 +157,7 @@ fn emit(sink: &mut Sink, data: &[u8], at: usize, len: usize, distance: usize) ->
 
 /// Whether the `len` bytes at `at` repeat those `distance` back, within the format's limits.
 fn is_match(data: &[u8], at: usize, len: usize, distance: usize) -> bool {
-    if len < MIN_MATCH || len > MAX_MATCH || distance < 1 || distance > WINDOW {
+    if !(MIN_MATCH..=MAX_MATCH).contains(&len) || !(1..=WINDOW).contains(&distance) {
         return false;
     }
     if distance > at || data.len() - at < len {
