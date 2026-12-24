@@ -559,6 +559,62 @@ fn a_name_with_white_space_around_it_still_means_the_note() {
     }
 }
 
+/// Even an empty skipped folder changes a synced count. A caller outside the
+/// vault sees the same vault counts with or without the skipped entries.
+#[test]
+fn skipped_entries_are_counted_only_in_readable_vaults() {
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::symlink;
+
+    let (root, config) = synced("skipped");
+    let vault = root.dir.join("vaults/person/alex");
+    let other = ask_as(&root, "person:blake", "status", "{}").unwrap();
+    let mut tools = Tools::new();
+    let mut check = |expected| {
+        let status = call(&mut tools, &root, "status", "{}").unwrap();
+        assert_eq!(
+            status
+                .pointer("/vault/skipped/unreadable")
+                .and_then(Value::as_u64),
+            Some(expected)
+        );
+        assert_eq!(
+            status.pointer("/vault/notes").and_then(Value::as_u64),
+            Some(1)
+        );
+        assert!(!exo_json::to_string(&status).contains("private"));
+        let hidden = ask_as(&root, "person:blake", "status", "{}").unwrap();
+        assert_eq!(hidden.get("vault"), other.get("vault"));
+    };
+    check(0);
+    let folder = vault.join(std::ffi::OsStr::from_bytes(b"private\xff"));
+    std::fs::create_dir(&folder).unwrap();
+    check(1);
+    // The lossy text of both names is identical.
+    let replacement = vault.join("private\u{fffd}");
+    std::fs::rename(&folder, &replacement).unwrap();
+    check(0);
+    std::fs::rename(&replacement, &folder).unwrap();
+    symlink("decisions/ledger.md", vault.join("private.md")).unwrap();
+    check(2);
+    assert_eq!(
+        sync(&root.dir, &config, &SyncOptions::default())
+            .unwrap()
+            .vault
+            .skipped_unreadable,
+        2
+    );
+    assert_eq!(
+        ask(&root, "status", "{}")
+            .unwrap()
+            .pointer("/vault/skipped/unreadable")
+            .and_then(Value::as_u64),
+        Some(2)
+    );
+    std::fs::remove_dir(folder).unwrap();
+    check(1);
+}
+
 /// An index of a build before the walk left such names out holds them, and its stamp
 /// names the same files: it is not used.
 #[test]
@@ -566,9 +622,11 @@ fn an_index_of_the_earlier_walk_is_not_used() {
     let (root, config) = synced("earlier-walk");
     let path = store::vault_stamp_path(&root.dir);
     let stamp = std::fs::read_to_string(&path).unwrap();
-    let earlier = stamp.replacen("exo_tools vault stamp 2\n", "exo_tools vault stamp 1\n", 1);
-    assert_ne!(stamp, earlier);
-    for (stored, used) in [(&earlier, false), (&stamp, true)] {
+    let first = stamp.replacen("exo_tools vault stamp 3\n", "exo_tools vault stamp 1\n", 1);
+    let second = stamp.replacen("exo_tools vault stamp 3\n", "exo_tools vault stamp 2\n", 1);
+    assert_ne!(stamp, first);
+    assert_ne!(stamp, second);
+    for (stored, used) in [(&first, false), (&second, false), (&stamp, true)] {
         std::fs::write(&path, stored).unwrap();
         let mut notes = crate::notes::NotesState::new();
         notes.refresh(&root.dir, &config).unwrap();

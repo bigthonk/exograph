@@ -723,10 +723,22 @@ fn walk_from(start: PathBuf, prefix: String) -> Walk {
                     continue;
                 }
             };
+            // A link can stand for a folder. Count the entry once without
+            // inspecting the target, even for a dangling or non-UTF-8 link.
+            if kind.is_symlink() {
+                walk.skipped += 1;
+                continue;
+            }
             let name = match entry.file_name().into_string() {
                 Ok(name) => name,
-                Err(_) => {
-                    walk.skipped += 1;
+                Err(name) => {
+                    // The dot-directory and note suffix rules are ASCII.
+                    let bytes = name.as_os_str().as_encoded_bytes();
+                    if (kind.is_dir() && !bytes.starts_with(b"."))
+                        || (kind.is_file() && bytes.ends_with(b".md"))
+                    {
+                        walk.skipped += 1;
+                    }
                     continue;
                 }
             };
@@ -738,10 +750,6 @@ fn walk_from(start: PathBuf, prefix: String) -> Walk {
                     pending.push((entry.path(), format!("{prefix}{name}/")));
                 } else {
                     walk.unreadable += 1;
-                }
-            } else if kind.is_symlink() {
-                if !name.starts_with('.') {
-                    walk.skipped += 1;
                 }
             } else if kind.is_file() && name.ends_with(".md") {
                 if is_file_name(&name) {

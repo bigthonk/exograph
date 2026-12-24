@@ -772,3 +772,92 @@ fn status_of_a_failing_repository_is_the_twins_on_every_entry_and_at_the_cap() {
     must(!served.contains("\"cut\"") && !served.contains("sync_error"), "whole: cut, or a failure");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// One entry at a time, with the complete status answer compared byte for byte.
+/// A failed listing, directory entry or file type lookup all charge one unreadable
+/// entry. Mode 000 gives a repeatable listing failure without racing a deletion.
+#[test]
+#[unconfined]
+#[partial]
+fn every_kind_of_entry_left_out_of_a_vault_is_accounted_for() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = std::env::temp_dir().join(format!("skips-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let vault = dir.join("vaults/person/alex");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(dir.join("exograph.toml"), "schema = 2\norganisation = \"alex\"\n[people.alex]\n[people.blake]\n").unwrap();
+    let config = exo_config::Config::load(&dir).unwrap();
+    let native = exo_config_rt::Config::load(&dir).ok().unwrap();
+    let elsewhere = dir.join("outside");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("target.md"), NOTE).unwrap();
+    // Neither these entries nor the count of them belong to Alex.
+    let private = dir.join("vaults/person/blake");
+    std::fs::create_dir(&private).unwrap();
+    symlink(&elsewhere, private.join("secret")).unwrap();
+    std::fs::write(private.join(std::ffi::OsStr::from_bytes(b"secret\xff.md")), NOTE).unwrap();
+
+    // kind, name as bytes, indexed, oversize, unreadable
+    let cases: &[(&str, &[u8], u64, u64, u64)] = &[
+        ("missing", b"gone", 0, 0, 0),
+        ("file", b".hidden.md", 1, 0, 0),
+        ("file", b"other.MD", 0, 0, 0),
+        ("file", b"bad\\name.txt", 0, 0, 0),
+        ("file", b"bad\\name.md", 0, 0, 1),
+        ("file", b"bad\xff.txt", 0, 0, 0),
+        ("file", b"bad\xff.md", 0, 0, 1),
+        ("folder", b".git", 0, 0, 0),
+        ("folder", b".dot\xff", 0, 0, 0),
+        ("folder", b"bad\\folder", 0, 0, 1),
+        ("folder", b"bad\xff", 0, 0, 1),
+        ("locked folder", b"closed", 0, 0, 1),
+        ("locked file", b"closed.md", 0, 0, 1),
+        ("big", b"large.md", 0, 1, 0),
+        ("file link", b"link.md", 0, 0, 1),
+        ("folder link", b"link", 0, 0, 1),
+        ("dangling", b".link.md", 0, 0, 1),
+        ("dangling", b"bad\xff.md", 0, 0, 1),
+        ("socket", b"other.md", 0, 0, 0),
+    ];
+    for &(kind, name, indexed, oversize, unreadable) in cases {
+        let path = vault.join(std::ffi::OsStr::from_bytes(name));
+        match kind {
+            "missing" => {}
+            "folder" | "locked folder" => {
+                std::fs::create_dir(&path).unwrap();
+                for child in ["one.md", "two.md"] {
+                    std::fs::write(path.join(child), NOTE).unwrap();
+                }
+            }
+            "file" | "locked file" => std::fs::write(&path, NOTE).unwrap(),
+            "big" => std::fs::File::create(&path).unwrap().set_len(exo_notes_rt::build::MAX_NOTE_BYTES + 1).unwrap(),
+            "file link" => symlink(elsewhere.join("target.md"), &path).unwrap(),
+            "folder link" => symlink(&elsewhere, &path).unwrap(),
+            "dangling" => symlink("absent", &path).unwrap(),
+            "socket" => { let _ = std::os::unix::net::UnixListener::bind(&path).unwrap(); }
+            _ => panic!("{kind}"),
+        }
+        if kind.starts_with("locked") {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
+        }
+        for synced in [false, true] {
+            if synced {
+                let done = exo_cli_rt::ToolSource::sync(&crate::Source::new(), &dir, &native, false, None).unwrap().ok().unwrap();
+                let report = twin_value(&done.report);
+                assert_eq!(report.pointer("/vault/skipped/unreadable").and_then(Value::as_u64), Some(unreadable + 2), "{kind}");
+            }
+            let text = served_by_both(&dir, &config, &native, "{}");
+            assert!(!text.contains("secret") && !text.contains("outside") && !text.contains("blake"), "{text}");
+            let status = exo_json::parse(&text).unwrap();
+            assert_eq!(status.pointer("/vault/notes").and_then(Value::as_u64), Some(indexed), "{kind} {text}");
+            assert_eq!(status.pointer("/vault/skipped/oversize").and_then(Value::as_u64), Some(oversize), "{kind} {text}");
+            assert_eq!(status.pointer("/vault/skipped/unreadable").and_then(Value::as_u64), Some(unreadable), "{kind} {text}");
+        }
+        if kind.starts_with("locked") {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        std::fs::remove_dir_all(&vault).unwrap();
+        std::fs::create_dir(&vault).unwrap();
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -64,13 +64,12 @@ backslash or of white space.
 
 No tool's arguments change and no member is new.
 
-## Not changed
+## Left open on 2026-12-23
 
-A file or folder whose name is not UTF-8, and a symbolic link, are left out as before and
-are counted inside the index only (`docs/ASSUMPTIONS.md`, "Counts the contract has no
-field for"). No tool gives a hit in them. Section 0 of the contract says that a path that
-is not UTF-8 is counted in `status`; that holds for the files of a repository, and for a
-vault it is still open.
+At this merge, a file or folder whose name was not UTF-8, and a symbolic link, were
+left out and counted inside the index only (`docs/ASSUMPTIONS.md`, "Counts the contract has no
+field for"). No tool gave a hit in them. The [next decision](2026-12-24-vault-skipped-counts.md)
+settled how to count them in `status` under section 0 of the contract.
 
 ## Where to change it
 

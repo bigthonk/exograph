@@ -1133,6 +1133,7 @@ Guesses made while this module was written, folded in from `docs/assumptions/`.
 - How to change it: Remove the three `meta_set` calls, or add the fields to `status` by decision note.
 - Settled 2026-12-05 for rejected author records only: `status` reports them (`docs/decisions/2026-12-05-contract-v2-frozen.md`). Ignored writes and skipped files are still not served.
 - Changed 2026-12-14 (audit P1, C-5, S-6): `status` reports the notes the index left out, per vault the caller reads, under `vault.skipped`: `oversize` (notes over 8 MiB) and `unreadable` (notes, folders and write-log files the server could not read). Each vault's pass stores them as two more numbers of its `vault_stats:<id>` row, and the root's totals as `vault_oversize` and `vault_unreadable`; `exograph sync` prints them under `vault.skipped`. A row of four or five numbers, written before, counts none until the next vault pass. Symbolic links and names that are not UTF-8 stay in `vault_skipped_files` only, and ignored writes in `vault_ignored_writes`.
+- Changed 2026-12-24 in the rewrites: symbolic links and non-UTF-8 note and folder names contribute to `vault.skipped.unreadable` in readable vaults ([decision](decisions/2026-12-24-vault-skipped-counts.md)). The frozen original still keeps the count to itself.
 
 ## Files the vault pass does not read
 

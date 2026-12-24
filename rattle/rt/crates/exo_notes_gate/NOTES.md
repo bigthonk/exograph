@@ -620,9 +620,10 @@ No goal is open. What the contracts leave unsaid:
   scans of the tables, not the twin's offset spans (`notes_of_vault`, `obs_of_note`,
   …): those spans come from `exo_notes_rt` lookups with no contract. They give the same
   rows in the same order on a sealed index; the tests compare them.
-- `counts` adds with saturation at `u64::MAX`. The twin adds `u64`s with `+=`. The
-  sums are of row counts below 2^32 and of the vaults' `rejected_authors` and
-  `unreadable`, so they differ only for an index whose vault counters sum past 2^64.
+- `counts` adds with saturation at `u64::MAX`. Both twins sum `unreadable` and
+  `skipped` this way over the readable vaults. The Rust twin still adds the other
+  counts with `+=`, so only an overflow of `rejected_authors` can differ (the row
+  counts are below 2^32).
 - `bound()` saturates at `usize::MAX`, which a list of slots never reaches.
 - A search's `Matcher` takes bytes (`&[u8]`), not `&str`; the texts handed to it are
   UTF-8, as the twin's are (a note's text is read with `lossy` when it is not UTF-8,

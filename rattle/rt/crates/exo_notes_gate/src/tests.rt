@@ -1073,7 +1073,10 @@ fn views_of_vaults_a_gate_does_not_show_give_nothing() {
         let oversize = all.oversize().iter().filter(|o| shows(o.vault)).count() as u64;
         let shown: Vec<u32> = (0..all.vaults().len() as u32).filter(|v| shows(*v)).collect();
         let rejected: u64 = shown.iter().map(|v| all.vaults()[*v as usize].rejected_authors).sum();
-        let unreadable: u64 = shown.iter().map(|v| all.vaults()[*v as usize].unreadable).sum();
+        let unreadable: u64 = shown.iter().map(|v| {
+            let row = &all.vaults()[*v as usize];
+            row.unreadable + row.skipped
+        }).sum();
         assert_eq!(
             counts_text(&counts),
             counts_text(&VaultCounts { notes, lines, defects, anchors, rejected_authors: rejected, oversize, unreadable }),

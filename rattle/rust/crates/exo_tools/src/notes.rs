@@ -22,9 +22,9 @@ use crate::store;
 const STAMP_MAX_DEPTH: usize = 64;
 const STAMP_MAX_ENTRIES: usize = 4_000_000;
 
-/// One line per file under `<root>/vaults` (dot-directories included: the write log
-/// is part of what the index is built from): length, modification time, path. Links
-/// are listed and not followed.
+/// One line per entry under `<root>/vaults`, including the write log. Even an
+/// empty folder or a link can change the counts. Hex keeps each name on one line
+/// and distinguishes invalid UTF-8 from a literal replacement character.
 pub fn vault_stamp(root_dir: &Path) -> String {
     let base = root_dir.join("vaults");
     let mut lines: Vec<String> = Vec::new();
@@ -45,13 +45,18 @@ pub fn vault_stamp(root_dir: &Path) -> String {
                 lines.push("truncated".to_string());
                 break;
             }
-            let name = entry.file_name().to_string_lossy().into_owned();
+            let name = exo_hash::hex_encode(entry.file_name().as_os_str().as_encoded_bytes());
             let child = if rel.is_empty() { name } else { format!("{rel}/{name}") };
             let meta = match std::fs::symlink_metadata(entry.path()) {
                 Ok(meta) => meta,
                 Err(_) => continue,
             };
+            if meta.file_type().is_symlink() {
+                lines.push(format!("link {child}"));
+                continue;
+            }
             if meta.is_dir() {
+                lines.push(format!("dir {child}"));
                 if depth < STAMP_MAX_DEPTH {
                     stack.push((entry.path(), child, depth + 1));
                 }
@@ -68,7 +73,7 @@ pub fn vault_stamp(root_dir: &Path) -> String {
         }
     }
     lines.sort();
-    let mut out = String::from("exo_tools vault stamp 2\n");
+    let mut out = String::from("exo_tools vault stamp 3\n");
     for line in lines {
         out.push_str(&line);
         out.push('\n');
