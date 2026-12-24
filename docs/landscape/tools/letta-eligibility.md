@@ -111,9 +111,11 @@ The second command spends money on the scoring model and needs approval first. T
   gone, and works after a seeding that stopped half way. Do not run it while a seeding is still
   running. For a full wipe, drop the database.
 - **Missing pieces.** Before each question the adapter checks the server, its version, the
-  password, `org.json` and that the asker's agent still holds its own archive. If one is wrong the
-  run stops with the reason. `run.py` saves only at the end, so a server lost half way through
-  loses the answers so far.
+  password, `org.json` and that the asker's agent still holds its own archive. If one is wrong,
+  `run.py` calls no model for that question, records it as a `harness_error` with the reason,
+  scored 0, and goes on. **Such a row is not a score of Letta.** Ask one question first, and look
+  for `harness_error` in the `stop` fields before using a result. Addresses and the server's own
+  words go to standard error only, because result files get committed.
 - **No hosted services by accident.** Letta's own free embedding model, `letta/letta-free`, runs
   on Letta's servers. The seeder accepts only a server and an embedding endpoint on this machine,
   unless another host is named with `--allow-host`. The adapter holds the recorded server to the

@@ -28,13 +28,15 @@ archives, and no others.
 Python standard library only: the letta-client SDK is not needed, and importing this module
 needs no server. A missing server, another version, a refused password, an unseeded run
 directory, or an agent that is gone or holds another archive raises LettaError when run.py opens
-the system for a question, so before that question is asked.
+the system for a question. run.py then asks the model nothing, records that question as a
+`harness_error` with the reason, and goes on. Results get committed, so the reason holds no
+address, path or words of the server: those go to standard error.
 
 Settings (run dir settings.json, optional):
   letta_password_file   file holding LETTA_SERVER_PASSWORD, for a server run with --secure
   letta_allow_hosts     list of hosts, for a server that is not on this machine
 """
-import hashlib, json, os, urllib.error, urllib.parse, urllib.request
+import hashlib, json, os, sys, urllib.error, urllib.parse, urllib.request
 import reach
 
 SYSTEM_NAME = "letta"
@@ -46,7 +48,15 @@ ARGS = ("query", "tags", "tag_match_mode", "top_k", "start_datetime", "end_datet
 
 
 class LettaError(RuntimeError):
-    """Something this evaluation needs from Letta is missing or refused."""
+    """Something this evaluation needs from Letta is missing or refused. `detail` (an address, the
+    server's words) is for the terminal: run.py writes the message into a result file."""
+
+    def __init__(self, message, detail="", status=None):
+        super().__init__(message)
+        self.detail, self.status = detail, status
+
+    def full(self):
+        return "%s: %s" % (self, self.detail) if self.detail else str(self)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -86,24 +96,22 @@ class Client:
                 raise LettaError("Letta refused the password (HTTP 401); set letta_password_file or --password-file")
             if not 400 <= e.code < 500:  # may quote the server's own files; a 4xx says what to change
                 text = "see the Letta server's log"
-            err = LettaError("Letta HTTP %d on %s %s: %s" % (e.code, method, path, text))
-            err.status = e.code
-            raise err
+            raise LettaError("Letta answered HTTP %d" % e.code, "%s %s: %s" % (method, path, text), e.code)
         except OSError as e:  # URLError, a refused or dropped connection, a timeout
-            raise LettaError("no Letta server at %s (%s); docs/landscape/tools/letta-eligibility.md says how to "
-                             "start one" % (self.url, getattr(e, "reason", e)))
+            raise LettaError("no Letta server answers; docs/landscape/tools/letta-eligibility.md says how to start one",
+                             "%s: %s" % (self.url, getattr(e, "reason", e)))
         try:
             return json.loads(raw) if raw.strip() else None
         except ValueError:
-            raise LettaError("%s did not answer with JSON; is it a Letta %s server?" % (self.url, VERSION))
+            raise LettaError("the server did not answer with JSON; is it Letta %s?" % VERSION, self.url)
 
     def check(self):
         """The server is there, is the pinned version and accepts our password."""
         health = self.request("GET", "/v1/health/")
         version = health.get("version") if isinstance(health, dict) else None
         if version != VERSION:
-            raise LettaError("the server at %s reports Letta version %s; this adapter is pinned to %s"
-                             % (self.url, version, VERSION))
+            raise LettaError("the server is not Letta %s, which this adapter is pinned to" % VERSION,
+                             "%s reports version %s" % (self.url, version))
         self.tool()
 
     def tool(self):
@@ -119,10 +127,10 @@ def local_only(url, what, allowed=()):
         raise LettaError("letta_allow_hosts must be a list of host names")
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise LettaError("%s is not an http address: %s" % (what, url))
+        raise LettaError("%s has no http address" % what, url)
     if parts.hostname not in LOCAL and parts.hostname not in allowed:
-        raise LettaError("%s is on %s, not on this machine, and may cost money or publish the corpus; "
-                         "name it with --allow-host (seed_letta.py) or letta_allow_hosts (settings.json) to use it" % (what, parts.hostname))
+        raise LettaError("%s is not on this machine, and may cost money or publish the corpus; name its host with "
+                         "--allow-host (seed_letta.py) or letta_allow_hosts (settings.json) to use it" % what, parts.hostname)
 
 
 def chain_of(q):
@@ -146,6 +154,17 @@ def read_org(run_dir, *seeded):
 
 class Letta:
     def __init__(self, user, cfg):
+        try:
+            self._open(user, cfg)
+        except LettaError as e:
+            if e.detail:
+                print("letta: " + e.full(), file=sys.stderr, flush=True)
+            raise
+        except OSError as e:  # its text names the file
+            print("letta: %s" % e, file=sys.stderr, flush=True)
+            raise LettaError("cannot read the run directory (%s)" % e.strerror) from None
+
+    def _open(self, user, cfg):
         run_dir = cfg["run_dir"]
         path = os.path.join(run_dir, STATE)
         if not os.path.exists(path):
@@ -167,7 +186,7 @@ class Letta:
         try:
             held = self.client.request("GET", "/v1/archives/", query={"agent_id": self.agent})
         except LettaError as e:
-            if getattr(e, "status", None) != 404:
+            if e.status != 404:
                 raise
             held = []
         if [a["id"] for a in held] != [entry["archive_id"]]:
@@ -187,7 +206,12 @@ class Letta:
             raise ValueError("unknown argument: %s" % ", ".join(unknown))
         if not isinstance(args.get("query"), str):
             raise ValueError("query is required and must be a string")
-        found = self.client.request("GET", "/v1/agents/%s/archival-memory/search" % self.agent, query=args)
+        try:
+            found = self.client.request("GET", "/v1/agents/%s/archival-memory/search" % self.agent, query=args)
+        except LettaError as e:
+            if e.status is None:
+                raise
+            raise LettaError(e.full()) from e  # the agent sees what was wrong with its call, as any client would
         return json.dumps(found["results"], ensure_ascii=False)
 
     def close(self):

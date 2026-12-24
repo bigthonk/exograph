@@ -176,7 +176,7 @@ def reset(run_dir, client, state):
                 try:
                     return [client.request("GET", "/v1/%s/%s" % (kind, entry[field]))["id"]]
                 except LettaError as e:
-                    if getattr(e, "status", None) != 404:
+                    if e.status != 404:
                         raise
                     return []
 
@@ -221,7 +221,7 @@ def main(argv=None):
         print(json.dumps({"run_id": state["run_id"], "agents": len(state["agents"]), "seconds": state["seconds"],
                           "passages": sum(x["passages"] for x in state["agents"].values())}))
     except LettaError as e:
-        raise SystemExit("seed_letta: %s" % e)
+        raise SystemExit("seed_letta: " + e.full())
 
 
 if __name__ == "__main__":

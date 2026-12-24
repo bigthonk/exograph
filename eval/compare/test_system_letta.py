@@ -226,16 +226,16 @@ class Prerequisites(Case):
             s.bind(("127.0.0.1", 0))
             closed = "http://127.0.0.1:%d" % s.getsockname()[1]
             self.write(system_letta.STATE, json.dumps(dict(self.state(), url=closed)))
-            self.refused("no Letta server at " + closed)
+            self.refused("no Letta server answers")
             os.remove(os.path.join(self.dir, system_letta.STATE))
-            with self.assertRaisesRegex(SystemExit, "no Letta server at " + closed):
+            with self.assertRaisesRegex(SystemExit, "no Letta server answers.*" + closed):
                 self.seed(url=closed)
         self.assertFalse(os.path.exists(os.path.join(self.dir, system_letta.STATE)))
 
     def test_another_version(self):
         self.seed()
         self.server.version = "0.17.0"
-        self.refused("reports Letta version 0.17.0; this adapter is pinned to 0.16.8")
+        self.refused("the server is not Letta 0.16.8, which this adapter is pinned to")
 
     def test_a_refused_or_unreadable_password(self):
         self.seed()
@@ -260,18 +260,18 @@ class Prerequisites(Case):
         subprocess.run([sys.executable, "-B", "-c", "import sys, system_letta; system_letta.Client(*sys.argv[1:]).check()",
                         self.server.url, self.pw], env=dict(env, http_proxy=other.url), cwd=HERE, check=True)
         self.server.redirect_to = other.url
-        self.refused("Letta HTTP 302")
+        self.refused("Letta answered HTTP 302")
         self.assertEqual(other.seen, [])
 
     def test_a_recorded_server_elsewhere_is_not_trusted(self):
         self.seed()
         self.write(system_letta.STATE, json.dumps(dict(self.state(), url="http://letta.example:8283")))
         with mock.patch.object(system_letta.OPENER, "open", side_effect=OSError("tried")) as tried:
-            self.refused("the seeded Letta server is on letta.example, not on this machine")
-            with self.assertRaisesRegex(SystemExit, "is on letta.example, not on this machine"):
+            self.refused("the seeded Letta server is not on this machine")
+            with self.assertRaisesRegex(SystemExit, "is not on this machine.*: letta.example"):
                 self.reset()
             self.assertEqual(tried.call_count, 0)
-            self.refused("no Letta server at http://letta.example:8283", letta_allow_hosts=["letta.example"])
+            self.refused("no Letta server answers", letta_allow_hosts=["letta.example"])
             self.refused("must be a list", letta_allow_hosts="private-letta.example")
 
     def test_a_server_error_does_not_quote_the_server(self):
@@ -430,7 +430,7 @@ class Seeding(Case):
     def test_a_host_that_is_not_this_machine_is_refused_unless_named(self):
         for flag, what in (("--embedding-url", "the embedding endpoint"), ("--url", "the Letta server")):
             args = [self.dir, "--url", self.server.url, "--embedding-url", EMBED, flag, "https://inference.letta.com/v1/"]
-            with self.assertRaisesRegex(SystemExit, what + " is on inference.letta.com, not on this machine"):
+            with self.assertRaisesRegex(SystemExit, what + " is not on this machine.*: inference.letta.com"):
                 seed_letta.main(args)
         self.assertEqual(self.server.seen, [])
         self.seed("--embedding-url", "http://embedder:11434/v1", "--allow-host", "embedder")
@@ -605,12 +605,53 @@ class Scoring(Case):
                  for _, p in seed_letta.passages({"org": ORG, "events": EVENTS})]
         self.assertEqual([reader(q["q"], found) for q in QUESTIONS[2:]], [["2027-05-01"], ["Thursday"], ["Ana Holt"]])
 
-    def test_nothing_is_asked_when_letta_is_missing(self):
-        asked = []
-        with self.assertRaises(LettaError):
-            self.rows(lambda q, found: asked.append(q))
-        self.assertEqual(asked, [])
-        self.assertFalse(os.path.exists(os.path.join(self.dir, "results", "letta.json")))
+    def test_a_question_letta_cannot_take_is_a_harness_error_and_calls_no_model(self):
+        self.seed()
+        state, org = self.state(), os.path.join(self.dir, "org.json")
+
+        def body(text):
+            return lambda: self.server.__setattr__("answer", lambda *a: (418, {"detail": text}))
+        cases = [  # what is broken, the reason in the result file, what only the terminal may show
+            (lambda: self.write(system_letta.STATE, json.dumps(dict(state, url="http://letta.example:8283"))),
+             "not on this machine", "letta.example"),
+            (lambda: self.write(system_letta.STATE, json.dumps(dict(state, url="http://127.0.0.1:9"))),
+             "no Letta server answers", "127.0.0.1:9"),
+            (lambda: os.rename(org, org + ".away"), "cannot read the run directory", self.dir),
+            (body("/srv/secret/path.py"), "Letta answered HTTP 418", "/srv/secret"),
+        ]
+        for spoil, reason, private in cases:
+            with self.subTest(reason=reason):
+                asked, err = [], io.StringIO()
+                spoil()
+                with contextlib.redirect_stderr(err):
+                    rows = self.rows(lambda q, found: asked.append(q))
+                self.assertEqual(asked, [])
+                self.assertEqual([(r["exact"], r["turns"]) for r in rows], [(0, 0)] * len(QUESTIONS))
+                for r in rows:
+                    self.assertRegex(r["stop"], "^harness_error: .*" + reason)
+                    self.assertNotIn(private, json.dumps(r))
+                self.assertIn(private, err.getvalue())
+                self.write(system_letta.STATE, json.dumps(state))
+                if os.path.exists(org + ".away"):
+                    os.rename(org + ".away", org)
+
+    def test_one_broken_agent_spoils_only_its_own_questions(self):
+        self.seed()
+        del self.server.agents[self.state()["agents"][system_letta.reach_key(sorted(reach.reach(ORG, ["bo"])))]["agent_id"]]
+        with contextlib.redirect_stderr(io.StringIO()):
+            rows = self.rows(reader)
+        broken = {r["id"] for r in rows if r["stop"].startswith("harness_error")}
+        self.assertEqual(broken, {q["id"] for q in QUESTIONS if sorted(reach.reach(ORG, system_letta.chain_of(q)))
+                                  == sorted(reach.reach(ORG, ["bo"]))})
+        self.assertTrue(broken and len(broken) < len(QUESTIONS))
+        self.assertTrue(all(r["exact"] for r in rows if r["id"] not in broken))
+
+    def test_the_agent_sees_why_its_call_was_refused(self):
+        self.seed()
+        letta = self.open("ana")
+        with mock.patch.object(self.server, "answer", lambda *a: (422, {"detail": "bad start_datetime"})):
+            with self.assertRaisesRegex(LettaError, "HTTP 422.*bad start_datetime"):
+                letta.call("archival_memory_search", {"query": "Tern", "start_datetime": "soon"})
 
 
 if __name__ == "__main__":
