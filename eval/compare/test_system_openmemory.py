@@ -82,6 +82,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             _, mcp, client, http_, user = path.path.split("/")
             assert (mcp, http_, user) == ("mcp", "http", "shared")
             rq = json.loads(body)
+            query = rq["params"].get("arguments", {}).get("query")
             if rq["method"] == "tools/list":
                 tools = TOOLS + (["update_memory"] if MODE == "newer" else [])
                 result = {"tools": [{"name": n, "description": "about " + n, "inputSchema": {"type": "object", "properties": {}}} for n in tools]}
@@ -89,8 +90,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 text = tool(db, urllib.parse.unquote(client), rq["params"]["name"], rq["params"]["arguments"])
                 result = {"content": [{"type": "text", "text": text}], "isError": False}
             out = {"jsonrpc": "2.0", "id": rq["id"], "result": result}
+            if query == "refuse this":
+                out = {"jsonrpc": "2.0", "id": rq["id"], "error": {"code": -32602, "message": "query must be a string"}}
+            status = 500 if query == "crash on this" else 200
         json.dump(db, open("openmemory.db", "w"))
-        raw = json.dumps(out).encode()
+        raw = json.dumps(out).encode() if status == 200 else b"it broke"
         self.send_response(status)
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
@@ -469,13 +473,19 @@ class Adapter(Fixture):
     def test_a_failure_after_the_start_is_an_error_to_the_agent_not_an_answer(self):
         s = self.open("ana")
         with mock.patch.object(s.server, "rpc", return_value={"content": [{"type": "text", "text": "Error getting memories: x"}], "isError": False}):
-            with self.assertRaisesRegex(seeder.OpenMemoryError, "^Error getting memories: x$"):
+            with self.assertRaisesRegex(seeder.OpenMemoryError, "^list_memories failed: Error getting memories: x$"):
                 s.call("list_memories", {})
 
     def test_the_tools_are_asked_for_once_before_the_question(self):
         s = self.open("ana")
         with mock.patch.object(s.server, "rpc", side_effect=AssertionError("asked again")):
             self.assertEqual([t["name"] for t in s.tools()], ["search_memory", "list_memories"])
+
+    def test_the_agent_is_told_why_the_server_refused_a_call(self):
+        s = self.open("ana")
+        for query, why in (("refuse this", "tools/call was refused: .*query must be a string"), ("crash on this", "HTTP 500: it broke")):
+            with self.subTest(query), self.assertRaisesRegex(seeder.OpenMemoryError, why):
+                s.call("search_memory", {"query": query})
 
     def test_a_home_with_another_askers_memories_is_refused(self):
         run_dir = os.path.join(self.tmp, "swapped")

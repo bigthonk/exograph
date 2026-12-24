@@ -71,8 +71,8 @@ class OpenMemoryError(RuntimeError):
         self.detail = detail
 
 
-class ToolFailed(OpenMemoryError):
-    """A tool answered with a failure; `detail` holds its words."""
+class ServerSaid(OpenMemoryError):
+    """The server answered with a failure; `detail` holds its words."""
 
 
 # ---- prerequisites
@@ -191,7 +191,7 @@ class Server:
             with opener.open(req, timeout=timeout) as r:
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
-            raise OpenMemoryError("%s %s: HTTP %d" % (method, path, e.code), e.read().decode(errors="replace")[:300])
+            raise ServerSaid("%s %s: HTTP %d" % (method, path, e.code), e.read().decode(errors="replace")[:300])
         except (OSError, ValueError) as e:
             raise OpenMemoryError("%s %s: %s" % (method, path, e), self.tail())
 
@@ -207,7 +207,7 @@ class Server:
         f = self.http("POST", "/mcp/%s/http/%s" % (urllib.parse.quote(client, safe=""), USER),
                       {"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
         if "result" not in f:
-            raise OpenMemoryError("%s was refused" % method, json.dumps(f.get("error")))
+            raise ServerSaid("%s was refused" % method, json.dumps(f.get("error")))
         return f["result"]
 
     def tool(self, client, name, args):
@@ -216,11 +216,11 @@ class Server:
         r = self.rpc(client, "tools/call", {"name": name, "arguments": args})
         text = "\n".join(c.get("text", "") for c in r.get("content", []) if c.get("type") == "text")
         if r.get("isError"):
-            raise ToolFailed("%s failed" % name, text[:500])
+            raise ServerSaid("%s failed" % name, text[:500])
         try:
             json.loads(text)
         except ValueError:
-            raise ToolFailed("%s failed" % name, text[:500])
+            raise ServerSaid("%s failed" % name, text[:500])
         return text
 
     def configure(self):

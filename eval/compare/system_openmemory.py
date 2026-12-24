@@ -28,7 +28,7 @@ Settings (run dir settings.json), both needed:
 """
 import json, os, shutil, sys, tempfile
 import reach
-from seed_openmemory import (EMBEDDER, PACKAGES, SOURCE_COMMIT, OpenMemoryError, Server, ToolFailed, absolute, chain_of,
+from seed_openmemory import (EMBEDDER, PACKAGES, SOURCE_COMMIT, OpenMemoryError, Server, ServerSaid, absolute, chain_of,
                              check_prerequisites, home_digest, org_digest, reach_key)
 
 SYSTEM_NAME = "openmemory"
@@ -98,8 +98,8 @@ class OpenMemory:
             raise ValueError("no such tool")
         try:
             return self.server.tool(self.user, name, args)
-        except ToolFailed as e:  # the agent sees the tool's own words, as any client would
-            raise ToolFailed(e.detail or str(e)) from e
+        except ServerSaid as e:  # the agent sees the server's own words, as any client would
+            raise ServerSaid("%s: %s" % (e, e.detail)) from e
 
     def close(self):
         if self.server is not None:
