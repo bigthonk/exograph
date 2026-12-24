@@ -111,6 +111,7 @@ async function fetchPages(
   state: SearchState,
   from: Acc,
   signal: AbortSignal,
+  onRead?: (acc: Acc) => void,
 ): Promise<Acc> {
   const client = hasClientFilter(state);
   const matchedBefore = from.hits.length;
@@ -132,6 +133,7 @@ async function fetchPages(
       cursor: answer.more ? answer.cursor : undefined,
       pages: next.pages + 1,
     };
+    onRead?.(next);
     const enough =
       !client ||
       next.hits.length - matchedBefore >= MATCH_TARGET ||
@@ -143,7 +145,7 @@ async function fetchPages(
 
 /**
  * Reads from the first page on, until `pages` have been read or there are no more.
- * `onRead` hears of what there is after each batch, for when the next one fails.
+ * `onRead` hears of what there is after each page, for when the next one fails.
  */
 async function fetchAsFar(
   api: ReturnType<typeof useApi>,
@@ -152,25 +154,42 @@ async function fetchAsFar(
   signal: AbortSignal,
   onRead?: (acc: Acc) => void,
 ): Promise<Acc> {
-  let acc = await fetchPages(api, state, EMPTY_ACC, signal);
-  onRead?.(acc);
+  let acc = await fetchPages(api, state, EMPTY_ACC, signal, onRead);
   while (acc.cursor && acc.pages < pages && !signal.aborted) {
-    acc = await fetchPages(api, state, acc, signal);
-    onRead?.(acc);
+    acc = await fetchPages(api, state, acc, signal, onRead);
   }
   return acc;
+}
+
+/**
+ * What was read of a listing that then failed. It has no More: that would go on past the
+ * failure, and without the wait the server may have asked for. Try again reads it all.
+ */
+function asFarAsRead(acc: Acc): Acc {
+  return {
+    ...acc,
+    result: acc.result && { ...acc.result, more: false },
+    cursor: undefined,
+  };
 }
 
 function asApiError(cause: unknown): ApiError {
   return cause instanceof ApiError ? cause : new ApiError(0, 'network', String(cause));
 }
 
-/** `pages` is how many to read at first: more than one for a search gone back to. */
-export function useFacetedSearch(state: SearchState | null, pages: number): FacetedSearch {
+/**
+ * `pages` is how many to read at first: more than one for a search gone back to. The same
+ * search with another `visit` is read anew.
+ */
+export function useFacetedSearch(
+  state: SearchState | null,
+  pages: number,
+  visit: number,
+): FacetedSearch {
   const api = useApi();
   const [generation, setGeneration] = useState(0);
   const [restarted, setRestarted] = useState(false);
-  const request = state === null ? null : JSON.stringify({ state, generation, pages });
+  const request = state === null ? null : JSON.stringify({ state, generation, pages, visit });
   const stateKey = state === null ? null : JSON.stringify(state);
   const [seenState, setSeenState] = useState(stateKey);
   const [settled, setSettled] = useState<Settled | null>(null);
@@ -214,7 +233,7 @@ export function useFacetedSearch(state: SearchState | null, pages: number): Face
         const apiError = asApiError(cause);
         if (apiError.code === 'cursor_expired') {
           if (restartedRef.current) {
-            setSettled({ key: request, acc: read, error: apiError });
+            setSettled({ key: request, acc: asFarAsRead(read), error: apiError });
             return;
           }
           restartedRef.current = true;
@@ -222,7 +241,7 @@ export function useFacetedSearch(state: SearchState | null, pages: number): Face
           setGeneration((g) => g + 1);
           return;
         }
-        setSettled({ key: request, acc: read, error: apiError });
+        setSettled({ key: request, acc: asFarAsRead(read), error: apiError });
       },
     );
     return () => {

@@ -71,11 +71,13 @@ export default function SearchPage() {
   };
   const [arrival, setArrival] = useState(arrive);
   const [landed, setLanded] = useState(arrival === null);
+  // Counts the entries come to: each reads its own results, of the same search too.
+  const [visit, setVisit] = useState(0);
   const field = useRef<HTMLInputElement>(null);
   const pane = useRef<HTMLElement>(null);
   const listId = useId();
   const searching = hasSearch(state) && state.q.trim().length > 0;
-  const search = useFacetedSearch(searching ? state : null, arrival?.place?.pages ?? 1);
+  const search = useFacetedSearch(searching ? state : null, arrival?.place?.pages ?? 1, visit);
   const hits = search.hits;
   const names = useNamesAmongAll(
     useMemo(
@@ -120,23 +122,23 @@ export default function SearchPage() {
       const next = arrive();
       setArrival(next);
       setLanded(next === null);
+      setVisit(visit + 1);
       setCursor(0);
       setOpening(null);
     }
   } else if (!landed && !search.loading && !search.error) {
     setLanded(true);
-    const at = arrival?.place
-      ? findMark(arrival.place.selected, hits)
-      : opened
-        ? indexOfOpened(opened, hits)
-        : 0;
+    const mark = arrival?.place?.selected;
+    const at = mark ? findMark(mark, hits) : opened ? indexOfOpened(opened, hits) : 0;
     if (at > 0) setCursor(at);
   }
 
-  const shown = useMemo(() => {
-    const mark = search.loading ? null : markOf(hits, selected);
-    return mark && { pages: search.pages, selected: mark };
-  }, [hits, search.loading, search.pages, selected]);
+  const fromField = opening ? opening.fromField : (arrival?.place?.fromField ?? false);
+  const there = !search.loading && (hits.length > 0 || !search.error);
+  const shown = useMemo(
+    () => (there ? { pages: search.pages, selected: markOf(hits, selected), fromField } : null),
+    [fromField, hits, search.pages, selected, there],
+  );
   const { readerLoaded, retried } = usePlace({
     entry: key,
     arrival,
@@ -213,12 +215,17 @@ export default function SearchPage() {
       const draftSynced =
         serializeSearchParams(parseTypedQuery(draft, draftBase(state))).toString() === searched;
       if (search.loading || !draftSynced) return;
+      const move = (index: number) => {
+        setCursor(index);
+        // Enter in the list opens the result that has the focus.
+        if (inList) document.getElementById(`${listId}-${String(index)}`)?.focus();
+      };
       if (event.key === 'ArrowDown') {
         event.preventDefault();
-        setCursor((selected + 1) % hits.length);
+        move((selected + 1) % hits.length);
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
-        setCursor((selected - 1 + hits.length) % hits.length);
+        move((selected - 1 + hits.length) % hits.length);
       } else {
         const focused =
           target instanceof HTMLElement
@@ -414,7 +421,7 @@ export default function SearchPage() {
           onLoaded={readerLoaded}
           onClose={() => {
             // A refresh may have reused the original link for a different line.
-            const index = opening?.fromField ? -1 : indexOfOpened(opened, hits);
+            const index = fromField ? -1 : indexOfOpened(opened, hits);
             const link = index < 0 ? null : document.getElementById(`${listId}-${String(index)}`);
             (link ?? field.current)?.focus();
             setParams(searched, { replace: true, state: OWN_WRITE });

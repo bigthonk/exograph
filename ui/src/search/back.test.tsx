@@ -124,7 +124,11 @@ const hits = async (count: number) => {
     expect(rows()).toHaveLength(count);
   });
 };
-const back = (router: ReturnType<typeof renderApp>) => act(() => router.navigate(-1));
+const back = (router: ReturnType<typeof renderApp>) => {
+  // The box that scrolls is the frame's: the view gone to had scrolled it elsewhere.
+  if (router.state.location.pathname !== '/search') main().scrollTop = 0;
+  return act(() => router.navigate(-1));
+};
 
 beforeEach(() => {
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
@@ -227,6 +231,22 @@ describe('Back to a search', () => {
     expect(main().scrollTop).toBe(2100);
   });
 
+  it('does not lose the place to a failure, though it is left meanwhile', async () => {
+    const client = searching(twoPages(note));
+    const { user, router } = await leftAt25(client);
+    client.finds(() => new ApiError(503, 'not_indexed', 'Starting.'));
+    await back(router);
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByPlaceholderText('Search notes, code and history'));
+    await act(() => router.navigate(1));
+    client.finds(twoPages(note));
+    await back(router);
+    await hits(30);
+    expect(chosen()).toBe(25);
+    expect(main().scrollTop).toBe(2100);
+  });
+
   it('shows the pages it has when a later one fails, and the rest when asked again', async () => {
     const client = searching(twoPages(note));
     const { user, router } = await leftAt25(client);
@@ -298,6 +318,83 @@ describe('Back to a search', () => {
     expect(chosen()).toBe(2);
     expect(main().scrollTop).toBe(150);
     expect(screen.getByRole('heading', { level: 1, name: 'Search' })).toHaveFocus();
+  });
+
+  it('opens the next result with the arrow key and Enter', async () => {
+    const client = searching(twoPages(note));
+    const { user, router } = await leftAt25(client);
+    await back(router);
+    await hits(30);
+    await user.keyboard('{ArrowDown}');
+    expect(row(26)).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(router.state.location.search).toContain('note-26.md');
+  });
+
+  it('gives each of two entries with the same search its own results', async () => {
+    const client = searching(twoPages(note));
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=door');
+    await act(() => router.navigate('/search?q=window'));
+    await hits(20);
+    await act(() => router.navigate('/search?q=window'));
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await hits(30);
+    await back(router);
+    await hits(20);
+    await act(() => router.navigate(1));
+    await hits(30);
+  });
+
+  it('keeps the pages a filter had read when the next one fails, without More', async () => {
+    const stated = (n: number): Hit => ({
+      ...note(n),
+      line: {
+        loc: { vault: 'eng', note: `note-${String(n)}.md`, checksum: `sha256:${'a'.repeat(64)}` },
+        category: 'fact',
+        provenance: 'stated',
+        author: {
+          id: 'abcd1234',
+          kind: 'human',
+          actor: 'person:alice',
+          chain: ['person:alice'],
+          owners: {},
+          identity_trust: 'local',
+          origin: 'record',
+        },
+        sources: [],
+        pointers: [],
+        anchors: [],
+      },
+    });
+    const client = searching((_, cursor) =>
+      cursor
+        ? new ApiError(429, 'refused', 'Too many searches.', undefined, undefined, 60)
+        : page(range(0, 10).map(stated), 'c1'),
+    );
+    renderApp(client, '/search?q=window&prov=stated');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many searches.');
+    expect(rows()).toHaveLength(10);
+    expect(screen.queryByRole('button', { name: 'More' })).toBeNull();
+  });
+
+  it('knows a commit found by its diff from the same one found by its message', async () => {
+    const commit = (scope: 'commits' | 'diffs'): Hit => ({
+      loc: { repo: 'payments', commit: '3c9d0e1f2a' },
+      scope,
+      score: 1,
+      text: [`a window in ${scope}`],
+    });
+    const client = searching(() => page([commit('diffs')]));
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=window&scope=commits,diffs');
+    await hits(1);
+    await user.click(row(0));
+    client.finds(() => page([commit('commits'), commit('diffs')]));
+    await act(() => router.navigate('/status'));
+    await back(router);
+    await hits(2);
+    expect(chosen()).toBe(1);
   });
 
   it('goes to the result that Enter opened from the field', async () => {
@@ -454,6 +551,39 @@ describe('the code reader and the address', () => {
     await within(reader()).findByRole('link', { name: /cites\.md/ });
     expect(reader()).toHaveFocus();
     expect(main().scrollTop).toBe(3500);
+  });
+
+  it('is put back where it was when the query typed since finds nothing', async () => {
+    const client = searching((query, cursor) =>
+      query === 'window' ? twoPages(code)(query, cursor) : page([]),
+    );
+    const { user, router } = await reading(client);
+    const field = screen.getByPlaceholderText('Search notes, code and history');
+    fireEvent.change(field, { target: { value: 'windowless' } });
+    await screen.findByText('No hits for windowless.');
+    scrollTo(700);
+    await user.click(within(reader()).getByRole('link', { name: /cites\.md/ }));
+    expect(router.state.location.pathname).toBe('/inspect');
+    await back(router);
+    await screen.findByText('No hits for windowless.');
+    await within(reader()).findByRole('link', { name: /cites\.md/ });
+    expect(reader()).toHaveFocus();
+    expect(main().scrollTop).toBe(700);
+  });
+
+  it('closes to the field it was opened from, after Back as well', async () => {
+    const client = searching(twoPages(code));
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=window&scope=code');
+    await hits(20);
+    const field = () => screen.getByPlaceholderText('Search notes, code and history');
+    field().focus();
+    await user.keyboard('{ArrowDown}{Enter}');
+    await user.click(await within(reader()).findByRole('link', { name: /cites\.md/ }));
+    await back(router);
+    await hits(20);
+    await user.click(within(reader()).getByRole('button', { name: 'Close' }));
+    expect(field()).toHaveFocus();
   });
 
   it('opens from a link, at the reader, with its result selected', async () => {

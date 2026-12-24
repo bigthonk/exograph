@@ -6,6 +6,7 @@ const place = (scroll: number): Place => ({
   pages: 1,
   selected: { index: 0, place: 'p', exact: 'e', nth: 0 },
   focus: null,
+  fromField: false,
   scroll,
   from: 0,
 });

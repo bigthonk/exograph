@@ -21,9 +21,12 @@ export interface HitMark {
 export interface Place {
   /** How many pages of results had been read. */
   pages: number;
-  selected: HitMark;
+  /** Null when nothing was found, and only the code reader was open. */
+  selected: HitMark | null;
   /** What had the focus: a result, the code reader, or something else. */
   focus: 'result' | 'reader' | null;
+  /** The code reader was opened from the search field, where Close leads back to. */
+  fromField: boolean;
   /** How far the view was scrolled. */
   scroll: number;
   /** Where the reader, if it had the focus, or else the selected result began. */
@@ -60,7 +63,10 @@ export function memoryOf(api: ApiClient): SearchMemory {
   return made;
 }
 
-/** A line by its id, code by its file and symbol or lines, a commit by its id. */
+/**
+ * A line by its id, code by its file and symbol or lines, a commit by its id and by whether
+ * its message or its diff matched.
+ */
 function hitPlace(hit: Hit): string {
   const loc = hit.loc;
   if (isNoteLoc(loc)) {
@@ -69,7 +75,7 @@ function hitPlace(hit: Hit): string {
   if ('path' in loc) {
     return JSON.stringify(['code', loc.repo, loc.path, loc.symbol ?? loc.lines ?? null]);
   }
-  return JSON.stringify(['commit', loc.repo, loc.commit]);
+  return JSON.stringify([hit.scope, loc.repo, loc.commit]);
 }
 
 export function markOf(hits: readonly Hit[], index: number): HitMark | null {

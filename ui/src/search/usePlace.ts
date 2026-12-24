@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 import { useApi } from '../app/session-context';
-import { memoryOf, type HitMark, type Place } from './memory';
+import { memoryOf, type Place } from './memory';
 
 /** A history entry come to with something to put back. */
 export interface Arrival {
@@ -19,7 +19,7 @@ interface View {
   /** The results are there, with the selection of `arrival`. */
   landed: boolean;
   /** What of the view is to be kept; null while its results are not there. */
-  shown: { pages: number; selected: HitMark } | null;
+  shown: Pick<Place, 'pages' | 'selected' | 'fromField'> | null;
   /** The id of the selected result. */
   row: string;
   /** Whether the code reader is open, and its pane. */

@@ -216,7 +216,13 @@ test('Search brings the code into view past a full page of results', async ({ pa
 async function placeOf(page: Page, left: Locator) {
   return {
     results: await page.getByRole('list', { name: 'Search results' }).getByRole('link').count(),
-    selected: await page.locator('[aria-current="true"]').getAttribute('href'),
+    // Which of the results: those of code all have one address.
+    selected: await page
+      .getByRole('list', { name: 'Search results' })
+      .getByRole('link')
+      .evaluateAll((links) =>
+        links.flatMap((link, i) => (link.getAttribute('aria-current') === 'true' ? [i] : [])),
+      ),
     scroll: await page.locator('#main').evaluate((main) => Math.round(main.scrollTop)),
     top: Math.round((await left.boundingBox())?.y ?? Number.NaN),
   };
@@ -260,7 +266,6 @@ for (const size of [
       await expect(hits).toHaveCount(30);
       const note = hits.nth(26);
       await note.scrollIntoViewIfNeeded();
-      const href = await note.getAttribute('href');
       await note.hover();
       const noteLeft = await placeOf(page, note);
       expect(noteLeft.scroll).toBeGreaterThan(500);
@@ -268,10 +273,15 @@ for (const size of [
       await expect(inspector).toBeVisible();
       await page.goBack();
       await expect(note).toBeFocused();
-      expect(await placeOf(page, note)).toEqual({ ...noteLeft, selected: href });
+      expect(await placeOf(page, note)).toEqual({ ...noteLeft, selected: [26] });
       // And from there on with the next, by keyboard.
+      const next = await hits.nth(27).getAttribute('href');
       await page.keyboard.press('ArrowDown');
       await expect(hits.nth(27)).toHaveAttribute('aria-current', 'true');
+      await page.keyboard.press('Enter');
+      await expect(inspector).toBeVisible();
+      const { pathname, search } = new URL(page.url());
+      expect(pathname + search).toBe(next);
 
       // A code result, and from its reader a note that cites it, then the Atlas.
       await open(page, alice, '/search?q=part_&mode=literal&scope=code');
