@@ -1,0 +1,112 @@
+#type h2 {
+  margin-top: var(--space-6);
+}
+
+.title {
+  font-size: var(--text-title);
+  line-height: 1.035;
+}
+
+.heading {
+  font-size: var(--text-heading);
+}
+
+.steps, .edges, .resources {
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  margin-top: 4px;
+  padding-inline-start: 8px;
+  font: var(--text-caption)/1.5 var(--mono);
+  border-inline-start: var(--step) solid var(--ink);
+}
+
+.one { --step: var(--space-1); }
+.two { --step: var(--space-2); }
+.three { --step: var(--space-3); }
+.four { --step: var(--space-4); }
+.five { --step: var(--space-5); }
+.six { --step: var(--space-6); }
+
+.edges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.edges li {
+  padding: var(--space-3) var(--space-4);
+  border: var(--rule);
+  border-radius: var(--radius);
+  background: var(--sheet);
+}
+
+.edges .tight { border-radius: var(--radius-small); }
+.edges .large { border-radius: var(--radius-large); }
+
+/* The pattern for a table of a word and a number. */
+#lists :is(th, td) {
+  padding-block: var(--space-2);
+  border-block: var(--rule);
+}
+
+#lists tbody th {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+#lists :is(th, td):last-child {
+  padding-inline-start: var(--space-3);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The pattern for a compact list of resources. */
+.resources {
+  max-width: var(--measure);
+}
+
+.resources li {
+  padding-block: var(--space-2);
+  border-top: var(--rule);
+}
+
+.resources a {
+  display: block;
+  font-weight: 600;
+}
+
+/* The pattern for a command block that holds its Copy button. copy.js puts the row with the
+   button after the block; joined to it, the two read as one. Without the row, the block
+   keeps its corners. */
+pre.big {
+  display: block;
+  font-size: var(--text-code);
+}
+
+.sun pre:has(+ .copy) {
+  padding-bottom: 6px;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.sun .copy {
+  max-width: none;
+  margin: 0;
+  padding: 0 18px 14px;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--on-thread);
+  color: var(--paper);
+  font-size: var(--text-caption);
+}
+
+.sun .copy button {
+  border: 1px solid var(--paper);
+}
+
+.sun .copy :focus-visible {
+  outline-color: var(--paper);
+}

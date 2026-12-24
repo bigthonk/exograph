@@ -1,5 +1,5 @@
 main nav {
-  margin-top: 1rem;
+  margin-top: var(--space-3);
 }
 
 main nav a {
@@ -7,7 +7,7 @@ main nav a {
 }
 
 h1, h2 {
-  scroll-margin-top: 2rem;
+  scroll-margin-top: var(--space-5);
   text-wrap: balance;
 }
 
@@ -28,17 +28,18 @@ caption {
 }
 
 th, td {
-  border-block: 1px solid var(--line);
-  padding-block: .6rem;
+  border-block: var(--rule);
+  padding-block: var(--space-2);
 }
 
 th {
   font-weight: 400;
+  overflow-wrap: anywhere;
 }
 
 td {
   text-align: right;
   white-space: nowrap;
-  padding-inline-start: 1rem;
+  padding-inline-start: var(--space-3);
   font-variant-numeric: tabular-nums;
 }

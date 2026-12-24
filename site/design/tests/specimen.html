@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- A test fixture, not a page of the website. The policy is the homepage's. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>Design specimen · Exograph</title>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="specimen.css">
+<!-- The production copy handler. It adds a button to each command in #install. -->
+<script src="../../copy.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <div class="band top">
+    <a class="name" href="../../index.html"><img src="../../favicon.svg" width="32" height="32" alt="">Exograph</a>
+    <nav aria-label="Main">
+      <a href="#type">Type</a>
+      <a class="button" href="#install">Commands</a>
+    </nav>
+  </div>
+</header>
+<main id="main" tabindex="-1">
+<section class="band" id="type">
+  <p class="eyebrow">Design specimen</p>
+  <h1 data-step="display">The display <em>heading.</em></h1>
+  <p class="lead" data-step="lead">Lead: the paragraph under a heading.</p>
+  <p data-step="body">Body: “Hold the release until the upgrade test passes.” A
+    <a href="#surfaces">link in a sentence</a> is underlined, and <code>inline code</code>
+    follows the size of its sentence.</p>
+  <p class="small" data-step="caption">Caption: who said it, and when.</p>
+  <h2 data-step="section">A section on a wide page</h2>
+  <h3 data-step="subheading">A subsection</h3>
+  <h2 class="title" data-step="title">The title of a reading page</h2>
+  <h2 class="heading" data-step="heading">A section on a reading page</h2>
+</section>
+
+<section class="band" id="space">
+  <h2>Space and edges</h2>
+  <ul class="steps" aria-label="Spacing steps">
+    <li class="one">1</li><li class="two">2</li><li class="three">3</li>
+    <li class="four">4</li><li class="five">5</li><li class="six">6</li>
+  </ul>
+  <ul class="edges" aria-label="Corners">
+    <li class="tight">Small corner</li><li>Block corner</li><li class="large">Large corner</li>
+  </ul>
+</section>
+
+<section class="band" id="surfaces">
+  <h2>Links and buttons</h2>
+  <p><a href="#type">A link that has a rather long name, so that it wraps onto a second line on a
+    phone, and is still one link</a></p>
+  <div class="actions">
+    <a class="button" href="#install">Main action</a>
+    <a class="button quiet" href="#lists">Second action</a>
+  </div>
+</section>
+
+<section class="field" aria-labelledby="field-h">
+  <div class="band">
+    <h2 id="field-h">On the dark field</h2>
+    <p>Text, and <a href="#type">a link</a>, in both themes.</p>
+    <div class="actions">
+      <a class="button" href="#install">Main action</a>
+      <a class="button quiet" href="#lists">Second action</a>
+    </div>
+  </div>
+</section>
+
+<section class="sun" id="install" aria-labelledby="install-h">
+  <div class="band">
+    <h2 id="install-h">Commands</h2>
+    <p>A long command wraps inside its block:</p>
+    <pre><code>curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh</code></pre>
+    <p>A short one has the same size:</p>
+    <pre><code>brew install bigthonk/tap/exograph</code></pre>
+    <p>So has the one command that everybody runs:</p>
+    <pre class="big"><code>exograph init</code></pre>
+  </div>
+</section>
+
+<section class="band" id="lists">
+  <h2>Tables and resources</h2>
+  <table>
+    <caption>Median search time per request</caption>
+    <thead><tr><th scope="col">Read</th><th scope="col">Time</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Unchanged repeat</th><td>0.95 s</td></tr>
+      <tr><th scope="row">First read after another client’s correction</th><td>1.20 s</td></tr>
+    </tbody>
+  </table>
+  <p class="small">The numbers are samples.</p>
+  <h3>Resources</h3>
+  <ul class="resources">
+    <li><a href="../../agents/index.html">Guide for AI agents</a> Recover a decision and check it.</li>
+    <li><a href="../../mission/index.html">Mission</a> Why the memory is shared.</li>
+    <li><a href="../../engineering/index.html">Why Rust and Rattle, and what a proof about listing notes guarantees</a> A long name wraps, and its note follows it.</li>
+  </ul>
+</section>
+<!-- copy.js also runs the homepage's example and expects to find one. -->
+<figure class="band example"><figcaption>A figure’s caption</figcaption></figure>
+</main>
+</body>
+</html>

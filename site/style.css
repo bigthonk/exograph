@@ -1,4 +1,29 @@
+/* Shared foundations: this block, the dark theme and the base type from body to mark.
+   site/design/README.md explains the steps and shows the patterns. */
 :root {
+  --text-display: clamp(3rem, 5.45vw, 4.55rem);
+  --text-title: clamp(2.3rem, 6vw, 3.6rem);
+  --text-section: clamp(1.9rem, 4vw, 2.9rem);
+  --text-heading: clamp(1.7rem, 3.6vw, 2.3rem);
+  --text-subheading: 1.35rem;
+  --text-lead: 1.15rem;
+  --text-body: 1.0625rem;
+  --text-caption: .94rem;
+  --text-code: .94rem;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --space-1: .5rem;
+  --space-2: .75rem;
+  --space-3: 1rem;
+  --space-4: 1.5rem;
+  --space-5: 2rem;
+  --space-6: 3rem;
+  --width-page: 900px;
+  --measure: 66ch;
+  --radius-small: 5px;
+  --radius: 10px;
+  --radius-large: 14px;
+  --rule: 1px solid var(--line);
+  --ring: 3px solid;
   color-scheme: light dark;
   --field: #101010;
   --action: #080808;
@@ -60,8 +85,9 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 17px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: var(--text-body)/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   overflow-x: clip;
+  overflow-wrap: break-word;
 }
 
 .band {
@@ -91,27 +117,27 @@ h3 {
 }
 
 h2 {
-  font-size: clamp(1.9rem, 4vw, 2.9rem);
+  font-size: var(--text-section);
 }
 
 h3 {
   margin-top: 2.2rem;
-  font-size: 1.35rem;
+  font-size: var(--text-subheading);
   font-weight: 700;
 }
 
 p {
-  max-width: 66ch;
+  max-width: var(--measure);
   margin: 1rem 0 0;
 }
 
 .lead {
-  font-size: 1.15rem;
+  font-size: var(--text-lead);
 }
 
 .small {
   color: var(--muted);
-  font-size: 0.94rem;
+  font-size: var(--text-caption);
 }
 
 a {
@@ -120,7 +146,7 @@ a {
 }
 
 :focus-visible {
-  outline: 3px solid var(--link);
+  outline: var(--ring) var(--link);
   outline-offset: 3px;
 }
 
@@ -130,8 +156,8 @@ main:focus {
 
 code,
 pre {
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.92em;
+  font-family: var(--mono);
+  font-size: .92em;
 }
 
 :not(pre) > code {
@@ -143,8 +169,9 @@ pre {
   padding: 16px 18px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--code);
+  font-size: var(--text-code);
   line-height: 1.8;
 }
 
@@ -154,7 +181,7 @@ pre code {
 
 mark {
   padding: 2px 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-small);
   background: var(--thread);
   color: var(--on-thread);
 }
@@ -171,10 +198,6 @@ mark {
 
 .skip:focus {
   top: 12px;
-}
-
-.skip:focus-visible {
-  outline-color: var(--on-field);
 }
 
 header {
@@ -245,7 +268,7 @@ h1, h2 {
   text-wrap: initial;
 }
 h1 {
-  font-size: clamp(3rem, 5.45vw, 4.55rem);
+  font-size: var(--text-display);
   line-height: 1.035;
 }
 h1 em {
