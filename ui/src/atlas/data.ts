@@ -722,8 +722,8 @@ export class AtlasStore {
         cursor = page.cursor;
       }
     } catch (error) {
-      if (isAbort(error) || stale()) return;
       ended();
+      if (isAbort(error) || stale()) return;
       const failure = toApiError(error);
       const current = this.snapshot.vaults.get(id);
       // Nothing of the vault was changed for a quiet listing: it stays as drawn.

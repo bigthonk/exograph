@@ -8,7 +8,7 @@ import { ApiError } from '../api/client';
 import { AtlasStore, MAX_IN_FLIGHT, MEMORY_CAP, sourceFor, type GraphSource } from './data';
 import { asOfDay } from './day';
 import { answerFromWorld, makeFixtureWorld, sampleSource } from './fixture';
-import type { Graph, GraphQuery } from './types';
+import type { Graph, GraphFolder, GraphQuery } from './types';
 import { publishMemoryChange, subscribeMemoryReadings } from '../live/changes';
 import { fakeClient } from '../test/fixtures';
 
@@ -378,9 +378,37 @@ describe('the atlas data', () => {
     expect(eng()?.error).toBeNull();
     expect(eng()?.folders).not.toBe(before?.folders);
     expect(eng()?.loaded).toBe(40);
-    const paths = (state: ReturnType<typeof eng>) =>
-      state?.folders.flatMap((f) => f.notes.map((n) => n.path));
-    expect(paths(eng())).toEqual(paths(before));
+    // The notes of the new date, which differ from those kept until now.
+    const notes = (folders: Iterable<GraphFolder> = []) =>
+      [...folders].flatMap((f) => f.notes).sort((a, b) => (a.path < b.path ? -1 : 1));
+    const answer = answerFromWorld(world, { vault: 'eng', as_of: '2025-01-06' });
+    const fresh = notes(answer.vaults[0]?.folders ?? []);
+    expect(notes(eng()?.folders)).toEqual(fresh);
+    expect(fresh).not.toEqual(notes(before?.folders));
+  });
+
+  it('lists a vault again after its listing was aborted', async () => {
+    const world = makeFixtureWorld(['eng'], 40);
+    let failure: Error | null = new ApiError(0, 'network', 'Not reached.');
+    const source = recordingSource((q) => {
+      if (q.vault && q.as_of && failure) throw failure;
+      return answerFromWorld(world, q);
+    });
+    const store = new AtlasStore(source, ['eng']);
+    const eng = () => store.getSnapshot().vaults.get('eng');
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    await store.setAsOf('2025-01-06');
+    await until(() => eng()?.status === 'error' && !eng()?.refreshing);
+    failure = new DOMException('Aborted', 'AbortError');
+    const asked = source.queries.length;
+    store.retry();
+    await until(() => source.queries.length > asked && source.inFlight() === 0);
+    failure = null;
+    store.retry();
+    await until(() => eng()?.status === 'ready');
+    expect(eng()?.asOf).toBe('2025-01-06');
   });
 
   it('lists a vault again after a new date left its listing behind', async () => {
