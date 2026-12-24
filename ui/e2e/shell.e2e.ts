@@ -101,7 +101,12 @@ test.describe('the single binary', () => {
         const initial = await tab.evaluate(() => (window as NewTab).initial);
         expect(initial.hasOpener).toBe(false);
         expect(initial.href).not.toContain(world.alice.token);
-        expect(initial.href.split('#')[0]).toBe(href);
+        if (mode === 'local') {
+          expect(initial.href.slice(0, href.length)).toBe(href);
+          expect(initial.href.slice(href.length)).toMatch(/^#exograph-tab=[a-f0-9-]{36}$/);
+        } else {
+          expect(initial.href).toBe(href);
+        }
         expect(page.context().pages()).toHaveLength(count + 1);
         await tab.close();
         if (mode === 'local' && heading === 'Status' && middle) {
@@ -135,6 +140,27 @@ test.describe('the single binary', () => {
         await tab.close();
       } finally {
         await hosted.stop();
+      }
+
+      for (const blocked of [false, true]) {
+        // The API can be absent or present but disabled by the browser.
+        await page.evaluate((blocked) => {
+          function BlockedChannel() {
+            throw new DOMException('Channel blocked', 'SecurityError');
+          }
+          Object.defineProperty(window, 'BroadcastChannel', {
+            value: blocked ? BlockedChannel : undefined,
+            configurable: true,
+          });
+        }, blocked);
+        const opened = page.context().waitForEvent('page');
+        await status.click({ modifiers: ['ControlOrMeta'] });
+        const tab = await opened;
+        await tab.getByLabel('Token').fill(world.alice.link());
+        await tab.getByRole('button', { name: 'Sign in' }).click();
+        await expect(tab.getByRole('heading', { level: 1, name: 'Status' })).toBeVisible();
+        await expect(tab).toHaveURL(`${world.alice.origin}/status`);
+        await tab.close();
       }
     }
   });

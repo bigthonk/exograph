@@ -48,7 +48,8 @@ working from session storage.
 In local mode, Ctrl-click, Command-click and middle-click on a navigation
 link, such as a note result or a sidebar view, let the new tab request the
 local token once. A random fragment names a same-origin `BroadcastChannel`
-for up to ten seconds. The new tab strips that fragment before rendering.
+for up to ten seconds. The first tab to ask gets the token on its own
+reply channel. The new tab strips the fragment before rendering.
 The browser opens the link normally, without copying session storage from
 other origins. If the exchange fails or the browser opens a tab from its
 context menu, the person can paste the printed link. Hosted mode asks for
