@@ -47,11 +47,10 @@ cargo build --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --l
 cargo test --manifest-path rattle/rust/Cargo.toml --workspace --locked --no-fail-fast
 ```
 
-The `exo_code` and `exo_search` repository tests read the committed tree at `HEAD`.
-They skip linked worktrees and source archives because they need a `.git` directory.
-CI also fetches the parent commit so `exo_code` can compare an incremental index
-with a fresh one. The proved builds with Rattle and Bazel are a
-[separate check](rattle/TOOLCHAIN.md).
+Use a full clone to run the repository tests. They skip linked worktrees and
+source archives because they need a `.git` directory. CI fetches the full history
+because `exo_git` and `exo_history` compare the ancestry of `HEAD` with `git rev-list`.
+The proved builds with Rattle and Bazel are a [separate check](rattle/TOOLCHAIN.md).
 
 **Other checks**
 
