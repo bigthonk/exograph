@@ -253,7 +253,12 @@ function LiveAtlas({
     if (!resumed) return null;
     // Back to its own entry, or here from Clear.
     const was = memory.overviewOf(location.key) ?? memory.overviewOf(overviewIn(location.state));
-    return was?.search === atlasSearch({ ...loc, asOf: null }) ? was : null;
+    if (!was) return null;
+    // Code covers the map and changes nothing of it, so it does not tell two of them apart.
+    const map = readAtlasLocation(new URLSearchParams(was.search));
+    const same =
+      atlasSearch({ ...map, ...NO_CODE }) === atlasSearch({ ...loc, ...NO_CODE, asOf: null });
+    return same ? was : null;
   });
   const locRef = useRef(loc);
   // Before the screen shows it: a key pressed right then starts from what is shown.
@@ -463,7 +468,9 @@ function LiveAtlas({
   // The code of a repository, over the map (code/CodeView.tsx). The map and the selection
   // stay as they are underneath, so closing it, or Back, shows them again.
   const code = useMemo(() => placeOf(loc), [loc]);
-  const [arrived, setArrived] = useState(code !== null);
+  const [arrivedAtCode] = useState(code !== null);
+  // From the results of a search the page is not new, and the code's heading is given the focus.
+  const [arrived, setArrived] = useState(arrivedAtCode && !resumed);
   if (arrived && code === null) setArrived(false);
   const [focusedRepo, setFocusedRepo] = useState<string | null>(null);
   const openCode = useCallback(
@@ -626,8 +633,11 @@ function LiveAtlas({
   // Back in place of the results, the field they were cleared from keeps the focus.
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (resumed) field.current?.focus();
-  }, [resumed]);
+    if (!resumed) return;
+    // Code opened from the results takes it instead, from the heading of the page.
+    if (arrivedAtCode) document.querySelector<HTMLElement>('[data-atlas-code] h2')?.focus();
+    else field.current?.focus();
+  }, [resumed, arrivedAtCode]);
   const facets = useMemo(
     () => facetsOf(filters, focusedVault, readable),
     [filters, focusedVault, readable],

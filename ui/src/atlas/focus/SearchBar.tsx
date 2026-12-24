@@ -1,4 +1,4 @@
-// "Search this map": the field above the map, in the overview and in the results. It
+// "Search notes on this map": the field above the map, in the overview and in the results. It
 // takes the words and the tokens Search takes (design spec 8.2).
 
 import { useId, useState, type Ref } from 'react';
@@ -38,7 +38,7 @@ export function SearchBar({
   return (
     <form
       role="search"
-      aria-label="Search this map"
+      aria-label="Search notes on this map"
       className="border-b border-line bg-surface px-3 py-2"
       onSubmit={(event) => {
         event.preventDefault();
@@ -57,7 +57,7 @@ export function SearchBar({
     >
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={id} className="sr-only">
-          Search this map
+          Search notes on this map
         </label>
         <div className="flex min-w-0 flex-1 basis-52 items-center gap-2 rounded-md border border-line-control bg-surface px-3">
           <SearchIcon className="shrink-0 text-fg-subtle" />
@@ -70,7 +70,7 @@ export function SearchBar({
             }}
             aria-invalid={why !== null || undefined}
             aria-describedby={why !== null ? `${id}-why` : undefined}
-            placeholder="Search this map"
+            placeholder="Search notes on this map"
             className="h-9 w-full min-w-0 bg-transparent text-md text-fg placeholder:text-fg-subtle"
             spellCheck={false}
             autoComplete="off"

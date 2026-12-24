@@ -1,5 +1,5 @@
-// The results of a search on the map (design spec 8.1, "Search this map"): the search and
-// its count above, the list of matches and what they connect to on the left, and the
+// The results of a search on the map (design spec 8.1, "Search notes on this map"): the
+// search and its count above, the list of matches and what they connect to on the left, and the
 // same drawn on the right. Which of them is chosen is in the address, so Back from a
 // note returns to it; Clear goes back to the overview the search took the place of.
 
@@ -13,9 +13,13 @@ import { ServerError } from '../../components/RetryLater';
 import { EmptyState, LoadingState } from '../../components/states';
 import { useCharacterKeys } from '../../keyboard/useCharacterKeys';
 import { useMemoryRefresh } from '../../live/useMemoryRefresh';
-import type { SearchState } from '../../search/grammar';
+import { formatTypedQuery, type SearchState } from '../../search/grammar';
 import { ResultsToolbar } from '../AtlasToolbar';
 import { ZOOM_STEP } from '../camera';
+import { FindCode } from '../code/FindCode';
+import { repositoryNames, RepositoryNamesContext } from '../code/names';
+import type { CodePlace } from '../code/place';
+import { useRepositories } from '../code/repositories';
 import { asOfDay } from '../day';
 import type { AtlasStore, Overview } from '../data';
 import { noteKey } from '../layout';
@@ -99,14 +103,18 @@ export function FocusView({
       },
     );
   };
-  const clear = () => {
-    // The overview as it was, on the day now shown, if it is one.
+  // The overview as it was, on the day now shown, if it is one.
+  const toOverview = (over: Partial<AtlasLocation>) => {
     const was = memoryOf(api).overviewOf(overviewEntry)?.search ?? '';
     const back = readAtlasLocation(new URLSearchParams(was));
+    const asOf = badDate ? null : loc.asOf;
     void navigate(
-      { pathname: '/atlas', search: atlasSearch({ ...back, asOf: badDate ? null : loc.asOf }) },
+      { pathname: '/atlas', search: atlasSearch({ ...back, asOf, ...over }) },
       { state: { overview: overviewEntry } },
     );
+  };
+  const clear = () => {
+    toOverview({});
   };
 
   // The overview is read again too, so Clear does not put back an old one.
@@ -199,6 +207,7 @@ export function FocusView({
             onScale={setScale}
             go={go}
             clear={clear}
+            openCode={toOverview}
           />
         )}
       </div>
@@ -222,6 +231,7 @@ function Results({
   onScale,
   go,
   clear,
+  openCode,
 }: {
   run: string;
   loc: AtlasLocation;
@@ -232,6 +242,7 @@ function Results({
   onScale: (scale: number) => void;
   go: (patch: Partial<AtlasLocation>) => void;
   clear: () => void;
+  openCode: (place: CodePlace) => void;
 }) {
   const api = useApi();
   // Back from a note, or from another search: the results are where they were left.
@@ -337,7 +348,7 @@ function Results({
             {`Searched ${scope || 'every vault you can read'}${day === null ? '' : `, as it was on ${day}`}. ${
               answer.moreMatches
                 ? 'The filters left out every match read so far, and there are more to read.'
-                : 'Try fewer words, or remove a filter from the field.'
+                : `This field searches notes only; code is looked for below.${adviceFor(state)}`
             }`}
             {answer.moreMatches ? (
               <button
@@ -349,6 +360,18 @@ function Results({
               </button>
             ) : null}
           </EmptyState>
+          {answer.moreMatches ? null : (
+            <CodeBelow
+              // As it is now: the form may have come and gone as the memory changed.
+              offer={memoryOf(api).placeOf(run).code ?? state.q}
+              pastDate={day !== null}
+              overview={overview}
+              onAsk={(code) => {
+                onPlace({ code });
+              }}
+              onOpen={openCode}
+            />
+          )}
         </div>
       ) : null}
       {answer && hits > 0 ? (
@@ -382,6 +405,48 @@ function Results({
       ) : null}
     </>
   );
+}
+
+/** Find code where no note matches. It calls the repositories what the overview does. */
+function CodeBelow({
+  offer,
+  pastDate,
+  overview,
+  onAsk,
+  onOpen,
+}: {
+  offer: string;
+  pastDate: boolean;
+  overview: Overview | null;
+  onAsk: (text: string) => void;
+  onOpen: (place: CodePlace) => void;
+}) {
+  const { list } = useRepositories(true);
+  const names = useMemo(
+    () => repositoryNames([...(overview?.reefs ?? []), ...list.map((r) => r.id)]),
+    [overview, list],
+  );
+  return (
+    <section aria-label="In the code" className="mx-auto -mt-4 max-w-md px-3 pb-8">
+      <RepositoryNamesContext value={names}>
+        <FindCode place={null} offer={offer} onAsk={onAsk} onOpen={onOpen} />
+      </RepositoryNamesContext>
+      {pastDate ? (
+        <p className="px-3 pt-2 text-sm text-fg-muted">
+          Code is found as it is now. The date applies to the notes.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/** What else to try for notes, of what the search has: words to drop, filters to remove. */
+function adviceFor(state: SearchState): string {
+  const words = state.q.trim().split(/\s+/).length > 1;
+  const filters = formatTypedQuery({ ...state, q: '', as_of: '' }) !== '';
+  if (words && filters) return ' Try fewer words, or remove a filter from the field.';
+  if (words) return ' Try fewer words.';
+  return filters ? ' Try removing a filter from the field.' : '';
 }
 
 function Notice({ children }: { children: string }) {

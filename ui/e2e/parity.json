@@ -318,6 +318,11 @@
     },
     {
       "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › words that no note holds are found in the code from the search for notes",
+      "areas": ["graph", "search", "accessibility"]
+    },
+    {
+      "file": "repositories.e2e.ts",
       "title": "exploring a repository on the Atlas › a note joins the symbol it points at, and the code stays when the note goes",
       "areas": ["graph", "attribution"]
     },
