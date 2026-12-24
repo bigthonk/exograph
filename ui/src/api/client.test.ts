@@ -402,6 +402,16 @@ describe('Retry-After', () => {
   });
 });
 
+it('never takes an answer for a call that got none, whatever code its body has', async () => {
+  const fetch = respond(502, { error: { code: 'network', message: 'Upstream unavailable' } });
+  const client = createClient({ getToken: () => null, fetch });
+  await expect(client.session()).rejects.toMatchObject({
+    status: 502,
+    code: 'internal',
+    message: 'The server answered 502.',
+  });
+});
+
 describe('a server that cannot read its config', () => {
   const REFUSAL = "internal: the server's config cannot be read";
   const why = (status: number, message: string) =>

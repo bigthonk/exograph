@@ -219,6 +219,10 @@ export function parseRetryAfter(
   return Math.min(MAX_RETRY_AFTER, Math.max(0, Math.ceil((at - now) / 1000)));
 }
 
+/**
+ * An error body of contract 3.3. `network` is this client's own code, for a call that got
+ * no answer: a body that has it (a proxy's, say) is not one.
+ */
 function isErrorBody(value: unknown): value is ErrorBody {
   if (typeof value !== 'object' || value === null || !('error' in value)) return false;
   const { error } = value;
@@ -227,6 +231,7 @@ function isErrorBody(value: unknown): value is ErrorBody {
     error !== null &&
     'code' in error &&
     typeof error.code === 'string' &&
+    error.code !== 'network' &&
     'message' in error &&
     typeof error.message === 'string'
   );

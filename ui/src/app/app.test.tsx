@@ -114,8 +114,6 @@ describe('the app shell', () => {
   it.each([
     new ApiError(503, 'refused', 'refused: the server has 64 API sessions open'),
     new ApiError(500, 'internal', 'internal: the disk is full'),
-    // A proxy in between may use any code.
-    new ApiError(502, 'network', 'Upstream unavailable'),
     new ApiError(403, 'refused', 'refused: person:alice may no longer act under exograph.toml'),
   ])('says that the server answered with an error: $message', async (error) => {
     renderApp(fakeClient({}, error));

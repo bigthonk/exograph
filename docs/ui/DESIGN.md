@@ -1515,9 +1515,9 @@ corrected. A hosted server keeps the reason to its log, and the page says
 to look there. A view that is already open says the same in its error
 state, and so does the composer.
 
-With no repository configured, Status and the Atlas name
+With no repository configured, Status and the Atlas of a local server name
 `exograph repo add .` and `--root`. Hosted, they say that whoever runs the
-server can add one.
+server can add one with `exograph repo add` and a clone URL.
 
 ### 8.8 Setup
 
