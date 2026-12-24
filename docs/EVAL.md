@@ -370,6 +370,9 @@ and waits for the owner's approval. What is there, and checked with no model:
   (Linux 6.12 or later); its head says what it does not hold.
 - `system_vector.py`, `seed_vector.py`: a vector retrieval baseline with a local embedder.
   Needs fastembed in a virtual environment outside the repository.
+- `system_mem0.py`, `seed_mem0.py`: Mem0's open-source library with its local store
+  (`docs/landscape/tools/mem0-eligibility.md`). `system_zep.py` is not part of the step
+  below: Zep's terms ask for its consent first.
 - `measures.py <results dir>`: what `report.py` leaves out: answers refused and answers
   that disclose a withheld fact, exact answers over the classes a system can answer at
   all, time per question, and an estimate of the cost from `prices.json`.
@@ -382,13 +385,14 @@ mkdir <run dir>
 cp eval/compare/sets/set2-org.json <run dir>/org.json
 cp eval/compare/results/2026-12-06/questions.json <run dir>/questions.json  # the wording every published run was asked
 python3 eval/compare/seed2.py <run dir> <corpus>
-python3 -m venv <venv> && <venv>/bin/pip install fastembed==0.10.0
+python3 -m venv <venv>  # and in it the packages that docs/landscape/tools/mem0-eligibility.md pins, fastembed among them
 <venv>/bin/python eval/compare/seed_vector.py <run dir>
+<venv>/bin/python eval/compare/seed_mem0.py <run dir> --prepare-models && <venv>/bin/python eval/compare/seed_mem0.py <run dir>
 
 # The only step that costs money. The key is read from the file, a line ANTHROPIC_API_KEY=...,
 # and the run stops by itself at the limit. The same command with --resume goes on, with a
 # limit of its own.
-EVAL_ENV_FILE=<env file> <venv>/bin/python eval/compare/run.py <run dir> shell,vector --max-usd 25
+EVAL_ENV_FILE=<env file> <venv>/bin/python eval/compare/run.py <run dir> shell,vector,mem0 --max-usd 50
 
 python3 eval/compare/report.py <run dir>/results --questions <run dir>/questions.json --check
 python3 eval/compare/measures.py <run dir>/results --questions <run dir>/questions.json --classes

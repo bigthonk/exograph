@@ -24,7 +24,7 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 |---|---|---|---|---|---|---|---|
 | Plain agent with a shell | Plain agent | this repository: `system_shell.py`, `sandbox.py`; bash and git of the host, recorded in the result file | Apache-2.0 (this repository) | All but read-set | 4 to 6 USD (the plain agent's run cost 3.78 to 4.29) | **Included** | Adapter ready, not scored |
 | Vector retrieval | Retrieval baseline | this repository: `system_vector.py`; fastembed 0.10.0, `bge-small-en-v1.5` | Apache-2.0 (this repository, fastembed); MIT (the model) | All but read-set and git history | 10 to 15 USD (from the runs of mcp-memory-service and Basic Memory). Embedding is local and free | **Included** | Adapter ready, not scored |
-| Mem0, open source | Memory tool | `mem0ai` 2.2.1 (2026-09-25) | Apache-2.0 | Memory questions. No code, history or read-set | 10 to 15 USD for the questions. Set-up is free with `infer=False`; with its default, a model reads every write and the cost is unknown | **Eligible** | Untested |
+| Mem0, open source | Memory tool | `mem0ai` 2.2.1 (2026-09-25) | Apache-2.0 | Memory questions. No code, history or read-set | 10 to 15 USD for the questions. Set-up is free with `infer=False`; with its default, a model reads every write and the cost is unknown | **Included** | Adapter ready, not scored |
 | OpenMemory, by Mem0 | Memory tool | the `openmemory/` folder of the Mem0 repository at `540d23d` (2026-07-29), the last commit before it was removed | Apache-2.0 | As Mem0 | As Mem0 | **Eligible** | Untested |
 | LongMemory, formerly OpenMemory, by CaviraOSS | Memory tool | `longmemory` 2.1.5 (2026-12-22) | Apache-2.0 | Memory questions. Its code graph was not looked at | Unknown; no model key is needed, but without an embedding provider it matches hashed words and not meaning | **Eligible** | Untested |
 | Letta Code | Agent with its own memory | `@letta-ai/letta-code` 0.34.119 (2026-12-24) | Apache-2.0 | Memory questions, and code and history through its own tools | Unknown: the agent writes its memory with a model, so set-up costs tokens too | **Eligible** | Untested |
@@ -32,7 +32,7 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 | Codex project instructions: `AGENTS.md` | Native assistant | Codex 0.179.0 | Apache-2.0 (the client) | 87 of the 199 questions as planned on its page: current facts, code and history. Its file would hold no writers, dates or access rules | 12 to 17 USD, without its own system prompt and tools, whose size is unknown | **Eligible** | Untested |
 | Mem0 Platform | Memory tool | hosted, no version to pin | Commercial service | As Mem0 | Unknown | **Excluded** | Untested |
 | Letta server, V1 | Agent with its own memory | 0.16.8 (2026-05-14) | Apache-2.0 | Memory questions | Not applicable | **Excluded** | Untested |
-| Zep | Memory tool | hosted (REST API v4), no version to pin | Commercial service; the public repository (Apache-2.0) holds examples | Memory questions | A free plan with 10,000 credits a month, then from 125 USD a month. The 529 writes would take about 529 credits; the scoring model comes on top | **Excluded** | Untested |
+| Zep | Memory tool | hosted (REST API v4), no version to pin | Commercial service; the public repository (Apache-2.0) holds examples | Memory questions but kind, owner and read-set. No code or history | A free plan with 10,000 credits a month, then from 125 USD a month. The 529 writes would take about 529 credits; the scoring model comes on top | **Excluded** | Untested (an adapter is there, checked offline only) |
 | Claude Code auto memory | Native assistant | Claude Code 2.1.354 | Proprietary (Anthropic's Commercial Terms) | 87 of the 199 questions as planned on its page: current facts, code and history. Its file would hold no writers, dates or access rules | As with `CLAUDE.md`, and about 2.40 USD and unknown background work to have it write the memory | **Excluded** | Untested |
 | Claude.ai Projects | Native assistant | hosted, no version to pin | Proprietary (consumer terms) | 16 current facts in principle; no code or history | No charge on a free plan; usage unknown | **Excluded** | Untested |
 | Codex memories | Native assistant | Codex 0.180.0 (2026-12-23); source read at `c38deaa` | Apache-2.0 (the client) | Memory questions, and code and history through its shell | Unknown | **Excluded** | Untested |
@@ -55,10 +55,10 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 
 ### Mem0, open source
 
-- **Eligible.** A widely used memory layer that runs without a key when it stores what it is given. Telemetry is on unless `MEM0_TELEMETRY=False`.
-- **Access:** None of its own: a search is scoped by the ids and metadata filters the caller passes, so an adapter would enforce access.
-- **Reset:** `Memory.reset()`, or delete its Qdrant folder and history file.
-- **Sources:** <https://github.com/mem0ai/mem0/tree/v2.2.1>
+- **Included.** A widely used memory layer that runs without a key when it stores what it is given. Telemetry is on unless `MEM0_TELEMETRY=False`.
+- **Access:** None of its own: a search is filtered by what the caller passes. The adapter passes the vaults the asker may read, so a refusal shows the adapter's rule and not Mem0's.
+- **Reset:** Delete its folder in the run directory and seed again.
+- **Sources:** [eval/compare/system_mem0.py](../../eval/compare/system_mem0.py), [docs/landscape/tools/mem0-eligibility.md](tools/mem0-eligibility.md), <https://github.com/mem0ai/mem0/tree/v2.2.1>
 
 ### OpenMemory, by Mem0
 
@@ -113,8 +113,8 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 
 - **Excluded.** Its terms (2.3(i)) forbid benchmarking for publication without prior written consent, which nobody here has. It also needs an account and would send the corpus to a service, and its self-hosted Community Edition is "deprecated and no longer supported". Graphiti, the open engine underneath, is already scored and is the same family.
 - **Access:** Account and API key.
-- **Reset:** Through its API; not tried.
-- **Sources:** <https://www.getzep.com/legal/terms/>, <https://www.getzep.com/pricing/>, <https://help.getzep.com/faq>, <https://github.com/getzep/zep>
+- **Reset:** Its seeder deletes the graphs of a run; not tried against the service.
+- **Sources:** [eval/compare/system_zep.py](../../eval/compare/system_zep.py), [docs/landscape/tools/zep-eligibility.md](tools/zep-eligibility.md), <https://www.getzep.com/legal/terms/>, <https://www.getzep.com/pricing/>, <https://help.getzep.com/faq>, <https://github.com/getzep/zep>
 
 ### Claude Code auto memory
 

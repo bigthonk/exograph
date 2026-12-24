@@ -294,15 +294,17 @@ class ZepTest(unittest.TestCase):
         fixture = system_zep.CORPUS.with_name("set2-questions.json")
         questions = {q["id"]: q for q in json.loads(fixture.read_text())["questions"]}
 
-        def reply(body, key):
+        used = {"input_tokens": 1, "output_tokens": 1}
+
+        def reply(body, key, lost):
             if len(body["messages"]) == 1:
-                return {"stop_reason": "tool_use", "content": [
+                return {"stop_reason": "tool_use", "usage": used, "content": [
                     {"type": "tool_use", "id": "1", "name": "search_episodes", "input": {"query": query}}]}
             result = body["messages"][-1]["content"][0]
             self.assertFalse(result["is_error"])
             hits = json.loads(result["content"])
             answer = hits[0]["content"].split()[-1] if hits else "NOT_AVAILABLE"
-            return {"stop_reason": "end_turn", "content": [{"type": "text", "text": 'ANSWER: ["%s"]' % answer}]}
+            return {"stop_reason": "end_turn", "usage": used, "content": [{"type": "text", "text": 'ANSWER: ["%s"]' % answer}]}
 
         for qid, query in (("g117", "internal target for the Tern launch"),
                            ("g100", "Marrowfield"), ("g126", "LARK-218")):

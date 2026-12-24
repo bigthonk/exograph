@@ -86,6 +86,19 @@ class Mem0Test(unittest.TestCase):
         self.addCleanup(system.close)
         self.assertEqual(system.call("search_memory", {"query": "LARK-263"}), "[]")
 
+    def test_the_result_file_names_the_versions_and_the_store(self):
+        seed_mem0.seed(self.root)
+        about = lambda: (lambda s: (s.about(), s.close()))(SYSTEMS["mem0"]("amara", self.cfg))[0]
+        first = about()
+        self.assertEqual(first["versions"], {**seed_mem0.PACKAGES, **seed_mem0.REVISIONS})
+        self.assertGreater(first["setup"]["seconds"], 0)
+        shutil.rmtree(self.root / "mem0")
+        seed_mem0.seed(self.root)
+        self.assertEqual(about()["inputs"], first["inputs"])  # the same store again
+        summary = self.root / "mem0" / "seed-summary.json"
+        summary.write_text(json.dumps(dict(json.loads(summary.read_text()), count=547, events=1)))
+        self.assertNotEqual(about()["inputs"], first["inputs"])
+
     def test_set2_scores_from_visible_records(self):
         seed_mem0.seed(self.root)
         questions = json.loads((HERE / "sets/set2-questions.json").read_bytes())["questions"]
