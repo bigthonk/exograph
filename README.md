@@ -14,7 +14,6 @@ what it replaced.
 [Compare 11 systems](#does-it-work) ·
 [See the limits](#limits) (pre-alpha: 0.1.0, macOS and Linux)
 
-This project is unrelated to exograph.dev.
 
 ## The handoff
 
