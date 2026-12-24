@@ -67,7 +67,7 @@ interface Drawn {
   width: number;
 }
 
-/** Keeps every text the page draws on a canvas since it was last cleared, with its place. */
+/** Keeps every text of the map's last frame, with its place: a frame begins with the sea. */
 async function recordCanvasText(page: Page) {
   await page.addInitScript(() => {
     const drawn: Drawn[] = [];
@@ -75,15 +75,15 @@ async function recordCanvasText(page: Page) {
     const proto = CanvasRenderingContext2D.prototype;
     /* eslint-disable @typescript-eslint/unbound-method -- called with the context below */
     const fill = proto.fillText;
-    const clear = proto.clearRect;
+    const paint = proto.fillRect;
     /* eslint-enable @typescript-eslint/unbound-method */
     proto.fillText = function (text, x, y, ...rest) {
       drawn.push({ text, x, y, width: this.measureText(text).width });
       fill.call(this, text, x, y, ...rest);
     };
-    proto.clearRect = function (...box) {
-      drawn.length = 0;
-      clear.apply(this, box);
+    proto.fillRect = function (...box) {
+      if (box[0] === 0 && box[1] === 0) drawn.length = 0;
+      paint.apply(this, box);
     };
   });
 }
@@ -137,6 +137,7 @@ test.describe('search on the map of one vault', () => {
       })
       .toEqual([]);
     const names = await drawnText(page);
+    expect(names.length).toBeGreaterThanOrEqual(12);
     for (const [i, { text, x, y, width }] of names.entries()) {
       expect(x - width / 2, text).toBeGreaterThan(0);
       expect(x + width / 2, text).toBeLessThan(canvas?.width ?? 0);
