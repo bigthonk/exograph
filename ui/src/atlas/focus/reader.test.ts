@@ -138,6 +138,15 @@ describe('what is beside the matches', () => {
     const org = await reading(new FakeMemory(notes), { vault: ['org'] })();
     expect(titles(org, 'context')).toEqual(['Neighbour 0']);
     expect(org.rest).toEqual({});
+    // Nor a source it cites there, though a folder does not hide the evidence of a match.
+    notes.push(
+      { vault: 'team/pay', path: 'sources/pay.md', title: 'Pay log', lines: [] },
+      { path: 'sources/org.md', title: 'Org log', lines: [] },
+    );
+    notes[0]?.lines.push({ text: 'see', cites: ['Pay log', 'Org log'] });
+    const cited = await reading(new FakeMemory(notes), { path: '*.md', vault: ['org'] })();
+    expect(titles(cited, 'source')).toEqual(['Org log']);
+    expect(cited.rest).toEqual({});
     const folder = await reading(new FakeMemory(notes), { path: '*.md', vault: ['org'] })();
     expect(titles(folder, 'context')).toEqual([]);
   });

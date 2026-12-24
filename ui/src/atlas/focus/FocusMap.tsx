@@ -9,7 +9,7 @@ import { CitationGlyph, CodeGlyph } from '../../provenance';
 import type { Place } from './memory';
 import { edgePath, placeFocus, type FocusLayout, type PlacedCard } from './place';
 import type { FocusAnswer, FocusEdge, NodeKind } from './reader';
-import { KIND_WORD, connectionsOf, restWord } from './words';
+import { KIND_WORD, cardWords, connectionsOf, isSource, restWord } from './words';
 
 export interface FocusMapHandle {
   zoomBy: (factor: number) => void;
@@ -216,10 +216,12 @@ export function FocusMap({
               const { node } = card;
               const link = lit?.get(node.key);
               const word = link
-                ? `${link.outward ? '→' : '←'} ${link.edge.name}`
+                ? cardWords(link)
                 : node.alsoMatches
                   ? `${KIND_WORD[node.kind]} · also matches`
-                  : KIND_WORD[node.kind];
+                  : isSource(node)
+                    ? 'Match · source'
+                    : KIND_WORD[node.kind];
               return (
                 <button
                   key={node.key}

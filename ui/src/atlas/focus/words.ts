@@ -34,6 +34,17 @@ export function connectionsOf(answer: FocusAnswer, key: string): Connection[] {
   });
 }
 
+/** A connection to the chosen node, on the card at its other end: "cites it" under its title. */
+export function cardWords({ edge, outward }: Connection): string {
+  if (!outward) return `${edge.name} it`;
+  return edge.kind === 'anchor' ? 'it points here' : `it ${edge.name} this`;
+}
+
+/** A matching note that is itself a source. */
+export function isSource(node: FocusNode): boolean {
+  return node.kind === 'match' && node.path?.startsWith('sources/') === true;
+}
+
 export function notesWord(n: number): string {
   return `${n.toLocaleString()} ${n === 1 ? 'note' : 'notes'}`;
 }

@@ -690,10 +690,10 @@ filters in force on the overview become facets in the field; one that no
 facet can say is named above the results. Facets and the vaults in scope
 hold for the neighbours too. A neighbour that cannot be read is neither shown nor counted.
 
-On a past day `search` is asked `as_of` that day, and a connection is
-shown only if the line that carries it held then; a typed
-relation needs a line valid that day at each end. Titles are today's, and the view says so. A date that is no
-date is refused before anything is asked.
+On a past day `search` is asked `as_of` that day. A citation or a code
+link is shown only if the line that carries it held then; a relation, only
+if each end has a line valid that day. Titles are today's, and the view
+says so. A date that is none is refused before anything is asked.
 
 A new search calls off the one before it. When a neighbour's read fails
 the matches stay, with the names of the notes whose connections are

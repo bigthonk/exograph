@@ -99,10 +99,16 @@ describe('the three notes of issue 564', () => {
     );
     const lit = screen.getByTestId('focus-map').querySelectorAll('[data-lit]');
     expect(lit).toHaveLength(2);
+    const words = () =>
+      [...screen.getByTestId('focus-map').querySelectorAll('[data-card]')]
+        .map((c) => c.textContent)
+        .filter((text) => /(cites it|it cites this|it points here)$/.test(text));
+    expect(words().sort()).toEqual(['Outage reviewit cites this', 'spend_budgetit points here']);
     // On to the source, and from it to the note that shares it.
     await user.click(within(links).getByRole('button', { name: /Outage review/ }));
     const cited = screen.getByRole('list', { name: 'Connections of Outage review' });
     expect(within(cited).getAllByRole('button')).toHaveLength(2);
+    expect(words().sort()).toEqual(['Client retriescites it', 'Gateway limitscites it']);
     expect(screen.getByRole('link', { name: 'Open this source' })).toHaveAttribute(
       'href',
       '/inspect?vault=org&note=sources%2Foutage-review.md',
