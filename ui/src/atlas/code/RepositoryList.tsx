@@ -5,6 +5,7 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
+import { NoRepository } from '../../app/NoRepository';
 import { Button } from '../../components/Button';
 import { ServerError } from '../../components/RetryLater';
 import { LoadingState } from '../../components/states';
@@ -82,8 +83,7 @@ export function RepositoryList({
       ) : null}
       {asked && !loading && !error && total === 0 ? (
         <p className="px-4 py-1 text-sm text-fg-muted">
-          No repository is configured. Add a <code className="text-mono">[[repo]]</code> table to
-          exograph.toml, and its code can be explored here.
+          <NoRepository /> Once added, its code can be explored here.
         </p>
       ) : null}
       {list.length > FIRST || filter !== '' ? (

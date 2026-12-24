@@ -401,3 +401,29 @@ describe('Retry-After', () => {
     expect(new ApiError(429, 'refused', 'wait', undefined, undefined, 3).retryAfter).toBe(3);
   });
 });
+
+it('never takes an answer for a call that got none, whatever code its body has', async () => {
+  const fetch = respond(502, { error: { code: 'network', message: 'Upstream unavailable' } });
+  const client = createClient({ getToken: () => null, fetch });
+  await expect(client.session()).rejects.toMatchObject({
+    status: 502,
+    code: 'internal',
+    message: 'The server answered 502.',
+  });
+});
+
+describe('a server that cannot read its config', () => {
+  const REFUSAL = "internal: the server's config cannot be read";
+  const why = (status: number, message: string) =>
+    new ApiError(status, 'internal', message).configProblem;
+
+  it('is told from a busy one, with the reason when the server gave it', () => {
+    expect(why(503, REFUSAL)).toBe('');
+    expect(why(503, `${REFUSAL}: exograph.toml: line 3: no: such: key`)).toBe(
+      'exograph.toml: line 3: no: such: key',
+    );
+    expect(why(503, 'internal: the server is busy')).toBeUndefined();
+    expect(why(503, `${REFUSAL}y`)).toBeUndefined();
+    expect(why(500, REFUSAL)).toBeUndefined();
+  });
+});

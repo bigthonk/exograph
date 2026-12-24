@@ -11,7 +11,7 @@ export function Root() {
     case 'signed-out':
       return <SignIn rejected={state.reason === 'rejected'} onSignIn={signIn} />;
     case 'unreachable':
-      return <Unreachable message={state.message} onRetry={retry} />;
+      return <Unreachable error={state.error} onRetry={retry} />;
     case 'ready':
       return <Shell />;
   }

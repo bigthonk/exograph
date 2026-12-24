@@ -1,6 +1,7 @@
-// The Status page of a vault that holds entries the server leaves out of the index
-// (contract 3.2, `vault.skipped`): the person is told, not only an assistant.
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+// What the Status page tells the person, and not only an assistant or the terminal: the
+// entries the server leaves out of the index (contract 3.2, `vault.skipped`), and an
+// exograph.toml that it cannot read.
+import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { removeRoot, startUi, sync, tempRoot, type UiServer } from './support/exograph.ts';
@@ -84,6 +85,55 @@ test('Status says how many entries were left out of the index, and why, at every
   } finally {
     // First, so that the folder can be removed whatever happens to the server.
     chmodSync(locked, 0o755);
+    await server?.stop();
+    removeRoot(root);
+  }
+});
+
+test('a config the server cannot read is named as the cause, and the pages return once it is good', async ({
+  page,
+}) => {
+  const root = tempRoot('broken-config');
+  const config = join(root, 'exograph.toml');
+  const heading = page.getByRole('heading', { name: 'The server cannot read its exograph.toml' });
+  let server: UiServer | undefined;
+  mkdirSync(join(root, 'vaults'), { recursive: true });
+  try {
+    writeFileSync(config, CONFIG);
+    server = await startUi(root, 'person:alice');
+    await open(page, server, '/status');
+    await expect(page.getByText(/No repository is configured/)).toContainText('exograph repo add');
+
+    // A table without its url. The view that is open says it, and so does a new page.
+    appendFileSync(config, '\n[[repo]]\n');
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    await expect(page.getByRole('alert').first()).toContainText(
+      'The server cannot read its exograph.toml',
+    );
+    const answer = page.waitForResponse('**/api/session');
+    await page.reload();
+    const told = (await (await answer).json()) as { error: { message: string } };
+    // The frozen original and a hosted server do not say why, and then the page says where to look.
+    const [, reason = 'The reason is in the server’s log.'] =
+      told.error.message.split('config cannot be read: ');
+    expect(reason).not.toBe('');
+    for (const size of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size);
+      await expect(heading).toBeVisible();
+      await expect(page.getByRole('alert')).toContainText(reason);
+      await expect(page.getByRole('alert')).toContainText('Once the file is corrected, try again.');
+      await expect(page.getByText('could not be reached')).toBeHidden();
+      await expectAccessible(page, `broken config at ${String(size.width)}`);
+    }
+
+    writeFileSync(config, CONFIG);
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByRole('heading', { name: 'Status', level: 1 })).toBeVisible();
+    await expect(page.getByText(/No repository is configured/)).toBeVisible();
+  } finally {
     await server?.stop();
     removeRoot(root);
   }

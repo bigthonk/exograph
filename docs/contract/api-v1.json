@@ -192,7 +192,7 @@
       "413": "body too large: invalid_argument on body",
       "415": "not JSON: invalid_argument on body",
       "429": "hosted: too many failed attempts (contract 7.4); refused when a line of credentials has its sessions open, MCP and write sessions together, or under exograph ui when the person has 32 write sessions open (requests.write_session)",
-      "503": "the config cannot be read, or too many API sessions are open, or too many sessions, MCP and write sessions together (requests.write_session)"
+      "503": "the config cannot be read (internal; under exograph ui the message may go on with the reason, on one line), or too many API sessions are open, or too many sessions, MCP and write sessions together (requests.write_session)"
     }
   },
   "$defs": {

@@ -54,7 +54,7 @@ export function SessionProvider({
         } else {
           setState({
             status: 'unreachable',
-            message: error instanceof Error ? error.message : String(error),
+            error: error instanceof Error ? error : new Error(String(error)),
           });
         }
       },

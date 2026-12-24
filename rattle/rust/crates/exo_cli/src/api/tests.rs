@@ -392,3 +392,69 @@ fn mcp_and_credential_routes_are_the_hosted_servers_alone() {
         assert_eq!(hosted.post(path, &token, &own, "{}").status, 403, "{path}");
     }
 }
+
+/// The message of an error body.
+fn message(answer: &super::fixture::Answer) -> String {
+    let body = answer.json();
+    body.pointer("/error/message")
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn a_config_that_cannot_be_read_is_explained_to_the_local_person_alone() {
+    const HEAD: &str = "schema = 2\norganisation = \"fixture\"\n\n[people.alice]\n";
+    const REFUSAL: &str = "internal: the server's config cannot be read";
+    let local = Fixture::local();
+    let hosted = Fixture::hosted();
+    let issued = hosted.token("person:alice");
+    let cases = [
+        // What the web UI used to tell people to add.
+        (
+            format!("{HEAD}\n[[repo]]\n"),
+            "exograph.toml: TOML parse error at line 6, column 1: missing field `url`",
+        ),
+        // The line itself is not repeated: it can hold a password.
+        (
+            format!("{HEAD}\n[[repo]]\nurl = \"https://me:s3cret@example.test/a\n"),
+            "exograph.toml: TOML parse error at line 7, column 40: ",
+        ),
+        // An error past the parser names the table.
+        (
+            format!("{HEAD}\n[[repo]]\nurl = \"\"\n"),
+            "[[repo]] table 1 of the file: cannot derive a repository id from its url",
+        ),
+    ];
+    for (config, why) in &cases {
+        local.write_config(Some(config));
+        hosted.write_config(Some(config));
+        for (method, path, _, body) in ROUTES {
+            let json = [("content-type", "application/json")];
+            let told = local.send(method, path, TAB, &json, body);
+            assert_eq!((told.status, told.code().as_str()), (503, "internal"));
+            let said = message(&told);
+            assert!(
+                said.starts_with(&format!("{REFUSAL}: {why}")),
+                "{path}: {said}"
+            );
+            assert!(!said.contains("s3cret") && !said.contains('\n'), "{said}");
+            // Whoever holds a credential of a hosted server may not be who runs it.
+            let kept = hosted.send(method, path, &issued, &json, body);
+            assert_eq!((kept.status, message(&kept).as_str()), (503, REFUSAL));
+        }
+        // Nobody else is told that there is anything to read.
+        assert_eq!(local.send("GET", "/api/session", "", &[], "").status, 401);
+    }
+    assert!(local.seen().is_empty() && hosted.seen().is_empty());
+
+    // A file that is not there is named without its place on this machine.
+    local.remove_config();
+    let gone = message(&local.send("GET", "/api/session", TAB, &[], ""));
+    assert!(gone.contains("<root>/exograph.toml"), "{gone}");
+    assert!(!gone.contains(local.root().to_str().unwrap()), "{gone}");
+
+    // Once the file is good the same server answers.
+    local.write_config(None);
+    assert_eq!(local.send("GET", "/api/session", TAB, &[], "").status, 200);
+}

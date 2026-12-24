@@ -1,11 +1,13 @@
-// The states that replace the frame (design spec 8.7 and 13.11): sign-in, starting and
-// unreachable.
+// The states that replace the frame (design spec 8.7 and 13.11): sign-in, starting, and
+// no session, because the server was not reached or answered with an error.
 
 import { useId, useState, type ReactNode } from 'react';
 
+import { ApiError } from '../api/client';
 import { tokenFromInput } from '../api/token';
 import { Button } from '../components/Button';
 import { AlertIcon, LogoMark } from '../components/icons';
+import { CONFIG_UNREADABLE, ConfigAdvice } from '../components/states';
 
 function Mark() {
   return (
@@ -91,14 +93,39 @@ export function SignIn({
   );
 }
 
-export function Unreachable({ message, onRetry }: { message: string; onRetry: () => void }) {
+/**
+ * The server gave no session. Only a call that got no whole answer asks whether the
+ * server runs: one that was answered shows its error.
+ */
+export function Unreachable({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  const answered = error instanceof ApiError && error.status > 0;
+  const config = answered ? error.configProblem : undefined;
   return (
     <Centered>
       <Mark />
-      <h1 className="text-xl text-fg">The server could not be reached</h1>
-      <p role="alert" className="mt-2 text-md text-fg-muted">
-        {message} Is <code className="text-mono text-fg">exograph ui</code> still running?
-      </p>
+      <h1 className="text-xl text-fg">
+        {config !== undefined
+          ? CONFIG_UNREADABLE
+          : answered
+            ? 'The server answered with an error'
+            : 'The server could not be reached'}
+      </h1>
+      <div role="alert" className="mt-2 text-md break-words text-fg-muted">
+        <p>
+          {config || error.message}
+          {answered ? null : (
+            <>
+              {' '}
+              Is <code className="text-mono text-fg">exograph ui</code> still running?
+            </>
+          )}
+        </p>
+        {config !== undefined ? (
+          <p className="mt-2">
+            <ConfigAdvice reason={config} />
+          </p>
+        ) : null}
+      </div>
       <div className="mt-6 flex justify-end">
         <Button variant="primary" onClick={onRetry}>
           Try again

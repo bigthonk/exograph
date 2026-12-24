@@ -738,7 +738,9 @@ test.describe('exploring a repository on the Atlas', () => {
     const none = bareRoot('none', () => {});
     await serving(none, [ALICE], async (alice) => {
       await open(page, alice, '/atlas?as_of=2026-12-01');
-      await expect(page.getByText(/No repository is configured/)).toBeVisible();
+      const hint = page.getByText(/No repository is configured/);
+      await expect(hint).toBeVisible();
+      await expect(hint).toContainText('exograph repo add');
     });
     await serving(bareRoot('failing', addRepository), [ALICE], async (alice) => {
       const failure = { error: { code: 'internal', message: 'The index cannot be read.' } };

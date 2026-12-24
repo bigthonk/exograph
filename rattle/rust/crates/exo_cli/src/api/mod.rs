@@ -23,6 +23,7 @@ use exo_mcp::http::{self, Host, Hosted};
 use exo_mcp::{ToolError, ToolResult, Tools};
 
 use crate::events;
+use crate::follow::one_line;
 use crate::serve::{CliHost, Log};
 use crate::{SessionTools, ToolSource};
 
@@ -182,7 +183,16 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                 host.log(&format!(
                     "cannot read exograph.toml, refusing requests: {e}"
                 ));
-                let error = ToolError::internal("the server's config cannot be read");
+                let mut message = "the server's config cannot be read".to_string();
+                // The one person of `exograph ui` started this server and owns the file.
+                // Whoever holds a credential of a hosted server may not run it, so there
+                // the reason stays in the log.
+                if self.local.is_some() {
+                    let why = one_line(&host.public_text(&e.to_string()));
+                    message.push_str(": ");
+                    message.push_str(why.strip_prefix("config: ").unwrap_or(&why));
+                }
+                let error = ToolError::internal(&message);
                 return Err(Box::new(Response::json(
                     503,
                     exo_json::to_vec(&error.to_json()),
