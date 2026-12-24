@@ -22,7 +22,7 @@ export function sourceFor(api: Pick<ApiClient, 'get'>): GraphSource {
   return { graph: (query, options) => api.get('graph', query, options) };
 }
 
-/** Most notes held in memory (spec 12). */
+/** Most notes the map holds (spec 12). A refresh's pages count once they are put in. */
 export const MEMORY_CAP = 2000;
 /** Most graph requests in flight (spec 8.1). */
 export const MAX_IN_FLIGHT = 4;
@@ -44,7 +44,10 @@ export interface FolderCount {
 
 export interface VaultState {
   status: 'loading' | 'ready' | 'error';
-  /** A new listing is in flight while the previous one stays visible. */
+  /**
+   * A new listing is in flight while the previous one stays visible. After a failure the
+   * error stays too: the notes shown may be of another day (`asOf`).
+   */
   refreshing?: boolean;
   folders: readonly GraphFolder[];
   /**
@@ -205,6 +208,8 @@ export class AtlasStore {
   private readonly deadlines = new WeakMap<ApiError, number>();
   /** Partial vaults being listed again now that there is room. */
   private readonly refilling = new Set<string>();
+  /** The listing under way of each vault, and whether something newer has taken its place. */
+  private readonly underWay = new Map<string, () => boolean>();
   /** Each vault's latest listing: pages of an older one are dropped. */
   private readonly listings = new Map<string, number>();
   private readonly readable: ReadonlySet<string>;
@@ -525,8 +530,11 @@ export class AtlasStore {
       void this.fetchVault(id, null, true).finally(() => this.refilling.delete(id));
       return;
     }
-    this.makeRoom(listed.notes, new Set([id, ...keep]));
-    void this.fetchVault(id, null, false);
+    if (this.isListing(id)) return;
+    // Notes drawn before the failure stay until the new answer, as on a new date.
+    const drawn = existing?.loaded ?? 0;
+    this.makeRoom(listed.notes - drawn, new Set([id, ...keep]));
+    void this.fetchVault(id, drawn > 0 ? (existing?.folder ?? null) : null, drawn > 0);
   }
 
   /** Loads only one top folder of a vault: for a vault too big to hold whole (spec 12). */
@@ -550,8 +558,18 @@ export class AtlasStore {
       return;
     }
     for (const [id, state] of this.snapshot.vaults) {
-      if (state.status === 'error') void this.fetchVault(id, state.folder, false);
+      if (state.status === 'error' && !this.isListing(id))
+        void this.fetchVault(id, state.folder, state.loaded > 0);
     }
+  }
+
+  /**
+   * Whether an answer for this vault is on its way that will be used. `refreshing` does not
+   * say: it stays on a vault whose listing was left behind by a new date.
+   */
+  private isListing(id: string): boolean {
+    const stale = this.underWay.get(id);
+    return stale !== undefined && !stale();
   }
 
   private touch(id: string) {
@@ -597,6 +615,10 @@ export class AtlasStore {
     const listing = (this.listings.get(id) ?? 0) + 1;
     this.listings.set(id, listing);
     const stale = () => generation !== this.generation || this.listings.get(id) !== listing;
+    this.underWay.set(id, stale);
+    const ended = () => {
+      if (this.underWay.get(id) === stale) this.underWay.delete(id);
+    };
     const asOf = this.snapshot.asOf;
     const previous = this.snapshot.vaults.get(id);
     const total = this.snapshot.overview?.vaults.find((v) => v.id === id)?.notes ?? 0;
@@ -668,20 +690,25 @@ export class AtlasStore {
         const partial = over || (page.more && loaded + othersHeld() >= MEMORY_CAP);
         // A page that says there is more but gives no cursor ends the listing.
         const done = !page.more || partial || page.cursor === undefined;
+        if (done) ended();
         if (done || !refresh) {
+          const sorted = [...folders.values()].sort((a, b) =>
+            a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+          );
+          // A refresh keeps its pages to itself, so another vault may have taken the room
+          // they counted on.
+          const fits = keepUpTo(sorted, Math.max(0, MEMORY_CAP - othersHeld()));
           const next: VaultState = {
             status: done ? 'ready' : 'loading',
-            folders: [...folders.values()].sort((a, b) =>
-              a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
-            ),
+            folders: fits.folders,
             folderIndex,
             sources,
             edges: [...edges],
-            loaded,
+            loaded: fits.count,
             total: vaultTotal,
             folder,
             asOf,
-            partial,
+            partial: partial || fits.dropped > 0,
             cut,
             error: null,
             // A quiet listing that had to start over says nothing: nobody asked for it.
@@ -695,9 +722,14 @@ export class AtlasStore {
         cursor = page.cursor;
       }
     } catch (error) {
-      if (isAbort(error) || stale()) return;
-      const failure = toApiError(error);
+      ended();
+      if (stale()) return;
       const current = this.snapshot.vaults.get(id);
+      if (isAbort(error)) {
+        if (current?.refreshing) this.putVault(id, { ...current, refreshing: false });
+        return;
+      }
+      const failure = toApiError(error);
       // Nothing of the vault was changed for a quiet listing: it stays as drawn.
       if (quiet && current?.status === 'ready') {
         quietFailure(failure);
