@@ -19,8 +19,9 @@ impl Lcg {
 }
 
 fn words(seed: u32, len: usize) -> Vec<u8> {
-    let list: [&[u8]; 8] =
-        [b"tree ", b"blob ", b"commit ", b"parent ", b"author ", b"the ", b"memory ", b"graph\n"];
+    let list: [&[u8]; 8] = [
+        b"tree ", b"blob ", b"commit ", b"parent ", b"author ", b"the ", b"memory ", b"graph\n",
+    ];
     let mut lcg = Lcg(seed);
     let mut out = Vec::new();
     while out.len() < len {
@@ -87,14 +88,20 @@ fn check_zlib(stream: &[u8], data: &[u8]) {
     assert_eq!(decompress(stream, &mut exact), Ok(data.len()));
     assert_eq!(exact, data);
     let mut roomy = vec![0xaau8; data.len() + 300];
-    assert_eq!(decompress_prefix(stream, &mut roomy), Ok((data.len(), stream.len())));
+    assert_eq!(
+        decompress_prefix(stream, &mut roomy),
+        Ok((data.len(), stream.len()))
+    );
     assert_eq!(&roomy[..data.len()], data);
     assert_eq!(decompress_to_vec(stream, data.len()), Ok(data.to_vec()));
     assert_eq!(decompress_to_vec(stream, usize::MAX), Ok(data.to_vec()));
     if !data.is_empty() {
         let mut short = vec![0u8; data.len() - 1];
         assert_eq!(decompress(stream, &mut short), Err(Error::TooSmall));
-        assert_eq!(decompress_to_vec(stream, data.len() - 1), Err(Error::TooSmall));
+        assert_eq!(
+            decompress_to_vec(stream, data.len() - 1),
+            Err(Error::TooSmall)
+        );
     }
 }
 
@@ -137,7 +144,11 @@ fn crc32_table_is_the_polynomial() {
     for n in 0..256u32 {
         let mut c = n;
         for _ in 0..8 {
-            c = if c & 1 == 1 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 };
+            c = if c & 1 == 1 {
+                c >> 1 ^ 0xedb8_8320
+            } else {
+                c >> 1
+            };
         }
         assert_eq!(CRC_TABLE[n as usize], c);
     }
@@ -178,7 +189,10 @@ fn fixed_codes() {
     check_zlib(HELLO_FIXED, HELLO);
     check_zlib(LOOSE_BLOB, b"blob 12\0hello world\n");
     let mut out = vec![0u8; 259];
-    assert_eq!(inflate(LENGTH_284_EXTRA_31, &mut out), Ok((259, LENGTH_284_EXTRA_31.len())));
+    assert_eq!(
+        inflate(LENGTH_284_EXTRA_31, &mut out),
+        Ok((259, LENGTH_284_EXTRA_31.len()))
+    );
     assert_eq!(out, vec![b'A'; 259]);
 }
 
@@ -310,7 +324,10 @@ fn truncated_streams() {
     let mut out = vec![0u8; 100000];
     for stream in all {
         for len in 0..stream.len() {
-            assert_eq!(decompress_prefix(&stream[..len], &mut out), Err(Error::Invalid));
+            assert_eq!(
+                decompress_prefix(&stream[..len], &mut out),
+                Err(Error::Invalid)
+            );
         }
     }
     for len in 0..RAW_WORDS.len() {
@@ -326,7 +343,10 @@ fn output_limit_exceeded() {
     assert_eq!(decompress_to_vec(ZEROS, 99999), Err(Error::TooSmall));
     assert_eq!(decompress_to_vec(ZEROS, 1000), Err(Error::TooSmall));
     assert_eq!(decompress_to_vec(ZEROS, 0), Err(Error::TooSmall));
-    assert_eq!(decompress_to_vec(ZEROS, 100000).map(|v| v.len()), Ok(100000));
+    assert_eq!(
+        decompress_to_vec(ZEROS, 100000).map(|v| v.len()),
+        Ok(100000)
+    );
     for room in [0, 1, 25] {
         let mut out = vec![0u8; room];
         assert_eq!(decompress(HELLO_STORED, &mut out), Err(Error::TooSmall));
@@ -372,7 +392,10 @@ fn trailing_bytes_and_the_count_consumed() {
         assert_eq!(&out, data);
         assert_eq!(read, stream.len());
         let mut buffer = vec![0u8; data.len()];
-        assert_eq!(decompress_prefix(&pack[at..], &mut buffer), Ok((data.len(), stream.len())));
+        assert_eq!(
+            decompress_prefix(&pack[at..], &mut buffer),
+            Ok((data.len(), stream.len()))
+        );
         assert_eq!(&buffer, data);
         at += read;
     }
@@ -401,7 +424,11 @@ fn round_trip(data: &[u8]) {
         assert!(stream.len() >= 8 && stream.len() <= compress_bound(data.len()));
         assert_eq!(stream[0], 0x78);
         assert_eq!((stream[0] as u32 * 256 + stream[1] as u32) % 31, 0);
-        assert_eq!(decompress_to_vec(&stream, data.len()), Ok(data.to_vec()), "level {level}");
+        assert_eq!(
+            decompress_to_vec(&stream, data.len()),
+            Ok(data.to_vec()),
+            "level {level}"
+        );
     }
 }
 
@@ -477,7 +504,14 @@ fn compress_into_too_little_room_writes_nothing() {
 
 #[test]
 fn damaged_streams_never_panic() {
-    let all: [&[u8]; 6] = [HELLO_FIXED, WORDS_DYNAMIC, LETTERS_DYNAMIC, MULTI, FAR, LONG_WORDS];
+    let all: [&[u8]; 6] = [
+        HELLO_FIXED,
+        WORDS_DYNAMIC,
+        LETTERS_DYNAMIC,
+        MULTI,
+        FAR,
+        LONG_WORDS,
+    ];
     let mut lcg = Lcg(77);
     let mut out = vec![0u8; 40000];
     for stream in all {

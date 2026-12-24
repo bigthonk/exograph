@@ -169,7 +169,12 @@ impl<'s> Lexer<'s> {
     }
 
     /// The next token, which must be of `kind`.
-    fn want(&mut self, kind: Kind, what: &'static str, expected: &'static str) -> Result<Token<'s>, DatetimeError> {
+    fn want(
+        &mut self,
+        kind: Kind,
+        what: &'static str,
+        expected: &'static str,
+    ) -> Result<Token<'s>, DatetimeError> {
         match self.next() {
             Some(token) => {
                 if token.kind == kind {
@@ -419,7 +424,10 @@ mod tests {
     #[test]
     fn the_forms() {
         assert_eq!(show("1979-05-27T07:32:00Z"), "1979-05-27T07:32:00Z");
-        assert_eq!(show("1979-05-27 07:32:00.5-07:00"), "1979-05-27T07:32:00.5-07:00");
+        assert_eq!(
+            show("1979-05-27 07:32:00.5-07:00"),
+            "1979-05-27T07:32:00.5-07:00"
+        );
         assert_eq!(show("1979-05-27t07:32"), "1979-05-27T07:32");
         assert_eq!(show("1979-05-27"), "1979-05-27");
         assert_eq!(show("07:32:00.000"), "07:32:00.0");
@@ -429,19 +437,49 @@ mod tests {
 
     #[test]
     fn refusals() {
-        assert_eq!(show("1979-5-27"), "invalid date, expected a two-digit month (MM)");
-        assert_eq!(show("1900-02-29"), "invalid date, expected day between 01 and 28");
-        assert_eq!(show("1979-13-01"), "invalid date, expected month between 01 and 12");
+        assert_eq!(
+            show("1979-5-27"),
+            "invalid date, expected a two-digit month (MM)"
+        );
+        assert_eq!(
+            show("1900-02-29"),
+            "invalid date, expected day between 01 and 28"
+        );
+        assert_eq!(
+            show("1979-13-01"),
+            "invalid date, expected month between 01 and 12"
+        );
         assert_eq!(show("1979-05"), "invalid date, expected `-` (MM-DD)");
-        assert_eq!(show("1979-05-27x"), "invalid date-time, expected `T` between date and time");
-        assert_eq!(show("24:00"), "invalid time, expected hour between 00 and 23");
+        assert_eq!(
+            show("1979-05-27x"),
+            "invalid date-time, expected `T` between date and time"
+        );
+        assert_eq!(
+            show("24:00"),
+            "invalid time, expected hour between 00 and 23"
+        );
         assert_eq!(show("07:32:"), "invalid time, expected second");
         assert_eq!(show("07:32Z"), "invalid datetime");
-        assert_eq!(show("1979-05-27T07:32:00+25:00"), "invalid offset, expected hours between 00 and 23");
-        assert_eq!(show("1979-05-27T07:32:00x"), "invalid offset, expected `Z`, +OFFSET, -OFFSET");
-        assert_eq!(show("99999-01-01"), "invalid date, expected a four-digit year (YYYY)");
-        assert_eq!(show("1979-001-01"), "invalid date, expected a two-digit month (MM)");
+        assert_eq!(
+            show("1979-05-27T07:32:00+25:00"),
+            "invalid offset, expected hours between 00 and 23"
+        );
+        assert_eq!(
+            show("1979-05-27T07:32:00x"),
+            "invalid offset, expected `Z`, +OFFSET, -OFFSET"
+        );
+        assert_eq!(
+            show("99999-01-01"),
+            "invalid date, expected a four-digit year (YYYY)"
+        );
+        assert_eq!(
+            show("1979-001-01"),
+            "invalid date, expected a two-digit month (MM)"
+        );
         assert_eq!(show("x"), "invalid datetime, expected year or hour");
-        assert_eq!(show("12"), "invalid datetime, expected `-` (YYYY-MM) or `:` (HH:MM)");
+        assert_eq!(
+            show("12"),
+            "invalid datetime, expected `-` (YYYY-MM) or `:` (HH:MM)"
+        );
     }
 }

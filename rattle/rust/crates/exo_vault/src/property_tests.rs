@@ -27,7 +27,14 @@ fn pick<'a>(rng: &mut Lcg, from: &[&'a str]) -> &'a str {
 /// The parts are what `note_append` lets through: a text with no token of its own.
 #[test]
 fn a_rendered_observation_reads_back() {
-    let categories = ["fact", "decision", "open question", "tech-debt", "supersedes", "é"];
+    let categories = [
+        "fact",
+        "decision",
+        "open question",
+        "tech-debt",
+        "supersedes",
+        "é",
+    ];
     let texts = [
         "Plain text",
         "Text with a (bracket) and a # sign",
@@ -35,7 +42,14 @@ fn a_rendered_observation_reads_back() {
         "Ends with a date 2026-01-01",
         "x",
     ];
-    let dates = ["2026", "2026-06", "2026-06-10", "2024-02-29", "0001-01-01", "9999-12-31"];
+    let dates = [
+        "2026",
+        "2026-06",
+        "2026-06-10",
+        "2024-02-29",
+        "0001-01-01",
+        "9999-12-31",
+    ];
     let agents = ["claude-code", "alex", "7of9", "gptX-4", "a"];
     let ids = ["015ee0e9", "00000000", "ffffffff"];
     let titles = ["Pricing review 2026-11-28", "sources/b.md", "Book", "日本"];
@@ -92,7 +106,10 @@ fn a_rendered_observation_reads_back() {
         );
         assert_eq!(read.unsourced.as_deref(), o.unsourced, "{line}");
         assert_eq!(read.obs_date, Some(o.date), "{line}");
-        assert_eq!(read.has_evidence, !o.sources.is_empty() || o.unsourced.is_some());
+        assert_eq!(
+            read.has_evidence,
+            !o.sources.is_empty() || o.unsourced.is_some()
+        );
         let cited: Vec<(&str, Option<&str>)> = parsed
             .pointers
             .iter()
@@ -149,7 +166,9 @@ fn a_line_id_is_a_function_of_the_body() {
         {
             assert_eq!(line_body(line), body, "{line:?}");
             for repos in [&REPOS[..], &[]] {
-                let o = parse_line(number as u32 + 1, line, repos).observation.unwrap();
+                let o = parse_line(number as u32 + 1, line, repos)
+                    .observation
+                    .unwrap();
                 assert_eq!(o.line_id, expected, "{line:?}");
             }
         }
@@ -162,8 +181,28 @@ fn a_line_id_is_a_function_of_the_body() {
 #[test]
 fn parsed_anchors_stay_inside_their_repository() {
     let pieces = [
-        "code://", "github.com/acme/payments", "example.test/acme/my%20repo", "a", "b", "/", "//", "..",
-        ".", "%2F", "%2f", "%2E%2E", "%00", "%", "#", "L1", "-L2", "@", "4f2a9c0d", "é", " ", "x",
+        "code://",
+        "github.com/acme/payments",
+        "example.test/acme/my%20repo",
+        "a",
+        "b",
+        "/",
+        "//",
+        "..",
+        ".",
+        "%2F",
+        "%2f",
+        "%2E%2E",
+        "%00",
+        "%",
+        "#",
+        "L1",
+        "-L2",
+        "@",
+        "4f2a9c0d",
+        "é",
+        " ",
+        "x",
     ];
     let mut rng = Lcg(0xa11c);
     let mut parsed = 0;
@@ -196,7 +235,10 @@ fn parsed_anchors_stay_inside_their_repository() {
             Some(Fragment::Symbol(name)) => assert!(!name.is_empty()),
             None => {}
         }
-        assert!(anchor.fragment.is_none() || !anchor.path.is_empty(), "{text:?}");
+        assert!(
+            anchor.fragment.is_none() || !anchor.path.is_empty(),
+            "{text:?}"
+        );
         // Written again it is canonical, and reads back as the same place.
         let canonical = anchor::format_anchor(&anchor);
         let again = anchor::parse(&canonical, &REPOS).unwrap_or_else(|| panic!("{canonical}"));
@@ -292,8 +334,12 @@ fn hostile_notes_never_panic() {
         b"- [a] #".to_vec(),
         b"- [a] code://a/b/c/d#L4294967296@4f2a9c0d".to_vec(),
         b"- [a] code://%@4f2a9c0d code://%4@4f2a9c0d code://%41@4f2a9c0d".to_vec(),
-        "- [a] \u{2028}x\u{2029} \u{85} \u{0} (2026)\u{a0}".as_bytes().to_vec(),
-        "\u{3000}\u{3000}\u{3000}\u{3000}- [a] wide indent (2026)".as_bytes().to_vec(),
+        "- [a] \u{2028}x\u{2029} \u{85} \u{0} (2026)\u{a0}"
+            .as_bytes()
+            .to_vec(),
+        "\u{3000}\u{3000}\u{3000}\u{3000}- [a] wide indent (2026)"
+            .as_bytes()
+            .to_vec(),
         "#".repeat(100_000).into_bytes(),
         "- [a] ".repeat(20_000).into_bytes(),
         "]".repeat(50_000).into_bytes(),
@@ -316,7 +362,8 @@ fn hostile_notes_never_panic() {
 
 #[test]
 fn random_bytes_never_panic() {
-    let alphabet: &[u8] = b"-[] ()#@:|\n\r\tabcxL0129%/._`~'\"\\,>srcode\xc3\xa9\xe6\x97\xa5\xff\xf0\x80";
+    let alphabet: &[u8] =
+        b"-[] ()#@:|\n\r\tabcxL0129%/._`~'\"\\,>srcode\xc3\xa9\xe6\x97\xa5\xff\xf0\x80";
     let words: [&[u8]; 16] = [
         b"- [fact] ",
         b"code://",

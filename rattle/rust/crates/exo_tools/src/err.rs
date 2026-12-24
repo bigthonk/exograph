@@ -107,7 +107,10 @@ pub fn notes(error: &exo_notes::error::Error) -> ToolError {
         exo_notes::error::Error::NotFound(m) => not_found(m),
         exo_notes::error::Error::InvalidArgument { field, message } => invalid(field, message),
         exo_notes::error::Error::NotIndexed(m) => not_indexed(m),
-        exo_notes::error::Error::Ambiguous { message, candidates } => {
+        exo_notes::error::Error::Ambiguous {
+            message,
+            candidates,
+        } => {
             let mut list = Vec::with_capacity(candidates.len());
             for candidate in candidates {
                 list.push(crate::out::note_loc(candidate));

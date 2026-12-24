@@ -100,7 +100,10 @@ fn read_request<'a>(call: &Call<'a>) -> Result<Request<'a>> {
         if !KINDS.contains(&kind.as_str()) {
             return Err(invalid(
                 "kind",
-                &format!("{kind:?} is not a symbol kind; the kinds are {}", KINDS.join(", ")),
+                &format!(
+                    "{kind:?} is not a symbol kind; the kinds are {}",
+                    KINDS.join(", ")
+                ),
             ));
         }
     }
@@ -172,7 +175,11 @@ struct Found {
 // ---------------------------------------------------------------------------
 
 fn opt_string(graph: &Graph, id: u32) -> Option<&str> {
-    if id == NONE { None } else { graph.string_opt(id) }
+    if id == NONE {
+        None
+    } else {
+        graph.string_opt(id)
+    }
 }
 
 /// The definitions `name` means under the request's `kind` and `path`, at most
@@ -263,7 +270,12 @@ fn edge_kind(kind: &str) -> &'static str {
 }
 
 /// `SymbolEdge` without `text`, and the file and line the reference is written at.
-fn edge(graph: &Graph, repo: &str, commit: &Oid, found: &WalkEdge) -> Option<(ObjectBuilder, u32, u32)> {
+fn edge(
+    graph: &Graph,
+    repo: &str,
+    commit: &Oid,
+    found: &WalkEdge,
+) -> Option<(ObjectBuilder, u32, u32)> {
     let site = graph.site(found.site)?;
     let symbol = match found.from {
         Some(from) => match graph.symbol(from) {
@@ -272,7 +284,13 @@ fn edge(graph: &Graph, repo: &str, commit: &Oid, found: &WalkEdge) -> Option<(Ob
         },
         None => None,
     };
-    let from = out::code_loc(repo, graph.path(site.file), commit, Some([site.line, site.line]), symbol);
+    let from = out::code_loc(
+        repo,
+        graph.path(site.file),
+        commit,
+        Some([site.line, site.line]),
+        symbol,
+    );
     let built = ObjectBuilder::new()
         .field("provenance", "extracted")
         .field("resolver", found.resolver.label())
@@ -323,7 +341,12 @@ fn walk(graph: &Graph, request: &Request<'_>, limit: usize) -> Result<Vec<WalkEd
 }
 
 /// The first `limit` items of one repository, concise.
-fn find_items(view: &mut RepoView, head: usize, request: &Request<'_>, limit: usize) -> Result<Found> {
+fn find_items(
+    view: &mut RepoView,
+    head: usize,
+    request: &Request<'_>,
+    limit: usize,
+) -> Result<Found> {
     let repo = view.repo_id.clone();
     let commit = match view.heads.get(head) {
         Some(h) => h.commit,
@@ -333,9 +356,16 @@ fn find_items(view: &mut RepoView, head: usize, request: &Request<'_>, limit: us
     let mut items = Vec::new();
     if request.op == Op::Definitions {
         for node in find(graph, request, true, limit)? {
-            items.push(Item { depth: 0, tier: None, concise: info(graph, &repo, &commit, node).0 });
+            items.push(Item {
+                depth: 0,
+                tier: None,
+                concise: info(graph, &repo, &commit, node).0,
+            });
         }
-        return Ok(Found { defined: !items.is_empty(), items });
+        return Ok(Found {
+            defined: !items.is_empty(),
+            items,
+        });
     }
     // The walk starts from at most MAX_FRONTIER definitions and would leave the rest
     // out without a word. A name that broad is refused instead.
@@ -355,18 +385,33 @@ fn find_items(view: &mut RepoView, head: usize, request: &Request<'_>, limit: us
         ));
     }
     if definitions.is_empty() {
-        return Ok(Found { items, defined: false });
+        return Ok(Found {
+            items,
+            defined: false,
+        });
     }
     for found in walk(graph, request, limit)? {
         if let Some((built, _, _)) = edge(graph, &repo, &commit, &found) {
-            items.push(Item { depth: found.depth, tier: Some(found.resolver.tier()), concise: built.build() });
+            items.push(Item {
+                depth: found.depth,
+                tier: Some(found.resolver.tier()),
+                concise: built.build(),
+            });
         }
     }
-    Ok(Found { items, defined: true })
+    Ok(Found {
+        items,
+        defined: true,
+    })
 }
 
 /// The first `limit` items of one repository as (concise, detailed).
-fn detail_items(view: &mut RepoView, head: usize, request: &Request<'_>, limit: usize) -> Result<Vec<(Value, Value)>> {
+fn detail_items(
+    view: &mut RepoView,
+    head: usize,
+    request: &Request<'_>,
+    limit: usize,
+) -> Result<Vec<(Value, Value)>> {
     let repo = view.repo_id.clone();
     let commit = match view.heads.get(head) {
         Some(h) => h.commit,
@@ -398,7 +443,10 @@ fn detail_items(view: &mut RepoView, head: usize, request: &Request<'_>, limit: 
             Some(at) => at,
             None => {
                 let path = graph.path(file);
-                let oid = match inputs.files.binary_search_by(|listed| listed.path.as_str().cmp(path)) {
+                let oid = match inputs
+                    .files
+                    .binary_search_by(|listed| listed.path.as_str().cmp(path))
+                {
                     Ok(i) => inputs.files.get(i).map(|listed| listed.oid),
                     Err(_) => None,
                 };
@@ -461,11 +509,18 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
             return Ok(result);
         }
     }
-    Err(not_indexed("the index changed under this call several times in a row; make the call again"))
+    Err(not_indexed(
+        "the index changed under this call several times in a row; make the call again",
+    ))
 }
 
 /// The error when no selected repository can answer.
-fn nothing_answers(request: &Request<'_>, selected: usize, not_indexed_count: usize, untracked: usize) -> exo_mcp::ToolError {
+fn nothing_answers(
+    request: &Request<'_>,
+    selected: usize,
+    not_indexed_count: usize,
+    untracked: usize,
+) -> exo_mcp::ToolError {
     if selected == 0 {
         return not_found(&format!(
             "no configured repository matches repo, so {:?} was looked for nowhere",
@@ -484,7 +539,11 @@ fn nothing_answers(request: &Request<'_>, selected: usize, not_indexed_count: us
 }
 
 /// The view of a target, when its head has not moved since the call first saw it.
-fn revisit<'c>(ctx: &'c mut Ctx<'_>, target: &Target, wanted_ref: Option<&str>) -> Option<(&'c mut RepoView, usize)> {
+fn revisit<'c>(
+    ctx: &'c mut Ctx<'_>,
+    target: &Target,
+    wanted_ref: Option<&str>,
+) -> Option<(&'c mut RepoView, usize)> {
     let view = match ctx.repo(&target.repo) {
         Ok(view) => view,
         Err(_) => return None,
@@ -544,12 +603,20 @@ fn by_name(
             found.push(find_items(view, head, request, first_want)?);
         }
         match view.heads.get(head) {
-            Some(h) => targets.push(Target { repo: id.clone(), head: h.clone() }),
+            Some(h) => targets.push(Target {
+                repo: id.clone(),
+                head: h.clone(),
+            }),
             None => return Err(err::internal("no such head")),
         }
     }
     if targets.is_empty() {
-        return Err(nothing_answers(request, selected.len(), not_indexed_count, untracked));
+        return Err(nothing_answers(
+            request,
+            selected.len(),
+            not_indexed_count,
+            untracked,
+        ));
     }
 
     let mut heads: Vec<HeadKey> = Vec::with_capacity(targets.len());
@@ -597,14 +664,22 @@ fn by_name(
         }
         // "Nobody defines it" cannot be said while some repositories were left out.
         if !defined && !unindexed.is_empty() {
-            return Err(found_nothing_yet(&format!("no symbol named {:?}", request.name), &unindexed, false));
+            return Err(found_nothing_yet(
+                &format!("no symbol named {:?}", request.name),
+                &unindexed,
+                false,
+            ));
         }
         if !defined {
             return Err(not_found(&format!(
                 "no symbol named {:?} in the {} selected {}",
                 request.name,
                 targets.len(),
-                if targets.len() == 1 { "repository" } else { "repositories" }
+                if targets.len() == 1 {
+                    "repository"
+                } else {
+                    "repositories"
+                }
             )));
         }
     }
@@ -684,10 +759,15 @@ fn by_name(
         let next = u64::try_from(offset.saturating_add(served)).unwrap_or(u64::MAX);
         result = result.field("cursor", scope.encode(&Position::at(next)));
     }
-    let list = if request.op == Op::Definitions { "symbols" } else { "edges" };
-    result = result
-        .field(list, Value::Array(values))
-        .field("exhaustive", all_tier_one && !more && not_indexed_count == 0);
+    let list = if request.op == Op::Definitions {
+        "symbols"
+    } else {
+        "edges"
+    };
+    result = result.field(list, Value::Array(values)).field(
+        "exhaustive",
+        all_tier_one && !more && not_indexed_count == 0,
+    );
     Ok(Some(result.build()))
 }
 
@@ -695,7 +775,10 @@ fn by_name(
 /// `invalid_argument` for a glob and for a path that names a directory.
 fn one_file(path: &str) -> Result<String> {
     if path.contains('*') {
-        return Err(invalid("path", "op outline reads one file: give its path, not a glob"));
+        return Err(invalid(
+            "path",
+            "op outline reads one file: give its path, not a glob",
+        ));
     }
     let mut segments: Vec<&str> = Vec::new();
     for segment in path.split('/') {
@@ -704,7 +787,10 @@ fn one_file(path: &str) -> Result<String> {
         }
     }
     if segments.is_empty() || path.ends_with('/') {
-        return Err(invalid("path", &format!("op outline reads one file: {path:?} names a directory")));
+        return Err(invalid(
+            "path",
+            &format!("op outline reads one file: {path:?} names a directory"),
+        ));
     }
     Ok(segments.join("/"))
 }
@@ -713,14 +799,21 @@ fn one_file(path: &str) -> Result<String> {
 fn is_directory(inputs: &exo_code::Inputs, path: &str) -> bool {
     let prefix = format!("{path}/");
     // `files` is in path order: the first path not below the prefix decides.
-    let at = inputs.files.partition_point(|listed| listed.path.as_str() < prefix.as_str());
+    let at = inputs
+        .files
+        .partition_point(|listed| listed.path.as_str() < prefix.as_str());
     match inputs.files.get(at) {
         Some(listed) => listed.path.starts_with(&prefix),
         None => false,
     }
 }
 
-fn outline(ctx: &mut Ctx<'_>, call: &Call<'_>, request: &Request<'_>, selected: &[String]) -> Result<Value> {
+fn outline(
+    ctx: &mut Ctx<'_>,
+    call: &Call<'_>,
+    request: &Request<'_>,
+    selected: &[String],
+) -> Result<Value> {
     let path = one_file(request.path.unwrap_or(""))?;
     let repo = match selected {
         [repo] => repo,
@@ -734,7 +827,10 @@ fn outline(ctx: &mut Ctx<'_>, call: &Call<'_>, request: &Request<'_>, selected: 
     let view = ctx.repo(repo)?;
     let head = view.head(request.wanted_ref)?;
     let target = match view.heads.get(head) {
-        Some(h) => Target { repo: repo.clone(), head: h.clone() },
+        Some(h) => Target {
+            repo: repo.clone(),
+            head: h.clone(),
+        },
         None => return Err(err::internal("no such head")),
     };
     let commit = target.head.commit;
@@ -750,7 +846,10 @@ fn outline(ctx: &mut Ctx<'_>, call: &Call<'_>, request: &Request<'_>, selected: 
                         &format!("op outline reads one file: {path:?} is a directory of {repo}"),
                     ));
                 }
-                return Err(not_found(&format!("{repo} has no file {path} at {}", target.head.ref_name)));
+                return Err(not_found(&format!(
+                    "{repo} has no file {path} at {}",
+                    target.head.ref_name
+                )));
             }
         };
         for node in graph.outline(file, usize::MAX) {
@@ -785,7 +884,10 @@ fn outline(ctx: &mut Ctx<'_>, call: &Call<'_>, request: &Request<'_>, selected: 
         let next = u64::try_from(offset.saturating_add(symbols.len())).unwrap_or(u64::MAX);
         result = result.field("cursor", scope.encode(&Position::at(next)));
     }
-    Ok(result.field("symbols", Value::Array(symbols)).field("exhaustive", false).build())
+    Ok(result
+        .field("symbols", Value::Array(symbols))
+        .field("exhaustive", false)
+        .build())
 }
 
 #[cfg(test)]
@@ -797,10 +899,22 @@ mod tests {
         assert_eq!(one_file("src/./a.rs").unwrap(), "src/a.rs");
         assert_eq!(one_file("/src//a.rs").unwrap(), "src/a.rs");
         for (path, says) in [
-            ("src/*.rs", "path: op outline reads one file: give its path, not a glob"),
-            ("src/", "path: op outline reads one file: \"src/\" names a directory"),
-            ("./", "path: op outline reads one file: \"./\" names a directory"),
-            ("", "path: op outline reads one file: \"\" names a directory"),
+            (
+                "src/*.rs",
+                "path: op outline reads one file: give its path, not a glob",
+            ),
+            (
+                "src/",
+                "path: op outline reads one file: \"src/\" names a directory",
+            ),
+            (
+                "./",
+                "path: op outline reads one file: \"./\" names a directory",
+            ),
+            (
+                "",
+                "path: op outline reads one file: \"\" names a directory",
+            ),
         ] {
             let e = one_file(path).unwrap_err();
             assert_eq!(e.code, "invalid_argument");
@@ -823,7 +937,10 @@ mod tests {
         let ended = b"a\n";
         let starts = line_starts(ended);
         assert_eq!(line_text(ended, &starts, 2).as_deref(), Some(""));
-        assert_eq!(line_text(b"\xff\n", &[0, 2], 1).as_deref(), Some("\u{fffd}"));
+        assert_eq!(
+            line_text(b"\xff\n", &[0, 2], 1).as_deref(),
+            Some("\u{fffd}")
+        );
     }
 
     #[test]
@@ -839,12 +956,18 @@ mod tests {
             detailed: false,
         };
         let e = nothing_answers(&request, 0, 0, 0);
-        assert_eq!((e.code.as_str(), e.message.as_str()), (
-            "not_found",
-            "no configured repository matches repo, so \"f\" was looked for nowhere"
-        ));
+        assert_eq!(
+            (e.code.as_str(), e.message.as_str()),
+            (
+                "not_found",
+                "no configured repository matches repo, so \"f\" was looked for nowhere"
+            )
+        );
         let e = nothing_answers(&request, 2, 0, 2);
-        assert_eq!(e.message, "none of the 2 selected repositories tracks ref v9");
+        assert_eq!(
+            e.message,
+            "none of the 2 selected repositories tracks ref v9"
+        );
         let e = nothing_answers(&request, 3, 2, 1);
         assert_eq!(e.code, "not_indexed");
         assert_eq!(
@@ -858,7 +981,10 @@ mod tests {
         let oid = Oid::from_hex("a70eb0895e30dc63b738ec01d29e48dbf32fcd96").unwrap();
         let mut inputs = exo_code::Inputs::default();
         for path in ["a.rs", "src-old/x.rs", "src/a.rs", "src/b/c.rs", "srcs.rs"] {
-            inputs.files.push(exo_code::Listed { path: path.to_string(), oid });
+            inputs.files.push(exo_code::Listed {
+                path: path.to_string(),
+                oid,
+            });
         }
         inputs.files.sort();
         assert!(is_directory(&inputs, "src"));

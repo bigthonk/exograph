@@ -155,7 +155,9 @@ mod tests {
             assert!(depth < 64);
             match pat.split_first() {
                 None => true,
-                Some((&"**", rest)) => (0..=path.len()).any(|skip| go(rest, &path[skip..], depth + 1)),
+                Some((&"**", rest)) => {
+                    (0..=path.len()).any(|skip| go(rest, &path[skip..], depth + 1))
+                }
                 Some((seg, rest)) => match path.split_first() {
                     Some((first, tail)) => {
                         segment_match(seg.as_bytes(), first.as_bytes()) && go(rest, tail, depth + 1)
@@ -211,12 +213,23 @@ mod tests {
 
     #[test]
     fn a_compiled_glob_answers_every_path_as_a_fresh_one() {
-        let paths = ["src/a/mod.rs", "lib/mod.rs", "src/mod.rs", "src", "src/a/b/c/mod.rs", ""];
+        let paths = [
+            "src/a/mod.rs",
+            "lib/mod.rs",
+            "src/mod.rs",
+            "src",
+            "src/a/b/c/mod.rs",
+            "",
+        ];
         for pattern in ["src/**/mod.rs", "**/*.rs", "src", "*/mod.rs", "./src//a"] {
             let glob = PathGlob::new(pattern);
             for _ in 0..2 {
                 for path in paths {
-                    assert_eq!(glob.matches(path), PathGlob::new(pattern).matches(path), "{pattern} {path}");
+                    assert_eq!(
+                        glob.matches(path),
+                        PathGlob::new(pattern).matches(path),
+                        "{pattern} {path}"
+                    );
                 }
             }
         }
@@ -238,7 +251,10 @@ mod tests {
         assert!(path_glob_match("src/*/mod.rs", "src/git/mod.rs"));
         assert!(path_glob_match("src/a*b*c", "src/aXbYc"));
         assert!(!path_glob_match("src/a*b*c", "src/aXbY"));
-        assert!(path_glob_match("src/*", "src/a/b.rs"), "a directory match covers its files");
+        assert!(
+            path_glob_match("src/*", "src/a/b.rs"),
+            "a directory match covers its files"
+        );
         assert!(path_glob_match("**/*.rs", "main.rs"));
         assert!(path_glob_match("**/*.rs", "a/b/c/main.rs"));
         assert!(path_glob_match("src/**/mod.rs", "src/mod.rs"));

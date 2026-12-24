@@ -20,7 +20,7 @@
 use crate::brace::{Kind, Toks};
 use crate::go_lex::{is_keyword, lex};
 use crate::model::{RefKind, SymKind};
-use crate::out::{Decl, Handler, Out, ScopeKind, MAX_NAME_BYTES};
+use crate::out::{Decl, Handler, MAX_NAME_BYTES, Out, ScopeKind};
 use crate::route::{http_method, is_client_call, is_grpc_method, normalize_route};
 use crate::text::{push_compact, string_literal, sub};
 
@@ -152,7 +152,11 @@ impl<'o, 'a> Go<'o, 'a> {
     // -----------------------------------------------------------------------
 
     fn push_frame(&mut self, kind: FrameKind, open: usize, pops: u8) {
-        let close = if open < self.t.n() { self.t.mate_of(open) } else { self.t.n() };
+        let close = if open < self.t.n() {
+            self.t.mate_of(open)
+        } else {
+            self.t.n()
+        };
         self.frames.push(Frame {
             close: close as u32,
             kind,
@@ -377,8 +381,7 @@ impl<'o, 'a> Go<'o, 'a> {
             }
             if word == b"func" && self.frames.len() == 1 {
                 let named = self.t.is_ident(i + 1)
-                    || (self.t.is_open(i + 1, b'(')
-                        && self.t.is_ident(self.t.after_group(i + 1)));
+                    || (self.t.is_open(i + 1, b'(') && self.t.is_ident(self.t.after_group(i + 1)));
                 if named {
                     self.operator();
                     return self.function(i);
@@ -511,7 +514,8 @@ impl<'o, 'a> Go<'o, 'a> {
             return None;
         }
         let top = self.top();
-        let named = top.chain_parts >= 1 && top.chain_parts <= 2 && top.chain_end as usize + 1 == open;
+        let named =
+            top.chain_parts >= 1 && top.chain_parts <= 2 && top.chain_end as usize + 1 == open;
         let start = top.chain_start as usize;
         let end = top.chain_end as usize;
         let header = top.header;
@@ -562,9 +566,8 @@ impl<'o, 'a> Go<'o, 'a> {
             }
             return None;
         }
-        let alone = shape.sure
-            || shape.generics >= 2
-            || (shape.generics >= 1 && shape.qualified >= 2);
+        let alone =
+            shape.sure || shape.generics >= 2 || (shape.generics >= 1 && shape.qualified >= 2);
         if alone || self.parenthesised_conversion(start, after) {
             self.type_name(start, end);
             self.type_arguments(open, 0);
@@ -636,7 +639,10 @@ impl<'o, 'a> Go<'o, 'a> {
             }
             count = count.saturating_add(1);
             if self.t.is_open(p, b'[')
-                || matches!(self.t.text(p), b"map" | b"chan" | b"func" | b"struct" | b"interface")
+                || matches!(
+                    self.t.text(p),
+                    b"map" | b"chan" | b"func" | b"struct" | b"interface"
+                )
             {
                 shape.sure = true;
             }
@@ -673,8 +679,7 @@ impl<'o, 'a> Go<'o, 'a> {
                 if byte == b'[' {
                     return self.type_end(after, depth + 1, shape);
                 }
-                if byte == b'('
-                    && self.type_end(p + 1, depth + 1, shape) == Some(self.t.mate_of(p))
+                if byte == b'(' && self.type_end(p + 1, depth + 1, shape) == Some(self.t.mate_of(p))
                 {
                     return Some(after);
                 }
@@ -749,9 +754,16 @@ impl<'o, 'a> Go<'o, 'a> {
             return;
         }
         let mut name = String::new();
-        push_compact(&mut name, self.out.text(self.t.start(start), self.t.end(end)));
-        self.out
-            .add_ref(RefKind::Type, name.as_bytes(), self.t.start(start), self.t.end(end));
+        push_compact(
+            &mut name,
+            self.out.text(self.t.start(start), self.t.end(end)),
+        );
+        self.out.add_ref(
+            RefKind::Type,
+            name.as_bytes(),
+            self.t.start(start),
+            self.t.end(end),
+        );
     }
 
     /// The call that the `(` at `open` makes of the operand before it: `f`, `a.b.c` up
@@ -766,13 +778,21 @@ impl<'o, 'a> Go<'o, 'a> {
         let after_field = field + 1 == open || top.call_at as usize == open;
         if (1..=4).contains(&parts) && direct {
             push_compact(name, self.out.text(self.t.start(start), self.t.end(end)));
-            self.out
-                .add_ref(RefKind::Call, name.as_bytes(), self.t.start(start), self.t.end(end));
+            self.out.add_ref(
+                RefKind::Call,
+                name.as_bytes(),
+                self.t.start(start),
+                self.t.end(end),
+            );
         } else if top.last_field != NO && after_field {
             name.push('.');
             push_compact(name, self.t.text(field));
-            self.out
-                .add_ref(RefKind::Call, name.as_bytes(), self.t.start(field), self.t.end(field));
+            self.out.add_ref(
+                RefKind::Call,
+                name.as_bytes(),
+                self.t.start(field),
+                self.t.end(field),
+            );
         }
     }
 
@@ -829,7 +849,8 @@ impl<'o, 'a> Go<'o, 'a> {
                     Some(name) => Handler::Named(name),
                     None => Handler::None,
                 };
-                self.out.add_route(path, method, self.t.start(first), handler);
+                self.out
+                    .add_route(path, method, self.t.start(first), handler);
                 return;
             }
         }
@@ -894,7 +915,8 @@ impl<'o, 'a> Go<'o, 'a> {
         match self.t.kind(i) {
             Some(Kind::Ident) => {
                 let word = self.t.text(i);
-                !is_keyword(word) || matches!(word, b"func" | b"map" | b"chan" | b"struct" | b"interface")
+                !is_keyword(word)
+                    || matches!(word, b"func" | b"map" | b"chan" | b"struct" | b"interface")
             }
             Some(Kind::Open) => self.t.byte(i) != b'{',
             Some(Kind::Punct) => {
@@ -1000,7 +1022,8 @@ impl<'o, 'a> Go<'o, 'a> {
         let close = self.t.mate_of(open);
         let mut q = open + 2;
         while q < close {
-            if self.t.is_open(q, b'(') && self.t.is_ident(q - 1) && !is_keyword(self.t.text(q - 1)) {
+            if self.t.is_open(q, b'(') && self.t.is_ident(q - 1) && !is_keyword(self.t.text(q - 1))
+            {
                 let mut first = q - 1;
                 let mut parts = 1;
                 while first >= open + 3
@@ -1013,7 +1036,10 @@ impl<'o, 'a> Go<'o, 'a> {
                 }
                 if parts <= 4 && !self.t.is_punct(first - 1, b'.') {
                     let mut name = String::new();
-                    push_compact(&mut name, self.out.text(self.t.start(first), self.t.end(q - 1)));
+                    push_compact(
+                        &mut name,
+                        self.out.text(self.t.start(first), self.t.end(q - 1)),
+                    );
                     self.out.add_ref(
                         RefKind::Call,
                         name.as_bytes(),
@@ -1328,8 +1354,12 @@ impl<'o, 'a> Go<'o, 'a> {
             name.push_str(" as ");
             crate::text::push_bytes(&mut name, self.t.text(p));
         }
-        self.out
-            .add_ref(RefKind::Import, name.as_bytes(), self.t.start(p), self.t.end(path));
+        self.out.add_ref(
+            RefKind::Import,
+            name.as_bytes(),
+            self.t.start(p),
+            self.t.end(path),
+        );
     }
 
     /// The doc comment of the declaration at `i`. The comments before the first
@@ -1534,7 +1564,9 @@ impl<'o, 'a> Go<'o, 'a> {
             return p;
         }
         let mut names_end = p + 1;
-        while self.t.is_punct(names_end, b',') && self.t.is_ident(names_end + 1) && names_end + 1 < end
+        while self.t.is_punct(names_end, b',')
+            && self.t.is_ident(names_end + 1)
+            && names_end + 1 < end
         {
             names_end += 2;
         }
@@ -1548,7 +1580,11 @@ impl<'o, 'a> Go<'o, 'a> {
             while q < names_end {
                 if self.t.is_ident(q) {
                     self.out.add_sym(Decl {
-                        kind: if constant { SymKind::Const } else { SymKind::Var },
+                        kind: if constant {
+                            SymKind::Const
+                        } else {
+                            SymKind::Var
+                        },
                         name: self.t.text(q),
                         start,
                         end: stop,
@@ -1633,10 +1669,13 @@ impl<'o, 'a> Go<'o, 'a> {
         // A body that is never closed, in a file that ends within it, is no body to
         // the reference grammar: the function ends with its signature, and what
         // follows stands outside it.
-        let unclosed =
-            self.t.is_open(p, b'{') && !self.t.is_closed(p) && !self.later_function(p);
+        let unclosed = self.t.is_open(p, b'{') && !self.t.is_closed(p) && !self.later_function(p);
         let body = self.t.is_open(p, b'{') && !unclosed;
-        let end = if body { self.t.group_end(p) } else { self.t.end(p.max(1) - 1) };
+        let end = if body {
+            self.t.group_end(p)
+        } else {
+            self.t.end(p.max(1) - 1)
+        };
         let mut pops = 0u8;
         if let Some(open) = receiver
             && let Some(ty) = self.receiver_type(open)
@@ -1648,7 +1687,11 @@ impl<'o, 'a> Go<'o, 'a> {
         }
         let doc = self.t.doc_for(self.out, i);
         let id = self.out.add_sym(Decl {
-            kind: if receiver.is_some() { SymKind::Method } else { SymKind::Function },
+            kind: if receiver.is_some() {
+                SymKind::Method
+            } else {
+                SymKind::Function
+            },
             name: self.t.text(name),
             start: self.t.start(i),
             end,

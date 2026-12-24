@@ -70,7 +70,11 @@ pub fn terms(words: &[&str]) -> Vec<Vec<String>> {
 /// The tokens of a note's title and of its body: the lines after the frontmatter.
 pub fn note_tokens(title: &str, text: &str, front: usize) -> (Vec<String>, Vec<String>) {
     let lines = split_lines(text);
-    let from = if front < lines.len() { front } else { lines.len() };
+    let from = if front < lines.len() {
+        front
+    } else {
+        lines.len()
+    };
     let mut body: Vec<String> = Vec::new();
     for line in lines.iter().skip(from) {
         for t in tokens(line) {
@@ -325,7 +329,10 @@ mod tests {
 
     #[test]
     fn tokens_are_runs_of_letters_and_digits_in_lower_case() {
-        assert_eq!(toks("Rate-Limit v2, ÉCOLE!"), ["rate", "limit", "v2", "école"]);
+        assert_eq!(
+            toks("Rate-Limit v2, ÉCOLE!"),
+            ["rate", "limit", "v2", "école"]
+        );
         assert!(toks(" -- ").is_empty());
     }
 
@@ -346,8 +353,14 @@ mod tests {
     #[test]
     fn note_scores_are_bm25() {
         let notes = vec![
-            NoteTerms { freq: vec![2.0, 0.0], len: 10.0 },
-            NoteTerms { freq: vec![1.0, 4.0], len: 30.0 },
+            NoteTerms {
+                freq: vec![2.0, 0.0],
+                len: 10.0,
+            },
+            NoteTerms {
+                freq: vec![1.0, 4.0],
+                len: 30.0,
+            },
         ];
         let scores = note_scores(&notes, &[2, 1], 10);
         let idf0 = ((10.0 - 2.0 + 0.5) / 2.5f64).ln();
@@ -361,7 +374,17 @@ mod tests {
         // A term every note holds still counts, a little.
         let all = note_scores(&notes[..1], &[10, 10], 10);
         assert!(all[0] > 0.0 && all[0] < 1e-3);
-        assert_eq!(note_scores(&[NoteTerms { freq: vec![0.0], len: 5.0 }], &[1], 3), vec![1e-9]);
+        assert_eq!(
+            note_scores(
+                &[NoteTerms {
+                    freq: vec![0.0],
+                    len: 5.0
+                }],
+                &[1],
+                3
+            ),
+            vec![1e-9]
+        );
     }
 
     #[test]
@@ -376,7 +399,12 @@ mod tests {
     #[test]
     fn the_word_index_narrows_and_round_trips() {
         let docs: Vec<(u64, &str, &str, usize)> = vec![
-            (0, "Rate limits", "---\ntitle: Rate limits\n---\nThe limiter allows bursts.\n", 3),
+            (
+                0,
+                "Rate limits",
+                "---\ntitle: Rate limits\n---\nThe limiter allows bursts.\n",
+                3,
+            ),
             (1, "Pricing", "Rate cards and limits\n", 0),
             (2, "Other", "nothing here\n", 0),
         ];

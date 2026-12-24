@@ -10,7 +10,7 @@
 //! Everything is a loop over bytes or lines; nothing recurses.
 
 use crate::model::{Api, Ref, RefKind};
-use crate::npm::{last, read, Index, Shape};
+use crate::npm::{Index, Shape, last, read};
 use crate::out::MAX_NAME_BYTES;
 use crate::pypi::{lines_of, trim_start};
 use crate::route::{http_method, normalize_route};
@@ -126,7 +126,10 @@ fn yaml_key(line: &[u8]) -> Option<(&[u8], &[u8])> {
     let (key, rest) = if !line.is_empty() && (first == b'"' || first == b'\'') {
         let quoted = sub(line, 1, line.len());
         let end = find_from(quoted, 0, first)?;
-        (sub(quoted, 0, end), trim_start(sub(quoted, end + 1, quoted.len())))
+        (
+            sub(quoted, 0, end),
+            trim_start(sub(quoted, end + 1, quoted.len())),
+        )
     } else {
         // A plain key ends at the first `: ` or at a colon that ends the line.
         let mut end = None;
@@ -300,7 +303,9 @@ fn distinct(members: &[crate::npm::Member]) -> Vec<&crate::npm::Member> {
 /// OpenAPI as JSON: a top-level `openapi` or `swagger` key and a `paths` object.
 fn openapi_json(text: &[u8], apis: &mut Vec<Api>) {
     // Cheap test first: most JSON files are not API descriptions.
-    if !contains(text, b"\"paths\"") || !(contains(text, b"\"openapi\"") || contains(text, b"\"swagger\"")) {
+    if !contains(text, b"\"paths\"")
+        || !(contains(text, b"\"openapi\"") || contains(text, b"\"swagger\""))
+    {
         return;
     }
     let Some(doc) = read(text, true) else {
@@ -413,13 +418,19 @@ fn proto_tokens(bytes: &[u8]) -> Vec<Token> {
             }
         } else if b == b'/' && at(bytes, i + 1) == b'*' && i + 1 < bytes.len() {
             i += 2;
-            while i < bytes.len() && !(bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/') {
+            while i < bytes.len()
+                && !(bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/')
+            {
                 if bytes[i] == b'\n' {
                     line = line.saturating_add(1);
                 }
                 i += 1;
             }
-            i = if i + 2 < bytes.len() { i + 2 } else { bytes.len() };
+            i = if i + 2 < bytes.len() {
+                i + 2
+            } else {
+                bytes.len()
+            };
         } else if b == b'"' || b == b'\'' {
             let start = i;
             i += 1;
@@ -431,15 +442,18 @@ fn proto_tokens(bytes: &[u8]) -> Vec<Token> {
                 i += 1;
             }
             let end = if i < bytes.len() { i } else { bytes.len() };
-            i = if end + 1 < bytes.len() { end + 1 } else { bytes.len() };
-            // A cut inside a character gives no value, as `str::get` gives none.
-            let (value_start, value_end) = if core::str::from_utf8(sub(bytes, content, end)).is_ok()
-                && content <= end
-            {
-                (content as u32, end as u32)
+            i = if end + 1 < bytes.len() {
+                end + 1
             } else {
-                (0, 0)
+                bytes.len()
             };
+            // A cut inside a character gives no value, as `str::get` gives none.
+            let (value_start, value_end) =
+                if core::str::from_utf8(sub(bytes, content, end)).is_ok() && content <= end {
+                    (content as u32, end as u32)
+                } else {
+                    (0, 0)
+                };
             tokens.push(Token {
                 kind: Tok::Str,
                 line,
@@ -507,7 +521,10 @@ impl<'a> Proto<'a> {
 /// `.proto`: every `rpc` of every `service` is a provided interface named
 /// `package.Service/Method`, and every `import "x.proto";` is an import reference.
 fn proto(text: &[u8], apis: &mut Vec<Api>, refs: &mut Vec<Ref>) {
-    let p = Proto { src: text, tokens: proto_tokens(text) };
+    let p = Proto {
+        src: text,
+        tokens: proto_tokens(text),
+    };
     let mut package: &[u8] = &[];
     // The service whose body is open, and the brace depth at which it was opened.
     let mut service: Option<(&[u8], u32)> = None;
@@ -538,7 +555,11 @@ fn proto(text: &[u8], apis: &mut Vec<Api>, refs: &mut Vec<Ref>) {
             } else if w == b"import" && depth == 0 {
                 // import [public|weak] "path";
                 let next = p.word(i + 1);
-                let at_path = if next == Some(b"public") || next == Some(b"weak") { i + 2 } else { i + 1 };
+                let at_path = if next == Some(b"public") || next == Some(b"weak") {
+                    i + 2
+                } else {
+                    i + 1
+                };
                 if let Some(t) = p.tokens.get(at_path) {
                     let path = p.value(at_path);
                     if t.kind == Tok::Str && !path.is_empty() && path.len() <= MAX_NAME_BYTES {

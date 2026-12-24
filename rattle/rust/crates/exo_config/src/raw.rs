@@ -188,10 +188,7 @@ fn read_strings(item: &Item) -> Read<Vec<String>> {
 }
 
 fn invalid_length(found: usize, expected: &str, span: Span) -> TomlError {
-    at(
-        format!("invalid length {found}, expected {expected}"),
-        span,
-    )
+    at(format!("invalid length {found}, expected {expected}"), span)
 }
 
 /// A struct of one optional `u64` key: `[index]`, `[fetch]`, `[hosted]`.

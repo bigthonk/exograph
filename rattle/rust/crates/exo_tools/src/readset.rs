@@ -91,7 +91,11 @@ fn line_pair(value: Option<&Value>) -> Option<[u32; 2]> {
     }
     let first = u32::try_from(items.first()?.as_u64()?).ok()?;
     let last = u32::try_from(items.get(1)?.as_u64()?).ok()?;
-    if first >= 1 && first <= last { Some([first, last]) } else { None }
+    if first >= 1 && first <= last {
+        Some([first, last])
+    } else {
+        None
+    }
 }
 
 fn text<'a>(map: &'a Map, key: &str) -> Option<&'a str> {
@@ -139,14 +143,21 @@ fn take_loc(map: &Map, served: &mut Served) -> bool {
                     fragment = Some(Fragment::Symbol(symbol.to_string()));
                 }
             }
-            served.code.insert(exo_vault::anchor::format_parts(repo, path, fragment.as_ref(), &commit));
+            served.code.insert(exo_vault::anchor::format_parts(
+                repo,
+                path,
+                fragment.as_ref(),
+                &commit,
+            ));
             true
         }
         None => {
             if map.len() != 2 {
                 return false;
             }
-            served.commits.insert(exo_vault::anchor::format_parts(repo, "", None, &commit));
+            served
+                .commits
+                .insert(exo_vault::anchor::format_parts(repo, "", None, &commit));
             true
         }
     }
@@ -172,8 +183,15 @@ impl SessionReads {
             }
         }
         for (vault, path, checksum) in served.notes {
-            if self.notes.insert((vault.clone(), path.clone(), checksum.clone())) {
-                self.read_set.notes.push(NoteRead { vault, path, checksum });
+            if self
+                .notes
+                .insert((vault.clone(), path.clone(), checksum.clone()))
+            {
+                self.read_set.notes.push(NoteRead {
+                    vault,
+                    path,
+                    checksum,
+                });
             }
         }
         let count = self.read_set.tools.entry(tool.to_string()).or_insert(0);
@@ -216,7 +234,10 @@ mod tests {
                 format!("code://r/a/src/y.rs@{c}"),
             ]
         );
-        assert_eq!(served.commits.iter().cloned().collect::<Vec<_>>(), [format!("code://r/a@{c}")]);
+        assert_eq!(
+            served.commits.iter().cloned().collect::<Vec<_>>(),
+            [format!("code://r/a@{c}")]
+        );
         let notes: Vec<&str> = served.notes.iter().map(|n| n.1.as_str()).collect();
         assert_eq!(notes, ["a.md", "b.md", "notes/m.md", "notes/n.md"]);
     }
@@ -224,7 +245,9 @@ mod tests {
     #[test]
     fn a_session_counts_calls_and_keeps_each_location_once() {
         let c = "a70eb0895e30dc63b738ec01d29e48dbf32fcd96";
-        let answer = value(&format!(r#"{{"loc":{{"repo":"r","path":"p","commit":"{c}"}}}}"#));
+        let answer = value(&format!(
+            r#"{{"loc":{{"repo":"r","path":"p","commit":"{c}"}}}}"#
+        ));
         let mut reads = SessionReads::new();
         reads.record("read", &answer);
         reads.record("read", &answer);

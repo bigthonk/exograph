@@ -25,10 +25,41 @@ use crate::testkit::{MemBlobs, REPO, Rng, commit_of, files_of, opened, opened_wi
 const MAX_TEXT: u64 = 16 * 1024;
 
 const IDENTS: &[&str] = &[
-    "price", "quote", "claim", "lookup", "adjust", "total", "Price", "Quote", "PRICE_MAX", "ledger",
-    "entry", "parse", "render", "config", "Config", "handler", "request", "response", "tax", "id", "x",
-    "ok", "get_price", "set_price", "price_lookup", "quote_total", "größe", "straße", "naïve", "σοφός",
-    "ΣΟΦΟΣ", "данные", "名前", "abcd", "bcde",
+    "price",
+    "quote",
+    "claim",
+    "lookup",
+    "adjust",
+    "total",
+    "Price",
+    "Quote",
+    "PRICE_MAX",
+    "ledger",
+    "entry",
+    "parse",
+    "render",
+    "config",
+    "Config",
+    "handler",
+    "request",
+    "response",
+    "tax",
+    "id",
+    "x",
+    "ok",
+    "get_price",
+    "set_price",
+    "price_lookup",
+    "quote_total",
+    "größe",
+    "straße",
+    "naïve",
+    "σοφός",
+    "ΣΟΦΟΣ",
+    "данные",
+    "名前",
+    "abcd",
+    "bcde",
 ];
 
 const TEMPLATES: &[&str] = &[
@@ -81,13 +112,19 @@ fn corpus(rng: &mut Rng) -> BTreeMap<String, Vec<u8>> {
         let lines = 20 + rng.below(50);
         files.insert(format!("src/mod{i}.rs"), source(rng, lines).into_bytes());
     }
-    files.insert("src/deep/nested/leaf.rs".into(), source(rng, 30).into_bytes());
+    files.insert(
+        "src/deep/nested/leaf.rs".into(),
+        source(rng, 30).into_bytes(),
+    );
     files.insert("docs/unicode.md".into(), UNICODE.as_bytes().to_vec());
     files.insert(
         "docs/crlf.txt".into(),
         b"first price line\r\nsecond quote line\r\n\r\nlast line with price\r\n".to_vec(),
     );
-    files.insert("docs/no_newline.txt".into(), b"one\ntwo price\nthree without an end".to_vec());
+    files.insert(
+        "docs/no_newline.txt".into(),
+        b"one\ntwo price\nthree without an end".to_vec(),
+    );
     let shared = source(rng, 25).into_bytes();
     files.insert("dup/one.txt".into(), shared.clone());
     files.insert("dup/two.txt".into(), shared);
@@ -95,8 +132,14 @@ fn corpus(rng: &mut Rng) -> BTreeMap<String, Vec<u8>> {
     // One spelling per file: a case-insensitive query for the other spelling finds the
     // file only if the index folds as the regex engine does.
     for (path, text) in [
-        ("fold/long_s.txt", "die \u{17f}tra\u{17f}\u{17f}e i\u{17f}t lang\n"),
-        ("fold/final_sigma.txt", "\u{3bf} \u{3bb}\u{3bf}\u{3b3}\u{3bf}\u{3c2}\n"),
+        (
+            "fold/long_s.txt",
+            "die \u{17f}tra\u{17f}\u{17f}e i\u{17f}t lang\n",
+        ),
+        (
+            "fold/final_sigma.txt",
+            "\u{3bf} \u{3bb}\u{3bf}\u{3b3}\u{3bf}\u{3c2}\n",
+        ),
         ("fold/micro.txt", "5 \u{b5}mol\n"),
         ("fold/kelvin.txt", "77 \u{212a}elvin\n"),
         ("fold/rounded_ve.txt", "\u{1c80}\u{43e}\u{434}\u{430}\n"),
@@ -110,8 +153,14 @@ fn corpus(rng: &mut Rng) -> BTreeMap<String, Vec<u8>> {
         "near/miss.txt".into(),
         b"abcd bcde\nprice_ rice_l ice_lo ce_loo e_look _looku lookup\n".to_vec(),
     );
-    files.insert("bin/data.bin".into(), b"\x7fELF\x00\x01price\x00quote".to_vec());
-    files.insert("legacy/latin1.txt".into(), b"caf\xe9 price quote\n".to_vec());
+    files.insert(
+        "bin/data.bin".into(),
+        b"\x7fELF\x00\x01price\x00quote".to_vec(),
+    );
+    files.insert(
+        "legacy/latin1.txt".into(),
+        b"caf\xe9 price quote\n".to_vec(),
+    );
     let mut huge = Vec::new();
     while huge.len() as u64 <= MAX_TEXT {
         huge.extend_from_slice(b"price quote oversize filler line\n");
@@ -232,7 +281,10 @@ const FIXED_REGEXES: &[&str] = &[
 ];
 
 fn queries(seed: u64, files: &BTreeMap<String, Vec<u8>>) -> Vec<Pattern> {
-    let texts: Vec<(&str, &str)> = texts(files).into_iter().filter(|(_, t)| !t.is_empty()).collect();
+    let texts: Vec<(&str, &str)> = texts(files)
+        .into_iter()
+        .filter(|(_, t)| !t.is_empty())
+        .collect();
     let mut rng = Rng(seed);
     let mut out = Vec::new();
     for _ in 0..70 {
@@ -245,7 +297,13 @@ fn queries(seed: u64, files: &BTreeMap<String, Vec<u8>>) -> Vec<Pattern> {
         let s = snippet(&mut rng, &texts, 2);
         out.push(pattern(&s, SearchMode::Literal, rng.below(2) == 0));
     }
-    for absent in ["price_lookup_absent", "abcde", "zzzzzz", "ΣΟΦΟΣΣ", "quote\nprice"] {
+    for absent in [
+        "price_lookup_absent",
+        "abcde",
+        "zzzzzz",
+        "ΣΟΦΟΣΣ",
+        "quote\nprice",
+    ] {
         out.push(pattern(absent, SearchMode::Literal, false));
     }
     for _ in 0..50 {
@@ -318,8 +376,15 @@ fn oracle(
     let expressions = p.expressions().map_err(|e| e.message())?;
     let mut regexes = Vec::new();
     for e in &expressions {
-        let source = if e.literal { escape(&e.text) } else { e.text.clone() };
-        regexes.push(Regex::with_config(&source, &engine_config(p.case_sensitive)).map_err(|e| e.to_string())?);
+        let source = if e.literal {
+            escape(&e.text)
+        } else {
+            e.text.clone()
+        };
+        regexes.push(
+            Regex::with_config(&source, &engine_config(p.case_sensitive))
+                .map_err(|e| e.to_string())?,
+        );
     }
     let glob = path.map(PathGlob::new);
     let mut out = Vec::new();
@@ -350,7 +415,12 @@ fn oracle(
 }
 
 fn pairs(found: &crate::collect::Found) -> Vec<(String, u32)> {
-    found.search.files.iter().flat_map(|f| f.lines.iter().map(|l| (f.path.clone(), l.line))).collect()
+    found
+        .search
+        .files
+        .iter()
+        .flat_map(|f| f.lines.iter().map(|l| (f.path.clone(), l.line)))
+        .collect()
 }
 
 fn hit_pair(hit: &Hit) -> (String, u32) {
@@ -403,7 +473,10 @@ fn compare(
 ) -> Tally {
     let mut tally = Tally::default();
     for p in queries {
-        let query = CodeQuery { pattern: p.clone(), ..CodeQuery::default() };
+        let query = CodeQuery {
+            pattern: p.clone(),
+            ..CodeQuery::default()
+        };
         let matcher = match Matcher::new(p) {
             Ok(matcher) => matcher,
             Err(e) => {
@@ -420,8 +493,17 @@ fn compare(
         assert_eq!(found.stats.matched_lines as usize, want.len());
         assert_eq!(found.search.files.len(), found.blobs.len());
         // The same through the VM alone.
-        let slow = collect(index, blobs, &query, &Matcher::with_options(p, false).unwrap()).unwrap();
-        assert_eq!(slow.search, found.search, "the fast path changes nothing for {p:?}");
+        let slow = collect(
+            index,
+            blobs,
+            &query,
+            &Matcher::with_options(p, false).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            slow.search, found.search,
+            "the fast path changes nothing for {p:?}"
+        );
 
         // The public entry point returns the same lines, ranked, page by page.
         let mut request = Request::new(p.clone());
@@ -432,7 +514,8 @@ fn compare(
         assert_eq!(from_hits, want, "search() differs for {p:?}");
         assert!(
             served.windows(2).all(|w| {
-                w[0].score > w[1].score || (w[0].score == w[1].score && hit_pair(&w[0]) < hit_pair(&w[1]))
+                w[0].score > w[1].score
+                    || (w[0].score == w[1].score && hit_pair(&w[0]) < hit_pair(&w[1]))
             }),
             "hits are in contract order for {p:?}"
         );
@@ -460,16 +543,31 @@ fn index_search_equals_the_oracle() {
     let queries = queries(11, &files);
     let tally = compare(&files, &mut index, &mut blobs, &queries);
     assert!(tally.queries >= 250, "{tally:?}");
-    assert!(tally.with_hits >= 150, "most queries find something: {tally:?}");
+    assert!(
+        tally.with_hits >= 150,
+        "most queries find something: {tally:?}"
+    );
     assert!(tally.hits >= 2000, "{tally:?}");
     assert!(tally.fallbacks >= 30, "scans were exercised: {tally:?}");
     assert!(tally.selective >= 150, "the index was exercised: {tally:?}");
-    assert!(tally.literal >= 120, "the fast path was exercised: {tally:?}");
+    assert!(
+        tally.literal >= 120,
+        "the fast path was exercised: {tally:?}"
+    );
 
     // The index nominates, and only nominated contents are read.
     let p = pattern("price_lookup", SearchMode::Literal, true);
     let before = blobs.reads;
-    let found = collect(&mut index, &mut blobs, &CodeQuery { pattern: p.clone(), ..CodeQuery::default() }, &Matcher::new(&p).unwrap()).unwrap();
+    let found = collect(
+        &mut index,
+        &mut blobs,
+        &CodeQuery {
+            pattern: p.clone(),
+            ..CodeQuery::default()
+        },
+        &Matcher::new(&p).unwrap(),
+    )
+    .unwrap();
     assert!(!found.stats.fallback);
     assert_eq!(blobs.reads - before, found.stats.verified);
     assert_eq!(found.stats.candidates, found.stats.verified);
@@ -482,10 +580,24 @@ fn index_search_equals_the_oracle() {
     assert!(found.search.files.iter().all(|f| f.path != "near/miss.txt"));
     // Two letters: every text content is read.
     let p = pattern("ok", SearchMode::Literal, true);
-    let found = collect(&mut index, &mut blobs, &CodeQuery { pattern: p.clone(), ..CodeQuery::default() }, &Matcher::new(&p).unwrap()).unwrap();
+    let found = collect(
+        &mut index,
+        &mut blobs,
+        &CodeQuery {
+            pattern: p.clone(),
+            ..CodeQuery::default()
+        },
+        &Matcher::new(&p).unwrap(),
+    )
+    .unwrap();
     assert!(found.stats.fallback);
     assert_eq!(found.stats.candidates, 0);
-    let text_contents = index.inputs.metas.iter().filter(|m| m.class == TextClass::Text).count() as u64;
+    let text_contents = index
+        .inputs
+        .metas
+        .iter()
+        .filter(|m| m.class == TextClass::Text)
+        .count() as u64;
     assert_eq!(found.stats.verified, text_contents);
 }
 
@@ -496,19 +608,50 @@ fn unsearchable_contents_never_hit_and_the_index_follows_the_commit() {
     let mut rng = Rng(0x5EED);
     let mut files = corpus(&mut rng);
     let (mut blobs, mut index) = opened_with(&files, MAX_TEXT);
-    for (query, mode) in [("price", SearchMode::Literal), ("quote", SearchMode::Words), ("ELF", SearchMode::Literal), ("p", SearchMode::Literal), (".", SearchMode::Regex)] {
+    for (query, mode) in [
+        ("price", SearchMode::Literal),
+        ("quote", SearchMode::Words),
+        ("ELF", SearchMode::Literal),
+        ("p", SearchMode::Literal),
+        (".", SearchMode::Regex),
+    ] {
         let p = pattern(query, mode, false);
-        let found = collect(&mut index, &mut blobs, &CodeQuery { pattern: p.clone(), ..CodeQuery::default() }, &Matcher::new(&p).unwrap()).unwrap();
+        let found = collect(
+            &mut index,
+            &mut blobs,
+            &CodeQuery {
+                pattern: p.clone(),
+                ..CodeQuery::default()
+            },
+            &Matcher::new(&p).unwrap(),
+        )
+        .unwrap();
         for file in &found.search.files {
-            assert!(!["bin/data.bin", "legacy/latin1.txt", "big/huge.txt"].contains(&file.path.as_str()), "{}", file.path);
+            assert!(
+                !["bin/data.bin", "legacy/latin1.txt", "big/huge.txt"]
+                    .contains(&file.path.as_str()),
+                "{}",
+                file.path
+            );
         }
         assert_eq!(found.stats.skipped_not_utf8, 0);
     }
     let docs_before: Vec<u64> = index.text.docs().to_vec();
-    assert_eq!(docs_before.len() as u64, index.inputs.metas.iter().filter(|m| m.class == TextClass::Text).count() as u64);
+    assert_eq!(
+        docs_before.len() as u64,
+        index
+            .inputs
+            .metas
+            .iter()
+            .filter(|m| m.class == TextClass::Text)
+            .count() as u64
+    );
 
     // The next commit: a file changed, one removed, one added, one made binary.
-    let first_run = text_batch(&[], &index.inputs, &mut blobs).0.encode().unwrap();
+    let first_run = text_batch(&[], &index.inputs, &mut blobs)
+        .0
+        .encode()
+        .unwrap();
     files.insert("src/mod3.rs".into(), b"fn changed_price() {}\n".to_vec());
     files.remove("src/mod4.rs");
     files.insert("src/new.rs".into(), b"fn brand_new_quote() {}\n".to_vec());
@@ -517,21 +660,43 @@ fn unsearchable_contents_never_hit_and_the_index_follows_the_commit() {
     let reads = next_blobs.reads;
     let (batch, stats) = text_batch(&docs_before, &next_inputs, &mut next_blobs);
     assert_eq!((stats.added, stats.removed), (2, 3), "{stats:?}");
-    assert_eq!(next_blobs.reads - reads, 2, "only the new contents are read");
+    assert_eq!(
+        next_blobs.reads - reads,
+        2,
+        "only the new contents are read"
+    );
     let mut followed = TrigramIndex::from_files(&[first_run, batch.encode().unwrap()]).unwrap();
     let (fresh_batch, fresh_stats) = text_batch(&[], &next_inputs, &mut next_blobs);
     assert_eq!(fresh_stats.removed, 0);
     let mut fresh = TrigramIndex::from_files(&[fresh_batch.encode().unwrap()]).unwrap();
     assert_eq!(followed.docs(), fresh.docs());
-    assert_eq!(followed.merged().unwrap(), fresh.merged().unwrap(), "byte for byte");
+    assert_eq!(
+        followed.merged().unwrap(),
+        fresh.merged().unwrap(),
+        "byte for byte"
+    );
     // Nothing to do the second time.
     let (again, stats) = text_batch(fresh.docs(), &next_inputs, &mut next_blobs);
     assert!(again.is_empty());
-    assert_eq!((stats.added, stats.removed, stats.not_text), (0, 0, fresh_stats.not_text));
+    assert_eq!(
+        (stats.added, stats.removed, stats.not_text),
+        (0, 0, fresh_stats.not_text)
+    );
 
     // And the followed index answers as the oracle of the new commit.
-    let mut next_index = CodeIndex { repo: REPO.into(), commit: index.commit, inputs: next_inputs, graph: None, text: followed };
-    let tally = compare(&files, &mut next_index, &mut next_blobs, &queries(12, &files)[..120]);
+    let mut next_index = CodeIndex {
+        repo: REPO.into(),
+        commit: index.commit,
+        inputs: next_inputs,
+        graph: None,
+        text: followed,
+    };
+    let tally = compare(
+        &files,
+        &mut next_index,
+        &mut next_blobs,
+        &queries(12, &files)[..120],
+    );
     assert!(tally.hits > 500, "{tally:?}");
 }
 
@@ -539,7 +704,10 @@ fn unsearchable_contents_never_hit_and_the_index_follows_the_commit() {
 /// that cannot be read when searched fails the search, as in the reference.
 #[test]
 fn contents_that_cannot_be_read() {
-    let files = files_of(&[("a.rs", "fn price() {}\n"), ("b.rs", "fn quote() { price() }\n")]);
+    let files = files_of(&[
+        ("a.rs", "fn price() {}\n"),
+        ("b.rs", "fn quote() { price() }\n"),
+    ]);
     let (mut blobs, inputs) = commit_of(&files, MAX_TEXT);
     let gone = inputs.files[0].oid;
     let kept = blobs.blobs.remove(&gone).unwrap();
@@ -554,11 +722,21 @@ fn contents_that_cannot_be_read() {
     blobs.blobs.insert(gone, kept);
     let (mut blobs, mut index) = opened(&files);
     blobs.blobs.remove(&gone);
-    let err = search(&mut index, &mut blobs, &Request::new(pattern("price", SearchMode::Literal, true))).unwrap_err();
+    let err = search(
+        &mut index,
+        &mut blobs,
+        &Request::new(pattern("price", SearchMode::Literal, true)),
+    )
+    .unwrap_err();
     assert_eq!(err.code, "internal");
     assert!(err.message.contains("a.rs"), "{err}");
     // A query that does not nominate the missing content is answered.
-    let ok = search(&mut index, &mut blobs, &Request::new(pattern("quote", SearchMode::Literal, true))).unwrap();
+    let ok = search(
+        &mut index,
+        &mut blobs,
+        &Request::new(pattern("quote", SearchMode::Literal, true)),
+    )
+    .unwrap();
     assert_eq!(ok.total, 1);
     assert!(blobs.size(&gone).is_err());
 }
@@ -594,10 +772,22 @@ fn code_fixture() -> BTreeMap<String, Vec<u8>> {
     files_of(&[
         ("src/price.rs", PRICE_RS),
         ("src/main.rs", MAIN_RS),
-        ("src/quote.rs", "pub struct Quote {\n    pub base: u32,\n    pub extra: u32,\n}\n"),
-        ("README.md", "# Demo\n\nCall `price_lookup` to look a price up.\n"),
-        ("docs/price_lookup.md", "How the lookup works.\nIt is cached.\nprice_lookup is pure.\n"),
-        ("copy/README.md", "# Demo\n\nCall `price_lookup` to look a price up.\n"),
+        (
+            "src/quote.rs",
+            "pub struct Quote {\n    pub base: u32,\n    pub extra: u32,\n}\n",
+        ),
+        (
+            "README.md",
+            "# Demo\n\nCall `price_lookup` to look a price up.\n",
+        ),
+        (
+            "docs/price_lookup.md",
+            "How the lookup works.\nIt is cached.\nprice_lookup is pure.\n",
+        ),
+        (
+            "copy/README.md",
+            "# Demo\n\nCall `price_lookup` to look a price up.\n",
+        ),
     ])
 }
 
@@ -609,17 +799,26 @@ fn words(query: &str) -> Request {
 fn hits_carry_locations_text_symbols_and_references() {
     let files = code_fixture();
     let (mut blobs, mut index) = opened(&files);
-    let concise = search(&mut index, &mut blobs, &words("price_lookup")).unwrap().hits.unwrap();
+    let concise = search(&mut index, &mut blobs, &words("price_lookup"))
+        .unwrap()
+        .hits
+        .unwrap();
     let listed: Vec<(String, u32)> = concise.iter().map(hit_pair).collect();
     assert_eq!(
         listed[0],
         ("src/price.rs".to_string(), 5),
         "the definition leads, on the line that names it and not on its doc comment"
     );
-    assert_eq!(listed[1], ("docs/price_lookup.md".to_string(), 3), "then the file named after the query");
+    assert_eq!(
+        listed[1],
+        ("docs/price_lookup.md".to_string(), 3),
+        "then the file named after the query"
+    );
     let mut sorted = listed.clone();
     sorted.sort();
-    let at = |rows: &[(&str, u32)]| -> Vec<(String, u32)> { rows.iter().map(|(p, l)| (p.to_string(), *l)).collect() };
+    let at = |rows: &[(&str, u32)]| -> Vec<(String, u32)> {
+        rows.iter().map(|(p, l)| (p.to_string(), *l)).collect()
+    };
     assert_eq!(
         sorted,
         at(&[
@@ -636,7 +835,11 @@ fn hits_carry_locations_text_symbols_and_references() {
     assert_eq!(top.repo, REPO);
     assert_eq!(top.commit, index.commit);
     assert_eq!(top.symbol.as_deref(), Some("price_lookup"));
-    assert_eq!((top.refs, top.tier), (Some(2), Some(2)), "two edges, best tier 2");
+    assert_eq!(
+        (top.refs, top.tier),
+        (Some(2), Some(2)),
+        "two edges, best tier 2"
+    );
     assert_eq!(top.score, 1.0);
     assert!(top.text.is_none() && top.signature.is_none(), "concise");
     // A line inside main() names its enclosing symbol; main has no references.
@@ -648,24 +851,46 @@ fn hits_carry_locations_text_symbols_and_references() {
 
     let mut request = words("price_lookup");
     request.detailed = true;
-    let detailed = search(&mut index, &mut blobs, &request).unwrap().hits.unwrap();
+    let detailed = search(&mut index, &mut blobs, &request)
+        .unwrap()
+        .hits
+        .unwrap();
     assert_eq!(detailed.len(), concise.len());
-    assert_eq!(detailed[0].text.as_deref(), Some("pub fn price_lookup(q: &Quote) -> u32 {"));
-    assert_eq!(detailed[0].signature.as_deref(), Some("pub fn price_lookup(q: &Quote) -> u32"));
+    assert_eq!(
+        detailed[0].text.as_deref(),
+        Some("pub fn price_lookup(q: &Quote) -> u32 {")
+    );
+    assert_eq!(
+        detailed[0].signature.as_deref(),
+        Some("pub fn price_lookup(q: &Quote) -> u32")
+    );
     for (d, c) in detailed.iter().zip(&concise) {
-        assert_eq!((&d.path, d.line, d.score, &d.symbol), (&c.path, c.line, c.score, &c.symbol));
+        assert_eq!(
+            (&d.path, d.line, d.score, &d.symbol),
+            (&c.path, c.line, c.score, &c.symbol)
+        );
         let file = std::str::from_utf8(&files[&d.path]).unwrap();
-        assert_eq!(d.text.as_deref().unwrap(), file.lines().nth(d.line as usize - 1).unwrap(), "verbatim");
+        assert_eq!(
+            d.text.as_deref().unwrap(),
+            file.lines().nth(d.line as usize - 1).unwrap(),
+            "verbatim"
+        );
     }
     // limit: the first hits of the same order.
     let mut two = words("price_lookup");
     two.limit = 2;
     let answer = search(&mut index, &mut blobs, &two).unwrap();
     assert_eq!(answer.hits.as_deref().unwrap(), &concise[..2]);
-    assert_eq!((answer.more, answer.next_offset, answer.total), (true, Some(2), 6));
+    assert_eq!(
+        (answer.more, answer.next_offset, answer.total),
+        (true, Some(2), 6)
+    );
     // Without a graph a hit has its symbol and no reference count.
     index.graph = None;
-    let bare = search(&mut index, &mut blobs, &words("price_lookup")).unwrap().hits.unwrap();
+    let bare = search(&mut index, &mut blobs, &words("price_lookup"))
+        .unwrap()
+        .hits
+        .unwrap();
     assert_eq!(bare[0].symbol.as_deref(), Some("price_lookup"));
     assert_eq!((bare[0].refs, bare[0].tier), (None, None));
 }
@@ -675,12 +900,19 @@ fn filters_narrow_the_hits() {
     let files = code_fixture();
     let (mut blobs, mut index) = opened(&files);
     let mut run = |request: &Request| -> Vec<(String, u32)> {
-        let mut found: Vec<(String, u32)> =
-            search(&mut index, &mut blobs, request).unwrap().hits.unwrap().iter().map(hit_pair).collect();
+        let mut found: Vec<(String, u32)> = search(&mut index, &mut blobs, request)
+            .unwrap()
+            .hits
+            .unwrap()
+            .iter()
+            .map(hit_pair)
+            .collect();
         found.sort();
         found
     };
-    let at = |rows: &[(&str, u32)]| -> Vec<(String, u32)> { rows.iter().map(|(p, l)| (p.to_string(), *l)).collect() };
+    let at = |rows: &[(&str, u32)]| -> Vec<(String, u32)> {
+        rows.iter().map(|(p, l)| (p.to_string(), *l)).collect()
+    };
     let with = |query: &str, change: &dyn Fn(&mut Request)| {
         let mut request = words(query);
         change(&mut request);
@@ -689,25 +921,56 @@ fn filters_narrow_the_hits() {
 
     // path
     let in_src = with("price_lookup", &|r| r.query.path = Some("src".into()));
-    assert_eq!(run(&in_src), at(&[("src/main.rs", 6), ("src/main.rs", 7), ("src/price.rs", 5)]));
-    assert_eq!(run(&in_src), oracle(&files, &in_src.query.pattern, Some("src")).unwrap());
+    assert_eq!(
+        run(&in_src),
+        at(&[("src/main.rs", 6), ("src/main.rs", 7), ("src/price.rs", 5)])
+    );
+    assert_eq!(
+        run(&in_src),
+        oracle(&files, &in_src.query.pattern, Some("src")).unwrap()
+    );
     let md = with("price_lookup", &|r| r.query.path = Some("**/*.md".into()));
-    assert_eq!(run(&md), at(&[("README.md", 3), ("copy/README.md", 3), ("docs/price_lookup.md", 3)]));
-    assert!(run(&with("price_lookup", &|r| r.query.path = Some("nowhere/**".into()))).is_empty());
+    assert_eq!(
+        run(&md),
+        at(&[
+            ("README.md", 3),
+            ("copy/README.md", 3),
+            ("docs/price_lookup.md", 3)
+        ])
+    );
+    assert!(
+        run(&with("price_lookup", &|r| r.query.path =
+            Some("nowhere/**".into())))
+        .is_empty()
+    );
     // One of the two paths of a content.
-    assert_eq!(run(&with("price_lookup", &|r| r.query.path = Some("copy".into()))), at(&[("copy/README.md", 3)]));
+    assert_eq!(
+        run(&with("price_lookup", &|r| r.query.path = Some("copy".into()))),
+        at(&[("copy/README.md", 3)])
+    );
 
     // lang
     let rust = with("price_lookup", &|r| r.query.langs = vec!["rust".into()]);
-    assert_eq!(run(&rust), at(&[("src/main.rs", 6), ("src/main.rs", 7), ("src/price.rs", 5)]));
-    assert_eq!(run(&with("price_lookup", &|r| r.query.langs = vec!["go".into(), "rust".into()])).len(), 3);
+    assert_eq!(
+        run(&rust),
+        at(&[("src/main.rs", 6), ("src/main.rs", 7), ("src/price.rs", 5)])
+    );
+    assert_eq!(
+        run(&with("price_lookup", &|r| r.query.langs =
+            vec!["go".into(), "rust".into()]))
+        .len(),
+        3
+    );
     // Markdown has no parser, so its files have no language to match.
     assert!(run(&with("price_lookup", &|r| r.query.langs = vec!["markdown".into()])).is_empty());
     assert!(run(&with("price_lookup", &|r| r.query.langs = vec!["go".into()])).is_empty());
 
     // kind: only lines that define a symbol of that kind.
     let functions = with("price", &|r| r.query.kinds = vec!["function".into()]);
-    assert_eq!(run(&functions), at(&[("src/price.rs", 5), ("src/price.rs", 9)]));
+    assert_eq!(
+        run(&functions),
+        at(&[("src/price.rs", 5), ("src/price.rs", 9)])
+    );
     assert!(run(&with("price", &|r| r.query.kinds = vec!["struct".into()])).is_empty());
 
     // Refusals, with the reference's words.
@@ -720,35 +983,68 @@ fn filters_narrow_the_hits() {
     let err = refused(&words("   "));
     assert_eq!(err.message, "query: the query is empty");
     let err = refused(&with("price", &|r| r.limit = 0));
-    assert_eq!((err.field, err.message.as_str()), (Some("limit"), "limit: must be at least 1"));
+    assert_eq!(
+        (err.field, err.message.as_str()),
+        (Some("limit"), "limit: must be at least 1")
+    );
     let err = refused(&with("price", &|r| r.limit = 201));
     assert_eq!(err.message, "limit: must be at most 200");
     let err = refused(&with("price", &|r| r.query.path = Some("a/".repeat(65))));
-    assert_eq!(err.message, "path: a path glob has at most 64 segments, and this one has 65");
+    assert_eq!(
+        err.message,
+        "path: a path glob has at most 64 segments, and this one has 65"
+    );
     let err = refused(&with("price", &|r| r.query.path = Some("é".repeat(1025))));
-    assert_eq!(err.message, "path: must be at most 1024 characters long, and is 1025");
-    assert!(search(&mut index, &mut blobs, &with("price", &|r| r.query.path = Some("é".repeat(1024)))).is_ok());
+    assert_eq!(
+        err.message,
+        "path: must be at most 1024 characters long, and is 1025"
+    );
+    assert!(
+        search(
+            &mut index,
+            &mut blobs,
+            &with("price", &|r| r.query.path = Some("é".repeat(1024)))
+        )
+        .is_ok()
+    );
     assert!(search(&mut index, &mut blobs, &with("price", &|r| r.limit = 200)).is_ok());
 }
 
 #[test]
 fn the_definition_leads_and_groups_count_every_hit() {
     let files = files_of(&[
-        ("a.rs", "// calls render twice: render, render\nfn other() {}\n"),
+        (
+            "a.rs",
+            "// calls render twice: render, render\nfn other() {}\n",
+        ),
         ("b.rs", "fn render() {}\n// unrelated\n"),
         ("c.txt", "render\n"),
-        ("tool.py", "def render(x):\n    return x\n\nclass Page:\n    def render(self):\n        return render(self)\n"),
+        (
+            "tool.py",
+            "def render(x):\n    return x\n\nclass Page:\n    def render(self):\n        return render(self)\n",
+        ),
     ]);
     let (mut blobs, mut index) = opened(&files);
     let p = pattern("render", SearchMode::Words, false);
-    let query = CodeQuery { pattern: p.clone(), ..CodeQuery::default() };
+    let query = CodeQuery {
+        pattern: p.clone(),
+        ..CodeQuery::default()
+    };
     let matcher = Matcher::new(&p).unwrap();
     let found = collect(&mut index, &mut blobs, &query, &matcher).unwrap();
     let searches = std::slice::from_ref(&found.search);
     let ordered = order(searches);
     let first = &found.search.files[ordered[0].file];
-    assert!(first.lines[ordered[0].line].named, "a definition of what was searched for leads");
-    let def = found.search.files.iter().find(|f| f.path == "b.rs").unwrap();
+    assert!(
+        first.lines[ordered[0].line].named,
+        "a definition of what was searched for leads"
+    );
+    let def = found
+        .search
+        .files
+        .iter()
+        .find(|f| f.path == "b.rs")
+        .unwrap();
     assert_eq!(def.symbols[0].kind, "function");
     assert_eq!(def.lines[0].def, Some(0));
     assert!(def.lines[0].named);
@@ -758,21 +1054,53 @@ fn the_definition_leads_and_groups_count_every_hit() {
     assert_eq!(b.symbol.as_deref(), Some("render"));
     assert_eq!(b.signature.as_deref(), Some("fn render()"));
     assert_eq!(b.text.as_deref(), Some("fn render() {}"));
-    let method = top.iter().find(|h| h.path == "tool.py" && h.line == 5).unwrap();
+    let method = top
+        .iter()
+        .find(|h| h.path == "tool.py" && h.line == 5)
+        .unwrap();
     assert_eq!(method.symbol.as_deref(), Some("Page.render"));
-    let call = top.iter().find(|h| h.path == "tool.py" && h.line == 6).unwrap();
-    assert_eq!(call.symbol.as_deref(), Some("Page.render"), "the innermost symbol around the line");
+    let call = top
+        .iter()
+        .find(|h| h.path == "tool.py" && h.line == 6)
+        .unwrap();
+    assert_eq!(
+        call.symbol.as_deref(),
+        Some("Page.render"),
+        "the innermost symbol around the line"
+    );
     assert_eq!(call.signature, method.signature);
     // A page that is not of this search is refused, not served.
     let mut stale = ordered[0];
     stale.file = 99;
-    assert_eq!(hits(&found, &index, &mut blobs, &[stale], false).unwrap_err().code, "internal");
+    assert_eq!(
+        hits(&found, &index, &mut blobs, &[stale], false)
+            .unwrap_err()
+            .code,
+        "internal"
+    );
 
-    let counts = |by| -> Vec<(String, u64)> { group_counts(searches, by).into_iter().map(|g| (g.key, g.count)).collect() };
-    let want = |rows: &[(&str, u64)]| -> Vec<(String, u64)> { rows.iter().map(|(k, c)| (k.to_string(), *c)).collect() };
-    assert_eq!(counts(GroupBy::Path), want(&[("tool.py", 3), ("a.rs", 1), ("b.rs", 1), ("c.txt", 1)]));
-    assert_eq!(counts(GroupBy::Lang), want(&[("python", 3), ("rust", 2), ("", 1)]), "no language: the empty key");
-    assert_eq!(counts(GroupBy::Kind), want(&[("", 3), ("function", 2), ("method", 1)]));
+    let counts = |by| -> Vec<(String, u64)> {
+        group_counts(searches, by)
+            .into_iter()
+            .map(|g| (g.key, g.count))
+            .collect()
+    };
+    let want = |rows: &[(&str, u64)]| -> Vec<(String, u64)> {
+        rows.iter().map(|(k, c)| (k.to_string(), *c)).collect()
+    };
+    assert_eq!(
+        counts(GroupBy::Path),
+        want(&[("tool.py", 3), ("a.rs", 1), ("b.rs", 1), ("c.txt", 1)])
+    );
+    assert_eq!(
+        counts(GroupBy::Lang),
+        want(&[("python", 3), ("rust", 2), ("", 1)]),
+        "no language: the empty key"
+    );
+    assert_eq!(
+        counts(GroupBy::Kind),
+        want(&[("", 3), ("function", 2), ("method", 1)])
+    );
     assert_eq!(counts(GroupBy::Repo), want(&[(REPO, 6)]));
     // Through the call, paged.
     let mut request = Request::new(p.clone());
@@ -781,7 +1109,10 @@ fn the_definition_leads_and_groups_count_every_hit() {
     let answer = search(&mut index, &mut blobs, &request).unwrap();
     assert!(answer.hits.is_none());
     assert_eq!(answer.groups.as_ref().unwrap().len(), 3);
-    assert_eq!((answer.more, answer.next_offset, answer.total), (true, Some(3), 4));
+    assert_eq!(
+        (answer.more, answer.next_offset, answer.total),
+        (true, Some(3), 4)
+    );
     request.offset = 3;
     let answer = search(&mut index, &mut blobs, &request).unwrap();
     assert_eq!(answer.groups.unwrap()[0].key, "c.txt");
@@ -790,7 +1121,10 @@ fn the_definition_leads_and_groups_count_every_hit() {
     let mut none = Request::new(pattern("absent_word", SearchMode::Words, false));
     none.group_by = Some(GroupBy::Lang);
     let answer = search(&mut index, &mut blobs, &none).unwrap();
-    assert_eq!((answer.groups.unwrap().len(), answer.more, answer.total), (0, false, 0));
+    assert_eq!(
+        (answer.groups.unwrap().len(), answer.more, answer.total),
+        (0, false, 0)
+    );
 }
 
 /// The order of the answer is by the share served, then by place: two hits whose
@@ -803,7 +1137,11 @@ fn the_order_is_by_served_score_then_place_and_pages_are_slices() {
         let lines = 5 + rng.below(400);
         let mut text = String::new();
         for n in 0..lines {
-            text.push_str(if rng.below(7) == 0 { "let price = 1;\n" } else { "let other = 2;\n" });
+            text.push_str(if rng.below(7) == 0 {
+                "let price = 1;\n"
+            } else {
+                "let other = 2;\n"
+            });
             if n == 0 {
                 text.push_str("// price\n");
             }
@@ -813,17 +1151,33 @@ fn the_order_is_by_served_score_then_place_and_pages_are_slices() {
     let (mut blobs, mut index) = opened(&files);
     let p = pattern("price", SearchMode::Literal, true);
     let matcher = Matcher::new(&p).unwrap();
-    let found = collect(&mut index, &mut blobs, &CodeQuery { pattern: p.clone(), ..CodeQuery::default() }, &matcher).unwrap();
+    let found = collect(
+        &mut index,
+        &mut blobs,
+        &CodeQuery {
+            pattern: p.clone(),
+            ..CodeQuery::default()
+        },
+        &matcher,
+    )
+    .unwrap();
     let searches = std::slice::from_ref(&found.search);
     let ordered = order(searches);
     assert!(ordered.len() > 1000);
     let raw = exo_text::rank::rank(searches);
     assert_eq!(raw.len(), ordered.len());
     let best = raw[0].score;
-    let place = |r: &exo_text::rank::Ranked| (found.search.files[r.file].path.clone(), found.search.files[r.file].lines[r.line].line);
+    let place = |r: &exo_text::rank::Ranked| {
+        (
+            found.search.files[r.file].path.clone(),
+            found.search.files[r.file].lines[r.line].line,
+        )
+    };
     let mut ties = 0;
     for w in ordered.windows(2) {
-        assert!(w[0].score > w[1].score || (w[0].score == w[1].score && place(&w[0]) < place(&w[1])));
+        assert!(
+            w[0].score > w[1].score || (w[0].score == w[1].score && place(&w[0]) < place(&w[1]))
+        );
         ties += usize::from(w[0].score == w[1].score);
     }
     assert!(ties > 50, "{ties}");
@@ -836,11 +1190,15 @@ fn the_order_is_by_served_score_then_place_and_pages_are_slices() {
     let mut reordered = 0;
     for (i, r) in ordered.iter().enumerate() {
         assert_eq!(r.score, score_share(raw_of[&(r.file, r.line)], best));
-        if i > 0 && raw_of[&(ordered[i - 1].file, ordered[i - 1].line)] < raw_of[&(r.file, r.line)] {
+        if i > 0 && raw_of[&(ordered[i - 1].file, ordered[i - 1].line)] < raw_of[&(r.file, r.line)]
+        {
             reordered += 1;
         }
     }
-    assert!(reordered > 0, "rounding to a share put some pair in path order against the raw order");
+    assert!(
+        reordered > 0,
+        "rounding to a share put some pair in path order against the raw order"
+    );
 
     // Pages are slices of that order, whatever the limit.
     let all = hits(&found, &index, &mut blobs, &ordered, false).unwrap();
@@ -858,15 +1216,29 @@ fn the_order_is_by_served_score_then_place_and_pages_are_slices() {
                 at += 1;
             }
         } else {
-            assert_eq!(all_hits(&mut index, &mut blobs, &request).unwrap(), all, "limit {limit}");
+            assert_eq!(
+                all_hits(&mut index, &mut blobs, &request).unwrap(),
+                all,
+                "limit {limit}"
+            );
         }
     }
     let mut past = Request::new(p.clone());
     past.offset = all.len() + 5;
     let answer = search(&mut index, &mut blobs, &past).unwrap();
-    assert_eq!((answer.hits.unwrap().len(), answer.more, answer.next_offset), (0, false, None));
+    assert_eq!(
+        (answer.hits.unwrap().len(), answer.more, answer.next_offset),
+        (0, false, None)
+    );
     past.offset = usize::MAX;
-    assert_eq!(search(&mut index, &mut blobs, &past).unwrap().hits.unwrap().len(), 0);
+    assert_eq!(
+        search(&mut index, &mut blobs, &past)
+            .unwrap()
+            .hits
+            .unwrap()
+            .len(),
+        0
+    );
 
     let items: Vec<u32> = (0..10).collect();
     assert_eq!(page(&items, 0, 3), (&items[0..3], true));
@@ -882,7 +1254,11 @@ fn the_order_is_by_served_score_then_place_and_pages_are_slices() {
 #[test]
 fn scores_become_a_share_of_the_best() {
     let scores = |raw: &[f64]| -> Vec<f64> {
-        let best = raw.iter().copied().filter(|s| s.is_finite()).fold(0.0_f64, f64::max);
+        let best = raw
+            .iter()
+            .copied()
+            .filter(|s| s.is_finite())
+            .fold(0.0_f64, f64::max);
         raw.iter().map(|s| score_share(*s, best)).collect()
     };
     assert_eq!(scores(&[8.0, 4.0, 1.0]), [1.0, 0.5, 0.125]);
@@ -910,7 +1286,13 @@ fn sym(local_id: u32, kind: &str, name: &str, qname: &str, lines: (u32, u32)) ->
 }
 
 fn found(lines: &[u32]) -> Vec<LineMatch> {
-    lines.iter().map(|line| LineMatch { line: *line, terms: 1 }).collect()
+    lines
+        .iter()
+        .map(|line| LineMatch {
+            line: *line,
+            terms: 1,
+        })
+        .collect()
 }
 
 fn price() -> Matcher {
@@ -943,27 +1325,71 @@ fn symbols() -> Vec<SymSpan> {
 fn the_defining_line_holds_the_name() {
     let lines: Vec<&str> = SOURCE.lines().collect();
     let syms = symbols();
-    assert_eq!(definition_line(&syms[0], &lines), 3, "past the attribute on the symbol's first line");
+    assert_eq!(
+        definition_line(&syms[0], &lines),
+        3,
+        "past the attribute on the symbol's first line"
+    );
     assert_eq!(definition_line(&syms[1], &lines), 4);
     assert_eq!(definition_line(&syms[2], &lines), 7);
     let absent = sym(0, "function", "nowhere", "nowhere", (2, 5));
-    assert_eq!(definition_line(&absent, &lines), 2, "the first line when the name is not found");
-    assert_eq!(definition_line(&sym(0, "function", "price", "price", (1, 400)), &lines), 1);
-    assert_eq!(definition_line(&sym(0, "function", "x", "x", (900, 901)), &lines), 900);
-    assert_eq!(definition_line(&sym(0, "function", "x", "x", (0, 0)), &lines), 0);
-    assert_eq!(definition_line(&sym(0, "function", "", "", (3, 4)), &lines), 3);
+    assert_eq!(
+        definition_line(&absent, &lines),
+        2,
+        "the first line when the name is not found"
+    );
+    assert_eq!(
+        definition_line(&sym(0, "function", "price", "price", (1, 400)), &lines),
+        1
+    );
+    assert_eq!(
+        definition_line(&sym(0, "function", "x", "x", (900, 901)), &lines),
+        900
+    );
+    assert_eq!(
+        definition_line(&sym(0, "function", "x", "x", (0, 0)), &lines),
+        0
+    );
+    assert_eq!(
+        definition_line(&sym(0, "function", "", "", (3, 4)), &lines),
+        3
+    );
     // Hostile spans: the end of the number line, and an end before the start.
-    assert_eq!(definition_line(&sym(0, "function", "x", "x", (u32::MAX, u32::MAX)), &lines), u32::MAX);
-    assert_eq!(definition_line(&sym(0, "function", "x", "x", (u32::MAX - 2, u32::MAX)), &lines), u32::MAX - 2);
-    assert_eq!(definition_line(&sym(0, "function", "price", "price", (9, 1)), &lines), 9);
+    assert_eq!(
+        definition_line(&sym(0, "function", "x", "x", (u32::MAX, u32::MAX)), &lines),
+        u32::MAX
+    );
+    assert_eq!(
+        definition_line(
+            &sym(0, "function", "x", "x", (u32::MAX - 2, u32::MAX)),
+            &lines
+        ),
+        u32::MAX - 2
+    );
+    assert_eq!(
+        definition_line(&sym(0, "function", "price", "price", (9, 1)), &lines),
+        9
+    );
 }
 
 #[test]
 fn lines_are_tied_to_definitions_and_enclosing_symbols() {
-    let (lines, kept) = annotate(&found(&[1, 3, 4, 7, 8, 11]), symbols(), SOURCE, &[], &price());
+    let (lines, kept) = annotate(
+        &found(&[1, 3, 4, 7, 8, 11]),
+        symbols(),
+        SOURCE,
+        &[],
+        &price(),
+    );
     let view: Vec<(u32, Option<&str>, Option<&str>)> = lines
         .iter()
-        .map(|l| (l.line, l.def.map(|i| kept[i as usize].kind.as_str()), l.symbol.map(|i| kept[i as usize].qname.as_str())))
+        .map(|l| {
+            (
+                l.line,
+                l.def.map(|i| kept[i as usize].kind.as_str()),
+                l.symbol.map(|i| kept[i as usize].qname.as_str()),
+            )
+        })
         .collect();
     assert_eq!(
         view,
@@ -998,7 +1424,13 @@ fn unused_symbols_are_dropped_and_indices_follow() {
 #[test]
 fn the_kind_filter_keeps_only_definitions_of_those_kinds() {
     let kinds = vec!["method".to_string(), "field".to_string()];
-    let (lines, kept) = annotate(&found(&[1, 3, 4, 7, 8, 11]), symbols(), SOURCE, &kinds, &price());
+    let (lines, kept) = annotate(
+        &found(&[1, 3, 4, 7, 8, 11]),
+        symbols(),
+        SOURCE,
+        &kinds,
+        &price(),
+    );
     assert_eq!(lines.iter().map(|l| l.line).collect::<Vec<_>>(), [4, 7]);
     assert_eq!(kept.len(), 2);
     let (lines, _) = annotate(&found(&[1, 8]), symbols(), SOURCE, &kinds, &price());
@@ -1021,38 +1453,62 @@ fn the_index_directory_follows_commits() {
     let mut files = code_fixture();
     let (mut blobs, inputs) = commit_of(&files, MAX_TEXT);
     let (opened_dir, stats) = sync_text_dir(&text_dir, &inputs, &mut blobs, 8).unwrap();
-    assert_eq!((stats.added, stats.removed, stats.failed.len()), (5, 0, 0), "six files, five contents");
+    assert_eq!(
+        (stats.added, stats.removed, stats.failed.len()),
+        (5, 0, 0),
+        "six files, five contents"
+    );
     assert_eq!(opened_dir.run_count(), 1);
     // The directories made on the way are their owner's alone (0700), however open the umask.
     #[cfg(unix)]
     for made in [&text_dir, &dir.join("deep"), &dir] {
         use std::os::unix::fs::PermissionsExt as _;
-        assert_eq!(std::fs::metadata(made).unwrap().permissions().mode() & 0o777, 0o700, "{}", made.display());
+        assert_eq!(
+            std::fs::metadata(made).unwrap().permissions().mode() & 0o777,
+            0o700,
+            "{}",
+            made.display()
+        );
     }
     // Again: nothing to read, nothing written.
     let reads = blobs.reads;
     let (opened_dir, stats) = sync_text_dir(&text_dir, &inputs, &mut blobs, 8).unwrap();
-    assert_eq!((stats.added, stats.removed, blobs.reads - reads, opened_dir.run_count()), (0, 0, 0, 1));
+    assert_eq!(
+        (
+            stats.added,
+            stats.removed,
+            blobs.reads - reads,
+            opened_dir.run_count()
+        ),
+        (0, 0, 0, 1)
+    );
 
     let request = words("price_lookup");
-    let on_disk = |inputs: &exo_code::Inputs, blobs: &mut MemBlobs, dir: &exo_text::index::TrigramDir| {
-        let mut index = CodeIndex {
-            repo: REPO.to_string(),
-            commit: exo_git::Oid::from_hex("0123456789abcdef0123456789abcdef01234567").unwrap(),
-            inputs: inputs.clone(),
-            graph: Some(exo_code::build(inputs).unwrap()),
-            text: dir.index().unwrap(),
+    let on_disk =
+        |inputs: &exo_code::Inputs, blobs: &mut MemBlobs, dir: &exo_text::index::TrigramDir| {
+            let mut index = CodeIndex {
+                repo: REPO.to_string(),
+                commit: exo_git::Oid::from_hex("0123456789abcdef0123456789abcdef01234567").unwrap(),
+                inputs: inputs.clone(),
+                graph: Some(exo_code::build(inputs).unwrap()),
+                text: dir.index().unwrap(),
+            };
+            search(&mut index, blobs, &request).unwrap()
         };
-        search(&mut index, blobs, &request).unwrap()
-    };
     let (mut mem_blobs, mut mem_index) = opened(&files);
-    assert_eq!(on_disk(&inputs, &mut blobs, &opened_dir), search(&mut mem_index, &mut mem_blobs, &request).unwrap());
+    assert_eq!(
+        on_disk(&inputs, &mut blobs, &opened_dir),
+        search(&mut mem_index, &mut mem_blobs, &request).unwrap()
+    );
 
     // Three more commits, each a run; a third run passes the limit of two and all are
     // merged into one.
     let mut last = (inputs, blobs, opened_dir);
     for round in 0..3 {
-        files.insert(format!("src/extra{round}.rs"), format!("fn price_lookup_{round}() {{}}\n").into_bytes());
+        files.insert(
+            format!("src/extra{round}.rs"),
+            format!("fn price_lookup_{round}() {{}}\n").into_bytes(),
+        );
         files.remove("copy/README.md");
         if round == 1 {
             files.remove("README.md");
@@ -1060,14 +1516,21 @@ fn the_index_directory_follows_commits() {
         let (mut blobs, inputs) = commit_of(&files, MAX_TEXT);
         let (opened_dir, stats) = sync_text_dir(&text_dir, &inputs, &mut blobs, 2).unwrap();
         assert_eq!(stats.added, 1, "round {round}");
-        assert_eq!(stats.removed, u64::from(round == 1), "the content of both READMEs goes with the second");
+        assert_eq!(
+            stats.removed,
+            u64::from(round == 1),
+            "the content of both READMEs goes with the second"
+        );
         assert_eq!(opened_dir.run_count(), [2, 1, 2][round], "round {round}");
         last = (inputs, blobs, opened_dir);
     }
     let (inputs, mut blobs, opened_dir) = last;
     let (mut mem_blobs, mut mem_index) = opened(&files);
     let answer = on_disk(&inputs, &mut blobs, &opened_dir);
-    assert_eq!(answer, search(&mut mem_index, &mut mem_blobs, &request).unwrap());
+    assert_eq!(
+        answer,
+        search(&mut mem_index, &mut mem_blobs, &request).unwrap()
+    );
     assert_eq!(answer.total, 7);
     // A path that cannot be a directory is an error, not a panic.
     let file = dir.join("file");

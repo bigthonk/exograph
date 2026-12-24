@@ -75,7 +75,11 @@ impl MemCache {
                 high = mid;
             }
         }
-        if low < self.entries.len() && self.entries[low].0 == *oid { Ok(low) } else { Err(low) }
+        if low < self.entries.len() && self.entries[low].0 == *oid {
+            Ok(low)
+        } else {
+            Err(low)
+        }
     }
 }
 
@@ -268,8 +272,23 @@ fn colliding(distinct: &[(Oid, usize)]) -> Vec<Oid> {
 }
 
 fn facts_of(oid: &Oid, record_syms: Record) -> (BlobMeta, BlobFacts) {
-    let Record { meta, syms, refs, deps, apis } = record_syms;
-    (meta, BlobFacts { blob: blob_id(oid), syms, refs, deps, apis })
+    let Record {
+        meta,
+        syms,
+        refs,
+        deps,
+        apis,
+    } = record_syms;
+    (
+        meta,
+        BlobFacts {
+            blob: blob_id(oid),
+            syms,
+            refs,
+            deps,
+            apis,
+        },
+    )
 }
 
 /// Reads and extracts one content. `Err` is why it could not be read.
@@ -369,7 +388,11 @@ pub fn update<S: BlobSource, C: RecordCache>(
                     facts_of(&oid, record)
                 }
                 Err(message) => {
-                    run.errors.push(RunError { path: String::from(path), oid, message });
+                    run.errors.push(RunError {
+                        path: String::from(path),
+                        oid,
+                        message,
+                    });
                     facts_of(&oid, Record::not_text(0, TextClass::Unreadable))
                 }
             },
@@ -394,7 +417,11 @@ pub fn snapshot(inputs: &Inputs) -> Snapshot {
                 }
             }
         }
-        entries.push(TreeEntry { path: file.path.clone(), blob: blob_id(&file.oid), lang });
+        entries.push(TreeEntry {
+            path: file.path.clone(),
+            blob: blob_id(&file.oid),
+            lang,
+        });
     }
     Snapshot { entries }
 }

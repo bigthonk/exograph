@@ -7,9 +7,7 @@ pub const EMPTY_STORED: &[u8] = &[
 ];
 
 /// Nothing, fixed codes. zlib level 6, 0 bytes of data.
-pub const EMPTY_FIXED: &[u8] = &[
-    0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01,
-];
+pub const EMPTY_FIXED: &[u8] = &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
 
 /// `HELLO`, stored. zlib level 0, 26 bytes of data.
 pub const HELLO_STORED: &[u8] = &[
@@ -314,44 +312,28 @@ pub const WINDOW_PAST: &[u8] = &[
 ];
 
 /// Fixed codes: "A", then a match at distance 2. zlib: "invalid distance too far back".
-pub const DISTANCE_TOO_FAR: &[u8] = &[
-    0x73, 0x04, 0x42, 0x00,
-];
+pub const DISTANCE_TOO_FAR: &[u8] = &[0x73, 0x04, 0x42, 0x00];
 
 /// Fixed codes: a match with no data before it. zlib: "invalid distance too far back".
-pub const MATCH_AT_START: &[u8] = &[
-    0x03, 0x02, 0x00,
-];
+pub const MATCH_AT_START: &[u8] = &[0x03, 0x02, 0x00];
 
 /// Fixed codes: the length symbol 286, which stands for nothing. zlib: "invalid literal/length code".
-pub const LENGTH_SYMBOL_286: &[u8] = &[
-    0x73, 0x1c, 0x03, 0x00,
-];
+pub const LENGTH_SYMBOL_286: &[u8] = &[0x73, 0x1c, 0x03, 0x00];
 
 /// Fixed codes: the distance symbol 30, which stands for nothing. zlib: "invalid distance code".
-pub const DISTANCE_SYMBOL_30: &[u8] = &[
-    0x73, 0x04, 0x3e, 0x00,
-];
+pub const DISTANCE_SYMBOL_30: &[u8] = &[0x73, 0x04, 0x3e, 0x00];
 
 /// Fixed codes: "A", then the length symbol 284 with extra bits 31, which zlib takes as 258. zlib accepts it.
-pub const LENGTH_284_EXTRA_31: &[u8] = &[
-    0x73, 0x1c, 0xf9, 0x00, 0x00,
-];
+pub const LENGTH_284_EXTRA_31: &[u8] = &[0x73, 0x1c, 0xf9, 0x00, 0x00];
 
 /// The block type 3. zlib: "invalid block type".
-pub const BLOCK_TYPE_3: &[u8] = &[
-    0x07, 0x00,
-];
+pub const BLOCK_TYPE_3: &[u8] = &[0x07, 0x00];
 
 /// A stored block whose length's complement is wrong. zlib: "invalid stored block lengths".
-pub const STORED_BAD_CHECK: &[u8] = &[
-    0x01, 0x03, 0x00, 0xfc, 0xfe, 0x01, 0x02, 0x03,
-];
+pub const STORED_BAD_CHECK: &[u8] = &[0x01, 0x03, 0x00, 0xfc, 0xfe, 0x01, 0x02, 0x03];
 
 /// A stored block with bits set in the padding before its length. zlib accepts it.
-pub const STORED_PADDED: &[u8] = &[
-    0xa1, 0x03, 0x00, 0xfc, 0xff, 0x01, 0x02, 0x03,
-];
+pub const STORED_PADDED: &[u8] = &[0xa1, 0x03, 0x00, 0xfc, 0xff, 0x01, 0x02, 0x03];
 
 /// Dynamic codes: four literal/length words of 2 bits, and a distance code that is one word of one bit. zlib accepts it.
 pub const LONE_DISTANCE: &[u8] = &[
@@ -657,4 +639,3 @@ pub const LONG_WORDS: &[u8] = &[
     0xf7, 0xdf, 0xff, 0xf8, 0xc7, 0x3f, 0xfd, 0xf3, 0xbf, 0xfc, 0xeb, 0xbf, 0xfd, 0xfb, 0x7f, 0xfc,
     0xe7, 0x7f, 0xfd, 0xf7, 0xff, 0xfc, 0xef, 0xff, 0xfd, 0x3f,
 ];
-

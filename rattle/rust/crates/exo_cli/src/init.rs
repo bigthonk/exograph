@@ -54,7 +54,12 @@ impl InitEnv {
             Ok(exe) => exe,
             Err(e) => return Err(Error::io("find this program".to_string(), e)),
         };
-        Ok(InitEnv { clients: Env::from_process(), exe, cwd, login: exo_config::init::login_name() })
+        Ok(InitEnv {
+            clients: Env::from_process(),
+            exe,
+            cwd,
+            login: exo_config::init::login_name(),
+        })
     }
 }
 
@@ -89,7 +94,10 @@ pub fn open_root(dir: &Path) -> Result<OpenRoot> {
         Ok(root) => root.dir().to_path_buf(),
         Err(e) => return Err(Error::internal(e.to_string())),
     };
-    Ok(OpenRoot { dir: absolute, config })
+    Ok(OpenRoot {
+        dir: absolute,
+        config,
+    })
 }
 
 fn login_person(env: &InitEnv) -> Option<String> {
@@ -108,7 +116,9 @@ pub fn new_person(name: Option<&str>, env: &InitEnv) -> Result<String> {
             } else {
                 Err(Error::invalid(
                     "name",
-                    format!("{name:?} is not a name: a lowercase letter or digit, then letters, digits or '-'"),
+                    format!(
+                        "{name:?} is not a name: a lowercase letter or digit, then letters, digits or '-'"
+                    ),
                 ))
             }
         }
@@ -128,13 +138,21 @@ pub fn existing_person(root: &OpenRoot, name: Option<&str>, env: &InitEnv) -> Re
     select_person(root, name, || login_person(env), "--name")
 }
 
-pub(crate) fn select_person(root: &OpenRoot, name: Option<&str>, login: impl FnOnce() -> Option<String>, flag: &str) -> Result<String> {
+pub(crate) fn select_person(
+    root: &OpenRoot,
+    name: Option<&str>,
+    login: impl FnOnce() -> Option<String>,
+    flag: &str,
+) -> Result<String> {
     let people = &root.config.people;
     if let Some(name) = name {
         if people.contains_key(name) {
             return Ok(name.to_string());
         }
-        return Err(Error::invalid("name", format!("{} has no [people.{name}]", root.config_path().display())));
+        return Err(Error::invalid(
+            "name",
+            format!("{} has no [people.{name}]", root.config_path().display()),
+        ));
     }
     if people.len() == 1 {
         for person in people.keys() {
@@ -158,7 +176,10 @@ pub(crate) fn select_person(root: &OpenRoot, name: Option<&str>, login: impl FnO
     }
     Err(Error::invalid(
         "name",
-        format!("say which person you are with {flag}: {} names {names}", root.config_path().display()),
+        format!(
+            "say which person you are with {flag}: {} names {names}",
+            root.config_path().display()
+        ),
     ))
 }
 
@@ -189,7 +210,12 @@ pub fn init<R: Runner>(options: &InitOptions, env: &InitEnv, runner: &mut R) -> 
             Some(org) => org.clone(),
             None => name.clone(),
         };
-        let new_root = NewRoot { organisation, person: name.clone(), agents, repos };
+        let new_root = NewRoot {
+            organisation,
+            person: name.clone(),
+            agents,
+            repos,
+        };
         let text = match new_root.config_text() {
             Ok(text) => text,
             Err(e) => return Err(Error::invalid("name", format!("{e}; give another --name"))),
@@ -209,9 +235,15 @@ pub fn init<R: Runner>(options: &InitOptions, env: &InitEnv, runner: &mut R) -> 
     };
 
     let mut out = if made {
-        format!("Made a root at {}, with you as person:{person}.\n", root.dir.display())
+        format!(
+            "Made a root at {}, with you as person:{person}.\n",
+            root.dir.display()
+        )
     } else {
-        format!("Using the root at {} as person:{person}; its exograph.toml is unchanged.\n", root.dir.display())
+        format!(
+            "Using the root at {} as person:{person}; its exograph.toml is unchanged.\n",
+            root.dir.display()
+        )
     };
     let named = !options.clients.is_empty();
     let mut selected: Vec<Client> = Vec::new();
@@ -246,7 +278,11 @@ pub fn init<R: Runner>(options: &InitOptions, env: &InitEnv, runner: &mut R) -> 
         let mut outcome = Outcome::NotFound;
         if let Some(found) = &env.clients {
             if clients::installed(client, found) {
-                outcome = match caller_from_flags(&root.config.org, &format!("agent:{agent}"), Some(&format!("person:{person}"))) {
+                outcome = match caller_from_flags(
+                    &root.config.org,
+                    &format!("agent:{agent}"),
+                    Some(&format!("person:{person}")),
+                ) {
                     Err(e) => Outcome::Failed(format!(
                         "exograph.toml does not let agent:{agent} act for person:{person} ({e}); add\n      [agents.{agent}]\n      owner = \"person:{person}\""
                     )),
@@ -276,7 +312,10 @@ pub fn init<R: Runner>(options: &InitOptions, env: &InitEnv, runner: &mut R) -> 
             }
             Outcome::Failed(why) => {
                 failed = true;
-                format!("not registered: {why}\n      To add it by hand, have it run: {}", launch.shell_line())
+                format!(
+                    "not registered: {why}\n      To add it by hand, have it run: {}",
+                    launch.shell_line()
+                )
             }
         };
         out.push_str(&format!("  {:<15} {line}\n", client.label()));

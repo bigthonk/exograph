@@ -2,7 +2,7 @@
 //! and input meant to break it.
 
 use super::odd::checked;
-use super::{check_invariants, doc, go, refs, sym, syms, SAMPLE_GO};
+use super::{SAMPLE_GO, check_invariants, doc, go, refs, sym, syms};
 use crate::extract;
 
 /// The reference's `go` test (`src/syntax/extract_tests.rs`), row for row.
@@ -90,7 +90,9 @@ fn the_reference_fixture() {
 
 #[test]
 fn a_method_finds_its_receiver_declared_later() {
-    let x = go("package p\n\nfunc (s *Store) Get() {}\n\ntype Store struct{}\n\nfunc (r pkg.Remote) Far() {}\n");
+    let x = go(
+        "package p\n\nfunc (s *Store) Get() {}\n\ntype Store struct{}\n\nfunc (r pkg.Remote) Far() {}\n",
+    );
     assert_eq!(
         syms(&x),
         [
@@ -105,7 +107,9 @@ fn a_method_finds_its_receiver_declared_later() {
 #[test]
 fn statement_ends_come_at_line_ends() {
     // No `;` anywhere: each declaration ends at its line.
-    let x = go("package p\nvar a = 1\nvar b = f(\n\t2,\n)\nconst c = \"s\"\ntype T int\nfunc g() { return }\n");
+    let x = go(
+        "package p\nvar a = 1\nvar b = f(\n\t2,\n)\nconst c = \"s\"\ntype T int\nfunc g() { return }\n",
+    );
     assert_eq!(
         syms(&x),
         [
@@ -119,7 +123,8 @@ fn statement_ends_come_at_line_ends() {
     );
     assert_eq!(refs(&x), ["call f @3 in -"]);
     // The same with `;` and on one line.
-    let x = go("package p; var a = 1; var b = f(2); const c = \"s\"; type T int; func g() { return }");
+    let x =
+        go("package p; var a = 1; var b = f(2); const c = \"s\"; type T int; func g() { return }");
     assert_eq!(x.syms.len(), 6);
     assert_eq!(sym(&x, "b").signature.as_deref(), Some("var b = f(2)"));
 }
@@ -172,7 +177,8 @@ fn brackets_after_a_name_are_an_index_or_type_arguments() {
 
 #[test]
 fn comments_before_the_first_statement_of_a_block_document_nothing() {
-    let source = "package p\nfunc f() {\n\t// The block's.\n\ttype A int\n\t// B's.\n\ttype B int\n}\n";
+    let source =
+        "package p\nfunc f() {\n\t// The block's.\n\ttype A int\n\t// B's.\n\ttype B int\n}\n";
     let x = go(source);
     assert_eq!(doc(source, &x, "f.A"), None);
     assert_eq!(doc(source, &x, "f.B"), Some("// B's."));
@@ -182,17 +188,32 @@ fn comments_before_the_first_statement_of_a_block_document_nothing() {
 fn a_block_comment_that_never_ends_is_a_division_and_a_star() {
     let x = go("package p\nfunc f() int {\n\treturn a /*b\n}\nfunc g() {}\n");
     assert!(!x.partial);
-    assert_eq!(syms(&x), ["module p 1-1", "function f 2-4", "function g 5-5"]);
+    assert_eq!(
+        syms(&x),
+        ["module p 1-1", "function f 2-4", "function g 5-5"]
+    );
 }
 
 #[test]
 fn syntax_errors_keep_what_was_read() {
     let cases = [
         ("package p\nfunc ok() {}\nfunc broken( {\n", "ok"),
-        ("package p\ntype Ok struct { A int }\nfunc tail() { s := \"never closed\n}\n", "Ok"),
-        ("package p\nfunc ok() {}\nvar s = `never closed\nfunc lost() {}\n", "ok"),
-        ("package p\nfunc ok() {}\n}}}\n)\n]\nfunc after() {}\n", "after"),
-        ("package p\nfunc ok() {}\nfunc cut() {\n\tif x {\n\t\tcall(", "ok"),
+        (
+            "package p\ntype Ok struct { A int }\nfunc tail() { s := \"never closed\n}\n",
+            "Ok",
+        ),
+        (
+            "package p\nfunc ok() {}\nvar s = `never closed\nfunc lost() {}\n",
+            "ok",
+        ),
+        (
+            "package p\nfunc ok() {}\n}}}\n)\n]\nfunc after() {}\n",
+            "after",
+        ),
+        (
+            "package p\nfunc ok() {}\nfunc cut() {\n\tif x {\n\t\tcall(",
+            "ok",
+        ),
     ];
     for (source, kept) in cases {
         let x = match checked("go", source, source.as_bytes()) {
@@ -200,7 +221,11 @@ fn syntax_errors_keep_what_was_read() {
             None => panic!("{source}: no rows"),
         };
         assert!(x.partial, "{source}");
-        assert!(x.syms.iter().any(|s| s.qname == kept), "{source}: {:?}", syms(&x));
+        assert!(
+            x.syms.iter().any(|s| s.qname == kept),
+            "{source}: {:?}",
+            syms(&x)
+        );
     }
     // A file that ends inside a body: the function ends with its signature.
     let x = go("package p\nfunc cut(a int) int {\n\tb(a)\n");
@@ -272,11 +297,32 @@ fn odd_bytes_are_read_through() {
     let source = "\u{feff}package p\r\n\r\n// Doc.\r\nfunc a() {\r\n\tb(\"\\x00\", '\\'', `raw\r\n`)\r\n}\r\n\r\nfunc 名前(世界 型) {}\r\n";
     let x = go(source);
     assert!(!x.partial);
-    assert_eq!(syms(&x), ["module p 1-1", "function a 4-7", "function 名前 9-9"]);
+    assert_eq!(
+        syms(&x),
+        ["module p 1-1", "function a 4-7", "function 名前 9-9"]
+    );
     assert_eq!(refs(&x), ["call b @5 in a", "type 型 @9 in 名前"]);
     assert_eq!(doc(source, &x, "a"), Some("// Doc."));
     check_invariants("odd.go", source.as_bytes(), &x);
-    for source in ["package", "package\n", "func", "func (", "func (a", "type", "type (", "var (", "const x", "import (", "import", "x := [", "func f() { a.(", "type T[", "type T interface {", "case", "} } }"] {
+    for source in [
+        "package",
+        "package\n",
+        "func",
+        "func (",
+        "func (a",
+        "type",
+        "type (",
+        "var (",
+        "const x",
+        "import (",
+        "import",
+        "x := [",
+        "func f() { a.(",
+        "type T[",
+        "type T interface {",
+        "case",
+        "} } }",
+    ] {
         let _ = checked("go", source, source.as_bytes());
     }
 }

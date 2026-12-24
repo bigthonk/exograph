@@ -156,7 +156,13 @@ impl Fixture {
         std::fs::write(root.join("exograph.toml"), CONFIG).unwrap();
         let tools = Echo::default();
         let config = Config::load(&root).unwrap();
-        let host = CliHost::new(&root, &config, contract_catalog().unwrap(), tools.clone(), Quiet);
+        let host = CliHost::new(
+            &root,
+            &config,
+            contract_catalog().unwrap(),
+            tools.clone(),
+            Quiet,
+        );
         let mut settings = Settings::contract(server_info(), "127.0.0.1".parse().unwrap(), &[]);
         settings.refusal_floor = Duration::ZERO;
         let person = if local {

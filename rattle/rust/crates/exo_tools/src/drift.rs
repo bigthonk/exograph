@@ -17,11 +17,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use exo_code::BlobSource;
 use exo_config::Config;
 use exo_git::Oid;
 use exo_notes::drift::{Drift, DriftBasis, DriftState, Spans, Target, line_span, symbol_bytes};
 use exo_notes::out::AnchorAt;
-use exo_code::BlobSource;
 use exo_vault::Fragment;
 
 use crate::store::{RepoView, Views};
@@ -108,7 +108,11 @@ fn file_at(view: &mut RepoView, commit: &Oid, path: &str) -> Check<Option<exo_gi
 }
 
 fn same(unchanged: bool) -> DriftState {
-    if unchanged { DriftState::None } else { DriftState::Changed }
+    if unchanged {
+        DriftState::None
+    } else {
+        DriftState::Changed
+    }
 }
 
 /// Checks anchors against the repositories of a root.
@@ -123,8 +127,19 @@ pub struct DriftEngine<'a> {
 }
 
 impl<'a> DriftEngine<'a> {
-    pub fn new(root_dir: &'a Path, config: &'a Config, views: &'a mut Views, cache: &'a mut DriftCache) -> DriftEngine<'a> {
-        DriftEngine { root_dir, config, views, cache, spans: BTreeMap::new() }
+    pub fn new(
+        root_dir: &'a Path,
+        config: &'a Config,
+        views: &'a mut Views,
+        cache: &'a mut DriftCache,
+    ) -> DriftEngine<'a> {
+        DriftEngine {
+            root_dir,
+            config,
+            views,
+            cache,
+            spans: BTreeMap::new(),
+        }
     }
 
     /// The drift of an anchor a note query returned.
@@ -160,13 +175,21 @@ impl<'a> DriftEngine<'a> {
         if self.cache.checked.len() >= CACHE_ENTRIES {
             self.cache.checked.clear();
         }
-        self.cache.checked.insert(target.clone(), (head, drift.clone()));
+        self.cache
+            .checked
+            .insert(target.clone(), (head, drift.clone()));
         drift
     }
 
     /// The symbols of a file content, or `None` when it cannot be parsed: no parser, a
     /// failed parse, or a content over `max_bytes`.
-    fn spans(&mut self, repo_id: &str, oid: &Oid, path: &str, max_bytes: u64) -> Check<Option<Spans>> {
+    fn spans(
+        &mut self,
+        repo_id: &str,
+        oid: &Oid,
+        path: &str,
+        max_bytes: u64,
+    ) -> Check<Option<Spans>> {
         let key = (repo_id.to_string(), *oid, path.to_string());
         if let Some(spans) = self.spans.get(&key) {
             return Ok(spans.clone());
@@ -249,12 +272,15 @@ impl<'a> DriftEngine<'a> {
                     return Ok(done(DriftState::None, DriftBasis::Lines));
                 }
                 // A content too large to index is not read for a comparison either.
-                if blob(view.git.size(&old.oid))? > max_bytes || blob(view.git.size(&new.oid))? > max_bytes {
+                if blob(view.git.size(&old.oid))? > max_bytes
+                    || blob(view.git.size(&new.oid))? > max_bytes
+                {
                     return Ok(done(DriftState::Changed, DriftBasis::Blob));
                 }
                 let old_bytes = blob(view.git.read(&old.oid))?;
                 let new_bytes = blob(view.git.read(&new.oid))?;
-                let unchanged = line_span(&old_bytes, first, last) == line_span(&new_bytes, first, last);
+                let unchanged =
+                    line_span(&old_bytes, first, last) == line_span(&new_bytes, first, last);
                 Ok(done(same(unchanged), DriftBasis::Lines))
             }
             Some(Fragment::Symbol(qname)) => {

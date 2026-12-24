@@ -138,9 +138,7 @@ fn look_holds(look: Look, context: &Context) -> bool {
         Look::StartLf => context.at == 0 || before == Some('\n'),
         Look::EndLf => context.at == context.len || after == Some('\n'),
         Look::StartCrlf => {
-            context.at == 0
-                || before == Some('\n')
-                || (before == Some('\r') && after != Some('\n'))
+            context.at == 0 || before == Some('\n') || (before == Some('\r') && after != Some('\n'))
         }
         Look::EndCrlf => {
             context.at == context.len
@@ -268,7 +266,14 @@ pub(crate) fn search(
         }
         if matched.is_none() {
             // A new attempt starting here, after every attempt that started earlier.
-            add_thread(program, &mut scratch.current, &mut scratch.stack, 0, at, &context);
+            add_thread(
+                program,
+                &mut scratch.current,
+                &mut scratch.stack,
+                0,
+                at,
+                &context,
+            );
         }
         let (c, width) = match decode(bytes, at) {
             Some((c, width)) => (Some(c), width),

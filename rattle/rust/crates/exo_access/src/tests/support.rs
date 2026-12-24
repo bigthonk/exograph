@@ -21,17 +21,13 @@ pub fn org_with(juno_teams: &[&str]) -> Org {
         .unwrap();
     b.agent("alice-assistant", Some("person:alice"), &[], None)
         .unwrap();
-    b.agent(
-        "narrow",
-        Some("team:platform"),
-        &[],
-        Some(&["org", "team"]),
-    )
-    .unwrap();
+    b.agent("narrow", Some("team:platform"), &[], Some(&["org", "team"]))
+        .unwrap();
     b.agent("heir", Some("person:carol"), &["platform"], None)
         .unwrap();
     b.agent("orphan", Some("person:carol"), &[], None).unwrap();
-    b.agent("ops-bot", Some("team:ops"), &["ops"], None).unwrap();
+    b.agent("ops-bot", Some("team:ops"), &["ops"], None)
+        .unwrap();
     b.finish().unwrap()
 }
 
@@ -115,10 +111,8 @@ pub struct TempRoot {
 
 impl TempRoot {
     pub fn new(name: &str) -> TempRoot {
-        let dir = std::env::temp_dir().join(format!(
-            "exo_access-test-{}-{name}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("exo_access-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         TempRoot { dir }

@@ -5,7 +5,7 @@
 //! [`Kind::Tag`]: the reference grammar has a node for each, and reads the code of
 //! every branch of an `#if`.
 
-use crate::brace::{block_comment, pair_brackets, Kind, Lexed};
+use crate::brace::{Kind, Lexed, block_comment, pair_brackets};
 use crate::text::{at, is_name_byte, is_name_start};
 
 pub(crate) fn lex(src: &[u8]) -> Lexed {
@@ -146,7 +146,12 @@ fn comment_closes(src: &[u8], from: usize) -> bool {
 /// Where the raw string whose quote is at `start` ends: `"delimiter( .. )delimiter"`.
 fn raw_string(src: &[u8], start: usize, lexed: &mut Lexed) -> usize {
     let mut open = start + 1;
-    while open < src.len() && src[open] != b'(' && src[open] != b'"' && src[open] != b'\n' && open - start <= 17 {
+    while open < src.len()
+        && src[open] != b'('
+        && src[open] != b'"'
+        && src[open] != b'\n'
+        && open - start <= 17
+    {
         open += 1;
     }
     if at(src, open) != b'(' {
@@ -227,7 +232,9 @@ fn directive(src: &[u8], start: usize, lexed: &mut Lexed) -> usize {
         }
         let blanks = q > p && !(q == p + 1 && at(src, p) == b'\r');
         if blanks && at(src, q) == b'\n' {
-            while q < src.len() && (src[q] == b' ' || src[q] == b'\t' || src[q] == b'\r' || src[q] == b'\n') {
+            while q < src.len()
+                && (src[q] == b' ' || src[q] == b'\t' || src[q] == b'\r' || src[q] == b'\n')
+            {
                 q += 1;
             }
             i = q;
@@ -306,8 +313,13 @@ fn number(src: &[u8], start: usize) -> usize {
             i += 2;
         } else if (b == b'+' || b == b'-') && i > start {
             let before = src[i - 1];
-            let hex = at(src, start) == b'0' && (at(src, start + 1) == b'x' || at(src, start + 1) == b'X');
-            let exponent = if hex { before == b'p' || before == b'P' } else { before == b'e' || before == b'E' };
+            let hex = at(src, start) == b'0'
+                && (at(src, start + 1) == b'x' || at(src, start + 1) == b'X');
+            let exponent = if hex {
+                before == b'p' || before == b'P'
+            } else {
+                before == b'e' || before == b'E'
+            };
             if exponent {
                 i += 1;
             } else {

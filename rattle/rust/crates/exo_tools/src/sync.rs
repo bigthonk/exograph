@@ -216,10 +216,13 @@ impl SyncReport {
                 refs.push(
                     ObjectBuilder::new()
                         .field("ref", r.ref_name.as_str())
-                        .field("old_head", match &r.old_head {
-                            Some(oid) => Value::from(oid.to_hex()),
-                            None => Value::Null,
-                        })
+                        .field(
+                            "old_head",
+                            match &r.old_head {
+                                Some(oid) => Value::from(oid.to_hex()),
+                                None => Value::Null,
+                            },
+                        )
                         .field("new_head", r.new_head.to_hex())
                         .field("moved", r.moved())
                         .field("files", r.files)
@@ -247,10 +250,13 @@ impl SyncReport {
                             .field("not_utf8", repo.skipped_not_utf8)
                             .build(),
                     )
-                    .field("error", match &repo.error {
-                        Some(e) => Value::from(e.as_str()),
-                        None => Value::Null,
-                    })
+                    .field(
+                        "error",
+                        match &repo.error {
+                            Some(e) => Value::from(e.as_str()),
+                            None => Value::Null,
+                        },
+                    )
                     .build(),
             );
         }
@@ -316,11 +322,16 @@ pub(crate) fn sync_with(
         } else {
             None
         };
-        report.repos.push(sync_one(root_dir, config, &lease, repo, fetching));
+        report
+            .repos
+            .push(sync_one(root_dir, config, &lease, repo, fetching));
     }
     report.vault = match sync_vault(root_dir, config) {
         Ok(done) => done,
-        Err(e) => VaultSync { error: Some(e.message), ..VaultSync::default() },
+        Err(e) => VaultSync {
+            error: Some(e.message),
+            ..VaultSync::default()
+        },
     };
     // What the config no longer lists goes, as the reference's catalog pass deletes the
     // shards of unlisted repositories: after the vaults were indexed, and not when that
@@ -485,7 +496,10 @@ fn remove_tree<H: Holding>(top: &Path, holding: &mut H) -> Result<()> {
         at -= 1;
         holding.check()?;
         if let Err(e) = std::fs::remove_dir(&emptied[at]) {
-            return Err(crate::err::io(&format!("remove {}", emptied[at].display()), &e));
+            return Err(crate::err::io(
+                &format!("remove {}", emptied[at].display()),
+                &e,
+            ));
         }
     }
     Ok(())
@@ -504,7 +518,10 @@ fn remove_tree<H: Holding>(top: &Path, holding: &mut H) -> Result<()> {
 fn state_first(entries: Vec<(std::ffi::OsString, Kind)>) -> Vec<(std::ffi::OsString, Kind)> {
     let mut beside = false;
     for (name, kind) in &entries {
-        if *kind == Kind::File && name.as_os_str() != "state" && name.to_str().is_some_and(is_repo_file) {
+        if *kind == Kind::File
+            && name.as_os_str() != "state"
+            && name.to_str().is_some_and(is_repo_file)
+        {
             beside = true;
         }
     }
@@ -571,7 +588,11 @@ pub fn remove_unlisted(root_dir: &Path, config: &Config, lease: &Lease) -> Resul
 }
 
 /// [`remove_unlisted`], with `holding` for the lease.
-pub fn remove_unlisted_while<H: Holding>(root_dir: &Path, config: &Config, holding: &mut H) -> Result<u64> {
+pub fn remove_unlisted_while<H: Holding>(
+    root_dir: &Path,
+    config: &Config,
+    holding: &mut H,
+) -> Result<u64> {
     let base = store::index_dir(root_dir).join("repos");
     let mut removed = 0u64;
     if is_link(&base) {
@@ -596,7 +617,11 @@ pub fn remove_unlisted_while<H: Holding>(root_dir: &Path, config: &Config, holdi
                 // No id is spelt with it, so it is nobody's index.
                 Err(_) => continue,
             };
-            let child = if id.is_empty() { name.clone() } else { format!("{id}/{name}") };
+            let child = if id.is_empty() {
+                name.clone()
+            } else {
+                format!("{id}/{name}")
+            };
             if kind == Kind::Dir {
                 let own = index && REPO_DIRS.contains(&name.as_str());
                 if own && listed {
@@ -650,7 +675,11 @@ pub fn sync_one(
     let mut asked_at: Option<i64> = None;
     let done = match sync_repo(root_dir, config, repo, fetcher, &mut asked_at) {
         Ok(done) => done,
-        Err(e) => RepoSync { repo_id: repo.id.clone(), error: Some(e.message), ..RepoSync::default() },
+        Err(e) => RepoSync {
+            repo_id: repo.id.clone(),
+            error: Some(e.message),
+            ..RepoSync::default()
+        },
     };
     crate::remote::record_sync(root_dir, &repo.url, &done, asked_at, store::now_unix());
     done
@@ -665,7 +694,10 @@ pub fn sync_vault(root_dir: &Path, config: &Config) -> Result<VaultSync> {
     let loaded = crate::notes::load(root_dir, config)?;
     let index = &loaded.index;
     files.take_notes(root_dir, &look, index);
-    let mut out = VaultSync { notes: index.notes().len() as u64, ..VaultSync::default() };
+    let mut out = VaultSync {
+        notes: index.notes().len() as u64,
+        ..VaultSync::default()
+    };
     for obs in index.obs() {
         out.lines = out.lines.saturating_add(1);
         if obs.provenance == 0 || !obs.has_evidence {
@@ -694,7 +726,10 @@ pub fn sync_vault(root_dir: &Path, config: &Config) -> Result<VaultSync> {
     // process that lost the lease with `index/` may still be writing the same two files.
     let _ = std::fs::remove_file(store::vault_stamp_path(root_dir));
     store::write_replacing(&store::vault_index_path(root_dir), &bytes)?;
-    store::write_replacing(&store::vault_stamp_path(root_dir), files.stored_with(&bytes).as_bytes())?;
+    store::write_replacing(
+        &store::vault_stamp_path(root_dir),
+        files.stored_with(&bytes).as_bytes(),
+    )?;
     Ok(out)
 }
 
@@ -720,7 +755,12 @@ fn write_blob_set(dir: &Path, blobs: &BTreeSet<Oid>) -> Result<()> {
 }
 
 /// The inputs of a commit, and how many of its paths are not UTF-8.
-fn inputs_of(source: &mut RepoSource, commit: &Oid, cache: &mut exo_code::CacheDir, options: &Options) -> Result<(Inputs, u64)> {
+fn inputs_of(
+    source: &mut RepoSource,
+    commit: &Oid,
+    cache: &mut exo_code::CacheDir,
+    options: &Options,
+) -> Result<(Inputs, u64)> {
     match exo_code::index_commit(&mut source.repo, commit, Inputs::default(), cache, options) {
         Ok(indexed) => Ok((indexed.indexed.inputs, indexed.skipped_non_utf8)),
         Err(exo_code::Error::Git(e)) => Err(git(&e)),
@@ -826,12 +866,24 @@ fn fetch_mirror(
         Err(e) => return Err(git_failure(&e.to_string())),
     };
     let options = exo_fetch::Options::DEFAULT;
-    let cloned = match exo_fetch::ensure(mirror, &url, fetcher.connector(secure)?, &repo.refs, &options) {
+    let cloned = match exo_fetch::ensure(
+        mirror,
+        &url,
+        fetcher.connector(secure)?,
+        &repo.refs,
+        &options,
+    ) {
         Ok(c) => c,
         Err(e) => return Err(fetch_error(&e)),
     };
     if !cloned {
-        if let Err(e) = exo_fetch::fetch(mirror, &url, fetcher.connector(secure)?, &repo.refs, &options) {
+        if let Err(e) = exo_fetch::fetch(
+            mirror,
+            &url,
+            fetcher.connector(secure)?,
+            &repo.refs,
+            &options,
+        ) {
             return Err(fetch_error(&e));
         }
     }
@@ -847,7 +899,10 @@ fn sync_repo(
     fetcher: Option<&mut Fetcher>,
     asked_at: &mut Option<i64>,
 ) -> Result<RepoSync> {
-    let mut report = RepoSync { repo_id: repo.id.clone(), ..RepoSync::default() };
+    let mut report = RepoSync {
+        repo_id: repo.id.clone(),
+        ..RepoSync::default()
+    };
     let mirror = store::mirror_path(root_dir, &repo.id);
     if let Some(fetcher) = fetcher {
         fetch_mirror(root_dir, repo, &mirror, fetcher, &mut report)?;
@@ -927,15 +982,26 @@ fn sync_repo(
     }
     if !changed {
         for (name, commit) in &targets {
-            report.refs.push(RefSync { ref_name: name.clone(), old_head: Some(*commit), new_head: *commit, files: 0 });
+            report.refs.push(RefSync {
+                ref_name: name.clone(),
+                old_head: Some(*commit),
+                new_head: *commit,
+                files: 0,
+            });
         }
         return Ok(report);
     }
 
-    let options = Options { max_text_bytes: config.max_text_bytes };
+    let options = Options {
+        max_text_bytes: config.max_text_bytes,
+    };
     let mut cache = exo_code::CacheDir::new(&store::facts_dir(&dir));
     let now = store::now_unix();
-    let old_blobs = if rebuilt { BTreeSet::new() } else { read_blob_set(&dir) };
+    let old_blobs = if rebuilt {
+        BTreeSet::new()
+    } else {
+        read_blob_set(&dir)
+    };
     let mut blobs: BTreeSet<Oid> = BTreeSet::new();
     let mut commits: BTreeSet<Oid> = BTreeSet::new();
     let mut counts = Counts::default();
@@ -974,7 +1040,9 @@ fn sync_repo(
             counts.blobs = counts.blobs.saturating_add(1);
             if let Some(meta) = inputs.metas.get(at) {
                 match meta.class {
-                    TextClass::Text => counts.text_bytes = counts.text_bytes.saturating_add(meta.size),
+                    TextClass::Text => {
+                        counts.text_bytes = counts.text_bytes.saturating_add(meta.size)
+                    }
                     TextClass::Binary => {
                         counts.skipped_binary = counts.skipped_binary.saturating_add(1);
                         if fresh {
@@ -1021,7 +1089,9 @@ fn sync_repo(
             // A copy that cannot be continued is dropped and the index built whole.
             let _ = std::fs::remove_dir_all(&text);
             if let Err(again) = exo_search::sync_text_dir(&text, &inputs, &mut source, 8) {
-                return Err(internal(&format!("the text index of {name}: {e}; and built anew: {again}")));
+                return Err(internal(&format!(
+                    "the text index of {name}: {e}; and built anew: {again}"
+                )));
             }
         }
 
@@ -1042,10 +1112,12 @@ fn sync_repo(
             Some(index) => index,
             None => {
                 let previous = match old_head {
-                    Some(old_commit) => match std::fs::read(store::history_path(&refs, &old_commit)) {
-                        Ok(bytes) => exo_history::decode(&bytes).ok(),
-                        Err(_) => None,
-                    },
+                    Some(old_commit) => {
+                        match std::fs::read(store::history_path(&refs, &old_commit)) {
+                            Ok(bytes) => exo_history::decode(&bytes).ok(),
+                            Err(_) => None,
+                        }
+                    }
                     None => None,
                 };
                 let mut git_source = exo_history::RepoSource::new(&mut source.repo);
@@ -1055,10 +1127,20 @@ fn sync_repo(
                         if index.max_text_bytes == config.max_text_bytes {
                             exo_history::extend(index, &mut git_source, &mut extractor, commit)
                         } else {
-                            exo_history::build(&mut git_source, &mut extractor, commit, config.max_text_bytes)
+                            exo_history::build(
+                                &mut git_source,
+                                &mut extractor,
+                                commit,
+                                config.max_text_bytes,
+                            )
                         }
                     }
-                    None => exo_history::build(&mut git_source, &mut extractor, commit, config.max_text_bytes),
+                    None => exo_history::build(
+                        &mut git_source,
+                        &mut extractor,
+                        commit,
+                        config.max_text_bytes,
+                    ),
                 };
                 let index = match built {
                     Ok((index, _)) => index,
@@ -1066,7 +1148,9 @@ fn sync_repo(
                 };
                 let bytes = match exo_history::encode(&index) {
                     Ok(bytes) => bytes,
-                    Err(e) => return Err(internal(&format!("encode the history of {name}: {e:?}"))),
+                    Err(e) => {
+                        return Err(internal(&format!("encode the history of {name}: {e:?}")));
+                    }
                 };
                 store::write_replacing(&history_file, &bytes)?;
                 index
@@ -1075,9 +1159,15 @@ fn sync_repo(
         for row in &history.commits {
             commits.insert(row.oid);
         }
-        counts.skipped_commits = counts.skipped_commits.saturating_add(history.skipped.len() as u64);
+        counts.skipped_commits = counts
+            .skipped_commits
+            .saturating_add(history.skipped.len() as u64);
 
-        heads.push(Head { ref_name: name.clone(), commit: *commit, indexed_at });
+        heads.push(Head {
+            ref_name: name.clone(),
+            commit: *commit,
+            indexed_at,
+        });
         report.refs.push(RefSync {
             ref_name: name.clone(),
             old_head,
@@ -1093,7 +1183,11 @@ fn sync_repo(
     }
 
     write_blob_set(&dir, &blobs)?;
-    let state = RepoState { heads, counts, max_text_bytes: config.max_text_bytes };
+    let state = RepoState {
+        heads,
+        counts,
+        max_text_bytes: config.max_text_bytes,
+    };
     store::write_state(root_dir, &repo.id, &state)?;
 
     // What no head names any more.
@@ -1127,4 +1221,3 @@ pub fn failure_text(error: &ToolError) -> String {
 pub fn default_root() -> Option<PathBuf> {
     exo_config::init::default_root()
 }
-

@@ -382,7 +382,11 @@ pub fn tool_matches(wanted: &str, tool: &str) -> bool {
 }
 
 fn model_test(wanted: &str, model: &str, prefix: bool) -> bool {
-    if prefix { model.starts_with(wanted) } else { model == wanted }
+    if prefix {
+        model.starts_with(wanted)
+    } else {
+        model == wanted
+    }
 }
 
 /// `AuthorFilter.model` against `contrib.model`. A trailing `*` matches a prefix. Models
@@ -433,17 +437,28 @@ mod tests {
         assert!(model_matches("claude-3-opus", "Claude-3-Opus"));
         assert!(model_matches("anthropic/claude-3-opus", "claude-3-opus"));
         assert!(model_matches("claude-3-opus", "anthropic/claude-3-opus"));
-        assert!(model_matches("anthropic/claude*", "anthropic/claude-fable-5-2"));
+        assert!(model_matches(
+            "anthropic/claude*",
+            "anthropic/claude-fable-5-2"
+        ));
         assert!(model_matches("anthropic/claude*", "claude-fable-5-2"));
         assert!(model_matches("claude*", "anthropic/claude-fable-5-2"));
         assert!(!model_matches("openai/gpt*", "anthropic/claude-fable-5-2"));
         assert!(!model_matches("claude-3", "claude-3-opus"));
-        assert!(!model_matches("openai/claude-3-opus", "anthropic/claude-3-opus"));
+        assert!(!model_matches(
+            "openai/claude-3-opus",
+            "anthropic/claude-3-opus"
+        ));
     }
 
     #[test]
     fn kinds_and_signals_have_stable_codes() {
-        for kind in [AuthorKind::Human, AuthorKind::Ai, AuthorKind::Mixed, AuthorKind::Unknown] {
+        for kind in [
+            AuthorKind::Human,
+            AuthorKind::Ai,
+            AuthorKind::Mixed,
+            AuthorKind::Unknown,
+        ] {
             assert_eq!(AuthorKind::from_code(kind.code()), Some(kind));
             assert_eq!(AuthorKind::parse(kind.as_str()), Some(kind));
         }
@@ -462,7 +477,10 @@ mod tests {
         assert_eq!(tokens("GPT-4o mini"), ["gpt", "4", "o", "mini"]);
         assert_eq!(tokens("claude3"), ["claude", "3"]);
         assert_eq!(tokens("  \u{e9}\u{e9} "), Vec::<String>::new());
-        assert_eq!(parse_person("Ada <ada@example.test>"), Some((Some("Ada".into()), Some("ada@example.test".into()))));
+        assert_eq!(
+            parse_person("Ada <ada@example.test>"),
+            Some((Some("Ada".into()), Some("ada@example.test".into())))
+        );
         assert_eq!(parse_person("\"Ada\" <>"), Some((Some("Ada".into()), None)));
         assert_eq!(parse_person(">x<"), None);
         assert_eq!(parse_person("no brackets"), None);

@@ -19,8 +19,8 @@ use exo_text::rank::total_cmp;
 
 use super::Plan;
 use crate::drift::DriftEngine;
-use crate::noteline::{note_locs, obs_line_json};
 use crate::err::{self, Result};
+use crate::noteline::{note_locs, obs_line_json};
 use crate::out::note_loc;
 
 /// The vaults a call searches.
@@ -53,7 +53,12 @@ fn expressions(plan: &Plan) -> Result<Vec<Expression>> {
         let config = exo_search::engine_config(plan.pattern.case_sensitive);
         match Regex::with_config(&plan.pattern.query, &config) {
             Ok(regex) => out.push(Expression::Regex(regex)),
-            Err(e) => return Err(err::invalid("query", &format!("not a valid regular expression: {e}"))),
+            Err(e) => {
+                return Err(err::invalid(
+                    "query",
+                    &format!("not a valid regular expression: {e}"),
+                ));
+            }
         }
         return Ok(out);
     }
@@ -172,26 +177,40 @@ impl<'g> Ranking<'g> {
 
 /// Ranks the hits of the call's pattern in the selected vaults. With `any`, the
 /// partial matches of a `words` query: lines that hold at least half its words.
-pub(crate) fn rank<'g>(gate: &'g Gate<'g>, plan: &Plan, selection: &Selection, any: bool) -> Result<Ranking<'g>> {
+pub(crate) fn rank<'g>(
+    gate: &'g Gate<'g>,
+    plan: &Plan,
+    selection: &Selection,
+    any: bool,
+) -> Result<Ranking<'g>> {
     let expressions = expressions(plan)?;
-    let mut out = Ranking { passes: Vec::new(), order: Vec::new(), stopped: false };
+    let mut out = Ranking {
+        passes: Vec::new(),
+        order: Vec::new(),
+        stopped: false,
+    };
     let passes = passes(selection);
     let single = passes.len() == 1;
     // (score, vault, path, line) of every hit, when several rankings are merged.
     let mut places: Vec<(f64, String, String, u32, usize, usize)> = Vec::new();
     for (pass, vault) in passes.into_iter().enumerate() {
         let query = query_of(plan, vault);
-        let mut ranking = match exo_notes::search::rank_with(gate, &query, &expressions, any, MAX_RANKED_HITS) {
-            Ok(ranking) => ranking,
-            Err(e) => return Err(err::notes(&e)),
-        };
+        let mut ranking =
+            match exo_notes::search::rank_with(gate, &query, &expressions, any, MAX_RANKED_HITS) {
+                Ok(ranking) => ranking,
+                Err(e) => return Err(err::notes(&e)),
+            };
         if ranking.stopped() {
             out.stopped = true;
         }
         if single {
             ranking.sort_by_share();
             for (at, hit) in ranking.hits().iter().enumerate() {
-                out.order.push(Slot { pass, at, score: hit.score });
+                out.order.push(Slot {
+                    pass,
+                    at,
+                    score: hit.score,
+                });
             }
         } else {
             // A ranking does not say where its hits are, so they are built to learn it.
@@ -228,7 +247,9 @@ pub(crate) fn rank<'g>(gate: &'g Gate<'g>, plan: &Plan, selection: &Selection, a
             place.0 = exo_search::score_share(place.0, best);
         }
         places.sort_by(|a, b| match total_cmp(b.0, a.0) {
-            Ordering::Equal => (a.1.as_str(), a.2.as_str(), a.3).cmp(&(b.1.as_str(), b.2.as_str(), b.3)),
+            Ordering::Equal => {
+                (a.1.as_str(), a.2.as_str(), a.3).cmp(&(b.1.as_str(), b.2.as_str(), b.3))
+            }
             other => other,
         });
         for (score, _, _, _, pass, at) in places {
@@ -240,7 +261,12 @@ pub(crate) fn rank<'g>(gate: &'g Gate<'g>, plan: &Plan, selection: &Selection, a
 
 /// The hits of the same search, counted per group: `"path"` (keyed `vault:path`),
 /// `"kind"` or `"author"`.
-pub(crate) fn groups<'g>(gate: &'g Gate<'g>, plan: &Plan, selection: &Selection, by: &str) -> Result<Vec<(String, u64)>> {
+pub(crate) fn groups<'g>(
+    gate: &'g Gate<'g>,
+    plan: &Plan,
+    selection: &Selection,
+    by: &str,
+) -> Result<Vec<(String, u64)>> {
     let expressions = expressions(plan)?;
     let mut out = Vec::new();
     for vault in passes(selection) {
@@ -263,11 +289,17 @@ pub(crate) fn groups<'g>(gate: &'g Gate<'g>, plan: &Plan, selection: &Selection,
 
 /// One hit as the answer holds it, with `score` its place in the merged list.
 pub(crate) fn hit_json(hit: &Hit, score: f64, engine: &mut DriftEngine<'_>) -> Value {
-    let mut out = ObjectBuilder::new().field("loc", note_loc(&hit.loc)).field("scope", "notes").field("score", score);
+    let mut out = ObjectBuilder::new()
+        .field("loc", note_loc(&hit.loc))
+        .field("scope", "notes")
+        .field("score", score);
     if let Some(by) = &hit.by {
         out = out.field(
             "by",
-            ObjectBuilder::new().field("actor", by.actor.as_str()).field("kind", by.kind.as_str()).build(),
+            ObjectBuilder::new()
+                .field("actor", by.actor.as_str())
+                .field("kind", by.kind.as_str())
+                .build(),
         );
     }
     if let Some(text) = &hit.text {
@@ -291,12 +323,23 @@ mod tests {
 
     #[test]
     fn everything_readable_is_one_search_and_a_part_is_one_per_vault() {
-        let all = Selection { names: vec!["a/x".to_string(), "b/y".to_string()], all: true };
+        let all = Selection {
+            names: vec!["a/x".to_string(), "b/y".to_string()],
+            all: true,
+        };
         assert_eq!(passes(&all), vec![None]);
-        let part = Selection { names: vec!["a/x".to_string(), "b/y".to_string()], all: false };
-        assert_eq!(passes(&part), vec![Some("a/x".to_string()), Some("b/y".to_string())]);
-        let none = Selection { names: Vec::new(), all: false };
+        let part = Selection {
+            names: vec!["a/x".to_string(), "b/y".to_string()],
+            all: false,
+        };
+        assert_eq!(
+            passes(&part),
+            vec![Some("a/x".to_string()), Some("b/y".to_string())]
+        );
+        let none = Selection {
+            names: Vec::new(),
+            all: false,
+        };
         assert!(passes(&none).is_empty());
     }
-
 }

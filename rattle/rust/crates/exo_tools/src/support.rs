@@ -30,11 +30,19 @@ pub fn found_nothing_yet(what: &str, unindexed: &[String], vault: bool) -> ToolE
             named.push(repo.as_str());
         }
         let rest = unindexed.len().saturating_sub(named.len());
-        let rest = if rest == 0 { String::new() } else { format!(" and {rest} more") };
+        let rest = if rest == 0 {
+            String::new()
+        } else {
+            format!(" and {rest} more")
+        };
         missing.push(format!(
             "{} selected {} not indexed yet ({}{rest})",
             unindexed.len(),
-            if unindexed.len() == 1 { "repository is" } else { "repositories are" },
+            if unindexed.len() == 1 {
+                "repository is"
+            } else {
+                "repositories are"
+            },
             named.join(", ")
         ));
     }
@@ -118,9 +126,11 @@ fn is_hex_text(text: &str) -> bool {
 /// Git's "no such revision", as `not_found`; anything else as it is.
 fn rev_error(error: &exo_git::Error, trimmed: &str, repo_id: &str) -> ToolError {
     match error {
-        exo_git::Error::NotFound(_) | exo_git::Error::Ambiguous(_) | exo_git::Error::Unsupported(_) => {
-            not_found(&format!("{trimmed:?} is not a commit or a ref of {repo_id}"))
-        }
+        exo_git::Error::NotFound(_)
+        | exo_git::Error::Ambiguous(_)
+        | exo_git::Error::Unsupported(_) => not_found(&format!(
+            "{trimmed:?} is not a commit or a ref of {repo_id}"
+        )),
         other => err::git(other),
     }
 }
@@ -149,7 +159,10 @@ pub fn resolved_rev(view: &mut RepoView, head: usize, input: &str) -> Result<Res
         return resolved_ref(view, tracked, input);
     }
     if !can_name_a_ref(trimmed) {
-        return Err(not_found(&format!("{trimmed:?} is not a commit or a ref of {}", view.repo_id)));
+        return Err(not_found(&format!(
+            "{trimmed:?} is not a commit or a ref of {}",
+            view.repo_id
+        )));
     }
     let commit = match view.git.repo.resolve_rev(trimmed) {
         Ok(commit) => commit,
@@ -162,7 +175,8 @@ pub fn resolved_rev(view: &mut RepoView, head: usize, input: &str) -> Result<Res
         },
         None => return Err(untracked(trimmed, &view.repo_id)),
     };
-    let as_ = if is_hex_text(trimmed) && commit.to_hex().starts_with(&trimmed.to_ascii_lowercase()) {
+    let as_ = if is_hex_text(trimmed) && commit.to_hex().starts_with(&trimmed.to_ascii_lowercase())
+    {
         ResolvedAs::Commit
     } else {
         ResolvedAs::Ref
@@ -180,7 +194,9 @@ pub fn resolved_rev(view: &mut RepoView, head: usize, input: &str) -> Result<Res
 
 /// The error for a commit that exists in the mirror but that no tracked ref reaches.
 pub fn untracked(input: &str, repo_id: &str) -> ToolError {
-    not_found(&format!("{input:?} is not a commit or a ref on a tracked ref of {repo_id}"))
+    not_found(&format!(
+        "{input:?} is not a commit or a ref on a tracked ref of {repo_id}"
+    ))
 }
 
 fn is_ancestor(view: &mut RepoView, commit: &Oid, tip: &Oid) -> Result<bool> {
@@ -192,7 +208,11 @@ fn is_ancestor(view: &mut RepoView, commit: &Oid, tip: &Oid) -> Result<bool> {
 
 /// The tracked ref (its place in `view.heads`) that reaches `commit`, `preferred`
 /// first, then the others in tracked order; `None` when none does.
-pub fn tracked_ref_reaching(view: &mut RepoView, preferred: usize, commit: &Oid) -> Result<Option<usize>> {
+pub fn tracked_ref_reaching(
+    view: &mut RepoView,
+    preferred: usize,
+    commit: &Oid,
+) -> Result<Option<usize>> {
     let mut order: Vec<usize> = Vec::with_capacity(view.heads.len());
     if preferred < view.heads.len() {
         order.push(preferred);
@@ -262,7 +282,11 @@ pub fn tracked_ref_reaching(view: &mut RepoView, preferred: usize, commit: &Oid)
             return Ok(Some(*at));
         }
     }
-    if indexed { Ok(Some(preferred)) } else { Ok(None) }
+    if indexed {
+        Ok(Some(preferred))
+    } else {
+        Ok(None)
+    }
 }
 
 /// What a `since`, `until` or `as_of` argument came to in one repository.
@@ -321,7 +345,11 @@ pub fn history_resolve_when(
             };
             let commit_time = match view.commit_time(&commit) {
                 Ok(time) => time,
-                Err(e) => return Err(exo_history::Error::Internal(err::bare_message(&e).to_string())),
+                Err(e) => {
+                    return Err(exo_history::Error::Internal(
+                        err::bare_message(&e).to_string(),
+                    ));
+                }
             };
             return Ok(exo_history::query::Resolved {
                 input: input.to_string(),
@@ -339,7 +367,9 @@ pub fn history_resolve_when(
                 if e.code == "not_indexed" {
                     return Err(exo_history::Error::NotIndexed(e.message));
                 }
-                return Err(exo_history::Error::Internal(err::bare_message(&e).to_string()));
+                return Err(exo_history::Error::Internal(
+                    err::bare_message(&e).to_string(),
+                ));
             }
         };
         let mut source = exo_history::RepoSource::new(parts.repo);
@@ -374,14 +404,25 @@ pub fn history_resolve_when(
     };
     let commit_time = match view.commit_time(&commit) {
         Ok(time) => time,
-        Err(e) => return Err(exo_history::Error::Internal(err::bare_message(&e).to_string())),
+        Err(e) => {
+            return Err(exo_history::Error::Internal(
+                err::bare_message(&e).to_string(),
+            ));
+        }
     };
-    let as_ = if is_hex_text(trimmed) && commit.to_hex().starts_with(&trimmed.to_ascii_lowercase()) {
+    let as_ = if is_hex_text(trimmed) && commit.to_hex().starts_with(&trimmed.to_ascii_lowercase())
+    {
         ResolvedAs::Commit
     } else {
         ResolvedAs::Ref
     };
-    Ok(exo_history::query::Resolved { input: input.to_string(), as_, ref_name, commit, commit_time })
+    Ok(exo_history::query::Resolved {
+        input: input.to_string(),
+        as_,
+        ref_name,
+        commit,
+        commit_time,
+    })
 }
 
 impl<'a> WhenArg<'a> {
@@ -390,7 +431,14 @@ impl<'a> WhenArg<'a> {
             Some(text) => WhenDate::parse(text.trim()).is_some(),
             None => false,
         };
-        WhenArg { argument, name, input, is_date, tried: 0, found: 0 }
+        WhenArg {
+            argument,
+            name,
+            input,
+            is_date,
+            tried: 0,
+            found: 0,
+        }
     }
 
     pub fn is_date(&self) -> bool {
@@ -402,14 +450,23 @@ impl<'a> WhenArg<'a> {
     }
 
     /// Reads the argument in one repository and records how it resolved.
-    pub fn resolve(&mut self, view: &mut RepoView, head: usize, resolved: &mut ResolvedSet) -> Result<Bound> {
+    pub fn resolve(
+        &mut self,
+        view: &mut RepoView,
+        head: usize,
+        resolved: &mut ResolvedSet,
+    ) -> Result<Bound> {
         let input = match self.input {
             Some(input) => input,
             None => return Ok(Bound::Open),
         };
         self.tried = self.tried.saturating_add(1);
         let lower = self.argument == WHEN_SINCE;
-        let bound = if lower { WhenBound::Lower } else { WhenBound::Upper };
+        let bound = if lower {
+            WhenBound::Lower
+        } else {
+            WhenBound::Upper
+        };
         let entry = match history_resolve_when(view, head, input, bound) {
             Ok(entry) => Resolved {
                 input: entry.input,

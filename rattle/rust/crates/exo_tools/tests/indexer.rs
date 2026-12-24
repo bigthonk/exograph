@@ -32,7 +32,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .env("GIT_COMMITTER_EMAIL", "t@example.test")
         .output()
         .unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8(out.stdout).unwrap()
 }
 
@@ -47,7 +51,11 @@ impl Drop for Server {
 }
 
 fn serve(root: &Path) -> (Server, u16) {
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../exo_smart/gen/server.py");
     let child = Command::new("python3")
         .arg(script)
@@ -115,15 +123,22 @@ fn a_server_clones_then_follows_its_remote_over_http() {
     let config = Config::load(&root).unwrap();
 
     let source = exo_tools::Source::new();
-    source.start_serving(&root, &config, &std::sync::Arc::new(exo_cli::Follow::new(&root, &config)));
+    source.start_serving(
+        &root,
+        &config,
+        &std::sync::Arc::new(exo_cli::Follow::new(&root, &config)),
+    );
     assert_eq!(source.open(&root, &config).role(), "indexer");
     let first = git(&work, &["rev-parse", "main"]).trim().to_string();
-    wait_for("the first pass clones and indexes", || indexed_head(&root).as_deref() == Some(first.as_str()));
+    wait_for("the first pass clones and indexes", || {
+        indexed_head(&root).as_deref() == Some(first.as_str())
+    });
     // The clone was a fetch: the remote is where the index is (recorded just after the
     // state file is written).
     wait_for("the clone is recorded as a check of the remote", || {
         let seen = remote::read(&root, REPO);
-        seen.error.is_none() && seen.find("refs/heads/main").map(|r| r.remote.to_hex()) == Some(first.clone())
+        seen.error.is_none()
+            && seen.find("refs/heads/main").map(|r| r.remote.to_hex()) == Some(first.clone())
     });
 
     // Upstream moves on: a poll sees it, and the sync that follows fetches it.
@@ -131,18 +146,25 @@ fn a_server_clones_then_follows_its_remote_over_http() {
     git(&work, &["commit", "-q", "-am", "two"]);
     git(&work, &["push", "-q", "../served/tiny.git", "main"]);
     let second = git(&work, &["rev-parse", "main"]).trim().to_string();
-    wait_for("a poll and a sync follow the push", || indexed_head(&root).as_deref() == Some(second.as_str()));
+    wait_for("a poll and a sync follow the push", || {
+        indexed_head(&root).as_deref() == Some(second.as_str())
+    });
     let mirror = store::mirror_path(&root, REPO);
     assert_eq!(git(&mirror, &["rev-parse", "main"]).trim(), second);
     wait_for("the remote is where the index is", || {
         let seen = remote::read(&root, REPO);
         match seen.find("refs/heads/main") {
-            Some(r) => r.remote.to_hex() == second && r.behind_since.is_none() && seen.error.is_none(),
+            Some(r) => {
+                r.remote.to_hex() == second && r.behind_since.is_none() && seen.error.is_none()
+            }
             None => false,
         }
     });
 
     source.stop_serving();
-    assert!(store::Lease::try_acquire(&root).unwrap().is_some(), "the lease is given back");
+    assert!(
+        store::Lease::try_acquire(&root).unwrap().is_some(),
+        "the lease is given back"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

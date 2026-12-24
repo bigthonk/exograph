@@ -600,11 +600,27 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
         let set = &entry.served;
         let mut ord: u64 = 0;
         for anchor in &set.code {
-            t.reads.push(read_row(vault, entry, ord, ReadKind::Code, anchor, None, None));
+            t.reads.push(read_row(
+                vault,
+                entry,
+                ord,
+                ReadKind::Code,
+                anchor,
+                None,
+                None,
+            ));
             ord += 1;
         }
         for anchor in &set.commits {
-            t.reads.push(read_row(vault, entry, ord, ReadKind::Commit, anchor, None, None));
+            t.reads.push(read_row(
+                vault,
+                entry,
+                ord,
+                ReadKind::Commit,
+                anchor,
+                None,
+                None,
+            ));
             ord += 1;
         }
         for note in &set.notes {
@@ -752,8 +768,20 @@ fn check_vault(vault: &str) -> Result<(), BuildError> {
 /// The order of read-set rows: (vault, write, ord), then the vault of the note, with
 /// the rows that name no vault last.
 fn read_order(a: &TRead, b: &TRead) -> std::cmp::Ordering {
-    let ka = (&a.vault, &a.write_id, a.ord, a.note_vault.is_none(), &a.note_vault);
-    let kb = (&b.vault, &b.write_id, b.ord, b.note_vault.is_none(), &b.note_vault);
+    let ka = (
+        &a.vault,
+        &a.write_id,
+        a.ord,
+        a.note_vault.is_none(),
+        &a.note_vault,
+    );
+    let kb = (
+        &b.vault,
+        &b.write_id,
+        b.ord,
+        b.note_vault.is_none(),
+        &b.note_vault,
+    );
     ka.cmp(&kb)
 }
 

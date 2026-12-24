@@ -22,7 +22,13 @@ pub struct Event {
 impl Event {
     /// An event with this data and nothing else.
     pub fn data(data: &str) -> Event {
-        Event { comment: None, event: None, data: Some(data.to_string()), id: None, retry: None }
+        Event {
+            comment: None,
+            event: None,
+            data: Some(data.to_string()),
+            id: None,
+            retry: None,
+        }
     }
 }
 
@@ -113,7 +119,11 @@ fn push_hex(n: usize, out: &mut Vec<u8>) {
         at -= 1;
         let digit = (rest % 16) as u8;
         if let Some(slot) = digits.get_mut(at) {
-            *slot = if digit < 10 { b'0' + digit } else { b'a' + (digit - 10) };
+            *slot = if digit < 10 {
+                b'0' + digit
+            } else {
+                b'a' + (digit - 10)
+            };
         }
         rest /= 16;
         if rest == 0 || at == 0 {
@@ -187,7 +197,11 @@ pub struct Response<S = NoStream> {
 impl<S> Response<S> {
     /// An empty response.
     pub fn new(status: u16) -> Response<S> {
-        Response { status, headers: Vec::new(), body: Body::Full(Vec::new()) }
+        Response {
+            status,
+            headers: Vec::new(),
+            body: Body::Full(Vec::new()),
+        }
     }
 
     /// The same response with one more header.
@@ -211,22 +225,29 @@ impl<S> Response<S> {
 
     /// `application/json`, as the reference's `json_response`.
     pub fn json(status: u16, body: Vec<u8>) -> Response<S> {
-        Response::new(status).header("content-type", "application/json").body(body)
+        Response::new(status)
+            .header("content-type", "application/json")
+            .body(body)
     }
 
     /// An event stream with rmcp's headers: `text/event-stream`, `cache-control:
     /// no-cache`, `x-accel-buffering: no`.
     pub fn events(stream: S) -> Response<S> {
-        Response { status: 200, headers: Vec::new(), body: Body::Events(stream) }
-            .header("content-type", "text/event-stream")
-            .header("cache-control", "no-cache")
-            .header("x-accel-buffering", "no")
+        Response {
+            status: 200,
+            headers: Vec::new(),
+            body: Body::Events(stream),
+        }
+        .header("content-type", "text/event-stream")
+        .header("cache-control", "no-cache")
+        .header("x-accel-buffering", "no")
     }
 
     /// Whether the handler asked for the connection to be closed.
     pub fn asks_close(&self) -> bool {
         for (name, value) in &self.headers {
-            if name.eq_ignore_ascii_case("connection") && value.trim().eq_ignore_ascii_case("close") {
+            if name.eq_ignore_ascii_case("connection") && value.trim().eq_ignore_ascii_case("close")
+            {
                 return true;
             }
         }
@@ -422,8 +443,9 @@ pub fn encode_full(
 }
 
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS: [&str; 12] =
-    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 
 /// The `date` header's value for a time in seconds since 1970 (UTC), as
 /// `Sun, 06 Nov 1994 08:49:37 GMT`. Years after 9999 are written as 9999-12-31.

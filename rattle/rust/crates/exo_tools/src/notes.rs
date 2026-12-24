@@ -137,7 +137,11 @@ pub struct Look {
 
 impl Look {
     fn incomplete(began: Instant) -> Look {
-        Look { stamp: String::from(INCOMPLETE), read: Vec::new(), began }
+        Look {
+            stamp: String::from(INCOMPLETE),
+            read: Vec::new(),
+            began,
+        }
     }
 
     /// The files that `digests` are of, when each is of a file the index is made from,
@@ -153,7 +157,11 @@ impl Look {
         let mut out = Vec::with_capacity(digests.len());
         for (name, sum) in digests {
             let file = left.remove(name.as_str())?;
-            out.push(Held { name: name.clone(), len: file.len, sum: sum.clone() });
+            out.push(Held {
+                name: name.clone(),
+                len: file.len,
+                sum: sum.clone(),
+            });
         }
         for file in left.values() {
             if !file.settled {
@@ -283,14 +291,25 @@ pub fn look(root_dir: &Path) -> Look {
             };
             let mode = meta.mode();
             let stamp = FileStamp::of(&meta);
-            let FileStamp { len, modified, changed, device, inode } = stamp;
+            let FileStamp {
+                len,
+                modified,
+                changed,
+                device,
+                inode,
+            } = stamp;
             lines.push(format!(
                 "{len} {}:{} {}:{} {device}:{inode} {tag} {mode} {child}",
                 modified.0, modified.1, changed.0, changed.1
             ));
             if kind.is_file() && place.is_read(name, len) {
                 let is_note = matches!(place, Place::Vault | Place::Notes);
-                read.push(Input { name: child, len, is_note, settled: stamp.is_settled(now) });
+                read.push(Input {
+                    name: child,
+                    len,
+                    is_note,
+                    settled: stamp.is_settled(now),
+                });
             }
         }
     }
@@ -300,7 +319,11 @@ pub fn look(root_dir: &Path) -> Look {
         out.push_str(&line);
         out.push('\n');
     }
-    Look { stamp: out, read, began }
+    Look {
+        stamp: out,
+        read,
+        began,
+    }
 }
 
 /// The file under `<root>/vaults` that a line of the stamp names.
@@ -373,10 +396,19 @@ impl Files {
         for file in &look.read {
             if !file.settled {
                 let sum = digest(root_dir, file.name.as_str(), file.len);
-                unsettled.push(Held { name: file.name.clone(), len: file.len, sum });
+                unsettled.push(Held {
+                    name: file.name.clone(),
+                    len: file.len,
+                    sum,
+                });
             }
         }
-        Files { stamp: look.stamp.clone(), unsettled, since, reread: 0 }
+        Files {
+            stamp: look.stamp.clone(),
+            unsettled,
+            since,
+            reread: 0,
+        }
     }
 
     /// Takes the digests of the notes from `index`, which was built after `look` found
@@ -401,7 +433,11 @@ impl Files {
                     if digest(root_dir, file.name.as_str(), 0).as_str() != CLOSED {
                         is_whole = false;
                     } else if file.settled {
-                        closed.push(Held { name: file.name.clone(), len: file.len, sum: String::from(CLOSED) });
+                        closed.push(Held {
+                            name: file.name.clone(),
+                            len: file.len,
+                            sum: String::from(CLOSED),
+                        });
                     }
                 }
             }
@@ -487,7 +523,11 @@ impl Files {
 
 /// `files`, then which index was built from them.
 pub fn stored_stamp(files: &str, index: &[u8]) -> String {
-    format!("{files}index {} {}\n", index.len(), exo_hash::sha256_hex(index))
+    format!(
+        "{files}index {} {}\n",
+        index.len(),
+        exo_hash::sha256_hex(index)
+    )
 }
 
 /// A `vault/stamp` that was read.
@@ -508,8 +548,17 @@ impl Stored {
         }
         let (digests, index_len) = after_files(text.strip_prefix(look.stamp.as_str())?)?;
         let unsettled = look.held(&digests)?;
-        let files = Files { stamp: look.stamp.clone(), unsettled, since: Instant::now(), reread: 0 };
-        Some(Stored { text: text.to_string(), files, index_len })
+        let files = Files {
+            stamp: look.stamp.clone(),
+            unsettled,
+            since: Instant::now(),
+            reread: 0,
+        };
+        Some(Stored {
+            text: text.to_string(),
+            files,
+            index_len,
+        })
     }
 
     /// Whether `text` is what this was read from.
@@ -650,7 +699,11 @@ fn sum_of(index: &Index, child: &str) -> Option<[u8; 32]> {
             continue;
         }
         let name = String::from_utf8(exo_hash::hex_decode(part)?).ok()?;
-        let of = if at == 1 && vault != "org" { &mut vault } else { &mut path };
+        let of = if at == 1 && vault != "org" {
+            &mut vault
+        } else {
+            &mut path
+        };
         if !of.is_empty() {
             of.push('/');
         }
@@ -680,7 +733,11 @@ fn is_index_of(index: &Index, docs: &Docs) -> bool {
 
 /// The index `sync` wrote and the notes it is of, when it was built from the files
 /// `look` found and is the one its stamp was written for.
-fn from_disk(root_dir: &Path, config: &Config, look: &Look) -> Result<Option<(Files, Index, Docs)>> {
+fn from_disk(
+    root_dir: &Path,
+    config: &Config,
+    look: &Look,
+) -> Result<Option<(Files, Index, Docs)>> {
     let text = std::fs::read_to_string(store::vault_stamp_path(root_dir)).unwrap_or_default();
     let mut stored = match Stored::parse(&text, look) {
         Some(stored) => stored,
@@ -775,7 +832,11 @@ impl NotesState {
 
     /// A snapshot for one call. `documents` is [`NotesState::documents`] of this state
     /// and `repo_ids` the configured repository ids.
-    pub fn snapshot<'a>(&self, documents: &[(&str, &str, &'a [u8])], repo_ids: &[&str]) -> Result<Snapshot<'a>> {
+    pub fn snapshot<'a>(
+        &self,
+        documents: &[(&str, &str, &'a [u8])],
+        repo_ids: &[&str],
+    ) -> Result<Snapshot<'a>> {
         match &self.index {
             Some(index) => Ok(Snapshot::bind(index.clone(), documents, repo_ids)),
             None => Err(internal("the notes were not loaded")),

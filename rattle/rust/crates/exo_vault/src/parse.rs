@@ -394,7 +394,12 @@ fn read_links(
 /// The text of an observation line from `text_start`, with the spans blanked, so that
 /// nothing inside an anchor or a link reads as a token. Offsets from `text_start` stay
 /// the same.
-fn masked_text(line: &str, text_start: usize, anchor_spans: &[Span], link_spans: &[Span]) -> String {
+fn masked_text(
+    line: &str,
+    text_start: usize,
+    anchor_spans: &[Span],
+    link_spans: &[Span],
+) -> String {
     let mut masked = line.as_bytes().to_vec();
     for spans in [anchor_spans, link_spans] {
         for (start, end) in spans {
