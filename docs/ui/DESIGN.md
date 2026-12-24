@@ -587,9 +587,10 @@ focuses the search field; elsewhere it opens the palette.
   restores focus to the control that opened it.
 - Modal dialogs trap Tab. The palette's only tab stop is its input; arrows
   move the list.
-- Route changes move focus to the view's `h1`, which is `tabIndex=-1`. It
-  draws no ring until a key has been pressed on the page, so the welcome page
-  of a new memory opens without one.
+- Route changes move focus to the view's `h1`, which is `tabIndex=-1`.
+  Until a key has been pressed on the page, the view asks the browser to draw
+  no ring there, so the welcome page of a new memory opens without one. After
+  that the browser decides, as for any other focus.
 - Opening the code reader in Search scrolls it into view and focuses it.
   Close returns focus to the result or field that opened it. If the exact
   result is gone (including a change of commit), or Back removes the focused
