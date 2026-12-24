@@ -28,6 +28,10 @@ fail() {
 }
 
 "$root/packaging/version.sh" --check "$name"
+# The binary carries its commit, by which docs/ui/PARITY.md's runner knows a release build:
+# the same one that version.sh names a build after.
+EXOGRAPH_REVISION=${EXOGRAPH_REVISION:-${GITHUB_SHA:-$(git -C "$root" rev-parse HEAD)}}
+export EXOGRAPH_REVISION
 "$root/packaging/build-ui.sh" --release --target "$target"
 build="$root/rattle/rust/target"
 bin="$build/$target/release/exograph"
@@ -36,6 +40,7 @@ file "$bin"
 case "$target" in
     *-musl) file "$bin" | grep -Eq 'statically linked|static-pie linked' || fail "$bin is not statically linked" ;;
 esac
+grep -aqF "exograph-revision=$EXOGRAPH_REVISION;" "$bin" || fail "$bin does not carry the commit $EXOGRAPH_REVISION"
 reported=$("$bin" --version) || fail "$bin does not start"
 version=$("$root/packaging/version.sh")
 [ "$reported" = "exograph $version" ] || fail "$bin reports \"$reported\", not \"exograph $version\""
