@@ -1,5 +1,8 @@
 # Decision stories
 
+[Explore the decision stories](https://exograph.ai/scenarios/) or open
+[index.html](index.html) offline.
+
 Can a colleague open a shared decision in a clean browser, check the evidence
 and try Exograph without the sender’s session? At `9cce70ad2` all three browser
 journeys failed with a missing page (404).
@@ -7,7 +10,7 @@ journeys failed with a missing page (404).
 ## Routes for the site
 
 Serve `site/` as static files, including the shared style sheet, icon and
-[`demo/`](../demo/). Link to `scenarios/` for the library or use a link
+[the replay files](../demo/). Link to `scenarios/` for the library or use a link
 below relative to the site root. No build, router or rewrite rules are needed.
 
 | Link | What to look for | Public fixture |
@@ -19,7 +22,8 @@ below relative to the site root. No build, router or rewrite rules are needed.
 The fragment selects an exact ID in [the registry](registry.js). An empty
 fragment starts the launch story. Unknown IDs show the library with no story.
 The page uses only the bundled samples. Each link starts at step one and
-**Try the handoff** opens the interactive demo. No data is saved or uploaded.
+**Try the handoff** opens the
+[simulated replay](https://exograph.ai/demo/). No data is saved or uploaded.
 
 **Copy link** works on HTTP and HTTPS, with a selectable link if clipboard
 access is unavailable. It leaves out query parameters and replay progress.
