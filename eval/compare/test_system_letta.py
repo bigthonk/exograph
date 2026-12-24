@@ -8,7 +8,7 @@ database does, and ranks by shared words where Letta ranks by embedding distance
 tests put a scripted model in place of the API, so they check the path from a Letta result to a
 scored row, and say nothing about how well Letta does.
 """
-import contextlib, datetime, io, json, os, re, socket, subprocess, sys, tempfile, threading, unittest, urllib.parse, warnings
+import base64, contextlib, datetime, html, io, json, os, re, socket, subprocess, sys, tempfile, threading, unittest, urllib.parse, warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
@@ -40,6 +40,7 @@ class FakeLetta(ThreadingHTTPServer):
         self.fail_batch_after = None  # refuse passage batches after this many
         self.on_create = lambda: None  # called before an archive or agent is made
         self.redirect_to = None  # answer everything with a redirect
+        self.echo = None  # (path ending, status line or status, what to make of the Authorization header)
         self.url = "http://127.0.0.1:%d" % self.server_address[1]
         threading.Thread(target=self.serve_forever, args=(0.01,), daemon=True).start()
 
@@ -124,6 +125,13 @@ class Handler(BaseHTTPRequestHandler):
                 status, out = self.server.answer(self.command, url.path, urllib.parse.parse_qs(url.query),
                                                  json.loads(raw) if raw else None)
             data = b"" if status == 204 else json.dumps(out).encode()
+        if self.server.echo and url.path.endswith(self.server.echo[0]):
+            status, told = self.server.echo[1], self.server.echo[2](self.headers.get("Authorization", ""))
+            if status is None:  # not an HTTP status line
+                self.wfile.write(("ERROR bad header " + told + "\r\n").encode())
+                self.close_connection = True
+                return
+            data = json.dumps(told).encode()
         self.send_response(302 if self.server.redirect_to else status)
         if self.server.redirect_to:
             self.send_header("Location", self.server.redirect_to + self.path)
@@ -576,9 +584,9 @@ def reader(question, found):
 class Scoring(Case):
     """run.py over the fixture questions, from the Letta results to the stored, scored rows."""
 
-    def rows(self, answerer, post=None):
+    def rows(self, answerer, post=None, out=None):
         with mock.patch.object(agent, "_key", lambda: "none"), mock.patch.object(agent, "_post", post or scripted(answerer)), \
-                mock.patch.object(sys, "argv", ["run.py", self.dir, "letta"]), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(sys, "argv", ["run.py", self.dir, "letta"]), contextlib.redirect_stdout(out or io.StringIO()), \
                 warnings.catch_warnings():
             warnings.simplefilter("ignore", ResourceWarning)  # run.py leaves its files to the collector
             run.main()
@@ -688,6 +696,104 @@ class Scoring(Case):
                 self.assertEqual(post.call_count, 0)
                 self.assertNotIn("secret", json.dumps(rows) + err.getvalue())
                 self.assertTrue(all("the Letta password file" in r["stop"] for r in rows))
+
+    def everywhere(self, post):
+        """All of a run's rows, and every text it left: standard output and error, requests, the file."""
+        out, err, sent = io.StringIO(), io.StringIO(), []
+
+        def spy(body, key):
+            sent.append(json.dumps(body))
+            return post(body, key)
+        with contextlib.redirect_stderr(err):
+            rows = self.rows(reader, spy, out)
+        with open(os.path.join(self.dir, "results", "letta.json")) as f:
+            texts = {"stdout": out.getvalue(), "stderr": err.getvalue(), "requests": "\n".join(sent), "file": f.read()}
+        return rows, sent, texts
+
+    def assert_no_password(self, texts):
+        for where, text in texts.items():
+            for form in (PASSWORD, urllib.parse.quote(PASSWORD), base64.b64encode(PASSWORD.encode()).decode().rstrip("=")):
+                self.assertNotIn(form.lower(), text.lower(), where)
+
+    def test_a_password_echoed_at_startup_is_shown_nowhere(self):
+        self.seed()
+        long = lambda sent: {"detail": "x" * (system_letta.DETAIL_LIMIT - 41) + sent}
+        cases = [("/health/", None, lambda sent: sent, "bad header"),
+                 ("/tools/", 422, lambda sent: {"detail": "invalid header", "headers": sent}, "HTTP 422.*invalid header"),
+                 ("/archives/", 422, lambda sent: {"detail": sent.split()[1]}, "HTTP 422.*/v1/archives/"),
+                 ("/tools/", 422, long, "HTTP 422.*xxx"),  # the limit falls inside the password
+                 ("/health/", 200, lambda sent: {"version": sent}, "not Letta 0.16.8.*reports version")]
+        for path, status, told, says in cases:
+            with self.subTest(path=path, status=status, says=says):
+                self.server.echo = path, status, told
+                rows, sent, texts = self.everywhere(lambda body, key: self.fail("a model was called"))
+                self.assertEqual(sent, [])
+                self.assertTrue(all(r["stop"].startswith("harness_error") for r in rows))
+                self.assert_no_password(texts)
+                self.assertNotIn(PASSWORD[:4], texts["stderr"])
+                self.assertRegex(texts["stderr"], says)
+
+    def test_a_password_echoed_by_a_failed_search_is_shown_nowhere(self):
+        self.seed()
+        search = scripted(lambda *a: NA)
+
+        def post(body, key):  # a model that repeats what the tool said
+            r = search(body, key)
+            if len(body["messages"]) > 1:
+                r["content"][0]["text"] = "ANSWER: " + json.dumps([body["messages"][-1]["content"][0]["content"]])
+            return r
+        for told in (lambda sent: {"detail": "bad start_datetime", "headers": sent},
+                     lambda sent: {"detail": "bad start_datetime", "headers": urllib.parse.quote(sent)},
+                     lambda sent: {"detail": "bad start_datetime", "headers": base64.b64encode(sent.encode()).decode()}):
+            self.server.echo = "/archival-memory/search", 422, told
+            rows, sent, texts = self.everywhere(post)
+            self.assertEqual(len(sent), 2 * len(QUESTIONS))
+            self.assert_no_password(texts)
+            for r in rows:
+                self.assertRegex(r["text"], "HTTP 422.*bad start_datetime.*" + re.escape(system_letta.REMOVED))
+                self.assertTrue(r["calls"][0]["error"])
+            with self.assertRaises(LettaError) as got:
+                self.open("ana").call("archival_memory_search", {"query": "Tern"})
+            self.assertEqual(got.exception.status, 422)
+
+    def test_the_seeder_does_not_show_an_echoed_password(self):
+        self.server.echo = "/tools/", 422, lambda sent: {"detail": "invalid header " + sent}
+        with self.assertRaisesRegex(SystemExit, "HTTP 422.*invalid header") as got:
+            self.seed()
+        self.assertNotIn(PASSWORD, str(got.exception))
+
+    def test_every_spelling_of_the_password_is_removed(self):
+        password = 'Zq "7&<\\/%+\'~k'
+        with open(self.pw, "w") as f:
+            f.write(password)
+        with mock.patch.object(system_letta, "_secrets", set()):
+            for _ in range(2):  # run.py makes one for each question
+                system_letta.Client("http://127.0.0.1:9", self.pw)
+            self.assertEqual(len(system_letta._secrets), 1)
+            b64 = lambda text: base64.b64encode(text.encode()).decode()
+            as_json = lambda text: json.dumps(text)[1:-1]
+            spellings = {
+                "plain": password, "upper case": password.upper(), "json": as_json(password),
+                "json in json": as_json(as_json(password)), "json, slashes too": as_json(password).replace("/", "\\/"),
+                "all \\u": "".join("\\u%04X" % ord(c) for c in password), "all \\x": "".join("\\x%02x" % ord(c) for c in password),
+                "url": urllib.parse.quote(password, safe=""), "form": urllib.parse.quote_plus(password),
+                "url twice": urllib.parse.quote(urllib.parse.quote(password, safe=""), safe=""),
+                "all %": "".join("%%%02x" % ord(c) for c in password), "html": html.escape(password),
+                "html, named": html.escape(password).replace("&#x27;", "&apos;"),
+                "html twice": html.escape(html.escape(password)), "all &#": "".join("&#%d;" % ord(c) for c in password),
+                "python": repr(password)[1:-1], "hex": password.encode().hex(),
+            }
+            for name, text in spellings.items():
+                with self.subTest(name):
+                    e = LettaError("said (%s)" % text, "it was <%s>, sorry" % text, 422)
+                    self.assertEqual((e.full(), e.status), ("said ({0}): it was <{0}>, sorry".format(system_letta.REMOVED), 422))
+            for before in ("", "a", "ab", "Bearer ", "user:"):
+                for code in (b64(before + password + "!!"), base64.urlsafe_b64encode((before + password).encode()).decode()):
+                    with self.subTest(before=before, code=code):
+                        left = str(LettaError(code))
+                        self.assertIn(system_letta.REMOVED, left)
+                        self.assertLess(len(left) - len(system_letta.REMOVED), len(b64(before)) + 8)
+            self.assertEqual(str(LettaError("nothing of the kind")), "nothing of the kind")
 
 
 if __name__ == "__main__":

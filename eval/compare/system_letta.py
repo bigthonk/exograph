@@ -36,7 +36,7 @@ Settings (run dir settings.json, optional):
   letta_password_file   file holding LETTA_SERVER_PASSWORD, for a server run with --secure
   letta_allow_hosts     list of hosts, for a server that is not on this machine
 """
-import hashlib, http.client, json, os, sys, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, html, http.client, json, os, re, sys, urllib.error, urllib.parse, urllib.request
 import reach
 
 SYSTEM_NAME = "letta"
@@ -47,13 +47,53 @@ LOCAL = ("127.0.0.1", "localhost", "::1", "host.docker.internal")
 ARGS = ("query", "tags", "tag_match_mode", "top_k", "start_datetime", "end_datetime")
 
 
+REMOVED, DETAIL_LIMIT = "[password removed]", 700
+_secrets = set()  # a pattern for each password a Client has read
+
+
+def _spelled(text):
+    """A pattern for `text` with any of its characters escaped as JSON, a URL, HTML or Python would."""
+    def one(c):
+        h, amp = "%02x" % ord(c), "&(?:amp;){0,4}"
+        ways = [r"\\{1,8}(?:u00|x)" + h, "%(?:25){0,4}" + h, amp + "#(?:0*%d|x0*%s);" % (ord(c), h)]
+        if html.escape(c) != c:
+            ways.append(amp + html.escape(c)[1:])
+        if c == "'":
+            ways.append(amp + "apos;")
+        if c == " ":
+            ways.append(r"\+")
+        return "(?:%s)" % "|".join(ways + [r"\\{0,8}" + re.escape(c)])
+    return "".join(map(one, text))
+
+
+def _keep_secret(password):
+    """From now on no LettaError shows `password`, plain, escaped, in hex or in base64."""
+    raw = password.encode()
+    forms = [password, raw.hex()]
+    for before in range(3):  # base64 of a longer text that holds it, at each alignment
+        code = base64.b64encode(b"\0" * before + raw).decode().rstrip("=")
+        code = code[(0, 2, 3)[before]:len(code) - ((before + len(raw)) % 3 > 0)]
+        if len(code) >= 4:
+            forms += [code, code.replace("+", "-").replace("/", "_")]
+    _secrets.add(re.compile("|".join(map(_spelled, forms)), re.IGNORECASE))
+
+
+def _redact(text):
+    for pattern in _secrets:
+        text = pattern.sub(REMOVED, text)
+    return text
+
+
 class LettaError(RuntimeError):
     """Something this evaluation needs from Letta is missing or refused. `detail` (an address, the
-    server's words) is for the terminal: run.py writes the message into a result file."""
+    server's words) is for the terminal: run.py writes the message into a result file.
+
+    A server may echo the password, so it is removed here, where every error text passes, and
+    before a long detail is cut: a cut could leave a part of it that no longer matches."""
 
     def __init__(self, message, detail="", status=None):
-        super().__init__(message)
-        self.detail, self.status = detail, status
+        super().__init__(_redact(message))
+        self.detail, self.status = _redact(detail)[:DETAIL_LIMIT], status
 
     def full(self):
         return "%s: %s" % (self, self.detail) if self.detail else str(self)
@@ -84,6 +124,8 @@ class Client:
                 raise LettaError("the Letta password file is not text") from None
             if not (self.password.isascii() and self.password.isprintable()):
                 raise LettaError("the Letta password file must hold one line of plain ASCII")
+            if self.password:
+                _keep_secret(self.password)
 
     def request(self, method, path, body=None, query=None):
         url = self.url + path + ("?" + urllib.parse.urlencode(query, doseq=True) if query else "")
@@ -95,15 +137,15 @@ class Client:
             with OPENER.open(urllib.request.Request(url, data, headers, method=method), timeout=self.timeout) as r:
                 raw = r.read().decode(errors="replace")
         except urllib.error.HTTPError as e:
-            text = e.read().decode(errors="replace")[:500]
+            text = e.read().decode(errors="replace")
             if e.code == 401:
                 raise LettaError("Letta refused the password (HTTP 401); set letta_password_file or --password-file")
             if not 400 <= e.code < 500:  # may quote the server's own files; a 4xx says what to change
                 text = "see the Letta server's log"
-            raise LettaError("Letta answered HTTP %d" % e.code, "%s %s: %s" % (method, path, text), e.code)
+            raise LettaError("Letta answered HTTP %d" % e.code, "%s %s: %s" % (method, path, text), e.code) from None
         except (OSError, http.client.HTTPException, ValueError) as e:  # not there, not HTTP, or no usable address
             raise LettaError("no Letta server answers; docs/landscape/tools/letta-eligibility.md says how to start one",
-                             "%s: %s" % (self.url, getattr(e, "reason", e)))
+                             "%s: %s" % (self.url, getattr(e, "reason", e))) from None
         try:
             return json.loads(raw) if raw.strip() else None
         except ValueError:
@@ -160,15 +202,14 @@ class Letta:
     def __init__(self, user, cfg):
         try:
             self._open(user, cfg)
-        except LettaError as e:
+        except Exception as e:
+            if isinstance(e, OSError):  # its text names the file
+                e = LettaError("cannot read the run directory (%s)" % e.strerror, str(e))
+            elif not isinstance(e, LettaError):  # its text may hold anything, so only its kind is told
+                e = LettaError("the Letta adapter could not start (%s)" % type(e).__name__)
             if e.detail:
                 print("letta: " + e.full(), file=sys.stderr, flush=True)
-            raise
-        except OSError as e:  # its text names the file
-            print("letta: %s" % e, file=sys.stderr, flush=True)
-            raise LettaError("cannot read the run directory (%s)" % e.strerror) from None
-        except Exception as e:  # its text may hold anything, so only its kind is told
-            raise LettaError("the Letta adapter could not start (%s)" % type(e).__name__) from None
+            raise e from None
 
     def _open(self, user, cfg):
         run_dir = cfg["run_dir"]
