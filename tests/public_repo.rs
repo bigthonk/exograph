@@ -140,26 +140,31 @@ fn every_force_push_or_push_to_main_asks() {
 /// and tests of the pull request being checked.
 #[test]
 fn ci_checkouts_do_not_persist_the_token() {
-    let ci = read(".github/workflows/ci.yml");
-    let lines: Vec<&str> = ci.lines().collect();
-    let mut checkouts = 0;
-    for (i, line) in lines.iter().enumerate() {
-        if line.contains("uses: actions/checkout@") {
-            checkouts += 1;
-            let step: Vec<&str> = lines[i + 1..]
-                .iter()
-                .take_while(|l| !l.trim_start().starts_with("- "))
-                .copied()
-                .collect();
-            assert!(
-                step.iter()
-                    .any(|l| l.trim() == "persist-credentials: false"),
-                "checkout at ci.yml line {} persists credentials",
-                i + 1
-            );
+    for (file, at_least) in [("ci.yml", 2), ("web.yml", 1)] {
+        let workflow = read(&format!(".github/workflows/{file}"));
+        let lines: Vec<&str> = workflow.lines().collect();
+        let mut checkouts = 0;
+        for (i, line) in lines.iter().enumerate() {
+            if line.contains("uses: actions/checkout@") {
+                checkouts += 1;
+                let step: Vec<&str> = lines[i + 1..]
+                    .iter()
+                    .take_while(|l| !l.trim_start().starts_with("- "))
+                    .copied()
+                    .collect();
+                assert!(
+                    step.iter()
+                        .any(|l| l.trim() == "persist-credentials: false"),
+                    "checkout at {file} line {} persists credentials",
+                    i + 1
+                );
+            }
         }
+        assert!(
+            checkouts >= at_least,
+            "found {checkouts} checkouts in {file}"
+        );
     }
-    assert!(checkouts >= 2, "found {checkouts} checkouts");
 }
 
 /// SC-5: the demo image built with whatever `rust:1-trixie` was current, not the release

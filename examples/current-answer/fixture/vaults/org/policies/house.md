@@ -16,7 +16,7 @@ created: 2026-10-05
 - [supersedes] Only juice is allowed there [[Building D#^4b536970ae2e]] #stated (by:bob 2026-12-01) (unsourced - owner fiat, house call 2026-12-01) (2026-12-01)
 - [fact] The basement hum comes from the motor #inferred (by:scout 2026-10-06) (unsourced - owner fiat, house call 2026-10-06) (2026-10-06)
 - [endorsed] It stopped with the motor off [[Building D#^72eca6ab5c55]] #stated (by:alice 2026-10-08) (unsourced - owner fiat, house call 2026-10-08) (2026-10-08)
-- [fact] The basement hum comes from the pipes #stated (by:bob 2026-10-09) (unsourced - owner fiat, house call 2026-10-09) (2026-10-09)
+- [status] The basement hum comes from the pipes #stated (by:bob 2026-10-09) (unsourced - owner fiat, house call 2026-10-09) (2026-10-09)
 - [supersedes] That test was probably invalid [[Building D#^2e74bc4e63af]] #inferred (by:scout 2026-11-05) (unsourced - owner fiat, house call 2026-11-05) (2026-11-05)
 - [status] @effective[2026-10-05,2026-11-15) The cellar is open to staff #stated (by:alice 2026-10-05) (unsourced - owner fiat, house call 2026-10-05) (2026-10-05)
 - [rule] Bottles are stored upstairs #stated (by:alice 2026-10-05) (unsourced - owner fiat, house call 2026-10-05) (2026-10-05)

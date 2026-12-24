@@ -22,9 +22,9 @@ on `main` yet; the tests that will check it are written and wait for it.
 The browser journeys run in two modes, local and hosted. `docs/ui/PARITY.md` says how to
 hold an installed binary, such as a build of the rewrite, against them.
 
-The browser journeys do not run in CI yet: the CI job for `ui/` waits on a workflow
-change that needs the `workflow` scope. Their results are reported in each pull request
-that changes them, from a local run.
+The browser journeys run in CI on every pull request and push to `main`
+(`.github/workflows/web.yml`), in strict mode against the portable Rust build.
+`ui/scripts/check-web.sh` runs the same checks locally.
 
 ## 1. The acceptance criteria of issue 34
 
@@ -35,7 +35,7 @@ that changes them, from a local run.
 | A3 | Both `/api/*` and `/api/events` enforce vault access identically to MCP (automated tests) | **covered** | `tests/ui_api.rs` `over_http_every_tool_answers_the_api_as_it_answers_mcp_for_every_caller` (six callers, every tool, every vault), `over_http_a_write_is_accepted_or_refused_alike_in_every_vault`, `exograph_ui_answers_what_the_tools_answer_for_its_person`; `tests/ui_api_graph.rs` and `tests/ui_api_review.rs` (each caller sees exactly what the tools serve it); `tests/live_events.rs` (the stream and the trace page cut per viewer; bob sees none of alice's agent's calls); `tests/ui_acceptance.rs` `over_every_api_route_a_vault_bob_cannot_read_answers_as_one_that_does_not_exist`; e2e `permissions.e2e.ts`: bob's page on every view, the palette typed with alice's words, every `/api/*` answer it received and the trace drawer, after alice's agent has worked in her vaults (its calls are in the trace the drawer can show), name nothing of them; bob's `/api/events` stream carries none of it while alice's carries it all; `/api/<tool>` answers bob exactly what `exograph call` (the MCP tools, run by the CLI) answers him; sign-in with bob's own token, typed in, locally and hosted. An agent's calls through `/api/<tool>` (marked `via: ui` like the viewer's own) are always shown; only the viewer's own (`via: ui` and the viewer's chain, as `src/mcp/events/view.rs` decides) wait for "Show my own calls": e2e `live.e2e.ts` `an agent's calls through /api always show; the viewer's own only when asked for`; unit `live.test.tsx` `always shows an agent's calls through the API …`, `evidence.test.ts` (the atlas's lookups must carry the viewer's chain). |
 | A4 | Live view shows tool calls from both stdio and HTTP agents in near real time (<500 ms) without slowing MCP calls | **covered** (trace drawer) | e2e `live.e2e.ts`: a stdio agent's and an HTTP agent's calls reach the page's trace drawer within 500 ms of the call's recorded end (measured 17–43 ms); e2e `watching does not slow MCP calls, over stdio or HTTP`: after a warm-up, the median of 20 searches per transport with the atlas and the open trace drawer on the stream is within 1.5 times (plus 10 ms) the median of 20 with no page, taken in alternating blocks of five; every call must answer with a result, and each transport's calls must reach the watching page (measured: HTTP 42.1 and 41.8 ms, stdio 11.5 and 11.4 ms). `tests/live_events.rs` (`a_stdio_agents_calls_reach_its_owner_within_the_budget`, `an_http_agents_calls_reach_its_owner_within_the_budget`, `the_api_streams_an_agents_calls_to_its_owner_alone_within_the_budget`). Unit: `ui/src/live/live.test.tsx`, `stream.test.ts`. The atlas's live firing mode is a separate capability (M4 below). An agent's calls through `/api` reach the drawer with "Show my own calls" off (e2e above, under A3). |
 | A5 | Disposable index: deleting and rebuilding the SQLite index loses no durable vault data | **covered** | `tests/ui_acceptance.rs` `a_ui_write_and_an_agent_write_survive_deleting_the_index`: after a person's write through the API and an agent's through MCP, `rm -rf index/` and a new `exograph ui`: vault files byte-identical; read, links, search, map, graph (overview and per vault) and review answers identical. e2e `disposable-index.e2e.ts`: the same through the page (every answer a 200, before and after), which then shows the same Review Inbox, text for text, and the atlas lists the vault with all its notes. |
-| A6 | All repo gates pass, with frontend lint, typecheck and build in CI | **partial: pending on the repository owner** (the CI `ui` job) | `cargo fmt`, `clippy -D warnings`, `cargo test`, `cargo deny` run in CI (`.github/workflows/ci.yml`). `npm run check` and `npm run check:licenses` are run locally and reported in each UI pull request. **Pending on the repository owner (the workflow patch):** the CI job for `ui/` (lint, typecheck, unit tests, build, licences, `--features ui` clippy and serving tests, and `npm run e2e`) is written but cannot be pushed without the `workflow` scope; the repository owner applies it (as A1). |
+| A6 | All repo gates pass, with frontend lint, typecheck and build in CI | **covered** | `cargo fmt`, `clippy -D warnings`, `cargo test`, `cargo deny` run in CI (`.github/workflows/ci.yml`). `.github/workflows/web.yml` runs `ui/scripts/check-web.sh`: `npm run check` (lint, typecheck, unit tests and build), the tests in `site/`, and the browser journeys. Clippy and the serving tests with `--features ui` on the original Rust crate are still run locally. |
 
 ## 2. The capabilities the milestones list
 
@@ -77,7 +77,7 @@ that changes them, from a local run.
 
 | Owner | Missing | Waiting tests |
 |---|---|---|
-| packaging: the CI workflow (the repository owner) | Pending on the workflow patch, which needs the `workflow` scope: the `ui/` CI job with these journeys (A6). The patch is inline in the pull request that closes issue 34. | — |
+| packaging (the repository owner) | The UI in the crate for `cargo install`, if the rewrite is published to crates.io: `publish.yml` would have to build `ui/dist` first (A1). Release archives have it. | — |
 
 ## 5. Last local run
 
