@@ -184,10 +184,13 @@ python3 eval/compare/trials.py --env-file "$EVAL_ENV_FILE" --cap-usd "$APPROVED_
   run all 199 in matched arms, using the same agent loop, `claude-opus-5-5`
   low, 24 turns, 8,000 output tokens per turn and 12,000 characters per
   result. Before billing, the runner seeds both Set 3 stores, checks all
-  17 indexed heads and verifies both Set 2 stores. It asks no Set 3 question
-  until Set 2 passes. Each arm gets all 17 repository names on Set 3.
-  Eight vault-role cases
-  run last on fresh copies, with no plain write arm. Total 2,447 sessions.
+  17 indexed heads and verifies both Set 2 stores. It opens each distinct
+  session on both binaries for both sets to check refusals and write tools.
+  It asks no Set 3 question until Set 2 passes. Each arm gets all 17
+  repository names on Set 3. Eight vault-role cases run last on fresh
+  copies, with no plain write arm. The totals show each arm's question
+  count. Compare the two binaries on 202 holdout IDs and the plain agent
+  on just the 194 read cases. Total 2,447 agent sessions.
   Read the final messages and review all misses, abstentions, access and
   write outcomes before deciding. The scores cannot rule out disclosures
   in intermediate tool output. Set 3 has no equivalent of access2.py.
@@ -203,9 +206,12 @@ python3 eval/compare/trials.py --env-file "$EVAL_ENV_FILE" --cap-usd "$APPROVED_
   the first Set 3 trial would leave less than this reserve. The $159
   planning case would therefore stop early. Explicit 429 and 529 rejections
   get at most five retries with backoff under the same reservation.
-  Ambiguous charges stop the run.
-- `target/571/paid/` is created exclusively. Reconcile interrupted runs
-  before any further spend. The ledger uses tenths of a microdollar.
+  The latency gate subtracts time spent on rejections, backoff and budget
+  waits. Each row records both elapsed `seconds` and `wait_seconds`.
+- Ambiguous charges stop the run. Completed answers remain on disk but
+  the runner cannot resume them. It refuses an existing `target/571/paid/`.
+  Reconcile interrupted runs before any further spend. The ledger uses
+  tenths of a microdollar.
   The program prints totals and stores private per-arm JSONL and frozen
   hashes. No release action follows. Billing adjustments, machine time,
   storage and subsequent operating costs are outside these estimates.

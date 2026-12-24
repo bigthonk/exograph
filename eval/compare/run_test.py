@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline checks of the comparison, replay and matched-trial runners."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
 import io, json, os, sys, tempfile, unittest
 from unittest.mock import Mock, patch
 
@@ -111,7 +112,10 @@ class SpendingLimit(unittest.TestCase):
                 return reply
 
             connect.return_value.getresponse.side_effect = response
-            budget.send(self.body)
+            waits = []
+            with patch.object(trials.time, "monotonic", side_effect=[1, 2, 4, 8]):
+                budget.send(self.body, waits)
+            self.assertEqual(waits, [7])
             self.assertEqual(wait.call_count, 2)
             self.assertEqual((budget.pending, budget.spent), (0, 292))
             connect.return_value.getresponse.side_effect = trials.Rejected()
@@ -122,6 +126,27 @@ class SpendingLimit(unittest.TestCase):
 
 
 class MatchedTrials(unittest.TestCase):
+    def test_set3_preflight_checks_both_sessions_and_write_tools_before_billing(self):
+        from pathlib import Path
+        questions, model = retirement.dataset(3)
+        question = next(q for q in questions if q.get("acts"))
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for arm in trials.BINS:
+                (work / ("set3-" + arm)).mkdir()
+            candidate, original = Mock(refused=None), Mock(refused=None)
+            candidate.tools.return_value = [{"name": "note_append"}]
+            original.tools.return_value = []
+            with patch.object(trials, "pinned"), patch.object(trials, "verify", return_value=("bin", work)), \
+                    patch.object(trials, "dataset", return_value=([question], model)), \
+                    patch.object(trials, "session", side_effect=[candidate, original]), \
+                    patch.object(trials.Budget, "send") as send:
+                with self.assertRaisesRegex(ValueError, "note_append"):
+                    trials.prepare(work, 3)
+                send.assert_not_called()
+                candidate.close.assert_called_once()
+                original.close.assert_called_once()
+
     def test_all_frozen_write_prompts_and_store_outcomes(self):
         from pathlib import Path
         questions, model = retirement.dataset(3)
@@ -172,11 +197,16 @@ class MatchedTrials(unittest.TestCase):
 
     def test_a_tie_is_unresolved_and_a_denial_miss_keeps_the_holdout_closed(self):
         questions, _ = retirement.dataset(2)
-        first = [dict(id=q["id"], want=q["answer"], exact=1, seconds=1, stop="end_turn",
+        first = [dict(id=q["id"], want=q["answer"], exact=1, seconds=1, wait_seconds=0, stop="end_turn",
                       tool_calls=2, input_tokens=10, cached_tokens=2, cache_write_tokens=5,
                       output_tokens=1, **{"class": q["class"]}) for q in questions]
         second = [dict(row) for row in first]
         stats = {arm: trials.metrics([first, second]) for arm in trials.ARMS}
+        self.assertEqual(stats["plain"]["questions"], 199)
+        for row in second:
+            row.update(seconds=31, wait_seconds=30)
+        stats["candidate"] = trials.metrics([first, second])
+        self.assertEqual(stats["candidate"]["p95"], 1)
         self.assertTrue(trials.passes_set2(stats))
         next(row for row in second if row["id"] == "g099")["exact"] = 0
         candidate = trials.metrics([first, second])
@@ -209,6 +239,23 @@ class MatchedTrials(unittest.TestCase):
 
 class SessionStartup(unittest.TestCase):
     """A dead process must never earn credit for an expected abstention."""
+
+    def test_run_keeps_prior_answers_after_startup_error(self):
+        from pathlib import Path
+        questions, _ = retirement.dataset(2)
+        system = Mock()
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "questions.json").write_text(json.dumps({"questions": questions[:2]}))
+            first = dict(text="", stop="end_turn", tool_calls=0, input_tokens=1, cached_tokens=0,
+                         cache_write_tokens=1, output_tokens=1, seconds=1)
+            with patch.object(sys, "argv", ["run.py", tmp, "test"]), redirect_stdout(io.StringIO()), \
+                    patch.dict(run.SYSTEMS, test=Mock(side_effect=[system, RuntimeError("startup")])), \
+                    patch.object(run.agent, "run", return_value=first):
+                run.main()
+            rows = json.loads((Path(tmp) / "results/test.json").read_text())["rows"]
+            self.assertEqual([r["stop"] for r in rows], ["end_turn", "harness_error: startup"])
+            self.assertEqual([r["cache_write_tokens"] for r in rows], [1, 0])
+            system.close.assert_called_once()
 
     def session(self, message, failure):
         with tempfile.TemporaryDirectory() as work:

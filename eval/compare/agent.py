@@ -68,7 +68,7 @@ def run(system, user, question, *, send=None, repos=REPOS):
     messages = [{"role": "user", "content": question}]
     out = {"text": "", "stop": None, "turns": 0, "tool_calls": 0, "input_tokens": 0,
            "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "calls": []}
-    start = time.time()
+    start = time.monotonic()
     while out["turns"] < MAX_TURNS:
         body = {"model": MODEL, "max_tokens": MAX_OUTPUT, "system": SYSTEM.format(user=user, repos=repos),
                 "tools": tools, "messages": messages, "output_config": {"effort": EFFORT},
@@ -110,5 +110,5 @@ def run(system, user, question, *, send=None, repos=REPOS):
         messages.append({"role": "user", "content": results})
     else:
         out["stop"] = "turn_limit"
-    out["seconds"] = round(time.time() - start, 1)
+    out["seconds"] = round(time.monotonic() - start, 1 if send is None else 3)
     return out

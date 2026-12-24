@@ -3,6 +3,7 @@
 import argparse
 import collections
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import closing
 import hashlib
 import http.client
 import json
@@ -71,7 +72,8 @@ class Budget:
     def fits_repeat(self, before):
         return 2 * self.spent - before + RESERVE <= self.limit
 
-    def send(self, body):
+    def send(self, body, waits=None):
+        start = time.monotonic()
         require(body["model"] == "claude-opus-5-5" and body["max_tokens"] == 8000
                 and body["cache_control"] == {"type": "ephemeral"}, "unpriced request")
         with self.lock:
@@ -84,7 +86,10 @@ class Budget:
         try:
             for attempt in range(6):
                 try:
+                    sent = time.monotonic()
                     response = request(body, self.key)
+                    if waits is not None:
+                        waits.append(sent - start)
                     break
                 except Rejected:
                     if attempt == 5:
@@ -132,8 +137,11 @@ def answer(arm, source, model, q, budget):
         system = Baseline(who, {"workspace": run / "workspace"})
     else:
         system = session(binary, run, q, model)
+    waits = []
     try:
-        result = agent.run(system, who, q["q"], send=budget.send, repos=", ".join(model["heads"]))
+        result = agent.run(system, who, q["q"], send=lambda body: budget.send(body, waits),
+                           repos=", ".join(model["heads"]))
+        result["wait_seconds"] = sum(waits)
     finally:
         system.close()
     given = score.parse(result["text"])
@@ -204,14 +212,14 @@ def metrics(trials):
         by_id[row["id"]].append(row["exact"])
     flips = sorted(i for i, outcomes in by_id.items() if len(set(outcomes)) > 1)
     robust = {i for i, outcomes in by_id.items() if all(outcomes)}
-    seconds = sorted(r["seconds"] for r in rows)
+    seconds = sorted(max(0, r["seconds"] - r["wait_seconds"]) for r in rows)
     exact = sum(r["exact"] for r in rows)
     def total(k):
         return sum(r[k] for r in rows)
 
     writes, reads = total("cache_write_tokens"), total("cached_tokens")
     base = total("input_tokens") - writes - reads
-    return dict(exact=[sum(r["exact"] for r in t) for t in trials], both=len(robust),
+    return dict(questions=len(by_id), exact=[sum(r["exact"] for r in t) for t in trials], both=len(robust),
                 by_class=dict(collections.Counter(r["class"] for r in trials[0] if r["id"] in robust)),
                 flips=flips, misses=sorted(set(by_id) - robust),
                 abstentions=sum(r["exact"] for r in rows if r["want"] == ["NOT_AVAILABLE"]),
@@ -258,6 +266,15 @@ def prepare(work, n):
                     subprocess.run([sys.executable, HERE.parent / "rewrite/checked.py", binary, HERE / "seed2.py",
                                     run, work / "corpus3", "--exograph", binary, "--v3"], stdout=log, check=True)
     sources = {arm: verify(work, arm, n) for arm in BINS}
+    # Check session policy and tool exposure without sending a question.
+    questions, model = dataset(n)
+    identities = {(q["as"], q.get("for"), bool(q.get("acts"))): q for q in questions}
+    for binary, run in sources.values():
+        for q in identities.values():
+            with closing(session(binary, run, q, model)) as system:
+                tools = {t["name"] for t in system.tools()}
+                require(("note_append" in tools) == (bool(q.get("acts")) and not system.refused),
+                        f"{q['id']}: unexpected note_append availability")
     sources["plain"] = None, sources["candidate"][1]
     return sources
 
