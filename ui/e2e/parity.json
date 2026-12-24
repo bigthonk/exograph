@@ -308,6 +308,16 @@
     },
     {
       "file": "repositories.e2e.ts",
+      "title": "Back returns to Search as it was left, 1440 pixels wide",
+      "areas": ["search", "keyboard"]
+    },
+    {
+      "file": "repositories.e2e.ts",
+      "title": "Back returns to Search as it was left, 390 pixels wide",
+      "areas": ["search", "keyboard"]
+    },
+    {
+      "file": "repositories.e2e.ts",
       "title": "exploring a repository on the Atlas › with no note at all, it is found by name and read down to a symbol",
       "areas": ["graph", "search", "accessibility"]
     },

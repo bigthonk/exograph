@@ -85,7 +85,9 @@ Query strings are part of the view and are restored by Back:
 - `/atlas?repo=<id>&path=<path>&symbol=<name>&at=<line>` opens code (section 8.1). These four go with any
   of the parameters above and change none of them. A link to a symbol works without `at`, the line that
   tells two symbols of one name apart.
-- `/search?q=<query>&scope=notes,code&prov=stated&author=<id>&vault=<id>&since=&until=&as_of=&drift=1&defect=1`
+- `/search?q=<query>&scope=notes,code&prov=stated&author=<id>&vault=<id>&since=&until=&as_of=&drift=1&defect=1`.
+  `repo=<id>&file=<path>&commit=<id>&lines=<first>-<last>&symbol=<name>` beside them is the code result
+  open in the reader (section 8.2). A commit has no `file`; `in=diffs` says it was found by its diff.
 - `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`
 - `/activity?session=<id>&event=<seq>`
 - `/review?kind=defect|drift|inference`
@@ -584,6 +586,9 @@ focuses the search field; elsewhere it opens the palette.
   Close returns focus to the result or field that opened it. If the exact
   result is gone (including a change of commit), or Back removes the focused
   reader, focus returns to the field.
+- Back to Search puts focus on the result or in the code reader that was left
+  from, once the results are there. If neither had it, or the person has gone
+  on by then, focus stays where it is.
 - A search on the map leaves focus in the field it was typed in. Following a
   connection in the list of results moves it to the row that opens. Back from a note it
   led to, focus is on the row that was open; after Clear search, on the field.
@@ -1004,6 +1009,24 @@ match is. "Cited by" names the same lines: their notes come from the `read`
 of those lines. If that `read` fails, or its answer is shortened to the size
 limit, the reader shows the matching line alone and says why. A commit hit
 shows its diff.
+
+The open result is in the address, so a reload or a link opens the reader
+again, scrolled to it. Opening one makes no entry of its own in the history:
+Back leaves the search. Typing on in the field keeps the reader open; a facet
+that changes the search closes it.
+
+Opening a result selects it, and so does moving the focus to it. A search
+that is typed or made anew starts at its first result. Back to a search
+reads the results again, as many pages as had been read, and restores the
+selection, the scroll position and the reader. The session keeps the last
+200 places, counting each address a query passes through as it is typed. The
+selected result, or the reader if the focus was in it, comes back to the
+same place on the screen when results above it have come or gone. If the
+selected result itself is gone, the one now in its place is selected. When
+one of those pages cannot be read, those before it are shown with the error
+and without More, and Try again restores the rest; the place is kept until
+then, unless the person selects or opens a result. The page does not scroll
+or move the focus once the person has scrolled, clicked or pressed a key.
 
 ### 8.3 Line-level provenance inspector
 

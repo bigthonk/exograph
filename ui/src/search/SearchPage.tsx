@@ -10,10 +10,10 @@ import {
   useSearchParams,
 } from 'react-router';
 
-import type { Hit, Scope } from '../api/generated';
+import type { CodeLoc, CommitLoc, Hit, Scope } from '../api/generated';
 import { useNamesAmongAll, type RepositoryNames } from '../atlas/code/names';
 import { atlasHref } from '../atlas/focus/request';
-import { useReadySession } from '../app/session-context';
+import { useApi, useReadySession } from '../app/session-context';
 import { rememberNote } from '../command/recent';
 import { Button } from '../components/Button';
 import { AtlasIcon, SearchIcon } from '../components/icons';
@@ -39,33 +39,55 @@ import {
   type SearchState,
 } from './grammar';
 import { isNoteLoc, isReadableHit } from './loc';
+import { findMark, markOf, memoryOf } from './memory';
+import { indexOfOpened, locKey, readOpened, withOpened } from './opened';
 import { useFacetedSearch } from './useFacetedSearch';
+import { usePlace, type Arrival } from './usePlace';
 
 const DEBOUNCE_MS = 120;
 
-/** The history state of the page's own write of what is typed to the address. */
-const OWN_WRITE = 'search: written as typed';
+/** The history state of the page's own write to the address: of what is typed and opened. */
+const OWN_WRITE = 'search: written by the page';
 
 export default function SearchPage() {
+  const api = useApi();
   const session = useReadySession();
   const [params, setParams] = useSearchParams();
-  const state = useMemo(() => parseSearchParams(params), [params]);
+  const address = params.toString();
+  // What is searched, apart from what is open in the reader: opening it searches nothing.
+  const searched = serializeSearchParams(parseSearchParams(params)).toString();
+  const state = useMemo(() => parseSearchParams(new URLSearchParams(searched)), [searched]);
+  const opened = useMemo(() => readOpened(new URLSearchParams(address)), [address]);
+  const reading = opened !== null;
   const [draft, setDraft] = useState(() => formatTypedQuery(state));
   const [cursor, setCursor] = useState(0);
-  const [reader, setReader] = useState<{ hit: Hit; fromField: boolean } | null>(null);
-  const address = params.toString();
+  // Counts the results opened here; 0 for a reader that came with the address.
+  const [openings, setOpenings] = useState(0);
   const { key, state: entry } = useLocation() as { key: string; state: unknown };
   const navigation = useNavigationType();
-  const [seen, setSeen] = useState({ key, address });
+  const [seen, setSeen] = useState({ key, address, searched });
+  const arrive = (): Arrival | null => {
+    const place = memoryOf(api).placeOf(key);
+    return place || opened ? { place } : null;
+  };
+  const [arrival, setArrival] = useState(arrive);
+  const [landed, setLanded] = useState(arrival === null);
+  // Whether the reader open was opened from the field, where Close leads back to.
+  const [fromField, setFromField] = useState(arrival?.place?.fromField ?? false);
+  // Counts the entries come to: each reads its own results, of the same search too.
+  const [visit, setVisit] = useState(0);
+  // Another search was typed, and the results shown are those of the one before.
+  const [outdated, setOutdated] = useState(false);
   const field = useRef<HTMLInputElement>(null);
+  const pane = useRef<HTMLElement>(null);
   const listId = useId();
   const searching = hasSearch(state) && state.q.trim().length > 0;
-  const search = useFacetedSearch(searching ? state : null);
+  const search = useFacetedSearch(searching ? state : null, arrival?.place?.pages || null, visit);
   const hits = search.hits;
   const names = useNamesAmongAll(
     useMemo(
-      () => repositoriesIn(hits, search.result, reader?.hit ?? null),
-      [hits, search.result, reader],
+      () => repositoriesIn(hits, search.result, opened?.loc ?? null),
+      [hits, search.result, opened],
     ),
     search.error !== undefined,
   );
@@ -73,36 +95,84 @@ export default function SearchPage() {
   // hits stay until its answer. The field and what is typed in it are not touched.
   useMemoryRefresh(search.refresh);
   const selected = Math.min(cursor, Math.max(hits.length - 1, 0));
-  // That answer may put a hit above the selected one: the selection stays on its hit,
-  // so Enter opens what the person chose. A hit that is gone leaves the place selected.
-  const [seenHits, setSeenHits] = useState({ hits, refreshes: search.refreshes });
-  if (seenHits.hits !== hits || seenHits.refreshes !== search.refreshes) {
-    setSeenHits({ hits, refreshes: search.refreshes });
-    if (seenHits.refreshes !== search.refreshes) {
-      const at = sameHit(seenHits.hits, Math.min(cursor, seenHits.hits.length - 1), hits);
-      if (at >= 0 && at !== cursor) setCursor(at);
-    }
+  // That answer, or one asked for again, may put a hit above the selected one: the selection
+  // stays on its hit, so Enter opens what the person chose. A hit that is gone leaves the
+  // place selected.
+  const [seenHits, setSeenHits] = useState(hits);
+  if (seenHits !== hits) {
+    setSeenHits(hits);
+    const was = markOf(seenHits, Math.min(cursor, seenHits.length - 1));
+    const at = was ? findMark(was, hits) : cursor;
+    if (at !== cursor) setCursor(at);
   }
 
   // By its key a navigation is seen also when it leads to the address already shown: the
   // page's own write in between may never have been. An entry left and reached again
   // before a render is the one still shown, and keeps what was typed and selected there.
   if (key !== seen.key) {
-    setSeen({ key, address });
-    // The page's own debounced write must not rewrite the field under the caret. It is
-    // known by the navigation itself, a replacement: Back to the entry it wrote is not one.
-    if (navigation !== NavigationType.Replace || entry !== OWN_WRITE) {
-      setDraft(formatTypedQuery(state));
-      // Back leads to another entry of the history, even one with the same address.
-      if (address !== seen.address || navigation === NavigationType.Pop) {
+    setSeen({ key, address, searched });
+    // The page's own write must not rewrite the field under the caret. It is known by the
+    // navigation itself, a replacement: Back to the entry it wrote is not one.
+    const own = navigation === NavigationType.Replace && entry === OWN_WRITE;
+    if (!own) setDraft(formatTypedQuery(state));
+    if (own) {
+      // Another search was typed: it starts at its first result, and there is nothing of the
+      // one before to go back to.
+      if (searched !== seen.searched) {
         setCursor(0);
-        setReader(null);
+        setArrival(null);
+        setLanded(true);
+        setOutdated(true);
       }
+    } else if (address !== seen.address || navigation !== NavigationType.Replace) {
+      // Another entry of the history, even with the same address, is another visit.
+      const next = arrive();
+      setArrival(next);
+      setLanded(next === null);
+      setVisit(visit + 1);
+      setCursor(0);
+      setOpenings(0);
+      setFromField(next?.place?.fromField ?? false);
+      setOutdated(false);
     }
+  } else if (outdated && !search.loading) {
+    // Whatever was chosen in the results of the search before is not a choice among these.
+    setOutdated(false);
+    setCursor(0);
+  } else if (!landed && !search.loading && !(search.error && arrival?.place?.selected)) {
+    // With no result to go back to, only a reader, a search that fails is not waited for.
+    setLanded(true);
+    const mark = arrival?.place?.selected;
+    const at = mark ? findMark(mark, hits) : opened ? indexOfOpened(opened, hits) : 0;
+    setCursor(Math.max(at, 0));
   }
 
+  // Not while there is only a part of what was left: that is what is kept, until the person
+  // chooses something in this one.
+  const again = search.loading && !outdated && hits.length > 0 && arrival?.place;
+  const there =
+    landed && (again || (!search.loading && (hits.length > 0 || !search.error || reading)));
+  // What is still to be read counts as well: all of it while it is asked for again, and after
+  // a failure unless there was a result to go back to, and the person chose another.
+  const partial = again || (search.error && !arrival?.place?.selected);
+  const pages = Math.max(search.pages, partial ? (arrival?.place?.pages ?? 0) : 0);
+  const shown = useMemo(
+    () => (there ? { pages, selected: markOf(hits, selected), fromField } : null),
+    [fromField, hits, pages, selected, there],
+  );
+  const { readerLoaded, retried, wentOn } = usePlace({
+    entry: key,
+    arrival,
+    landed,
+    shown,
+    row: `${listId}-${String(selected)}`,
+    reading,
+    pane,
+  });
+
   useEffect(() => {
-    if (state.q) return;
+    // The reader has the focus, or gets it with the results.
+    if (state.q || reading) return;
     // Page focuses the h1 after a route change; the field takes focus after that.
     const id = window.setTimeout(() => {
       field.current?.focus();
@@ -110,33 +180,60 @@ export default function SearchPage() {
     return () => {
       window.clearTimeout(id);
     };
-  }, [state.q]);
+  }, [reading, state.q]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => {
       const next = parseTypedQuery(draft, draftBase(state));
-      const serialized = serializeSearchParams(next).toString();
-      if (serialized !== params.toString()) {
+      const serialized = withOpened(serializeSearchParams(next).toString(), opened);
+      if (serialized !== address) {
         setParams(serialized, { replace: true, state: OWN_WRITE });
       }
     }, DEBOUNCE_MS);
     return () => {
       window.clearTimeout(handle);
     };
-  }, [draft, params, setParams, state]);
+  }, [address, draft, opened, setParams, state]);
+
+  /** The person selects a result: of a part of the results, too, if there is no more. */
+  const choose = useCallback(
+    (index: number) => {
+      setCursor(index);
+      setLanded(true);
+      wentOn();
+    },
+    [wentOn],
+  );
+
+  const openCode = useCallback(
+    (hit: Hit, index: number, inField: boolean) => {
+      if (!isReadableHit(hit)) return;
+      choose(index);
+      setOpenings((n) => n + 1);
+      setFromField(inField);
+      const next = withOpened(searched, { loc: hit.loc, scope: hit.scope });
+      if (next !== address) setParams(next, { replace: true, state: OWN_WRITE });
+    },
+    [address, choose, searched, setParams],
+  );
 
   // Move on each opening, even of the same hit, but never steal focus when a read finishes.
+  // A reader that came with the address is gone to with the results (usePlace).
   const focusReader = useCallback(
-    (pane: HTMLElement | null) => {
-      if (!pane || !reader) return;
-      pane.focus({ preventScroll: true });
-      pane.scrollIntoView({ block: 'start' });
+    (element: HTMLElement | null) => {
+      if (!element) return;
+      pane.current = element;
+      if (openings > 0) {
+        element.focus({ preventScroll: true });
+        element.scrollIntoView({ block: 'start' });
+      }
       return () => {
+        pane.current = null;
         // Back can remove the reader without going through Close.
-        if (pane.contains(document.activeElement)) field.current?.focus();
+        if (element.contains(document.activeElement)) field.current?.focus();
       };
     },
-    [reader],
+    [openings],
   );
 
   useEffect(() => {
@@ -149,24 +246,29 @@ export default function SearchPage() {
       if (!inField && !inList) return;
       if (hits.length === 0) return;
       const draftSynced =
-        serializeSearchParams(parseTypedQuery(draft, draftBase(state))).toString() ===
-        params.toString();
+        serializeSearchParams(parseTypedQuery(draft, draftBase(state))).toString() === searched;
       if (search.loading || !draftSynced) return;
+      const focused =
+        target instanceof HTMLElement
+          ? target.closest<HTMLElement>(`#${CSS.escape(listId)} a, #${CSS.escape(listId)} button`)
+          : null;
+      const focusedIndex = focused?.id.startsWith(`${listId}-`)
+        ? Number(focused.id.slice(listId.length + 1))
+        : selected;
+      // In the list the keys go by the result that has the focus, and take it along.
+      const index = Number.isFinite(focusedIndex) ? focusedIndex : selected;
+      const move = (to: number) => {
+        choose(to);
+        if (inList) document.getElementById(`${listId}-${String(to)}`)?.focus();
+      };
       if (event.key === 'ArrowDown') {
         event.preventDefault();
-        setCursor((selected + 1) % hits.length);
+        move((index + 1) % hits.length);
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
-        setCursor((selected - 1 + hits.length) % hits.length);
+        move((index - 1 + hits.length) % hits.length);
       } else {
-        const focused =
-          target instanceof HTMLElement
-            ? target.closest<HTMLElement>(`#${CSS.escape(listId)} a, #${CSS.escape(listId)} button`)
-            : null;
-        const focusedIndex = focused?.id.startsWith(`${listId}-`)
-          ? Number(focused.id.slice(listId.length + 1))
-          : selected;
-        const hit = hits[Number.isFinite(focusedIndex) ? focusedIndex : selected];
+        const hit = hits[index];
         if (!hit) return;
         if (isNoteLoc(hit.loc) && (inField || focused !== null)) {
           event.preventDefault();
@@ -174,7 +276,7 @@ export default function SearchPage() {
           link?.click();
         } else if (isReadableHit(hit)) {
           event.preventDefault();
-          setReader({ hit, fromField: inField });
+          openCode(hit, index, inField);
         }
       }
     };
@@ -182,10 +284,12 @@ export default function SearchPage() {
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [draft, hits, listId, params, search.loading, selected, state]);
+  }, [choose, draft, hits, listId, openCode, search.loading, searched, selected, state]);
 
   const write = (next: SearchState) => {
-    setParams(serializeSearchParams(next), { replace: true });
+    const written = serializeSearchParams(next).toString();
+    // Another search closes the reader.
+    setParams(withOpened(written, written === searched ? opened : null), { replace: true });
   };
 
   const vaultsSearched = search.result?.vaults ?? session.vaults.read;
@@ -242,7 +346,13 @@ export default function SearchPage() {
 
       {search.error ? (
         <div className="mt-4">
-          <ServerError error={search.error} onRetry={search.reload} />
+          <ServerError
+            error={search.error}
+            onRetry={() => {
+              retried();
+              search.reload();
+            }}
+          />
           {search.error.code === 'not_indexed' ? (
             <p className="mt-2 text-md text-fg-muted">The index cannot answer yet.</p>
           ) : null}
@@ -294,7 +404,15 @@ export default function SearchPage() {
       {hits.length > 0 ? (
         <ul id={listId} aria-label="Search results" className="mt-3 flex flex-col gap-2">
           {hits.map((hit, index) => (
-            <li key={hitKey(hit, index)}>
+            <li
+              key={hitKey(hit, index)}
+              // The result that has the focus is the one selected. Gone to while the rest is
+              // asked for again, it is chosen over the one to go back to.
+              onFocus={() => {
+                if (search.loading) choose(index);
+                else setCursor(index);
+              }}
+            >
               <HitRow
                 hit={hit}
                 query={state.q}
@@ -303,16 +421,16 @@ export default function SearchPage() {
                 active={index === selected}
                 id={`${listId}-${String(index)}`}
                 names={names}
-                onOpenCode={(opened) => {
-                  setReader({ hit: opened, fromField: false });
+                onOpenCode={(code) => {
+                  openCode(code, index, false);
                 }}
-                onOpenNote={(opened) => {
-                  if (!isNoteLoc(opened.loc)) return;
+                onOpenNote={({ loc }) => {
+                  if (!isNoteLoc(loc)) return;
+                  choose(index);
                   rememberNote({
-                    vault: opened.loc.vault,
-                    note: opened.loc.note,
-                    title:
-                      opened.loc.note.split('/').pop()?.replace(/\.md$/i, '') ?? opened.loc.note,
+                    vault: loc.vault,
+                    note: loc.note,
+                    title: loc.note.split('/').pop()?.replace(/\.md$/i, '') ?? loc.note,
                   });
                 }}
               />
@@ -335,60 +453,24 @@ export default function SearchPage() {
         </div>
       ) : null}
 
-      {reader ? (
+      {opened ? (
         <CodeReader
-          key={JSON.stringify(reader.hit.loc)}
+          key={locKey(opened.loc)}
           ref={focusReader}
-          hit={reader.hit}
+          loc={opened.loc}
           names={names}
+          onLoaded={readerLoaded}
           onClose={() => {
-            setReader(null);
             // A refresh may have reused the original link for a different line.
-            const loc = JSON.stringify(reader.hit.loc);
-            const index = reader.fromField
-              ? -1
-              : hits.findIndex(
-                  (hit) => hit.scope === reader.hit.scope && JSON.stringify(hit.loc) === loc,
-                );
+            const index = fromField ? -1 : indexOfOpened(opened, hits);
             const link = index < 0 ? null : document.getElementById(`${listId}-${String(index)}`);
             (link ?? field.current)?.focus();
+            setParams(searched, { replace: true, state: OWN_WRITE });
           }}
         />
       ) : null}
     </Page>
   );
-}
-
-/**
- * What a hit is a hit of, the same before and after its note or file changed: a line by
- * its id, code by its file and symbol or lines, a commit by its id.
- */
-function hitPlace(hit: Hit): string {
-  const loc = hit.loc;
-  if (isNoteLoc(loc)) {
-    return JSON.stringify(['note', loc.vault, loc.note, loc.line_id ?? loc.lines ?? null]);
-  }
-  if ('path' in loc) {
-    return JSON.stringify(['code', loc.repo, loc.path, loc.symbol ?? loc.lines ?? null]);
-  }
-  return JSON.stringify(['commit', loc.repo, loc.commit]);
-}
-
-/**
- * Where the hit at `index` of `before` is in `after`, or -1 if it is gone. Several hits
- * can share a place (two in one symbol): the one whose location is unchanged, or else
- * the one that comes as far down among the hits of that place.
- */
-function sameHit(before: readonly Hit[], index: number, after: readonly Hit[]): number {
-  const was = before[index];
-  if (!was) return -1;
-  const place = hitPlace(was);
-  const there = after.flatMap((hit, at) => (hitPlace(hit) === place ? [at] : []));
-  const exact = JSON.stringify(was.loc);
-  const unchanged = there.filter((at) => JSON.stringify(after[at]?.loc) === exact);
-  if (unchanged.length === 1) return unchanged[0] ?? -1;
-  const nth = before.slice(0, index).filter((hit) => hitPlace(hit) === place).length;
-  return there[Math.min(nth, there.length - 1)] ?? -1;
 }
 
 function hitKey(hit: Hit, index: number): string {
@@ -697,11 +779,14 @@ type Answered =
   | undefined;
 
 /** The repositories the page names: those of the hits, the banners and the code reader. */
-function repositoriesIn(hits: readonly Hit[], result: Answered, reader: Hit | null): string[] {
+function repositoriesIn(
+  hits: readonly Hit[],
+  result: Answered,
+  reader: CodeLoc | CommitLoc | null,
+): string[] {
   return [
-    ...(reader ? [...hits, reader] : hits).flatMap((hit) =>
-      isReadableHit(hit) ? hit.loc.repo : [],
-    ),
+    ...hits.flatMap((hit) => (isReadableHit(hit) ? hit.loc.repo : [])),
+    ...(reader ? [reader.repo] : []),
     ...(result?.unindexed?.repos ?? []),
     ...(result?.partial ?? []).flatMap((part) => part.repo ?? []),
     ...(result?.resolved ?? []).map((resolved) => resolved.repo),

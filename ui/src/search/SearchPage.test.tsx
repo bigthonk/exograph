@@ -709,9 +709,9 @@ describe('the Search view', () => {
     const router = renderApp(client, '/search?q=beta');
     const field = await screen.findByPlaceholderText('Search notes, code and history');
     await act(() => router.navigate('/search?q=beta'));
-    const list = await screen.findByRole('list', { name: 'Search results' });
+    await screen.findByRole('list', { name: 'Search results' });
     const current = () =>
-      within(list)
+      within(screen.getByRole('list', { name: 'Search results' }))
         .getAllByRole('link')
         .map((link) => link.getAttribute('aria-current'));
     field.focus();
@@ -725,6 +725,8 @@ describe('the Search view', () => {
     await waitFor(() => {
       expect(field).toHaveValue('beta');
     });
+    // The entry gone back to reads its own results.
+    await screen.findByRole('list', { name: 'Search results' });
     expect(current()).toEqual(['true', null]);
     await user.keyboard('{Enter}');
     expect(router.state.location.pathname).toBe('/inspect');
