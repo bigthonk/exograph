@@ -1,15 +1,16 @@
 // The code reader pane of the Search view (design spec 8.2 and 13.15).
 
-import type { Ref } from 'react';
+import { Fragment, type Ref } from 'react';
 import { Link } from 'react-router';
 
-import type { Hit, Loc, ReadArgs } from '../api/generated';
+import type { Hit, Lines, ReadArgs, ReadResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import type { RepositoryNames } from '../atlas/code/names';
 import { codeHref, placeOfLoc } from '../atlas/code/place';
 import { Button } from '../components/Button';
 import { ServerError } from '../components/RetryLater';
 import { LoadingState } from '../components/states';
+import { linesAround, type Around } from './around';
 import { isCodeLoc, isCommitLoc } from './loc';
 
 export function CodeReader({
@@ -24,21 +25,30 @@ export function CodeReader({
   onClose: () => void;
 }) {
   const loc = hit.loc;
-  const args = readerArgs(loc);
-  const read = useToolQuery('read', args);
-  const cited = read.data?.cited_by ?? [];
-  // A diff can grow well beyond its loading indicator. Leave room to scroll to
-  // its start on opening, without a second jump when the answer arrives.
-  const singleLine = isCodeLoc(loc) && loc.lines && loc.lines[0] === loc.lines[1];
-  const reserveSpace = !singleLine && read.loading && !read.data;
+  const match = isCodeLoc(loc) ? loc.lines : undefined;
+  // What is at the match comes first: its outline has the definitions the match is in. The
+  // lines around it are a read of their own, so that the notes listed cite those lines.
+  const read = useToolQuery('read', readerArgs(loc));
+  const outline = read.data?.outline;
+  const around = match && read.data ? linesAround(match, outline ?? []) : null;
+  const wider = useToolQuery('read', around ? readerArgs(loc, around.lines) : null);
+  // A span over the server's size limit comes back shortened, maybe before the match.
+  const tooLong = wider.data?.cut === true;
+  const shown = match && !tooLong ? wider.data : read.data;
+  const failed = read.error ? read : wider.error ? wider : null;
+  const loading = !shown && !failed;
+  const lines = shown ? (linesOf(shown) ?? match) : undefined;
+  const cited = shown?.cited_by ?? [];
 
   return (
+    // The answer can grow well beyond its loading indicator. Leave room to scroll to its
+    // start on opening, without a second jump when it arrives.
     <aside
       ref={ref}
       tabIndex={-1}
       id="code-reader"
       aria-label="Code reader"
-      className={`mt-6 scroll-mt-4 rounded-lg border border-line bg-surface p-4 shadow-sm ${reserveSpace ? 'min-h-dvh' : ''}`}
+      className={`mt-6 scroll-mt-4 rounded-lg border border-line bg-surface p-4 shadow-sm ${loading ? 'min-h-dvh' : ''}`}
     >
       <div className="mb-3 flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -64,16 +74,28 @@ export function CodeReader({
           </Button>
         </div>
       </div>
-      {read.loading && !read.data ? <LoadingState label="Reading the span" /> : null}
-      {read.error ? <ServerError error={read.error} onRetry={read.reload} /> : null}
-      {read.data ? (
+      {loading ? <LoadingState label="Reading the span" /> : null}
+      {failed?.error ? <ServerError error={failed.error} onRetry={failed.reload} /> : null}
+      {shown && match && lines ? (
+        <p className="mb-2 text-sm text-fg-muted">
+          <Shown lines={lines} around={tooLong ? null : around} /> The match is on {spoken(match)}.
+          {tooLong ? ' The lines around it are over the server’s size limit.' : ''}
+        </p>
+      ) : null}
+      {shown ? (
         <pre className="overflow-x-auto rounded-md border border-line bg-surface-2 p-3 font-mono text-mono text-fg">
-          {numberedSpan(read.data.text, spanStart(read.data.loc, loc))}
+          {lines ? <NumberedLines text={shown.text} first={lines[0]} match={match} /> : shown.text}
         </pre>
       ) : null}
-      {read.data ? (
+      {shown ? (
         <>
           <h3 className="mt-4 text-sm font-semibold text-fg-muted">Cited by</h3>
+          {match && lines ? (
+            <p className="mt-1 text-sm text-fg-muted">
+              Notes that cite {lines[0] === lines[1] ? '' : 'any of '}
+              {spoken(lines)}, or the whole file.
+            </p>
+          ) : null}
           {cited.length === 0 ? (
             <p className="mt-2 text-md text-fg-muted">This span has no citing notes.</p>
           ) : (
@@ -100,7 +122,49 @@ export function CodeReader({
   );
 }
 
-function readerArgs(loc: Hit['loc']): ReadArgs | null {
+/** Which lines are shown, and what they are of. */
+function Shown({ lines, around }: { lines: Lines; around: Around | null }) {
+  if (!around) return <>{capital(spoken(lines))}.</>;
+  if (!around.definition) return <>{capital(spoken(lines))} of the file.</>;
+  const { name, lines: all } = around.definition;
+  const whole = lines[0] === all[0] && lines[1] === all[1];
+  return (
+    <>
+      {capital(spoken(lines))}, {whole ? 'all of ' : 'part of '}
+      <span className="font-mono text-mono break-all">{name}</span>
+      {whole ? '.' : ` (${spoken(all)}).`}
+    </>
+  );
+}
+
+function NumberedLines({
+  text,
+  first,
+  match,
+}: {
+  text: string;
+  first: number;
+  match: Lines | undefined;
+}) {
+  // A final newline ends the last line of the span.
+  const lines = text.replace(/\n$/, '').split('\n');
+  return lines.map((line, index) => {
+    const number = first + index;
+    const row = `${String(number).padStart(4, ' ')}  ${line}`;
+    return (
+      <Fragment key={number}>
+        {index > 0 ? '\n' : null}
+        {match && number >= match[0] && number <= match[1] ? (
+          <mark className="inline-block min-w-full rounded-sm bg-mark-bg text-mark-fg">{row}</mark>
+        ) : (
+          row
+        )}
+      </Fragment>
+    );
+  });
+}
+
+function readerArgs(loc: Hit['loc'], lines?: Lines): ReadArgs | null {
   if (isCodeLoc(loc)) {
     // as_of pins the file to the hit. ref names a tracked ref and commit requests a diff.
     const args: ReadArgs = {
@@ -109,7 +173,8 @@ function readerArgs(loc: Hit['loc']): ReadArgs | null {
       as_of: loc.commit,
       verbosity: 'detailed',
     };
-    if (loc.lines) args.lines = loc.lines;
+    const asked = lines ?? loc.lines;
+    if (asked) args.lines = asked;
     return args;
   }
   if (isCommitLoc(loc)) {
@@ -124,18 +189,14 @@ function readerTitle(loc: Hit['loc']): string {
   return 'Code';
 }
 
-function spanStart(answer: Loc, requested: Hit['loc']): number | undefined {
-  if (isCodeLoc(answer) && answer.lines) return answer.lines[0];
-  if (isCodeLoc(requested)) return requested.lines?.[0];
-  return undefined;
+function linesOf(answer: ReadResult): Lines | undefined {
+  return isCodeLoc(answer.loc) ? answer.loc.lines : undefined;
 }
 
-function numberedSpan(text: string, start: number | undefined): string {
-  if (start === undefined) return text;
-  // A final newline ends the last line of the span.
-  return text
-    .replace(/\n$/, '')
-    .split('\n')
-    .map((line, index) => `${String(start + index).padStart(4, ' ')}  ${line}`)
-    .join('\n');
+function spoken([first, last]: Lines): string {
+  return first === last ? `line ${String(first)}` : `lines ${String(first)}–${String(last)}`;
+}
+
+function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }

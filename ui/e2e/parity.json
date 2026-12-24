@@ -298,6 +298,11 @@
     },
     {
       "file": "repositories.e2e.ts",
+      "title": "Search opens a code result at the definition it is in",
+      "areas": ["search", "accessibility"]
+    },
+    {
+      "file": "repositories.e2e.ts",
       "title": "Search brings the code into view past a full page of results",
       "areas": ["search", "keyboard", "accessibility"]
     },

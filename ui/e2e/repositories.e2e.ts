@@ -101,7 +101,61 @@ test('Search opens a code result at the matching line', async ({ page }) => {
     await open(page, alice, `/search?q=made&scope=code&as_of=${commit}`);
     await page.getByRole('link', { name: /README\.md/ }).click();
     const reader = page.getByRole('complementary', { name: 'Code reader' });
-    await expect(reader.locator('pre')).toHaveText('3 A made-up shop.');
+    // Line 3 as it was at that commit, in no definition: the lines near it.
+    await expect(reader.locator('pre')).toHaveText('1 # Tidepool 2 3 A made-up shop.');
+    await expect(reader.locator('mark')).toHaveText('3 A made-up shop.');
+  });
+});
+
+test('Search opens a code result at the definition it is in', async ({ page }) => {
+  const rows = Array.from({ length: 90 }, (_, i) => `    total += ${String(i + 3)};\n`).join('');
+  const long = `// Totals.\npub fn long_total() -> u32 {\n${rows}    total\n}\n`;
+  let commit = '';
+  const root = bareRoot('search-definition', (at) => {
+    commit = addRepository(at, { more: { 'src/long.rs': long } });
+    write(
+      at,
+      'team/platform/pricing.md',
+      `- [rule] Ten items earn the bulk price #stated (unsourced - pricing desk) code://${TIDEPOOL}/${KNOWN.path}#L16@${commit} (2026-12-01)`,
+    );
+  });
+  await serving(root, [ALICE], async (alice) => {
+    const reader = page.getByRole('complementary', { name: 'Code reader' });
+    const code = reader.locator('pre');
+    const hit = page.getByRole('list', { name: 'Search results' }).getByRole('link');
+
+    // The body matched on line 17. The function starts a line above, where the note points.
+    await open(page, alice, '/search?q=items+%3E%3D+10&mode=literal&scope=code');
+    await hit.click();
+    await expect(code).toHaveText(
+      `16 pub fn bulk_discount(items: usize) -> Discount { 17 ${KNOWN.body} 18 Discount { percent } 19 }`,
+    );
+    await expect(reader.locator('mark')).toHaveText(`17 ${KNOWN.body}`);
+    await expect(reader).toContainText('Lines 16–19, all of bulk_discount.');
+    await expect(reader.getByRole('link', { name: /pricing/ })).toBeVisible();
+    await expectAccessible(page, 'the code reader at a definition');
+    await page.screenshot({ path: test.info().outputPath('definition.png') });
+
+    // Of a long function: a part, with the match in sight on a laptop and on a phone.
+    for (const size of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size);
+      for (const [line, shown] of [
+        [2, 'Lines 2–37'],
+        [60, 'Lines 50–85'],
+        [92, 'Lines 82–94'],
+      ] as const) {
+        const text = line === 2 ? 'fn long_total' : `total += ${String(line)};`;
+        await open(page, alice, `/search?q=${encodeURIComponent(text)}&mode=literal&scope=code`);
+        await hit.click();
+        await expect(reader).toContainText(`${shown}, part of long_total (lines 2–94).`);
+        await expect(reader.locator('mark')).toContainText(`${String(line)} `);
+        await expect(reader.locator('mark')).toBeInViewport({ ratio: 0.9 });
+        await expect(reader).toBeFocused();
+      }
+    }
   });
 });
 

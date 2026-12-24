@@ -4,7 +4,7 @@ import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { Hit, NoteLoc, SearchResult } from '../api/generated';
+import type { Hit, NoteLoc, ReadArgs, SearchResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import '../test/views';
 import { SessionProvider } from '../app/session';
@@ -47,11 +47,28 @@ const NOTE: Hit = {
 };
 
 const CODE: Hit = {
-  loc: { repo: 'payments', path: 'src/refund.rs', commit: '3c9d0e1f2a', lines: [40, 42] },
+  loc: { repo: 'payments', path: 'src/refund.rs', commit: '3c9d0e1f2a', lines: [40, 40] },
   scope: 'code',
   score: 0.8,
   text: ['pub fn check_window(days: u32) -> bool {'],
 };
+
+const FILE = { repo: 'payments', path: 'src/refund.rs', commit: '3c9d0e1f2a' };
+const WINDOW_FN = 'pub fn check_window(days: u32) -> bool {\n    days <= 30\n}\n';
+const WINDOW_OUTLINE = [
+  { loc: { ...FILE, lines: [40, 42], symbol: 'check_window' }, kind: 'fn', name: 'check_window' },
+];
+
+/** Answers `read` by the lines asked for. */
+function answerReads(client: ReturnType<typeof fakeClient>, answer: (args: ReadArgs) => unknown) {
+  const call = client.call.bind(client);
+  client.call = (tool, args, options) => {
+    if (tool !== 'read') return call(tool, args, options);
+    client.calls.push({ tool, args });
+    return Promise.resolve(answer(args as ReadArgs) as never);
+  };
+  return client;
+}
 
 function result(hits: Hit[], extra: Partial<SearchResult> = {}): SearchResult {
   return { more: false, hits, vaults: ['eng', 'shared'], ...extra };
@@ -317,37 +334,140 @@ describe('the Search view', () => {
     expect(client.calls.some((c) => c.tool === 'status')).toBe(false);
   });
 
-  it('opens a code hit in the reader pane', async () => {
+  it('opens a code hit at the definition it is in, with the match marked', async () => {
     const user = userEvent.setup();
-    const client = fakeClient({
-      search: result([CODE]),
-      read: {
-        loc: CODE.loc,
-        text: 'pub fn check_window(days: u32) -> bool {\n    days <= 30\n}\n',
-        truncated: false,
-        cited_by: [],
-      },
-    });
-    renderApp(client, '/search?q=window&scope=code');
+    const match: Hit = {
+      ...CODE,
+      loc: { ...FILE, lines: [41, 41], symbol: 'check_window' },
+      text: ['    days <= 30'],
+    };
+    const client = answerReads(fakeClient({ search: result([match]) }), ({ lines }) =>
+      lines?.[0] === 41
+        ? {
+            loc: match.loc,
+            text: '    days <= 30\n',
+            truncated: false,
+            outline: WINDOW_OUTLINE,
+            cited_by: [],
+          }
+        : {
+            loc: { ...FILE, lines: [40, 42] },
+            text: WINDOW_FN,
+            truncated: false,
+            outline: WINDOW_OUTLINE,
+            cited_by: [NOTE.loc],
+          },
+    );
+    renderApp(client, '/search?q=days&scope=code');
     await user.click(await screen.findByRole('link', { name: /src\/refund.rs/i }));
     const pane = await screen.findByRole('complementary', { name: 'Code reader' });
-    expect(await within(pane).findByText(/check_window/)).toBeInTheDocument();
+    expect(await within(pane).findByText(/check_window\(/)).toBeInTheDocument();
     expect(pane.querySelector('pre')?.textContent).toBe(
       '  40  pub fn check_window(days: u32) -> bool {\n  41      days <= 30\n  42  }',
     );
-    expect(within(pane).getByText('This span has no citing notes.')).toBeInTheDocument();
-    const { symbol } = CODE.loc as { symbol?: string };
+    expect([...pane.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual([
+      '  41      days <= 30',
+    ]);
+    expect(pane).toHaveTextContent('Lines 40–42, all of check_window. The match is on line 41.');
+    // The notes are those of the lines shown, not of the match alone.
+    expect(pane).toHaveTextContent('Notes that cite any of lines 40–42, or the whole file.');
+    expect(within(pane).getByRole('link', { name: /refund.md/ })).toBeInTheDocument();
+    expect(within(pane).queryByText('This span has no citing notes.')).not.toBeInTheDocument();
     expect(within(pane).getByRole('link', { name: 'Show on the Atlas' })).toHaveAttribute(
       'href',
-      `/atlas?repo=payments&path=src%2Frefund.rs${symbol ? `&symbol=${symbol}` : ''}`,
+      '/atlas?repo=payments&path=src%2Frefund.rs&symbol=check_window',
     );
-    expect(client.calls.find((call) => call.tool === 'read')?.args).toEqual({
+    const asked = {
       repo: 'payments',
       path: 'src/refund.rs',
       as_of: '3c9d0e1f2a',
-      lines: [40, 42],
       verbosity: 'detailed',
+    };
+    expect(client.calls.filter((call) => call.tool === 'read').map((call) => call.args)).toEqual([
+      { ...asked, lines: [41, 41] },
+      { ...asked, lines: [40, 42] },
+    ]);
+  });
+
+  it('shows the lines near a code hit that is in no definition', async () => {
+    const user = userEvent.setup();
+    const match: Hit = { ...CODE, loc: { ...FILE, lines: [2, 2] }, text: ['use crate::days;'] };
+    // The file ends before the last line asked for.
+    const client = answerReads(fakeClient({ search: result([match]) }), ({ lines }) => ({
+      loc: lines?.[0] === 2 ? match.loc : { ...FILE, lines: [1, 3] },
+      text: lines?.[0] === 2 ? 'use crate::days;\n' : '//! Refunds.\nuse crate::days;\n\n',
+      truncated: false,
+      outline: [],
+      cited_by: [],
+    }));
+    renderApp(client, '/search?q=days&scope=code');
+    await user.click(await screen.findByRole('link', { name: /src\/refund.rs/i }));
+    const pane = await screen.findByRole('complementary', { name: 'Code reader' });
+    expect(await within(pane).findByText(/Refunds/)).toBeInTheDocument();
+    expect(pane.querySelector('pre')?.textContent).toBe(
+      '   1  //! Refunds.\n   2  use crate::days;\n   3  ',
+    );
+    expect(pane).toHaveTextContent('Lines 1–3 of the file. The match is on line 2.');
+    expect(within(pane).getByText('This span has no citing notes.')).toBeInTheDocument();
+    expect(client.calls.at(-1)?.args).toMatchObject({ lines: [1, 12] });
+  });
+
+  it('keeps to the matching line when what is around it is over the size limit', async () => {
+    const user = userEvent.setup();
+    const client = answerReads(fakeClient({ search: result([CODE]) }), ({ lines }) =>
+      lines?.[0] === 40
+        ? { loc: CODE.loc, text: 'let found = 1;\n', truncated: false, outline: [], cited_by: [] }
+        : { loc: { ...FILE, lines: [30, 50] }, text: 'let huge = "', truncated: false, cut: true },
+    );
+    renderApp(client, '/search?q=window&scope=code');
+    await user.click(await screen.findByRole('link', { name: /src\/refund.rs/i }));
+    const pane = await screen.findByRole('complementary', { name: 'Code reader' });
+    expect(await within(pane).findByText(/over the server’s size limit/)).toBeInTheDocument();
+    expect(pane.querySelector('pre')?.textContent).toBe('  40  let found = 1;');
+    expect(pane).toHaveTextContent('Line 40. The match is on line 40.');
+    expect(pane).toHaveTextContent('Notes that cite line 40, or the whole file.');
+  });
+
+  it('says nothing of the code until its lines are read, and asks again after a failure', async () => {
+    const user = userEvent.setup();
+    let fail!: (error: ApiError) => void;
+    let around: Promise<unknown> = new Promise((_, reject) => {
+      fail = reject;
     });
+    const client = answerReads(fakeClient({ search: result([CODE]) }), ({ lines }) =>
+      lines?.[1] === 40
+        ? {
+            loc: CODE.loc,
+            text: 'pub fn check_window(days: u32) -> bool {\n',
+            truncated: false,
+            outline: WINDOW_OUTLINE,
+            cited_by: [],
+          }
+        : around,
+    );
+    renderApp(client, '/search?q=window&scope=code');
+    await user.click(await screen.findByRole('link', { name: /src\/refund.rs/i }));
+    const pane = await screen.findByRole('complementary', { name: 'Code reader' });
+    await waitFor(() => {
+      expect(client.calls.filter((call) => call.tool === 'read')).toHaveLength(2);
+    });
+    expect(within(pane).getByText('Reading the span')).toBeInTheDocument();
+    expect(within(pane).queryByText('Cited by')).not.toBeInTheDocument();
+
+    act(() => {
+      fail(new ApiError(500, 'internal', 'the mirror is busy'));
+    });
+    expect(await within(pane).findByRole('alert')).toHaveTextContent('the mirror is busy');
+    expect(within(pane).queryByText('Reading the span')).not.toBeInTheDocument();
+    around = Promise.resolve({
+      loc: { ...FILE, lines: [40, 42] },
+      text: WINDOW_FN,
+      truncated: false,
+      cited_by: [],
+    });
+    await user.click(within(pane).getByRole('button', { name: 'Try again' }));
+    expect(await within(pane).findByText(/days <= 30/)).toBeInTheDocument();
+    expect(within(pane).queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('returns to the diff hit when the same commit also matched by message', async () => {

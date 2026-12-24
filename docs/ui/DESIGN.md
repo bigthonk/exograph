@@ -975,9 +975,22 @@ Empty query with no facets lists nothing and shows the empty state in
 section 9.
 
 Enter on a hit opens `/inspect` for a note line, or a code reader pane for
-a code hit (`read` with the hit's location). The code reader is a panel of
-the Search view: path, commit, verbatim span, and notes that cite it
-(`read` at `detailed`, `cited_by`).
+a code hit. The code reader is a panel of the Search view: path, commit,
+verbatim span, and notes that cite it (`read` at `detailed`, `cited_by`).
+
+A code hit is one line, which its row already shows. The reader shows the
+code around it, with the matching line marked:
+
+- the innermost definition of more than one line that holds the match, from
+  the `outline` of a `read` of the hit's location
+- of a definition over 36 lines, at most 36 of them, from 10 lines above the
+  match or from its start
+- outside every definition, 10 lines on each side
+
+A line above the code says which lines these are, of what, and where the
+match is. "Cited by" names the same lines: their notes come from the `read`
+of those lines. If the server shortens that answer to its size limit, the
+reader shows the matching line alone and says so. A commit hit shows its diff.
 
 ### 8.3 Line-level provenance inspector
 
@@ -1930,11 +1943,14 @@ Searched:
 +--------+----------------------------------------------------------+
 | Search | payments/src/refund.rs   commit 3c9d0e1f2a               |
 |        |                                                          |
+|        | Lines 40–42, all of check_window.                        |
+|        | The match is on line 41.                                 |
 |        |  40  pub fn check_window(days: u32) -> bool {            |
-|        |  41      days <= 30                                      |
+|        |  41      days <= 30                            (marked)  |
 |        |  42  }                                                   |
 |        |                                                          |
 |        | Cited by                                                 |
+|        | Notes that cite any of lines 40–42, or the whole file.   |
 |        |   Refund window   team/platform   stated                 |
 +--------+----------------------------------------------------------+
 ```
