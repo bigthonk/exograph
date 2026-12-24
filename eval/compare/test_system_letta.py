@@ -576,8 +576,8 @@ def reader(question, found):
 class Scoring(Case):
     """run.py over the fixture questions, from the Letta results to the stored, scored rows."""
 
-    def rows(self, answerer):
-        with mock.patch.object(agent, "_key", lambda: "none"), mock.patch.object(agent, "_post", scripted(answerer)), \
+    def rows(self, answerer, post=None):
+        with mock.patch.object(agent, "_key", lambda: "none"), mock.patch.object(agent, "_post", post or scripted(answerer)), \
                 mock.patch.object(sys, "argv", ["run.py", self.dir, "letta"]), contextlib.redirect_stdout(io.StringIO()), \
                 warnings.catch_warnings():
             warnings.simplefilter("ignore", ResourceWarning)  # run.py leaves its files to the collector
@@ -617,20 +617,42 @@ class Scoring(Case):
             (lambda: self.write(system_letta.STATE, json.dumps(dict(state, url="http://127.0.0.1:9"))),
              "no Letta server answers", "127.0.0.1:9"),
             (lambda: os.rename(org, org + ".away"), "cannot read the run directory", self.dir),
+            (lambda: self.write(system_letta.STATE, json.dumps(dict(state, url="http://localhost:1/private path"))),
+             "no Letta server answers", "private path"),
+            (lambda: self.write(system_letta.STATE, json.dumps(dict(state, url=raw_server(b"ERROR /srv/raw.py\r\n")))),
+             "no Letta server answers", "/srv/raw.py"),
+            (lambda: self.write(system_letta.STATE, json.dumps(dict(state, agents="/srv/odd"))),
+             r"could not start \(AttributeError\)", None),
             (body("/srv/secret/path.py"), "Letta answered HTTP 418", "/srv/secret"),
         ]
+
+        def raw_server(answer):  # speaks no HTTP
+            s = socket.create_server(("127.0.0.1", 0))
+            self.addCleanup(s.close)
+
+            def serve():
+                while True:
+                    try:
+                        c, _ = s.accept()
+                    except OSError:
+                        return
+                    with c:
+                        c.recv(65536)
+                        c.sendall(answer)
+            threading.Thread(target=serve, daemon=True).start()
+            return "http://127.0.0.1:%d" % s.getsockname()[1]
         for spoil, reason, private in cases:
             with self.subTest(reason=reason):
-                asked, err = [], io.StringIO()
+                err, post = io.StringIO(), mock.Mock(side_effect=AssertionError("a model was called"))
                 spoil()
                 with contextlib.redirect_stderr(err):
-                    rows = self.rows(lambda q, found: asked.append(q))
-                self.assertEqual(asked, [])
+                    rows = self.rows(reader, post)
+                self.assertEqual(post.call_count, 0)
                 self.assertEqual([(r["exact"], r["turns"]) for r in rows], [(0, 0)] * len(QUESTIONS))
                 for r in rows:
                     self.assertRegex(r["stop"], "^harness_error: .*" + reason)
-                    self.assertNotIn(private, json.dumps(r))
-                self.assertIn(private, err.getvalue())
+                    self.assertNotIn(private or "/srv", json.dumps(r))
+                self.assertIn(private or "", err.getvalue())
                 self.write(system_letta.STATE, json.dumps(state))
                 if os.path.exists(org + ".away"):
                     os.rename(org + ".away", org)
@@ -650,8 +672,22 @@ class Scoring(Case):
         self.seed()
         letta = self.open("ana")
         with mock.patch.object(self.server, "answer", lambda *a: (422, {"detail": "bad start_datetime"})):
-            with self.assertRaisesRegex(LettaError, "HTTP 422.*bad start_datetime"):
+            with self.assertRaisesRegex(LettaError, "HTTP 422.*bad start_datetime") as got:
                 letta.call("archival_memory_search", {"query": "Tern", "start_datetime": "soon"})
+        self.assertEqual(got.exception.status, 422)
+
+    def test_a_malformed_password_file_never_reaches_a_result(self):
+        self.seed()
+        for raw in (b"secret-token\nsecond-line", b"secret-token\x00", "secret-tok\u00e9n".encode(), b"secret-\xff"):
+            with self.subTest(raw=raw):
+                with open(self.pw, "wb") as f:
+                    f.write(raw)
+                post, err = mock.Mock(), io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rows = self.rows(reader, post)
+                self.assertEqual(post.call_count, 0)
+                self.assertNotIn("secret", json.dumps(rows) + err.getvalue())
+                self.assertTrue(all("the Letta password file" in r["stop"] for r in rows))
 
 
 if __name__ == "__main__":

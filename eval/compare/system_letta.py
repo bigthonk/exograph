@@ -36,7 +36,7 @@ Settings (run dir settings.json, optional):
   letta_password_file   file holding LETTA_SERVER_PASSWORD, for a server run with --secure
   letta_allow_hosts     list of hosts, for a server that is not on this machine
 """
-import hashlib, json, os, sys, urllib.error, urllib.parse, urllib.request
+import hashlib, http.client, json, os, sys, urllib.error, urllib.parse, urllib.request
 import reach
 
 SYSTEM_NAME = "letta"
@@ -80,6 +80,10 @@ class Client:
                     self.password = f.read().strip()
             except OSError as e:
                 raise LettaError("cannot read the Letta password file: %s" % e.strerror)
+            except ValueError:
+                raise LettaError("the Letta password file is not text") from None
+            if not (self.password.isascii() and self.password.isprintable()):
+                raise LettaError("the Letta password file must hold one line of plain ASCII")
 
     def request(self, method, path, body=None, query=None):
         url = self.url + path + ("?" + urllib.parse.urlencode(query, doseq=True) if query else "")
@@ -97,7 +101,7 @@ class Client:
             if not 400 <= e.code < 500:  # may quote the server's own files; a 4xx says what to change
                 text = "see the Letta server's log"
             raise LettaError("Letta answered HTTP %d" % e.code, "%s %s: %s" % (method, path, text), e.code)
-        except OSError as e:  # URLError, a refused or dropped connection, a timeout
+        except (OSError, http.client.HTTPException, ValueError) as e:  # not there, not HTTP, or no usable address
             raise LettaError("no Letta server answers; docs/landscape/tools/letta-eligibility.md says how to start one",
                              "%s: %s" % (self.url, getattr(e, "reason", e)))
         try:
@@ -163,6 +167,8 @@ class Letta:
         except OSError as e:  # its text names the file
             print("letta: %s" % e, file=sys.stderr, flush=True)
             raise LettaError("cannot read the run directory (%s)" % e.strerror) from None
+        except Exception as e:  # its text may hold anything, so only its kind is told
+            raise LettaError("the Letta adapter could not start (%s)" % type(e).__name__) from None
 
     def _open(self, user, cfg):
         run_dir = cfg["run_dir"]
@@ -211,7 +217,7 @@ class Letta:
         except LettaError as e:
             if e.status is None:
                 raise
-            raise LettaError(e.full()) from e  # the agent sees what was wrong with its call, as any client would
+            raise LettaError(e.full(), status=e.status) from e  # the agent sees what was wrong with its call, as any client would
         return json.dumps(found["results"], ensure_ascii=False)
 
     def close(self):
