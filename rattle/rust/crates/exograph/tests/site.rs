@@ -1,8 +1,9 @@
 //! The project website in `site/`, checked as files: what it shows is what the program
 //! writes, every link leads somewhere, it can reach nothing but its own files, and it stays
-//! light. No network and no browser. `site/demo/` and `site/scenarios/` have their own
-//! owners and their own checks; here each only has to exist and be linked from the landing
-//! page, and the repository's README has to say how a visitor reaches it.
+//! light. No network and no browser. `site/demo/`, `site/scenarios/` and `site/building/`
+//! have their own checks; here each has to exist and be linked from the landing page, and
+//! the repository's README has to say how a visitor reaches it. The quotations from commits
+//! in `site/building/` are compared with this repository's history.
 #![cfg(unix)]
 
 mod common;
@@ -335,7 +336,7 @@ fn the_first_prompt_names_exograph() {
     assert!(said[0].starts_with(" in Exograph: "), "{}", said[0]);
 }
 
-/// Check whole files and section IDs. Only the stories are linked from the homepage.
+/// Check whole files and section IDs. The stories are linked from the homepage.
 /// The standalone demo remains available from the repository.
 #[test]
 fn every_link_leads_somewhere() {
@@ -474,9 +475,14 @@ const GUIDES: [&str; 3] = ["README.md", "docs/GUIDE.md", "demo/README.md"];
 /// names the file, so that it also opens from a copy on disk, where a link to a folder
 /// shows the folder's listing. The links to the demo are older and name the folder; the
 /// original's `tests/site.rs` asks for one of that form.
-const PAGES: [(&str, &str, &str); 2] = [
+const PAGES: [(&str, &str, &str); 3] = [
     ("demo", "demo/", "the demo that needs no install"),
     ("scenarios", "scenarios/index.html", "the decision stories"),
+    (
+        "building",
+        "building/index.html",
+        "the story of a real correction",
+    ),
 ];
 
 /// The targets of the links in Markdown prose, and the texts of its code spans. A link is
@@ -561,12 +567,11 @@ fn the_links_of_the_readme_and_the_guides_lead_somewhere() {
     }
 }
 
-/// Most visitors arrive at the repository's README, not at this site. It offers the browser
-/// demo and the decision stories only as they can be reached, in its opening lines or in a
-/// section that those link to. While `site/README.md` says that nothing is deployed, that
-/// is `site/demo/index.html` and `site/scenarios/index.html` in a copy of the repository,
-/// each as a code span or as the target of a link. Once the site is served, it is a link to
-/// `demo/` and one to `scenarios/` there, and the README no longer says that a page is not
+/// Most visitors arrive at the repository's README, not at this site. It offers the pages
+/// of `PAGES` only as they can be reached, in its opening lines or in a section that those
+/// link to. While `site/README.md` says that nothing is deployed, that is
+/// `site/demo/index.html` and so on in a copy of the repository, each as a code span or as
+/// the target of a link. Once the site is served, it is a link to the folder of each there, and the README no longer says that a page is not
 /// hosted. `links_and_code` says what a link is. What the sentences around a path or a
 /// link say, and markup that would hide them, are not looked for.
 #[test]
@@ -612,6 +617,105 @@ fn the_readme_leads_to_the_demo_and_the_stories_as_they_can_be_reached() {
                  \"{stale}\""
             );
         }
+    }
+}
+
+/// What git prints for `args` in this repository, or `None` if it has no such object.
+fn from_history(args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root())
+        .args(args)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8(out.stdout).unwrap())
+}
+
+fn folded(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `site/building/` tells a true story. Its quotations from a file are whole lines of the
+/// commit they link to, and each commit in its list of review rounds says that the round
+/// had no blocker. This needs the history, which CI has: elsewhere, a source archive or a
+/// shallow clone skips it. The quotations from a pull request are in no commit and are not
+/// checked, nor is what the page says around the quotations.
+#[test]
+fn the_real_story_quotes_the_history() {
+    let html = read("site/building/index.html");
+    let mut pinned = 0;
+    let mut from_pull = 0;
+    for quote in html.split("<blockquote cite=\"").skip(1) {
+        let (cite, rest) = quote.split_once("\">").unwrap();
+        let quoted = words(&rest[..rest.find("</blockquote>").unwrap()].replace("</p>", " "));
+        let link = cite.strip_prefix(REPO).unwrap();
+        let Some(place) = link.strip_prefix("/blob/") else {
+            assert_eq!(link, "/pull/497", "a quotation from elsewhere");
+            from_pull += 1;
+            continue;
+        };
+        let (commit, file) = place.split_once('/').unwrap();
+        let (file, lines) = file.split_once("#L").unwrap();
+        let (first, last) = lines.split_once("-L").unwrap();
+        let (first, last): (usize, usize) = (first.parse().unwrap(), last.parse().unwrap());
+        let Some(text) = from_history(&["show", &format!("{commit}:{file}")]) else {
+            assert!(std::env::var_os("CI").is_none(), "no {commit} in CI");
+            eprintln!("skipped: this copy has no commit {commit}");
+            return;
+        };
+        let lines: Vec<&str> = text.lines().take(last).skip(first - 1).collect();
+        assert_eq!(quoted, folded(&lines.join(" ")), "{cite}");
+        pinned += 1;
+    }
+    assert_eq!((pinned, from_pull), (2, 2), "quotations on the page");
+
+    let list = html.split_once("<ul class=\"rounds\">").unwrap().1;
+    let list = &list[..list.find("</ul>").unwrap()];
+    let rounds: Vec<(String, String)> = list
+        .split("<a href=\"")
+        .skip(1)
+        .map(|item| {
+            let (link, rest) = item.split_once("\">").unwrap();
+            let name = &rest[..rest.find(" ↗</a>").unwrap()];
+            (name.to_string(), link.replace(REPO, ""))
+        })
+        .collect();
+    let spelled = [
+        "thirty-sixth",
+        "thirty-seventh",
+        "thirty-eighth",
+        "thirty-ninth",
+        "fortieth",
+        "forty-first",
+        "forty-second",
+        "forty-third",
+        "forty-fourth",
+        "forty-fifth",
+        "forty-sixth",
+        "forty-seventh",
+    ];
+    assert_eq!(rounds.len(), spelled.len() + 1);
+    for (n, (name, link)) in rounds.iter().enumerate() {
+        assert_eq!(*name, format!("Round {}", 36 + n));
+        let Some(nth) = spelled.get(n) else {
+            assert_eq!(link, "/pull/497", "{name}");
+            continue;
+        };
+        let commit = link.strip_prefix("/commit/").unwrap();
+        let message = from_history(&["show", "-s", "--format=%B", commit])
+            .unwrap_or_else(|| panic!("no commit {commit}"));
+        let said = folded(&message);
+        let round = format!("From the {nth} Codex review of this branch, ");
+        let (_, found) = said
+            .split_once(&round)
+            .unwrap_or_else(|| panic!("{commit} answers another round than {name}"));
+        assert!(
+            found.starts_with("which found no blocker")
+                || found.starts_with("the first without a blocker"),
+            "{name}: {found}"
+        );
     }
 }
 

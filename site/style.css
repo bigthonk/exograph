@@ -783,6 +783,16 @@ caption {
 .today {
   max-width: 44ch;
 }
+.made {
+  margin-top: 6px;
+}
+.made a {
+  display: inline-flex;
+  align-items: center;
+  gap: .4em;
+  min-height: 44px;
+  font-weight: 600;
+}
 .mission-link {
   font-size: 1rem;
   font-weight: 600;
