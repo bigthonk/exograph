@@ -98,7 +98,7 @@ export function SignIn({
  * server runs: one that was answered shows its error.
  */
 export function Unreachable({ error, onRetry }: { error: Error; onRetry: () => void }) {
-  const answered = error instanceof ApiError && error.code !== 'network';
+  const answered = error instanceof ApiError && error.status > 0;
   const config = answered ? error.configProblem : undefined;
   return (
     <Centered>

@@ -6,7 +6,8 @@
 // gliding (spec 10). Nothing is retried without the person.
 //
 // `ServerError` picks this for a 429 or 503 and the shared ErrorState for anything else,
-// so a view (inspector, atlas, search) can show any failed call with one component.
+// so a view (inspector, atlas, search) can show any failed call with one component. The
+// one 503 it leaves to ErrorState is that of a server that cannot read its config.
 
 import { useId } from 'react';
 
