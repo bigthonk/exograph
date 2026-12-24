@@ -501,3 +501,44 @@ fn word_characters_agree_at_every_code_point() {
     }
     assert_eq!(words, 63 + table);
 }
+
+/// The rule of a note's path and of its names, on a table and on every text of up to six
+/// pieces that matter to it, so that no order of them is missed.
+#[test]
+#[unconfined]
+fn note_paths_and_names_are_the_twins() {
+    let mut cases: Vec<String> = Vec::new();
+    for text in [
+        "a.md", "a/b.md", "a/.b.md", ".md", "..md", "a/.md", "sources/x y.md", "\u{e4}/\u{f6}.md", " a.md", " /a.md", "a .md",
+        "-a.md", "a\tb.md", "a\nb.md", "\u{202E}a.md", "CON.md", "a.md/b.md", "a../b.md", "", "a", "a.txt", "a.MD", "a.md ",
+        "/a.md", "a//b.md", "./a.md", "../a.md", "a/../b.md", "a/./b.md", ".git/a.md", "a/.cache/b.md", "a\\b.md", "a\\b/c.md",
+        "\\a.md", "a\0.md", "a\0/b.md", "a/", "a.md/", "/",
+    ] {
+        cases.push(text.to_string());
+    }
+    let pieces = ["/", ".", "\\", "\0", " ", "a", ".md"];
+    let mut last: Vec<String> = vec![String::new()];
+    for _ in 0..6 {
+        let mut next: Vec<String> = Vec::new();
+        for text in &last {
+            for piece in pieces {
+                next.push(format!("{text}{piece}"));
+            }
+        }
+        cases.extend(next.iter().cloned());
+        last = next;
+    }
+    let (mut paths, mut files, mut folders) = (0, 0, 0);
+    for text in &cases {
+        let path = crate::path::is_note_path(text.as_bytes());
+        let file = crate::path::is_file_name(text.as_bytes());
+        let folder = crate::path::is_folder_name(text.as_bytes());
+        assert_eq!(path, exo_vault::path::is_note_path(text), "{text:?}");
+        assert_eq!(file, exo_vault::path::is_file_name(text), "{text:?}");
+        assert_eq!(folder, exo_vault::path::is_folder_name(text), "{text:?}");
+        paths += path as u32;
+        files += file as u32;
+        folders += folder as u32;
+    }
+    assert!(cases.len() > 130_000 && files > 100 && paths > files && folders > 100, "{paths} {files} {folders}");
+}

@@ -251,6 +251,10 @@ Deliberate, all of them:
    limits, in place of `BufReader::read_until` and `Read::take`.
 10. **`appends_at_end`, `Plan` and the property functions are new.** The reference has no
     such split; `plan` plus the edge in `append.rs` is its `append_impl`, in its order.
+11. **The walk leaves out a name with a backslash** and counts it in `Walk::unreadable`,
+    a folder once (contract row 107). It asks `exo_vault::path`, which the lookup of a
+    note's name asks too; `tests/names.rs` holds the walk, that rule and
+    `check_note_path` against each other on a disk. The reference takes the file.
 
 Sibling crates: nothing was changed in them, and no bug was found in them. One missing
 piece, worked around here: `exo_access` has no way to build an `Identity` from a name

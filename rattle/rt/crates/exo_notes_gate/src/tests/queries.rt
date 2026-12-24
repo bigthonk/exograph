@@ -5,7 +5,7 @@ use super::*;
 use crate::citing::{notes_citing, notes_citing_repos};
 use crate::glob::PathGlob;
 use crate::msg::trim;
-use crate::names::{is_note_path, named};
+use crate::names::named;
 use crate::readset::{anchors, read_set};
 
 /// A place of this crate as the twin's `NoteLoc` reads.
@@ -72,13 +72,7 @@ fn globs_are_the_twins() {
 #[test]
 #[unconfined]
 #[partial]
-fn names_paths_and_trims_are_the_twins() {
-    for path in [
-        "a.md", "a/b.md", "a/.b.md", "sources/x y.md", "\u{e4}/\u{f6}.md", "", "a", "a.txt", "/a.md", "a//b.md",
-        "./a.md", "a/../b.md", ".git/a.md", "a/.cache/b.md", "a\\b.md", "a\0.md", "a/", ".md", "..md", "a/..md",
-    ] {
-        assert_eq!(is_note_path(path.as_bytes()), exo_notes::names::is_note_path(path), "{path:?}");
-    }
+fn trims_are_the_twins() {
     for s in [
         "", " ", "  a  ", "\t\na b\r\n", "\u{a0}x\u{3000}", "\u{85}\u{1680}y\u{2000}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}",
         "\u{200b}z\u{200b}", "\u{180e}w", "a\u{a0}", "\u{feff}v",
@@ -144,6 +138,8 @@ fn names_to_ask(all: &exo_notes_rt::rows::Index) -> Vec<String> {
         out.push(title.clone());
         out.push(title.to_uppercase());
         out.push(format!(" \t{title}\u{a0}"));
+        out.push(format!(" {path}\n"));
+        out.push(path.replace('/', "\\"));
     }
     out.sort();
     out.dedup();
@@ -194,6 +190,69 @@ fn named_is_the_twins() {
         }
     }
     assert!(ok > 50 && titles > 0 && vaults > 0 && oversize > 0, "{ok} {titles} {vaults} {oversize}");
+}
+
+/// A name is looked for as it was given before the white space around it is taken off:
+/// notes and one over the size limit whose names differ in that alone.
+#[test]
+#[unconfined]
+#[partial]
+fn a_name_with_white_space_is_the_file_of_that_name_first() {
+    let config = config();
+    let mut world = exo_notes::build::World::new(&config);
+    let paths = [
+        "a.md", " a.md", "a .md", "\ta.md", " d/a.md", "d/a.md", "d/ a.md", "only.md", " odd.md", "\u{a0}wide.md", "big.md",
+    ];
+    for (i, path) in paths.iter().enumerate() {
+        world.set_note("person/alex", path, format!("# T{i}\n").into_bytes()).unwrap();
+    }
+    // Without a heading a note's title is its file's name, white space included.
+    for path in ["lone.md", "e/ lone.md"] {
+        world.set_note("person/alex", path, b"Text\n".to_vec()).unwrap();
+    }
+    world.set_oversize("person/alex", " big.md").unwrap();
+    world.set_note("org", "odd.md", b"# Shared".to_vec()).unwrap();
+    let index = world.index().unwrap();
+    let bytes = exo_notes::codec::encode(&index);
+    let docs: Vec<(String, String, Vec<u8>)> = Vec::new();
+    let snapshot = twin_snapshot(&bytes, &docs);
+    let (reach_rs, reach_rt) = reaches("person:alex");
+    let rs = RsGate::new(&snapshot, &reach_rs);
+    let gate = gate_of(&bytes, &reach_rt);
+    let mut asked: Vec<(String, Option<&str>)> = Vec::new();
+    for path in paths {
+        asked.push((path.to_string(), Some(path)));
+        asked.push((path.trim_end_matches(".md").to_string(), Some(path)));
+    }
+    asked.push((" only.md ".to_string(), Some("only.md")));
+    asked.push(("\tonly".to_string(), Some("only.md")));
+    asked.push((" T7 ".to_string(), Some("only.md")));
+    asked.push((" lone".to_string(), Some("e/ lone.md")));
+    asked.push((" LONE".to_string(), Some("e/ lone.md")));
+    asked.push(("lone".to_string(), Some("lone.md")));
+    asked.push(("lone ".to_string(), Some("lone.md")));
+    asked.push((" big.md".to_string(), None));
+    asked.push((" big".to_string(), None));
+    asked.push((" none.md".to_string(), None));
+    asked.push(("only\\a.md".to_string(), None));
+    for (name, wanted) in &asked {
+        for vault in [Some("person/alex"), None] {
+            match (named(&gate, vault.map(|v| v.as_bytes()), name.as_bytes()), exo_notes::names::named(&rs, vault, name)) {
+                (Ok(n), Ok(n_rs)) => {
+                    assert_eq!(place(&gate, n), place_rs(&n_rs), "{vault:?} {name:?}");
+                    assert_eq!(Some(n_rs.path()), *wanted, "{vault:?} {name:?}");
+                }
+                (Err(e), Err(e_rs)) => {
+                    assert_eq!(error_text(&e), error_text_rs(&e_rs), "{vault:?} {name:?}");
+                    assert_eq!(*wanted, None, "{vault:?} {name:?}");
+                    let message = text(e.message());
+                    assert_eq!(message.contains("larger than"), name.starts_with(" big"), "{message}");
+                    assert_eq!(message.contains("backslash"), name.contains('\\'), "{message}");
+                }
+                _ => panic!("{vault:?} {name:?}: one finds a note, the other does not"),
+            }
+        }
+    }
 }
 
 /// The messages quote a name as the twin's do, for every character there is, in names of

@@ -438,6 +438,144 @@ fn a_session_sees_the_vault_as_it_is_now() {
     assert_eq!(status.pointer("/totals/behind").and_then(Value::as_u64), Some(2));
 }
 
+/// Files of a vault whose names are odd, each with whether it is a note. Those of a pair
+/// differ only in white space around the name.
+const ODD_NAMES: &[(&str, bool)] = &[
+    ("m\\copy.md", false),
+    ("sub/m\\copy.md", false),
+    ("back\\folder/n.md", false),
+    ("pair.md", true),
+    (" pair.md", true),
+    ("pair .md", true),
+    ("\tpair.md", true),
+    ("sub/pair.md", true),
+    (" sub/pair.md", true),
+    ("sub/ pair.md", true),
+    ("\u{a0}nbsp.md", true),
+    ("line\nfeed.md", true),
+    ("bidi\u{202E}.md", true),
+    ("-dash.md", true),
+    ("CON.md", true),
+    (".hidden.md", true),
+    (".md", true),
+];
+
+/// What `search` gives, `read` and `links` open: by its path, by its path without `.md`
+/// and by one of its lines. What is left out is counted. `synced`: from the index that
+/// `sync` wrote, or from one built in memory.
+fn every_hit_opens(what: &str, sync_first: bool) {
+    let root = testkit::root(what);
+    let vault = root.dir.join("vaults/person/alex");
+    let mut names: Vec<(String, bool)> = ODD_NAMES.iter().map(|(name, note)| (name.to_string(), *note)).collect();
+    names.push((format!("{}.md", "x".repeat(252)), true));
+    names.push((format!("{0}/{0}/{0}/{0}/{0}/n.md", "y".repeat(250)), true));
+    for (i, (name, _)) in names.iter().enumerate() {
+        let path = vault.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("- [decision] The apple cart opens at {i} #stated (2026-12-01)\n")).unwrap();
+    }
+    let config = Config::load(&root.dir).unwrap();
+    if sync_first {
+        let report = sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+        assert_eq!((report.vault.notes, report.vault.skipped_unreadable), (names.len() as u64 - 2, 3));
+    }
+    let object = |fields: &[(&str, &str)]| {
+        let mut out = Map::new();
+        for (key, value) in fields {
+            out.insert(*key, *value);
+        }
+        exo_json::to_string(&Value::Object(out))
+    };
+    let mut expected: Vec<&str> = names.iter().filter(|(_, note)| *note).map(|(name, _)| name.as_str()).collect();
+    expected.sort();
+    for mode in ["words", "regex"] {
+        let args = format!(r#"{{"query":"apple cart","mode":"{mode}","scope":["notes"],"verbosity":"detailed","limit":100}}"#);
+        let found = ask(&root, "search", &args).unwrap();
+        let mut hits: Vec<(String, String)> = Vec::new();
+        for hit in found.get("hits").and_then(Value::as_array).unwrap() {
+            hits.push((text(hit, "/loc/note"), text(hit, "/loc/line_id")));
+        }
+        hits.sort();
+        assert_eq!(hits.iter().map(|(note, _)| note.as_str()).collect::<Vec<_>>(), expected, "{mode}");
+        for (note, line) in &hits {
+            let i = names.iter().position(|(name, _)| name == note).unwrap();
+            for asked in [note.as_str(), note.strip_suffix(".md").unwrap()] {
+                if asked.is_empty() {
+                    continue;
+                }
+                let read = ask(&root, "read", &object(&[("vault", "person/alex"), ("note", asked)])).unwrap();
+                assert_eq!(text(&read, "/loc/note"), *note, "read {asked:?}");
+                assert!(text(&read, "/text").contains(&format!("opens at {i} ")), "read {asked:?}");
+            }
+            // In every vault, too, and as the note a line is of.
+            let read = ask(&root, "read", &object(&[("note", note)])).unwrap();
+            assert_eq!(text(&read, "/loc/note"), *note);
+            let links = ask(&root, "links", &object(&[("vault", "person/alex"), ("note", note), ("line_id", line)]));
+            assert!(links.is_ok(), "links {note:?}: {links:?}");
+        }
+    }
+    let status = ask(&root, "status", "{}").unwrap();
+    // The root has a note of its own.
+    assert_eq!(status.pointer("/vault/notes").and_then(Value::as_u64), Some(expected.len() as u64 + 1));
+    assert_eq!(status.pointer("/vault/skipped/unreadable").and_then(Value::as_u64), Some(3));
+    // Only the caller's vaults are counted.
+    let other = ask_as(&root, "person:blake", "status", "{}").unwrap();
+    assert_eq!(other.pointer("/vault/skipped/unreadable").and_then(Value::as_u64), Some(0));
+    for name in ["m\\copy.md", "m\\copy", "sub/m\\copy.md", "back\\folder/n.md", "no\\such.md"] {
+        for tool in ["read", "links"] {
+            let e = ask(&root, tool, &object(&[("vault", "person/alex"), ("note", name)])).unwrap_err();
+            assert_eq!(e.code, "not_found", "{tool} {name:?}");
+            assert!(e.message.contains("a file or folder with a backslash in its name is not indexed or served"), "{}", e.message);
+        }
+    }
+    let e = ask(&root, "read", r#"{"vault":"person/alex","note":"nosuch.md"}"#).unwrap_err();
+    assert!(!e.message.contains("backslash"), "{}", e.message);
+    // The web UI's routes read the same index.
+    let atlas = exo_json::to_string(&call(&mut Tools::new(), &root, "graph", r#"{"vault":"person/alex"}"#).unwrap());
+    let review = exo_json::to_string(&call(&mut Tools::new(), &root, "review", "{}").unwrap());
+    for answer in [&atlas, &review] {
+        assert!(!answer.contains("copy"), "{answer}");
+    }
+    assert!(atlas.contains("CON.md"), "{atlas}");
+}
+
+#[test]
+fn every_note_a_search_finds_can_be_opened() {
+    every_hit_opens("names", false);
+}
+
+#[test]
+fn every_note_a_search_finds_can_be_opened_after_a_sync() {
+    every_hit_opens("names-synced", true);
+}
+
+/// White space around a name that no file has is still taken off.
+#[test]
+fn a_name_with_white_space_around_it_still_means_the_note() {
+    let root = testkit::root("spaces");
+    for asked in ["  decisions/ledger.md ", "\\tdecisions/ledger", " Ledger\\n"] {
+        let read = ask(&root, "read", &format!(r#"{{"note":"{asked}"}}"#)).unwrap();
+        assert_eq!(text(&read, "/loc/note"), "decisions/ledger.md", "{asked:?}");
+    }
+}
+
+/// An index of a build before the walk left such names out holds them, and its stamp
+/// names the same files: it is not used.
+#[test]
+fn an_index_of_the_earlier_walk_is_not_used() {
+    let (root, config) = synced("earlier-walk");
+    let path = store::vault_stamp_path(&root.dir);
+    let stamp = std::fs::read_to_string(&path).unwrap();
+    let earlier = stamp.replacen("exo_tools vault stamp 2\n", "exo_tools vault stamp 1\n", 1);
+    assert_ne!(stamp, earlier);
+    for (stored, used) in [(&earlier, false), (&stamp, true)] {
+        std::fs::write(&path, stored).unwrap();
+        let mut notes = crate::notes::NotesState::new();
+        notes.refresh(&root.dir, &config).unwrap();
+        assert_eq!(notes.from_disk, used);
+    }
+}
+
 #[test]
 fn symbol_answers_from_the_graph_sync_wrote() {
     let (root, _) = synced("symbol");

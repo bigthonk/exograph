@@ -16,6 +16,7 @@ from RattleGenerated.Prelude use
 from Rattle.exo_vault_rt.specs use width, decimal, padded, strip_cr, prepend, pieces, byte_is, HashesBelow, SuffixesFrom, lines_after, newlines, Ids12, all_digits, NoBracket, WikiAt, ranges_below, dec_at, MarkerAt, UnsourcedFrom, LastUnsourced, run_end, not_close, is_name_byte, is_digit, StampsFrom, LastStamp, is_blank, EffectivesFrom, LastEffective, decode, segments_end, empty_segment,
     is_slash, longest_id, starts, run_digits, dec_digits, digits_value, dash_l, upto, marker_below, run_len, is_space
 from Rattle.exo_vault_rt.specs use escape_all, encoded
+from Rattle.exo_vault_rt.specs use names_ok, has_slash
 from Rattle.exo_vault_rt.specs use
     Field, FieldsOk, field_line, line_at, visible, key_rest_ok, held_after, text_lookup, last_value, all_open, dashes, one_line, quoted,
     quote_chars, hex4
@@ -43,7 +44,8 @@ from Rattle.exo_vault_rt.crate.given use
     anchor-dash_l-given, anchor-hash_at-given, anchor-first_from-given, text-space_end-given, anchor-plain_start-given, anchor-utf8_suffixes-given,
     anchor-impl-Fragments-is_utf8_after-given,
     parse-run_of-given, parse-title_of-given, parse-read_anchors-given, parse-read_links-given,
-    parse-first_not_before-given, parse-blank_spans-given, parse-parse_text-given
+    parse-first_not_before-given, parse-blank_spans-given, parse-parse_text-given,
+    path-names_ok-given, path-has_slash-given
 
 -- text.rt
 
@@ -498,4 +500,19 @@ parse-parse_text = record {
   loop-i = λ now. Ids12 (λ (o : _). o.line_id) now.observations;
   loop-pointer = λ now. Ids12 (λ (o : _). o.line_id) now.observations;
   loop-anchor = λ now. Ids12 (λ (o : _). o.line_id) now.observations;
+}
+
+-- path.rt
+
+abbrev pub path-names_ok {𝓁} : path-names_ok-given {𝓁, _}
+path-names_ok = record {
+  loop-i = λ now. (now.i ≤ length now.path.now)
+    × (names_ok true false now.path.now ≡ names_ok now.start now.hidden (drop now.i now.path.now));
+  loop-i-measure = λ now. length now.path - now.i;
+}
+
+abbrev pub path-has_slash {𝓁} : path-has_slash-given {𝓁, _}
+path-has_slash = record {
+  loop-i = λ now. (now.i ≤ length now.name.now) × (has_slash now.name.now ≡ has_slash (drop now.i now.name.now));
+  loop-i-measure = λ now. length now.name - now.i;
 }

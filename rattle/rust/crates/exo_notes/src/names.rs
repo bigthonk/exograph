@@ -7,6 +7,8 @@
 //! with the words a vault that does not exist gets, and an ambiguity counts and lists
 //! only what the caller may read.
 
+use exo_vault::path::is_note_path;
+
 use crate::build::MAX_NOTE_BYTES;
 use crate::error::{Error, Result};
 use crate::gate::{Gate, VNote, VVault};
@@ -26,27 +28,6 @@ pub(crate) fn book<'g>(vault: &VVault<'g>) -> Book<'g> {
         resolver.add(note.path(), note.title());
     }
     Book { resolver, notes }
-}
-
-/// True for a clean vault path to a `.md` file outside every dot-directory: what the
-/// reference's `note_file` takes before it looks at the file system.
-pub fn is_note_path(path: &str) -> bool {
-    if path.is_empty() || !path.ends_with(".md") || path.contains('\\') || path.contains('\0') {
-        return false;
-    }
-    let mut segments: Vec<&str> = Vec::new();
-    for segment in path.split('/') {
-        segments.push(segment);
-    }
-    for (i, segment) in segments.iter().enumerate() {
-        if segment.is_empty() || *segment == "." || *segment == ".." {
-            return false;
-        }
-        if i + 1 < segments.len() && segment.starts_with('.') {
-            return false;
-        }
-    }
-    true
 }
 
 /// The note a name means in one vault. `Ok(None)` when it means none; `ambiguous`
@@ -90,28 +71,19 @@ fn named_in<'g>(vault: &VVault<'g>, name: &str) -> Result<Option<VNote<'g>>> {
     })
 }
 
-/// The note a `read` or `links` call names: in `vault` when it is given, else in
-/// every vault the caller may read. A name that means a note in exactly one vault
-/// resolves there; in several it is `ambiguous`.
-pub fn named<'g>(gate: &'g Gate<'g>, vault: Option<&str>, name: &str) -> Result<VNote<'g>> {
-    let name = name.trim();
-    let vaults: Vec<VVault<'g>> = match vault {
-        Some(vault) => match gate.vault(vault) {
-            Some(v) => vec![v],
-            None => Vec::new(),
-        },
-        None => gate.vaults(),
-    };
+/// The note `name` means in these vaults, the name taken as it is. A name that means a
+/// note in exactly one vault resolves there; in several it is `ambiguous`. A note over
+/// the size limit is not served, and the error says why.
+fn named_as_is<'g>(vaults: &[VVault<'g>], name: &str) -> Result<Option<VNote<'g>>> {
     let mut found: Vec<VNote<'g>> = Vec::new();
-    for v in &vaults {
+    for v in vaults {
         if let Some(note) = named_in(v, name)? {
             found.push(note);
         }
     }
     if found.is_empty() {
-        // A note over the size limit is not served, and the answer says why.
         let with_md = format!("{name}.md");
-        for v in &vaults {
+        for v in vaults {
             let big = (is_note_path(name) && v.is_oversize(name))
                 || (is_note_path(&with_md) && v.is_oversize(&with_md));
             if big {
@@ -122,17 +94,10 @@ pub fn named<'g>(gate: &'g Gate<'g>, vault: Option<&str>, name: &str) -> Result<
                 )));
             }
         }
-        return Err(Error::NotFound(match vault {
-            Some(vault) => format!(
-                "no note in vault {vault} has the path or the title {name:?} (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)"
-            ),
-            None => format!(
-                "no note has the path or the title {name:?} (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)"
-            ),
-        }));
+        return Ok(None);
     }
     if found.len() == 1 {
-        return Ok(found[0]);
+        return Ok(Some(found[0]));
     }
     let mut candidates = Vec::with_capacity(found.len());
     for note in &found {
@@ -147,20 +112,40 @@ pub fn named<'g>(gate: &'g Gate<'g>, vault: Option<&str>, name: &str) -> Result<
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn note_paths() {
-        for ok in ["a.md", "a/b.md", "a/.b.md", "sources/x y.md", "ä/ö.md"] {
-            assert!(is_note_path(ok), "{ok:?}");
-        }
-        for no in [
-            "", "a", "a.txt", "/a.md", "a//b.md", "./a.md", "a/../b.md", ".git/a.md",
-            "a/.cache/b.md", "a\\b.md", "a\0.md", "a/",
-        ] {
-            assert!(!is_note_path(no), "{no:?}");
+/// The note a `read` or `links` call names: in `vault` when it is given, else in
+/// every vault the caller may read. The name is looked for as it was given, because a
+/// file's name can start or end with white space, and `search` answers with it; when it
+/// means nothing so, without the white space around it.
+pub fn named<'g>(gate: &'g Gate<'g>, vault: Option<&str>, name: &str) -> Result<VNote<'g>> {
+    let vaults: Vec<VVault<'g>> = match vault {
+        Some(vault) => match gate.vault(vault) {
+            Some(v) => vec![v],
+            None => Vec::new(),
+        },
+        None => gate.vaults(),
+    };
+    let trimmed = name.trim();
+    if trimmed.len() != name.len() {
+        if let Some(note) = named_as_is(&vaults, name)? {
+            return Ok(note);
         }
     }
+    if let Some(note) = named_as_is(&vaults, trimmed)? {
+        return Ok(note);
+    }
+    // Said of every such name, whatever the vaults hold: a vault's files that the index
+    // left out are counted, not listed.
+    let why = if trimmed.contains('\\') {
+        "; a file or folder with a backslash in its name is not indexed or served, and status counts it under vault.skipped.unreadable"
+    } else {
+        ""
+    };
+    Err(Error::NotFound(match vault {
+        Some(vault) => format!(
+            "no note in vault {vault} has the path or the title {trimmed:?} (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at{why})"
+        ),
+        None => format!(
+            "no note has the path or the title {trimmed:?} (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at{why})"
+        ),
+    }))
 }

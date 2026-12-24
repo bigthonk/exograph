@@ -1,0 +1,85 @@
+//! Which paths inside a vault are a note's (contract section 0 and 7.8 row 107): the
+//! twin's `path.rs`, over bytes.
+//!
+//! One rule, asked by the walk that finds the notes (`exo_write_rt::fsio`) and by the
+//! lookup of the note a call names (`exo_notes_gate_rt::names`): a file the walk takes
+//! under a path that the lookup refuses would be found by `search` and opened by
+//! nothing.
+
+/// Whether every name of a `/`-separated path is one that a vault path can hold, the
+/// last name aside from its ending (`specs.names_ok`): no name before a `/` is empty or
+/// starts with a dot, and no byte is a `\`, which other systems and tools read as a
+/// separator, or NUL.
+#[total]
+fn names_ok(path: &[u8]) -> bool
+    ensures { result ≡ specs.names_ok true false path.now }
+{
+    // Whether a name starts here, and whether the name being read starts with a dot.
+    let mut start = true;
+    let mut hidden = false;
+    let mut i = 0;
+    while i < path.len() {
+        let b = path[i];
+        if b == b'/' {
+            if start || hidden {
+                return false;
+            }
+            start = true;
+            hidden = false;
+        } else {
+            if b == b'\\' || b == 0 {
+                return false;
+            }
+            if start {
+                hidden = b == b'.';
+            }
+            start = false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether `name` has a `/` (`specs.has_slash`).
+#[total]
+fn has_slash(name: &[u8]) -> bool
+    ensures { result ≡ specs.has_slash name.now }
+{
+    let mut i = 0;
+    while i < name.len() {
+        if name[i] == b'/' {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// True for the path of a note: `/`-separated, relative to the vault, every folder of
+/// it an [`is_folder_name`] and the file an [`is_file_name`]. White space and control
+/// characters are part of a name like any other character.
+#[total]
+pub fn is_note_path(path: &[u8]) -> bool
+    ensures { result ≡ specs.note_path path.now }
+{
+    let n = path.len();
+    n >= 3 && path[n - 3] == b'.' && path[n - 2] == b'm' && path[n - 1] == b'd' && names_ok(path)
+}
+
+/// True for the name of a note's file: a name that ends in `.md`. One that starts with
+/// a dot is a note.
+#[total]
+pub fn is_file_name(name: &[u8]) -> bool
+    ensures { result ≡ (specs.note_path name.now && not (specs.has_slash name.now)) }
+{
+    is_note_path(name) && !has_slash(name)
+}
+
+/// True for the name of a folder whose notes are read: a name that does not start with
+/// a dot.
+#[total]
+pub fn is_folder_name(name: &[u8]) -> bool
+    ensures { result ≡ specs.folder_name name.now }
+{
+    name.len() > 0 && name[0] != b'.' && names_ok(name) && !has_slash(name)
+}

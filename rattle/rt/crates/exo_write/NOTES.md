@@ -822,7 +822,9 @@ headings, a `\r` inside a line, mixed line ends, bytes that are not UTF-8); log 
 dozen variants: `parse_any`'s verdict and value, `entry_charge`/`read_charge`, `pieces`,
 `order_of`); and PR #45's corpus: `insert_block`, temporary names, validators,
 `new_note_head`, `write_atomically` on disk, a leftover temporary, a failed write, and
-refused escape paths.
+refused escape paths. `src/tests/names.rt` writes a table of names and every ASCII
+character in a name to a disk: the walk gives the twin's files and counts, takes what
+`exo_vault_rt::path` takes, and finds what `check_note_path` lets a write make.
 
 ## Verification
 

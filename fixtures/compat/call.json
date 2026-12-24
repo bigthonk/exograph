@@ -4332,6 +4332,464 @@
      }
     }
    ]
+  },
+  {
+   "name": "a note with a backslash in its name",
+   "steps": [
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {"file":"work/r/vaults/org/n.md","text":["- [decision] The apple cart opens at nine #stated (2026-12-01)",""]},
+    {"file":"work/r/vaults/org/m\\copy.md","text":["- [decision] The apple cart opens at ten #stated (2026-12-01)",""]},
+    {
+     "file": "work/r/vaults/org/back\\folder/n.md",
+     "text": ["- [decision] The apple cart opens at eleven #stated (2026-12-01)",""]
+    },
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [],
+       "vault": {"defects":3,"drifted":0,"lines":3,"notes":3,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     },
+     "differs": {
+      "why": "exo_tools/14",
+      "rewrite": {
+       "exit": 0,
+       "json": {
+        "ok": true,
+        "repos": [],
+        "vault": {"defects":1,"drifted":0,"lines":1,"notes":1,"skipped":{"oversize":0,"unreadable":2}}
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:dan","search","{\"query\":\"apple cart\",\"scope\":[\"notes\"]}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "hits": [
+        {
+         "by": {"actor":"agent:unknown","kind":"unknown"},
+         "loc": {
+          "checksum": "sha256:27f453b46e2230fa26dbce87baa4d871569a5c994e8a42968e016ffb7050d4ae",
+          "line_id": "f3ee6e1f0257",
+          "lines": [1,1],
+          "note": "n.md",
+          "vault": "org"
+         },
+         "scope": "notes",
+         "score": 1.0
+        }
+       ],
+       "more": false,
+       "vaults": ["agent/claude-code","agent/claude-desktop","agent/codex","agent/cursor","org","person/dan"]
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "--as",
+      "person:dan",
+      "search",
+      "{\"query\":\"apple cart\",\"mode\":\"regex\",\"scope\":[\"notes\"]}"
+     ],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "hits": [
+        {
+         "by": {"actor":"agent:unknown","kind":"unknown"},
+         "loc": {
+          "checksum": "sha256:27f453b46e2230fa26dbce87baa4d871569a5c994e8a42968e016ffb7050d4ae",
+          "line_id": "f3ee6e1f0257",
+          "lines": [1,1],
+          "note": "n.md",
+          "vault": "org"
+         },
+         "scope": "notes",
+         "score": 1.0
+        }
+       ],
+       "more": false,
+       "vaults": ["agent/claude-code","agent/claude-desktop","agent/codex","agent/cursor","org","person/dan"]
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:dan","read","{\"note\":\"m\\\\copy.md\",\"vault\":\"org\"}"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "not_found",
+        "message": "no note in vault org has the path or the title \"m\\\\copy.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)"
+       }
+      },
+      "stderr": [
+       "exograph: no note in vault org has the path or the title \"m\\\\copy.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_tools/14",
+      "rewrite": {
+       "exit": 1,
+       "json": {
+        "error": {
+         "code": "not_found",
+         "message": "no note in vault org has the path or the title \"m\\\\copy.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at; a file or folder with a backslash in its name is not indexed or served, and status counts it under vault.skipped.unreadable)"
+        }
+       },
+       "stderr": [
+        "exograph: no note in vault org has the path or the title \"m\\\\copy.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at; a file or folder with a backslash in its name is not indexed or served, and status counts it under vault.skipped.unreadable)",
+        ""
+       ]
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:dan","links","{\"note\":\"m\\\\copy.md\",\"vault\":\"org\"}"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "not_found",
+        "message": "no note in vault org has the path or the title \"m\\\\copy.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)"
+       }
+      },
+      "stderr": [
+       "exograph: no note in vault org has the path or the title \"m\\\\copy.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_tools/14",
+      "rewrite": {
+       "exit": 1,
+       "json": {
+        "error": {
+         "code": "not_found",
+         "message": "no note in vault org has the path or the title \"m\\\\copy.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at; a file or folder with a backslash in its name is not indexed or served, and status counts it under vault.skipped.unreadable)"
+        }
+       },
+       "stderr": [
+        "exograph: no note in vault org has the path or the title \"m\\\\copy.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at; a file or folder with a backslash in its name is not indexed or served, and status counts it under vault.skipped.unreadable)",
+        ""
+       ]
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:dan","read","{\"note\":\"back\\\\folder/n.md\"}"],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "not_found",
+        "message": "no note has the path or the title \"back\\\\folder/n.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)"
+       }
+      },
+      "stderr": [
+       "exograph: no note has the path or the title \"back\\\\folder/n.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_tools/14",
+      "rewrite": {
+       "exit": 1,
+       "json": {
+        "error": {
+         "code": "not_found",
+         "message": "no note has the path or the title \"back\\\\folder/n.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at; a file or folder with a backslash in its name is not indexed or served, and status counts it under vault.skipped.unreadable)"
+        }
+       },
+       "stderr": [
+        "exograph: no note has the path or the title \"back\\\\folder/n.md\" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at; a file or folder with a backslash in its name is not indexed or served, and status counts it under vault.skipped.unreadable)",
+        ""
+       ]
+      }
+     }
+    },
+    {
+     "run": [
+      "call",
+      "--root",
+      "r",
+      "--as",
+      "person:dan",
+      "note_append",
+      "{\"vault\":\"org\",\"note\":\"w\\\\x.md\",\"title\":\"W\",\"observations\":[{\"category\":\"fact\",\"text\":\"A line\",\"provenance\":\"stated\"}]}"
+     ],
+     "expect": {
+      "exit": 1,
+      "json": {
+       "error": {
+        "code": "refused",
+        "message": "note \"w\\\\x.md\": not a path inside the vault (empty, too long, or with a control or invisible character)"
+       }
+      },
+      "stderr": [
+       "exograph: note \"w\\\\x.md\": not a path inside the vault (empty, too long, or with a control or invisible character)",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:dan","status"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "repos": [],
+       "server": {
+        "agent": "dan",
+        "chain": ["person:dan"],
+        "identity_trust": "local",
+        "principal": "dan",
+        "role": "reader",
+        "schema": 1,
+        "vaults": ["agent/claude-code","agent/claude-desktop","agent/codex","agent/cursor","org","person/dan"],
+        "version": "0.1.0",
+        "write_vaults": ["person/dan","org"]
+       },
+       "totals": {"behind":0,"max_lag_seconds":0,"repos":0},
+       "vault": {
+        "defects": 3,
+        "drifted": 0,
+        "lines": 3,
+        "notes": 3,
+        "rejected_authors": 0,
+        "skipped": {"oversize":0,"unreadable":0}
+       }
+      }
+     },
+     "differs": {
+      "why": "exo_tools/14",
+      "rewrite": {
+       "exit": 0,
+       "json": {
+        "repos": [],
+        "server": {
+         "agent": "dan",
+         "chain": ["person:dan"],
+         "identity_trust": "local",
+         "principal": "dan",
+         "role": "reader",
+         "schema": 1,
+         "vaults": ["agent/claude-code","agent/claude-desktop","agent/codex","agent/cursor","org","person/dan"],
+         "version": "0.1.0",
+         "write_vaults": ["person/dan","org"]
+        },
+        "totals": {"behind":0,"max_lag_seconds":0,"repos":0},
+        "vault": {
+         "defects": 1,
+         "drifted": 0,
+         "lines": 1,
+         "notes": 1,
+         "rejected_authors": 0,
+         "skipped": {"oversize":0,"unreadable":2}
+        }
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "notes whose names differ in white space",
+   "steps": [
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {"file":"work/r/vaults/org/pair.md","text":["- [decision] The apple cart opens at nine #stated (2026-12-01)",""]},
+    {"file":"work/r/vaults/org/ pair.md","text":["- [decision] The apple cart opens at ten #stated (2026-12-01)",""]},
+    {"file":"work/r/vaults/org/pair .md","text":["- [decision] The apple cart opens at eleven #stated (2026-12-01)",""]},
+    {
+     "run": ["sync","--root","r"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "ok": true,
+       "repos": [],
+       "vault": {"defects":3,"drifted":0,"lines":3,"notes":3,"skipped":{"oversize":0,"unreadable":0}}
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:dan","search","{\"query\":\"apple cart\",\"scope\":[\"notes\"]}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "hits": [
+        {
+         "by": {"actor":"agent:unknown","kind":"unknown"},
+         "loc": {
+          "checksum": "sha256:7f8e39d669d2defaee8a75b86c3ec0b4220de228fbb325bedc4887c92fc8072b",
+          "line_id": "050ee88caa1b",
+          "lines": [1,1],
+          "note": " pair.md",
+          "vault": "org"
+         },
+         "scope": "notes",
+         "score": 1.0
+        },
+        {
+         "by": {"actor":"agent:unknown","kind":"unknown"},
+         "loc": {
+          "checksum": "sha256:caa36c34886b0a61e794d8e9c114a3c37866372ae673bf0a2da6504589d37f0f",
+          "line_id": "6d9d90b971fc",
+          "lines": [1,1],
+          "note": "pair .md",
+          "vault": "org"
+         },
+         "scope": "notes",
+         "score": 1.0
+        },
+        {
+         "by": {"actor":"agent:unknown","kind":"unknown"},
+         "loc": {
+          "checksum": "sha256:27f453b46e2230fa26dbce87baa4d871569a5c994e8a42968e016ffb7050d4ae",
+          "line_id": "f3ee6e1f0257",
+          "lines": [1,1],
+          "note": "pair.md",
+          "vault": "org"
+         },
+         "scope": "notes",
+         "score": 1.0
+        }
+       ],
+       "more": false,
+       "vaults": ["agent/claude-code","agent/claude-desktop","agent/codex","agent/cursor","org","person/dan"]
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:dan","read","{\"note\":\" pair.md\",\"vault\":\"org\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "drift": [],
+       "loc": {
+        "checksum": "sha256:27f453b46e2230fa26dbce87baa4d871569a5c994e8a42968e016ffb7050d4ae",
+        "note": "pair.md",
+        "vault": "org"
+       },
+       "text": "- [decision] The apple cart opens at nine #stated (2026-12-01)\n",
+       "truncated": false,
+       "vaults": ["org"]
+      }
+     },
+     "differs": {
+      "why": "exo_tools/15",
+      "rewrite": {
+       "exit": 0,
+       "json": {
+        "drift": [],
+        "loc": {
+         "checksum": "sha256:7f8e39d669d2defaee8a75b86c3ec0b4220de228fbb325bedc4887c92fc8072b",
+         "note": " pair.md",
+         "vault": "org"
+        },
+        "text": "- [decision] The apple cart opens at ten #stated (2026-12-01)\n",
+        "truncated": false,
+        "vaults": ["org"]
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:dan","read","{\"note\":\"pair \",\"vault\":\"org\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "drift": [],
+       "loc": {
+        "checksum": "sha256:27f453b46e2230fa26dbce87baa4d871569a5c994e8a42968e016ffb7050d4ae",
+        "note": "pair.md",
+        "vault": "org"
+       },
+       "text": "- [decision] The apple cart opens at nine #stated (2026-12-01)\n",
+       "truncated": false,
+       "vaults": ["org"]
+      }
+     },
+     "differs": {
+      "why": "exo_tools/15",
+      "rewrite": {
+       "exit": 0,
+       "json": {
+        "drift": [],
+        "loc": {
+         "checksum": "sha256:caa36c34886b0a61e794d8e9c114a3c37866372ae673bf0a2da6504589d37f0f",
+         "note": "pair .md",
+         "vault": "org"
+        },
+        "text": "- [decision] The apple cart opens at eleven #stated (2026-12-01)\n",
+        "truncated": false,
+        "vaults": ["org"]
+       }
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:dan","read","{\"note\":\"  pair.md \",\"vault\":\"org\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "drift": [],
+       "loc": {
+        "checksum": "sha256:27f453b46e2230fa26dbce87baa4d871569a5c994e8a42968e016ffb7050d4ae",
+        "note": "pair.md",
+        "vault": "org"
+       },
+       "text": "- [decision] The apple cart opens at nine #stated (2026-12-01)\n",
+       "truncated": false,
+       "vaults": ["org"]
+      }
+     }
+    },
+    {
+     "run": ["call","--root","r","--as","person:dan","links","{\"note\":\" pair.md\"}"],
+     "expect": {
+      "exit": 0,
+      "json": {
+       "edges": [],
+       "more": false,
+       "vaults": ["agent/claude-code","agent/claude-desktop","agent/codex","agent/cursor","org","person/dan"]
+      }
+     }
+    }
+   ]
   }
  ]
 }

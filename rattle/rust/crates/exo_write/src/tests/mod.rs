@@ -9,5 +9,6 @@ mod gitinit;
 mod hostile;
 mod locks;
 mod log;
+mod names;
 mod props;
 mod pure;

@@ -24,7 +24,7 @@ gate now shows only indexes that passed every rule of `Index::seal`.
 | `words.rt` | the word index: `Snapshot::build_words`, `set_words`, `has_words`, `Gate::word_candidates`, and `lossy` (the twin's `String::from_utf8_lossy`) | each candidate note, each document the index is built from, what `set_words` changes |
 | `error.rt` | `Error` (`not_found`, `invalid_argument`, `ambiguous`, `not_indexed`), with `code`, `message`, `candidates`, `field` | none (an `ambiguous` error's places are covered by the query that makes it) |
 | `glob.rt` | `PathGlob`, the `path` filters of the queries | none (differential tests) |
-| `names.rt` | `is_note_path`, `named` (the note a call names: path, path without `.md`, title, title ignoring case) | the note found is `NoteSeen`; every candidate of an ambiguity is `Shown` |
+| `names.rt` | `named` (the note a call names: path, path without `.md`, title, title ignoring case; the name as given, then without the white space around it). Which paths are a note's is `exo_vault_rt::path` | the note found is `NoteSeen`; every candidate of an ambiguity is `Shown` |
 | `citing.rt` | `notes_citing`, `notes_citing_repos` (the lines whose anchors point at code), and `fragment_lines` for `links.rt` | every place returned is `Shown`; `fragment_lines` is `span_text`: `exo_vault_rt`'s `Fragment::from_text` read as lines, for a UTF-8 fragment |
 | `readset.rt` | `read_set` (a write's lines and what it read), `anchors`, `AnchorAt`, `ReadSet` | every place is `Shown`; a read-set's ids and reads are the columns of a `Visible` write and its read-set rows (`ReadSetOf`); each anchor is the columns of a link of a `NoteSeen` note (`AnchorOf`) |
 | `out.rt` | the answers' types for lines, reads and links: `AuthorOut`, `By`, `Validity`, `SourceRef`, `PointerType`, `PointerOut`, `ObsLine`, `Superseded`, `ReadResult`, `LinkKind`, `CodeLoc`, `LinkEnd`, `Link`, `Group`, `Hit`; `name_of` | `name_of`'s result is a run of the identity (`Within`); otherwise each query's clause covers its answer |
@@ -722,8 +722,8 @@ In `tests/word_index.rt`:
 
 In `tests/queries.rt`:
 
-- `PathGlob` matches what the twin's matches; `is_note_path` agrees with the twin's;
-  `trim` agrees with `str::trim` on every Unicode scalar value at both ends, alone and
+- `PathGlob` matches what the twin's matches; `named` takes the file of a name with
+  white space before the trimmed one, as the twin's does; `trim` agrees with `str::trim` on every Unicode scalar value at both ends, alone and
   doubled at the end, and on mixed cases; `fragment_lines` agrees with
   `exo_vault::Fragment::from_text` on 24 fragments (empty numbers, zero, reversed,
   three parts, `u32::MAX` and one past it, in either number of a span, leading zeros,
