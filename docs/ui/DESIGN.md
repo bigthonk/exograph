@@ -670,7 +670,7 @@ source; "Open this source" goes to it. The count and the list follow the
 filters and the day. The slider under the map is labelled "As of" and only
 moves the date.
 
-**Search this map** (#564)
+**Search notes on this map** (#564)
 
 A field above the map takes the words and tokens of section 8.2. **Show on
 Atlas** in Search leads to the same results for the same search; where the
@@ -733,6 +733,12 @@ start.
 What was shown beside the matches is shown still where it applies, and
 the card chosen, else the first one, if it is in view, stays where it
 was on the screen as far as the map scrolls.
+
+The field searches notes only. When none match, the page says so and has
+Find code below, already looking for the same words in every repository.
+What it finds is listed and not opened, also when it is one definition, so
+Back from the code shows the list again. Code opened from there covers the
+overview that the search began from.
 
 Back reads the results again and restores what was chosen, what was
 opened further, and the map's pan and zoom, for the last eight searches.
@@ -811,7 +817,7 @@ map stays where it was underneath.
 - Find code looks for a symbol, a text or part of a path in the repository that is
   open, or in all of them; then paths are listed from the first four repositories that
   hold one, and the page says there is more. It asks for code alone, so notes are never among the
-  results. A name with one definition opens at once, unless something else was
+  results. A name typed there with one definition opens at once, unless something else was
   chosen while it was looked for. A file without text has no line to find; it is
   reached through its directory.
 - Vault access and the code index are independent. The index is the same for every
@@ -1531,7 +1537,7 @@ Try again when a retry can help.
 | Trace | "No steps in this session." | Same as Live. | Same as Live. |
 | Sign-in | n/a | "Opening the inspector". | Rejected token, or unreachable, with Try again. |
 | Atlas filters | "No notes match these filters." Action: Clear filters. | n/a | n/a |
-| Search on the map | "No notes match “<q>”." plus the vaults searched. Action: Clear search. With pages still to read: "No matches for “<q>” so far." and Look further. | "Searching the memory…" | Alert under the count, with Try again. If only some connections failed, the results stay and the alert names the notes. |
+| Search on the map | "No notes match “<q>”." plus the vaults searched, that the field searches notes only, and Find code with the same words. Action: Clear search. With pages still to read: "No matches for “<q>” so far." and Look further. | "Searching the memory…" | Alert under the count, with Try again. If only some connections failed, the results stay and the alert names the notes. |
 
 `not_indexed` says the index cannot answer yet and offers Retry.
 `cursor_expired` restarts the listing from the first page and says so.
@@ -1586,7 +1592,7 @@ Nothing in the product depends on motion to be understood.
 - Atlas toolbar buttons: "Pan left", "Pan right", "Pan up", "Pan down",
   "Zoom in", "Zoom out", "Fit the atlas".
 - Filters panel: region name "Atlas filters".
-- Search on the map: field "Search this map". The drawn results are
+- Search on the map: field "Search notes on this map". The drawn results are
   decorative (`aria-hidden="true"`); the list beside them has regions
   "Matching notes (n)", "Sources (n)", "Code (n)" and "Context notes (n)",
   and each row is a button with `aria-expanded`. Its count is `role="status"`.
@@ -1668,7 +1674,7 @@ once a second except for the event stream.
 With one vault that holds notes:
 
 ```
-| [ Search this map                                      ] [Search] |
+| [ Search notes on this map                             ] [Search] |
 | org       500 | org · 500 notes                    [Sources (220)] |
 |  decisions 111|    .-----------.   .---------.   .--------.        |
 |  glossary   41|    | services  |   |decisions|   |runbooks|        |

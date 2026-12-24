@@ -10,6 +10,8 @@ import type {
   ObsLine,
   ReadArgs,
   SearchArgs,
+  SymbolArgs,
+  SymbolInfo,
   ToolName,
 } from '../../api/generated';
 import { holdsOn } from '../../provenance';
@@ -57,6 +59,8 @@ export class FakeMemory {
   readonly unindexed = new Set<string>();
   /** The most lines a read holds. */
   longest = Infinity;
+  /** The definitions the code index holds, by name; a search of code finds them too. */
+  readonly code: SymbolInfo[] = [];
   /** Added to every search answer. */
   extra: Record<string, unknown> = {};
 
@@ -164,7 +168,14 @@ export class FakeMemory {
     ]);
   }
 
+  private searchCode(args: SearchArgs) {
+    const found = args.group_by ? [] : this.code.filter((s) => s.name === args.query);
+    const hits = found.map(({ loc }) => ({ loc, scope: 'code', score: 1 }));
+    return { hits, groups: [], more: false };
+  }
+
   private search(args: SearchArgs) {
+    if (args.scope?.join() === 'code') return this.searchCode(args);
     const words = args.query.toLowerCase().split(/\s+/);
     const hits = this.notes.flatMap((note) =>
       note.lines.flatMap((line, i) => {
@@ -224,6 +235,14 @@ export class FakeMemory {
         ...(more ? { cursor: String(start + limit) } : {}),
       };
     }
+    if (tool === 'symbol') {
+      const { name } = args as SymbolArgs;
+      const symbols = this.code.filter((s) => s.name === name);
+      if (symbols.length === 0) throw new ApiError(404, 'not_found', `no symbol named "${name}"`);
+      return { symbols, more: false, exhaustive: true };
+    }
+    // The code view, of which these tests ask only that it opens.
+    if (tool === 'map') throw new ApiError(404, 'not_found', 'no such place');
     // The page lists the repositories beside the map.
     if (tool === 'status') return STATUS;
     throw new Error(`no answer for ${tool}`);

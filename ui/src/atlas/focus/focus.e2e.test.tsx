@@ -1,13 +1,13 @@
 // The focused search as a person uses it, in the whole app: both ways in, the list that
 // says what the map draws, what is said when there is nothing, too much or a failure,
-// and the ways back (design spec 8.1, "Search this map").
+// and the ways back (design spec 8.1, "Search notes on this map").
 
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { ApiError } from '../../api/client';
-import type { Session } from '../../api/generated';
+import type { Session, SymbolInfo } from '../../api/generated';
 import { publishMemoryChange } from '../../live/changes';
 import { SESSION } from '../../test/fixtures';
 import { answerFromWorld, makeFixtureWorld } from '../fixture';
@@ -37,7 +37,7 @@ type Router = ReturnType<typeof open>['router'];
 const address = (router: Router) => router.state.location.pathname + router.state.location.search;
 // The first look at a view loads its code, which a busy machine takes its time over.
 const PATIENT = { timeout: 4000 };
-const field = () => screen.findByRole('textbox', { name: 'Search this map' }, PATIENT);
+const field = () => screen.findByRole('textbox', { name: 'Search notes on this map' }, PATIENT);
 const section = (name: RegExp) => screen.findByRole('region', { name }, PATIENT);
 const cards = () =>
   [...screen.getByTestId('focus-map').querySelectorAll('[data-card]')].map((c) => [
@@ -549,6 +549,7 @@ describe('what is said', () => {
     const { user } = open('/atlas?q=retry+budget&facets=prov%3Dstated', notes);
     expect(await screen.findByText('No matches for “retry budget” so far.')).toBeVisible();
     expect(screen.queryByText(/No notes match/)).toBeNull();
+    expect(screen.queryByRole('search', { name: 'Find code' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Look further' }));
     expect(await screen.findByText(/^1 matching note for/)).toBeVisible();
   });
@@ -572,6 +573,121 @@ describe('what is said', () => {
     await screen.findByRole('treeitem', { name: /^org, / });
     expect(address(router)).toBe('/atlas');
     expect(JSON.stringify(graphCalls)).not.toContain('main');
+  });
+});
+
+describe('words that no note holds', () => {
+  const BUDGET: SymbolInfo = {
+    name: 'retry_budget',
+    kind: 'function',
+    loc: {
+      repo: 'example.test/shop',
+      path: 'src/net/retry.py',
+      commit: 'ab12'.repeat(10),
+      symbol: 'retry_budget',
+      lines: [4, 9],
+    },
+  };
+  const said = async () => (await screen.findByText(/^Searched org\./)).textContent;
+  const form = () => screen.findByRole('search', { name: 'Find code' });
+
+  it('are looked for in the code, which is listed, opened by choice, and gone back from', async () => {
+    const { memory, router, user } = open('/atlas');
+    memory.code.push(BUDGET);
+    // The overview the search began from, with a filter of its own.
+    await user.click(await screen.findByRole('checkbox', { name: /drifted/i }));
+    await user.clear(await field());
+    await user.type(await field(), 'retry_budget{Enter}');
+    expect(await screen.findByText('No notes match “retry_budget”.')).toBeVisible();
+    expect(await said()).toBe(
+      'Searched org. This field searches notes only; code is looked for below.',
+    );
+    const there = address(router);
+    const code = await form();
+    expect(within(code).getByRole('searchbox')).toHaveValue('retry_budget');
+    const found = await within(code).findByRole('button', { name: /^retry_budget/ });
+    expect(found).toHaveTextContent('function in src/net/retry.py, line 4');
+    expect(found).toHaveTextContent('example.test/shop');
+    // One definition, and still the person's choice: nobody asked for code yet.
+    expect(address(router)).toBe(there);
+    expect(await field()).toHaveFocus();
+
+    found.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('heading', { level: 2, name: 'retry_budget' })).toHaveFocus();
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+      repo: 'example.test/shop',
+      path: 'src/net/retry.py',
+      symbol: 'retry_budget',
+      at: '4',
+    });
+    await act(() => router.navigate(-1));
+    expect(address(router)).toBe(there);
+    await user.click(await within(await form()).findByRole('button', { name: /^retry_budget/ }));
+    await user.click(await screen.findByRole('button', { name: 'Atlas map' }));
+    expect(address(router)).toBe('/atlas');
+    expect(await screen.findByRole('checkbox', { name: /drifted/i })).toBeChecked();
+  });
+
+  it('open the one definition when they are asked for in Find code itself', async () => {
+    const { memory, router, user } = open('/atlas?q=zebra&as_of=2026-10-20');
+    memory.code.push(BUDGET);
+    const code = await form();
+    expect(await within(code).findByText('No code found for “zebra”.')).toBeVisible();
+    expect(screen.getByText(/^Code is found as it is now\./)).toBeVisible();
+    await user.clear(within(code).getByRole('searchbox'));
+    await user.type(within(code).getByRole('searchbox'), 'retry_budget{Enter}');
+    expect(await screen.findByRole('heading', { level: 2, name: 'retry_budget' })).toHaveFocus();
+    expect(address(router)).toContain('as_of=2026-10-20&repo=');
+  });
+
+  it('are said to be nowhere only once the code has answered, and a failure is said', async () => {
+    const { memory, user } = open('/atlas?q=zebra');
+    let fail: (e: Error) => void = () => undefined;
+    memory.before = (tool) =>
+      tool === 'symbol'
+        ? new Promise((_, reject) => {
+            fail = reject;
+          })
+        : undefined;
+    const code = await form();
+    expect(await within(code).findByText('Finding code')).toBeInTheDocument();
+    expect(within(code).queryByText(/No code found/)).toBeNull();
+    await act(async () => {
+      fail(new ApiError(500, 'internal', 'The index is damaged.'));
+      await Promise.resolve();
+    });
+    expect(await within(code).findByRole('alert')).toHaveTextContent('The index is damaged.');
+    expect(within(code).queryByText(/No code found/)).toBeNull();
+    expect(screen.getByText('No notes match “zebra”.')).toBeVisible();
+    memory.before = () => undefined;
+    memory.code.push({ ...BUDGET, name: 'zebra' });
+    await user.click(within(code).getByRole('button', { name: 'Try again' }));
+    expect(await within(code).findByRole('button', { name: /^retry_budget/ })).toBeVisible();
+    // Asked again, it is still an offer.
+    expect(await field()).toBeVisible();
+  });
+
+  it.each([
+    ['q=zebra', ''],
+    ['q=zebra+crossing', ' Try fewer words.'],
+    ['q=zebra&facets=prov%3Dstated', ' Try removing a filter from the field.'],
+    [
+      'q=zebra+crossing&facets=prov%3Dstated',
+      ' Try fewer words, or remove a filter from the field.',
+    ],
+  ])('come with advice that fits them: %s', async (query, advice) => {
+    open(`/atlas?${query}`);
+    expect(await said()).toBe(
+      `Searched org. This field searches notes only; code is looked for below.${advice}`,
+    );
+  });
+
+  it('are not looked for in the code while notes match', async () => {
+    const some = open('/atlas?q=retry+budget');
+    await expectThree();
+    expect(screen.queryByRole('search', { name: 'Find code' })).toBeNull();
+    expect(some.memory.count('symbol')).toBe(0);
   });
 });
 

@@ -13,7 +13,7 @@ const PHONE = { width: 390, height: 844 };
 
 const list = (page: Page) => page.getByTestId('focus-list');
 const map = (page: Page) => page.getByTestId('focus-map');
-const field = (page: Page) => page.getByRole('textbox', { name: 'Search this map' });
+const field = (page: Page) => page.getByRole('textbox', { name: 'Search notes on this map' });
 const card = (page: Page, title: string) => map(page).locator(`[data-card][title="${title}"]`);
 
 /** The three hits, the source two of them cite and the code one points to; nothing else. */

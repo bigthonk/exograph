@@ -19,6 +19,8 @@ interface Ask {
   text: string;
   repo: string | null;
   n: number;
+  /** Asked by the page and not by the person: what it finds is listed, and never opened. */
+  offered?: boolean;
 }
 
 type Outcome = { ask: Ask } & ({ answer: FindAnswer } | { error: ApiError });
@@ -32,18 +34,23 @@ function describe(found: Found): string {
 
 export function FindCode({
   place,
+  offer = null,
   onOpen,
 }: {
   /** The code shown now: its repository is the one searched. */
   place: CodePlace | null;
+  /** What the field starts with and looks for at once. */
+  offer?: string | null;
   onOpen: (place: CodePlace) => void;
 }) {
   const api = useApi();
   const id = useId();
-  const [text, setText] = useState('');
-  const [ask, setAsk] = useState<Ask | null>(null);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
   const repo = place?.repo ?? null;
+  const [text, setText] = useState(offer ?? '');
+  const [ask, setAsk] = useState<Ask | null>(
+    offer === null ? null : { text: offer, repo, n: 0, offered: true },
+  );
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
   const here = place === null ? null : placeKey(place);
   // The address holds every choice made on the Atlas: a note, a vault, a date, code.
   const address = useLocation().search;
@@ -61,8 +68,8 @@ export function FindCode({
         if (controller.signal.aborted) return;
         setOutcome({ ask, answer });
         // One definition of that name is what was asked for: it opens, unless the
-        // person has chosen something else meanwhile.
-        const only = answer.definitions === 1 ? answer.found[0] : undefined;
+        // person has chosen something else meanwhile, or did not ask.
+        const only = answer.definitions === 1 && !ask.offered ? answer.found[0] : undefined;
         if (only && latest.current.address === askedAt) latest.current.onOpen(only.place);
       },
       (error: unknown) => {

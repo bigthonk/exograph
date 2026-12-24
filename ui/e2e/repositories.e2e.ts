@@ -235,6 +235,55 @@ test.describe('exploring a repository on the Atlas', () => {
     });
   });
 
+  test('words that no note holds are found in the code from the search for notes', async ({
+    page,
+  }) => {
+    const root = tempRoot('offered');
+    writeFixtureRoot(root);
+    addRepository(root);
+    syncWithRepositories(root);
+    await serving(root, [ALICE], async (alice) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, alice);
+      const field = page.getByRole('textbox', { name: 'Search notes on this map' });
+      const offer = page
+        .getByRole('list', { name: 'Code found' })
+        .getByRole('button', { name: new RegExp(`^${KNOWN.symbol}.*function in ${KNOWN.path}`) });
+      await field.fill(KNOWN.symbol);
+      await field.press('Enter');
+      await expect(page.getByText(`No notes match “${KNOWN.symbol}”.`)).toBeVisible();
+      await expect(
+        page.getByText(/This field searches notes only; code is looked for below\.$/),
+      ).toBeVisible();
+      await expect(offer).toBeInViewport({ ratio: 1 });
+      await expect(field).toBeFocused();
+      await expectAccessible(page, 'code offered where no note matches');
+      await page.screenshot({ path: test.info().outputPath('code-offered.png') });
+      const results = page.url();
+
+      await offer.focus();
+      await page.keyboard.press('Enter');
+      await expectDefinition(page);
+      await expect(heading(page, KNOWN.symbol)).toBeFocused();
+      await page.goBack();
+      await expect(offer).toBeVisible();
+      expect(page.url()).toBe(results);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await offer.scrollIntoViewIfNeeded();
+      await expect(offer).toBeInViewport({ ratio: 1 });
+      const wide = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(wide).toBe(0);
+      await expectAccessible(page, 'code offered on a phone');
+      await page.evaluate(() => {
+        window.scrollTo(0, 0);
+      });
+      await page.screenshot({ path: test.info().outputPath('code-offered-phone.png') });
+    });
+  });
+
   test('a note joins the symbol it points at, and the code stays when the note goes', async ({
     page,
   }) => {
