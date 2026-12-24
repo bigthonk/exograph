@@ -19,19 +19,15 @@ where; the origin is recorded as github.com. --from names another place than
 https://github.com/ holding <owner>/<name>. Needs git and, without --from, the network.
 No model. Standard library only.
 """
-import argparse, concurrent.futures, json, os, subprocess, sys
+import argparse, concurrent.futures, json, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from gitenv import git  # noqa: E402
+
 OWNERS = {"memchr": "BurntSushi", "aho-corasick": "BurntSushi", "click": "pallets", "pflag": "spf13", "cobra": "spf13",
           "ky": "sindresorhus", "gson": "google", "cJSON": "DaveGamble"}
 GITHUB = "https://github.com/"
-
-
-def git(where, *args):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
-    return subprocess.run(["git", "-C", where, "-c", "core.logAllRefUpdates=false", "-c", "advice.detachedHead=false"] + list(args),
-                          check=True, capture_output=True, text=True, env=env).stdout
 
 
 def fetch(corpus, name, head, tags, prefix=GITHUB):
@@ -39,6 +35,7 @@ def fetch(corpus, name, head, tags, prefix=GITHUB):
     path = os.path.join(corpus, name)
     source = "%s/%s" % (OWNERS[name], name)
     git(corpus, "init", "-q", "-b", "eval", "--template=", name)
+    git(path, "config", "core.logAllRefUpdates", "false")
     refs = ["refs/tags/%s:refs/tags/%s" % (t, t) for t in sorted(tags)]
     git(path, "fetch", "-q", "--no-tags", "--no-write-fetch-head", prefix + source, head + ":refs/heads/fetched", *refs)
     got = dict(line.split(" ") for line in git(path, "for-each-ref", "--format=%(refname:strip=2) %(objectname)", "refs/tags").splitlines())

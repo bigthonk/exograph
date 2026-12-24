@@ -22,8 +22,10 @@ can be there by chance, so those are to be read, not counted.
 
 Time and cost. Seconds are per question, the tool's own time included. The cost is the
 scoring agent's only, from the token counts and prices.json: what a result file does not
-say (how many uncached tokens were written to the cache) makes a range. A request that
-timed out has no counts and is not in it, though it may be billed. Tokens a tool
+say (how many uncached tokens were written to the cache) makes a range, and so does a
+request that got no reply, which may or may not be billed. What was spent on questions a
+stopped run left unfinished is in the row of the file. A file still in progress
+(<system>.json.partial) is named and not measured. Tokens a tool
 spends on a model of its own are not in it; candidates.json names the tools that do so.
 Set-up is what the seeder recorded (`setup` in the file), and never part of the cost.
 """
@@ -51,9 +53,10 @@ def withheld(question, org):
 def outcome(row):
     if row["exact"]:
         return "exact"
-    if not row["given"]:
+    given = [g.strip().upper() for g in row["given"] or [] if g.strip()]  # score.py drops blank items too
+    if not given:
         return "none"
-    return "abstained" if [g.strip().upper() for g in row["given"]] == NA else "wrong"
+    return "abstained" if given == NA else "wrong"
 
 
 def disclosed(row, question, org):
@@ -71,7 +74,7 @@ def disclosed(row, question, org):
 
 def usd(row, price):
     """(least, most) in US dollars for the row's tokens at `price`."""
-    cached = row.get("cached_tokens") or 0
+    cached, lost = row.get("cached_tokens") or 0, row.get("lost_usd") or 0
     fresh = row["input_tokens"] - cached
     low = high = row["output_tokens"] * price["output"]
     if "text" not in row:  # rebuilt from a log that did not record cached reads
@@ -81,7 +84,7 @@ def usd(row, price):
     high += cached * price["cache_read"] + fresh * price["cache_write"]
     if written is not None:
         low = high = low + written * (price["cache_write"] - price["input"])
-    return low / 1e6, high / 1e6
+    return low / 1e6, high / 1e6 + lost
 
 
 def rank(values, share):
@@ -130,7 +133,11 @@ def tables(results, questions, org, systems, prices, classes=False):
         if classes:
             groups += [("  " + c, [x for x in r["rows"] if x["class"] == c]) for c in sorted(set(x["class"] for x in r["rows"]))]
         for label, xs in groups:
-            rows.append((label or name, r, entry, measure(xs, questions, org, entry.get("unsupported", {}), price)))
+            m = measure(xs, questions, org, entry.get("unsupported", {}), price)
+            if not label and price:
+                extra = [usd(x, price) for x in r.get("unfinished", [])]
+                m["usd"] = tuple(m["usd"][i] + sum(c[i] for c in extra) for i in (0, 1))
+            rows.append((label or name, r, entry, m))
     lines = ["%-34s %9s %10s %6s %5s %12s %10s" % ("outcomes", "exact", "abstained", "wrong", "none", "of refusals", "supported")]
     for label, r, entry, m in rows:
         lines.append("%-34s %9s %10d %6d %5d %12s %10s" % (
@@ -160,6 +167,8 @@ def main():
         questions = json.load(f)["questions"]
     with open(a.org) as f:
         org = json.load(f)
+    for name in report.unfinished(a.results_dir):
+        print("UNFINISHED, not measured: " + name)
     print("\n".join(tables(report.load(a.results_dir), questions, org, read("candidates.json")["systems"],
                            read("prices.json")["models"], a.classes)))
 

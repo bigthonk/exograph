@@ -14,19 +14,23 @@ same N always gives the same questions. Results go to <run dir>/results/<system>
 a run over a subset replaces only the rows it ran. A table per class is printed. Scoring
 is exact match or set overlap (score.py); no model judges an answer.
 
-Every run spends real money on the API. --max-usd stops the run before the next question
-once the scoring agent's tokens, over all the systems of this command, have cost that much
-at the list prices of prices.json (the upper figure of measures.py). The question that
-crosses the limit is finished, so leave room for one. A model without a price cannot be
-limited, and the run is refused.
+Every run spends real money on the API. --max-usd is the most the scoring agent may cost
+over all the systems of this command, at the list prices of prices.json. Before every
+request the runner sets aside the most it can cost, and stops when that is not left; a
+request that got no reply counts in full, since it may have been billed. So a run ends up
+to about a dollar below its limit, and not above it. A model without a price cannot be
+limited, and the run is refused. What a tool spends on a model of its own is not counted.
 
 Until every question of a system is answered its rows are in <system>.json.partial, written
 after each one, and <system>.json is as it was. The same systems with --resume go on with
-what a stopped or broken run left to do, under a limit of its own if one is given, and a new run of that system is refused until then (or until the
-partial file is deleted), so no answer that was paid for is dropped. Rows are only put
-together, by --resume or by a run over a subset, when the model, effort, prompt, tools,
-versions and questions behind them are the same; otherwise the run is refused before it
-asks anything.
+what a stopped or broken run left to do, under a limit of its own if one is given, and a
+new run of that system is refused until then (or until the partial file is deleted), so no
+answer that was paid for is dropped. The question a run stopped in is asked again; what it
+had used is kept in `unfinished`. A run that stopped, for its limit, its key or the API,
+exits with 1. Rows are only put together, by --resume or by a run over a subset, when the
+model, effort, prompt, tools, versions, questions and the inputs run.py can see (org.json,
+settings.json, the workspace, and what an adapter names) are the same; otherwise the run
+is refused before it asks anything.
 
 Besides the rows, a result file holds what the run was: the model and effort, the system
 prompt, the tools as the first question's agent was given them, and what the adapter says
@@ -35,7 +39,7 @@ question)` is an assistant that brings its own loop; it is asked directly and ag
 loop is not used, which its file records as `"loop": "its own"`.
 """
 import argparse, collections, hashlib, json, math, os, sys, time
-import agent, measures, score
+import agent, gitenv, measures, score
 from systems import SYSTEMS
 
 
@@ -88,7 +92,7 @@ def table(rows):
 
 def failed(e):
     """The row of a question the harness could not finish: kept, and scored as a miss."""
-    return {"text": "", "stop": "harness_error: %s" % e, "turns": 0, "tool_calls": 0, "input_tokens": 0, "cached_tokens": 0,
+    return {"text": "", "stop": agent.failure(e), "turns": 0, "tool_calls": 0, "input_tokens": 0, "cached_tokens": 0,
             "cache_write_tokens": 0, "output_tokens": 0, "calls": [], "seconds": 0}
 
 
@@ -98,20 +102,34 @@ def write(path, result):
     os.replace(path + ".tmp", path)
 
 
-SAME = ("model", "effort", "asked", "loop", "prompt", "tools", "versions")
+SAME = ("model", "effort", "asked", "loop", "prompt", "tools", "versions", "inputs")
 
 
 def fingerprint(questions):
     return "sha256:" + hashlib.sha256(json.dumps(questions, sort_keys=True).encode()).hexdigest()
 
 
-def describe(name, system, questions):
+def inputs(run_dir):
+    """Digests of what the systems are run on, as far as run.py can see it."""
+    found, workspace = {}, os.path.join(run_dir, "workspace")
+    for base, name in ((run_dir, "org.json"), (run_dir, "settings.json"), (workspace, "organisation.toml"), (workspace, "organisation-history.toml")):
+        if os.path.exists(os.path.join(base, name)):
+            with open(os.path.join(base, name), "rb") as f:
+                found[name] = "sha256:" + hashlib.sha256(f.read()).hexdigest()
+    repos = os.path.join(workspace, "repos")
+    for name in ["notes"] + ["repos/" + r for r in (sorted(os.listdir(repos)) if os.path.isdir(repos) else [])]:
+        if os.path.exists(os.path.join(workspace, name, ".git")):
+            found[name] = "sha256:" + gitenv.state(os.path.join(workspace, name))
+    return found
+
+
+def describe(name, system, questions, seen):
     """What produced the rows of one file, besides the rows."""
     native = hasattr(system, "answer")
     about = system.about() if hasattr(system, "about") else {}
     return {"system": name, "model": agent.MODEL, "effort": agent.EFFORT, "asked": fingerprint(questions),
             "loop": "its own" if native else "agent.py", "prompt": system.PROMPT if native else agent.SYSTEM,
-            "tools": [] if native else system.tools(), "versions": about.get("versions", {}), "setup": about.get("setup", {})}
+            "tools": [] if native else system.tools(), "versions": about.get("versions", {}), "inputs": dict(seen, **about.get("inputs", {})), "setup": about.get("setup", {})}
 
 
 def usd_limit(text):
@@ -176,7 +194,9 @@ def main():
     else:
         print("%d questions from %s" % (len(questions), qfile), flush=True)
 
-    jobs = []
+    if any(not hasattr(SYSTEMS[n], "answer") for n in names):
+        agent._key()  # a missing key is found before the first question, not in each of them
+    seen, jobs = inputs(run_dir), []
     for name in names:
         path, partial = paths[name], paths[name] + ".partial"
         old = None
@@ -186,7 +206,7 @@ def main():
         # Described as the first asker of the set is given it, whichever questions this run asks.
         first = SYSTEMS[name](every[0]["as"], dict(cfg, acting_for=every[0].get("for"), acts=every[0].get("acts")))
         try:
-            about = dict(describe(name, first, every), questions=recorded_path(qfile, run_dir))
+            about = dict(describe(name, first, every, seen), questions=recorded_path(qfile, run_dir))
         finally:
             first.close()
         if old:
@@ -194,24 +214,27 @@ def main():
             if other:
                 sys.exit("%s: the rows of %s come from another configuration (%s); run the whole set, or use another run directory" % (
                     name, partial if a.resume else path, ", ".join(other)))
-            about["setup"] = old["setup"]
+            about.update({k: old[k] for k in ("setup", "when", "unfinished") if k in old})
         jobs.append((name, about, old["rows"] if old else [], [q for q in every if q["id"] in old["left"]] if a.resume else questions))
     for name, about, before, todo in jobs:  # so that --resume knows what was asked for, also of a system not reached
         write(paths[name] + ".partial", dict(about, left=[q["id"] for q in todo], rows=before))
 
-    spent = 0.0
+    budget, halted = agent.Budget(price, a.max_usd), False
     for name, about, before, todo in jobs:
         path, partial = paths[name], paths[name] + ".partial"
-        rows, merged, stopped = [], before, False
+        rows, merged = [], before
         for at, q in enumerate(todo):
-            if a.max_usd is not None and spent >= a.max_usd - 1e-9:  # sums of floats fall short of round amounts
-                stopped = True
-                print("%s: stopped before %s, %.2f USD spent of %.2f; go on with --resume" % (name, q["id"], spent, a.max_usd), flush=True)
-                break
             system = SYSTEMS[name](q["as"], dict(cfg, acting_for=q.get("for"), acts=q.get("acts")))
             who = q["as"] + (" (an AI agent acting for the user \"%s\")" % q["for"] if q.get("for") else "")
             try:
-                r = system.answer(who, q["q"]) if hasattr(system, "answer") else agent.run(system, who, q["q"])
+                r = system.answer(who, q["q"], budget) if hasattr(system, "answer") else agent.run(system, who, q["q"], budget)
+            except agent.Stop as e:
+                halted = True
+                if e.out and (e.out["turns"] or e.out["lost_requests"]):
+                    about.setdefault("unfinished", []).append(dict(e.out, id=q["id"]))
+                write(partial, dict(about, left=[x["id"] for x in todo[at:]], rows=merged))
+                print("%s: stopped at %s: %s; go on with --resume" % (name, q["id"], e), flush=True)
+                break
             except Exception as e:
                 r = failed(e)
             finally:
@@ -220,19 +243,18 @@ def main():
             exact, overlap = score.score(q, given)
             rows.append(dict(r, id=q["id"], **{"class": q["class"], "as": q["as"], "for": q.get("for"), "want": q["answer"],
                                                "given": given, "exact": exact, "overlap": round(overlap, 3)}))
-            spent += measures.usd(rows[-1], price)[1] if price else 0
-            print("%-9s %-4s %-18s exact=%d overlap=%.2f calls=%-2d in=%-7d out=%-5d %5.1fs  %s" % (
-                name, q["id"], q["class"], exact, overlap, r["tool_calls"], r["input_tokens"], r["output_tokens"], r["seconds"],
-                json.dumps(given)[:90]), flush=True)
             done = set(x["id"] for x in rows)
             order = [q["id"] for q in every]
             merged = sorted([x for x in before if x["id"] not in done] + rows, key=lambda x: order.index(x["id"]))
             about["when"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             write(partial, dict(about, left=[x["id"] for x in todo[at + 1:]], rows=merged))
+            print("%-9s %-4s %-18s exact=%d overlap=%.2f calls=%-2d in=%-7d out=%-5d %5.1fs  %s" % (
+                name, q["id"], q["class"], exact, overlap, r["tool_calls"], r["input_tokens"], r["output_tokens"], r["seconds"],
+                json.dumps(given)[:90]), flush=True)
         if rows:
             print("\n%s, this run:\n%s" % (name, table(rows)), flush=True)
-        if stopped:
-            continue
+        if halted:
+            break
         write(path, dict(about, rows=merged))
         os.remove(partial)
         rows = merged
@@ -243,7 +265,8 @@ def main():
             sum(x["seconds"] for x in rows)), flush=True)
         if subset or a.resume:
             print("%s, every row in %s:\n%s\n" % (name, path, table(rows)), flush=True)
+    return 1 if halted else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

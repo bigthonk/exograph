@@ -28,6 +28,7 @@ import collections, datetime, json, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import gitenv  # noqa: F401 (git without the user's variables and configuration)
 import facts, reach, score
 
 NA = "NOT_AVAILABLE"

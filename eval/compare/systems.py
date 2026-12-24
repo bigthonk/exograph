@@ -4,6 +4,7 @@ To add a system: a class with `__init__(self, user, cfg)`, `tools()`, `call(name
 and `close()`, registered in SYSTEMS. `cfg` is the run directory's settings.
 """
 import json, os, re, subprocess
+import gitenv  # noqa: F401 (git without the user's variables and configuration)
 
 class Baseline:
     """A plain agent: grep, file reads, directory listings and read-only git over the

@@ -19,6 +19,9 @@ not fail.
 --sample N keeps the N questions `run.py --sample N` takes (default seed), to compare
 a full run with a run over the sample.
 
+A run that has not finished (<system>.json.partial) is named and not in the tables, and
+fails --check, as does a directory without any result.
+
 gate.py prints input tokens per exact answer rounded down; this prints them rounded to
 the nearest token, as docs/BENCHMARKS.md does. Python standard library only.
 """
@@ -47,6 +50,11 @@ def load(results_dir):
         if isinstance(data, dict) and isinstance(data.get("rows"), list):
             out.append((name[:-5], data))
     return out
+
+
+def unfinished(results_dir):
+    """The files of runs that stopped before their last question (run.py --resume)."""
+    return sorted(n for n in os.listdir(results_dir) if n.endswith(".json.partial"))
 
 
 def total(rows):
@@ -157,7 +165,11 @@ def main():
     if a.check or a.sample:
         with open(a.questions or os.path.join(a.results_dir, "questions.json")) as f:
             questions = json.load(f)["questions"]
-    code, lines = report(load(a.results_dir), questions, a.check, a.sample)
+    results, stopped = load(a.results_dir), unfinished(a.results_dir)
+    code, lines = report(results, questions, a.check, a.sample)
+    lines += ["UNFINISHED, not in the tables: " + n for n in stopped] + ([] if results else ["no result file in " + a.results_dir])
+    if a.check and (stopped or not results):
+        code = 1
     print("\n".join(lines))
     sys.exit(code)
 

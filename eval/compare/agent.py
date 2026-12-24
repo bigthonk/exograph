@@ -8,13 +8,14 @@ A system is any object with `tools()` (a list of Messages API tool definitions) 
 `call(name, args)` (returns text). The loop, the prompt, the model and the limits are
 identical across systems; only the tools differ.
 """
-import json, os, time, urllib.request, urllib.error
+import http.client, json, os, time, urllib.request, urllib.error
 
 API = "https://api.anthropic.com/v1/messages"
 VERSION = "2026-10-21"
 MODEL = os.environ.get("EVAL_MODEL", "claude-opus-5-5")
 EFFORT = os.environ.get("EVAL_EFFORT", "low")
 MAX_TURNS = 24
+MAX_OUTPUT = 8000  # tokens of one reply
 RESULT_LIMIT = 12000  # characters of one tool result shown to the model
 
 SYSTEM = """You answer one question about a set of code repositories and an organisation's shared memory, using only the tools you are given. The repositories are: memchr, aho-corasick, click, pflag, cobra, ky, gson, cJSON. The memory holds notes written by people and by AI agents.
@@ -27,53 +28,120 @@ a JSON list of strings holding only what the question asks for. If the tools can
 ANSWER: ["NOT_AVAILABLE"]"""
 
 
+class Stop(Exception):
+    """The run cannot go on: the budget, the key or the API. `out` is what the question it
+    happened in has used so far; that question has no answer and is to be asked again."""
+    out = None
+
+
+class Budget:
+    """What a run may still spend. `hold` is asked before every request and raises Stop when
+    the most the request can cost is not left, so the limit is never crossed."""
+    def __init__(self, price=None, limit=None):
+        self.price, self.limit, self.spent = price, limit, 0.0
+
+    def hold(self, input_tokens):
+        """The most a request with at most `input_tokens` of input can cost."""
+        if not self.price:
+            return 0.0
+        most = (input_tokens * max(self.price["input"], self.price["cache_write"]) + MAX_OUTPUT * self.price["output"]) / 1e6
+        if self.limit is not None and self.spent + most > self.limit:
+            raise Stop("%.2f USD spent of %.2f, and the next request may cost %.2f" % (self.spent, self.limit, most))
+        return most
+
+    def pay(self, usage):
+        if self.price:
+            self.spent += (usage.get("input_tokens", 0) * self.price["input"] + usage.get("cache_creation_input_tokens", 0) * self.price["cache_write"]
+                           + usage.get("cache_read_input_tokens", 0) * self.price["cache_read"] + usage.get("output_tokens", 0) * self.price["output"]) / 1e6
+
+
 def _key():
     here = os.path.dirname(os.path.abspath(__file__))
     path = os.environ.get("EVAL_ENV_FILE", os.path.join(here, "..", "..", ".env"))
-    for line in open(path):
-        if line.startswith("ANTHROPIC_API_KEY="):
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except OSError as e:
+        raise SystemExit("cannot read the env file with the key (EVAL_ENV_FILE, or .env of the repository): %s" % e.strerror)
+    for line in lines:
+        if line.startswith("ANTHROPIC_API_KEY=") and line.split("=", 1)[1].strip(" \"'"):
             return line.split("=", 1)[1].strip().strip('"').strip("'")
-    raise SystemExit("no ANTHROPIC_API_KEY in " + path)
+    raise SystemExit("no ANTHROPIC_API_KEY in the env file (EVAL_ENV_FILE, or .env of the repository)")
 
 
-def _post(body, key):
-    data = json.dumps(body).encode()
+def _once(data, key):
     headers = {"x-api-key": key, "anthropic-version": VERSION, "content-type": "application/json"}
+    with urllib.request.urlopen(urllib.request.Request(API, data, headers), timeout=600) as r:
+        return json.loads(r.read())
+
+
+def _post(body, key, lost):
+    """The reply. `lost` is called for each attempt that got none and may have been billed;
+    an answer with an error status is not billed, but for a timeout on the way."""
+    data = json.dumps(body).encode()
     for attempt in range(6):
         try:
-            with urllib.request.urlopen(urllib.request.Request(API, data, headers), timeout=600) as r:
-                return json.loads(r.read())
+            return _once(data, key)
         except urllib.error.HTTPError as e:
             text = e.read().decode(errors="replace")[:500]
-            if e.code in (408, 409, 429, 529) or e.code >= 500:
-                time.sleep(min(60, 2 ** attempt * 2))
-                continue
-            raise RuntimeError("API %d: %s" % (e.code, text))
-        except (urllib.error.URLError, TimeoutError):
-            time.sleep(min(60, 2 ** attempt * 2))
-    raise RuntimeError("API: gave up after retries")
+            if e.code in (401, 402, 403, 404) or "credit balance" in text:
+                raise Stop("API %d: %s" % (e.code, text))
+            if e.code in (408, 504):
+                lost()
+            elif not (e.code in (409, 429, 529) or e.code >= 500):
+                raise RuntimeError("API %d: %s" % (e.code, text))
+        except (OSError, http.client.HTTPException, ValueError):  # no connection, cut off, timed out, not JSON
+            lost()
+        time.sleep(min(60, 2 ** attempt * 2))
+    raise Stop("API: gave up after retries")
 
 
-def run(system, user, question):
-    """Returns a dict: final text, stop, turns, tool_calls, token counts, seconds, calls."""
+def run(system, user, question, budget=None):
+    """Returns a dict: final text, stop, turns, tool_calls, token counts, seconds, calls.
+    Whatever goes wrong, what the turns before it used stays in it."""
+    out = {"text": "", "stop": None, "turns": 0, "tool_calls": 0, "input_tokens": 0,
+           "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "lost_requests": 0, "lost_usd": 0.0, "calls": []}
+    start = time.time()
+    try:
+        _turns(system, user, question, budget or Budget(), out)
+    except Stop as e:
+        e.out = out
+        raise
+    except Exception as e:
+        out["text"], out["stop"] = "", failure(e)
+    finally:
+        out["seconds"] = round(time.time() - start, 1)
+    return out
+
+
+def failure(e):
+    return "harness_error: " + str(e).replace(os.path.expanduser("~"), "~")
+
+
+def _turns(system, user, question, budget, out):
     key = _key()
     tools = system.tools()
     messages = [{"role": "user", "content": question}]
-    out = {"text": "", "stop": None, "turns": 0, "tool_calls": 0, "input_tokens": 0,
-           "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "calls": []}
-    start = time.time()
+    known, new = 1000, None  # tokens the next request is known to hold; a thousand for what the API adds for tools
     while out["turns"] < MAX_TURNS:
-        body = {"model": MODEL, "max_tokens": 8000, "system": SYSTEM.format(user=user),
+        body = {"model": MODEL, "max_tokens": MAX_OUTPUT, "system": SYSTEM.format(user=user),
                 "tools": tools, "messages": messages, "output_config": {"effort": EFFORT},
                 "cache_control": {"type": "ephemeral"}}
-        try:
-            r = _post(body, key)
-        except Exception as e:  # what the turns before it cost stays in the row
-            out["stop"] = "harness_error: %s" % e
-            break
+        most = known + len(json.dumps(body if new is None else new))  # no token is shorter than a character
+        held = budget.hold(most)
+
+        def lost():
+            out["lost_requests"] += 1
+            out["lost_usd"] += held
+            budget.spent += held
+            budget.hold(most)
+        r = _post(body, key, lost)
         out["turns"] += 1
         u = r.get("usage", {})
-        out["input_tokens"] += u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0)
+        budget.pay(u)
+        read = u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0)
+        known = read + u.get("output_tokens", 0) + 1000
+        out["input_tokens"] += read
         out["cached_tokens"] += u.get("cache_read_input_tokens", 0)
         out["cache_write_tokens"] += u.get("cache_creation_input_tokens", 0)
         out["output_tokens"] += u.get("output_tokens", 0)
@@ -101,7 +169,6 @@ def run(system, user, question):
                                  "error": err, "seconds": round(time.time() - t0, 3)})
             results.append({"type": "tool_result", "tool_use_id": b["id"], "content": shown, "is_error": err})
         messages.append({"role": "user", "content": results})
+        new = results
     else:
         out["stop"] = "turn_limit"
-    out["seconds"] = round(time.time() - start, 1)
-    return out

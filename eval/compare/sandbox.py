@@ -27,11 +27,12 @@ where a link points (`stat`, `readlink` and `cd` work, listing and reading do no
 distribution's files can be read, and there is no limit on processes or memory. It guards
 an evaluation against a model that wanders, not a host against an attacker with a kernel
 exploit. `run()` refuses to start anything when the kernel lacks what is listed above
-(Landlock ABI 6, Linux 6.12).
+(Landlock ABI 6, Linux 6.12, and the list of a process's children in /proc).
 """
 import ctypes, json, os, platform, select, signal, subprocess, sys, time
 
 MIN_ABI = 6
+CHILDREN = "/proc/%d/task/%s/children"
 SYSTEM_READ = ("/usr/bin", "/usr/lib", "/usr/lib64", "/usr/libexec", "/usr/share", "/bin", "/lib", "/lib64")
 DEVICES = ("/dev/null", "/dev/zero", "/dev/urandom", "/dev/random")
 
@@ -107,6 +108,8 @@ def unavailable():
     abi = _libc().syscall(CREATE_RULESET, None, ctypes.c_size_t(0), ctypes.c_uint32(1))
     if abi < MIN_ABI:
         return "the sandbox needs Landlock ABI %d (Linux 6.12); this kernel has %s" % (MIN_ABI, abi if abi > 0 else "none")
+    if not os.path.exists(CHILDREN % (os.getpid(), os.getpid())):
+        return "the sandbox needs /proc/<pid>/task/<tid>/children (CONFIG_PROC_CHILDREN) to stop what a command started"
     return None
 
 
@@ -179,7 +182,7 @@ def _descendants(pid):
     found = []
     try:
         for task in os.listdir("/proc/%d/task" % pid):
-            with open("/proc/%d/task/%s/children" % (pid, task)) as f:
+            with open(CHILDREN % (pid, task)) as f:
                 for child in f.read().split():
                     found += [int(child)] + _descendants(int(child))
     except OSError:

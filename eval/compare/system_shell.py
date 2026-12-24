@@ -8,18 +8,20 @@ with the programs of the host's distribution, instead of list_dir, grep, read_fi
 git. Comparing the two rows measures the shell.
 
 Each command runs in sandbox.py on a disposable copy of the workspace under /tmp, made once
-per run and deleted at its end, with the checkouts copied in place of the links and git's
-reflogs left out, which name whoever made the clone and from where. A command can read that copy and the system's programs; it can write only to a scratch folder that is
+per run and deleted at its end. The copy is built from what is committed, and from the
+organisation files seed2.py writes (FILES): git's own metadata, untracked files and
+uncommitted changes stay behind, whatever the source holds. A command can read that copy and the system's programs; it can write only to a scratch folder that is
 new for each question and deleted after it; it has no network and no environment of the
 harness. The question file, the results and the rest of the run directory are outside it. A
 command is a fresh shell in the workspace, stopped after 60 seconds.
 """
 import atexit, os, platform, shutil, subprocess, tempfile, time
-import sandbox
+import gitenv, sandbox
 from systems import Baseline
 
 SYSTEM_NAME = "shell"
 TIMEOUT = 60
+FILES = ("organisation.toml", "organisation-history.toml")
 
 
 _copies = {}  # workspace -> (its copy, seconds to make it), for the life of the process
@@ -33,11 +35,12 @@ def disposable(workspace):
         top = tempfile.mkdtemp(prefix="exograph-shell-", dir="/tmp")
         atexit.register(shutil.rmtree, top, ignore_errors=True)
         copy = os.path.join(top, "workspace")
-        shutil.copytree(workspace, copy, symlinks=True, ignore=lambda d, names: ["repos"] if d == workspace else [])
-        for r in sorted(os.listdir(os.path.join(workspace, "repos"))):
-            source = os.path.realpath(os.path.join(workspace, "repos", r))
-            shutil.copytree(source, os.path.join(copy, "repos", r), symlinks=True,
-                            ignore=lambda d, names: ["logs", "FETCH_HEAD"] if d == os.path.join(source, ".git") else [])
+        os.makedirs(os.path.join(copy, "repos"))
+        for name in FILES:
+            if os.path.exists(os.path.join(workspace, name)):
+                shutil.copyfile(os.path.join(workspace, name), os.path.join(copy, name))
+        for r in ["notes"] + [os.path.join("repos", r) for r in sorted(os.listdir(os.path.join(workspace, "repos")))]:
+            gitenv.copy(os.path.realpath(os.path.join(workspace, r)), os.path.join(copy, r))
         _copies[workspace] = copy, round(time.time() - start, 1)
     return _copies[workspace]
 

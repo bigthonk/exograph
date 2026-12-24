@@ -5,7 +5,7 @@
 
 <run dir> holds org.json and workspace/ (seed2.py). What is indexed, each chunk with one
 vector: every write and roster entry as one document (records.py), and the code: every
-text file git tracks at the head of each repository, in windows of at most 30 lines and
+text file committed at the head of each repository, in windows of at most 30 lines and
 1,500 characters, each headed by its path. A full window shares its last 5 lines with the
 next, one that ends for its length does not, and a longer line is cut into several
 windows, so every line is in one. The model itself reads the first 512 tokens of a passage. Files of data (DATA below:
@@ -25,10 +25,10 @@ vector per chunk) and index.json (the embedder with its version and the digest o
 model files, sizes, seconds). A query is only answered by that same embedder. To reset, delete that
 folder; nothing is written while questions are asked.
 """
-import argparse, array, hashlib, json, math, os, re, subprocess, sys, time
+import argparse, array, hashlib, json, math, os, re, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import records  # noqa: E402
+import gitenv, records  # noqa: E402
 
 WINDOW, OVERLAP, MAX_BYTES, MAX_CHARS = 30, 5, 512 * 1024, 1500
 DATA = (".txt", ".csv", ".sum", ".lock")  # but not CMakeLists.txt, which is code
@@ -105,15 +105,10 @@ def code_chunks(workspace):
     repos = os.path.join(workspace, "repos")
     for repo in sorted(os.listdir(repos)):
         root = os.path.join(repos, repo)
-        for path in subprocess.run(["git", "-C", root, "ls-files", "-z"], check=True, capture_output=True).stdout.decode().split("\0"):
-            full = os.path.join(root, path)
-            if not path or not os.path.isfile(full) or os.path.islink(full):
-                continue
+        for path, data in gitenv.head_files(root):
             if path.endswith(DATA) and os.path.basename(path) != "CMakeLists.txt":
                 skipped += 1
                 continue
-            with open(full, "rb") as f:
-                data = f.read(MAX_BYTES + 1)
             try:
                 text = data.decode()
             except UnicodeDecodeError:

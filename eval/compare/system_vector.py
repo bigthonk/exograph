@@ -14,7 +14,7 @@ Run with the Python that has fastembed (seed_vector.py), since the query is embe
 
     <that python> eval/compare/run.py <run dir> vector
 """
-import array, json, operator, os, sys
+import array, hashlib, json, operator, os, sys
 import records
 from seed_vector import EMBEDDERS
 
@@ -27,11 +27,14 @@ def load(folder):
     if folder not in _indexes:
         with open(os.path.join(folder, "index.json")) as f:
             info = json.load(f)
-        with open(os.path.join(folder, "chunks.jsonl")) as f:
-            chunks = [json.loads(line) for line in f]
-        flat = array.array("f")
+        with open(os.path.join(folder, "chunks.jsonl"), "rb") as f:
+            text = f.read()
         with open(os.path.join(folder, "vectors.f32"), "rb") as f:
-            flat.frombytes(f.read())
+            numbers = f.read()
+        info["content"] = "sha256:" + hashlib.sha256(text + numbers).hexdigest()
+        chunks = [json.loads(line) for line in text.decode().splitlines()]
+        flat = array.array("f")
+        flat.frombytes(numbers)
         if sys.byteorder == "big":
             flat.byteswap()
         n = info["dims"]
@@ -51,7 +54,7 @@ class Vector:
             self.vaults = set(records.vaults(json.load(f), user, cfg.get("acting_for")))
 
     def about(self):
-        return {"versions": {k: v for k, v in self.info.items() if k != "seconds"},
+        return {"versions": {k: v for k, v in self.info.items() if k not in ("seconds", "content")}, "inputs": {"vector": self.info["content"]},
                 "setup": {"seconds": self.info["seconds"], "usd": 0, "note": "embedding on this machine; seed2.py's time is not in it"}}
 
     def tools(self):
