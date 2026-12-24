@@ -23,6 +23,10 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+Clippy respects existing crate-level exceptions, such as `collapsible_if` in `exo_cli`.
+Where `collapsible_match` applies, a simple guard can keep the same fallback arm.
+Check such changes with the proved build and tests in section 5.
+
 The native `.rt` crates go under
 `rt/crates/` as `//rt/crates/NAME`, built only by Bazel (`rt/crates/README.md`).
 

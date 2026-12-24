@@ -379,7 +379,7 @@ impl<'a> Lexer<'a> {
                         break;
                     }
                 }
-                b'<' | b'{' | b'}' | b';' if (src[p] != b'<' || at(src, p + 1) == b'/') => {
+                b'<' | b'{' | b'}' | b';' if src[p] != b'<' || at(src, p + 1) == b'/' => {
                     return false;
                 }
                 _ => {}

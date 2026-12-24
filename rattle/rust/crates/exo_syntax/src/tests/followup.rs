@@ -948,3 +948,4 @@ const GO_CASES: [(&str, &[Row<'_>]); 31] = [
         &[("go", "provides", "a", None, None, 1), ("go", "requires", "b", Some("v1"), Some("runtime"), 2)],
     ),
 ];
+
