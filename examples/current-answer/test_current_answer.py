@@ -65,6 +65,9 @@ class Answers(unittest.TestCase):
                          (19, 34, 89))
 
     def test_receipts_match_the_files(self):
+        def checksum(path):
+            with open(path, "rb") as f:
+                return "sha256:" + hashlib.sha256(f.read()).hexdigest()
         seen = set()
         for case in CASES.values():
             for receipt in receipts(ask(case)):
@@ -74,6 +77,7 @@ class Answers(unittest.TestCase):
                         rows = f.read().split("\n")
                     quote = rows[receipt["line"] - 1]
                     self.assertEqual(receipt["quote"], quote)
+                    self.assertEqual(receipt["checksum"], checksum(path))
                     self.assertEqual([(x["line"], x["quote"]) for x in [receipt] + receipt["copies"]],
                                      [(n, row) for n, row in enumerate(rows, 1) if row.strip() == quote.strip()])
                     stamp = re.search(r"^- \[(\w+)\].* #(\w+)(?: \(by:(\w+) .*)?$", quote)
@@ -86,6 +90,7 @@ class Answers(unittest.TestCase):
                             path = os.path.join(FIXTURE, "vaults", source["file"]["vault"], source["file"]["note"])
                             with open(path, encoding="utf-8") as f:
                                 text = f.read()
+                            self.assertEqual(source["file"]["checksum"], checksum(path))
                             self.assertIn("\ntitle: %s\n" % source["target"], text)
                             self.assertIn("\n%s " % source["at"], text)
                     self.assertEqual(receipt["has_source"], any(
@@ -722,6 +727,12 @@ class Trust(unittest.TestCase):
         for name in ("current", "previous"):   # in its own list, and in another
             again = {**answer, name: answer[name] + answer["current"][:1]}
             self.assertTrue([x for x in wrong(again, case, document) if x.endswith("is listed more than once")])
+        case = CASES["same-name-projects"]
+        answer = ask(case)
+        self.assertEqual(wrong(answer, case, document), [])
+        for part in answer["projects"]:
+            again = {**answer, "projects": answer["projects"] + [part]}
+            self.assertEqual(wrong(again, case, document), ["the project %(vault)s:%(note)s is listed more than once" % part])
 
     def test_recorded_responses_take_no_identity(self):
         real = sys.argv, sys.stderr

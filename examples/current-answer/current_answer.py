@@ -694,6 +694,24 @@ class Reader:
                 if (re.match(MARKER + r"\[", row) and key_of({**loc, "line_id": line_id(row)}) not in known
                         and any((loc["vault"], at) in by_id for _, at, _, _ in links_of(row))):
                     self.whole(loc)   # the server says if it is an observation, and what it points at
+            # The same line can just have been written to another note, which a pointer then means instead
+            # while the links still name the first. Of a row of text the server has to say if it is a line.
+            holding = {}
+            for key, loc in [(key_of(o["loc"]), o["loc"]) for o in self.observed.values()] + [
+                    (key, dict(zip(("vault", "note"), name.split(":", 1)), checksum=self.checksums[name]))
+                    for (name, _), key in self.ids.items() if key not in known]:
+                holding.setdefault((loc["vault"], key.rpartition("^")[2]), {})[key] = loc
+            for line in list(self.lines.values()):
+                linked = {key_of(x) for x in line.replaces + line.contradicts + line.endorses}
+                for pointer in line.obs["pointers"]:
+                    if pointer["type"] == "endorses" and not pointer["resolved"]:
+                        continue   # of a further line, by a new name, which does not bear on the others
+                    for key, loc in holding.get((line.obs["loc"]["vault"], pointer["line_id"]), {}).items():
+                        if key not in linked and self.may_mean(pointer["target"], loc):
+                            if key in known:
+                                self.full = True
+                            else:
+                                self.whole(loc)
             # A row of text with the id of a line that replaces another can be a copy of it that no list
             # has yet, or stand in a code fence. Its note is read whole: the server says which.
             replacing, written = {key: at for _, _, by in self.replaced for key, at in by}, self.known_places()
@@ -977,8 +995,9 @@ class Answer:
         """Every line that bears on `seeds`, wherever in its history the match was.
 
         From a match, a line goes on to all it points at and all that points at it. So does
-        each line found, but these do not lead from one line they point at to the others: a
-        replacement or an objection that has not started or has no start, and an endorsement."""
+        each line found, but these do not lead by themselves from one line they point at to the
+        others: a replacement or an objection that has not started or has no start, and an
+        endorsement. If one is found again from a line that it leads to, it does."""
         out, seen = {}, set()
         todo = [(line, True) for line in seeds]
         while todo:
