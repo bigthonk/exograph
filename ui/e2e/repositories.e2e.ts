@@ -101,7 +101,66 @@ test('Search opens a code result at the matching line', async ({ page }) => {
     await open(page, alice, `/search?q=made&scope=code&as_of=${commit}`);
     await page.getByRole('link', { name: /README\.md/ }).click();
     const reader = page.getByRole('complementary', { name: 'Code reader' });
-    await expect(reader.locator('pre')).toHaveText('3 A made-up shop.');
+    // Line 3 as it was at that commit, in no definition: the lines near it.
+    await expect(reader.locator('pre')).toHaveText('1 # Tidepool 2 3 A made-up shop.');
+    await expect(reader.locator('mark')).toHaveText('3 A made-up shop.');
+  });
+});
+
+test('Search opens a code result at the definition it is in', async ({ page }) => {
+  // A function from line 2 to line `last`, each line of its body unlike any other.
+  const adds = (name: string, last: number) =>
+    `// Totals.\npub fn ${name}() -> u32 {\n${Array.from({ length: last - 4 }, (_, i) => `    ${name} += ${String(i + 3)};\n`).join('')}    total\n}\n`;
+  let commit = '';
+  const root = bareRoot('search-definition', (at) => {
+    commit = addRepository(at, {
+      more: { 'src/long.rs': adds('long_total', 94), 'src/short.rs': adds('short_total', 37) },
+    });
+    write(
+      at,
+      'team/platform/pricing.md',
+      `- [rule] Ten items earn the bulk price #stated (unsourced - pricing desk) code://${TIDEPOOL}/${KNOWN.path}#L16@${commit} (2026-12-01)`,
+    );
+  });
+  await serving(root, [ALICE], async (alice) => {
+    const reader = page.getByRole('complementary', { name: 'Code reader' });
+    const code = reader.locator('pre');
+    const hit = page.getByRole('list', { name: 'Search results' }).getByRole('link');
+
+    // The body matched on line 17. The function starts a line above, where the note points.
+    await open(page, alice, '/search?q=items+%3E%3D+10&mode=literal&scope=code');
+    await hit.click();
+    await expect(code).toHaveText(
+      `16 pub fn bulk_discount(items: usize) -> Discount { 17 ${KNOWN.body} 18 Discount { percent } 19 }`,
+    );
+    await expect(reader.locator('mark')).toHaveText(`17 ${KNOWN.body}`);
+    await expect(reader).toContainText('Lines 16–19, all of bulk_discount.');
+    await expect(reader.getByRole('link', { name: /pricing/ })).toBeVisible();
+    await expectAccessible(page, 'the code reader at a definition');
+    await page.screenshot({ path: test.info().outputPath('definition.png') });
+
+    // The match is in sight on a laptop and on a phone, however far down it is.
+    for (const size of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size);
+      for (const [text, line, says] of [
+        ['fn long_total', 2, 'Lines 2–37, part of long_total (lines 2–94).'],
+        ['long_total += 25;', 25, 'Lines 2–37, part of long_total (lines 2–94).'],
+        ['long_total += 60;', 60, 'Lines 50–85, part of long_total (lines 2–94).'],
+        ['long_total += 92;', 92, 'Lines 82–94, part of long_total (lines 2–94).'],
+        ['short_total += 25;', 25, 'Lines 2–37, all of short_total.'],
+        ['short_total += 35;', 35, 'Lines 25–37, part of short_total (lines 2–37).'],
+      ] as const) {
+        await open(page, alice, `/search?q=${encodeURIComponent(text)}&mode=literal&scope=code`);
+        await hit.click();
+        await expect(reader).toContainText(says);
+        await expect(reader.locator('mark')).toContainText(`${String(line)} `);
+        await expect(reader.locator('mark')).toBeInViewport({ ratio: 0.9 });
+        await expect(reader).toBeFocused();
+      }
+    }
   });
 });
 
