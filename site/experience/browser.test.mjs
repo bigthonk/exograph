@@ -1,6 +1,7 @@
-// Can a visitor find the real story on the first screen, follow it on a phone or with a
-// keyboard, open each source and come back to where they were?
+// Can a visitor follow the real story on a phone or with a keyboard, open each source and
+// come back to where they were? record.test.mjs checks what the page quotes.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -10,41 +11,14 @@ const { chromium } = require('@playwright/test');
 const { default: AxeBuilder } = require('@axe-core/playwright');
 
 const site = 'https://example.test/exograph/';
-const story = site + 'building/index.html';
-const github = 'https://github.com/bigthonk/exograph/';
+const story = site + 'experience/index.html';
+const { repository: github, sources } = JSON.parse(readFileSync(new URL('record.json', import.meta.url)));
 const assets = new Set([
-  'index.html', 'style.css', 'copy.js', 'favicon.svg', 'building/index.html',
-  'building/building.css', 'scenarios/index.html', 'scenarios/stories.css',
+  'index.html', 'style.css', 'copy.js', 'favicon.svg', 'experience/index.html',
+  'experience/experience.css', 'scenarios/index.html', 'scenarios/stories.css',
   'scenarios/registry.js', 'scenarios/stories.js',
 ]);
 const steps = ['claim', 'question', 'source', 'correction', 'check', 'decision', 'unknown'];
-// The sources of each step, as read and checked by hand.
-const sources = {
-  claim: [
-    'pull/497',
-  ],
-  question: [
-    'blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md?plain=1#L14-L16',
-    'issues/591',
-  ],
-  source: [
-    'pull/497',
-    'commit/035f178e0b91f4c6bc33305910c8c5f959c9f254',
-  ],
-  correction: [
-    'commit/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c',
-    'blob/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c/docs/WHY.md?plain=1#L14-L20',
-  ],
-  check: [
-    'actions/runs/51512402330',
-    'actions/runs/51512402231',
-    'tree/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c/.github/workflows',
-  ],
-  decision: [
-    'pull/588',
-    'commit/035f178e0b91f4c6bc33305910c8c5f959c9f254',
-  ],
-};
 
 // Serve the static site at a project subpath. A GitHub page is a stand-in, so that the
 // test uses no network; anything else that is asked for is an error.
@@ -79,13 +53,8 @@ const top = locator => locator.evaluate(el => el.getBoundingClientRect().top);
 for (const [width, height, colorScheme] of [
   [375, 667, 'light'], [390, 844, 'dark'], [1280, 800, 'light'],
 ]) {
-  test(`the story from the first screen at ${width} by ${height}, ${colorScheme}`, async t => {
-    const page = await visit(t, site + 'index.html', { viewport: { width, height }, colorScheme });
-    const link = page.getByRole('link', { name: 'Building Exograph with Exograph' });
-    const box = await link.boundingBox();
-    assert.ok(box.y >= 0 && box.y + box.height <= height, `the link ends at ${box.y + box.height}`);
-    await link.click();
-    assert.equal(page.url(), story);
+  test(`the story and the ways back at ${width} by ${height}, ${colorScheme}`, async t => {
+    const page = await visit(t, story, { viewport: { width, height }, colorScheme });
     assert.equal(await page.locator('h1').innerText(), 'Building Exograph with Exograph');
     await page.locator('summary').click();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -124,16 +93,9 @@ test('every step says who, and each source opens and comes back to its step', as
     assert.deepEqual(await step.locator('.sources a').evaluateAll(all => all.map(a => a.href)),
       sources[id].map(path => github + path));
   }
-  // A quotation names its source, and the reader can open the same address.
-  const quotes = await page.locator('blockquote').evaluateAll(all => all.map(quote => [
-    quote.cite, [...quote.closest('section').querySelectorAll('.sources a')].map(a => a.href),
-  ]));
-  assert.equal(quotes.length, 4);
-  for (const [cite, listed] of quotes) assert.ok(listed.includes(cite), cite);
   await page.locator('summary').click();
   const links = await page.locator('main a[href^="https:"]').evaluateAll(all => all.map(a => a.href));
   assert.ok(links.every(href => href.startsWith(github)), links.join('\n'));
-  assert.equal(await page.locator('.rounds a').count(), 48 - 36 + 1);
   for (const id of steps.slice(0, -1)) {
     for (const [n, path] of sources[id].entries()) {
       await page.goto(`${story}#${id}`);

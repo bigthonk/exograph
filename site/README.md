@@ -6,8 +6,8 @@ locally or in a self-hosted preview.
 Its fictional release example distinguishes a passing test from a person's approval.
 The three perspectives are readable in sequence without JavaScript. With JavaScript,
 `copy.js` adds the participant controls and command copying. There is no build step and no dependency. Nothing here is deployed yet. Until it is,
-the repository's README tells visitors to open `site/demo/index.html`,
-`site/scenarios/index.html` and `site/building/index.html` from a copy of the repository.
+the repository's README tells visitors to open `site/demo/index.html` and
+`site/scenarios/index.html` from a copy of the repository.
 
 ## Preview
 
@@ -23,7 +23,6 @@ Then open <http://127.0.0.1:8000/>.
 |---|---|
 | `/` | The landing page: `#install`, `#data` and `#limits` are its deep links |
 | `/demo/` | The browser demo, a page of its own in `demo/` with its own owner (issue 366) |
-| `/building/` | [Building Exograph with Exograph](building/README.md), a real correction with a public source for each step. The landing page links to it on the first screen |
 | `/scenarios/` | The decision stories, a page of its own in `scenarios/` with its own owner (issue 422); the landing page links to it under "See a decision traced" and in its footer |
 
 ## Checks
@@ -38,17 +37,13 @@ the page without a network or a browser. The tests verify that
 - the prompt it gives after `exograph init` is the README's first prompt, which names
   Exograph;
 - every link to a section, a file here or a file in the repository leads somewhere, and
-  the homepage links to `scenarios/index.html` and `building/index.html` and leaves the
-  standalone demo unlisted;
-- each quotation from a commit on `building/index.html` is what that commit has, and the
-  commits listed there for the review rounds say that the round had no blocker
-  (skipped in a copy without the full history);
+  the homepage links to `scenarios/index.html` and leaves the standalone demo unlisted;
 - its policy lets it load only its own files and connect to nothing, so it cannot reach an
   Exograph on the visitor's machine;
 - its text has WCAG 2.2 AA contrast in both themes, and the first visit is at most 40 KiB;
-- the repository's README offers these pages as they can be
-  reached: as `site/demo/index.html`, `site/scenarios/index.html` and
-  `site/building/index.html` in a copy of the repository while nothing is deployed, and at the site's address after, in its opening
+- the repository's README offers the demo and the decision stories as they can be
+  reached: as `site/demo/index.html` and `site/scenarios/index.html` in a copy of the
+  repository while nothing is deployed, and at the site's address after, in its opening
   lines or in a section they link to;
 - the links of that README, `docs/GUIDE.md` and `demo/README.md` to sections and files
   lead somewhere, and none goes to the site's address before it is deployed.
@@ -62,8 +57,8 @@ the page without a network or a browser. The tests verify that
 - **Deploying it.** Whether and where the site is served is the owner's decision. When it
   is served, take the two sentences about nothing being deployed out of the first
   paragraph above. In the repository's README, point "Try a handoff without installing"
-  at the hosted `demo/`, its sentence about the decision stories at the hosted
-  `scenarios/` and "Building Exograph with Exograph" at the hosted `building/`, drop "not hosted anywhere yet", and drop "either" from the
+  at the hosted `demo/` and its sentence about the decision stories at the hosted
+  `scenarios/`, drop "not hosted anywhere yet", and drop "either" from the
   Larkspur section, which stays a demo for the reader's own machine.
   The site test fails until the README is done. It does not check what
   `docs/GUIDE.md` and `demo/README.md` say about the page, so change those by hand; it

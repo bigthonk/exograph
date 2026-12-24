@@ -12,8 +12,7 @@ Exograph is an open-source memory system for people and AI agents. It connects
 decisions to their authors, supporting evidence and the code they concern. You
 can run it locally or [host it yourself](docs/GUIDE.md#the-eight-tools) in preview.
 
-**[Install](#install)** · [The mission](docs/WHY.md) ·
-[Building Exograph with Exograph](#building-exograph-with-exograph) · [Why Rust and Rattle](#why-rust-and-rattle) ·
+**[Install](#install)** · [The mission](docs/WHY.md) · [Why Rust and Rattle](#why-rust-and-rattle) ·
 [For AI agents](#for-ai-agents) · [Example](#try-a-handoff-without-installing) ·
 [Compare 11 systems](#does-it-work) · [Limits](#limits)
 
@@ -37,26 +36,6 @@ could change what the agent was authorized to do.
 I want to design the connections that let a group make distinctions like that,
 even as its members, models and software change. [Why I'm building Exograph](docs/WHY.md)
 explains the larger experiment.
-
-## Building Exograph with Exograph
-
-Here's a real mistake from this repository, with its sources.
-
-1. **The claim.** The review record of [pull request 497](https://github.com/bigthonk/exograph/pull/497)
-   says that no round was clean, and that rounds 36 to 48 had no blockers.
-2. **The question.** A second AI agent read a summary of that review as a contradiction.
-   Its own words aren't public, so this is retold.
-   [Issue 591](https://github.com/bigthonk/exograph/issues/591) names the review, and
-   [a draft of our mission essay](https://github.com/bigthonk/exograph/blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md?plain=1#L14-L16)
-   took the agent's side.
-3. **The source.** [Round 47](https://github.com/bigthonk/exograph/commit/035f178e0b91f4c6bc33305910c8c5f959c9f254) had
-   problems to fix and no blocker. Both statements were true.
-4. **The correction.** [One commit](https://github.com/bigthonk/exograph/commit/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c)
-   rewrote that passage before the draft was merged. CI passed on it. No CI job judges whether an essay is right.
-
-The full story is a page, `site/building/index.html` ([about it](site/building/README.md)).
-It says who did what, what the automated checks covered and what the public record can't
-show. It needs no install: open it from [a copy of this repository](#try-a-handoff-without-installing).
 
 ## What works today
 

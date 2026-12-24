@@ -8,9 +8,16 @@
 <meta name="referrer" content="no-referrer">
 <title>Building Exograph with Exograph</title>
 <meta name="description" content="One real mistake from Exograph’s own development, traced from the claim to the correction, with a public source for each step.">
+<link rel="canonical" href="https://exograph.ai/experience/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Exograph">
+<meta property="og:title" content="Building Exograph with Exograph">
+<meta property="og:description" content="One real mistake from Exograph’s own development, traced from the claim to the correction.">
+<meta property="og:url" content="https://exograph.ai/experience/">
+<meta property="og:image" content="https://exograph.ai/social/card.png">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../style.css">
-<link rel="stylesheet" href="building.css">
+<link rel="stylesheet" href="experience.css">
 <meta name="color-scheme" content="light dark">
 </head>
 <body>
@@ -45,9 +52,9 @@
 <section id="claim" aria-labelledby="claim-h">
  <h2 id="claim-h"><a href="#claim">1. The claim</a></h2>
  <p class="who"><b>Reported by AI agents</b> <span class="tag">on record</span></p>
- <blockquote cite="https://github.com/bigthonk/exograph/pull/497"><p>65 rounds with gpt-6.3-astra (high), 520 findings. <strong>No round was clean.</strong> Rounds 15 to 35 found one to five blockers each, and rounds 36 to 48 none.</p></blockquote>
+ <blockquote cite="https://github.com/bigthonk/exograph/pull/497"><p>65 rounds with gpt-6.3-astra (high), 520 findings. <strong>No round was clean.</strong> Rounds 15 to 35 found one to five blockers each, and rounds 36 to 48 none. …</p></blockquote>
  <p>This is the public record of the review, in the description of pull request 497 as it read on December 24, 2026. The summary that the second agent read isn’t public. It made the same two statements, according to the essay in step 2.</p>
- <p>One AI model did the reviewing. Claude sessions answered each round, and fixed most of what it found. Rounds 36 to 48 make thirteen in a row with no blocker.</p>
+ <p>One AI model did the reviewing. Claude sessions answered each round, and fixed most of what it found. Rounds 36 to 48 make thirteen in a row with no blocker. Some later rounds found blockers again.</p>
  <p class="sources">Source: <a href="https://github.com/bigthonk/exograph/pull/497">pull request 497, under “Codex review” ↗</a></p>
 </section>
 
@@ -55,8 +62,8 @@
  <h2 id="question-h"><a href="#question">2. The question</a></h2>
  <p class="who"><b>Inferred by a second AI agent</b> <span class="tag guess">retold</span></p>
  <blockquote cite="https://github.com/bigthonk/exograph/blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md?plain=1#L14-L16"><p>One recorded a summary of a long code review. The other read it in a different application and pointed out that the summary contradicted itself. It said the review had never had a clean round, then listed thirteen rounds with no blockers.</p></blockquote>
- <p>That’s how a draft of Dan Carroll’s mission essay told it, as if the agent were right. We have only this retelling. The agent’s own words aren’t public.</p>
- <p class="sources">Sources: <a href="https://github.com/bigthonk/exograph/blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md?plain=1#L14-L16">the draft before the correction ↗</a> <a href="https://github.com/bigthonk/exograph/issues/591">the issue that names pull request 497 and calls this an inference ↗</a></p>
+ <p>That’s how a draft of Dan Carroll’s mission essay told it, as if the agent were right. We have only this retelling. The agent’s own words aren’t public. The draft doesn’t name the review, but the issue for this page pairs its correction with pull request 497, and both statements match.</p>
+ <p class="sources">Sources: <a href="https://github.com/bigthonk/exograph/blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md?plain=1#L14-L16">the draft before the correction ↗</a> <a href="https://github.com/bigthonk/exograph/issues/591">the issue that pairs the correction with pull request 497 ↗</a></p>
 </section>
 
 <section id="source" aria-labelledby="source-h">
@@ -120,7 +127,7 @@
   <li><b>Who caught the misreading.</b> The public record doesn’t say who noticed that both statements could be true, or which application the second agent ran in.</li>
   <li><b>How much Exograph helped.</b> One story can’t show whether the mistake would have been caught without it.</li>
  </ul>
- <p>This page is a reconstruction. An AI agent put the steps in order from public records on December 24, 2026. The quotations are exact, and none is from a chat. Commits keep their text. A pull request’s description can be edited later.</p>
+ <p>This page is a reconstruction. An AI agent put the steps in order from public records on December 24, 2026. The quotations are exact, and none is from a chat. Commits keep their text. The descriptions of pull requests and issues can be edited later.</p>
 </section>
 
 <p class="actions"><a class="button" href="../index.html">Back to the homepage</a> <a href="../scenarios/index.html">See three fictional decision stories</a></p>
