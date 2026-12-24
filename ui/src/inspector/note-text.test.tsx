@@ -189,7 +189,7 @@ describe('the text of a note', () => {
         lines ? second.then(() => span([3, 4], 'c\nd\n')) : span([1, 2], 'a\nb\n', [3, 4]),
       { at: '4.ab12cd34' },
     );
-    expect(await text()).toHaveTextContent('The match is on line 4, which is not shown here.');
+    expect(await text()).toHaveTextContent('The match is on line 4, which is still being read.');
     expect(screen.queryByText(/lines of text/)).toBeNull();
     more();
     await waitFor(() => expect(marks()).toEqual(['4 d']));
@@ -250,6 +250,51 @@ describe('the text of a note', () => {
     expect(region).toHaveTextContent('third');
     expect(region).not.toHaveTextContent('size limit');
     expect(screen.getByText('4 lines of text')).toBeVisible();
+  });
+
+  it('reads the rest of a shortened source when asked, after Stop', async () => {
+    const user = userEvent.setup();
+    let reads = 0;
+    open(
+      ({ lines }) => {
+        reads += 1;
+        if (!lines) return { ...textRead('first\nsecond\nthi'), cut: true };
+        if (reads === 2) return new Promise(() => undefined);
+        return {
+          loc: { vault: VAULT, note: SOURCE, checksum: CHECKSUM, lines: [3, 3] },
+          text: 'third\n',
+          truncated: false,
+        };
+      },
+      { at: '3.ab12cd34' },
+    );
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+    expect(await text()).toHaveTextContent('line 3, which is not shown here');
+    await user.click(screen.getByRole('button', { name: 'Load the rest' }));
+    await waitFor(() => expect(marks()).toEqual(['3 third']));
+  });
+
+  it('does not call a note empty before it is read to its end', async () => {
+    open(({ lines }) =>
+      lines
+        ? new Promise(() => undefined)
+        : {
+            loc: { vault: VAULT, note: SOURCE, checksum: CHECKSUM, lines: [1, 2] },
+            text: '\n\n',
+            truncated: true,
+            next: [3, 9],
+          },
+    );
+    expect(await screen.findByText('Loading more of the note')).toBeInTheDocument();
+    expect(screen.queryByText('This note is empty.')).toBeNull();
+  });
+
+  it('opens a paragraph taller than the window at its start', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(5000);
+    const into = vi.spyOn(Element.prototype, 'scrollIntoView');
+    open(() => textRead(GARDEN), { at: '3.ab12cd34' });
+    await text();
+    expect(into).toHaveBeenCalledWith({ block: 'start' });
   });
 
   it('says when one line alone is over the size limit', async () => {

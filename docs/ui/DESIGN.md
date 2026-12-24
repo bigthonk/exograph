@@ -1093,9 +1093,9 @@ read-only, with line numbers. A search result in a source opens with the
 matching line marked and in the middle of the window, and a sentence above the
 text names the line. If the note is no longer the version that was searched, no
 line is marked and the page says so. The text does not follow `as_of`, and says
-that too. When the size limit shortens an answer, the page reads on from the
-first line it does not hold whole; only a single line over the limit stays
-short, and is said to be. Resume is off, with the reason: there are no
+that too. When the size limit shortens an answer without observations, the page
+reads on from the first line it does not hold whole. What stays left out (a
+single line over the limit, say) is said to be. Resume is off, with the reason: there are no
 observations to hand over. If observations are written while the text is shown,
 their list comes above it.
 

@@ -844,7 +844,7 @@ export function NoteInspector({
             {rows.length === 0 && provisional.length === 0 ? (
               textShown && allRows.length === 0 ? null : (
                 <EmptyState icon={<InspectorIcon size={22} />} title="No lines here">
-                  {!written
+                  {whole && !written
                     ? 'This note is empty.'
                     : asOf
                       ? `No line of this note is valid on ${asOf}.`
@@ -873,6 +873,7 @@ export function NoteInspector({
                 <NoteText
                   text={note.text}
                   match={match}
+                  reading={query.busy}
                   partial={query.reads.some((read) => read.cut)}
                   pastDate={asOf !== undefined}
                 />

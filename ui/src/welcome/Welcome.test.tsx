@@ -95,6 +95,16 @@ it('says that imported notes are there, and leads to Search', async () => {
   expect(router.state.location.pathname).toBe('/search');
 });
 
+it('counts no sources from a map the server left part of out', async () => {
+  const client = graphClient({
+    answer: () => ({ ...empty, cut: true }),
+    tools: { status: { ...fresh, vault: STATUS.vault } },
+  });
+  renderApp(client);
+  expect(await screen.findByRole('heading', { name: 'No notes on the map yet.' })).toBeVisible();
+  expect(screen.queryByText(/ready to search/)).toBeNull();
+});
+
 it('does not say that there are no notes when the server cannot count them', async () => {
   const client = graphClient({ answer: () => empty });
   vi.spyOn(client, 'call').mockRejectedValue(new ApiError(500, 'internal', 'Broken'));

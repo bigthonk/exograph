@@ -183,7 +183,7 @@ function NoNotes({
             ) : (
               'Notes you write, and notes agents write for you, appear here as discs on their vault.'
             )}
-            {sources ? ' A note in sources/ is drawn once one of those cites it.' : ''}
+            {sources ? ' A note in sources/ is drawn once a note cites it.' : ''}
             {repositories > 0 ? ' Choose a repository to explore its code.' : ''}
           </p>
         </div>
@@ -1651,8 +1651,9 @@ function LiveAtlas({
                 ) : null}
                 {readyEmpty && !(firstRun.check && firstRun.error) && !firstRun.loading ? (
                   <NoNotes
-                    // The map counts every note but the sources, and has none.
-                    sources={repositories.notes}
+                    // The map counts every note but the sources, and has none: what the
+                    // server counts are sources, unless it left some of the map out.
+                    sources={overview.cut ? undefined : repositories.notes}
                     repositories={repositories.total}
                     canWrite={session.vaults.write.length > 0}
                     pastDate={asOf !== null}

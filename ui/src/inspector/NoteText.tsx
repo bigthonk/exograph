@@ -30,7 +30,10 @@ const Line = memo(function Line({
     </>
   );
   return match ? (
-    <mark id={textLineId(number)} className="flex gap-3 rounded-sm bg-mark-bg text-mark-fg">
+    <mark
+      id={textLineId(number)}
+      className="flex scroll-mt-4 gap-3 rounded-sm bg-mark-bg text-mark-fg"
+    >
       {row}
     </mark>
   ) : (
@@ -41,11 +44,14 @@ const Line = memo(function Line({
 export function NoteText({
   text,
   match,
+  reading,
   partial,
   pastDate,
 }: {
   text: ReadonlyMap<number, string>;
   match: Match | undefined;
+  /** More of the note is on its way. */
+  reading: boolean;
   /** The server shortened an answer, so lines or words are missing here. */
   partial: boolean;
   /** The page shows a past day, which the text does not follow. */
@@ -58,7 +64,10 @@ export function NoteText({
   useEffect(() => {
     if (marked === undefined || shown.current === marked) return;
     shown.current = marked;
-    document.getElementById(textLineId(marked))?.scrollIntoView({ block: 'center' });
+    const line = document.getElementById(textLineId(marked));
+    // A paragraph on one line can be taller than the window: it is read from its start.
+    const tall = (line?.offsetHeight ?? 0) > window.innerHeight / 2;
+    line?.scrollIntoView({ block: tall ? 'start' : 'center' });
   }, [marked]);
   const said = [
     !match
@@ -66,7 +75,7 @@ export function NoteText({
       : match.moved
         ? 'The note has changed since the search that led here, so the match is not marked.'
         : marked === undefined
-          ? `The match is on line ${String(match.number)}, which is not shown here.`
+          ? `The match is on line ${String(match.number)}, which is ${reading ? 'still being read' : 'not shown here'}.`
           : `The match is on line ${String(match.number)}.`,
     partial ? 'Part of the text is over the server’s size limit and is left out.' : null,
     pastDate ? 'This is the text as it is now, not as it was on the day shown.' : null,
