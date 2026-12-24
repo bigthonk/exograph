@@ -90,7 +90,10 @@ def main():
     if os.path.exists(extra):
         cfg.update(json.load(open(extra)))
     qfile = os.path.abspath(a.questions) if a.questions else os.path.join(run_dir, "questions.json")
-    every = json.load(open(qfile))["questions"]
+    with open(qfile) as source:
+        dataset = json.load(source)
+    every = dataset["questions"]
+    repos = ", ".join(dataset.get("heads", {})) or agent.REPOS
     questions = [q for q in every if not a.ids or q["id"] in a.ids]
     if a.classes:
         keep = set(a.classes.split(","))
@@ -108,7 +111,7 @@ def main():
             system = SYSTEMS[name](q["as"], dict(cfg, acting_for=q.get("for"), acts=q.get("acts")))
             who = q["as"] + (" (an AI agent acting for the user \"%s\")" % q["for"] if q.get("for") else "")
             try:
-                r = agent.run(system, who, q["q"])
+                r = agent.run(system, who, q["q"], repos=repos)
             except Exception as e:
                 r = {"text": "", "stop": "harness_error: %s" % e, "turns": 0, "tool_calls": 0,
                      "input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "calls": [], "seconds": 0}

@@ -1,9 +1,168 @@
 #!/usr/bin/env python3
 """Checks of run.py that need no model: python3 eval/compare/run_test.py"""
-import os, sys, unittest
+from concurrent.futures import ThreadPoolExecutor
+import io, json, os, sys, tempfile, unittest
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run  # noqa: E402
+import systems  # noqa: E402
+import retirement  # noqa: E402
+import trials  # noqa: E402
+
+
+class Retirement(unittest.TestCase):
+    def test_replay_against_archive(self):
+        for arm in retirement.BINS:
+            path = retirement.DATA / (arm + ".jsonl")
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            result = retirement.summarize(rows)
+            self.assertEqual((result["ids"], result["calls"], result["differences"]), (199, 423, []))
+            rows[0][1] = "1"
+            self.assertEqual(retirement.summarize(rows)["differences"], ["c1"])
+            with self.assertRaises(ValueError):
+                retirement.summarize(rows[:-1])
+
+    def test_ok_sync_can_have_no_index(self):
+        row = dict(repo="github.com/spf13/cobra", refs=[], missing_refs=["HEAD"], error=None)
+        with self.assertRaisesRegex(ValueError, "named branch"):
+            retirement.check_index(dict(ok=True, repos=[row]), {"cobra": "abc"})
+        row.update(refs=[dict(new_head="wrong", moved=False)], missing_refs=[])
+        with self.assertRaisesRegex(ValueError, "wrong head"):
+            retirement.check_index(dict(ok=True, repos=[row]), {"cobra": "abc"})
+
+    def test_frozen_questions_and_holdout(self):
+        questions, model = retirement.dataset(2)
+        self.assertEqual(", ".join(model["heads"]), trials.agent.REPOS)
+        self.assertEqual(len(questions), 199)
+        self.assertIn("If the memory records only who wrote it",
+                      next(q for q in questions if q["id"] == "g041")["q"])
+        holdout, model = retirement.dataset(3)
+        self.assertEqual(len(set(q["id"] for q in holdout) - trials.SEEN), 202)
+        self.assertEqual({q["id"] for q in holdout if "from" in q}, trials.SEEN)
+        self.assertEqual(sum(bool(q.get("acts")) for q in holdout), 8)
+        with patch.object(trials.agent, "_post", side_effect=AssertionError("no API")):
+            def send(body):
+                self.assertIn(", ".join(model["heads"]), body["system"])
+                return {"stop_reason": "end_turn", "usage": {"cache_creation_input_tokens": 4}}
+
+            result = trials.agent.run(Mock(), "dario", "test",
+                                      send=send, repos=", ".join(model["heads"]))
+            self.assertEqual(result["cache_write_tokens"], 4)
+
+
+class SpendingLimit(unittest.TestCase):
+    body = dict(model="claude-opus-5-5", max_tokens=8000, cache_control={"type": "ephemeral"})
+
+    def test_all_arms_share_one_limit_even_in_parallel(self):
+        budget = trials.Budget("test", 6, io.StringIO())
+        usage = dict.fromkeys(trials.RATES, 0)
+        usage["cache_creation_input_tokens"] = 1_000_000
+        with patch.object(trials, "request", return_value={"usage": usage}) as send:
+            with ThreadPoolExecutor(3) as pool:
+                jobs = [pool.submit(budget.send, self.body) for _ in range(3)]
+                self.assertEqual(sum(isinstance(j.exception(), ValueError) for j in jobs), 2)
+            send.assert_called_once()
+            self.assertEqual(budget.spent, 5 * trials.USD)
+
+    def test_missing_usage_or_lost_response_stops_every_arm(self):
+        for response in (TimeoutError(), {"usage": {}}, {"usage": dict.fromkeys(trials.RATES, -1)}):
+            with self.subTest(response=response), patch.object(trials, "request", side_effect=[response]) as send:
+                budget = trials.Budget("test", 160, io.StringIO())
+                with self.assertRaises((TimeoutError, ValueError)):
+                    budget.send(self.body)
+                with self.assertRaises(ValueError):
+                    budget.send(self.body)
+                send.assert_called_once()
+                self.assertEqual(budget.pending, trials.RESERVE)
+
+    def test_no_request_without_headroom(self):
+        with patch.object(trials, "request") as send:
+            with self.assertRaises(ValueError):
+                trials.Budget("test", 161, io.StringIO())
+            with self.assertRaises(ValueError):
+                trials.Budget("test", 5, io.StringIO()).send(self.body)
+            send.assert_not_called()
+
+    def test_cost_accounts_for_cache_writes_and_hits_separately(self):
+        budget = trials.Budget("test", 160, io.StringIO())
+        with patch.object(trials, "request", return_value={"usage": dict.fromkeys(trials.RATES, 1)}):
+            budget.send(self.body)
+        self.assertEqual((budget.spent, budget.pending), (292, 0))
+
+
+class MatchedTrials(unittest.TestCase):
+    def test_a_tie_is_unresolved_and_a_denial_miss_keeps_the_holdout_closed(self):
+        questions, _ = retirement.dataset(2)
+        first = [dict(id=q["id"], want=q["answer"], exact=1, seconds=1, stop="end_turn",
+                      tool_calls=2, input_tokens=10, cached_tokens=2, cache_write_tokens=5,
+                      output_tokens=1, **{"class": q["class"]}) for q in questions]
+        second = [dict(row) for row in first]
+        stats = {arm: trials.metrics([first, second]) for arm in trials.ARMS}
+        self.assertTrue(trials.passes_set2(stats))
+        next(row for row in second if row["id"] == "g099")["exact"] = 0
+        candidate = trials.metrics([first, second])
+        self.assertEqual(candidate["flips"], ["g099"])
+        self.assertEqual(candidate["both"], 198)
+        self.assertEqual(candidate["abstentions"], 39)
+        self.assertFalse(trials.passes_set2(dict(stats, candidate=candidate)))
+
+    def test_write_questions_run_last_in_independent_copies_without_plain_agent(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            seed = Path(tmp)
+            for name in ("workspace", "exo-root-v2"):
+                (seed / name).mkdir()
+            (seed / "org.json").write_text("{}")
+            sources = {arm: (None, seed) for arm in trials.ARMS}
+            questions = [{"id": "a", "acts": True}, {"id": "b"}, {"id": "c", "acts": True}]
+
+            def answer(arm, source, model, q, budget):
+                if q.get("acts"):
+                    (source[1] / "exo-root-v2" / "written").touch(exist_ok=False)
+                return q["id"]
+
+            with patch.object(trials, "dataset", return_value=(questions, {})), patch.object(
+                    trials, "pinned"), patch.object(trials, "answer", side_effect=answer):
+                got = trials.trial(seed / "trial", sources, 3, None)
+            self.assertEqual(got, {"candidate": ["b", "a", "c"], "original": ["b", "a", "c"],
+                                   "plain": ["b"]})
+
+
+class SessionStartup(unittest.TestCase):
+    """A dead process must never earn credit for an expected abstention."""
+
+    def session(self, message, failure):
+        with tempfile.TemporaryDirectory() as work:
+            with open(os.path.join(work, "org.json"), "w") as f:
+                json.dump({"org": {"people": {"dario": {}}}}, f)
+            cfg = dict(run_dir=work, exograph="exograph", acting_for="dario")
+            with patch.object(systems.subprocess, "Popen") as start:
+                def launch(*args, **kwargs):
+                    if kwargs["stderr"] != systems.subprocess.DEVNULL:
+                        kwargs["stderr"].write(message)
+                    return process
+
+                process = start.return_value
+                process.returncode = 1
+                process.stdin.flush.side_effect = failure
+                process.stdout.readline.return_value = b""
+                start.side_effect = launch
+                return systems.ExographV2("digest-bot", cfg)
+
+    def test_refusal_before_or_after_initialize_request(self):
+        for failure in (None, BrokenPipeError()):
+            with self.subTest(failure=failure):
+                s = self.session(b"exograph: cannot start as agent:digest-bot: "
+                                 b"agent:digest-bot may not act for person:dario\n", failure)
+                self.assertEqual([t["name"] for t in s.tools()], ["status"])
+                self.assertIn("refused", s.call("status", {}))
+
+    def test_startup_failure_is_not_a_refusal(self):
+        for message in (b"", b"exograph: could not open root\n",
+                        b"exograph: cannot start as person:someone-else: unknown identity\n"):
+            with self.subTest(message=message), self.assertRaises(RuntimeError):
+                self.session(message, None)
 
 
 class RecordedPath(unittest.TestCase):
@@ -25,7 +184,8 @@ class RecordedPath(unittest.TestCase):
         self.assertNotIn("someone", got)
 
     def test_main_records_no_absolute_path(self):
-        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run.py")).read()
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run.py")) as f:
+            src = f.read()
         self.assertNotIn('"questions": qfile', src)
 
 
