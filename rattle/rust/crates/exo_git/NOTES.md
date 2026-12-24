@@ -68,8 +68,8 @@ alternates are followed here.
    (target, kind, name, tagger, message; `peel_tags`, `peel_to_commit`,
    `peel_to_tree`), blobs.
 5. **Refs** (`refs.rs`, `refstore.rs`): `HEAD` symbolic, detached and unborn; loose refs;
-   `packed-refs` with peeled lines (parsed again only when the file's length or time
-   changes); symbolic refs to `max_symref_depth`; git's short-name rules; a listing.
+   `packed-refs` with peeled lines (parsed again only when the file changed: its
+   stamp, `stamp.rs`, or its bytes while that stamp is too young to answer for them); symbolic refs to `max_symref_depth`; git's short-name rules; a listing.
 6. **Revisions** (`rev.rs`), see below.
 7. **Tree walks** (`walk.rs`): path lookup, recursive listing, tree-to-tree diff.
 8. **Commit walks** (`walk.rs`): first-parent chain with a stop commit, ancestry by
@@ -240,13 +240,14 @@ pub struct Repo;
 - `tests_pure.rs` (15): no process, no file. Bytes git wrote, embedded in `fixtures.rs`
   as hex literals (a pack of 9 objects with one OFS delta, its index, a loose object
   file, `packed-refs`), and bytes written by hand.
-- `tests_hostile.rs` (11): no process; repositories are written with plain file writes
+- `tests_hostile.rs` (13): no process; repositories are written with plain file writes
   from parts (`testkit.rs` builds packs and indexes). Truncated packs (every length),
   bad fanouts, offsets past the end and into the header, 64-bit offset tables, deltas
   with out-of-range copies, REF_DELTA cycles, missing bases, declared sizes up to 2^60,
   one damaged byte at every position of a pack and its index, 28,000 mutated inputs to
   the parsers, malformed and 3000-deep trees, a "git bomb", broken histories, refs that
-  would leave the git directory, clocks that ran backwards.
+  would leave the git directory, clocks that ran backwards, a `packed-refs` that keeps its
+  length and time, and when a stamp is settled.
 
 `testkit.rs` uses `std::process::id` and `std::env::temp_dir` for directory names and
 test code uses iterator adaptors freely; both were found in Rattle's library by name.
@@ -258,8 +259,8 @@ plain `grep -r` does not follow that tree's links and reports nothing). Everythi
 library code uses was found by name; signatures were not compared, so the first Rattle
 build may still object. Used: `fs::File::open`, `File::metadata`, `Read::read`,
 `Seek::seek`, `SeekFrom::Start`, `fs::read_dir`, `DirEntry::{file_name, file_type,
-path}`, `fs::metadata`, `Metadata::{is_file, is_dir, len, modified}`, `SystemTime`
-equality, `io::ErrorKind::{NotFound, NotADirectory, Interrupted}`, `Path::{join,
+path}`, `fs::metadata`, `Metadata::{is_file, is_dir, len}`, `MetadataExt::{mtime,
+mtime_nsec, ctime, ctime_nsec, dev, ino}`, `SystemTime::{now, duration_since}`, `io::ErrorKind::{NotFound, NotADirectory, Interrupted}`, `Path::{join,
 display, to_str, to_path_buf}`, `HashMap`, `HashSet`, `BinaryHeap`, `Vec::{sort,
 sort_by, sort_unstable, dedup, binary_search, swap_remove, remove, extend_from_slice}`,
 `slice::{get, get_mut, split, split_first, split_last, strip_prefix, contains}`,

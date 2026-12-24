@@ -49,8 +49,8 @@ function Stat({
 /**
  * What the index leaves out of the vaults the caller reads, by reason (contract 3.2,
  * `vault.skipped`), so that a note missing from Search has an explanation. The server
- * gives counts and no names. `unreadable` holds more than notes: a folder counts once,
- * and a file of the write log counts too.
+ * gives counts and no names. `unreadable` can include symbolic links, folders and
+ * write log files as well as notes.
  */
 function LeftOut({ skipped }: { skipped: StatusResult['vault']['skipped'] }) {
   const { oversize, unreadable } = skipped;
@@ -67,11 +67,11 @@ function LeftOut({ skipped }: { skipped: StatusResult['vault']['skipped'] }) {
         ) : null}
         {unreadable > 0 ? (
           <li>
-            {unreadable === 1
-              ? '1 file or folder'
-              : `${unreadable.toLocaleString()} files or folders`}{' '}
-            of notes or of the write log could not be read or indexed, for example because of a
-            backslash in the name. A folder counts once, whatever it holds.
+            {unreadable === 1 ? '1 entry' : `${unreadable.toLocaleString()} entries`} could not be
+            indexed. Exograph skips symbolic links, even broken ones. Copy the actual notes or
+            folders into <code>sources/</code> in the vault. Also check for unreadable notes,
+            folders or write log files and for names with a backslash or invalid UTF-8. A folder
+            counts once, whatever it holds.
           </li>
         ) : null}
       </ul>

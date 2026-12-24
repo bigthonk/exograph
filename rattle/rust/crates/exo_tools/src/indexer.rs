@@ -42,6 +42,7 @@ use std::time::{Duration, Instant};
 use exo_cli::{CONFIG_SETTLE, Follow};
 use exo_config::{Config, RepoConfig};
 
+use crate::notes::Stored;
 use crate::remote::{self, Lister, Polled};
 use crate::store::{self, Lease};
 use crate::sync::{self, Fetcher, RepoSync};
@@ -225,6 +226,8 @@ pub struct Indexer<L: Lister> {
     /// Repositories whose last sync or remote check failed: how often in a row, and
     /// when to try again.
     failing: BTreeMap<String, (u32, Instant)>,
+    /// The vaults' stamp as last read, with what is left to compare of their files.
+    vault: Option<Stored>,
     /// Repositories whose note "indexed as it is on disk" was already logged.
     noted: Vec<String>,
     /// What passes between the two looks of [`Indexer::confirm`]: [`settle`], the
@@ -292,6 +295,7 @@ impl<L: Lister> Indexer<L> {
             changed: BTreeSet::new(),
             unlisted: false,
             failing: BTreeMap::new(),
+            vault: None,
             noted: Vec::new(),
             between_looks: settle,
         }
@@ -735,6 +739,22 @@ impl<L: Lister> Indexer<L> {
         }
     }
 
+    /// Takes the stored stamp for the one it knows, and as the stamp the files have.
+    #[cfg(test)]
+    pub(crate) fn take_stamp(&mut self) {
+        let stored = std::fs::read_to_string(store::vault_stamp_path(&self.root_dir)).unwrap();
+        self.vault.as_mut().unwrap().take_stamp(&self.root_dir, &stored);
+    }
+
+    /// How many files the vault checks read again since the vaults were last indexed.
+    #[cfg(test)]
+    pub(crate) fn reread(&self) -> u64 {
+        match &self.vault {
+            Some(vault) => vault.files.reread(),
+            None => 0,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn has_lease(&self) -> bool {
         self.lease.is_some()
@@ -764,8 +784,18 @@ impl<L: Lister> Indexer<L> {
     fn check_vault(&mut self) {
         let stored = std::fs::read_to_string(store::vault_stamp_path(&self.root_dir)).unwrap_or_default();
         let index = std::fs::metadata(store::vault_index_path(&self.root_dir));
-        let current = match (crate::notes::stored_len(&stored, &crate::notes::vault_stamp(&self.root_dir)), index) {
-            (Some(len), Ok(index)) => index.is_file() && index.len() == len,
+        let look = crate::notes::look(&self.root_dir);
+        let known = match &self.vault {
+            Some(vault) => vault.is_of(&stored),
+            None => false,
+        };
+        if !known {
+            self.vault = Stored::parse(&stored, &look);
+        }
+        let current = match (&mut self.vault, index) {
+            (Some(vault), Ok(index)) => {
+                index.is_file() && index.len() == vault.index_len && vault.files.are_unchanged(&self.root_dir, &look)
+            }
             _ => false,
         };
         if current {

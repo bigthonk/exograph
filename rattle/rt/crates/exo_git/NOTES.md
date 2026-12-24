@@ -17,7 +17,8 @@ proving and no IO. This crate ports the ids, the objects and refs (the twin's `e
 (`by_name` in `walk.rs`), the two steps of reading a loose object that call the sibling
 crates (`hash_object`, and the inflation in `Odb::read_loose`), the pack index and pack
 parsers (`index.rs`, `pack.rs`), the object database (`io.rs`, `odb.rs`), and repository
-discovery, refs on disk and revisions (`repo.rs`, `refstore.rs`, `rev.rs`), and the
+discovery, refs on disk and revisions (`repo.rs`, `refstore.rs`, `rev.rs`), the stamp
+of a file (`stamp.rs`), and the
 walks (`walk.rs`, apart from `by_name`, which was already here).
 
 This is the sixth pull request of the stream. Every module of the twin is in this
@@ -182,8 +183,8 @@ or an axiom.
   a working tree, the typed reads, peeling, refs, `rev_parse` and `resolve_rev`, and
   the refusals of a missing path, a `.git` file, SHA-256, reftable and `commondir`.
   They also compare `packed-refs`: a loose ref hides the packed one of the same name, a
-  packed-only ref and a peeled line are read, a rewrite refreshes the cache, and a
-  damaged file is an error. The revisions include an uppercase id, `git describe`
+  packed-only ref and a peeled line are read, a rewrite refreshes the cache, also
+  one that keeps the file's length and time, and a damaged file is an error. The revisions include an uppercase id, `git describe`
   output, `~0`, `^0`, a missing parent, both peel suffixes, an overflowed step count,
   a detached `HEAD`, an unborn branch, a symbolic chain, and the depth and step limits.
 - **The walks are proved memory safe, not equal to the twin.** `list_tree`, `diff_trees`,
@@ -323,7 +324,8 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
   - the repository: a bare repository and a working tree built from the pack git
     wrote, with `HEAD`, `refs/heads/main`, `refs/heads/alias` and `refs/tags/v1`,
     compared with the twin's `Repo` for the typed reads, peeling, refs, revisions,
-    `packed-refs` (a loose ref hiding a packed one, a cache refresh, a damaged file),
+    `packed-refs` (a loose ref hiding a packed one, a cache refresh, a refresh under
+    the same length and time, a damaged file), when a stamp is settled,
     a detached `HEAD`, an unborn branch, a symbolic chain, the depth and step limits,
     and the refusals of a missing path, a `.git` file, SHA-256, reftable and
     `commondir`;

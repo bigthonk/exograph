@@ -31,6 +31,7 @@ mod refs;
 mod refstore;
 mod repo;
 mod rev;
+mod stamp;
 mod walk;
 
 pub use codec::{hash_object, inflate_loose};
@@ -51,6 +52,7 @@ pub use pack::{
 pub use refs::{PackedRef, RefValue, is_safe_ref_name, parse_packed_refs, parse_ref_file, ref_candidates};
 pub use refstore::Head;
 pub use repo::Repo;
+pub use stamp::{FileStamp, OWN_WAIT_SECONDS, SETTLE_SECONDS, clock_seconds, has_waited};
 pub use walk::{Change, ChangeStatus, CommitWalk, FileEntry, FirstParentChain, TreeListing};
 
 #[cfg(test)]

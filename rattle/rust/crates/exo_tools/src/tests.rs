@@ -687,11 +687,13 @@ fn an_index_of_the_earlier_walk_is_not_used() {
     let (root, config) = synced("earlier-walk");
     let path = store::vault_stamp_path(&root.dir);
     let stamp = std::fs::read_to_string(&path).unwrap();
-    let first = stamp.replacen("exo_tools vault stamp 3\n", "exo_tools vault stamp 1\n", 1);
-    let second = stamp.replacen("exo_tools vault stamp 3\n", "exo_tools vault stamp 2\n", 1);
-    assert_ne!(stamp, first);
-    assert_ne!(stamp, second);
-    for (stored, used) in [(&first, false), (&second, false), (&stamp, true)] {
+    let mut cases = vec![(stamp.clone(), true)];
+    for version in 1..4 {
+        let earlier = stamp.replacen("exo_tools vault stamp 4\n", &format!("exo_tools vault stamp {version}\n"), 1);
+        assert_ne!(stamp, earlier);
+        cases.push((earlier, false));
+    }
+    for (stored, used) in cases {
         std::fs::write(&path, stored).unwrap();
         let mut notes = crate::notes::NotesState::new();
         notes.refresh(&root.dir, &config).unwrap();
@@ -2058,13 +2060,10 @@ fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back(
     let vault = root.dir.join("vaults/person/alex/decisions");
     std::fs::write(vault.join("second.md"), testkit::NOTE.replace("Ledger", "Second")).unwrap();
     indexer.tick();
-    assert_eq!(
-        std::fs::read_to_string(store::vault_stamp_path(&root.dir)).unwrap(),
-        crate::notes::stored_stamp(
-            &crate::notes::vault_stamp(&root.dir),
-            &std::fs::read(store::vault_index_path(&root.dir)).unwrap()
-        )
-    );
+    let stored = std::fs::read_to_string(store::vault_stamp_path(&root.dir)).unwrap();
+    let mut stored = crate::notes::Stored::parse(&stored, &crate::notes::look(&root.dir)).unwrap();
+    assert!(stored.names(&std::fs::read(store::vault_index_path(&root.dir)).unwrap()));
+    assert!(stored.files.are_unchanged(&root.dir, &crate::notes::look(&root.dir)));
 
     // `index/` deleted: the lease is taken again on a new lock file, and everything
     // is indexed again.
@@ -2312,3 +2311,4 @@ fn a_source_ends_the_writes_of_the_sessions_it_opened() {
 
 mod demo;
 mod follow;
+mod same_stamp;

@@ -660,9 +660,11 @@ pub fn sync_one(
 pub fn sync_vault(root_dir: &Path, config: &Config) -> Result<VaultSync> {
     // Stamp first so that sessions can detect changes during the load. This
     // is a metadata comparison, not an atomic snapshot of the file system.
-    let stamp = crate::notes::vault_stamp(root_dir);
+    let look = crate::notes::look(root_dir);
+    let mut files = crate::notes::Files::found(root_dir, &look);
     let loaded = crate::notes::load(root_dir, config)?;
     let index = &loaded.index;
+    files.take_notes(root_dir, &look, index);
     let mut out = VaultSync { notes: index.notes().len() as u64, ..VaultSync::default() };
     for obs in index.obs() {
         out.lines = out.lines.saturating_add(1);
@@ -692,7 +694,7 @@ pub fn sync_vault(root_dir: &Path, config: &Config) -> Result<VaultSync> {
     // process that lost the lease with `index/` may still be writing the same two files.
     let _ = std::fs::remove_file(store::vault_stamp_path(root_dir));
     store::write_replacing(&store::vault_index_path(root_dir), &bytes)?;
-    store::write_replacing(&store::vault_stamp_path(root_dir), crate::notes::stored_stamp(&stamp, &bytes).as_bytes())?;
+    store::write_replacing(&store::vault_stamp_path(root_dir), files.stored_with(&bytes).as_bytes())?;
     Ok(out)
 }
 
