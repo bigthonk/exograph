@@ -20,7 +20,11 @@ use exo_vault::NoteDate;
 const MAX_TZIF_BYTES: u64 = 1 << 20;
 
 /// The directories a zone name is looked up in, after `$TZDIR`.
-const ZONE_DIRS: [&str; 3] = ["/usr/share/zoneinfo", "/usr/share/lib/zoneinfo", "/etc/zoneinfo"];
+const ZONE_DIRS: [&str; 3] = [
+    "/usr/share/zoneinfo",
+    "/usr/share/lib/zoneinfo",
+    "/etc/zoneinfo",
+];
 
 /// One end of a daylight-saving period in a POSIX TZ rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -265,7 +269,10 @@ impl<'a> Cursor<'a> {
 impl Posix {
     /// Parses a POSIX TZ rule (with RFC 8536's extensions: hours to 167 in a time).
     pub fn parse(text: &str) -> Option<Posix> {
-        let mut c = Cursor { bytes: text.as_bytes(), at: 0 };
+        let mut c = Cursor {
+            bytes: text.as_bytes(),
+            at: 0,
+        };
         c.name()?;
         let std_off = -c.hms(24)?;
         if c.done() {
@@ -285,14 +292,23 @@ impl Posix {
         } else {
             // No rule: the United States' since 2007, as `jiff` and C libraries assume.
             (
-                Change { day: RuleDay::Month(3, 2, 0), time: 7200 },
-                Change { day: RuleDay::Month(11, 1, 0), time: 7200 },
+                Change {
+                    day: RuleDay::Month(3, 2, 0),
+                    time: 7200,
+                },
+                Change {
+                    day: RuleDay::Month(11, 1, 0),
+                    time: 7200,
+                },
             )
         };
         if !c.done() {
             return None;
         }
-        Some(Posix { std_off, dst: Some((dst_off, start, end)) })
+        Some(Posix {
+            std_off,
+            dst: Some((dst_off, start, end)),
+        })
     }
 
     /// Seconds east of UTC at the Unix time `t`.
@@ -304,9 +320,17 @@ impl Posix {
         let year = year_of_days(t.saturating_add(self.std_off).div_euclid(86_400));
         // A start is written in standard time, an end in daylight-saving time.
         // Saturating: `t` is the clock's, but a clock far off must not overflow.
-        let begins = rule_day(year, start.day).saturating_mul(86_400).saturating_add(start.time - self.std_off);
-        let ends = rule_day(year, end.day).saturating_mul(86_400).saturating_add(end.time - dst_off);
-        let in_dst = if begins < ends { begins <= t && t < ends } else { !(ends <= t && t < begins) };
+        let begins = rule_day(year, start.day)
+            .saturating_mul(86_400)
+            .saturating_add(start.time - self.std_off);
+        let ends = rule_day(year, end.day)
+            .saturating_mul(86_400)
+            .saturating_add(end.time - dst_off);
+        let in_dst = if begins < ends {
+            begins <= t && t < ends
+        } else {
+            !(ends <= t && t < begins)
+        };
         if in_dst { dst_off } else { self.std_off }
     }
 }
@@ -324,7 +348,9 @@ fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
 fn be_i64(bytes: &[u8], at: usize) -> Option<i64> {
     let end = at.checked_add(8)?;
     let b = bytes.get(at..end)?;
-    Some(i64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
+    Some(i64::from_be_bytes([
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+    ]))
 }
 
 /// The counts of a TZif header at `at`: isutcnt, isstdcnt, leapcnt, timecnt, typecnt,
@@ -372,7 +398,11 @@ impl Zone {
         let types_base = index_base.checked_add(timecnt)?;
         for i in 0..timecnt {
             let at = base.checked_add(i.checked_mul(time_size)?)?;
-            let time = if time_size == 8 { be_i64(bytes, at)? } else { be_u32(bytes, at)? as i32 as i64 };
+            let time = if time_size == 8 {
+                be_i64(bytes, at)?
+            } else {
+                be_u32(bytes, at)? as i32 as i64
+            };
             let index = *bytes.get(index_base.checked_add(i)?)? as usize;
             if index >= typecnt {
                 return None;
@@ -397,12 +427,20 @@ impl Zone {
                 }
             }
         }
-        Some(Zone { transitions, offsets, footer })
+        Some(Zone {
+            transitions,
+            offsets,
+            footer,
+        })
     }
 
     /// A zone that is one POSIX rule.
     pub fn of_rule(rule: Posix) -> Zone {
-        Zone { transitions: Vec::new(), offsets: vec![rule.std_off], footer: Some(rule) }
+        Zone {
+            transitions: Vec::new(),
+            offsets: vec![rule.std_off],
+            footer: Some(rule),
+        }
     }
 
     /// Seconds east of UTC at the Unix time `t`.
@@ -471,7 +509,10 @@ pub fn zone_of(tz: Option<&str>, tzdir: Option<&str>) -> Option<Zone> {
         None => tz,
     };
     if tz.is_empty() {
-        return Some(Zone::of_rule(Posix { std_off: 0, dst: None }));
+        return Some(Zone::of_rule(Posix {
+            std_off: 0,
+            dst: None,
+        }));
     }
     if tz.starts_with('/') {
         if let Some(zone) = read_zone_file(std::path::Path::new(tz)) {
@@ -581,12 +622,27 @@ mod tests {
         assert_eq!(year_of_days(days_from_civil(2027, 1, 1)), 2027);
         assert_eq!(year_of_days(-1), 1969);
         // The second Sunday of March 2026 is the 8th; the first of November the 1st.
-        assert_eq!(rule_day(2026, RuleDay::Month(3, 2, 0)), days_from_civil(2026, 3, 8));
-        assert_eq!(rule_day(2026, RuleDay::Month(11, 1, 0)), days_from_civil(2026, 11, 1));
+        assert_eq!(
+            rule_day(2026, RuleDay::Month(3, 2, 0)),
+            days_from_civil(2026, 3, 8)
+        );
+        assert_eq!(
+            rule_day(2026, RuleDay::Month(11, 1, 0)),
+            days_from_civil(2026, 11, 1)
+        );
         // The last Sunday of October 2026 is the 25th.
-        assert_eq!(rule_day(2026, RuleDay::Month(10, 5, 0)), days_from_civil(2026, 10, 25));
-        assert_eq!(rule_day(2024, RuleDay::Julian1(60)), days_from_civil(2024, 3, 1));
-        assert_eq!(rule_day(2024, RuleDay::Julian0(59)), days_from_civil(2024, 2, 29));
+        assert_eq!(
+            rule_day(2026, RuleDay::Month(10, 5, 0)),
+            days_from_civil(2026, 10, 25)
+        );
+        assert_eq!(
+            rule_day(2024, RuleDay::Julian1(60)),
+            days_from_civil(2024, 3, 1)
+        );
+        assert_eq!(
+            rule_day(2024, RuleDay::Julian0(59)),
+            days_from_civil(2024, 2, 29)
+        );
     }
 
     #[test]
@@ -602,14 +658,28 @@ mod tests {
         // 2026-11-01 02:00 EDT is 06:00 UTC.
         assert_eq!(new_york.offset_at(unix(2026, 11, 1, 5, 59)), -4 * 3600);
         assert_eq!(new_york.offset_at(unix(2026, 11, 1, 6, 0)), -5 * 3600);
-        assert_eq!(Posix::parse("EST5EDT"), Some(new_york), "no rule: the US one");
+        assert_eq!(
+            Posix::parse("EST5EDT"),
+            Some(new_york),
+            "no rule: the US one"
+        );
         // The southern hemisphere: daylight saving across the new year.
         let sydney = Posix::parse("AEST-10AEDT,M10.1.0,M4.1.0/3").unwrap();
         assert_eq!(sydney.offset_at(unix(2026, 1, 1, 0, 0)), 11 * 3600);
         assert_eq!(sydney.offset_at(unix(2026, 7, 1, 0, 0)), 10 * 3600);
         let india = Posix::parse("<+0530>-5:30").unwrap();
         assert_eq!(india.offset_at(0), 5 * 3600 + 1800);
-        for bad in ["", "M", "EST", "EST5EDT,M3.2.0", "EST5EDT,M13.1.0,M11.1.0", "EST99", "<>5", "EST5x", "EST5EDT,J0,J5"] {
+        for bad in [
+            "",
+            "M",
+            "EST",
+            "EST5EDT,M3.2.0",
+            "EST5EDT,M13.1.0,M11.1.0",
+            "EST99",
+            "<>5",
+            "EST5x",
+            "EST5EDT,J0,J5",
+        ] {
             assert_eq!(Posix::parse(bad), None, "{bad:?}");
         }
     }
@@ -620,7 +690,11 @@ mod tests {
         let bytes = tzif(&[(1000, 1)], &[(3600, 0), (7200, 0)], "<+03>-3");
         let zone = Zone::parse(&bytes).unwrap();
         assert_eq!(zone.offset_at(999), 3600);
-        assert_eq!(zone.offset_at(1000), 3 * 3600, "past the last transition: the footer");
+        assert_eq!(
+            zone.offset_at(1000),
+            3 * 3600,
+            "past the last transition: the footer"
+        );
         let no_footer = tzif(&[(1000, 1), (2000, 0)], &[(3600, 0), (7200, 1)], "");
         let zone = Zone::parse(&no_footer).unwrap();
         assert_eq!((zone.offset_at(1500), zone.offset_at(5000)), (7200, 3600));
@@ -643,16 +717,37 @@ mod tests {
     fn where_the_zone_comes_from() {
         assert_eq!(zone_of(Some(""), None).unwrap().offset_at(0), 0);
         assert_eq!(zone_of(Some(":"), None).unwrap().offset_at(0), 0);
-        assert_eq!(zone_of(Some("EST5EDT,M3.2.0,M11.1.0"), None).unwrap().offset_at(unix(2026, 7, 1, 0, 0)), -4 * 3600);
+        assert_eq!(
+            zone_of(Some("EST5EDT,M3.2.0,M11.1.0"), None)
+                .unwrap()
+                .offset_at(unix(2026, 7, 1, 0, 0)),
+            -4 * 3600
+        );
         let dir = std::env::temp_dir().join(format!("exo-tools-tz-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Test")).unwrap();
-        std::fs::write(dir.join("Test/Zone"), tzif(&[], &[(19800, 0)], "<+0530>-5:30")).unwrap();
+        std::fs::write(
+            dir.join("Test/Zone"),
+            tzif(&[], &[(19800, 0)], "<+0530>-5:30"),
+        )
+        .unwrap();
         let d = dir.to_str().unwrap();
-        assert_eq!(zone_of(Some("Test/Zone"), Some(d)).unwrap().offset_at(0), 19800);
+        assert_eq!(
+            zone_of(Some("Test/Zone"), Some(d)).unwrap().offset_at(0),
+            19800
+        );
         let path = format!("{d}/Test/Zone");
         assert_eq!(zone_of(Some(&path), None).unwrap().offset_at(0), 19800);
-        assert_eq!(zone_of(Some(&format!(":{path}")), None).unwrap().offset_at(0), 19800);
-        assert!(!safe_zone_name("../etc/passwd") && !safe_zone_name("a//b") && safe_zone_name("America/Phoenix"));
+        assert_eq!(
+            zone_of(Some(&format!(":{path}")), None)
+                .unwrap()
+                .offset_at(0),
+            19800
+        );
+        assert!(
+            !safe_zone_name("../etc/passwd")
+                && !safe_zone_name("a//b")
+                && safe_zone_name("America/Phoenix")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

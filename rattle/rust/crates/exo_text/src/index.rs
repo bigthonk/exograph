@@ -501,7 +501,12 @@ mod tests {
         }
     }
 
-    fn random_query(rng: &mut Rng, alphabet: &[char], docs: &[String], depth: usize) -> TrigramQuery {
+    fn random_query(
+        rng: &mut Rng,
+        alphabet: &[char],
+        docs: &[String],
+        depth: usize,
+    ) -> TrigramQuery {
         match rng.below(if depth >= 3 { 2 } else { 6 }) {
             0 | 1 => lit(&random_piece(rng, alphabet, docs)),
             2 | 3 => TrigramQuery::and(
@@ -581,7 +586,11 @@ mod tests {
             [2],
             "the part that can be looked up still narrows"
         );
-        assert_eq!(cand(&tri("ABC")), [0u64; 0], "an unfolded trigram is in no text");
+        assert_eq!(
+            cand(&tri("ABC")),
+            [0u64; 0],
+            "an unfolded trigram is in no text"
+        );
         assert!(index_equals_scan(&docs, &tri("ABC")).unwrap());
         // Nested past the limit, by hand.
         let mut deep = tri("abc");
@@ -797,7 +806,11 @@ mod tests {
                 [10, 12]
             );
             assert_eq!(
-                search(store, &pattern("quote PRICE", SearchMode::Words), &["quote", "PRICE"]),
+                search(
+                    store,
+                    &pattern("quote PRICE", SearchMode::Words),
+                    &["quote", "PRICE"]
+                ),
                 [10, 12]
             );
             assert_eq!(
@@ -806,13 +819,19 @@ mod tests {
                 "too short for the index: every document is read"
             );
             assert_eq!(
-                search(store, &pattern("no match", SearchMode::Literal), &["no match"]),
+                search(
+                    store,
+                    &pattern("no match", SearchMode::Literal),
+                    &["no match"]
+                ),
                 [0u64; 0],
                 "the old content of document 12 is gone"
             );
             let mut index = store.index().unwrap();
             assert_eq!(
-                index.candidates(&regex_query("(struct|impl) Quote")).unwrap(),
+                index
+                    .candidates(&regex_query("(struct|impl) Quote"))
+                    .unwrap(),
                 Some(vec![11])
             );
         };

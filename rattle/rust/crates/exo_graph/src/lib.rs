@@ -43,7 +43,9 @@ mod tests;
 
 pub use codec::{DecodeError, FORMAT_VERSION, decode, encode};
 pub use csr::{FileRec, Graph, NONE, SiteRec, SymRec};
-pub use facts::{ApiFact, BlobFacts, BlobId, DepFact, InputError, RefFact, Snapshot, SymFact, TreeEntry};
+pub use facts::{
+    ApiFact, BlobFacts, BlobId, DepFact, InputError, RefFact, Snapshot, SymFact, TreeEntry,
+};
 pub use linker::{Edge, FUZZY_CAP, Resolver, link};
 pub use queries::{
     DirEdge, Direction, FileDegree, MAX_COUNTERPARTS, MAX_DEPTH, MAX_FRONTIER, MIN_FAN_OUT,

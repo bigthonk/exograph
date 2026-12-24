@@ -101,7 +101,11 @@ pub fn unread_note() -> ParsedNote {
 
 fn text_field(value: &Value, key: &str) -> Option<String> {
     let text = value.get(key)?.as_str()?.trim();
-    if text.is_empty() { None } else { Some(String::from(text)) }
+    if text.is_empty() {
+        None
+    } else {
+        Some(String::from(text))
+    }
 }
 
 fn ai_record(record: Option<&Value>) -> Signal {
@@ -176,7 +180,11 @@ fn parse_piece(piece: &str) -> Option<(u32, u32)> {
             (n, n)
         }
     };
-    if first >= 1 && first <= last { Some((first, last)) } else { None }
+    if first >= 1 && first <= last {
+        Some((first, last))
+    } else {
+        None
+    }
 }
 
 /// `1-10,15-20,33`: single lines and inclusive ranges, 1-based. Pieces that are not
@@ -378,14 +386,23 @@ pub fn parse_note(bytes: &[u8]) -> ParsedNote {
             Ok(at) => at as u32,
             Err(_) => continue,
         };
-        ranges.push(NoteRange { path, start_line: first, end_line: last, contrib });
+        ranges.push(NoteRange {
+            path,
+            start_line: first,
+            end_line: last,
+            contrib,
+        });
     }
     ranges.sort();
     let mut owned_paths = Vec::with_capacity(sorted_paths.len());
     for path in sorted_paths {
         owned_paths.push(String::from(path));
     }
-    ParsedNote { contribs: found, paths: owned_paths, ranges }
+    ParsedNote {
+        contribs: found,
+        paths: owned_paths,
+        ranges,
+    }
 }
 
 /// The commit a path of the notes tree annotates: its hex digits, with or without the
@@ -465,8 +482,11 @@ mod tests {
         );
         assert_eq!(note.contribs[0].email.as_deref(), Some("dev@example.test"));
         assert!(note.contribs.iter().all(|s| s.signal == "git-ai-note"));
-        let ranges: Vec<(&str, u32, u32, u32)> =
-            note.ranges.iter().map(|r| (note.path_of(r), r.start_line, r.end_line, r.contrib)).collect();
+        let ranges: Vec<(&str, u32, u32, u32)> = note
+            .ranges
+            .iter()
+            .map(|r| (note.path_of(r), r.start_line, r.end_line, r.contrib))
+            .collect();
         assert_eq!(
             ranges,
             [
@@ -524,7 +544,11 @@ mod tests {
         );
         let kinds: Vec<AuthorKind> = note.contribs.iter().map(|s| s.kind).collect();
         assert_eq!(kinds, [AuthorKind::Human, AuthorKind::Ai]);
-        assert!(note.contribs.iter().all(|s| s.tool.is_none() && s.name.is_none()));
+        assert!(
+            note.contribs
+                .iter()
+                .all(|s| s.tool.is_none() && s.name.is_none())
+        );
         assert_eq!(note.ranges.len(), 3);
     }
 
@@ -534,7 +558,11 @@ mod tests {
         assert_eq!(parse_ranges("0,5-3,x,7-,-2, 9 ,4-4"), [(9, 9), (4, 4)]);
         assert_eq!(parse_ranges(""), []);
         assert_eq!(parse_ranges("99999999999999999999"), []);
-        assert_eq!(parse_ranges("+3,+4-+5,++6,+"), [(3, 3), (4, 5)], "as Rust parses a u32");
+        assert_eq!(
+            parse_ranges("+3,+4-+5,++6,+"),
+            [(3, 3), (4, 5)],
+            "as Rust parses a u32"
+        );
         // Two entries that start at the same line: the first in sorted order is kept.
         let note = parse_note(
             b"a.rs\n  h_x 5-9\n  k1 5-6\n---\n{\"schema_version\":\"authorship/3.0.0\"}\n",
@@ -587,13 +615,24 @@ mod tests {
 
     #[test]
     fn ranges_share_their_path_and_are_capped() {
-        let pieces: Vec<String> = (1..=NOTE_MAX_RANGES as u32 + 5_000).map(|n| n.to_string()).collect();
-        let note = format!("a.rs\n  s_1 {}\n\"a.rs\"\n  s_1 1-3\n{META}", pieces.join(","));
+        let pieces: Vec<String> = (1..=NOTE_MAX_RANGES as u32 + 5_000)
+            .map(|n| n.to_string())
+            .collect();
+        let note = format!(
+            "a.rs\n  s_1 {}\n\"a.rs\"\n  s_1 1-3\n{META}",
+            pieces.join(",")
+        );
         let parsed = parse_note(note.as_bytes());
         assert_eq!(parsed.ranges.len(), NOTE_MAX_RANGES);
-        assert_eq!(parsed.ranges.last().unwrap().start_line, NOTE_MAX_RANGES as u32);
+        assert_eq!(
+            parsed.ranges.last().unwrap().start_line,
+            NOTE_MAX_RANGES as u32
+        );
         // The same path written twice is one path, and its ranges still dedup.
-        assert_eq!((parsed.ranges[0].start_line, parsed.ranges[0].end_line), (1, 1));
+        assert_eq!(
+            (parsed.ranges[0].start_line, parsed.ranges[0].end_line),
+            (1, 1)
+        );
         assert_eq!(parsed.paths, ["a.rs"]);
         assert!(parsed.ranges.iter().all(|r| r.path == 0));
         // A path over the cap: its entries are skipped, the contributor is kept.
@@ -623,8 +662,14 @@ mod tests {
         let id = exo_git::Oid::from_hex(hex);
         assert!(id.is_some());
         assert_eq!(annotated_commit(hex), id);
-        assert_eq!(annotated_commit(&format!("{}/{}", &hex[..2], &hex[2..])), id);
-        assert_eq!(annotated_commit(&format!("{}/{}/{}", &hex[..2], &hex[2..4], &hex[4..])), id);
+        assert_eq!(
+            annotated_commit(&format!("{}/{}", &hex[..2], &hex[2..])),
+            id
+        );
+        assert_eq!(
+            annotated_commit(&format!("{}/{}/{}", &hex[..2], &hex[2..4], &hex[4..])),
+            id
+        );
         assert_eq!(annotated_commit("README"), None);
         assert_eq!(annotated_commit(&hex.to_uppercase()), None);
         assert_eq!(annotated_commit(&hex[..39]), None);

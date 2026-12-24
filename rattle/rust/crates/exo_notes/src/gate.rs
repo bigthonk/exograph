@@ -21,7 +21,9 @@
 use exo_access::{Reach, VaultId};
 use exo_hash::{checksum_to_string, sha256};
 
-use crate::rows::{AuthorRow, Index, LinkRow, NoteRow, ObsRow, ReadKind, ReadRow, RelRow, WriteRow};
+use crate::rows::{
+    AuthorRow, Index, LinkRow, NoteRow, ObsRow, ReadKind, ReadRow, RelRow, WriteRow,
+};
 use crate::strings::{NONE, StrId};
 use crate::text::{WordIndex, documents_key};
 

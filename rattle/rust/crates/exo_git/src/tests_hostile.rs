@@ -44,11 +44,20 @@ fn a_packed_ref_that_moved_is_seen_when_the_file_keeps_its_length_and_time() {
     let path = tmp.0.join("packed-refs");
     let mut repo = Repo::open(&tmp.0).unwrap();
     let tag = |repo: &mut Repo| repo.read_ref("refs/tags/v1").unwrap();
-    let id = |digit: char| Some(RefValue::Direct(Oid::from_hex(&digit.to_string().repeat(40)).unwrap()));
+    let id = |digit: char| {
+        Some(RefValue::Direct(
+            Oid::from_hex(&digit.to_string().repeat(40)).unwrap(),
+        ))
+    };
     let was = "21505f082884c309fef63152ec6ab4d01c126c98";
     // Ahead of the clock, so that the stamp is not settled however long the test takes.
     let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
-    std::fs::File::options().write(true).open(&path).unwrap().set_modified(ahead).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(ahead)
+        .unwrap();
     let time = std::fs::metadata(&path).unwrap().modified().unwrap();
     let edit = |digit: char| {
         let text = git_bytes::PACKED_REFS.replace(was, &digit.to_string().repeat(40));
@@ -61,7 +70,10 @@ fn a_packed_ref_that_moved_is_seen_when_the_file_keeps_its_length_and_time() {
         FileStamp::of(&meta)
     };
 
-    assert_eq!(tag(&mut repo), Some(RefValue::Direct(Oid::from_hex(was).unwrap())));
+    assert_eq!(
+        tag(&mut repo),
+        Some(RefValue::Direct(Oid::from_hex(was).unwrap()))
+    );
     edit('1');
     assert_eq!(tag(&mut repo), id('1'));
     // The next write lands in the same tick.
@@ -80,7 +92,9 @@ fn a_packed_ref_that_moved_is_seen_when_the_file_keeps_its_length_and_time() {
     // A time that lies ahead of the clock is waited for no longer than `OWN_WAIT_SECONDS`.
     for waited in [0, OWN_WAIT_SECONDS] {
         assert!(repo.packed.as_ref().unwrap().unsettled.is_some());
-        let since = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(waited)).unwrap();
+        let since = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(waited))
+            .unwrap();
         repo.packed.as_mut().unwrap().since = since;
         assert_eq!(tag(&mut repo), id('4'));
     }
@@ -107,7 +121,11 @@ fn a_stamp_is_settled_once_its_times_are_old() {
         (100, 100, i64::MIN, false),
         (i64::MAX, 0, i64::MAX, false),
     ] {
-        assert_eq!(stamp(modified, changed).is_settled(now), settled, "{modified} {changed} {now}");
+        assert_eq!(
+            stamp(modified, changed).is_settled(now),
+            settled,
+            "{modified} {changed} {now}"
+        );
     }
 }
 

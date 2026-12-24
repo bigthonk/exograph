@@ -47,7 +47,10 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
         // There is no `config_error` in a failure of the index, so its message says
         // that the config on disk is not in force.
         Err(e) => match ctx.config_error {
-            Some(refused) => Err(with_note(e, &format!("the config is not in force: {refused}"))),
+            Some(refused) => Err(with_note(
+                e,
+                &format!("the config is not in force: {refused}"),
+            )),
             None => Err(e),
         },
     }
@@ -59,7 +62,11 @@ pub fn with_note(e: ToolError, note: &str) -> ToolError {
     if e.code != "not_indexed" && e.code != "internal" {
         return e;
     }
-    ToolError { code: e.code, message: format!("{}; {note}", e.message), extra: e.extra }
+    ToolError {
+        code: e.code,
+        message: format!("{}; {note}", e.message),
+        extra: e.extra,
+    }
 }
 
 fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
@@ -110,7 +117,10 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
         // what its refs were seen at: that the remote could not be asked since then is
         // true of the repository, whichever URL it was.
         let remote = if moved {
-            crate::remote::RemoteState { error: recorded.error, ..Default::default() }
+            crate::remote::RemoteState {
+                error: recorded.error,
+                ..Default::default()
+            }
         } else {
             recorded
         };
@@ -155,17 +165,22 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
                 .field("repo", *id)
                 .field("ref", head.ref_name.as_str())
                 .field("indexed", head.commit.to_hex())
-                .field("lag_seconds", match lag {
-                    Some(lag) => Value::from(lag),
-                    None => Value::Null,
-                });
+                .field(
+                    "lag_seconds",
+                    match lag {
+                        Some(lag) => Value::from(lag),
+                        None => Value::Null,
+                    },
+                );
             if let Some(failure) = &sync_error {
                 entry = entry.field("sync_error", failure.clone());
             }
             if detailed && is_selected {
                 entry = entry.field("indexed_at", format_rfc3339(head.indexed_at));
                 if let Some(seen) = seen {
-                    entry = entry.field("remote", seen.remote.to_hex()).field("checked_at", format_rfc3339(seen.checked_at));
+                    entry = entry
+                        .field("remote", seen.remote.to_hex())
+                        .field("checked_at", format_rfc3339(seen.checked_at));
                 }
                 if position == 0 {
                     if let Some(c) = &counts {
@@ -223,7 +238,8 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
     for (_, anchor) in exo_notes::readset::anchors(&gate, None, None) {
         targets.push(exo_notes::drift::Target::of_anchor(&anchor));
     }
-    let mut engine = crate::drift::DriftEngine::new(ctx.root_dir, ctx.config, &mut *ctx.views, &mut *ctx.drift);
+    let mut engine =
+        crate::drift::DriftEngine::new(ctx.root_dir, ctx.config, &mut *ctx.views, &mut *ctx.drift);
     let drifted = crate::drift::drifted(&mut engine, &targets);
     let mut vault = ObjectBuilder::new()
         .field("notes", counts.notes)
@@ -233,7 +249,10 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
         .field("rejected_authors", counts.rejected_authors)
         .field(
             "skipped",
-            ObjectBuilder::new().field("oversize", counts.oversize).field("unreadable", counts.unreadable).build(),
+            ObjectBuilder::new()
+                .field("oversize", counts.oversize)
+                .field("unreadable", counts.unreadable)
+                .build(),
         );
     // Hosted: the commit ticks in a row that failed, over the same vaults; left out at 0.
     if let Some(pending) = ctx.pending {

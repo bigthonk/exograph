@@ -114,7 +114,12 @@ fn run(dir: Option<&Path>, args: &[&str], limit: Duration) -> Result<Vec<u8>, St
         command.env("GIT_CEILING_DIRECTORIES", ceiling);
     }
     let spawned = command
-        .args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+        ])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
@@ -139,7 +144,10 @@ fn run(dir: Option<&Path>, args: &[&str], limit: Duration) -> Result<Vec<u8>, St
                 pause = (pause * 2).min(Duration::from_millis(50));
                 continue;
             }
-            Ok(None) => format!("git {shown} did not finish within {} seconds and was stopped", limit.as_secs()),
+            Ok(None) => format!(
+                "git {shown} did not finish within {} seconds and was stopped",
+                limit.as_secs()
+            ),
             Err(e) => format!("could not wait for git {shown}: {e}"),
         };
         let _ = child.kill();
@@ -149,14 +157,20 @@ fn run(dir: Option<&Path>, args: &[&str], limit: Duration) -> Result<Vec<u8>, St
     // git has ended. A helper that outlives it may still hold the pipes open, so the
     // output is waited for only briefly once the exit status is known.
     let patience = Duration::from_secs(if status.success() { 30 } else { 2 });
-    let said = |pipe: Option<Receiver<Vec<u8>>>| pipe.and_then(|rx| rx.recv_timeout(patience).ok()).unwrap_or_default();
+    let said = |pipe: Option<Receiver<Vec<u8>>>| {
+        pipe.and_then(|rx| rx.recv_timeout(patience).ok())
+            .unwrap_or_default()
+    };
     let out = said(stdout);
     if status.success() {
         return Ok(out);
     }
     let err = String::from_utf8_lossy(&said(stderr)).into_owned();
     let brief: Vec<&str> = err.lines().take(6).collect();
-    Err(format!("git {shown} failed ({status}): {}", brief.join(" | ")))
+    Err(format!(
+        "git {shown} failed ({status}): {}",
+        brief.join(" | ")
+    ))
 }
 
 /// The word an error calls the command by, as the reference does: its first argument.
@@ -175,7 +189,8 @@ mod tests {
 
     impl Temp {
         fn new(name: &str) -> Temp {
-            let dir = std::env::temp_dir().join(format!("exo_platform-{}-{name}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("exo_platform-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Temp(dir)
@@ -208,8 +223,15 @@ mod tests {
         let log = dir.join(".exograph/writes/2026-12");
         std::fs::create_dir_all(&log).unwrap();
         std::fs::write(dir.join("a.md"), "# A\n").unwrap();
-        std::fs::write(log.join("s1.jsonl"), "{\"v\":1,\"id\":\"s1.1\"}\n{\"v\":1,\"id\":\"s1.2\"}\n").unwrap();
-        assert_eq!(commit_vault(vault_git, &dir), Ok(Some(vec!["s1.1".to_string(), "s1.2".to_string()])));
+        std::fs::write(
+            log.join("s1.jsonl"),
+            "{\"v\":1,\"id\":\"s1.1\"}\n{\"v\":1,\"id\":\"s1.2\"}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            commit_vault(vault_git, &dir),
+            Ok(Some(vec!["s1.1".to_string(), "s1.2".to_string()]))
+        );
         let body = git(&dir, &["log", "-1", "--format=%an <%ae>%n%B"]);
         assert_eq!(
             body.trim_end(),
@@ -223,7 +245,10 @@ mod tests {
             "{\"v\":1,\"id\":\"s1.1\"}\n{\"v\":1,\"id\":\"s1.2\"}\n{\"v\":1,\"id\":\"s1.3\"}\n",
         )
         .unwrap();
-        assert_eq!(commit_vault(vault_git, &dir), Ok(Some(vec!["s1.3".to_string()])));
+        assert_eq!(
+            commit_vault(vault_git, &dir),
+            Ok(Some(vec!["s1.3".to_string()]))
+        );
         assert_eq!(git(&dir, &["rev-list", "--count", "HEAD"]).trim(), "2");
         assert_eq!(commit_vault(vault_git, &dir), Ok(None));
     }
@@ -237,19 +262,36 @@ mod tests {
         let elsewhere = temp.0.join("hooks");
         std::fs::create_dir(&elsewhere).unwrap();
         std::fs::create_dir_all(dir.join(".git/hooks")).unwrap();
-        for hook in ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "reference-transaction", "post-index-change"] {
+        for hook in [
+            "pre-commit",
+            "prepare-commit-msg",
+            "commit-msg",
+            "post-commit",
+            "reference-transaction",
+            "post-index-change",
+        ] {
             for hooks in [dir.join(".git/hooks"), elsewhere.clone()] {
                 let path = hooks.join(hook);
-                std::fs::write(&path, format!("#!/bin/sh\ntouch '{}/{hook}'\n", ran.display())).unwrap();
+                std::fs::write(
+                    &path,
+                    format!("#!/bin/sh\ntouch '{}/{hook}'\n", ran.display()),
+                )
+                .unwrap();
                 std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
             }
         }
         std::fs::write(dir.join("a.md"), "# A\n").unwrap();
         assert_eq!(commit_vault(vault_git, &dir), Ok(Some(Vec::new())));
-        git(&dir, &["config", "core.hooksPath", elsewhere.to_str().unwrap()]);
+        git(
+            &dir,
+            &["config", "core.hooksPath", elsewhere.to_str().unwrap()],
+        );
         std::fs::write(dir.join("b.md"), "# B\n").unwrap();
         assert_eq!(commit_vault(vault_git, &dir), Ok(Some(Vec::new())));
-        assert_eq!(git(&dir, &["log", "--format=%s"]), "exograph: vault changes without a write id\n".repeat(2));
+        assert_eq!(
+            git(&dir, &["log", "--format=%s"]),
+            "exograph: vault changes without a write id\n".repeat(2)
+        );
         assert_eq!(std::fs::read_dir(&ran).unwrap().count(), 0, "hooks ran");
     }
 
@@ -267,7 +309,11 @@ mod tests {
         ] {
             std::fs::write(dir.join(name), "half a note").unwrap();
         }
-        assert_eq!(commit_vault(vault_git, &dir), Ok(None), "only leftovers: no commit");
+        assert_eq!(
+            commit_vault(vault_git, &dir),
+            Ok(None),
+            "only leftovers: no commit"
+        );
         std::fs::write(dir.join("a.md"), "# A\n").unwrap();
         std::fs::write(dir.join("projects/.p.md.draft.tmp"), "the owner's\n").unwrap();
         assert_eq!(commit_vault(vault_git, &dir), Ok(Some(Vec::new())));
@@ -284,7 +330,11 @@ mod tests {
         assert_eq!(commit_vault(vault_git, &inner), Ok(None));
         // Nor does git itself look further up, whatever `.git` is there.
         std::fs::create_dir(inner.join(".git")).unwrap();
-        assert!(commit_vault(vault_git, &inner).unwrap_err().contains("not a git repository"));
+        assert!(
+            commit_vault(vault_git, &inner)
+                .unwrap_err()
+                .contains("not a git repository")
+        );
         assert!(git(&outer, &["status", "--porcelain"]).contains("vaults/"));
     }
 
@@ -295,7 +345,11 @@ mod tests {
         let temp = Temp::new("failures");
         let dir = temp.repository("vaults/person/alex");
         std::fs::write(dir.join("a.md"), "# A\n").unwrap();
-        std::fs::write(temp.0.join("exograph.toml"), "schema = 2\norganisation = \"alex\"\n\n[people.alex]\n").unwrap();
+        std::fs::write(
+            temp.0.join("exograph.toml"),
+            "schema = 2\norganisation = \"alex\"\n\n[people.alex]\n",
+        )
+        .unwrap();
         let config = exo_config::Config::load(&temp.0).unwrap().write_config();
         let state = exo_write::store::RootState::new();
         let root = exo_write::store::Root::open(&temp.0, &config, &state).unwrap();
@@ -380,7 +434,10 @@ mod tests {
         let started = Instant::now();
         let secret = "https://someone:t0ken@example.test/a.git?token=s3cret";
         let ended = run(Some(&dir), &["nap", secret], Duration::from_millis(200));
-        assert_eq!(ended, Err("git nap did not finish within 0 seconds and was stopped".to_string()));
+        assert_eq!(
+            ended,
+            Err("git nap did not finish within 0 seconds and was stopped".to_string())
+        );
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

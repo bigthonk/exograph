@@ -31,7 +31,11 @@ impl Rng {
 }
 
 pub(crate) fn pattern(query: &str, mode: SearchMode, case_sensitive: bool) -> Pattern {
-    Pattern { query: query.to_string(), mode, case_sensitive }
+    Pattern {
+        query: query.to_string(),
+        mode,
+        case_sensitive,
+    }
 }
 
 /// File contents by id, counting the reads.
@@ -59,15 +63,27 @@ impl BlobSource for MemBlobs {
 }
 
 /// A commit made of `files` (path to content): the contents, and `exo_code`'s inputs.
-pub(crate) fn commit_of(files: &BTreeMap<String, Vec<u8>>, max_text_bytes: u64) -> (MemBlobs, Inputs) {
+pub(crate) fn commit_of(
+    files: &BTreeMap<String, Vec<u8>>,
+    max_text_bytes: u64,
+) -> (MemBlobs, Inputs) {
     let mut blobs = MemBlobs::default();
     let mut listed: Vec<Listed> = Vec::new();
     for (path, bytes) in files {
         let oid = hash_object(Kind::Blob, bytes);
         blobs.blobs.insert(oid, bytes.clone());
-        listed.push(Listed { path: path.clone(), oid });
+        listed.push(Listed {
+            path: path.clone(),
+            oid,
+        });
     }
-    let indexed = update(Inputs::default(), &listed, &mut blobs, &mut NoCache, &Options { max_text_bytes });
+    let indexed = update(
+        Inputs::default(),
+        &listed,
+        &mut blobs,
+        &mut NoCache,
+        &Options { max_text_bytes },
+    );
     assert!(indexed.run.errors.is_empty());
     (blobs, indexed.inputs)
 }
@@ -79,15 +95,30 @@ pub(crate) fn opened(files: &BTreeMap<String, Vec<u8>>) -> (MemBlobs, CodeIndex<
     opened_with(files, exo_code::DEFAULT_MAX_TEXT_BYTES)
 }
 
-pub(crate) fn opened_with(files: &BTreeMap<String, Vec<u8>>, max_text_bytes: u64) -> (MemBlobs, CodeIndex<MemSource>) {
+pub(crate) fn opened_with(
+    files: &BTreeMap<String, Vec<u8>>,
+    max_text_bytes: u64,
+) -> (MemBlobs, CodeIndex<MemSource>) {
     let (mut blobs, inputs) = commit_of(files, max_text_bytes);
     let (text, stats) = memory_index(&inputs, &mut blobs).unwrap();
     assert!(stats.failed.is_empty());
     let graph = exo_code::build(&inputs).unwrap();
     let commit = Oid::from_hex("0123456789abcdef0123456789abcdef01234567").unwrap();
-    (blobs, CodeIndex { repo: REPO.to_string(), commit, inputs, graph: Some(graph), text })
+    (
+        blobs,
+        CodeIndex {
+            repo: REPO.to_string(),
+            commit,
+            inputs,
+            graph: Some(graph),
+            text,
+        },
+    )
 }
 
 pub(crate) fn files_of(entries: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
-    entries.iter().map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())).collect()
+    entries
+        .iter()
+        .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec()))
+        .collect()
 }

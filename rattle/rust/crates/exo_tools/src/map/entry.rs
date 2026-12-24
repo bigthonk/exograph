@@ -82,7 +82,10 @@ fn package_json_entries(bytes: &[u8]) -> Vec<String> {
 }
 
 fn has_file(inputs: &Inputs, path: &str) -> bool {
-    inputs.files.binary_search_by(|f| f.path.as_str().cmp(path)).is_ok()
+    inputs
+        .files
+        .binary_search_by(|f| f.path.as_str().cmp(path))
+        .is_ok()
 }
 
 /// Whether a symbol named `main` or `Main` is where a program starts, by the language.
@@ -129,7 +132,12 @@ pub fn entry_points(
                         continue;
                     }
                     if is_entry(lang, &sym.kind, &sym.qname, sym.signature.as_deref()) {
-                        found.insert((file.path.clone(), sym.start_line, sym.end_line, sym.qname.clone()));
+                        found.insert((
+                            file.path.clone(),
+                            sym.start_line,
+                            sym.end_line,
+                            sym.qname.clone(),
+                        ));
                     }
                 }
             }
@@ -158,7 +166,13 @@ pub fn entry_points(
         if *first == 0 {
             out.push(out::code_loc(repo, path, commit, None, None));
         } else {
-            out.push(out::code_loc(repo, path, commit, Some([*first, *last]), Some(qname)));
+            out.push(out::code_loc(
+                repo,
+                path,
+                commit,
+                Some([*first, *last]),
+                Some(qname),
+            ));
         }
     }
     out
@@ -170,21 +184,40 @@ mod tests {
 
     #[test]
     fn a_package_json_names_main_and_bin() {
-        assert_eq!(package_json_entries(br#"{"main":"./lib/a.js","bin":{"x":"bin/x.js","y":3}}"#), ["./lib/a.js", "bin/x.js"]);
+        assert_eq!(
+            package_json_entries(br#"{"main":"./lib/a.js","bin":{"x":"bin/x.js","y":3}}"#),
+            ["./lib/a.js", "bin/x.js"]
+        );
         assert_eq!(package_json_entries(br#"{"bin":"cli.js"}"#), ["cli.js"]);
         assert!(package_json_entries(b"[1]").is_empty() && package_json_entries(b"{").is_empty());
-        assert_eq!(join_path("pkg/a", "./lib/../x.js"), Some("pkg/a/x.js".to_string()));
+        assert_eq!(
+            join_path("pkg/a", "./lib/../x.js"),
+            Some("pkg/a/x.js".to_string())
+        );
         assert_eq!(join_path("", "../x.js"), None);
-        assert_eq!((dirname("a/b/c"), basename("a/b/c"), dirname("c")), ("a/b", "c", ""));
+        assert_eq!(
+            (dirname("a/b/c"), basename("a/b/c"), dirname("c")),
+            ("a/b", "c", "")
+        );
     }
 
     #[test]
     fn main_is_an_entry_by_its_language() {
         assert!(is_entry("rust", "function", "main", None));
         assert!(!is_entry("rust", "function", "tests.main", None));
-        assert!(is_entry("java", "method", "App.main", Some("public static void main(String[] a)")));
+        assert!(is_entry(
+            "java",
+            "method",
+            "App.main",
+            Some("public static void main(String[] a)")
+        ));
         assert!(!is_entry("java", "method", "App.main", Some("void main()")));
-        assert!(is_entry("c_sharp", "method", "P.Main", Some("static void Main()")));
+        assert!(is_entry(
+            "c_sharp",
+            "method",
+            "P.Main",
+            Some("static void Main()")
+        ));
         assert!(!is_entry("c_sharp", "function", "main", None));
     }
 }

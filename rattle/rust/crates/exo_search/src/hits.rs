@@ -69,7 +69,12 @@ impl Request {
     /// A call with the contract's defaults: every file, hits, the first page of 20.
     pub fn new(pattern: Pattern) -> Request {
         Request {
-            query: CodeQuery { pattern, path: None, langs: Vec::new(), kinds: Vec::new() },
+            query: CodeQuery {
+                pattern,
+                path: None,
+                langs: Vec::new(),
+                kinds: Vec::new(),
+            },
             group_by: None,
             limit: DEFAULT_LIMIT,
             offset: 0,
@@ -100,7 +105,11 @@ pub fn score_share(score: f64, best: f64) -> f64 {
         let mut share = score / best;
         // `clamp(0, 1)`, which keeps a NaN.
         share = share.clamp(0.0, 1.0);
-        if share.is_finite() { (share * 1e4).round() / 1e4 } else { 0.0 }
+        if share.is_finite() {
+            (share * 1e4).round() / 1e4
+        } else {
+            0.0
+        }
     } else {
         1.0
     }
@@ -111,17 +120,29 @@ pub fn score_share(score: f64, best: f64) -> f64 {
 /// characters and 64 segments.
 pub fn validate(request: &Request) -> Result<(), SearchError> {
     if request.query.pattern.query.is_empty() {
-        return Err(SearchError::invalid("query", String::from("must not be empty")));
+        return Err(SearchError::invalid(
+            "query",
+            String::from("must not be empty"),
+        ));
     }
     if request.limit < 1 {
-        return Err(SearchError::invalid("limit", String::from("must be at least 1")));
+        return Err(SearchError::invalid(
+            "limit",
+            String::from("must be at least 1"),
+        ));
     }
     if request.limit > MAX_LIMIT {
-        return Err(SearchError::invalid("limit", format!("must be at most {MAX_LIMIT}")));
+        return Err(SearchError::invalid(
+            "limit",
+            format!("must be at most {MAX_LIMIT}"),
+        ));
     }
     if let Some(path) = &request.query.path {
         if path.is_empty() {
-            return Err(SearchError::invalid("path", String::from("must not be empty")));
+            return Err(SearchError::invalid(
+                "path",
+                String::from("must not be empty"),
+            ));
         }
         let chars = path.chars().count();
         if chars > PATH_GLOB_MAX_CHARS {
@@ -134,7 +155,9 @@ pub fn validate(request: &Request) -> Result<(), SearchError> {
         if segments > PATH_GLOB_MAX_SEGMENTS {
             return Err(SearchError::invalid(
                 "path",
-                format!("a path glob has at most {PATH_GLOB_MAX_SEGMENTS} segments, and this one has {segments}"),
+                format!(
+                    "a path glob has at most {PATH_GLOB_MAX_SEGMENTS} segments, and this one has {segments}"
+                ),
             ));
         }
     }
@@ -184,7 +207,11 @@ fn place<'a>(searches: &'a [CodeSearch], r: &Ranked) -> (&'a str, &'a str, u32) 
 /// The slice of `items` that starts at `offset` and holds at most `limit`, and whether
 /// more follow it.
 pub fn page<T>(items: &[T], offset: usize, limit: usize) -> (&[T], bool) {
-    let start = if offset < items.len() { offset } else { items.len() };
+    let start = if offset < items.len() {
+        offset
+    } else {
+        items.len()
+    };
     let end = match start.checked_add(limit) {
         Some(end) => {
             if end < items.len() {
@@ -211,7 +238,8 @@ pub fn hits<S: Source, B: BlobSource>(
     page: &[Ranked],
     detailed: bool,
 ) -> Result<Vec<Hit>, SearchError> {
-    let stale = || SearchError::internal(String::from("a ranked hit does not belong to this search"));
+    let stale =
+        || SearchError::internal(String::from("a ranked hit does not belong to this search"));
     // The lines to read, per file.
     let mut texts: BTreeMap<(usize, u32), String> = BTreeMap::new();
     if detailed {
@@ -230,7 +258,11 @@ pub fn hits<S: Source, B: BlobSource>(
             let oid = found.blobs.get(*f).ok_or_else(stale)?;
             let bytes = match source.read(oid) {
                 Ok(bytes) => bytes,
-                Err(message) => return Err(SearchError::internal(format!("a hit's file could not be read: {message}"))),
+                Err(message) => {
+                    return Err(SearchError::internal(format!(
+                        "a hit's file could not be read: {message}"
+                    )));
+                }
             };
             let text = core::str::from_utf8(&bytes).unwrap_or("");
             let lines = lines_at(text, numbers);
@@ -344,7 +376,11 @@ pub fn search<S: Source, B: BlobSource>(
             hits: None,
             groups: Some(served.to_vec()),
             more,
-            next_offset: if more { Some(request.offset.saturating_add(served.len())) } else { None },
+            next_offset: if more {
+                Some(request.offset.saturating_add(served.len()))
+            } else {
+                None
+            },
             total: all.len(),
             stats: found.stats,
         });
@@ -354,7 +390,11 @@ pub fn search<S: Source, B: BlobSource>(
     let built = hits(&found, index, source, served, request.detailed)?;
     Ok(SearchResult {
         more,
-        next_offset: if more { Some(request.offset.saturating_add(built.len())) } else { None },
+        next_offset: if more {
+            Some(request.offset.saturating_add(built.len()))
+        } else {
+            None
+        },
         hits: Some(built),
         groups: None,
         total: ordered.len(),

@@ -118,7 +118,18 @@ mod tests {
 
     #[test]
     fn split_lines_matches_the_line_count() {
-        for text in ["", "a", "a\n", "a\nb", "a\n\n", "\n", "\r\n", "a\r\nb\r\n", "\r", "é\n日本\r\n"] {
+        for text in [
+            "",
+            "a",
+            "a\n",
+            "a\nb",
+            "a\n\n",
+            "\n",
+            "\r\n",
+            "a\r\nb\r\n",
+            "\r",
+            "é\n日本\r\n",
+        ] {
             assert_eq!(
                 split_lines(text).len() as u64,
                 count_lines(text.as_bytes()),

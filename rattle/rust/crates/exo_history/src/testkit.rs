@@ -82,7 +82,10 @@ impl MemRepo {
     }
 
     fn set(&mut self, path: &str, mode: u32, oid: Oid) {
-        match self.work.binary_search_by(|entry| entry.0.as_str().cmp(path)) {
+        match self
+            .work
+            .binary_search_by(|entry| entry.0.as_str().cmp(path))
+        {
             Ok(at) => self.work[at] = (String::from(path), mode, oid),
             Err(at) => self.work.insert(at, (String::from(path), mode, oid)),
         }
@@ -108,7 +111,10 @@ impl MemRepo {
     }
 
     pub fn remove(&mut self, path: &str) {
-        if let Ok(at) = self.work.binary_search_by(|entry| entry.0.as_str().cmp(path)) {
+        if let Ok(at) = self
+            .work
+            .binary_search_by(|entry| entry.0.as_str().cmp(path))
+        {
             self.work.remove(at);
         }
     }
@@ -132,7 +138,11 @@ impl MemRepo {
         data.extend_from_slice(&self.time.to_be_bytes());
         data.extend_from_slice(message.as_bytes());
         let oid = make_oid(b"commit", &data);
-        let who = Person { name: self.name.clone(), email: self.email.clone(), time: self.time };
+        let who = Person {
+            name: self.name.clone(),
+            email: self.email.clone(),
+            time: self.time,
+        };
         self.commits.insert(
             oid,
             MemCommit {
@@ -190,7 +200,11 @@ impl MemRepo {
             None => Vec::new(),
         };
         for (path, mode, oid) in theirs {
-            if self.work.binary_search_by(|entry| entry.0.as_str().cmp(&path)).is_err() {
+            if self
+                .work
+                .binary_search_by(|entry| entry.0.as_str().cmp(&path))
+                .is_err()
+            {
                 self.set(&path, mode, oid);
             }
         }
@@ -220,7 +234,9 @@ impl MemRepo {
         match self.commits.get(oid) {
             Some(found) => {
                 if self.bombs.contains(oid) {
-                    Err(Error::NotIndexed(format!("the tree of {oid} is past the tree budget")))
+                    Err(Error::NotIndexed(format!(
+                        "the tree of {oid} is past the tree budget"
+                    )))
                 } else {
                     Ok(found)
                 }
@@ -293,7 +309,11 @@ impl Source for MemRepo {
                             || (*old_mode == MODE_LINK) != (*new_mode == MODE_LINK);
                         out.push(Change {
                             path: path.clone(),
-                            status: if retyped { ChangeStatus::TypeChanged } else { ChangeStatus::Modified },
+                            status: if retyped {
+                                ChangeStatus::TypeChanged
+                            } else {
+                                ChangeStatus::Modified
+                            },
                             old: Some(*old_oid),
                             new: Some(*new_oid),
                             old_mode: Some(*old_mode),
@@ -325,7 +345,10 @@ impl Source for MemRepo {
     fn file_at(&mut self, commit: &Oid, path: &str) -> Result<Option<FileRef>> {
         let tree = &self.tree_of(commit)?.tree;
         match tree.binary_search_by(|entry| entry.0.as_str().cmp(path)) {
-            Ok(at) => Ok(Some(FileRef { mode: tree[at].1, oid: tree[at].2 })),
+            Ok(at) => Ok(Some(FileRef {
+                mode: tree[at].1,
+                oid: tree[at].2,
+            })),
             Err(_) => Ok(None),
         }
     }

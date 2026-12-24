@@ -42,8 +42,14 @@ pub type VaultGit = fn(&Path, &[&str]) -> Result<Vec<u8>, String>;
 pub const WRITE_GRACE: Duration = Duration::from_secs(10);
 
 /// Who commits: the server, not the authors of the lines, who are in the write log.
-const COMMITTER: [&str; 6] =
-    ["-c", "user.name=exograph", "-c", "user.email=exograph@localhost", "-c", "commit.gpgsign=false"];
+const COMMITTER: [&str; 6] = [
+    "-c",
+    "user.name=exograph",
+    "-c",
+    "user.email=exograph@localhost",
+    "-c",
+    "commit.gpgsign=false",
+];
 
 /// The trailer each write id is given in a commit message.
 pub const WRITE_TRAILER: &str = "Exograph-Write";
@@ -177,7 +183,17 @@ pub fn commit_vault(git: VaultGit, dir: &Path) -> Result<Option<Vec<String>>, St
     // A writer killed before its rename leaves a temporary file beside the note; it is
     // the server's own and never a file of the vault, so it is not staged.
     let excludes = exo_write::fsio::temp_name_excludes();
-    git(dir, &["add", "-A", "--", ".", excludes[0].as_str(), excludes[1].as_str()])?;
+    git(
+        dir,
+        &[
+            "add",
+            "-A",
+            "--",
+            ".",
+            excludes[0].as_str(),
+            excludes[1].as_str(),
+        ],
+    )?;
     if git(dir, &["diff", "--cached", "--name-only", "-z"])?.is_empty() {
         return Ok(None);
     }
@@ -219,12 +235,17 @@ pub fn commit_pending(git: VaultGit, root: &Root<'_>, pending: &Pending, log: fn
             Ok(Some(ids)) => {
                 pending.note_commit(&vault, false);
                 let s = if ids.len() == 1 { "" } else { "s" };
-                log(&format!("committed {} write{s} to vault {vault}", ids.len()));
+                log(&format!(
+                    "committed {} write{s} to vault {vault}",
+                    ids.len()
+                ));
             }
             Ok(None) => pending.note_commit(&vault, false),
             Err(e) => {
                 pending.note_commit(&vault, true);
-                log(&format!("could not commit vault {vault}, will retry: git: {e}"));
+                log(&format!(
+                    "could not commit vault {vault}, will retry: git: {e}"
+                ));
                 pending.mark(vault);
             }
         }
@@ -250,7 +271,11 @@ fn is_stale(dir: &Path, started: SystemTime) -> bool {
 /// starts after `started`, and no other writer of the root runs git in a vault, so a lock
 /// that old belongs to a git that is gone. A newer one is left alone. Returns the vaults
 /// whose lock was removed.
-pub fn remove_stale_index_locks(root: &Root<'_>, started: SystemTime, log: fn(&str)) -> Vec<VaultId> {
+pub fn remove_stale_index_locks(
+    root: &Root<'_>,
+    started: SystemTime,
+    log: fn(&str),
+) -> Vec<VaultId> {
     let (vaults, _, _) = exo_notes::load::vaults_on_disk(root);
     let mut removed = Vec::new();
     if !vaults.iter().any(|(_, dir)| is_stale(dir, started)) {
@@ -259,7 +284,9 @@ pub fn remove_stale_index_locks(root: &Root<'_>, started: SystemTime, log: fn(&s
     let _lock = match exo_write::fsio::WriteLock::acquire(root) {
         Ok(lock) => lock,
         Err(e) => {
-            log(&format!("could not take the write lock to look for stale git locks: {e}"));
+            log(&format!(
+                "could not take the write lock to look for stale git locks: {e}"
+            ));
             return removed;
         }
     };
@@ -274,7 +301,9 @@ pub fn remove_stale_index_locks(root: &Root<'_>, started: SystemTime, log: fn(&s
                 ));
                 removed.push(vault);
             }
-            Err(e) => log(&format!("could not remove the stale .git/index.lock of vault {vault}: {e}")),
+            Err(e) => log(&format!(
+                "could not remove the stale .git/index.lock of vault {vault}: {e}"
+            )),
         }
     }
     removed
@@ -329,7 +358,12 @@ pub struct Hosting {
 /// Starts hosting `root_dir`. `git` is the git to run and the time this process started.
 /// With one, removes the git locks older than that time, marks every vault, and starts
 /// the thread that commits every `[hosted] commit_seconds`.
-pub fn start(root_dir: &Path, config: &Config, git: Option<(VaultGit, SystemTime)>, log: fn(&str)) -> Hosting {
+pub fn start(
+    root_dir: &Path,
+    config: &Config,
+    git: Option<(VaultGit, SystemTime)>,
+    log: fn(&str),
+) -> Hosting {
     let mut hosting = Hosting {
         root_state: Arc::new(RootState::new()),
         pending: None,
@@ -361,21 +395,25 @@ pub fn start(root_dir: &Path, config: &Config, git: Option<(VaultGit, SystemTime
     let state = hosting.root_state.clone();
     let write_config = hosting.config.clone();
     let dir = hosting.root_dir.clone();
-    let thread = std::thread::Builder::new().name("exograph-commits".to_string()).spawn(move || {
-        loop {
-            let last = stop.wait(every);
-            match Root::open(&dir, &write_config, &state) {
-                Ok(root) => commit_pending(git, &root, &marks, log),
-                Err(e) => log(&format!("could not commit hosted writes: {e}")),
+    let thread = std::thread::Builder::new()
+        .name("exograph-commits".to_string())
+        .spawn(move || {
+            loop {
+                let last = stop.wait(every);
+                match Root::open(&dir, &write_config, &state) {
+                    Ok(root) => commit_pending(git, &root, &marks, log),
+                    Err(e) => log(&format!("could not commit hosted writes: {e}")),
+                }
+                if last {
+                    break;
+                }
             }
-            if last {
-                break;
-            }
-        }
-    });
+        });
     match thread {
         Ok(thread) => hosting.thread = Mutex::new(Some(thread)),
-        Err(e) => log(&format!("could not start the thread that commits hosted writes: {e}")),
+        Err(e) => log(&format!(
+            "could not start the thread that commits hosted writes: {e}"
+        )),
     }
     hosting.pending = Some(pending);
     hosting
@@ -383,7 +421,13 @@ pub fn start(root_dir: &Path, config: &Config, git: Option<(VaultGit, SystemTime
 
 /// Closes the writes through `state`: one that has not begun refuses before it writes
 /// anything, and one under way is waited for up to `grace`.
-pub fn end_writes(root_dir: &Path, config: &exo_write::Config, state: &RootState, grace: Duration, log: fn(&str)) {
+pub fn end_writes(
+    root_dir: &Path,
+    config: &exo_write::Config,
+    state: &RootState,
+    grace: Duration,
+    log: fn(&str),
+) {
     match Root::open(root_dir, config, state) {
         Ok(root) => {
             let writing = root.writes().close(grace);
@@ -405,7 +449,13 @@ impl Hosting {
     /// Afterwards the writes the server has answered are in the vaults' history, and,
     /// unless one took longer than `grace`, no write is left half made.
     pub fn stop(&self, grace: Duration) {
-        end_writes(&self.root_dir, &self.config, &self.root_state, grace, self.log);
+        end_writes(
+            &self.root_dir,
+            &self.config,
+            &self.root_state,
+            grace,
+            self.log,
+        );
         self.stop.ask();
         let thread = lock(&self.thread).take();
         if let Some(thread) = thread {

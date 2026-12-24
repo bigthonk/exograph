@@ -52,18 +52,35 @@ impl Host for TestHost {
 }
 
 /// The session's id and the events of the answer to one message.
-fn post(hosted: &Hosted<TestHost>, token: &str, session: Option<&str>, body: &str) -> (Option<String>, String) {
-    let session = session.map(|id| format!("Mcp-Session-Id: {id}\r\n")).unwrap_or_default();
+fn post(
+    hosted: &Hosted<TestHost>,
+    token: &str,
+    session: Option<&str>,
+    body: &str,
+) -> (Option<String>, String) {
+    let session = session
+        .map(|id| format!("Mcp-Session-Id: {id}\r\n"))
+        .unwrap_or_default();
     let bytes = format!(
         "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\n{session}Content-Length: {}\r\n\r\n{body}",
         body.len()
     );
-    let (request, _) = parse_request(bytes.as_bytes(), Limits::standard(), usize::MAX).unwrap().unwrap();
+    let (request, _) = parse_request(bytes.as_bytes(), Limits::standard(), usize::MAX)
+        .unwrap()
+        .unwrap();
     let peer: SocketAddr = "127.0.0.1:50000".parse().unwrap();
-    let Admission::Accept { ticket, .. } = hosted.admit(&request.head, peer) else { panic!("refused") };
+    let Admission::Accept { ticket, .. } = hosted.admit(&request.head, peer) else {
+        panic!("refused")
+    };
     let response = hosted.handle(ticket, request, peer);
-    let id = response.headers.iter().find(|(name, _)| name == "mcp-session-id").map(|(_, id)| id.clone());
-    let Body::Events(mut events) = response.body else { panic!("no stream") };
+    let id = response
+        .headers
+        .iter()
+        .find(|(name, _)| name == "mcp-session-id")
+        .map(|(_, id)| id.clone());
+    let Body::Events(mut events) = response.body else {
+        panic!("no stream")
+    };
     let mut said = String::new();
     loop {
         match events.next(Duration::from_secs(20)) {
@@ -80,9 +97,23 @@ fn a_tool_that_panics_is_answered_and_gives_its_turn_on() {
     std::fs::create_dir_all(&dir).unwrap();
     let host = TestHost(dir.clone());
     let chain = Chain::parse("person:alex").unwrap();
-    let issued = credential::issue(&mut host.store(), &mut OsRandom, &host.org().unwrap(), chain, None, host.now()).unwrap();
-    let server = ServerInfo { name: "exograph".to_string(), version: "0".to_string() };
-    let hosted = Arc::new(Hosted::new(host, Settings::contract(server, "127.0.0.1".parse().unwrap(), &[])));
+    let issued = credential::issue(
+        &mut host.store(),
+        &mut OsRandom,
+        &host.org().unwrap(),
+        chain,
+        None,
+        host.now(),
+    )
+    .unwrap();
+    let server = ServerInfo {
+        name: "exograph".to_string(),
+        version: "0".to_string(),
+    };
+    let hosted = Arc::new(Hosted::new(
+        host,
+        Settings::contract(server, "127.0.0.1".parse().unwrap(), &[]),
+    ));
     let (id, _) = post(
         &hosted,
         &issued.token,
@@ -90,11 +121,16 @@ fn a_tool_that_panics_is_answered_and_gives_its_turn_on() {
         r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
     );
     let call = |tool: &str, args: &str| {
-        let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{tool}","arguments":{args}}}}}"#);
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{tool}","arguments":{args}}}}}"#
+        );
         post(&hosted, &issued.token, id.as_deref(), &body).1
     };
     let failed = call("status", "{}");
-    assert!(failed.contains(r#""code":"internal","message":"internal: the call did not finish""#), "{failed}");
+    assert!(
+        failed.contains(r#""code":"internal","message":"internal: the call did not finish""#),
+        "{failed}"
+    );
     let next = call("read", r#"{"note":"a"}"#);
     assert!(next.contains(r#""isError":false"#), "{next}");
     assert!(hosted.wait_idle(Duration::from_secs(20)));

@@ -87,7 +87,13 @@ pub trait ToolSource: Send + Sync + 'static {
     /// stops the whole run (printed as `exograph: <message>`, exit 1); `Some(Ok(done))`
     /// prints `done.notes` to standard error, then the report, and exits 0 when the
     /// report's `ok` is true, else 1.
-    fn sync(&self, _root_dir: &Path, _config: &Config, _fetch: bool, _repo: Option<&str>) -> Option<Result<SyncDone, ToolError>> {
+    fn sync(
+        &self,
+        _root_dir: &Path,
+        _config: &Config,
+        _fetch: bool,
+        _repo: Option<&str>,
+    ) -> Option<Result<SyncDone, ToolError>> {
         None
     }
 
@@ -242,7 +248,11 @@ pub fn public_error(error: ToolError, roots: &[String]) -> ToolError {
         };
         extra.insert(key.clone(), value);
     }
-    ToolError { code: error.code, message: without_root(&error.message, roots), extra }
+    ToolError {
+        code: error.code,
+        message: without_root(&error.message, roots),
+        extra,
+    }
 }
 
 /// What every session of this program gives `exo_mcp`.
@@ -263,7 +273,15 @@ pub struct SessionTools<S: ToolSet> {
 impl<S: ToolSet> SessionTools<S> {
     /// A session over `root_dir` with `config` already read.
     pub fn new(catalog: Arc<Catalog>, root_dir: &Path, config: Config, set: S) -> SessionTools<S> {
-        SessionTools { catalog, root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), via: None, slots: None, follow: None, open: Ok((config, set)) }
+        SessionTools {
+            catalog,
+            root_dir: root_dir.to_path_buf(),
+            roots: root_texts(root_dir),
+            via: None,
+            slots: None,
+            follow: None,
+            open: Ok((config, set)),
+        }
     }
 
     /// A session of a root whose config could not be read: every call is answered
@@ -274,7 +292,9 @@ impl<S: ToolSet> SessionTools<S> {
             root_dir: root_dir.to_path_buf(),
             roots: root_texts(root_dir),
             open: Err(why.to_string()),
-            via: None, slots: None, follow: None,
+            via: None,
+            slots: None,
+            follow: None,
         }
     }
 
@@ -305,7 +325,12 @@ impl<S: ToolSet> SessionTools<S> {
 
     /// UI calls share permits with MCP. Aggregates and curation jobs have their own schemas and answer limits.
     pub(crate) fn ui_route(
-        &mut self, name: &str, args: &Map, caller: &Caller, context: &CallContext<'_>, invalid: Option<ToolError>,
+        &mut self,
+        name: &str,
+        args: &Map,
+        caller: &Caller,
+        context: &CallContext<'_>,
+        invalid: Option<ToolError>,
     ) -> ToolResult {
         let slots = self.slots.clone();
         let _permit = slots.as_ref().and_then(|s| s.admit_ui(name));
@@ -316,7 +341,8 @@ impl<S: ToolSet> SessionTools<S> {
         let outcome = match invalid {
             Some(error) => Err(error),
             None => self.run(name, args, Some(caller), context),
-        }.map_err(|e| public_error(e, &self.roots));
+        }
+        .map_err(|e| public_error(e, &self.roots));
         let tool = match name {
             "review/draft" => "read",
             "review/accept" | "review/correct" | "review/dismiss" => "note_append",
@@ -336,13 +362,23 @@ impl<S: ToolSet> SessionTools<S> {
                 location.insert(key, value.clone());
             }
         }
-        let recorded = CallContext { given: &location, client: context.client,
-            protocol_version: context.protocol_version, request_id: context.request_id };
+        let recorded = CallContext {
+            given: &location,
+            client: context.client,
+            protocol_version: context.protocol_version,
+            request_id: context.request_id,
+        };
         self.completed(tool, Some(caller), &recorded, &outcome, started.elapsed());
         outcome
     }
 
-    fn run(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
+    fn run(
+        &mut self,
+        name: &str,
+        args: &Map,
+        caller: Option<&Caller>,
+        context: &CallContext<'_>,
+    ) -> ToolResult {
         let (config, set) = match &mut self.open {
             Ok((config, set)) => (config, set),
             Err(why) => return Err(ToolError::new("internal", why)),
@@ -356,7 +392,11 @@ impl<S: ToolSet> SessionTools<S> {
                 config_error = looked.refused;
             }
         }
-        let session = SessionInfo { root_dir: &self.root_dir, config, config_error: config_error.as_deref() };
+        let session = SessionInfo {
+            root_dir: &self.root_dir,
+            config,
+            config_error: config_error.as_deref(),
+        };
         if let Some(outcome) = set.call(name, args, caller, context, &session) {
             return outcome;
         }
@@ -367,14 +407,21 @@ impl<S: ToolSet> SessionTools<S> {
             Some(client) => client.harness(),
             None => None,
         };
-        let who = status::Session { role: set.role(), caller, client: client.as_deref(), config_error: session.config_error };
+        let who = status::Session {
+            role: set.role(),
+            caller,
+            client: client.as_deref(),
+            config_error: session.config_error,
+        };
         status::run(config, &who, args)
     }
 }
 
 impl<S: ToolSet> Tools for SessionTools<S> {
     fn with_http_admission(
-        &mut self, name: &str, cancelled: &std::sync::atomic::AtomicBool,
+        &mut self,
+        name: &str,
+        cancelled: &std::sync::atomic::AtomicBool,
         run: impl FnOnce(&mut Self) -> exo_mcp::Outgoing,
     ) -> Option<exo_mcp::Outgoing> {
         let slots = self.slots.clone();
@@ -385,13 +432,28 @@ impl<S: ToolSet> Tools for SessionTools<S> {
         Some(run(self))
     }
 
-    fn completed(&self, name: &str, caller: Option<&Caller>, context: &CallContext<'_>,
-                 result: &ToolResult, elapsed: std::time::Duration) {
+    fn completed(
+        &self,
+        name: &str,
+        caller: Option<&Caller>,
+        context: &CallContext<'_>,
+        result: &ToolResult,
+        elapsed: std::time::Duration,
+    ) {
         if let (Some(via), Ok((_, set))) = (self.via, &self.open) {
             if let Some(id) = set.session_id() {
                 let client = context.client.and_then(|client| client.harness());
-                crate::events::record(&self.root_dir, caller, client.as_deref(), via, id,
-                    name, context.given, result, elapsed);
+                crate::events::record(
+                    &self.root_dir,
+                    caller,
+                    client.as_deref(),
+                    via,
+                    id,
+                    name,
+                    context.given,
+                    result,
+                    elapsed,
+                );
             }
         }
     }
@@ -404,7 +466,13 @@ impl<S: ToolSet> Tools for SessionTools<S> {
         self.catalog.clone()
     }
 
-    fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
+    fn call(
+        &mut self,
+        name: &str,
+        args: &Map,
+        caller: Option<&Caller>,
+        context: &CallContext<'_>,
+    ) -> ToolResult {
         let mut answer = match self.run(name, args, caller, context) {
             Ok(answer) => answer,
             Err(e) => return Err(public_error(e, &self.roots)),

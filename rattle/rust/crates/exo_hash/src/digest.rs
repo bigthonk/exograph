@@ -126,7 +126,11 @@ mod tests {
         assert_eq!(line_body("- "), "");
         assert_eq!(line_body("- - x"), "- x", "one marker is removed");
         assert_eq!(line_body("-x"), "-x");
-        assert_eq!(line_body("\u{a0}- x\u{2003}"), "x", "Unicode whitespace, as str::trim");
+        assert_eq!(
+            line_body("\u{a0}- x\u{2003}"),
+            "x",
+            "Unicode whitespace, as str::trim"
+        );
         assert_eq!(line_id(""), "e3b0c44298fc");
     }
 

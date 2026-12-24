@@ -178,9 +178,7 @@ pub fn another_version_or_a_bad_parent_is_refused<S: CredentialStore>(store: &mu
     let err = load(store, "0c0c0c0c0c0c").unwrap_err();
     assert!(err.to_string().contains("holds credential"), "{err}");
     // It authenticates nothing under the name it has.
-    let stolen = issued
-        .token
-        .replace(&issued.credential.id, "0c0c0c0c0c0c");
+    let stolen = issued.token.replace(&issued.credential.id, "0c0c0c0c0c0c");
     assert!(authenticate(store, &stolen, NOW).is_none());
 
     // None shows up as a credential; all are reported as unreadable, in name order.

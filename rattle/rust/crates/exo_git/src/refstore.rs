@@ -56,11 +56,7 @@ impl Repo {
             _ => parse_packed_refs(&data)?,
         };
         let settled = stamp.is_settled(now) || has_waited(since, began);
-        let unsettled = if settled {
-            None
-        } else {
-            Some(data)
-        };
+        let unsettled = if settled { None } else { Some(data) };
         self.packed = Some(PackedCache {
             stamp,
             unsettled,

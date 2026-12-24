@@ -12,9 +12,9 @@
 //! directly followed by `(` is taken as a call, as the reference does.
 
 use crate::model::{RefKind, SymKind};
-use crate::out::{Comment, Decl, DocRun, Handler, Out, MAX_NAME_BYTES};
+use crate::out::{Comment, Decl, DocRun, Handler, MAX_NAME_BYTES, Out};
 use crate::route::{http_method, is_client_call, is_grpc_method, normalize_route};
-use crate::rust_lex::{lex, Kind, Tok, NONE};
+use crate::rust_lex::{Kind, NONE, Tok, lex};
 use crate::text::{at, push_bytes, push_compact, string_literal, sub};
 
 /// Types and patterns nested deeper than this are skipped, not read.
@@ -284,9 +284,7 @@ impl<'o, 'a> Rs<'o, 'a> {
 
     /// A `:` that is not half of `::`.
     pub fn is_colon(&self, i: usize) -> bool {
-        self.is_punct(i, b':')
-            && !self.is_path_sep(i)
-            && !(i > 0 && self.is_path_sep(i - 1))
+        self.is_punct(i, b':') && !self.is_path_sep(i) && !(i > 0 && self.is_path_sep(i - 1))
     }
 
     /// A `=` that is not part of `==`, `=>`, `<=`, `>=` or `!=`.
@@ -535,7 +533,8 @@ impl<'o, 'a> Rs<'o, 'a> {
             if self.is_assign(p) && self.is_seg(p + 1) {
                 // `#![doc = include_str!("...")]`.
                 let path = self.expr_path(p + 1);
-                if self.is_punct(path.after, b'!') && self.kind(path.after + 1) == Some(Kind::Open) {
+                if self.is_punct(path.after, b'!') && self.kind(path.after + 1) == Some(Kind::Open)
+                {
                     let mut name = String::new();
                     name.push_str(path.name.as_str());
                     name.push('!');
@@ -612,7 +611,11 @@ impl<'o, 'a> Rs<'o, 'a> {
     fn argument_end(&self, p: usize, close: usize) -> usize {
         let mut q = p;
         while q < close && !self.is_punct(q, b',') {
-            q = if self.kind(q) == Some(Kind::Open) { self.after_group(q) } else { q + 1 };
+            q = if self.kind(q) == Some(Kind::Open) {
+                self.after_group(q)
+            } else {
+                q + 1
+            };
         }
         if q > close { close } else { q }
     }
@@ -824,8 +827,12 @@ impl<'o, 'a> Rs<'o, 'a> {
             }
             if macro_call {
                 name.push('!');
-                self.out
-                    .add_ref(RefKind::Call, name.as_bytes(), self.start(first), self.end(j));
+                self.out.add_ref(
+                    RefKind::Call,
+                    name.as_bytes(),
+                    self.start(first),
+                    self.end(j),
+                );
                 self.token_tree(j + 2);
                 j = self.after_group(j + 2);
                 continue;
@@ -1097,7 +1104,11 @@ impl<'o, 'a> Rs<'o, 'a> {
                 if self.top().operand {
                     // `|` or `||` between operands.
                     self.operator();
-                    if self.is_pair(i, b'|', b'|') { i + 2 } else { i + 1 }
+                    if self.is_pair(i, b'|', b'|') {
+                        i + 2
+                    } else {
+                        i + 1
+                    }
                 } else {
                     self.closure(i)
                 }
@@ -1106,7 +1117,11 @@ impl<'o, 'a> Rs<'o, 'a> {
                 if self.top().operand && !self.top().at_start {
                     // `<`, `<<` or `<=` between operands.
                     self.operator();
-                    if self.is_pair(i, b'<', b'<') { i + 2 } else { i + 1 }
+                    if self.is_pair(i, b'<', b'<') {
+                        i + 2
+                    } else {
+                        i + 1
+                    }
                 } else {
                     self.qualified_path(i)
                 }
@@ -1313,14 +1328,16 @@ impl<'o, 'a> Rs<'o, 'a> {
             };
             let start = self.start(first);
             if methods.is_empty() {
-                self.out.add_route(literal.as_bytes(), None, start, Handler::None);
+                self.out
+                    .add_route(literal.as_bytes(), None, start, Handler::None);
             }
             for (method, handler) in methods {
                 let handler = match handler {
                     Some(name) => Handler::Named(name),
                     None => Handler::None,
                 };
-                self.out.add_route(literal.as_bytes(), Some(method), start, handler);
+                self.out
+                    .add_route(literal.as_bytes(), Some(method), start, handler);
             }
         } else if is_client_call(name, literal.as_bytes()) {
             self.out.add_ref(
@@ -1402,7 +1419,8 @@ impl<'o, 'a> Rs<'o, 'a> {
         }
         if is_keyword(word) {
             self.operator();
-            if matches!(word, b"unsafe" | b"async" | b"const" | b"move") && self.is_open(i + 1, b'{')
+            if matches!(word, b"unsafe" | b"async" | b"const" | b"move")
+                && self.is_open(i + 1, b'{')
             {
                 // A block that is an operand, also in the condition of an `if` or `match`.
                 self.top().start = i as u32;
@@ -1516,7 +1534,11 @@ impl<'o, 'a> Rs<'o, 'a> {
         top.operand = true;
         top.at_start = false;
         top.last = Last::Path;
-        top.shape = if path.simple { Shape::One } else { Shape::Other };
+        top.shape = if path.simple {
+            Shape::One
+        } else {
+            Shape::Other
+        };
         top.callee = path.name;
         after
     }

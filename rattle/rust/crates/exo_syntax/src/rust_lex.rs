@@ -266,7 +266,10 @@ fn quote(src: &[u8], start: usize, lexed: &mut Lexed) -> usize {
     }
     if is_name_start(next) {
         let mut end = name_end(src, start + 1);
-        if end == start + 2 && next == b'r' && at(src, end) == b'#' && is_name_start(at(src, end + 1))
+        if end == start + 2
+            && next == b'r'
+            && at(src, end) == b'#'
+            && is_name_start(at(src, end + 1))
         {
             // A raw lifetime: `'r#name`.
             end = name_end(src, end + 1);

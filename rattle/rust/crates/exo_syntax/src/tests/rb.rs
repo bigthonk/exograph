@@ -63,7 +63,10 @@ fn syntax_errors_keep_what_was_read() {
         ("OK = 1\nx = \"never closed\ndef lost; end\n", "OK"),
         ("def ok; end\n=begin\nnever closed\ndef lost; end\n", "ok"),
         ("def ok; end\nend\nend\n)\n]\n}\ndef after; end\n", "after"),
-        ("class Ok\n  def a; end\nend\nclass Broken\n  def b\n", "Ok.a"),
+        (
+            "class Ok\n  def a; end\nend\nclass Broken\n  def b\n",
+            "Ok.a",
+        ),
         ("class Open\n  def inside; end\n", "Open.inside"),
         ("def ok; end\nx = <<~EOS\n  never closed #{\n", "ok"),
         ("def ok; end\nfoo(1, [2, {3 =>\ndef after; end\n", "ok"),
@@ -77,7 +80,11 @@ fn syntax_errors_keep_what_was_read() {
             Some(x) => x,
             None => panic!("{source}: no rows"),
         };
-        assert!(x.syms.iter().any(|s| s.qname == kept), "{source}: {:?}", syms(&x));
+        assert!(
+            x.syms.iter().any(|s| s.qname == kept),
+            "{source}: {:?}",
+            syms(&x)
+        );
     }
 }
 
@@ -85,7 +92,66 @@ fn syntax_errors_keep_what_was_read() {
 /// more than their length.
 #[test]
 fn deep_nesting_and_long_lists_are_bounded() {
-    for open in ["(", "[", "{", "foo(", "foo[", "foo {", "foo do\n", "-> {", "if x\n", "unless x\n", "while x\n", "begin\n", "case x\nwhen y\n", "class A\n", "module M\n", "def f\n", "def f(a = (", "\"#{", "\"#{\"", "%(", "%w[", "/#{", "`#{", "<<~A\n#{", "<<A, <<B\n", "a ? ", "a = ", "foo ", "foo.bar ", "A::", "a.b.", "not ", "! ", "x rescue ", "x if ", "|", "->(a = ", "foo(a: ", "{ a: ", "[*", "p(&", "class << self\n", "for i in ", "puts <<X\nX\n", ":\"#{", "?a ", "def self.", "yield ", "return ", "begin; rescue; ", "elsif ", "when ", "then ", "else ", "do ", "end ", "} ", " ) "] {
+    for open in [
+        "(",
+        "[",
+        "{",
+        "foo(",
+        "foo[",
+        "foo {",
+        "foo do\n",
+        "-> {",
+        "if x\n",
+        "unless x\n",
+        "while x\n",
+        "begin\n",
+        "case x\nwhen y\n",
+        "class A\n",
+        "module M\n",
+        "def f\n",
+        "def f(a = (",
+        "\"#{",
+        "\"#{\"",
+        "%(",
+        "%w[",
+        "/#{",
+        "`#{",
+        "<<~A\n#{",
+        "<<A, <<B\n",
+        "a ? ",
+        "a = ",
+        "foo ",
+        "foo.bar ",
+        "A::",
+        "a.b.",
+        "not ",
+        "! ",
+        "x rescue ",
+        "x if ",
+        "|",
+        "->(a = ",
+        "foo(a: ",
+        "{ a: ",
+        "[*",
+        "p(&",
+        "class << self\n",
+        "for i in ",
+        "puts <<X\nX\n",
+        ":\"#{",
+        "?a ",
+        "def self.",
+        "yield ",
+        "return ",
+        "begin; rescue; ",
+        "elsif ",
+        "when ",
+        "then ",
+        "else ",
+        "do ",
+        "end ",
+        "} ",
+        " ) ",
+    ] {
         let mut deep = String::from("x = 1\n");
         for round in 0..3000 {
             deep.push_str(open);
@@ -97,7 +163,9 @@ fn deep_nesting_and_long_lists_are_bounded() {
     }
     let mut wide = String::from("class Wide\n");
     for i in 0..5000 {
-        wide.push_str(&format!("  C{i} = v{i}(1)\n  def m{i}(a) = a.n{i}\n  attr_reader :f{i}\n"));
+        wide.push_str(&format!(
+            "  C{i} = v{i}(1)\n  def m{i}(a) = a.n{i}\n  attr_reader :f{i}\n"
+        ));
     }
     wide.push_str("end\n");
     let x = extract_ok("ruby", &wide);
@@ -106,7 +174,9 @@ fn deep_nesting_and_long_lists_are_bounded() {
     assert_eq!(x.refs.len(), 10000);
     let mut here = String::new();
     for i in 0..2000 {
-        here.push_str(&format!("a{i}(<<~T{i}, <<-U{i})\n  x #{{b{i}(1)}}\nT{i}\n  y\n  U{i}\n"));
+        here.push_str(&format!(
+            "a{i}(<<~T{i}, <<-U{i})\n  x #{{b{i}(1)}}\nT{i}\n  y\n  U{i}\n"
+        ));
     }
     let x = extract_ok("ruby", &here);
     assert!(!x.partial);
@@ -669,12 +739,42 @@ fn odd_input_is_read_through() {
 #[test]
 fn readings_of_the_grammar() {
     let cases: [(&str, bool, usize, usize); 501] = [
-        ("# top doc\nclass A\n  # first in body\n  def a; end\n  # second\n  def b\n    1\n  end\n  # c doc\n  C = 1\n  # attr doc\n  attr_accessor :x, :y\n  # priv doc\n  private def d; end\n  # e\n  private\n  def e(x) end\nend\n", false, 8, 1),
-        ("# doc\nmodule M\n  # first\n  class K < Base\n    # inner\n    X = 5\n  end\nend\n", false, 3, 1),
-        ("def a(x) = x + 1\ndef b = 2\ndef self.c(y) y end\ndef d x, y\n  x\nend\ndef e(a, b = 1, *c, d:, e: 2, **f, &g); end\ndef f; rescue; 1; end\ndef g\n  # only a comment\nend\ndef h() end\ndef A.i; end\ndef (x).j; end\ndef k=(v); end\ndef +(o); end\ndef []=(a, b); end\ndef `(x); end\ndef l?; end\ndef m!; end\ndef n?(x); end\ndef Const; end\ndef self.+(x); end\n", false, 19, 0),
-        ("class A; end\nclass B < C; end\nclass D < E::F\nend\nclass G < H(1)\nend\nclass I < Struct.new(:a)\n  def x; end\nend\nclass ::J; end\nclass K::L < M; def z; end; end\nmodule N; end\nmodule O::P\n  Q = 1\nend\nclass << self\n  def r; end\nend\nclass S\n  class << self\n    attr_reader :t\n    def u; end\n  end\nend\n", false, 16, 5),
-        ("A = 1\nB, C = 1, 2\nD ||= 3\nE::F = 4\nG = H = 5\nx = I = 6\ndef m\n  J = 7\nend\nclass K\n  L = 8\n  def n; M = 9; end\n  [1].each { N = 10 }\n  if x\n    O = 11\n  end\nend\nP = foo bar\nQ =\n  12\nR = <<~X\n  text\nX\nS = 1 if y\n", false, 14, 2),
-        ("foo\nfoo()\nfoo(1)\nfoo 1\nfoo.bar\nfoo.bar.baz\nfoo.bar(1).baz 2\nFoo.bar\nFoo::Bar.baz\nFoo::bar\nFoo::Bar\nFoo::Bar()\nFoo::Bar(1)\n::Foo.bar\nself.foo\n@x.foo\n@@y.bar\n$z.baz\nfoo&.bar\nfoo?.x\na.b = 1\na.b += 1\na[1].c\n(a).d\n\"s\".e\n1.f\n[1].g\n{a: 1}.h\nfoo.()\nfoo.(1)\na.+(b)\na.class\na.end\nx.y!\nx.z?\nblock_given?\nsave!\nFoo?\nsuper\nsuper(1)\nsuper.x\nyield\nyield(1)\nyield 1\n", false, 0, 37),
+        (
+            "# top doc\nclass A\n  # first in body\n  def a; end\n  # second\n  def b\n    1\n  end\n  # c doc\n  C = 1\n  # attr doc\n  attr_accessor :x, :y\n  # priv doc\n  private def d; end\n  # e\n  private\n  def e(x) end\nend\n",
+            false,
+            8,
+            1,
+        ),
+        (
+            "# doc\nmodule M\n  # first\n  class K < Base\n    # inner\n    X = 5\n  end\nend\n",
+            false,
+            3,
+            1,
+        ),
+        (
+            "def a(x) = x + 1\ndef b = 2\ndef self.c(y) y end\ndef d x, y\n  x\nend\ndef e(a, b = 1, *c, d:, e: 2, **f, &g); end\ndef f; rescue; 1; end\ndef g\n  # only a comment\nend\ndef h() end\ndef A.i; end\ndef (x).j; end\ndef k=(v); end\ndef +(o); end\ndef []=(a, b); end\ndef `(x); end\ndef l?; end\ndef m!; end\ndef n?(x); end\ndef Const; end\ndef self.+(x); end\n",
+            false,
+            19,
+            0,
+        ),
+        (
+            "class A; end\nclass B < C; end\nclass D < E::F\nend\nclass G < H(1)\nend\nclass I < Struct.new(:a)\n  def x; end\nend\nclass ::J; end\nclass K::L < M; def z; end; end\nmodule N; end\nmodule O::P\n  Q = 1\nend\nclass << self\n  def r; end\nend\nclass S\n  class << self\n    attr_reader :t\n    def u; end\n  end\nend\n",
+            false,
+            16,
+            5,
+        ),
+        (
+            "A = 1\nB, C = 1, 2\nD ||= 3\nE::F = 4\nG = H = 5\nx = I = 6\ndef m\n  J = 7\nend\nclass K\n  L = 8\n  def n; M = 9; end\n  [1].each { N = 10 }\n  if x\n    O = 11\n  end\nend\nP = foo bar\nQ =\n  12\nR = <<~X\n  text\nX\nS = 1 if y\n",
+            false,
+            14,
+            2,
+        ),
+        (
+            "foo\nfoo()\nfoo(1)\nfoo 1\nfoo.bar\nfoo.bar.baz\nfoo.bar(1).baz 2\nFoo.bar\nFoo::Bar.baz\nFoo::bar\nFoo::Bar\nFoo::Bar()\nFoo::Bar(1)\n::Foo.bar\nself.foo\n@x.foo\n@@y.bar\n$z.baz\nfoo&.bar\nfoo?.x\na.b = 1\na.b += 1\na[1].c\n(a).d\n\"s\".e\n1.f\n[1].g\n{a: 1}.h\nfoo.()\nfoo.(1)\na.+(b)\na.class\na.end\nx.y!\nx.z?\nblock_given?\nsave!\nFoo?\nsuper\nsuper(1)\nsuper.x\nyield\nyield(1)\nyield 1\n",
+            false,
+            0,
+            37,
+        ),
         ("foo bar\n", false, 0, 1),
         ("foo -1\n", false, 0, 1),
         ("foo - 1\n", false, 0, 0),
@@ -880,14 +980,24 @@ fn readings_of_the_grammar() {
         ("def f(a: foo(1)); end\n", false, 1, 1),
         ("case x\nwhen foo -1 then 1\nend\n", false, 0, 0),
         ("case foo -1\nwhen 1 then 2\nend\n", false, 0, 1),
-        ("case foo bar\nwhen 1 then baz qux\nelse quux 1\nend\n", false, 0, 3),
+        (
+            "case foo bar\nwhen 1 then baz qux\nelse quux 1\nend\n",
+            false,
+            0,
+            3,
+        ),
         ("if foo -1 then bar -1 else baz -1 end\n", false, 0, 3),
         ("foo -1 if bar -1\n", false, 0, 2),
         ("foo -1 unless bar [1]\n", false, 0, 2),
         ("foo -1 while bar -1\n", false, 0, 2),
         ("foo -1 rescue bar -1\n", false, 0, 2),
         ("x = foo -1 rescue bar -1\n", false, 0, 1),
-        ("begin; foo -1; rescue A, B => e; bar -1; ensure; baz -1; end\n", false, 0, 3),
+        (
+            "begin; foo -1; rescue A, B => e; bar -1; ensure; baz -1; end\n",
+            false,
+            0,
+            3,
+        ),
         ("return foo -1\n", false, 0, 1),
         ("return 1, foo -1\n", false, 0, 1),
         ("return -1\n", false, 0, 0),
@@ -1045,9 +1155,19 @@ fn readings_of_the_grammar() {
         ("x = while y do z 1 end\n", false, 0, 1),
         ("if x then y 1 end\n", false, 0, 1),
         ("if x; y 1; end\n", false, 0, 1),
-        ("if x\n y 1\nelsif z 2\n w 3\nelse\n v 4\nend\n", false, 0, 4),
+        (
+            "if x\n y 1\nelsif z 2\n w 3\nelse\n v 4\nend\n",
+            false,
+            0,
+            4,
+        ),
         ("unless x then y 1 else z 2 end\n", false, 0, 2),
-        ("case x\nin {a: 1} then y 1\nin [a, b] if c d\n z 1\nend\n", false, 0, 3),
+        (
+            "case x\nin {a: 1} then y 1\nin [a, b] if c d\n z 1\nend\n",
+            false,
+            0,
+            3,
+        ),
         ("case\nwhen a b then c d\nend\n", true, 0, 1),
         ("->(x) { y x }\n", false, 0, 1),
         ("-> x { y x }\n", false, 0, 1),
@@ -1148,10 +1268,25 @@ fn readings_of_the_grammar() {
         ("fetch \"https://example.test/v1\"\n", false, 0, 2),
         ("x = \"/acme.Rates/Convert\"\n", false, 0, 1),
         ("foo '/acme.Rates/Convert'\n", false, 0, 2),
-        ("class A\n  attr_accessor :a, \"b\", :c?, :d=\n  attr_reader(:e)\n  attr_writer :f if x\n  attr_reader *NAMES\n  attr_accessor\n  attr_reader :g, :h do end\nend\n", false, 8, 0),
-        ("module M\n  attr_accessor :a\n  class << self\n    attr_reader :b\n  end\nend\n", false, 1, 2),
+        (
+            "class A\n  attr_accessor :a, \"b\", :c?, :d=\n  attr_reader(:e)\n  attr_writer :f if x\n  attr_reader *NAMES\n  attr_accessor\n  attr_reader :g, :h do end\nend\n",
+            false,
+            8,
+            0,
+        ),
+        (
+            "module M\n  attr_accessor :a\n  class << self\n    attr_reader :b\n  end\nend\n",
+            false,
+            1,
+            2,
+        ),
         ("attr_accessor :top\n", false, 0, 1),
-        ("class A\n  def m\n    attr_accessor :in_m\n  end\n  x.attr_accessor :recv\n  include Foo, Bar::Baz\n  include(Qux)\n  extend self\n  prepend Foo.bar\n  x.include Nope\n  include Foo if x\n  include\n  include A + B\n  include a\n  include ::Top\nend\n", false, 2, 9),
+        (
+            "class A\n  def m\n    attr_accessor :in_m\n  end\n  x.attr_accessor :recv\n  include Foo, Bar::Baz\n  include(Qux)\n  extend self\n  prepend Foo.bar\n  x.include Nope\n  include Foo if x\n  include\n  include A + B\n  include a\n  include ::Top\nend\n",
+            false,
+            2,
+            9,
+        ),
         ("include Comparable\n", false, 0, 1),
         ("extend Forwardable, Other\n", false, 0, 2),
         ("class A < B::C\nend\n", false, 1, 1),
@@ -1167,9 +1302,24 @@ fn readings_of_the_grammar() {
         ("module A::B; C = 1; end\n", false, 2, 0),
         ("x 1\n\n# doc\nclass A\n  y 1\nend\n", false, 1, 2),
         ("# doc\nclass A\n  y 1\nend\n", false, 1, 1),
-        ("class A\n  y 1\n\n  # doc\n  def b\n  end\nend\n", false, 2, 1),
-        ("begin\n  x\nrescue LoadError\n\n  # Copy\n  module Devise\n    A = 1\n  end\nend\n", false, 2, 0),
-        ("if x\n  # c\n  def a; end\nelse\n  # d\n  def b; end\nend\nbegin\n  # e\n  def c; end\nensure\n  # f\n  def d; end\nend\ncase x\nwhen 1\n  # g\n  def e; end\nend\nwhile x\n  # h\n  def f; end\nend\n(\n  # i\n  def g; end\n)\nfoo do\n  # j\n  def h; end\n  # k\n  def i; end\nend\n", false, 9, 1),
+        (
+            "class A\n  y 1\n\n  # doc\n  def b\n  end\nend\n",
+            false,
+            2,
+            1,
+        ),
+        (
+            "begin\n  x\nrescue LoadError\n\n  # Copy\n  module Devise\n    A = 1\n  end\nend\n",
+            false,
+            2,
+            0,
+        ),
+        (
+            "if x\n  # c\n  def a; end\nelse\n  # d\n  def b; end\nend\nbegin\n  # e\n  def c; end\nensure\n  # f\n  def d; end\nend\ncase x\nwhen 1\n  # g\n  def e; end\nend\nwhile x\n  # h\n  def f; end\nend\n(\n  # i\n  def g; end\n)\nfoo do\n  # j\n  def h; end\n  # k\n  def i; end\nend\n",
+            false,
+            9,
+            1,
+        ),
     ];
     for (source, partial, sym_count, ref_count) in cases {
         let x = extract_ok("ruby", source);

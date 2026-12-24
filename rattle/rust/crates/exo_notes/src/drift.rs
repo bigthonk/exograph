@@ -120,7 +120,12 @@ impl Target {
     /// basis. `head` is the head it would have been compared against, when there is
     /// one.
     pub fn unresolved(&self, head: Option<String>) -> Drift {
-        Drift { state: DriftState::Unresolved, basis: self.natural_basis(), head, commit: None }
+        Drift {
+            state: DriftState::Unresolved,
+            basis: self.natural_basis(),
+            head,
+            commit: None,
+        }
     }
 }
 
@@ -170,7 +175,11 @@ pub fn symbol_bytes<'a>(bytes: &'a [u8], spans: &Spans, qname: &str) -> Option<&
             continue;
         }
         let start = *start as usize;
-        let end = if (*end as usize) < bytes.len() { *end as usize } else { bytes.len() };
+        let end = if (*end as usize) < bytes.len() {
+            *end as usize
+        } else {
+            bytes.len()
+        };
         return Some(match bytes.get(start..end) {
             Some(slice) => slice,
             None => &[],
@@ -217,17 +226,33 @@ mod tests {
         assert_eq!(line_span(text, 1, u32::MAX).len(), 3);
         assert_eq!(line_span(text, 0, 0), [b"one"], "line 0 is read as line 1");
         assert_eq!(line_span(b"\n", 1, 1), [b""]);
-        assert!(line_span(text, 9, 2).len() <= 1, "a span written backwards takes one line at most");
+        assert!(
+            line_span(text, 9, 2).len() <= 1,
+            "a span written backwards takes one line at most"
+        );
     }
 
     #[test]
     fn symbol_spans_take_the_first_of_a_name() {
         let bytes = b"fn a() {}\nfn a() { 1 }\n";
-        let spans: Spans = vec![("a".into(), 0, 9), ("a".into(), 10, 22), ("b".into(), 90, 99), ("c".into(), 9, 3)];
+        let spans: Spans = vec![
+            ("a".into(), 0, 9),
+            ("a".into(), 10, 22),
+            ("b".into(), 90, 99),
+            ("c".into(), 9, 3),
+        ];
         assert_eq!(symbol_bytes(bytes, &spans, "a"), Some(&b"fn a() {}"[..]));
         assert_eq!(symbol_bytes(bytes, &spans, "missing"), None);
-        assert_eq!(symbol_bytes(bytes, &spans, "b"), Some(&b""[..]), "a span past the end is empty, not a panic");
-        assert_eq!(symbol_bytes(bytes, &spans, "c"), Some(&b""[..]), "a span that ends before it starts is empty");
+        assert_eq!(
+            symbol_bytes(bytes, &spans, "b"),
+            Some(&b""[..]),
+            "a span past the end is empty, not a panic"
+        );
+        assert_eq!(
+            symbol_bytes(bytes, &spans, "c"),
+            Some(&b""[..]),
+            "a span that ends before it starts is empty"
+        );
     }
 
     #[test]
@@ -243,17 +268,29 @@ mod tests {
         target.fragment = Some("L10-L20".to_string());
         assert_eq!(target.natural_basis(), DriftBasis::Lines);
         target.fragment = Some("L20-L10".to_string());
-        assert_eq!(target.natural_basis(), DriftBasis::Symbol, "not a span of lines: a name");
+        assert_eq!(
+            target.natural_basis(),
+            DriftBasis::Symbol,
+            "not a span of lines: a name"
+        );
         target.fragment = Some("Ledger.post".to_string());
         assert_eq!(target.natural_basis(), DriftBasis::Symbol);
         let drift = target.unresolved(None);
-        assert_eq!((drift.state.as_str(), drift.basis.as_str()), ("unresolved", "symbol"));
+        assert_eq!(
+            (drift.state.as_str(), drift.basis.as_str()),
+            ("unresolved", "symbol")
+        );
         assert_eq!((drift.head, drift.commit), (None, None));
     }
 
     #[test]
     fn the_names_of_the_contract() {
-        let states = [DriftState::None, DriftState::Changed, DriftState::Gone, DriftState::Unresolved];
+        let states = [
+            DriftState::None,
+            DriftState::Changed,
+            DriftState::Gone,
+            DriftState::Unresolved,
+        ];
         let names: Vec<&str> = states.iter().map(|s| s.as_str()).collect();
         assert_eq!(names, ["none", "changed", "gone", "unresolved"]);
         let bases = [DriftBasis::Symbol, DriftBasis::Lines, DriftBasis::Blob];

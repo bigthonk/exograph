@@ -48,9 +48,16 @@ impl Needles {
     pub fn new(needles: &[&str], ignore_case: bool) -> Needles {
         let mut out = Vec::with_capacity(needles.len());
         for needle in needles {
-            out.push(if ignore_case { needle.to_lowercase() } else { String::from(*needle) });
+            out.push(if ignore_case {
+                needle.to_lowercase()
+            } else {
+                String::from(*needle)
+            });
         }
-        Needles { needles: out, ignore_case }
+        Needles {
+            needles: out,
+            ignore_case,
+        }
     }
 }
 
@@ -165,7 +172,11 @@ pub fn scan_diffs<S: Source, M: LineMatch>(
 ) -> Result<Scan<DiffMatch>> {
     let index = view.index;
     let mut contents = Contents::new(index.max_text_bytes);
-    let mut scan = Scan { items: Vec::new(), truncated: false, resume: None };
+    let mut scan = Scan {
+        items: Vec::new(),
+        truncated: false,
+        resume: None,
+    };
     if stop_after == Some(0) {
         return Ok(scan);
     }
@@ -280,8 +291,13 @@ pub fn pickaxe<S: Source, M: LineMatch>(
     pattern: &M,
     from: ScanFrom,
 ) -> Result<Scan<Commit>> {
-    let filter =
-        Filter::build(view, query.path.as_deref(), query.symbol.as_deref(), query.author.as_ref(), false)?;
+    let filter = Filter::build(
+        view,
+        query.path.as_deref(),
+        query.symbol.as_deref(),
+        query.author.as_ref(),
+        false,
+    )?;
     let mut range = Range::of(query);
     match from {
         ScanFrom::Start => {}
@@ -294,7 +310,11 @@ pub fn pickaxe<S: Source, M: LineMatch>(
         items.push(to_commit(view, hit.seq, query.detailed)?);
     }
     // Reaching the limit is not a truncation: the caller asked for no more.
-    Ok(Scan { items, truncated: found.truncated, resume: found.resume })
+    Ok(Scan {
+        items,
+        truncated: found.truncated,
+        resume: found.resume,
+    })
 }
 
 #[cfg(test)]

@@ -14,7 +14,9 @@ pub struct Map {
 
 impl Map {
     pub fn new() -> Map {
-        Map { entries: Vec::new() }
+        Map {
+            entries: Vec::new(),
+        }
     }
 
     /// Builds a map from entries that may repeat a key. A repeated key keeps its first
@@ -28,7 +30,9 @@ impl Map {
         if !has_repeat(&entries, &order) {
             return Map { entries };
         }
-        Map { entries: without_repeats(entries, &order) }
+        Map {
+            entries: without_repeats(entries, &order),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -94,7 +98,9 @@ impl Map {
 
     /// The entries in order, as `(key, value)` pairs.
     pub fn iter(&self) -> MapIter<'_> {
-        MapIter { inner: self.entries.iter() }
+        MapIter {
+            inner: self.entries.iter(),
+        }
     }
 
     /// The values in order, for editing in place. Keys can't be changed this way.

@@ -25,7 +25,11 @@ fn co_authored(value: &str) -> Signal {
     Signal {
         kind,
         // The tool is "as written": for a tool that signs as a co-author, its name.
-        tool: if kind == AuthorKind::Ai { name.clone() } else { None },
+        tool: if kind == AuthorKind::Ai {
+            name.clone()
+        } else {
+            None
+        },
         name,
         email,
         model: None,
@@ -62,7 +66,11 @@ fn assisted(value: &str, signal: &'static str) -> Signal {
         };
         return Signal {
             kind,
-            tool: if kind == AuthorKind::Ai { name.clone() } else { None },
+            tool: if kind == AuthorKind::Ai {
+                name.clone()
+            } else {
+                None
+            },
             name,
             email,
             model: None,

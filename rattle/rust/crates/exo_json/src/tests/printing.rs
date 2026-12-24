@@ -1,5 +1,8 @@
 use super::ok;
-use crate::{Map, Number, ObjectBuilder, Value, parse, to_string, to_string_pretty, to_vec, write_compact, write_escaped, write_pretty};
+use crate::{
+    Map, Number, ObjectBuilder, Value, parse, to_string, to_string_pretty, to_vec, write_compact,
+    write_escaped, write_pretty,
+};
 
 fn float(value: f64) -> String {
     to_string(&Value::from(value))
@@ -107,9 +110,20 @@ fn floats_read_back_as_the_same_bits() {
         checked += 1;
         let text = float(value);
         let back = ok(&text);
-        assert_eq!(back.as_f64().map(f64::to_bits), Some(value.to_bits()), "{text}");
-        assert!(back.as_number().unwrap().is_f64(), "{text} must stay a float");
-        assert_eq!(text.parse::<f64>().map(f64::to_bits), Ok(value.to_bits()), "{text}");
+        assert_eq!(
+            back.as_f64().map(f64::to_bits),
+            Some(value.to_bits()),
+            "{text}"
+        );
+        assert!(
+            back.as_number().unwrap().is_f64(),
+            "{text} must stay a float"
+        );
+        assert_eq!(
+            text.parse::<f64>().map(f64::to_bits),
+            Ok(value.to_bits()),
+            "{text}"
+        );
     }
 }
 
@@ -127,10 +141,19 @@ fn non_finite_floats_are_null() {
 #[test]
 fn string_escaping() {
     assert_eq!(to_string(&Value::from("a\"b\\c/d")), r#""a\"b\\c/d""#);
-    assert_eq!(to_string(&Value::from("\u{8}\u{c}\n\r\t")), r#""\b\f\n\r\t""#);
-    assert_eq!(to_string(&Value::from("\u{0}\u{1}\u{b}\u{1f}")), r#""\u0000\u0001\u000b\u001f""#);
+    assert_eq!(
+        to_string(&Value::from("\u{8}\u{c}\n\r\t")),
+        r#""\b\f\n\r\t""#
+    );
+    assert_eq!(
+        to_string(&Value::from("\u{0}\u{1}\u{b}\u{1f}")),
+        r#""\u0000\u0001\u000b\u001f""#
+    );
     // Nothing else is escaped: DEL, the line separators, and anything outside ASCII.
-    assert_eq!(to_string(&Value::from("\u{7f}\u{2028}\u{2029}\u{e9}\u{1F600}<>&'")), "\"\u{7f}\u{2028}\u{2029}\u{e9}\u{1F600}<>&'\"");
+    assert_eq!(
+        to_string(&Value::from("\u{7f}\u{2028}\u{2029}\u{e9}\u{1F600}<>&'")),
+        "\"\u{7f}\u{2028}\u{2029}\u{e9}\u{1F600}<>&'\""
+    );
     assert_eq!(to_string(&Value::from(" ")), "\" \"");
     let mut out = String::from("key=");
     write_escaped(&mut out, "a\"b");
@@ -151,8 +174,12 @@ fn every_control_character_round_trips() {
 fn compact_containers() {
     assert_eq!(to_string(&Value::Array(Vec::new())), "[]");
     assert_eq!(to_string(&Value::Object(Map::new())), "{}");
-    let value = ok(r#" { "a" : [ 1 , 2.0 , "x" , null , true ] , "b" : { "c" : { } , "d" : [ ] } } "#);
-    assert_eq!(to_string(&value), r#"{"a":[1,2.0,"x",null,true],"b":{"c":{},"d":[]}}"#);
+    let value =
+        ok(r#" { "a" : [ 1 , 2.0 , "x" , null , true ] , "b" : { "c" : { } , "d" : [ ] } } "#);
+    assert_eq!(
+        to_string(&value),
+        r#"{"a":[1,2.0,"x",null,true],"b":{"c":{},"d":[]}}"#
+    );
     assert_eq!(to_vec(&value), to_string(&value).into_bytes());
     assert_eq!(value.to_string(), to_string(&value));
     assert_eq!(format!("{value}"), to_string(&value));
@@ -186,10 +213,19 @@ fn output_is_stable() {
     let value = ObjectBuilder::new()
         .field("jsonrpc", "2.0")
         .field("id", 3)
-        .field("result", ObjectBuilder::new().field("zeta", 1).field("alpha", 2).build())
+        .field(
+            "result",
+            ObjectBuilder::new()
+                .field("zeta", 1)
+                .field("alpha", 2)
+                .build(),
+        )
         .build();
     let first = to_string(&value);
-    assert_eq!(first, r#"{"jsonrpc":"2.0","id":3,"result":{"zeta":1,"alpha":2}}"#);
+    assert_eq!(
+        first,
+        r#"{"jsonrpc":"2.0","id":3,"result":{"zeta":1,"alpha":2}}"#
+    );
     assert_eq!(to_string(&value.clone()), first);
     assert_eq!(to_string(&ok(&first)), first);
     assert_eq!(to_string(&ok(&to_string_pretty(&value))), first);
@@ -218,7 +254,11 @@ fn round_trips() {
     for text in texts {
         let value = ok(text);
         assert_eq!(to_string(&value), text);
-        assert_eq!(parse(&to_string_pretty(&value)), Ok(value.clone()), "{text}");
+        assert_eq!(
+            parse(&to_string_pretty(&value)),
+            Ok(value.clone()),
+            "{text}"
+        );
         assert_eq!(to_string(&ok(&to_string_pretty(&value))), text);
     }
 }

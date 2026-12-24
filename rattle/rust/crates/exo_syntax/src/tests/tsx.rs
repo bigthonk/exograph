@@ -2,7 +2,7 @@
 //! types, and input meant to break the choice.
 
 use super::odd::checked;
-use super::{refs, syms, tsx, SAMPLE_TSX};
+use super::{SAMPLE_TSX, refs, syms, tsx};
 
 /// The reference's `tsx` test (`src/syntax/extract_tests.rs`), row for row.
 #[test]
@@ -42,7 +42,14 @@ fn an_angle_opens_an_element_or_types() {
     assert!(!x.partial);
     assert_eq!(
         syms(&x),
-        ["function a 1-1", "function b 2-2", "const c 3-3", "const d 4-4", "const e 5-5", "function after 6-6"]
+        [
+            "function a 1-1",
+            "function b 2-2",
+            "const c 3-3",
+            "const d 4-4",
+            "const e 5-5",
+            "function after 6-6"
+        ]
     );
     assert_eq!(
         refs(&x),
@@ -64,8 +71,14 @@ fn an_angle_opens_an_element_or_types() {
 #[test]
 fn syntax_errors_keep_what_was_read() {
     let cases = [
-        ("function Ok(): JSX.Element { return <a /> }\nconst e = <Grid<Row\n", "Ok"),
-        ("function Ok() {}\nconst e = <div><Grid<Row> x={1}>never closed\n", "Ok"),
+        (
+            "function Ok(): JSX.Element { return <a /> }\nconst e = <Grid<Row\n",
+            "Ok",
+        ),
+        (
+            "function Ok() {}\nconst e = <div><Grid<Row> x={1}>never closed\n",
+            "Ok",
+        ),
         ("function Ok() {}\nconst f = <T,>(x: T\n", "Ok"),
         ("function Ok() {}\nconst e = <a b={<c d={\n", "Ok"),
     ];
@@ -74,13 +87,25 @@ fn syntax_errors_keep_what_was_read() {
             Some(x) => x,
             None => panic!("{source}: no rows"),
         };
-        assert!(x.syms.iter().any(|s| s.qname == kept), "{source}: {:?}", syms(&x));
+        assert!(
+            x.syms.iter().any(|s| s.qname == kept),
+            "{source}: {:?}",
+            syms(&x)
+        );
     }
 }
 
 #[test]
 fn deep_elements_and_odd_input_are_read_through() {
-    for open in ["<A<B>>\n", "<A<", "<A<B<", "<T,>(", "<A b={<C<D> e={", "<A<B> c=\"", "<>{`${<A<"] {
+    for open in [
+        "<A<B>>\n",
+        "<A<",
+        "<A<B<",
+        "<T,>(",
+        "<A b={<C<D> e={",
+        "<A<B> c=\"",
+        "<>{`${<A<",
+    ] {
         let mut deep = String::from("const v = ");
         for _ in 0..1500 {
             deep.push_str(open);
@@ -88,9 +113,36 @@ fn deep_elements_and_odd_input_are_read_through() {
         let _ = checked("tsx", open, deep.as_bytes());
     }
     for source in [
-        "<", "<A", "<A<", "<A<B", "<A<B>", "<A<B>>", "<A<B> c", "<A<B> c=", "<A<B> c={", "<A<B>/", "<A<B => C>", "<A<B = C>",
-        "<A<B;C>", "<T,", "<T,>", "<T,>(", "<T extends", "<T extends U", "<T extends U>", "<const T", "<T>(x)", "<T>(x) =>",
-        "x = <T>y", "x = a < b > c", "x = a<b>(c)", "x = <a.b<C> />", "x = <a:b />", "x = <a-b<C> />", "</A<B>>", "<A<B>></A>",
+        "<",
+        "<A",
+        "<A<",
+        "<A<B",
+        "<A<B>",
+        "<A<B>>",
+        "<A<B> c",
+        "<A<B> c=",
+        "<A<B> c={",
+        "<A<B>/",
+        "<A<B => C>",
+        "<A<B = C>",
+        "<A<B;C>",
+        "<T,",
+        "<T,>",
+        "<T,>(",
+        "<T extends",
+        "<T extends U",
+        "<T extends U>",
+        "<const T",
+        "<T>(x)",
+        "<T>(x) =>",
+        "x = <T>y",
+        "x = a < b > c",
+        "x = a<b>(c)",
+        "x = <a.b<C> />",
+        "x = <a:b />",
+        "x = <a-b<C> />",
+        "</A<B>>",
+        "<A<B>></A>",
     ] {
         let _ = checked("tsx", source, source.as_bytes());
     }
