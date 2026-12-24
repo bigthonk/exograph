@@ -45,7 +45,7 @@ fn masked<'a>(word: &'a str, started: i64) -> &'a str {
 }
 
 /// A file as it is compared: the times of now masked in `state` and `remote`, the
-/// modification times left out of the vault's stamp, and the root's path replaced.
+/// times and the places of the files left out of the vault's stamp, and the root's path replaced.
 #[unconfined]
 #[partial]
 fn shown(root: &Path, rel: &str, bytes: &[u8], started: i64) -> String {
@@ -71,8 +71,22 @@ fn shown(root: &Path, rel: &str, bytes: &[u8], started: i64) -> String {
     if rel.ends_with("vault/stamp") {
         let mut out = String::new();
         for line in text.lines() {
-            let mut parts = line.splitn(3, ' ');
-            out.push_str(&format!("{:?} {:?}\n", parts.next(), parts.nth(1)));
+            // Which files are listed with a digest depends on how long ago each was
+            // written.
+            if line.starts_with("read ") {
+                continue;
+            }
+            if line.starts_with("exo_tools vault stamp ") {
+                out.push_str(&format!("{line}\n"));
+                continue;
+            }
+            let parts: Vec<&str> = line.splitn(5, ' ').collect();
+            // `<length> <time> <change time> <device and inode> <kind, mode and name>`.
+            match parts.len() {
+                5 => out.push_str(&format!("{} {}\n", parts[0], parts[4])),
+                3 => out.push_str(&format!("{line}\n")),
+                _ => out.push_str(&format!("{}\n", parts[0])),
+            }
         }
         return out;
     }
@@ -1474,8 +1488,10 @@ fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back(
     let index = std::fs::read(store::vault_index_path(&f.dir)).unwrap();
     let files = crate::shared::notes::vault_stamp(&f.dir);
     assert_eq!(files, exo_tools::notes::vault_stamp(&f.dir));
-    assert_eq!(stamp, crate::shared::notes::stored_stamp(&files, &index));
-    assert_eq!(stamp, exo_tools::notes::stored_stamp(&files, &index));
+    assert_eq!(crate::shared::notes::stored_len(&stamp, &files), Some(index.len() as u64));
+    let named = crate::shared::notes::stored_stamp("", &index);
+    assert_eq!(named, exo_tools::notes::stored_stamp("", &index));
+    assert!(stamp.starts_with(&files) && stamp.ends_with(&named));
 
     // An older index beside that stamp, as a process that lost the lease with `index/` can
     // leave it: no session uses it, and the next tick writes the right one again.
@@ -5220,3 +5236,5 @@ fn a_sync_clones_and_fetches_over_http_as_the_twin() {
     }
     let _ = std::fs::remove_dir_all(&upstream.dir);
 }
+
+mod same_stamp;

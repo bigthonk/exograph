@@ -209,9 +209,12 @@ impl<'a> Reader<'a> {
             }
             float = true;
         }
-        if self.i < self.src.len() && (at(self.src, self.i) == b'e' || at(self.src, self.i) == b'E') {
+        if self.i < self.src.len() && (at(self.src, self.i) == b'e' || at(self.src, self.i) == b'E')
+        {
             self.i += 1;
-            if self.i < self.src.len() && (at(self.src, self.i) == b'+' || at(self.src, self.i) == b'-') {
+            if self.i < self.src.len()
+                && (at(self.src, self.i) == b'+' || at(self.src, self.i) == b'-')
+            {
                 self.i += 1;
             }
             if self.digits() == 0 {
@@ -390,7 +393,11 @@ pub(crate) fn read(src: &[u8], deep: bool) -> Option<Doc> {
         if keep_top || keep_inner || keep_third {
             let mut member_key = String::new();
             member_key.push_str(key.as_str());
-            let below = if keep_top { doc.inner.len() } else { doc.third.len() };
+            let below = if keep_top {
+                doc.inner.len()
+            } else {
+                doc.third.len()
+            };
             let member = Member {
                 key: member_key,
                 shape,

@@ -524,7 +524,10 @@ pub(crate) mod tests {
         }
         assert!(!q.is_well_formed());
         assert_eq!(q.terms(), usize::MAX);
-        assert!(q.clone().limited(MAX_TERMS).terms() <= 1, "only what is in reach");
+        assert!(
+            q.clone().limited(MAX_TERMS).terms() <= 1,
+            "only what is in reach"
+        );
         assert_eq!(
             TrigramQuery::Or(vec![q.clone(), tri("xyz")]).limited(MAX_TERMS),
             TrigramQuery::All

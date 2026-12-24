@@ -11,6 +11,7 @@
 //!   `packed-refs`.
 //! - `io`, `odb`: the thin layer that reads files (whole small files, and ranges of
 //!   packs by seek and read) and resolves delta chains.
+//! - `stamp`: whether a file is still the one that was read.
 //! - `repo`, `refstore`, `rev`: discovery, typed objects, refs and revisions.
 //! - `walk`: tree lookups, listings and diffs, and commit walks.
 //!
@@ -29,6 +30,7 @@ mod refs;
 mod refstore;
 mod repo;
 mod rev;
+mod stamp;
 mod walk;
 
 #[cfg(test)]
@@ -59,4 +61,5 @@ pub use refs::{
 };
 pub use refstore::Head;
 pub use repo::Repo;
+pub use stamp::{FileStamp, OWN_WAIT_SECONDS, SETTLE_SECONDS, clock_seconds, has_waited};
 pub use walk::{Change, ChangeStatus, CommitWalk, FileEntry, FirstParentChain, TreeListing};

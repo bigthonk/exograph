@@ -59,10 +59,16 @@ fn check(index: &RepoIndex) {
         let size = meta.size;
         for (at, sym) in facts.syms.iter().enumerate() {
             assert_eq!(sym.local_id as usize, at);
-            assert!(sym.start_byte < sym.end_byte && sym.end_byte as u64 <= size, "{oid}");
+            assert!(
+                sym.start_byte < sym.end_byte && sym.end_byte as u64 <= size,
+                "{oid}"
+            );
             assert!(sym.start_line >= 1 && sym.start_line <= sym.end_line);
             assert!(sym.end_line as u64 <= meta.lines);
-            assert!(sym.parent.is_none_or(|p| (p as usize) < facts.syms.len() && p as usize != at));
+            assert!(
+                sym.parent
+                    .is_none_or(|p| (p as usize) < facts.syms.len() && p as usize != at)
+            );
             assert!(!sym.name.is_empty() && sym.qname.ends_with(sym.name.as_str()));
         }
         for (at, reference) in facts.refs.iter().enumerate() {
@@ -70,7 +76,11 @@ fn check(index: &RepoIndex) {
             assert!(reference.start_byte <= reference.end_byte);
             assert!(reference.end_byte as u64 <= size);
             assert!(reference.line >= 1 && reference.line as u64 <= meta.lines);
-            assert!(reference.enclosing.is_none_or(|e| (e as usize) < facts.syms.len()));
+            assert!(
+                reference
+                    .enclosing
+                    .is_none_or(|e| (e as usize) < facts.syms.len())
+            );
         }
         for (at, dep) in facts.deps.iter().enumerate() {
             assert_eq!(dep.local_id as usize, at);
@@ -99,7 +109,10 @@ fn this_repository_at_head() {
     };
     if !fresh.indexed.run.errors.is_empty() {
         // A partial clone: objects of HEAD are missing. Nothing more can be checked.
-        eprintln!("skipped: {} contents of HEAD cannot be read", fresh.indexed.run.errors.len());
+        eprintln!(
+            "skipped: {} contents of HEAD cannot be read",
+            fresh.indexed.run.errors.len()
+        );
         return;
     }
     check(&fresh);
@@ -111,16 +124,26 @@ fn this_repository_at_head() {
     let mut by_lang: u64 = report.files_without_language;
     for lang in &report.langs {
         by_lang += lang.files;
-        assert_eq!(lang.contents, lang.ok + lang.partial + lang.unsupported + lang.failed);
+        assert_eq!(
+            lang.contents,
+            lang.ok + lang.partial + lang.unsupported + lang.failed
+        );
         let supported = exo_syntax::SUPPORTED.contains(&lang.lang.as_str());
         assert_eq!(lang.unsupported == 0, supported, "{}", lang.lang);
     }
     assert_eq!(by_lang, report.files);
     // While the Rust reference is in the tree: its sources are Rust, with a `Cargo.toml`
     // at the root.
-    let has_reference = inputs.files.iter().any(|f| f.path == "src/syntax/detect.rs");
+    let has_reference = inputs
+        .files
+        .iter()
+        .any(|f| f.path == "src/syntax/detect.rs");
     if has_reference {
-        let rust = report.langs.iter().find(|l| l.lang == "rust").expect("Rust files");
+        let rust = report
+            .langs
+            .iter()
+            .find(|l| l.lang == "rust")
+            .expect("Rust files");
         assert!(rust.files >= 100 && rust.syms > 1000 && rust.refs > 10_000);
         assert!(inputs.files.iter().any(|f| f.path == "Cargo.toml"));
         assert!(report.deps > 0);
@@ -136,8 +159,10 @@ fn this_repository_at_head() {
     if let Some(lib) = graph.file_by_path("src/syntax/detect.rs") {
         assert!(graph.edge_count() > 10_000);
         let found = graph.definitions("detect_lang", &["function"], 50).unwrap();
-        let here: Vec<u32> =
-            found.into_iter().filter(|n| graph.symbol(*n).unwrap().file == lib).collect();
+        let here: Vec<u32> = found
+            .into_iter()
+            .filter(|n| graph.symbol(*n).unwrap().file == lib)
+            .collect();
         assert_eq!(here.len(), 1);
         assert!(!graph.references(&here, 10).is_empty());
     }
@@ -158,19 +183,37 @@ fn this_repository_at_head() {
     }
     check(&before);
     let known = before.indexed.inputs.oids.clone();
-    let new_contents =
-        inputs.oids.iter().filter(|oid| known.binary_search(oid).is_err()).count() as u64;
-    let updated =
-        index_commit(&mut repo, &head, before.indexed.inputs, &mut NoCache, &options).unwrap();
+    let new_contents = inputs
+        .oids
+        .iter()
+        .filter(|oid| known.binary_search(oid).is_err())
+        .count() as u64;
+    let updated = index_commit(
+        &mut repo,
+        &head,
+        before.indexed.inputs,
+        &mut NoCache,
+        &options,
+    )
+    .unwrap();
     assert_eq!(updated.indexed.run.extracted, new_contents);
-    assert_eq!(updated.indexed.run.reused_previous, report.contents - new_contents);
+    assert_eq!(
+        updated.indexed.run.reused_previous,
+        report.contents - new_contents
+    );
     assert_eq!(updated.indexed.inputs, *inputs);
-    assert_eq!(exo_graph::encode(&build(&updated.indexed.inputs).unwrap()), bytes);
+    assert_eq!(
+        exo_graph::encode(&build(&updated.indexed.inputs).unwrap()),
+        bytes
+    );
 
     // The same through the cache alone, as a second process would do it.
     let cached = index_commit(&mut repo, &head, Inputs::default(), &mut cache, &options).unwrap();
     assert_eq!(cached.indexed.run.extracted, new_contents);
-    assert_eq!(cached.indexed.run.reused_cache, report.contents - new_contents);
+    assert_eq!(
+        cached.indexed.run.reused_cache,
+        report.contents - new_contents
+    );
     assert_eq!(cached.indexed.inputs, *inputs);
     let again = index_commit(&mut repo, &head, Inputs::default(), &mut cache, &options).unwrap();
     assert_eq!(again.indexed.run.extracted, 0);

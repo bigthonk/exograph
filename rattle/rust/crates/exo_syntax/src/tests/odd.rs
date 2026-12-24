@@ -1,17 +1,21 @@
 //! Odd, broken and hostile input: the reference's cases for Rust and Python, and more.
 //! Nothing here may panic, hang or use stack in proportion to the input.
 
-use super::{check_invariants, check_nesting, doc, python, refs, rust, sym, syms, FIXTURES};
+use super::{FIXTURES, check_invariants, check_nesting, doc, python, refs, rust, sym, syms};
 use crate::{
-    extract, extract_capped, has_very_long_lines, nests_too_deep, Error, Extracted, RefKind,
-    LANGUAGES, MAX_LINE_BYTES, MAX_MEAN_LINE_BYTES, MAX_NAME_BYTES, MAX_NESTING,
-    MAX_PARSE_BYTES, MAX_QNAME_BYTES, MAX_SIGNATURE_BYTES, MEAN_LINE_MIN_BYTES, SUPPORTED,
+    Error, Extracted, LANGUAGES, MAX_LINE_BYTES, MAX_MEAN_LINE_BYTES, MAX_NAME_BYTES, MAX_NESTING,
+    MAX_PARSE_BYTES, MAX_QNAME_BYTES, MAX_SIGNATURE_BYTES, MEAN_LINE_MIN_BYTES, RefKind, SUPPORTED,
+    extract, extract_capped, has_very_long_lines, nests_too_deep,
 };
 
 /// Extracts, checks every invariant, and checks that a second run gives the same.
 pub(crate) fn checked(language: &str, name: &str, source: &[u8]) -> Option<Extracted> {
     let first = extract(language, source);
-    assert_eq!(first, extract(language, source), "{name}: not the same twice");
+    assert_eq!(
+        first,
+        extract(language, source),
+        "{name}: not the same twice"
+    );
     match first {
         Ok(x) => {
             check_invariants(name, source, &x);
@@ -46,10 +50,26 @@ fn a_language_is_known_supported_or_neither() {
 fn syntax_errors_give_a_partial_result_that_keeps_what_was_read() {
     let cases = [
         ("rust", "fn ok() {}\nfn broken( {\n", "ok"),
-        ("python", "def ok():\n    pass\n\ndef broken(:\n    pass\n", "ok"),
-        ("rust", "struct Ok1 { a: u32 }\nfn tail() { let s = \"never closed; }\n", "Ok1"),
-        ("rust", "mod m { fn inner() {} \n/* never closed\nfn lost() {}\n", "m.inner"),
-        ("python", "class K:\n    def m(self): pass\nx = '''never closed\n", "K.m"),
+        (
+            "python",
+            "def ok():\n    pass\n\ndef broken(:\n    pass\n",
+            "ok",
+        ),
+        (
+            "rust",
+            "struct Ok1 { a: u32 }\nfn tail() { let s = \"never closed; }\n",
+            "Ok1",
+        ),
+        (
+            "rust",
+            "mod m { fn inner() {} \n/* never closed\nfn lost() {}\n",
+            "m.inner",
+        ),
+        (
+            "python",
+            "class K:\n    def m(self): pass\nx = '''never closed\n",
+            "K.m",
+        ),
     ];
     for (language, source, kept) in cases {
         let x = match checked(language, source, source.as_bytes()) {
@@ -57,19 +77,33 @@ fn syntax_errors_give_a_partial_result_that_keeps_what_was_read() {
             None => panic!("{source}: no rows"),
         };
         assert!(x.partial, "{source}");
-        assert!(x.syms.iter().any(|s| s.qname == kept), "{source}: {:?}", syms(&x));
+        assert!(
+            x.syms.iter().any(|s| s.qname == kept),
+            "{source}: {:?}",
+            syms(&x)
+        );
     }
 }
 
 #[test]
 fn empty_and_blank_files_have_nothing() {
     for language in SUPPORTED {
-        for source in ["", "\n", "   \n\t\n", "\u{feff}", "\u{feff}\n\n", "\r\n\r\n"] {
+        for source in [
+            "",
+            "\n",
+            "   \n\t\n",
+            "\u{feff}",
+            "\u{feff}\n\n",
+            "\r\n\r\n",
+        ] {
             let x = match extract(language, source.as_bytes()) {
                 Ok(x) => x,
                 Err(error) => panic!("{language} {source:?}: {error}"),
             };
-            assert!(x.syms.is_empty() && x.refs.is_empty(), "{language} {source:?}");
+            assert!(
+                x.syms.is_empty() && x.refs.is_empty(),
+                "{language} {source:?}"
+            );
             assert!(!x.partial, "{language} {source:?}");
         }
     }
@@ -77,11 +111,23 @@ fn empty_and_blank_files_have_nothing() {
 
 #[test]
 fn content_that_is_not_utf8_or_too_large_fails_without_rows() {
-    assert_eq!(extract("rust", b"fn a() {}\n\xff\xfe\n"), Err(Error::NotUtf8));
-    assert_eq!(extract("python", b"def a(): pass\n\xc3"), Err(Error::NotUtf8));
+    assert_eq!(
+        extract("rust", b"fn a() {}\n\xff\xfe\n"),
+        Err(Error::NotUtf8)
+    );
+    assert_eq!(
+        extract("python", b"def a(): pass\n\xc3"),
+        Err(Error::NotUtf8)
+    );
     // An overlong encoding and a surrogate are not UTF-8 either.
-    assert_eq!(extract("rust", b"fn a() {} // \xc0\x80"), Err(Error::NotUtf8));
-    assert_eq!(extract("python", b"x = '\xed\xa0\x80'"), Err(Error::NotUtf8));
+    assert_eq!(
+        extract("rust", b"fn a() {} // \xc0\x80"),
+        Err(Error::NotUtf8)
+    );
+    assert_eq!(
+        extract("python", b"x = '\xed\xa0\x80'"),
+        Err(Error::NotUtf8)
+    );
 
     let mut big = Vec::with_capacity(MAX_PARSE_BYTES + 64);
     while big.len() <= MAX_PARSE_BYTES {
@@ -123,7 +169,11 @@ fn nul_bytes_control_characters_and_crlf_are_read_through() {
 }
 
 fn nested_modules(n: usize) -> String {
-    format!("{} fn inner() {{}} {}\n", "mod m {\n".repeat(n), "}\n".repeat(n))
+    format!(
+        "{} fn inner() {{}} {}\n",
+        "mod m {\n".repeat(n),
+        "}\n".repeat(n)
+    )
 }
 
 /// Deep nesting must not overflow the stack: the scanners are loops. Run on a thread
@@ -137,11 +187,19 @@ fn deep_nesting_does_not_overflow_the_stack() {
     let cases: Vec<(&str, String)> = vec![
         (
             "rust",
-            format!("fn f() {{ let x = {}1{}; }}\n", open("(", depth), open(")", depth)),
+            format!(
+                "fn f() {{ let x = {}1{}; }}\n",
+                open("(", depth),
+                open(")", depth)
+            ),
         ),
         (
             "rust",
-            format!("fn f() {{ {}g(){} }}\n", open("g(", depth), open(")", depth)),
+            format!(
+                "fn f() {{ {}g(){} }}\n",
+                open("g(", depth),
+                open(")", depth)
+            ),
         ),
         ("rust", nested_modules(2_000)),
         (
@@ -154,23 +212,43 @@ fn deep_nesting_does_not_overflow_the_stack() {
         ),
         (
             "rust",
-            format!("fn f(x: {}u8{}) {{}}\n", open("&[", depth), open("]", depth)),
+            format!(
+                "fn f(x: {}u8{}) {{}}\n",
+                open("&[", depth),
+                open("]", depth)
+            ),
         ),
         (
             "rust",
-            format!("fn f() {{ let {}x{} = y; }}\n", open("(", depth), open(")", depth)),
+            format!(
+                "fn f() {{ let {}x{} = y; }}\n",
+                open("(", depth),
+                open(")", depth)
+            ),
         ),
         (
             "rust",
-            format!("fn f() {{ m!{}x{}; }}\n", open("(", depth), open(")", depth)),
+            format!(
+                "fn f() {{ m!{}x{}; }}\n",
+                open("(", depth),
+                open(")", depth)
+            ),
         ),
         (
             "rust",
-            format!("fn f() {{ {} 1 {} }}\n", open("match x { _ => ", depth), open("}", depth)),
+            format!(
+                "fn f() {{ {} 1 {} }}\n",
+                open("match x { _ => ", depth),
+                open("}", depth)
+            ),
         ),
         (
             "rust",
-            format!("fn f() {{ {} 1 {}; }}\n", open("|a| (", depth), open(")", depth)),
+            format!(
+                "fn f() {{ {} 1 {}; }}\n",
+                open("|a| (", depth),
+                open(")", depth)
+            ),
         ),
         (
             "rust",
@@ -182,7 +260,11 @@ fn deep_nesting_does_not_overflow_the_stack() {
         ),
         (
             "rust",
-            format!("{} fn inner() {{}} {}\n", open("impl A { fn f() {", 2_000), open("} }", 2_000)),
+            format!(
+                "{} fn inner() {{}} {}\n",
+                open("impl A { fn f() {", 2_000),
+                open("} }", 2_000)
+            ),
         ),
         ("rust", open("f(", depth)),
         ("rust", open("impl A {", depth)),
@@ -198,12 +280,13 @@ fn deep_nesting_does_not_overflow_the_stack() {
         ),
         (
             "python",
-            format!("def f(a: {}int{}): pass\n", open("List[", depth), open("]", depth)),
+            format!(
+                "def f(a: {}int{}): pass\n",
+                open("List[", depth),
+                open("]", depth)
+            ),
         ),
-        (
-            "python",
-            format!("x = f'{}'\n", "{f\"{f'".repeat(100)),
-        ),
+        ("python", format!("x = f'{}'\n", "{f\"{f'".repeat(100))),
         ("python", open("f(", depth)),
         ("python", open("@a(", depth)),
     ];
@@ -255,7 +338,10 @@ fn content_that_nests_too_deep_is_not_read() {
     for source in [&template, &brackets, &calls] {
         assert!(nests_too_deep(source.as_bytes()));
         assert_eq!(extract("rust", source.as_bytes()), Err(Error::NestsTooDeep));
-        assert_eq!(extract("python", source.as_bytes()), Err(Error::NestsTooDeep));
+        assert_eq!(
+            extract("python", source.as_bytes()),
+            Err(Error::NestsTooDeep)
+        );
     }
     // Ordinary code is far from the limit: a long file of comparisons, generics and
     // calls, none of which nests.
@@ -347,7 +433,10 @@ fn overlong_names_and_signatures_are_dropped_or_cut() {
     assert!(signature.ends_with('…'));
     assert!(signature.len() <= MAX_SIGNATURE_BYTES + '…'.len_utf8());
     // The cut falls on a character boundary.
-    let source = format!("fn wide(a: [u8; 1]) -> &'static str {{ \"\" }}\nconst S: &str = \"{}\";\n", "é".repeat(400));
+    let source = format!(
+        "fn wide(a: [u8; 1]) -> &'static str {{ \"\" }}\nconst S: &str = \"{}\";\n",
+        "é".repeat(400)
+    );
     let x = rust(&source);
     let signature = sym(&x, "S").signature.as_deref().unwrap_or("");
     assert!(signature.ends_with('…') && signature.len() <= MAX_SIGNATURE_BYTES + 3);
@@ -377,9 +466,13 @@ fn a_file_over_the_row_caps_is_partial() {
 
 #[test]
 fn a_grpc_method_name_in_a_string_is_a_client_url() {
-    let x = python("class PricingStub:\n    def __init__(self, channel):\n        self.Quote = channel.unary_unary('/pricing.Pricing/Quote')\n");
-    assert!(refs(&x)
-        .contains(&"client_url /pricing.Pricing/Quote @3 in PricingStub.__init__".to_string()));
+    let x = python(
+        "class PricingStub:\n    def __init__(self, channel):\n        self.Quote = channel.unary_unary('/pricing.Pricing/Quote')\n",
+    );
+    assert!(
+        refs(&x)
+            .contains(&"client_url /pricing.Pricing/Quote @3 in PricingStub.__init__".to_string())
+    );
     let x = rust("fn quote(c: C) { c.unary(\"/pricing.Pricing/Quote\", 1); }\n");
     assert!(refs(&x).contains(&"client_url /pricing.Pricing/Quote @1 in quote".to_string()));
     // A path that merely has a dot in it is not one.
@@ -628,8 +721,26 @@ impl Rng {
 /// Cuts, repeats and splices a text at character boundaries.
 pub(crate) fn damage(source: &str, rng: &mut Rng) -> String {
     const SPLICES: [&str; 20] = [
-        "{", "}", "(", ")", "\"", "'", "<", ">", "é", "日本", "\u{feff}", "\0", "\r\n", "/*", "#",
-        "https://é.test/ü/{x}", "\"\"\"", "\t", "\\\n", "r#\"",
+        "{",
+        "}",
+        "(",
+        ")",
+        "\"",
+        "'",
+        "<",
+        ">",
+        "é",
+        "日本",
+        "\u{feff}",
+        "\0",
+        "\r\n",
+        "/*",
+        "#",
+        "https://é.test/ü/{x}",
+        "\"\"\"",
+        "\t",
+        "\\\n",
+        "r#\"",
     ];
     let mut text = source.to_string();
     let mut round = 1 + rng.below(4);

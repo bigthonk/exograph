@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use exo_code::{BlobSource, Inputs, Options, Record, RecordCache};
 use exo_config::Config;
-use exo_git::{Oid, Repo};
+use exo_git::{FileStamp, Oid, Repo};
 use exo_graph::Graph;
 use exo_history::Lookup;
 use exo_search::CodeIndex;
@@ -79,7 +79,9 @@ pub fn repo_dir(root_dir: &Path, repo_id: &str) -> PathBuf {
 
 /// The directory of one tracked ref inside a repository's index directory.
 pub fn ref_dir(repo_dir: &Path, ref_name: &str) -> PathBuf {
-    repo_dir.join("refs").join(exo_hash::sha256_hex_prefix(ref_name.as_bytes(), 16))
+    repo_dir
+        .join("refs")
+        .join(exo_hash::sha256_hex_prefix(ref_name.as_bytes(), 16))
 }
 
 pub fn graph_path(ref_dir: &Path, commit: &Oid) -> PathBuf {
@@ -200,14 +202,22 @@ impl Lease {
             return Err(io(&format!("create {}", dir.display()), &e));
         }
         let path = lease_path(root_dir);
-        let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(&path) {
+        let file = match std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(&path)
+        {
             Ok(file) => file,
             Err(e) => return Err(io(&format!("open {}", path.display()), &e)),
         };
         match file.try_lock() {
             Ok(()) => Ok(Some(Lease { file, path })),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-            Err(std::fs::TryLockError::Error(e)) => Err(io(&format!("lock {}", path.display()), &e)),
+            Err(std::fs::TryLockError::Error(e)) => {
+                Err(io(&format!("lock {}", path.display()), &e))
+            }
         }
     }
 
@@ -235,7 +245,9 @@ impl Lease {
         if self.still_held() {
             return Ok(());
         }
-        Err(internal("index/ was deleted during the pass, and the lease with it"))
+        Err(internal(
+            "index/ was deleted during the pass, and the lease with it",
+        ))
     }
 }
 
@@ -290,10 +302,22 @@ pub fn encode_state(state: &RepoState) -> String {
     let c = &state.counts;
     out.push_str(&format!(
         "counts {} {} {} {} {} {} {} {}\n",
-        c.blobs, c.text_bytes, c.symbols, c.commits, c.skipped_binary, c.skipped_oversize, c.skipped_not_utf8, c.skipped_commits
+        c.blobs,
+        c.text_bytes,
+        c.symbols,
+        c.commits,
+        c.skipped_binary,
+        c.skipped_oversize,
+        c.skipped_not_utf8,
+        c.skipped_commits
     ));
     for head in &state.heads {
-        out.push_str(&format!("head {} {} {}\n", head.indexed_at, head.commit.to_hex(), head.ref_name));
+        out.push_str(&format!(
+            "head {} {} {}\n",
+            head.indexed_at,
+            head.commit.to_hex(),
+            head.ref_name
+        ));
     }
     out.push_str("end\n");
     out
@@ -358,7 +382,11 @@ pub fn decode_state(text: &str) -> Option<RepoState> {
                         return None;
                     }
                 }
-                state.heads.push(Head { ref_name: ref_name.to_string(), commit, indexed_at });
+                state.heads.push(Head {
+                    ref_name: ref_name.to_string(),
+                    commit,
+                    indexed_at,
+                });
             }
             _ => return None,
         }
@@ -376,7 +404,10 @@ pub fn read_state(root_dir: &Path, repo_id: &str) -> Option<RepoState> {
 }
 
 pub fn write_state(root_dir: &Path, repo_id: &str, state: &RepoState) -> Result<()> {
-    write_replacing(&repo_dir(root_dir, repo_id).join("state"), encode_state(state).as_bytes())
+    write_replacing(
+        &repo_dir(root_dir, repo_id).join("state"),
+        encode_state(state).as_bytes(),
+    )
 }
 
 /// Picks the head a `Ref` argument names: `None` and `HEAD` are the first tracked
@@ -466,7 +497,9 @@ impl RepoView {
         }
         let mirror = mirror_path(root_dir, repo_id);
         if !mirror.exists() {
-            return Err(not_indexed(&format!("repository {repo_id} has not been fetched yet")));
+            return Err(not_indexed(&format!(
+                "repository {repo_id} has not been fetched yet"
+            )));
         }
         let repo = match Repo::open(&mirror) {
             Ok(repo) => repo,
@@ -474,10 +507,16 @@ impl RepoView {
         };
         let state = match read_state(root_dir, repo_id) {
             Some(state) => state,
-            None => return Err(not_indexed(&format!("repository {repo_id} has not been indexed yet"))),
+            None => {
+                return Err(not_indexed(&format!(
+                    "repository {repo_id} has not been indexed yet"
+                )));
+            }
         };
         if state.heads.is_empty() {
-            return Err(not_indexed(&format!("repository {repo_id} has no indexed ref yet")));
+            return Err(not_indexed(&format!(
+                "repository {repo_id} has no indexed ref yet"
+            )));
         }
         let mut code = Vec::with_capacity(state.heads.len());
         let mut history = Vec::with_capacity(state.heads.len());
@@ -528,9 +567,19 @@ impl RepoView {
             None => return Err(internal("no such head")),
         };
         let refs = ref_dir(&self.dir, &ref_name);
-        let mut cache = ReadOnlyCache { inner: exo_code::CacheDir::new(&facts_dir(&self.dir)) };
-        let options = Options { max_text_bytes: self.max_text_bytes };
-        let indexed = match exo_code::index_commit(&mut self.git.repo, &commit, Inputs::default(), &mut cache, &options) {
+        let mut cache = ReadOnlyCache {
+            inner: exo_code::CacheDir::new(&facts_dir(&self.dir)),
+        };
+        let options = Options {
+            max_text_bytes: self.max_text_bytes,
+        };
+        let indexed = match exo_code::index_commit(
+            &mut self.git.repo,
+            &commit,
+            Inputs::default(),
+            &mut cache,
+            &options,
+        ) {
             Ok(indexed) => indexed,
             Err(exo_code::Error::Git(e)) => return Err(git(&e)),
         };
@@ -550,7 +599,13 @@ impl RepoView {
             },
             Err(e) => return Err(damaged(&self.repo_id, "text", &format!("{e:?}"))),
         };
-        let index = CodeIndex { repo: self.repo_id.clone(), commit, inputs, graph: Some(graph), text };
+        let index = CodeIndex {
+            repo: self.repo_id.clone(),
+            commit,
+            inputs,
+            graph: Some(graph),
+            text,
+        };
         if let Some(slot) = self.code.get_mut(head) {
             *slot = Some(index);
         }
@@ -558,7 +613,10 @@ impl RepoView {
     }
 
     /// The code index of one head and the mirror, for a query that reads both.
-    pub fn code_parts(&mut self, head: usize) -> Result<(&mut CodeIndex<FileSource>, &mut RepoSource)> {
+    pub fn code_parts(
+        &mut self,
+        head: usize,
+    ) -> Result<(&mut CodeIndex<FileSource>, &mut RepoSource)> {
         let loaded = match self.code.get(head) {
             Some(slot) => slot.is_some(),
             None => return Err(internal("no such head")),
@@ -674,22 +732,16 @@ pub fn read_blob(source: &mut RepoSource, oid: &Oid, max: u64) -> Result<Option<
 // ---------------------------------------------------------------------------
 
 /// What tells an index file that changed from one that did not.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Stamp {
-    len: u64,
-    modified: Option<std::time::SystemTime>,
-}
-
-fn stamp(path: &Path) -> Option<Stamp> {
+fn stamp(path: &Path) -> Option<FileStamp> {
     match std::fs::metadata(path) {
-        Ok(meta) => Some(Stamp { len: meta.len(), modified: meta.modified().ok() }),
+        Ok(meta) => Some(FileStamp::of(&meta)),
         Err(_) => None,
     }
 }
 
 struct OpenRepo {
     view: RepoView,
-    files: (Option<Stamp>, Option<Stamp>),
+    files: (Option<FileStamp>, Option<FileStamp>),
     used: u64,
 }
 
@@ -724,7 +776,12 @@ impl Views {
     }
 
     /// The view of a repository, as its index is now.
-    pub fn repo(&mut self, root_dir: &Path, config: &Config, repo_id: &str) -> Result<&mut RepoView> {
+    pub fn repo(
+        &mut self,
+        root_dir: &Path,
+        config: &Config,
+        repo_id: &str,
+    ) -> Result<&mut RepoView> {
         self.clock = self.clock.saturating_add(1);
         let files = (
             stamp(&repo_dir(root_dir, repo_id).join("state")),
@@ -758,7 +815,14 @@ impl Views {
                 }
                 self.repos.remove(oldest);
             }
-            self.repos.push((repo_id.to_string(), OpenRepo { view, files, used: self.clock }));
+            self.repos.push((
+                repo_id.to_string(),
+                OpenRepo {
+                    view,
+                    files,
+                    used: self.clock,
+                },
+            ));
             at = Some(self.repos.len() - 1);
         }
         let clock = self.clock;
@@ -822,7 +886,16 @@ mod tests {
                     indexed_at: -5,
                 },
             ],
-            counts: Counts { blobs: 1, text_bytes: 2, symbols: 3, commits: 4, skipped_binary: 5, skipped_oversize: 6, skipped_not_utf8: 7, skipped_commits: 8 },
+            counts: Counts {
+                blobs: 1,
+                text_bytes: 2,
+                symbols: 3,
+                commits: 4,
+                skipped_binary: 5,
+                skipped_oversize: 6,
+                skipped_not_utf8: 7,
+                skipped_commits: 8,
+            },
             max_text_bytes: 2_097_152,
         };
         let text = encode_state(&state);
@@ -845,13 +918,19 @@ mod tests {
     #[test]
     fn paths_stay_under_the_root() {
         let root = Path::new("/r");
-        assert_eq!(mirror_path(root, "github.com/acme/payments"), Path::new("/r/mirrors/github.com/acme/payments.git"));
+        assert_eq!(
+            mirror_path(root, "github.com/acme/payments"),
+            Path::new("/r/mirrors/github.com/acme/payments.git")
+        );
         assert_eq!(
             repo_dir(root, "github.com/acme/payments"),
             Path::new("/r/index/rattle-v1/repos/github.com/acme/payments")
         );
         for bad in ["", "a//b", "../x", "a/../b", "a/./b"] {
-            assert!(repo_dir(root, bad).starts_with("/r/index/rattle-v1/repos"), "{bad}");
+            assert!(
+                repo_dir(root, bad).starts_with("/r/index/rattle-v1/repos"),
+                "{bad}"
+            );
             assert!(!mirror_path(root, bad).exists(), "{bad}");
         }
     }

@@ -427,7 +427,10 @@ fn observation_rows() {
         platform[5],
         "23|status|stated|claude|-|2026-11-29|2026-11-28|2026-07-27..|true"
     );
-    assert_eq!(platform[6], "24|rule|stated|alex|-|2026-10-01|2026-10-01|-|true");
+    assert_eq!(
+        platform[6],
+        "24|rule|stated|alex|-|2026-10-01|2026-10-01|-|true"
+    );
     assert_eq!(
         obs(REVIEW),
         [
@@ -494,7 +497,12 @@ fn pointer_rows() {
     assert!(review[3].starts_with(&format!("14|0|endorses|{PLAN}|")));
     // The lines the review points at exist, with those ids.
     let target = review[0].split('|').nth(4).unwrap().to_string();
-    assert!(note(WINDOW).observations.iter().any(|o| o.line_id == target));
+    assert!(
+        note(WINDOW)
+            .observations
+            .iter()
+            .any(|o| o.line_id == target)
+    );
 }
 
 #[test]
@@ -515,7 +523,9 @@ fn anchor_rows() {
     assert_eq!(
         rows,
         [
-            format!("{WINDOW}|13|0|{PAYMENTS}|src/refund.rs|RefundService.check_window|{COMMIT}|true"),
+            format!(
+                "{WINDOW}|13|0|{PAYMENTS}|src/refund.rs|RefundService.check_window|{COMMIT}|true"
+            ),
             format!("{PLATFORM}|18|0|{PAYMENTS}|src/refund.rs|RefundService.issue|{COMMIT}|true"),
             format!("{PLATFORM}|19|0|{PAYMENTS}|src/retry.rs|L12-L40|{COMMIT}|true"),
             // The path is decoded.
@@ -523,7 +533,9 @@ fn anchor_rows() {
             // A whole commit has an empty path.
             format!("{PLATFORM}|21|0|{PAYMENTS}||-|{COMMIT}|true"),
             // Not a configured repository: its id is the first three segments.
-            format!("{PLATFORM}|26|0|example.test/acme/fraud|src/retry.rs|-|0123456789abcdef0123456789abcdef01234567|false"),
+            format!(
+                "{PLATFORM}|26|0|example.test/acme/fraud|src/retry.rs|-|0123456789abcdef0123456789abcdef01234567|false"
+            ),
             // A short commit is kept as the digits written.
             format!("{PLATFORM}|27|0|{PAYMENTS}|README.md|-|3c9d0e1|true"),
         ]

@@ -3,8 +3,8 @@
 
 use crate::class::{ClassSet, MAX_CODE_POINT};
 use crate::tables::{
-    GC_SHORT, GC_VALUES, GENERAL_CATEGORY, OTHER_ALPHABETIC, OTHER_LOWERCASE, OTHER_UPPERCASE, SCRIPT,
-    SCRIPT_VALUES, WHITE_SPACE,
+    GC_SHORT, GC_VALUES, GENERAL_CATEGORY, OTHER_ALPHABETIC, OTHER_LOWERCASE, OTHER_UPPERCASE,
+    SCRIPT, SCRIPT_VALUES, WHITE_SPACE,
 };
 
 // Ids of the general categories, as in `tables::GC_SHORT`.
@@ -219,7 +219,11 @@ fn gc_value(normalized: &str) -> Option<ClassSet> {
 fn script_value(normalized: &str) -> Option<ClassSet> {
     for entry in SCRIPT_VALUES {
         if entry.0 == normalized {
-            return Some(ClassSet::from_vec(partition_class(SCRIPT, 0, Some(entry.1))));
+            return Some(ClassSet::from_vec(partition_class(
+                SCRIPT,
+                0,
+                Some(entry.1),
+            )));
         }
     }
     None

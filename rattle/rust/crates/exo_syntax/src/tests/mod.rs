@@ -10,24 +10,24 @@
 //! a line. Each has a `.syms.txt` and a `.refs.txt` beside it: the
 //! `sym` and `ref` rows the reference stored for the file, read from its SQLite shard.
 
-mod followup;
-mod go;
-mod java;
-mod cs;
 mod c;
 mod cpp;
+mod cs;
+mod followup;
+mod go;
+mod iface;
+mod java;
 mod js;
-mod rb;
-mod ts;
-mod tsx;
 mod manifest;
 mod manifest_more;
-mod iface;
 mod odd;
 mod python;
+mod rb;
 mod rust;
+mod ts;
+mod tsx;
 
-use crate::{extract, Extracted, Sym, MAX_NAME_BYTES, MAX_QNAME_BYTES, MAX_SIGNATURE_BYTES};
+use crate::{Extracted, MAX_NAME_BYTES, MAX_QNAME_BYTES, MAX_SIGNATURE_BYTES, Sym, extract};
 
 pub(crate) const SAMPLE_RS: &str = include_str!("fixtures/sample.rs");
 pub(crate) const SAMPLE_PY: &str = include_str!("fixtures/sample.py");
@@ -478,13 +478,19 @@ pub(crate) fn check_invariants(name: &str, source: &[u8], x: &Extracted) {
     for (id, s) in x.syms.iter().enumerate() {
         let what = format!("{name}: symbol {} ({})", s.qname, s.kind.as_str());
         assert_eq!(s.local_id as usize, id, "{what}: local id");
-        assert!(s.start_byte < s.end_byte && s.end_byte <= len, "{what}: bytes");
+        assert!(
+            s.start_byte < s.end_byte && s.end_byte <= len,
+            "{what}: bytes"
+        );
         assert!(
             text.is_char_boundary(s.start_byte as usize)
                 && text.is_char_boundary(s.end_byte as usize),
             "{what}: character boundaries"
         );
-        assert!(s.start_line >= 1 && s.start_line <= s.end_line, "{what}: lines");
+        assert!(
+            s.start_line >= 1 && s.start_line <= s.end_line,
+            "{what}: lines"
+        );
         assert_eq!(line_of(s.start_byte), s.start_line, "{what}: start line");
         assert_eq!(line_of(s.end_byte - 1), s.end_line, "{what}: end line");
         assert!(
@@ -545,7 +551,10 @@ pub(crate) fn check_invariants(name: &str, source: &[u8], x: &Extracted) {
     for (id, r) in x.refs.iter().enumerate() {
         let what = format!("{name}: reference {} ({})", r.name, r.kind.as_str());
         assert_eq!(r.local_id as usize, id, "{what}: local id");
-        assert!(r.start_byte < r.end_byte && r.end_byte <= len, "{what}: bytes");
+        assert!(
+            r.start_byte < r.end_byte && r.end_byte <= len,
+            "{what}: bytes"
+        );
         assert!(
             text.is_char_boundary(r.start_byte as usize)
                 && text.is_char_boundary(r.end_byte as usize),
@@ -671,7 +680,11 @@ fn this_crate_s_own_source_satisfies_the_invariants() {
     let x = rust(include_str!("../model.rs"));
     let names = syms(&x);
     assert!(names.iter().any(|s| s.starts_with("enum SymKind ")));
-    assert!(names.iter().any(|s| s.starts_with("method SymKind.as_str ")));
+    assert!(
+        names
+            .iter()
+            .any(|s| s.starts_with("method SymKind.as_str "))
+    );
     assert!(names.iter().any(|s| s.starts_with("field Sym.qname ")));
     assert!(names.iter().any(|s| s.starts_with("const Error.NotUtf8 ")));
     let x = rust(include_str!("../lib.rs"));

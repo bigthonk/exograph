@@ -93,7 +93,10 @@ struct Parser<'a> {
 
 impl Parser<'_> {
     fn error(&self, kind: ErrorKind) -> Error {
-        Error { kind, offset: self.pos }
+        Error {
+            kind,
+            offset: self.pos,
+        }
     }
 
     fn peek(&self) -> Option<u8> {
@@ -118,7 +121,11 @@ impl Parser<'_> {
 
     /// Starts a value. A scalar or an empty container is returned whole. For any other
     /// container a frame is pushed and `None` returned: its first element comes next.
-    fn begin_value(&mut self, stack: &mut Vec<Frame>, max_depth: usize) -> Result<Option<Value>, Error> {
+    fn begin_value(
+        &mut self,
+        stack: &mut Vec<Frame>,
+        max_depth: usize,
+    ) -> Result<Option<Value>, Error> {
         self.skip_whitespace();
         let byte = match self.peek() {
             Some(byte) => byte,
@@ -302,7 +309,10 @@ impl Parser<'_> {
     /// The character of a `\u` escape that began at `start`, or of two that make a
     /// surrogate pair. `pos` is after the first `u`.
     fn unicode(&mut self, start: usize) -> Result<char, Error> {
-        let lone = Error { kind: ErrorKind::LoneSurrogate, offset: start };
+        let lone = Error {
+            kind: ErrorKind::LoneSurrogate,
+            offset: start,
+        };
         let first = self.hex4()?;
         if (0xDC00..=0xDFFF).contains(&first) {
             return Err(lone);
@@ -421,13 +431,19 @@ impl Parser<'_> {
     /// The number text from `start` to `pos` as the nearest `f64`. One that rounds to an
     /// infinity is refused; one too small to hold becomes zero.
     fn float(&self, start: usize) -> Result<Number, Error> {
-        let invalid = Error { kind: ErrorKind::InvalidNumber, offset: start };
+        let invalid = Error {
+            kind: ErrorKind::InvalidNumber,
+            offset: start,
+        };
         let bytes = self.bytes.get(start..self.pos).ok_or(invalid)?;
         let text = std::str::from_utf8(bytes).map_err(|_| invalid)?;
         let value = text.parse::<f64>().map_err(|_| invalid)?;
         match Number::from_f64(value) {
             Some(number) => Ok(number),
-            None => Err(Error { kind: ErrorKind::NumberOutOfRange, offset: start }),
+            None => Err(Error {
+                kind: ErrorKind::NumberOutOfRange,
+                offset: start,
+            }),
         }
     }
 }

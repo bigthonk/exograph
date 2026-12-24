@@ -293,7 +293,11 @@ impl<'a> Toks<'a> {
             }
             None => i + 1,
         };
-        if end > i && end <= self.n() { end } else { self.n() }
+        if end > i && end <= self.n() {
+            end
+        } else {
+            self.n()
+        }
     }
 
     /// True when the opener at `i` has a closer of its own. One that ends at the closer
@@ -362,7 +366,11 @@ impl<'a> Toks<'a> {
             return self.end(i);
         }
         let m = self.mate_of(i);
-        if after == m + 1 { self.end(m) } else { self.end(after - 1) }
+        if after == m + 1 {
+            self.end(m)
+        } else {
+            self.end(after - 1)
+        }
     }
 
     /// The first comment recorded at or after token `tok`.

@@ -1,10 +1,17 @@
 //! `Cargo.toml` into `dep` rows: the reference's cases (`src/syntax/manifest.rs`), and
 //! TOML meant to break the reader.
 
-use super::odd::{damage, Rng};
-use crate::{manifest, manifest_kind, Dep, MAX_DEPS_PER_FILE, MAX_FIELD_BYTES};
+use super::odd::{Rng, damage};
+use crate::{Dep, MAX_DEPS_PER_FILE, MAX_FIELD_BYTES, manifest, manifest_kind};
 
-pub(crate) type Row<'a> = (&'a str, &'a str, &'a str, Option<&'a str>, Option<&'a str>, u32);
+pub(crate) type Row<'a> = (
+    &'a str,
+    &'a str,
+    &'a str,
+    Option<&'a str>,
+    Option<&'a str>,
+    u32,
+);
 
 pub(crate) fn rows(path: &str, text: &str) -> Vec<Dep> {
     match manifest(path, text.as_bytes()) {
@@ -54,7 +61,10 @@ fn a_manifest_is_known_by_its_name() {
     assert_eq!(manifest_kind("test-requirements.txt"), Some("requirements"));
     assert_eq!(manifest_kind("package-lock.json"), None);
     // No rows for what is no manifest; every format the reference reads is read here.
-    assert_eq!(manifest("src/lib.rs", b"[package]\nname = \"a\"\n"), Ok(Vec::new()));
+    assert_eq!(
+        manifest("src/lib.rs", b"[package]\nname = \"a\"\n"),
+        Ok(Vec::new())
+    );
     assert_eq!(manifest("package.json", b"{}"), Ok(Vec::new()));
     assert_eq!(manifest("pom.xml", b"<project/>"), Ok(Vec::new()));
     assert_eq!(manifest("Gemfile", b"gem 'a'\n").map(|d| d.len()), Ok(1));
@@ -93,15 +103,43 @@ features = ["rt"]
         text,
         &[
             ("cargo", "provides", "payments", Some("0.3.0"), None, 2),
-            ("cargo", "requires", "pricing-core", Some("0.1"), Some("runtime"), 7),
+            (
+                "cargo",
+                "requires",
+                "pricing-core",
+                Some("0.1"),
+                Some("runtime"),
+                7,
+            ),
             ("cargo", "requires", "serde", Some("1"), Some("optional"), 8),
-            ("cargo", "requires", "real-name", Some("2"), Some("runtime"), 9),
+            (
+                "cargo",
+                "requires",
+                "real-name",
+                Some("2"),
+                Some("runtime"),
+                9,
+            ),
             ("cargo", "requires", "local", None, Some("runtime"), 10),
             ("cargo", "requires", "shared", None, Some("runtime"), 11),
             ("cargo", "requires", "tempfile", Some("3"), Some("dev"), 14),
             ("cargo", "requires", "cc", Some("1.0"), Some("build"), 17),
-            ("cargo", "requires", "libc", Some("0.2"), Some("runtime"), 20),
-            ("cargo", "requires", "tokio", Some("1.40"), Some("runtime"), 22),
+            (
+                "cargo",
+                "requires",
+                "libc",
+                Some("0.2"),
+                Some("runtime"),
+                20,
+            ),
+            (
+                "cargo",
+                "requires",
+                "tokio",
+                Some("1.40"),
+                Some("runtime"),
+                22,
+            ),
         ],
     );
 }
@@ -115,7 +153,11 @@ fn cargo_workspace_and_inherited_version() {
         &[("cargo", "requires", "serde", Some("1"), Some("runtime"), 5)],
     );
     let text = "[package]\nname = \"a\"\nversion.workspace = true\n";
-    check("Cargo.toml", text, &[("cargo", "provides", "a", None, None, 2)]);
+    check(
+        "Cargo.toml",
+        text,
+        &[("cargo", "provides", "a", None, None, 2)],
+    );
 }
 
 /// Checked against the reference: these are the rows it stores for this text.
@@ -166,12 +208,33 @@ y = \"\\u00e9\\t2\"
         &[
             ("cargo", "provides", "edge", Some("1.0"), None, 3),
             ("cargo", "requires", "a", Some("1"), Some("optional"), 9),
-            ("cargo", "requires", "quoted-key", Some("2"), Some("runtime"), 11),
-            ("cargo", "requires", "real-b", Some("3"), Some("runtime"), 12),
+            (
+                "cargo",
+                "requires",
+                "quoted-key",
+                Some("2"),
+                Some("runtime"),
+                11,
+            ),
+            (
+                "cargo",
+                "requires",
+                "real-b",
+                Some("3"),
+                Some("runtime"),
+                12,
+            ),
             ("cargo", "requires", "c", None, Some("runtime"), 13),
             ("cargo", "requires", "e", Some("4"), Some("runtime"), 15),
             ("cargo", "requires", "f", None, Some("runtime"), 16),
-            ("cargo", "requires", "multi", Some("1"), Some("optional"), 17),
+            (
+                "cargo",
+                "requires",
+                "multi",
+                Some("1"),
+                Some("optional"),
+                17,
+            ),
             ("cargo", "requires", "g", None, Some("runtime"), 20),
             ("cargo", "requires", "h", None, Some("runtime"), 23),
             ("cargo", "requires", "w", Some("0.1"), Some("dev"), 26),
@@ -188,14 +251,8 @@ y = \"\\u00e9\\t2\"
 #[test]
 fn broken_manifests_give_the_rows_the_reference_gives() {
     let cases: [(&str, &[Row<'_>]); 20] = [
-        (
-            "[package\nname = ",
-            &[],
-        ),
-        (
-            "[package]\nname = 5\n[dependencies]\nx = 5\n",
-            &[],
-        ),
+        ("[package\nname = ", &[]),
+        ("[package]\nname = 5\n[dependencies]\nx = 5\n", &[]),
         (
             "[package]\nname = \"never closed\n",
             &[("cargo", "provides", "never closed", None, None, 2)],
@@ -238,11 +295,17 @@ fn broken_manifests_give_the_rows_the_reference_gives() {
         ),
         (
             "[dependencies]\na = \"1\" b = \"2\"\nc = \"3\"\n",
-            &[("cargo", "requires", "a", Some("1"), Some("runtime"), 2), ("cargo", "requires", "c", Some("3"), Some("runtime"), 3)],
+            &[
+                ("cargo", "requires", "a", Some("1"), Some("runtime"), 2),
+                ("cargo", "requires", "c", Some("3"), Some("runtime"), 3),
+            ],
         ),
         (
             "[dependencies]\na = \"1\"\na = \"2\"\n[dependencies]\nb = \"1\"\n",
-            &[("cargo", "requires", "a", Some("1"), Some("runtime"), 2), ("cargo", "requires", "b", Some("1"), Some("runtime"), 5)],
+            &[
+                ("cargo", "requires", "a", Some("1"), Some("runtime"), 2),
+                ("cargo", "requires", "b", Some("1"), Some("runtime"), 5),
+            ],
         ),
         (
             "[package]\nname = \"a\"\nname = \"b\"\n",
@@ -250,19 +313,36 @@ fn broken_manifests_give_the_rows_the_reference_gives() {
         ),
         (
             "[dependencies]\na = { version = \"1\" } # c\nb = { version = \"2\", }\nc = {version=\"3\"}x\nd = \"4\"\n",
-            &[("cargo", "requires", "a", Some("1"), Some("runtime"), 2), ("cargo", "requires", "b", Some("2"), Some("runtime"), 3), ("cargo", "requires", "c", Some("3"), Some("runtime"), 4), ("cargo", "requires", "d", Some("4"), Some("runtime"), 5)],
+            &[
+                ("cargo", "requires", "a", Some("1"), Some("runtime"), 2),
+                ("cargo", "requires", "b", Some("2"), Some("runtime"), 3),
+                ("cargo", "requires", "c", Some("3"), Some("runtime"), 4),
+                ("cargo", "requires", "d", Some("4"), Some("runtime"), 5),
+            ],
         ),
         (
             "[dependencies]\na = 'lit\\n'\nb = \"\"\"\\\n   1\"\"\"\nc = '''\n2'''\n",
-            &[("cargo", "requires", "a", Some("lit\\n"), Some("runtime"), 2), ("cargo", "requires", "b", Some("1"), Some("runtime"), 3), ("cargo", "requires", "c", Some("2"), Some("runtime"), 5)],
+            &[
+                ("cargo", "requires", "a", Some("lit\\n"), Some("runtime"), 2),
+                ("cargo", "requires", "b", Some("1"), Some("runtime"), 3),
+                ("cargo", "requires", "c", Some("2"), Some("runtime"), 5),
+            ],
         ),
         (
             "dependencies.a = \"1\"\ndependencies.b.version = \"2\"\n[package]\nname=\"p\"\nversion=\"1\"\n",
-            &[("cargo", "requires", "a", Some("1"), Some("runtime"), 1), ("cargo", "requires", "b", Some("2"), Some("runtime"), 2), ("cargo", "provides", "p", Some("1"), None, 4)],
+            &[
+                ("cargo", "requires", "a", Some("1"), Some("runtime"), 1),
+                ("cargo", "requires", "b", Some("2"), Some("runtime"), 2),
+                ("cargo", "provides", "p", Some("1"), None, 4),
+            ],
         ),
         (
             "[dependencies] # c\na = \"1\"\n[ dev-dependencies ]\nb = \"1\"\n[target . 'x' . dependencies]\nc = \"1\"\n",
-            &[("cargo", "requires", "a", Some("1"), Some("runtime"), 2), ("cargo", "requires", "b", Some("1"), Some("dev"), 4), ("cargo", "requires", "c", Some("1"), Some("runtime"), 6)],
+            &[
+                ("cargo", "requires", "a", Some("1"), Some("runtime"), 2),
+                ("cargo", "requires", "b", Some("1"), Some("dev"), 4),
+                ("cargo", "requires", "c", Some("1"), Some("runtime"), 6),
+            ],
         ),
         (
             "[package]\nname = \"\"\nversion = \"1\"\n[dependencies]\n\"\" = \"1\"\n",
@@ -290,7 +370,12 @@ fn hostile_manifests_give_no_rows_and_no_panic() {
         "=\n=\n=\n[\n[[\n]]\n{\n}\n\"\n'\n\\\n.\n,\n",
     ];
     for text in cases {
-        assert_eq!(rows("Cargo.toml", text), [], "{}", &text[..text.len().min(60)]);
+        assert_eq!(
+            rows("Cargo.toml", text),
+            [],
+            "{}",
+            &text[..text.len().min(60)]
+        );
     }
     // A key of a hundred thousand parts is a table like any other.
     check(
@@ -301,7 +386,10 @@ fn hostile_manifests_give_no_rows_and_no_panic() {
     let headers = format!("[{}]\n{}", "a.".repeat(50_000), "b = 1\n".repeat(50_000));
     assert_eq!(rows("Cargo.toml", &headers), []);
     // Not UTF-8.
-    assert_eq!(manifest("Cargo.toml", b"[package]\nname = \"\xff\"\n"), Ok(Vec::new()));
+    assert_eq!(
+        manifest("Cargo.toml", b"[package]\nname = \"\xff\"\n"),
+        Ok(Vec::new())
+    );
 }
 
 #[test]
@@ -325,7 +413,10 @@ fn overlong_fields_are_dropped_and_rows_are_capped() {
     assert_eq!(deps.len(), MAX_DEPS_PER_FILE);
     assert_eq!(deps[0].package, "d0");
     assert_eq!(deps[0].line, Some(2));
-    assert_eq!(deps[MAX_DEPS_PER_FILE - 1].line, Some(MAX_DEPS_PER_FILE as u32 + 1));
+    assert_eq!(
+        deps[MAX_DEPS_PER_FILE - 1].line,
+        Some(MAX_DEPS_PER_FILE as u32 + 1)
+    );
 }
 
 #[test]

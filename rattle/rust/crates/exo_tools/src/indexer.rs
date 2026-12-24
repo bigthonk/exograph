@@ -42,6 +42,7 @@ use std::time::{Duration, Instant};
 use exo_cli::{CONFIG_SETTLE, Follow};
 use exo_config::{Config, RepoConfig};
 
+use crate::notes::Stored;
 use crate::remote::{self, Lister, Polled};
 use crate::store::{self, Lease};
 use crate::sync::{self, Fetcher, RepoSync};
@@ -157,7 +158,12 @@ impl Background {
 /// lease that cannot be asked for (an `index/` that cannot be created) is logged and
 /// asked for again at every tick, and the process serves as a reader meanwhile.
 pub fn start(root_dir: &Path, config: &Config) -> Arc<Background> {
-    start_with(root_dir, config, Fetcher::new(), Arc::new(Follow::new(root_dir, config)))
+    start_with(
+        root_dir,
+        config,
+        Fetcher::new(),
+        Arc::new(Follow::new(root_dir, config)),
+    )
 }
 
 /// [`start`], with what fetches and with the `[[repo]]` list the server's sessions
@@ -172,17 +178,30 @@ pub(crate) fn start_with(
     let lease = match Lease::try_acquire(root_dir) {
         Ok(lease) => lease,
         Err(e) => {
-            log_stderr(&format!("could not ask for the indexer lease: {}", e.message));
+            log_stderr(&format!(
+                "could not ask for the indexer lease: {}",
+                e.message
+            ));
             None
         }
     };
     fetcher.background = Some(background.clone());
-    let mut indexer = Indexer::sharing(root_dir, config, background.clone(), lease, fetcher, log_stderr, follow);
+    let mut indexer = Indexer::sharing(
+        root_dir,
+        config,
+        background.clone(),
+        lease,
+        fetcher,
+        log_stderr,
+        follow,
+    );
     // The process is the indexer from the start when its list is the file's, which it
     // is unless the config changes or goes bad at this moment. Else the first tick
     // asks again.
     indexer.confirm_lease();
-    let thread = std::thread::Builder::new().name("exograph-indexer".to_string()).spawn(move || indexer.run());
+    let thread = std::thread::Builder::new()
+        .name("exograph-indexer".to_string())
+        .spawn(move || indexer.run());
     if let Err(e) = thread {
         // The closure, and the lease in it, are gone: this process serves as a reader.
         log_stderr(&format!("could not start the indexer thread: {e}"));
@@ -225,6 +244,8 @@ pub struct Indexer<L: Lister> {
     /// Repositories whose last sync or remote check failed: how often in a row, and
     /// when to try again.
     failing: BTreeMap<String, (u32, Instant)>,
+    /// The vaults' stamp as last read, with what is left to compare of their files.
+    vault: Option<Stored>,
     /// Repositories whose note "indexed as it is on disk" was already logged.
     noted: Vec<String>,
     /// What passes between the two looks of [`Indexer::confirm`]: [`settle`], the
@@ -292,6 +313,7 @@ impl<L: Lister> Indexer<L> {
             changed: BTreeSet::new(),
             unlisted: false,
             failing: BTreeMap::new(),
+            vault: None,
             noted: Vec::new(),
             between_looks: settle,
         }
@@ -337,7 +359,9 @@ impl<L: Lister> Indexer<L> {
         if lost {
             // `index/` was deleted under this process, lock file included. Whoever
             // locks the new file is the indexer now; this process asks like any other.
-            (self.log)("the lock file of the indexer lease is gone; giving the lease up and asking again");
+            (self.log)(
+                "the lock file of the indexer lease is gone; giving the lease up and asking again",
+            );
             self.lease = None;
             self.confirmed = false;
             self.background.set_indexer(false);
@@ -365,7 +389,10 @@ impl<L: Lister> Indexer<L> {
                 }
                 Err(e) => {
                     self.caught_up();
-                    (self.log)(&format!("could not ask for the indexer lease: {}", e.message));
+                    (self.log)(&format!(
+                        "could not ask for the indexer lease: {}",
+                        e.message
+                    ));
                     return;
                 }
             }
@@ -479,7 +506,8 @@ impl<L: Lister> Indexer<L> {
             changes.changed.len(),
             changes.removed.len()
         ));
-        let mut ids: Vec<&String> = Vec::with_capacity(changes.changed.len().saturating_add(changes.removed.len()));
+        let mut ids: Vec<&String> =
+            Vec::with_capacity(changes.changed.len().saturating_add(changes.removed.len()));
         for id in &changes.changed {
             ids.push(id);
         }
@@ -580,7 +608,9 @@ impl<L: Lister> Indexer<L> {
             skip.push(id.clone());
         }
         let polled = match &self.lease {
-            Some(lease) => remote::poll(&self.root_dir, &self.config, lease, &skip, &mut self.lister),
+            Some(lease) => {
+                remote::poll(&self.root_dir, &self.config, lease, &skip, &mut self.lister)
+            }
             None => return,
         };
         let Polled { behind, failed } = polled;
@@ -633,7 +663,10 @@ impl<L: Lister> Indexer<L> {
             None => return false,
         };
         if let Err(e) = removed {
-            (self.log)(&format!("could not remove the index of a repository that is no longer listed: {}", e.message));
+            (self.log)(&format!(
+                "could not remove the index of a repository that is no longer listed: {}",
+                e.message
+            ));
             done = false;
         }
         done
@@ -654,7 +687,13 @@ impl<L: Lister> Indexer<L> {
                 Some(lease) => lease,
                 None => return,
             };
-            let done = sync::sync_one(&self.root_dir, &self.config, lease, repo, self.lister.fetcher());
+            let done = sync::sync_one(
+                &self.root_dir,
+                &self.config,
+                lease,
+                repo,
+                self.lister.fetcher(),
+            );
             self.report(&done);
             self.note_outcome(&done.repo_id, done.error.is_some());
         }
@@ -703,7 +742,8 @@ impl<L: Lister> Indexer<L> {
             Some(at) => at,
             None => now,
         };
-        self.failing.insert(repo_id.to_string(), (count.saturating_add(1), retry_at));
+        self.failing
+            .insert(repo_id.to_string(), (count.saturating_add(1), retry_at));
     }
 
     /// Replaces what asks the remotes.
@@ -735,6 +775,25 @@ impl<L: Lister> Indexer<L> {
         }
     }
 
+    /// Takes the stored stamp for the one it knows, and as the stamp the files have.
+    #[cfg(test)]
+    pub(crate) fn take_stamp(&mut self) {
+        let stored = std::fs::read_to_string(store::vault_stamp_path(&self.root_dir)).unwrap();
+        self.vault
+            .as_mut()
+            .unwrap()
+            .take_stamp(&self.root_dir, &stored);
+    }
+
+    /// How many files the vault checks read again since the vaults were last indexed.
+    #[cfg(test)]
+    pub(crate) fn reread(&self) -> u64 {
+        match &self.vault {
+            Some(vault) => vault.files.reread(),
+            None => 0,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn has_lease(&self) -> bool {
         self.lease.is_some()
@@ -762,10 +821,23 @@ impl<L: Lister> Indexer<L> {
     /// built from, or that index is not the one its stamp was written for. Only its
     /// length is compared here, on every tick; a session compares its digest too.
     fn check_vault(&mut self) {
-        let stored = std::fs::read_to_string(store::vault_stamp_path(&self.root_dir)).unwrap_or_default();
+        let stored =
+            std::fs::read_to_string(store::vault_stamp_path(&self.root_dir)).unwrap_or_default();
         let index = std::fs::metadata(store::vault_index_path(&self.root_dir));
-        let current = match (crate::notes::stored_len(&stored, &crate::notes::vault_stamp(&self.root_dir)), index) {
-            (Some(len), Ok(index)) => index.is_file() && index.len() == len,
+        let look = crate::notes::look(&self.root_dir);
+        let known = match &self.vault {
+            Some(vault) => vault.is_of(&stored),
+            None => false,
+        };
+        if !known {
+            self.vault = Stored::parse(&stored, &look);
+        }
+        let current = match (&mut self.vault, index) {
+            (Some(vault), Ok(index)) => {
+                index.is_file()
+                    && index.len() == vault.index_len
+                    && vault.files.are_unchanged(&self.root_dir, &look)
+            }
             _ => false,
         };
         if current {

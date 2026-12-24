@@ -159,7 +159,13 @@ fn opaque_of(content: Content) -> Option<Opaque> {
     }
 }
 
-fn write_file_diff(out: &mut String, change: &Change, contents: &Contents, old: Content, new: Content) {
+fn write_file_diff(
+    out: &mut String,
+    change: &Change,
+    contents: &Contents,
+    old: Content,
+    new: Content,
+) {
     let path = &change.path;
     out.push_str(&format!("diff --git a/{path} b/{path}\n"));
     match (change.old_mode, change.new_mode) {
@@ -285,8 +291,18 @@ pub fn diff_text_limited<S: Source>(
         let from = out.len();
         if change.status == ChangeStatus::TypeChanged {
             // As git shows it: the old entry is deleted, then the new one is added.
-            let gone = Change { status: ChangeStatus::Deleted, new: None, new_mode: None, ..change.clone() };
-            let born = Change { status: ChangeStatus::Added, old: None, old_mode: None, ..change.clone() };
+            let gone = Change {
+                status: ChangeStatus::Deleted,
+                new: None,
+                new_mode: None,
+                ..change.clone()
+            };
+            let born = Change {
+                status: ChangeStatus::Added,
+                old: None,
+                old_mode: None,
+                ..change.clone()
+            };
             let (old, new) = contents.sides(source, change)?;
             write_file_diff(&mut out, &gone, &contents, old, Content::Absent);
             write_file_diff(&mut out, &born, &contents, Content::Absent, new);
@@ -305,7 +321,11 @@ pub fn diff_text_limited<S: Source>(
         if lines.saturating_add(added) > max_lines {
             // Keep whole lines up to the limit.
             let keep = max_lines - lines;
-            let cut = if keep == 0 { from } else { from + after_newline(out.get(from..).unwrap_or(""), keep) };
+            let cut = if keep == 0 {
+                from
+            } else {
+                from + after_newline(out.get(from..).unwrap_or(""), keep)
+            };
             out.truncate(cut);
             return Ok((out, true));
         }
@@ -319,7 +339,12 @@ mod tests {
     use super::*;
 
     fn hunk(old_start: u32, old_lines: u32, new_start: u32, new_lines: u32) -> LineHunk {
-        LineHunk { old_start, old_lines, new_start, new_lines }
+        LineHunk {
+            old_start,
+            old_lines,
+            new_start,
+            new_lines,
+        }
     }
 
     #[test]
@@ -355,8 +380,16 @@ mod tests {
             }
         }
         let mut out = String::new();
-        write_hunks(&mut out, old.as_bytes(), new.as_bytes(), &[hunk(2, 1, 2, 1), hunk(20, 1, 20, 0)]);
-        assert!(out.starts_with("@@ -1,5 +1,5 @@\n 1\n-2\n+two\n 3\n 4\n 5\n@@ -17,7 +17,6 @@\n 17\n"), "{out}");
+        write_hunks(
+            &mut out,
+            old.as_bytes(),
+            new.as_bytes(),
+            &[hunk(2, 1, 2, 1), hunk(20, 1, 20, 0)],
+        );
+        assert!(
+            out.starts_with("@@ -1,5 +1,5 @@\n 1\n-2\n+two\n 3\n 4\n 5\n@@ -17,7 +17,6 @@\n 17\n"),
+            "{out}"
+        );
         assert_eq!(hunk_range(0, 0), "0,0");
         assert_eq!(hunk_range(4, 1), "5");
         // A new file: no old lines.

@@ -36,7 +36,7 @@ binary built elsewhere; `mode.setup.ts` refuses a binary that lacks the UI, whic
 build` or `cargo test` in the same target directory produces, or a file of the build in `ui/dist`.
 
 For the portable Rust build, run `ui/scripts/check-web.sh` from the repository root
-after installing the dependencies above. It runs the UI and offline demo checks,
+after installing the dependencies above. It runs the UI checks and the tests in `site/`,
 builds the portable binary for the host, then runs these journeys with
 `E2E_STRICT=1`. A skipped journey fails the check. See
 [CONTRIBUTING.md](../../CONTRIBUTING.md) for the full command sequence.

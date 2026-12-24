@@ -106,9 +106,20 @@ pub(crate) fn gemfile(text: &[u8], out: &mut Vec<Dep>) {
                         in_dev = true;
                     }
                 }
-                let scope = if own_group || in_dev { "dev" } else { "runtime" };
+                let scope = if own_group || in_dev {
+                    "dev"
+                } else {
+                    "runtime"
+                };
                 let version = gem_version(&strings);
-                out.push(dep("gem", "requires", &string_of(name), version.as_deref(), Some(scope), number));
+                out.push(dep(
+                    "gem",
+                    "requires",
+                    &string_of(name),
+                    version.as_deref(),
+                    Some(scope),
+                    number,
+                ));
             }
         } else if line.ends_with(b" do") || contains(line, b" do |") {
             blocks.push(line.starts_with(b"group ") && is_dev(line));
@@ -156,14 +167,28 @@ pub(crate) fn gemspec(text: &[u8], out: &mut Vec<Dep>) {
                 let strings = leading_strings(sub(line, at + marker.len(), line.len()));
                 if let Some(package) = strings.first() {
                     let version = gem_version(&strings);
-                    requires.push(dep("gem", "requires", &string_of(package), version.as_deref(), Some(scope), line_no));
+                    requires.push(dep(
+                        "gem",
+                        "requires",
+                        &string_of(package),
+                        version.as_deref(),
+                        Some(scope),
+                        line_no,
+                    ));
                 }
                 break;
             }
         }
     }
     if let Some((name, line)) = name {
-        out.push(dep("gem", "provides", &name, version.as_deref(), None, line));
+        out.push(dep(
+            "gem",
+            "provides",
+            &name,
+            version.as_deref(),
+            None,
+            line,
+        ));
     }
     out.extend(requires);
 }

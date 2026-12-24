@@ -12,16 +12,27 @@ fn set(ranges: &[(u32, u32)]) -> ClassSet {
 fn sets_are_kept_sorted_and_joined() {
     assert_eq!(set(&[]).ranges(), []);
     assert!(set(&[]).is_empty());
-    assert_eq!(set(&[(5, 9), (1, 2), (3, 3), (8, 12), (20, 20)]).ranges(), [(1, 3), (5, 12), (20, 20)]);
+    assert_eq!(
+        set(&[(5, 9), (1, 2), (3, 3), (8, 12), (20, 20)]).ranges(),
+        [(1, 3), (5, 12), (20, 20)]
+    );
     assert_eq!(set(&[(9, 5)]).ranges(), [], "a backwards range is empty");
     assert_eq!(set(&[(0, 0), (0, 0)]).ranges(), [(0, 0)]);
-    assert_eq!(set(&[(0, MAX_CODE_POINT), (5, 6)]).ranges(), [(0, MAX_CODE_POINT)]);
-    assert_eq!(set(&[(u32::MAX, u32::MAX), (u32::MAX - 1, u32::MAX)]).ranges(), [(u32::MAX - 1, u32::MAX)]);
+    assert_eq!(
+        set(&[(0, MAX_CODE_POINT), (5, 6)]).ranges(),
+        [(0, MAX_CODE_POINT)]
+    );
+    assert_eq!(
+        set(&[(u32::MAX, u32::MAX), (u32::MAX - 1, u32::MAX)]).ranges(),
+        [(u32::MAX - 1, u32::MAX)]
+    );
     let mut s = set(&[(10, 20)]);
     s.add(21, 30);
     s.add(0, 3);
     assert_eq!(s.ranges(), [(0, 3), (10, 30)]);
-    assert!(s.contains('\u{0}') && s.contains('\u{1e}') && !s.contains('\u{4}') && !s.contains('a'));
+    assert!(
+        s.contains('\u{0}') && s.contains('\u{1e}') && !s.contains('\u{4}') && !s.contains('a')
+    );
     assert_eq!(s.max(), Some(30));
     assert_eq!(ClassSet::single('x').as_single(), Some('x'));
     assert_eq!(s.as_single(), None);
@@ -81,7 +92,11 @@ fn set_operations() {
         let check = |result: &ClassSet, f: fn(bool, bool) -> bool, what: &str| {
             for c in 0..64u32 {
                 let expected = f(model_a[c as usize], model_b[c as usize]);
-                assert_eq!(result.contains(char::from_u32(c).unwrap()), expected, "{what} {a:?} {b:?} at {c}");
+                assert_eq!(
+                    result.contains(char::from_u32(c).unwrap()),
+                    expected,
+                    "{what} {a:?} {b:?} at {c}"
+                );
             }
             for pair in result.ranges().windows(2) {
                 assert!(pair[0].1 + 1 < pair[1].0, "{what}: ranges touch");
@@ -113,11 +128,19 @@ fn simple_case_folding() {
     assert_eq!(case_fold_partners('s'), ['S', 'ſ']);
     assert_eq!(case_fold_partners('σ'), ['Σ', 'ς']);
     assert_eq!(case_fold_partners('é'), ['É']);
-    assert_eq!(case_fold_partners('ß'), ['\u{1E9E}'], "no fold to two characters");
+    assert_eq!(
+        case_fold_partners('ß'),
+        ['\u{1E9E}'],
+        "no fold to two characters"
+    );
     assert_eq!(case_fold_partners('ǆ'), ['Ǆ', 'ǅ']);
     assert_eq!(case_fold_partners('\u{1FD3}'), ['\u{390}']);
     assert_eq!(case_fold_partners('\u{FB05}'), ['\u{FB06}']);
-    assert_eq!(case_fold_partners('\u{1C80}'), ['В', 'в'], "letters given case after Unicode 8");
+    assert_eq!(
+        case_fold_partners('\u{1C80}'),
+        ['В', 'в'],
+        "letters given case after Unicode 8"
+    );
     for c in ['7', '_', ' ', '語', 'ı', 'İ', '\u{1F600}', '\u{0}'] {
         assert_eq!(case_fold_partners(c), [] as [char; 0], "{c:?}");
     }
@@ -138,13 +161,19 @@ fn simple_case_folding() {
     }
     let mut folded = ClassSet::from_ranges(&[(0x61, 0x7A)]);
     folded.case_fold();
-    assert_eq!(folded.ranges(), [(0x41, 0x5A), (0x61, 0x7A), (0x17F, 0x17F), (0x212A, 0x212A)]);
+    assert_eq!(
+        folded.ranges(),
+        [(0x41, 0x5A), (0x61, 0x7A), (0x17F, 0x17F), (0x212A, 0x212A)]
+    );
     let before = folded.clone();
     folded.case_fold();
     assert_eq!(folded, before, "folding twice changes nothing");
     let mut ascii = ClassSet::from_ranges(&[(0x58, 0x62), (0x17F, 0x17F)]);
     ascii.case_fold_ascii();
-    assert_eq!(ascii.ranges(), [(0x41, 0x42), (0x58, 0x62), (0x78, 0x7A), (0x17F, 0x17F)]);
+    assert_eq!(
+        ascii.ranges(),
+        [(0x41, 0x42), (0x58, 0x62), (0x78, 0x7A), (0x17F, 0x17F)]
+    );
 }
 
 /// The agreement the reference's index relies on (src/text/fold.rs): its `fold_char`
@@ -206,23 +235,57 @@ fn case_insensitive_matching() {
     ];
     for (pattern, text, expected) in cases {
         let regex = Regex::new(pattern).unwrap();
-        assert_eq!(spans(&regex, text).as_slice(), *expected, "{pattern} on {text}");
+        assert_eq!(
+            spans(&regex, text).as_slice(),
+            *expected,
+            "{pattern} on {text}"
+        );
     }
 }
 
 #[test]
 fn perl_classes_and_word_boundaries_are_unicode() {
     let word = Regex::new(r"\w+").unwrap();
-    assert_eq!(spans(&word, "größe e\u{301}t_1 ٣\u{200D}x 語-"), [(0, 7), (8, 14), (15, 21), (22, 25)]);
-    assert_eq!(spans(&Regex::new(r"\d+").unwrap(), "12 ٣٤ ½ ²"), [(0, 2), (3, 7)]);
-    assert_eq!(spans(&Regex::new(r"\s+").unwrap(), "a \t\u{a0}\u{2028}\u{3000}b\u{200b}"), [(1, 11)]);
+    assert_eq!(
+        spans(&word, "größe e\u{301}t_1 ٣\u{200D}x 語-"),
+        [(0, 7), (8, 14), (15, 21), (22, 25)]
+    );
+    assert_eq!(
+        spans(&Regex::new(r"\d+").unwrap(), "12 ٣٤ ½ ²"),
+        [(0, 2), (3, 7)]
+    );
+    assert_eq!(
+        spans(
+            &Regex::new(r"\s+").unwrap(),
+            "a \t\u{a0}\u{2028}\u{3000}b\u{200b}"
+        ),
+        [(1, 11)]
+    );
     assert_eq!(spans(&Regex::new(r"\W+").unwrap(), "é-語"), [(2, 3)]);
-    assert_eq!(spans(&Regex::new(r"\b").unwrap(), "é 語"), [(0, 0), (2, 2), (3, 3), (6, 6)]);
-    assert_eq!(spans(&Regex::new(r"\B").unwrap(), "é 語"), [] as [(usize, usize); 0]);
-    assert_eq!(spans(&Regex::new(r"\<\w").unwrap(), "ab cd"), [(0, 1), (3, 4)]);
-    assert_eq!(spans(&Regex::new(r"\w\>").unwrap(), "ab cd"), [(1, 2), (4, 5)]);
-    assert_eq!(spans(&Regex::new(r"\b{start-half}.").unwrap(), "ab-"), [(0, 1)]);
-    assert_eq!(spans(&Regex::new(r".\b{end-half}").unwrap(), "ab-"), [(1, 2), (2, 3)]);
+    assert_eq!(
+        spans(&Regex::new(r"\b").unwrap(), "é 語"),
+        [(0, 0), (2, 2), (3, 3), (6, 6)]
+    );
+    assert_eq!(
+        spans(&Regex::new(r"\B").unwrap(), "é 語"),
+        [] as [(usize, usize); 0]
+    );
+    assert_eq!(
+        spans(&Regex::new(r"\<\w").unwrap(), "ab cd"),
+        [(0, 1), (3, 4)]
+    );
+    assert_eq!(
+        spans(&Regex::new(r"\w\>").unwrap(), "ab cd"),
+        [(1, 2), (4, 5)]
+    );
+    assert_eq!(
+        spans(&Regex::new(r"\b{start-half}.").unwrap(), "ab-"),
+        [(0, 1)]
+    );
+    assert_eq!(
+        spans(&Regex::new(r".\b{end-half}").unwrap(), "ab-"),
+        [(1, 2), (2, 3)]
+    );
     for (c, word, alphabetic, alphanumeric, space) in [
         ('a', true, true, true, false),
         ('_', true, false, false, false),
@@ -281,7 +344,11 @@ fn unicode_classes_by_name() {
             Ok(regex) => regex,
             Err(e) => panic!("{pattern}: {e}"),
         };
-        assert_eq!(spans(&regex, text).as_slice(), *expected, "{pattern} on {text}");
+        assert_eq!(
+            spans(&regex, text).as_slice(),
+            *expected,
+            "{pattern} on {text}"
+        );
     }
     let errors: &[(&str, ErrorKind)] = &[
         (r"\p{NoSuchClass}", ErrorKind::UnicodePropertyNotFound),
@@ -295,7 +362,10 @@ fn unicode_classes_by_name() {
         (r"\p{Emoji}", ErrorKind::UnicodePropertyNotFound),
         (r"\p{scx=Greek}", ErrorKind::UnicodePropertyNotFound),
         (r"\p{Age=6.0}", ErrorKind::UnicodePropertyNotFound),
-        (r"\p{Changes_When_Casemapped}", ErrorKind::UnicodePropertyNotFound),
+        (
+            r"\p{Changes_When_Casemapped}",
+            ErrorKind::UnicodePropertyNotFound,
+        ),
     ];
     for (pattern, kind) in errors {
         match Regex::new(pattern) {
@@ -308,11 +378,32 @@ fn unicode_classes_by_name() {
 #[test]
 fn general_categories() {
     for (c, name) in [
-        ('A', "Lu"), ('a', "Ll"), ('ǅ', "Lt"), ('ʰ', "Lm"), ('語', "Lo"), ('\u{301}', "Mn"),
-        ('7', "Nd"), ('Ⅷ', "Nl"), ('½', "No"), ('_', "Pc"), ('-', "Pd"), ('(', "Ps"),
-        (')', "Pe"), ('!', "Po"), ('+', "Sm"), ('$', "Sc"), ('^', "Sk"), ('©', "So"),
-        (' ', "Zs"), ('\u{2028}', "Zl"), ('\u{2029}', "Zp"), ('\n', "Cc"), ('\u{200D}', "Cf"),
-        ('\u{E000}', "Co"), ('\u{378}', "Cn"), ('\u{10FFFF}', "Cn"),
+        ('A', "Lu"),
+        ('a', "Ll"),
+        ('ǅ', "Lt"),
+        ('ʰ', "Lm"),
+        ('語', "Lo"),
+        ('\u{301}', "Mn"),
+        ('7', "Nd"),
+        ('Ⅷ', "Nl"),
+        ('½', "No"),
+        ('_', "Pc"),
+        ('-', "Pd"),
+        ('(', "Ps"),
+        (')', "Pe"),
+        ('!', "Po"),
+        ('+', "Sm"),
+        ('$', "Sc"),
+        ('^', "Sk"),
+        ('©', "So"),
+        (' ', "Zs"),
+        ('\u{2028}', "Zl"),
+        ('\u{2029}', "Zp"),
+        ('\n', "Cc"),
+        ('\u{200D}', "Cf"),
+        ('\u{E000}', "Co"),
+        ('\u{378}', "Cn"),
+        ('\u{10FFFF}', "Cn"),
     ] {
         assert_eq!(crate::general_category(c), name, "{c:?}");
     }
@@ -344,6 +435,8 @@ fn the_tables_are_well_formed() {
     for (lo, hi, stride, delta) in CASE_FOLD {
         assert!(lo <= hi && (*stride == 1 || *stride == 2) && *delta != 0);
         assert_eq!((hi - lo) % stride, 0);
-        assert!(*lo as i64 + *delta as i64 >= 0 && *hi as i64 + *delta as i64 <= MAX_CODE_POINT as i64);
+        assert!(
+            *lo as i64 + *delta as i64 >= 0 && *hi as i64 + *delta as i64 <= MAX_CODE_POINT as i64
+        );
     }
 }

@@ -6,7 +6,12 @@ use crate::parse::{
 const MAX_BODY: usize = 64;
 
 fn small() -> Limits {
-    Limits { max_request_line: 40, max_header_line: 40, max_headers: 4, max_head_bytes: 120 }
+    Limits {
+        max_request_line: 40,
+        max_header_line: 40,
+        max_headers: 4,
+        max_head_bytes: 120,
+    }
 }
 
 /// What a connection's bytes come to.
@@ -69,7 +74,10 @@ fn one(input: &[u8]) -> Result<Request, ParseError> {
 
 #[test]
 fn a_get_without_a_body() {
-    let r = one(b"GET /mcp?x=1&y HTTP/1.1\r\nHost: localhost:7000\r\nAccept: text/event-stream\r\n\r\n").unwrap();
+    let r = one(
+        b"GET /mcp?x=1&y HTTP/1.1\r\nHost: localhost:7000\r\nAccept: text/event-stream\r\n\r\n",
+    )
+    .unwrap();
     assert_eq!(r.head.method, "GET");
     assert_eq!(r.head.target, "/mcp?x=1&y");
     assert_eq!(r.head.path(), "/mcp");
@@ -160,9 +168,17 @@ fn keep_alive_and_expect() {
     assert!(head("GET / HTTP/1.1\r\nConnection: closed\r\n\r\n").keep_alive());
     assert!(!head("GET / HTTP/1.0\r\n\r\n").keep_alive());
     assert!(head("GET / HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n").keep_alive());
-    assert!(head("POST / HTTP/1.1\r\nExpect: 100-Continue\r\nContent-Length: 0\r\n\r\n").expects_continue());
-    assert!(!head("POST / HTTP/1.1\r\nExpect: other\r\nContent-Length: 0\r\n\r\n").expects_continue());
-    assert!(!head("POST / HTTP/1.0\r\nExpect: 100-continue\r\nContent-Length: 0\r\n\r\n").expects_continue());
+    assert!(
+        head("POST / HTTP/1.1\r\nExpect: 100-Continue\r\nContent-Length: 0\r\n\r\n")
+            .expects_continue()
+    );
+    assert!(
+        !head("POST / HTTP/1.1\r\nExpect: other\r\nContent-Length: 0\r\n\r\n").expects_continue()
+    );
+    assert!(
+        !head("POST / HTTP/1.0\r\nExpect: 100-continue\r\nContent-Length: 0\r\n\r\n")
+            .expects_continue()
+    );
     assert!(!head("GET / HTTP/1.1\r\n\r\n").expects_continue());
 }
 
@@ -186,7 +202,9 @@ fn requests_follow_each_other_on_one_connection() {
         .collect();
     assert_eq!(targets, ["/a", "/b", "/c"]);
     // One at a time through the one-shot function: it says how much it took.
-    let (first, used) = parse_request(input, Limits::standard(), MAX_BODY).unwrap().unwrap();
+    let (first, used) = parse_request(input, Limits::standard(), MAX_BODY)
+        .unwrap()
+        .unwrap();
     assert_eq!(first.body, b"hi");
     assert_eq!(&input[used..used + 6], b"GET /b");
 }
@@ -283,7 +301,11 @@ fn every_refusal() {
     for (input, expected) in refusals() {
         let got = one(input);
         if got != Err(expected) {
-            wrong.push((String::from_utf8_lossy(input).into_owned(), got.err(), expected));
+            wrong.push((
+                String::from_utf8_lossy(input).into_owned(),
+                got.err(),
+                expected,
+            ));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -345,19 +367,34 @@ fn the_limits_of_a_head() {
     let line40 = format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(26));
     assert!(matches!(ok(line40.as_bytes())[0], Out::Request(_)));
     let line41 = format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(27));
-    assert_eq!(ok(line41.as_bytes()), [Out::Refused(ParseError::RequestLineTooLong)]);
+    assert_eq!(
+        ok(line41.as_bytes()),
+        [Out::Refused(ParseError::RequestLineTooLong)]
+    );
     // Too long with no end in sight is refused without waiting for one.
     let endless = "GET /".to_string() + &"a".repeat(37);
     assert_eq!(endless.len(), 42);
-    assert_eq!(ok(endless.as_bytes()), [Out::Refused(ParseError::RequestLineTooLong)]);
-    assert_eq!(ok(&endless.as_bytes()[..41]), [Out::Unfinished(Phase::Head)]);
+    assert_eq!(
+        ok(endless.as_bytes()),
+        [Out::Refused(ParseError::RequestLineTooLong)]
+    );
+    assert_eq!(
+        ok(&endless.as_bytes()[..41]),
+        [Out::Unfinished(Phase::Head)]
+    );
     // A header line of 40 bytes, then of 41.
     let header40 = format!("GET / HTTP/1.1\r\nA: {}\r\n\r\n", "b".repeat(37));
     assert!(matches!(ok(header40.as_bytes())[0], Out::Request(_)));
     let header41 = format!("GET / HTTP/1.1\r\nA: {}\r\n\r\n", "b".repeat(38));
-    assert_eq!(ok(header41.as_bytes()), [Out::Refused(ParseError::HeaderLineTooLong)]);
+    assert_eq!(
+        ok(header41.as_bytes()),
+        [Out::Refused(ParseError::HeaderLineTooLong)]
+    );
     // Four headers, then five.
-    assert!(matches!(ok(b"GET / HTTP/1.1\r\na:1\r\nb:2\r\nc:3\r\nd:4\r\n\r\n")[0], Out::Request(_)));
+    assert!(matches!(
+        ok(b"GET / HTTP/1.1\r\na:1\r\nb:2\r\nc:3\r\nd:4\r\n\r\n")[0],
+        Out::Request(_)
+    ));
     assert_eq!(
         ok(b"GET / HTTP/1.1\r\na:1\r\nb:2\r\nc:3\r\nd:4\r\ne:5\r\n\r\n"),
         [Out::Refused(ParseError::TooManyHeaders)]
@@ -373,10 +410,16 @@ fn the_limits_of_a_head() {
     };
     assert_eq!(head(29).len(), 120);
     assert!(matches!(ok(head(29).as_bytes())[0], Out::Request(_)));
-    assert_eq!(ok(head(30).as_bytes()), [Out::Refused(ParseError::HeadTooLarge)]);
+    assert_eq!(
+        ok(head(30).as_bytes()),
+        [Out::Refused(ParseError::HeadTooLarge)]
+    );
     // Empty lines before a request count against its head.
     let padded = "\r\n".repeat(61);
-    assert_eq!(ok(padded.as_bytes()), [Out::Refused(ParseError::HeadTooLarge)]);
+    assert_eq!(
+        ok(padded.as_bytes()),
+        [Out::Refused(ParseError::HeadTooLarge)]
+    );
     // The head's size is counted afresh for the next request.
     let twice = head(29) + &head(29);
     assert_eq!(ok(twice.as_bytes()).len(), 2);
@@ -386,14 +429,23 @@ fn the_limits_of_a_head() {
 fn a_too_long_line_is_too_long_whatever_else_is_wrong_with_it() {
     let limits = small();
     let bare = format!("GET /{} HTTP/1.1\n", "a".repeat(40));
-    assert_eq!(drive(&[bare.as_bytes()], limits), [Out::Refused(ParseError::RequestLineTooLong)]);
+    assert_eq!(
+        drive(&[bare.as_bytes()], limits),
+        [Out::Refused(ParseError::RequestLineTooLong)]
+    );
     let bad = format!("GET / HTTP/1.1\r\n bad\x00{}\r\n\r\n", "b".repeat(40));
-    assert_eq!(drive(&[bad.as_bytes()], limits), [Out::Refused(ParseError::HeaderLineTooLong)]);
+    assert_eq!(
+        drive(&[bad.as_bytes()], limits),
+        [Out::Refused(ParseError::HeaderLineTooLong)]
+    );
 }
 
 #[test]
 fn the_body_limit_is_exact() {
-    let at = format!("POST / HTTP/1.1\r\nContent-Length: 64\r\n\r\n{}", "x".repeat(64));
+    let at = format!(
+        "POST / HTTP/1.1\r\nContent-Length: 64\r\n\r\n{}",
+        "x".repeat(64)
+    );
     assert_eq!(one(at.as_bytes()).unwrap().body.len(), 64);
     let chunked = format!(
         "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n20\r\n{}\r\n20\r\n{}\r\n0\r\n\r\n",
@@ -435,7 +487,12 @@ fn any_split_in_two_gives_what_one_feed_gives() {
             let whole = drive(&[&sample], limits);
             for cut in 0..=sample.len() {
                 let (a, b) = sample.split_at(cut);
-                assert_eq!(drive(&[a, b], limits), whole, "cut at {cut} of {:?}", String::from_utf8_lossy(&sample));
+                assert_eq!(
+                    drive(&[a, b], limits),
+                    whole,
+                    "cut at {cut} of {:?}",
+                    String::from_utf8_lossy(&sample)
+                );
             }
         }
     }
@@ -447,9 +504,19 @@ fn a_byte_at_a_time_gives_what_one_feed_gives() {
         for sample in samples() {
             let whole = drive(&[&sample], limits);
             let bytes: Vec<&[u8]> = sample.chunks(1).collect();
-            assert_eq!(drive(&bytes, limits), whole, "{:?}", String::from_utf8_lossy(&sample));
+            assert_eq!(
+                drive(&bytes, limits),
+                whole,
+                "{:?}",
+                String::from_utf8_lossy(&sample)
+            );
             let threes: Vec<&[u8]> = sample.chunks(3).collect();
-            assert_eq!(drive(&threes, limits), whole, "{:?}", String::from_utf8_lossy(&sample));
+            assert_eq!(
+                drive(&threes, limits),
+                whole,
+                "{:?}",
+                String::from_utf8_lossy(&sample)
+            );
         }
     }
 }
@@ -470,7 +537,12 @@ fn any_bytes_at_all_are_parsed_or_refused() {
         }
         let whole = drive(&[&input], small());
         let bytes: Vec<&[u8]> = input.chunks(1).collect();
-        assert_eq!(drive(&bytes, small()), whole, "{:?}", String::from_utf8_lossy(&input));
+        assert_eq!(
+            drive(&bytes, small()),
+            whole,
+            "{:?}",
+            String::from_utf8_lossy(&input)
+        );
     }
 }
 
@@ -481,9 +553,18 @@ fn the_pure_pieces() {
         Ok(("POST".to_string(), "/mcp".to_string(), Version::Http11))
     );
     assert_eq!(parse_request_line(b""), Err(ParseError::BadRequestLine));
-    assert_eq!(parse_request_line(b" / HTTP/1.1"), Err(ParseError::BadMethod));
-    assert_eq!(parse_request_line(b"GET  HTTP/1.1"), Err(ParseError::BadTarget));
-    assert_eq!(parse_header_line(b"Name:  value "), Ok(("name".to_string(), b"value".to_vec())));
+    assert_eq!(
+        parse_request_line(b" / HTTP/1.1"),
+        Err(ParseError::BadMethod)
+    );
+    assert_eq!(
+        parse_request_line(b"GET  HTTP/1.1"),
+        Err(ParseError::BadTarget)
+    );
+    assert_eq!(
+        parse_header_line(b"Name:  value "),
+        Ok(("name".to_string(), b"value".to_vec()))
+    );
     assert_eq!(parse_header_line(b""), Err(ParseError::BadHeaderLine));
     assert_eq!(parse_decimal(b"0"), Some(0));
     assert_eq!(parse_decimal(b"18446744073709551615"), Some(u64::MAX));
@@ -492,7 +573,10 @@ fn the_pure_pieces() {
     assert_eq!(parse_decimal(b"1 "), None);
     assert_eq!(parse_chunk_size(b"fF"), Ok(255));
     assert_eq!(parse_chunk_size(b"ffffffffffffffff"), Ok(u64::MAX));
-    assert_eq!(parse_chunk_size(b"10000000000000000"), Err(ParseError::BadChunkSize));
+    assert_eq!(
+        parse_chunk_size(b"10000000000000000"),
+        Err(ParseError::BadChunkSize)
+    );
     assert_eq!(parse_chunk_size(b""), Err(ParseError::BadChunkSize));
     assert_eq!(trim_ows(b" \t a b\t "), b"a b");
     assert_eq!(trim_ows(b" \t "), b"");

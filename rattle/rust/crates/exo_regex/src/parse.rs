@@ -6,8 +6,8 @@
 
 use crate::ast::{
     AssertionKind, Ast, ClassAsciiKind, ClassBracketed, ClassPerl, ClassPerlKind, ClassSetItem,
-    ClassSetNode, ClassSetOpKind, ClassUnicode, ClassUnicodeKind, Flag, FlagItem, Group,
-    GroupKind, Literal, LiteralKind, Repetition, RepetitionKind, Span, flag_state,
+    ClassSetNode, ClassSetOpKind, ClassUnicode, ClassUnicodeKind, Flag, FlagItem, Group, GroupKind,
+    Literal, LiteralKind, Repetition, RepetitionKind, Span, flag_state,
 };
 use crate::error::{Error, ErrorKind};
 use crate::unicode;
@@ -71,7 +71,9 @@ pub fn parse(pattern: &str) -> Result<Ast, Error> {
 /// read; the others take effect in [`crate::lower_with`].
 pub fn parse_with(pattern: &str, config: &Config) -> Result<Ast, Error> {
     if pattern.len() > config.pattern_limit {
-        return Err(Error::limit(ErrorKind::PatternTooLong(config.pattern_limit)));
+        return Err(Error::limit(ErrorKind::PatternTooLong(
+            config.pattern_limit,
+        )));
     }
     let mut chars: Vec<char> = Vec::new();
     let mut offsets: Vec<usize> = Vec::new();
@@ -265,7 +267,12 @@ impl Parser<'_> {
     }
 
     fn error(&self, kind: ErrorKind, start: usize, end: usize) -> Error {
-        Error::new(kind, self.pattern, self.offset_at(start), self.offset_at(end))
+        Error::new(
+            kind,
+            self.pattern,
+            self.offset_at(start),
+            self.offset_at(end),
+        )
     }
 
     /// An error at the current position, of no width.

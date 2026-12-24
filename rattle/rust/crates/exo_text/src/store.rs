@@ -753,10 +753,14 @@ pub(crate) mod tests {
 
         // What a run that was stopped left under the temporary names, open to all.
         #[cfg(unix)]
-        for name in ["CURRENT.tmp".to_string(), format!("{}.tmp", run_file_name(0))] {
+        for name in [
+            "CURRENT.tmp".to_string(),
+            format!("{}.tmp", run_file_name(0)),
+        ] {
             use std::os::unix::fs::PermissionsExt as _;
             std::fs::write(dir.join(&name), b"half").unwrap();
-            std::fs::set_permissions(dir.join(&name), std::fs::Permissions::from_mode(0o644)).unwrap();
+            std::fs::set_permissions(dir.join(&name), std::fs::Permissions::from_mode(0o644))
+                .unwrap();
         }
         let mut a = RunBuilder::new(5);
         a.post(b"x", 1);
@@ -810,7 +814,11 @@ pub(crate) mod tests {
         let file = std::fs::read(dir.join(run_file_name(2))).unwrap();
         let mut only = RunBuilder::new(5);
         only.post(b"y", 2);
-        assert_eq!(file, only.encode().unwrap(), "the merge is the canonical run");
+        assert_eq!(
+            file,
+            only.encode().unwrap(),
+            "the merge is the canonical run"
+        );
         // Merging a single clean run writes nothing.
         again.merge().unwrap();
         assert_eq!(again.run_count(), 1);
@@ -821,10 +829,7 @@ pub(crate) mod tests {
         std::fs::write(dir.join(run_file_name(2)), &file[..file.len() - 1]).unwrap();
         assert!(again.stack().is_err());
         std::fs::write(dir.join("CURRENT"), b"junk").unwrap();
-        assert!(matches!(
-            RunDir::open(&dir, 5),
-            Err(StoreError::BadCurrent)
-        ));
+        assert!(matches!(RunDir::open(&dir, 5), Err(StoreError::BadCurrent)));
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(RunDir::open(&dir, 5).unwrap().stack().unwrap().is_empty());
     }

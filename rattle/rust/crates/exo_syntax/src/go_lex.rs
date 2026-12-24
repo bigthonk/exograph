@@ -5,7 +5,7 @@
 //! `continue`, `fallthrough` and `return`, `++`, `--`, or a closer. Those ends are
 //! tokens here ([`Kind::Semi`], of no length), as a written `;` is.
 
-use crate::brace::{block_comment, line_comment, pair_brackets, Kind, Lexed};
+use crate::brace::{Kind, Lexed, block_comment, line_comment, pair_brackets};
 use crate::text::{at, is_name_byte, is_name_start};
 
 pub(crate) fn lex(src: &[u8]) -> Lexed {

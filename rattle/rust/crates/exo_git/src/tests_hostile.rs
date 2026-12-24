@@ -35,6 +35,100 @@ fn embedded(tag: &str) -> TempDir {
     tmp
 }
 
+/// A tag that moves leaves `packed-refs` as long as it was, and a tool that copies a
+/// mirror gives it the time it had. An open repository sees the move all the same, also
+/// when the system gives the file the very stamp it had: two writes in one tick.
+#[test]
+fn a_packed_ref_that_moved_is_seen_when_the_file_keeps_its_length_and_time() {
+    let tmp = embedded("packed-stamp");
+    let path = tmp.0.join("packed-refs");
+    let mut repo = Repo::open(&tmp.0).unwrap();
+    let tag = |repo: &mut Repo| repo.read_ref("refs/tags/v1").unwrap();
+    let id = |digit: char| {
+        Some(RefValue::Direct(
+            Oid::from_hex(&digit.to_string().repeat(40)).unwrap(),
+        ))
+    };
+    let was = "21505f082884c309fef63152ec6ab4d01c126c98";
+    // Ahead of the clock, so that the stamp is not settled however long the test takes.
+    let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(ahead)
+        .unwrap();
+    let time = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let edit = |digit: char| {
+        let text = git_bytes::PACKED_REFS.replace(was, &digit.to_string().repeat(40));
+        assert_eq!(text.len(), git_bytes::PACKED_REFS.len());
+        std::fs::write(&path, text).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        assert_eq!(meta.modified().unwrap(), time);
+        FileStamp::of(&meta)
+    };
+
+    assert_eq!(
+        tag(&mut repo),
+        Some(RefValue::Direct(Oid::from_hex(was).unwrap()))
+    );
+    edit('1');
+    assert_eq!(tag(&mut repo), id('1'));
+    // The next write lands in the same tick.
+    let stamp = edit('2');
+    repo.packed.as_mut().unwrap().stamp = stamp;
+    assert_eq!(tag(&mut repo), id('2'));
+    // Nothing is held once the stamp answers for the bytes, and nothing is read again.
+    repo.packed.as_mut().unwrap().unsettled = None;
+    let stamp = edit('3');
+    repo.packed.as_mut().unwrap().stamp = stamp;
+    assert_eq!(tag(&mut repo), id('2'), "the file was read again");
+    // Another file in its place is told by its inode, whatever the times.
+    std::fs::rename(&path, tmp.0.join("aside")).unwrap();
+    edit('4');
+    assert_eq!(tag(&mut repo), id('4'));
+    // A time that lies ahead of the clock is waited for no longer than `OWN_WAIT_SECONDS`.
+    for waited in [0, OWN_WAIT_SECONDS] {
+        assert!(repo.packed.as_ref().unwrap().unsettled.is_some());
+        let since = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(waited))
+            .unwrap();
+        repo.packed.as_mut().unwrap().since = since;
+        assert_eq!(tag(&mut repo), id('4'));
+    }
+    assert!(repo.packed.as_ref().unwrap().unsettled.is_none());
+}
+
+/// A stamp answers for the bytes only when both times are whole seconds old.
+#[test]
+fn a_stamp_is_settled_once_its_times_are_old() {
+    let stamp = |modified: i64, changed: i64| FileStamp {
+        len: 1,
+        modified: (modified, 999_999_999),
+        changed: (changed, 0),
+        device: 1,
+        inode: 1,
+    };
+    for (modified, changed, now, settled) in [
+        (100, 100, 100 + SETTLE_SECONDS, false),
+        (100, 100, 101 + SETTLE_SECONDS, true),
+        // A time put back, and one that lies ahead of the clock.
+        (5, 100, 100 + SETTLE_SECONDS, false),
+        (900, 100, 200, false),
+        // No clock to compare with.
+        (100, 100, i64::MIN, false),
+        (i64::MAX, 0, i64::MAX, false),
+    ] {
+        assert_eq!(
+            stamp(modified, changed).is_settled(now),
+            settled,
+            "{modified} {changed} {now}"
+        );
+    }
+}
+
 #[test]
 fn the_embedded_pack_reads_from_disk_without_git() {
     let tmp = embedded("embedded");

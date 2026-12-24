@@ -953,7 +953,9 @@ pub(crate) mod tests {
         let mut entries: BTreeMap<Vec<u8>, Vec<u64>> = BTreeMap::new();
         if !ids.is_empty() {
             for _ in 0..rng.below(12) {
-                let key: Vec<u8> = (0..rng.below(4)).map(|_| b"ab\0\xff"[rng.below(4)]).collect();
+                let key: Vec<u8> = (0..rng.below(4))
+                    .map(|_| b"ab\0\xff"[rng.below(4)])
+                    .collect();
                 let mut posted: Vec<u64> = (0..1 + rng.below(5))
                     .map(|_| ids[rng.below(ids.len())])
                     .collect();

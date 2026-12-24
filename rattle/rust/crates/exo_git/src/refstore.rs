@@ -1,12 +1,14 @@
 //! Refs on disk: `HEAD`, loose refs under `refs/`, and `packed-refs`.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use crate::error::{Error, Result};
 use crate::id::Oid;
 use crate::io::{io_error, read_file};
 use crate::refs::{RefValue, is_safe_ref_name, parse_packed_refs, parse_ref_file, ref_candidates};
 use crate::repo::{PackedCache, Repo};
+use crate::stamp::{FileStamp, clock_seconds, has_waited};
 
 /// The largest loose ref file read. `FETCH_HEAD` holds a line per fetched ref.
 const MAX_REF_FILE: u64 = 4 * 1024 * 1024;
@@ -22,31 +24,43 @@ pub enum Head {
 }
 
 impl Repo {
-    /// Parses `packed-refs` again when the file's length or time changed.
+    /// Parses `packed-refs` again when the file may have changed: a ref that moved
+    /// leaves its length as it was, and a mirror can be copied with its times.
     fn load_packed(&mut self) -> Result<()> {
         let path = self.git_dir.join("packed-refs");
-        let (len, modified) = match std::fs::metadata(&path) {
-            Ok(m) => (m.len(), m.modified().ok()),
+        let (began, now) = (Instant::now(), clock_seconds());
+        let stamp = match std::fs::metadata(&path) {
+            Ok(m) => FileStamp::of(&m),
             Err(_) => {
                 self.packed = None;
                 return Ok(());
             }
         };
-        if let Some(cache) = &self.packed
-            && cache.len == len
-            && cache.modified == modified
-            && modified.is_some()
+        let mut since = Instant::now();
+        let mut held = None;
+        if let Some(cache) = self.packed.take()
+            && cache.stamp == stamp
         {
-            return Ok(());
+            if cache.unsettled.is_none() {
+                self.packed = Some(cache);
+                return Ok(());
+            }
+            since = cache.since;
+            held = Some(cache);
         }
-        self.packed = None;
         let Some(data) = read_file(&path, self.limits.max_packed_refs_bytes)? else {
             return Ok(());
         };
-        let refs = parse_packed_refs(&data)?;
+        let refs = match held {
+            Some(cache) if cache.unsettled.as_ref() == Some(&data) => cache.refs,
+            _ => parse_packed_refs(&data)?,
+        };
+        let settled = stamp.is_settled(now) || has_waited(since, began);
+        let unsettled = if settled { None } else { Some(data) };
         self.packed = Some(PackedCache {
-            len,
-            modified,
+            stamp,
+            unsettled,
+            since,
             refs,
         });
         Ok(())

@@ -21,8 +21,13 @@ use crate::rules;
 use crate::schema::Catalog;
 
 /// The protocol versions the server speaks, oldest first.
-pub const SUPPORTED_VERSIONS: [&str; 5] =
-    ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"];
+pub const SUPPORTED_VERSIONS: [&str; 5] = [
+    "2024-11-05",
+    "2025-03-26",
+    "2025-06-18",
+    "2025-11-25",
+    "2026-07-28",
+];
 /// The first version without an `initialize` handshake: every request carries the
 /// version, the client's capabilities and its name in `_meta`.
 pub const NO_INITIALIZE: &str = "2026-07-28";
@@ -43,7 +48,10 @@ pub struct ServerInfo {
 
 impl ServerInfo {
     pub fn new(name: &str, version: &str) -> ServerInfo {
-        ServerInfo { name: name.to_string(), version: version.to_string() }
+        ServerInfo {
+            name: name.to_string(),
+            version: version.to_string(),
+        }
     }
 }
 
@@ -103,21 +111,45 @@ pub trait Tools {
     /// Wait for shared HTTP capacity after obtaining the session turn. An explicit
     /// cancellation can still withdraw the call until it is admitted.
     fn with_http_admission(
-        &mut self, _name: &str, cancelled: &std::sync::atomic::AtomicBool,
+        &mut self,
+        _name: &str,
+        cancelled: &std::sync::atomic::AtomicBool,
         run: impl FnOnce(&mut Self) -> Outgoing,
-    ) -> Option<Outgoing> where Self: Sized {
-        if cancelled.load(std::sync::atomic::Ordering::Acquire) { None } else { Some(run(self)) }
+    ) -> Option<Outgoing>
+    where
+        Self: Sized,
+    {
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            None
+        } else {
+            Some(run(self))
+        }
     }
 
     /// Run the entire operation, including validation and outcome recording.
-    fn dispatch(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult
-    where Self: Sized {
+    fn dispatch(
+        &mut self,
+        name: &str,
+        args: &Map,
+        caller: Option<&Caller>,
+        context: &CallContext<'_>,
+    ) -> ToolResult
+    where
+        Self: Sized,
+    {
         run_admitted(self, name, args, caller, context)
     }
 
     /// Observe the final outcome, including unknown names and invalid arguments.
-    fn completed(&self, _name: &str, _who: Option<&Caller>, _context: &CallContext<'_>,
-                 _result: &ToolResult, _elapsed: std::time::Duration) {}
+    fn completed(
+        &self,
+        _name: &str,
+        _who: Option<&Caller>,
+        _context: &CallContext<'_>,
+        _result: &ToolResult,
+        _elapsed: std::time::Duration,
+    ) {
+    }
 
     /// Runs one tool. `name` is a tool of the catalog; `args` passed the tool's schema
     /// and rules and has every default filled in. `caller` is who the transport says
@@ -125,7 +157,13 @@ pub trait Tools {
     ///
     /// Must not panic: a panic ends the process. Every failure is a [`ToolError`]. The
     /// answer is printed with its keys sorted, as the reference prints it.
-    fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult;
+    fn call(
+        &mut self,
+        name: &str,
+        args: &Map,
+        caller: Option<&Caller>,
+        context: &CallContext<'_>,
+    ) -> ToolResult;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,7 +192,13 @@ pub struct Session {
 impl Session {
     /// A session that has seen no message.
     pub fn new(server: ServerInfo) -> Session {
-        Session { phase: Phase::Start, inline: false, peer_version: None, client: None, server }
+        Session {
+            phase: Phase::Start,
+            inline: false,
+            peer_version: None,
+            client: None,
+            server,
+        }
     }
 
     /// A session that is open without a handshake, under `version`: what one request
@@ -202,14 +246,23 @@ pub struct Step {
 }
 
 /// Handles one message of a session.
-pub fn handle<T: Tools>(state: Session, message: Incoming, caller: Option<&Caller>, tools: &mut T) -> Step {
+pub fn handle<T: Tools>(
+    state: Session,
+    message: Incoming,
+    caller: Option<&Caller>,
+    tools: &mut T,
+) -> Step {
     match begin(state, message, tools.catalog()) {
         Begun::Done(step) => step,
         Begun::Call(state, call) => {
             let mut state = state;
             let client = call.announce(&mut state);
             let out = call.run(client.as_ref(), caller, tools);
-            Step { state, out: vec![out], fatal: None }
+            Step {
+                state,
+                out: vec![out],
+                fatal: None,
+            }
         }
     }
 }
@@ -247,19 +300,33 @@ impl ToolCall {
     }
 
     /// Validates and runs the call ([`run_tool`]); the answer to the request.
-    pub fn run<T: Tools>(&self, client: Option<&ClientInfo>, caller: Option<&Caller>, tools: &mut T) -> Outgoing {
+    pub fn run<T: Tools>(
+        &self,
+        client: Option<&ClientInfo>,
+        caller: Option<&Caller>,
+        tools: &mut T,
+    ) -> Outgoing {
         let context = CallContext {
             given: &self.arguments,
             client,
             protocol_version: self.version.as_deref(),
             request_id: &self.id,
         };
-        self.answer(run_tool(tools, &self.name, &self.arguments, caller, &context))
+        self.answer(run_tool(
+            tools,
+            &self.name,
+            &self.arguments,
+            caller,
+            &context,
+        ))
     }
 
     /// The answer to the request when the call ended with `outcome`.
     pub fn answer(&self, outcome: ToolResult) -> Outgoing {
-        Outgoing::Result { id: self.id.clone(), result: tool_result(outcome, self.modern) }
+        Outgoing::Result {
+            id: self.id.clone(),
+            result: tool_result(outcome, self.modern),
+        }
     }
 }
 
@@ -272,7 +339,11 @@ enum Reply {
 impl Reply {
     fn begun(self, state: Session) -> Begun {
         match self {
-            Reply::Out(out) => Begun::Done(Step { state, out: vec![out], fatal: None }),
+            Reply::Out(out) => Begun::Done(Step {
+                state,
+                out: vec![out],
+                fatal: None,
+            }),
             Reply::Call(call) => Begun::Call(state, call),
         }
     }
@@ -283,7 +354,11 @@ impl Reply {
 pub fn begin(state: Session, message: Incoming, catalog: &Catalog) -> Begun {
     let mut state = state;
     match state.phase {
-        Phase::Failed => Begun::Done(Step { state, out: Vec::new(), fatal: None }),
+        Phase::Failed => Begun::Done(Step {
+            state,
+            out: Vec::new(),
+            fatal: None,
+        }),
         Phase::Start => match message {
             Incoming::Request(request) => {
                 let reply = start(&mut state, &request, catalog);
@@ -317,7 +392,11 @@ pub fn begin(state: Session, message: Incoming, catalog: &Catalog) -> Begun {
             // is read, so there is never one left to cancel). It makes no request, so a
             // response answers nothing.
             Incoming::Notification(_) | Incoming::Response { .. } | Incoming::Error { .. } => {
-                Begun::Done(Step { state, out: Vec::new(), fatal: None })
+                Begun::Done(Step {
+                    state,
+                    out: Vec::new(),
+                    fatal: None,
+                })
             }
         },
     }
@@ -343,7 +422,10 @@ pub fn cancels(message: &Incoming) -> Option<RequestId> {
 /// A request before the session is open.
 fn start(state: &mut Session, request: &Request, catalog: &Catalog) -> Reply {
     if request.method == "ping" {
-        return Reply::Out(Outgoing::Result { id: request.id.clone(), result: Value::Object(Map::new()) });
+        return Reply::Out(Outgoing::Result {
+            id: request.id.clone(),
+            result: Value::Object(Map::new()),
+        });
     }
     if initialize_params(request).is_some() {
         state.phase = Phase::Open;
@@ -353,14 +435,20 @@ fn start(state: &mut Session, request: &Request, catalog: &Catalog) -> Reply {
     let requested = match (meta_version(&request.meta), missing.is_empty()) {
         (Some(version), true) => version,
         _ => {
-            return Reply::Out(Outgoing::Error { id: Some(request.id.clone()), error: missing_meta_error(&missing) });
+            return Reply::Out(Outgoing::Error {
+                id: Some(request.id.clone()),
+                error: missing_meta_error(&missing),
+            });
         }
     };
     if is_discover(request) {
         return dispatch(state, request, catalog, false);
     }
     if !SUPPORTED_VERSIONS.contains(&requested) {
-        return Reply::Out(Outgoing::Error { id: Some(request.id.clone()), error: unsupported_version(requested) });
+        return Reply::Out(Outgoing::Error {
+            id: Some(request.id.clone()),
+            error: unsupported_version(requested),
+        });
     }
     state.phase = Phase::Open;
     state.inline = true;
@@ -401,7 +489,10 @@ fn dispatch(state: &mut Session, request: &Request, catalog: &Catalog, opening: 
         if needs_meta {
             let missing = missing_meta(&request.meta);
             if !missing.is_empty() {
-                return Reply::Out(Outgoing::Error { id: Some(id), error: missing_meta_error(&missing) });
+                return Reply::Out(Outgoing::Error {
+                    id: Some(id),
+                    error: missing_meta_error(&missing),
+                });
             }
         }
     }
@@ -409,7 +500,11 @@ fn dispatch(state: &mut Session, request: &Request, catalog: &Catalog, opening: 
 
     if let Some(params) = initialize {
         let negotiated = negotiate(&params.version);
-        state.peer_version = Some(if opening { negotiated.to_string() } else { params.version });
+        state.peer_version = Some(if opening {
+            negotiated.to_string()
+        } else {
+            params.version
+        });
         state.client = Some(params.client);
         let result = ObjectBuilder::new()
             .field("protocolVersion", negotiated)
@@ -423,7 +518,9 @@ fn dispatch(state: &mut Session, request: &Request, catalog: &Catalog, opening: 
         for version in SUPPORTED_VERSIONS {
             versions.push(Value::from(version));
         }
-        let meta = ObjectBuilder::new().field(META_SERVER_INFO, server_info(&state.server)).build();
+        let meta = ObjectBuilder::new()
+            .field(META_SERVER_INFO, server_info(&state.server))
+            .build();
         let result = ObjectBuilder::new()
             .field("resultType", "complete")
             .field("supportedVersions", Value::Array(versions))
@@ -437,9 +534,15 @@ fn dispatch(state: &mut Session, request: &Request, catalog: &Catalog, opening: 
     let out = match request.method.as_str() {
         "ping" => {
             if legacy {
-                Outgoing::Result { id, result: Value::Object(Map::new()) }
+                Outgoing::Result {
+                    id,
+                    result: Value::Object(Map::new()),
+                }
             } else {
-                Outgoing::Error { id: Some(id), error: RpcError::method_not_found("ping") }
+                Outgoing::Error {
+                    id: Some(id),
+                    error: RpcError::method_not_found("ping"),
+                }
             }
         }
         "tools/list" => {
@@ -485,7 +588,10 @@ fn dispatch(state: &mut Session, request: &Request, catalog: &Catalog, opening: 
             };
             Outgoing::Result { id, result }
         }
-        method => Outgoing::Error { id: Some(id), error: RpcError::method_not_found(method) },
+        method => Outgoing::Error {
+            id: Some(id),
+            error: RpcError::method_not_found(method),
+        },
     };
     Reply::Out(out)
 }
@@ -504,7 +610,11 @@ pub fn run_tool<T: Tools>(
 
 /// Validate, run and record a call after session admission.
 pub fn run_admitted<T: Tools>(
-    tools: &mut T, name: &str, arguments: &Map, caller: Option<&Caller>, context: &CallContext<'_>,
+    tools: &mut T,
+    name: &str,
+    arguments: &Map,
+    caller: Option<&Caller>,
+    context: &CallContext<'_>,
 ) -> ToolResult {
     let started = std::time::Instant::now();
     let result = validated_call(tools, name, arguments, caller, context);
@@ -513,7 +623,11 @@ pub fn run_admitted<T: Tools>(
 }
 
 fn validated_call<T: Tools>(
-    tools: &mut T, name: &str, arguments: &Map, caller: Option<&Caller>, context: &CallContext<'_>,
+    tools: &mut T,
+    name: &str,
+    arguments: &Map,
+    caller: Option<&Caller>,
+    context: &CallContext<'_>,
 ) -> ToolResult {
     let validated = {
         let catalog = tools.catalog();
@@ -525,7 +639,10 @@ fn validated_call<T: Tools>(
                 }
                 names.push_str(&def.name);
             }
-            return Err(ToolError::invalid("tool", &format!("no tool named {name:?}; the tools are {names}")));
+            return Err(ToolError::invalid(
+                "tool",
+                &format!("no tool named {name:?}; the tools are {names}"),
+            ));
         }
         catalog.validate_arguments(name, &Value::Object(arguments.clone()))?
     };
@@ -559,19 +676,30 @@ pub fn tool_result(outcome: ToolResult, modern: bool) -> Value {
 fn text_content(body: &Value, sorted: bool) -> Value {
     let text = exo_json::to_string(body);
     let block = if sorted {
-        ObjectBuilder::new().field("text", text).field("type", "text").build()
+        ObjectBuilder::new()
+            .field("text", text)
+            .field("type", "text")
+            .build()
     } else {
-        ObjectBuilder::new().field("type", "text").field("text", text).build()
+        ObjectBuilder::new()
+            .field("type", "text")
+            .field("text", text)
+            .build()
     };
     Value::Array(vec![block])
 }
 
 fn capabilities() -> Value {
-    ObjectBuilder::new().field("tools", Value::Object(Map::new())).build()
+    ObjectBuilder::new()
+        .field("tools", Value::Object(Map::new()))
+        .build()
 }
 
 fn server_info(server: &ServerInfo) -> Value {
-    ObjectBuilder::new().field("name", server.name.as_str()).field("version", server.version.as_str()).build()
+    ObjectBuilder::new()
+        .field("name", server.name.as_str())
+        .field("version", server.version.as_str())
+        .build()
 }
 
 /// The version `initialize` answers: the client's when the server speaks it and it has
@@ -594,18 +722,28 @@ pub fn unsupported_version(requested: &str) -> RpcError {
         code: UNSUPPORTED_PROTOCOL_VERSION,
         message: "Unsupported protocol version".to_string(),
         data: Some(
-            ObjectBuilder::new().field("requested", requested).field("supported", Value::Array(supported)).build(),
+            ObjectBuilder::new()
+                .field("requested", requested)
+                .field("supported", Value::Array(supported))
+                .build(),
         ),
     }
 }
 
 /// The message of rmcp's "missing metadata" error, without a prefix.
 pub fn missing_meta_message(missing: &[&str]) -> String {
-    format!("request _meta is missing or has malformed required fields: {}", missing.join(", "))
+    format!(
+        "request _meta is missing or has malformed required fields: {}",
+        missing.join(", ")
+    )
 }
 
 fn missing_meta_error(missing: &[&str]) -> RpcError {
-    RpcError { code: INVALID_PARAMS, message: missing_meta_message(missing), data: None }
+    RpcError {
+        code: INVALID_PARAMS,
+        message: missing_meta_message(missing),
+        data: None,
+    }
 }
 
 /// `_meta`'s protocol version, when it is a string.
@@ -723,7 +861,10 @@ pub fn malformed_call(request: &Request) -> ToolError {
         None | Some(Value::Null) | Some(Value::Object(_)) => {
             ToolError::invalid("arguments", "the request could not be read as a tool call")
         }
-        Some(_) => ToolError::invalid("arguments", "arguments must be a JSON object of the tool's parameters"),
+        Some(_) => ToolError::invalid(
+            "arguments",
+            "arguments must be a JSON object of the tool's parameters",
+        ),
     }
 }
 
@@ -757,7 +898,10 @@ fn roots_ok(value: &Value) -> bool {
 
 fn sampling_ok(value: &Value) -> bool {
     match value.as_object() {
-        Some(map) => opt_is(map.get("tools"), Value::is_object) && opt_is(map.get("context"), Value::is_object),
+        Some(map) => {
+            opt_is(map.get("tools"), Value::is_object)
+                && opt_is(map.get("context"), Value::is_object)
+        }
         None => false,
     }
 }
@@ -801,7 +945,9 @@ fn icon_ok(value: &Value) -> bool {
         None | Some(Value::Null) => true,
         Some(theme) => matches!(theme.as_str(), Some("light") | Some("dark")),
     };
-    src && theme && opt_is(map.get("mimeType"), Value::is_string) && opt_is(map.get("sizes"), is_string_list)
+    src && theme
+        && opt_is(map.get("mimeType"), Value::is_string)
+        && opt_is(map.get("sizes"), is_string_list)
 }
 
 fn icons_ok(value: &Value) -> bool {
@@ -824,5 +970,8 @@ pub fn client_info(value: &Value) -> Option<ClientInfo> {
     if !rest {
         return None;
     }
-    Some(ClientInfo { name: name.to_string(), version: version.to_string() })
+    Some(ClientInfo {
+        name: name.to_string(),
+        version: version.to_string(),
+    })
 }

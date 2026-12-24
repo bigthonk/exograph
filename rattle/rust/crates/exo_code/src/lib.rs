@@ -41,8 +41,8 @@ mod tests;
 pub use codec::{CacheError, FORMAT_VERSION, RULES_VERSION, decode_record, encode_record};
 pub use detect::{
     Lang, ManifestKind, READS_DEV_REQUIREMENTS, READS_NOTHING_MORE, READS_OPENAPI_JSON,
-    READS_OPENAPI_YAML, READS_PROTO, Recipe, basename, detect_lang, extension_lang,
-    path_reading, recipe, shebang_lang,
+    READS_OPENAPI_YAML, READS_PROTO, Recipe, basename, detect_lang, extension_lang, path_reading,
+    recipe, shebang_lang,
 };
 pub use index::{
     BlobSource, Indexed, Inputs, Listed, MemCache, NoCache, RecordCache, RunError, RunStats,
@@ -55,4 +55,4 @@ pub use record::{
 pub use repo::{Error, Listing, RepoIndex, index_commit, index_repo, listing_of, update_repo};
 pub use report::{LangCount, Summary, summary};
 pub use store::CacheDir;
-pub use xedge::{RepoFacts, ROUTE_PROVIDER_CAP, XEdge, derive as derive_xedges, package_key};
+pub use xedge::{ROUTE_PROVIDER_CAP, RepoFacts, XEdge, derive as derive_xedges, package_key};

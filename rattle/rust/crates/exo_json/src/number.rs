@@ -22,7 +22,9 @@ impl Number {
     /// A float as a number, or `None` for a NaN or an infinity, which JSON can't write.
     pub fn from_f64(value: f64) -> Option<Number> {
         if value.is_finite() {
-            Some(Number { repr: Repr::Float(value) })
+            Some(Number {
+                repr: Repr::Float(value),
+            })
         } else {
             None
         }
@@ -32,10 +34,14 @@ impl Number {
     /// a `u64`. `-0` is the float `-0.0`, as in `serde_json`.
     pub(crate) fn from_parts(negative: bool, magnitude: u64) -> Option<Number> {
         if !negative {
-            return Some(Number { repr: Repr::Pos(magnitude) });
+            return Some(Number {
+                repr: Repr::Pos(magnitude),
+            });
         }
         if magnitude == 0 {
-            return Some(Number { repr: Repr::Float(-0.0) });
+            return Some(Number {
+                repr: Repr::Float(-0.0),
+            });
         }
         0i64.checked_sub_unsigned(magnitude).map(|value| Number {
             repr: Repr::Neg(value),
@@ -110,15 +116,21 @@ impl fmt::Display for Number {
 
 impl From<u64> for Number {
     fn from(value: u64) -> Number {
-        Number { repr: Repr::Pos(value) }
+        Number {
+            repr: Repr::Pos(value),
+        }
     }
 }
 
 impl From<i64> for Number {
     fn from(value: i64) -> Number {
         match u64::try_from(value) {
-            Ok(positive) => Number { repr: Repr::Pos(positive) },
-            Err(_) => Number { repr: Repr::Neg(value) },
+            Ok(positive) => Number {
+                repr: Repr::Pos(positive),
+            },
+            Err(_) => Number {
+                repr: Repr::Neg(value),
+            },
         }
     }
 }
@@ -138,6 +150,8 @@ impl From<i32> for Number {
 impl From<usize> for Number {
     fn from(value: usize) -> Number {
         // A usize is at most 64 bits on every target Rattle has.
-        Number { repr: Repr::Pos(value as u64) }
+        Number {
+            repr: Repr::Pos(value as u64),
+        }
     }
 }

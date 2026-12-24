@@ -13,7 +13,10 @@ pub enum Node {
     /// A leading run of whole segments of at least one repository id.
     Group(String),
     /// A repository, and a directory inside it (`""` for the repository itself).
-    Repo { repo: String, dir: String },
+    Repo {
+        repo: String,
+        dir: String,
+    },
 }
 
 impl Node {
@@ -40,7 +43,10 @@ impl Node {
         }
         if let Some(repo) = repo {
             let dir = below(node, repo).unwrap_or_default();
-            return Ok(Node::Repo { repo: repo.to_string(), dir: dir.to_string() });
+            return Ok(Node::Repo {
+                repo: repo.to_string(),
+                dir: dir.to_string(),
+            });
         }
         for r in &config.repos {
             if let Some(rest) = below(&r.id, node) {
@@ -75,7 +81,11 @@ fn below<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
         Some(rest) => rest,
         None => return None,
     };
-    if rest.is_empty() { Some(rest) } else { rest.strip_prefix('/') }
+    if rest.is_empty() {
+        Some(rest)
+    } else {
+        rest.strip_prefix('/')
+    }
 }
 
 /// A caller's text as an error message quotes it: at most 200 bytes of it.
@@ -139,7 +149,11 @@ pub fn group_children(
             None => rest,
         };
         let step = join(prefix, segment);
-        let (node, kind) = if config.repo(&step).is_some() { (id.clone(), "repo") } else { (step, "group") };
+        let (node, kind) = if config.repo(&step).is_some() {
+            (id.clone(), "repo")
+        } else {
+            (step, "group")
+        };
         let child = children.entry(node).or_insert((kind, 0, 0));
         child.1 = child.1.saturating_add(*files);
         child.2 = child.2.saturating_add(*bytes);
