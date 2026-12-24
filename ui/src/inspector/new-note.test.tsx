@@ -16,6 +16,7 @@ import { SessionProvider } from '../app/session';
 import type { ComposerProps } from '../provenance';
 import {
   ADA,
+  CHECKSUM,
   LINES,
   NOTE,
   NOTE_READ,
@@ -27,7 +28,13 @@ import {
 import { WRITER } from '../compose/testing';
 import { SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
-import { REASON_AS_OF, REASON_NO_VAULT, REASON_NOT_A_PERSON, REASON_READ_ONLY } from './gate';
+import {
+  REASON_AS_OF,
+  REASON_NO_VAULT,
+  REASON_NOT_A_PERSON,
+  REASON_READ_ONLY,
+  REASON_SOURCE,
+} from './gate';
 import { setViewportWidth } from './viewport';
 
 const asked = vi.hoisted(() => ({ requests: [] as ComposerProps['request'][] }));
@@ -355,5 +362,82 @@ describe('the palette’s New observation and New note', () => {
     await runInPalette(user, 'New observation');
     await screen.findByRole('dialog', { name: 'Stand-in composer' });
     expect(params(router)).toEqual({ compose: 'new' });
+  });
+});
+
+// The server refuses every write under sources/, in a vault the person writes too.
+describe('New observation on a source', () => {
+  const SOURCE = 'sources/mynotes/garden.md';
+  const AT = { vault: VAULT, note: SOURCE };
+
+  beforeEach(() => {
+    setViewportWidth(1280);
+    asked.requests = [];
+  });
+
+  /** The source open in the Inspector, and its New observation button. */
+  async function open(more: Record<string, string> = {}) {
+    const read: ReadResult = {
+      loc: { vault: VAULT, note: SOURCE, checksum: CHECKSUM },
+      text: '# Garden\n\nTomatoes go in the south bed.\n',
+      truncated: false,
+    };
+    const { router } = setup(
+      `/inspect?${new URLSearchParams({ ...AT, ...more }).toString()}`,
+      WRITER,
+      () => read,
+    );
+    await screen.findByRole('region', { name: 'Text of the note' });
+    return { router, button: screen.getByRole('button', { name: /^New observation/ }) };
+  }
+
+  function expectNoComposer(router: ReturnType<typeof setup>['router']) {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(asked.requests).toEqual([]);
+    expect(params(router)).toEqual(AT);
+  }
+
+  it('is off on the button, which says why', async () => {
+    const user = userEvent.setup();
+    const { router, button } = await open();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveAccessibleDescription(REASON_SOURCE);
+    expect(screen.getByText(REASON_SOURCE)).toBeVisible();
+    await user.click(button);
+    expectNoComposer(router);
+  });
+
+  it('is not opened with n', async () => {
+    const user = userEvent.setup();
+    const { router } = await open();
+    await user.keyboard('n');
+    expectNoComposer(router);
+  });
+
+  it('is not opened from the palette, which says why', async () => {
+    const user = userEvent.setup();
+    const { router } = await open();
+    await runInPalette(user, 'New observation');
+    const region = document.querySelector('[aria-live="polite"].sr-only');
+    await waitFor(() => expect(region).toHaveTextContent(REASON_SOURCE));
+    expectNoComposer(router);
+  });
+
+  it.each([
+    ['its path', SOURCE],
+    ['its title', 'Garden'],
+  ])('is not opened by an address that asks for it by %s', async (_name, note) => {
+    await open({ note, compose: 'new' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(asked.requests).toEqual([]);
+  });
+
+  it('leaves New note, which names its own note, as it is', async () => {
+    const user = userEvent.setup();
+    const { router } = await open();
+    await runInPalette(user, 'New note');
+    await screen.findByRole('dialog', { name: 'Stand-in composer' });
+    expect(params(router)).toEqual({ compose: 'new' });
+    expect(asked.requests[0]).toMatchObject({ kind: 'new', note: '' });
   });
 });
