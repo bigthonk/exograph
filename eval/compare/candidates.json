@@ -309,7 +309,7 @@
    ]
   },
   {
-   "name": "Letta server, V1",
+   "name": "Letta V1 server 0.16.8 (retired), archival memory",
    "group": "Memory tool",
    "decision": "included",
    "status": "adapter ready, not scored",
@@ -319,7 +319,7 @@
    "reset": "`seed_letta.py --reset` deletes the agents and archives of the run and no others. Nothing is written while questions are asked",
    "tasks": "Memory questions. No code, history or read-set",
    "cost": "4 to 21 USD for the questions (from the runs of four memory tools). Set-up is free with a local embedding model",
-   "why": "Retired: its README calls it \"the retired Letta V1 API server\" and sends active projects to Letta Code. Its archival memory can still be searched directly by the same agent as every other tool, with no model inside, so a result is one of a retired product and has to say so",
+   "why": "Retired: its README calls it \"the retired Letta V1 API server\" and sends active projects to Letta Code. Its archival memory can still be searched directly by the same agent as every other tool, without calling Letta's language model, so a result is one of a retired product and has to say so. Its search does use an embedding model, which can run locally",
    "sources": [
     "eval/compare/system_letta.py",
     "docs/landscape/tools/letta-eligibility.md",

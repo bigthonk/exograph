@@ -92,8 +92,10 @@ database; it was not tried, because the machine used had no Docker.
 
 ## Seed, ask, reset
 
-The run directory holds `org.json` and `questions.json`, copies of the set-2 files in
-`eval/compare/sets/`. Put the password in a file outside the repository, and name that file as
+The run directory holds `org.json`, a copy of `eval/compare/sets/set2-org.json`, and
+`questions.json`, a copy of `eval/compare/results/2026-12-06/questions.json`: the wording every
+published run was asked, which differs from `sets/set2-questions.json` in ten chain questions.
+Put the password in a file outside the repository, and name that file as
 `letta_password_file` in the run directory's `settings.json`.
 
 ```sh
