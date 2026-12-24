@@ -152,7 +152,7 @@ class Machine:
             def get(path, media, **headers):
                 request = urllib.request.Request(link[1] + path, headers=headers)
                 with opener.open(request, timeout=30) as r:
-                    kind, text = r.headers.get_content_type(), r.read().decode()
+                    kind, text = r.headers.get("Content-Type", "").split(";")[0], r.read().decode()
                 check(kind == media and text.strip(), path, "is", kind, "of", len(text), "characters")
                 return text
 

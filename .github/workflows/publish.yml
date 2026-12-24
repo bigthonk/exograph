@@ -7,7 +7,8 @@ name: Publish
 #              pushes it to bigthonk/homebrew-tap, for `brew install bigthonk/tap/exograph`.
 #              Needs the secret HOMEBREW_TAP_DEPLOY_KEY: the private half of an SSH deploy
 #              key that has write access to that repository and to nothing else. Without
-#              it the formula is kept as a workflow artifact and nothing is pushed.
+#              it, and for a prerelease, the formula is kept as a workflow artifact and
+#              nothing is pushed.
 #   crates-io  publishes the crates of rattle/rust/, exograph and its parts, with crates.io
 #              trusted publishing: no token is stored, crates.io trusts this workflow of
 #              this repository. It does nothing while rattle/rust/Cargo.toml says
@@ -36,9 +37,6 @@ env:
 jobs:
   homebrew:
     name: Homebrew tap
-    # Not for a prerelease, by the release or, on a run by hand, by its tag: release.yml
-    # makes one of every tag with a hyphen.
-    if: ${{ !github.event.release.prerelease && !contains(github.event.release.tag_name || inputs.tag, '-') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,12 +60,18 @@ jobs:
           path: dist/exograph.rb
           if-no-files-found: error
 
-      - name: Is there a key for the tap
+      # Asked of GitHub, and not of the event, which a run by hand does not have.
+      - name: Is the formula for the tap, and is there a key
         id: token
         env:
+          GH_TOKEN: ${{ github.token }}
           TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
-          if [ -n "$TAP_KEY" ]; then
+          prerelease=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)
+          if [ "$prerelease" != false ]; then
+            echo "::notice::$TAG is a prerelease: the formula is in the workflow's artifacts and was not pushed to bigthonk/homebrew-tap"
+            echo "push=false" >> "$GITHUB_OUTPUT"
+          elif [ -n "$TAP_KEY" ]; then
             echo "push=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::HOMEBREW_TAP_DEPLOY_KEY is not set: the formula is in the workflow's artifacts and was not pushed to bigthonk/homebrew-tap"
