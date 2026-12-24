@@ -594,7 +594,7 @@ pub fn sync_one(
 pub fn sync_vault(root_dir: &Path, config: &Config) -> Result<VaultSync> {
     // Stamp first so that sessions can detect changes during the load. This
     // is a metadata comparison, not an atomic snapshot of the file system.
-    let stamp = crate::shared::notes::vault_stamp(root_dir);
+    let files = crate::shared::notes::Files::found(root_dir, crate::shared::notes::look(root_dir));
     let loaded = crate::shared::notes::load(root_dir, config)?;
     let index = &loaded.index;
     let mut out = VaultSync::new();
@@ -626,7 +626,7 @@ pub fn sync_vault(root_dir: &Path, config: &Config) -> Result<VaultSync> {
     // process that lost the lease with `index/` may still be writing the same two files.
     let _ = std::fs::remove_file(store::vault_stamp_path(root_dir));
     write_replacing(&store::vault_index_path(root_dir), bytes.as_slice())?;
-    let stored = crate::shared::notes::stored_stamp(stamp.as_str(), bytes.as_slice());
+    let stored = files.stored_with(bytes.as_slice());
     write_replacing(&store::vault_stamp_path(root_dir), stored.as_bytes())?;
     Ok(out)
 }

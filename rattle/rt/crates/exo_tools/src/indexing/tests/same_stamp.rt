@@ -1,0 +1,291 @@
+//! Edits that keep a file's path, length and modification time, as `cp -p`, `rsync -t`
+//! and `tar` leave them, and two writes within one tick of the file system's clock. Both
+//! builds are asked, on one root, after each edit.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::*;
+use crate::shared::notes::{NotesState, stored_len, vault_stamp};
+
+const LOG: &str = ".exograph/writes/2026-12/0123456789ab.jsonl";
+const LEDGER: &str = "---\ntitle: Ledger\ntype: decision\n---\n# Ledger\n\n- [decision] The ledger is append-only. #design\n";
+
+/// The ledger with another word of the same length in its line.
+#[partial]
+fn said(word: &str) -> String {
+    assert_eq!(word.len(), "append-only".len());
+    LEDGER.replace("append-only", word)
+}
+
+/// Writes `text`, as long as what `path` holds, into the file or in its place, and puts
+/// the modification time back.
+#[unconfined]
+#[partial]
+fn edit(path: &Path, text: &str, replace: bool) {
+    let before = std::fs::metadata(path).unwrap();
+    let written = if replace { path.with_extension("new") } else { path.to_path_buf() };
+    std::fs::write(&written, text).unwrap();
+    let file = std::fs::File::options().write(true).open(&written).unwrap();
+    file.set_modified(before.modified().unwrap()).unwrap();
+    drop(file);
+    if replace {
+        std::fs::rename(&written, path).unwrap();
+    }
+    let after = std::fs::metadata(path).unwrap();
+    assert_eq!((after.len(), after.modified().unwrap()), (before.len(), before.modified().unwrap()));
+}
+
+/// Whether a session of this build answers from the stored index, and its ledger. No
+/// note is left out.
+#[unconfined]
+#[partial]
+fn ours(notes: &mut NotesState, f: &Fixture) -> (bool, String) {
+    assert!(notes.refresh(&f.dir, &f.rt_config).is_ok());
+    let snapshot = notes.snapshot(&[]).ok().unwrap();
+    assert_eq!(snapshot.bound(), notes.documents().len());
+    let mut ledger = String::new();
+    for doc in notes.documents().iter() {
+        if doc.path.as_slice() == b"decisions/ledger.md" {
+            ledger = String::from_utf8(doc.bytes.clone()).unwrap();
+        }
+    }
+    (notes.from_disk, ledger)
+}
+
+/// [`ours`] of the twin.
+#[unconfined]
+#[partial]
+fn theirs(notes: &mut exo_tools::notes::NotesState, f: &Fixture) -> (bool, String) {
+    notes.refresh(&f.dir, &f.config).unwrap();
+    let documents = notes.documents();
+    assert_eq!(notes.snapshot(&documents, &[]).unwrap().bound(), documents.len());
+    let mut ledger = String::new();
+    for doc in documents.iter() {
+        if doc.1 == "decisions/ledger.md" {
+            ledger = String::from_utf8(doc.2.to_vec()).unwrap();
+        }
+    }
+    (notes.from_disk, ledger)
+}
+
+/// What a session of each build that starts now answers.
+#[unconfined]
+#[partial]
+fn started(f: &Fixture) -> [(bool, String); 2] {
+    [ours(&mut NotesState::new(), f), theirs(&mut exo_tools::notes::NotesState::new(), f)]
+}
+
+#[unconfined]
+#[partial]
+fn an_indexer(f: &Fixture, background: &Background) -> Indexer<FakeRemote> {
+    background.set_indexer(true);
+    let fake = FakeRemote { answer: Ok(None), asked: Vec::new() };
+    let config = copy_config(&f.rt_config).ok().unwrap();
+    let mut indexer = Indexer::new(&f.dir, config, rt_lease(&f.dir), rt_follow(f), fake, log_stderr);
+    indexer.tick(background);
+    indexer
+}
+
+/// Gives the stored stamp the stamp the files have now, as if what was written since had
+/// been written within one tick of the clock. `settled` leaves the digests out.
+#[unconfined]
+#[partial]
+fn forge(f: &Fixture, before: &str, settled: bool) {
+    let path = store::vault_stamp_path(&f.dir);
+    let stored = std::fs::read_to_string(&path).unwrap();
+    let mut forged = vault_stamp(&f.dir);
+    for line in stored.strip_prefix(before).unwrap().lines() {
+        if !settled || !line.starts_with("read ") {
+            forged.push_str(line);
+            forged.push('\n');
+        }
+    }
+    std::fs::write(&path, forged).unwrap();
+}
+
+/// The times are old when each edit is made, so that the stamp alone has to tell. While
+/// nothing changes no file is read again, also one whose time lies ahead of the clock.
+#[unconfined]
+#[partial]
+#[test]
+fn an_edit_that_keeps_length_and_time_is_seen_and_an_old_vault_is_not_read_again() {
+    let f = fixture("same-stamp-edit", true);
+    let ledger = f.dir.join("vaults/person/alex/decisions/ledger.md");
+    let ahead = std::time::SystemTime::now() + Duration::from_secs(3600);
+    let file = std::fs::File::options().write(true).open(&ledger).unwrap();
+    file.set_modified(ahead).unwrap();
+    drop(file);
+    let background = Background::new();
+    let mut indexer = an_indexer(&f, &background);
+    let mut mine = NotesState::new();
+    let mut twin = exo_tools::notes::NotesState::new();
+    for (word, replace) in [("write-once.", false), ("kept by two", true)] {
+        assert!(ours(&mut mine, &f).0 && theirs(&mut twin, &f).0);
+        assert!(mine.reread() != 0 && mine.reread() == twin.reread());
+        indexer.tick(&background);
+        std::thread::sleep(Duration::from_millis(4100));
+        // The last time each reads the files again.
+        assert!(ours(&mut mine, &f).0 && theirs(&mut twin, &f).0);
+        indexer.tick(&background);
+        let reread = (mine.reread(), twin.reread(), indexer.reread());
+        for _ in 0..3 {
+            assert!(ours(&mut mine, &f).0 && theirs(&mut twin, &f).0);
+            indexer.tick(&background);
+        }
+        assert_eq!((mine.reread(), twin.reread(), indexer.reread()), reread, "read again");
+
+        edit(&ledger, &said(word), replace);
+        let edited = (false, said(word));
+        assert_eq!(ours(&mut mine, &f), edited);
+        assert_eq!(theirs(&mut twin, &f), edited);
+        assert_eq!(started(&f), [edited.clone(), edited]);
+        indexer.tick(&background);
+        assert_eq!(started(&f), [(true, said(word)), (true, said(word))]);
+        mine = NotesState::new();
+        twin = exo_tools::notes::NotesState::new();
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// The second of two writes in one tick leaves the stamp of the first. A session that
+/// read the first, a server that starts on the index of the first, and the indexer each
+/// find the second, in a note and in the write log.
+#[unconfined]
+#[partial]
+#[test]
+fn a_second_write_in_the_same_tick_is_seen() {
+    let f = fixture("same-tick", true);
+    let vault = f.dir.join("vaults/person/alex");
+    let log = vault.join(LOG);
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(&log, "{\"a\":1}\n").unwrap();
+    let background = Background::new();
+    let mut indexer = an_indexer(&f, &background);
+    let edits: [(PathBuf, String); 2] =
+        [(vault.join("decisions/ledger.md"), said("write-once.")), (log, String::from("{\"a\":2}\n"))];
+    for (path, text) in edits.iter() {
+        let mut mine = NotesState::new();
+        assert!(ours(&mut mine, &f).0);
+        let before = vault_stamp(&f.dir);
+        let index = std::fs::read(store::vault_stamp_path(&f.dir)).unwrap();
+        edit(path, text, false);
+        mine.take_stamp(&f.dir);
+        forge(&f, &before, false);
+        let edited = (false, said("write-once."));
+        assert_eq!(ours(&mut mine, &f), edited);
+        assert_eq!(started(&f), [edited.clone(), edited]);
+        indexer.tick(&background);
+        assert_ne!(std::fs::read(store::vault_stamp_path(&f.dir)).unwrap(), index);
+        assert_eq!(started(&f), [(true, said("write-once.")), (true, said("write-once."))]);
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// The same without a hand in it: writes as fast as they come, each asked for at once.
+#[unconfined]
+#[partial]
+#[test]
+fn writes_in_quick_succession_are_each_answered() {
+    let f = fixture("quick-writes", true);
+    let ledger = f.dir.join("vaults/person/alex/decisions/ledger.md");
+    let mut mine = NotesState::new();
+    let mut twin = exo_tools::notes::NotesState::new();
+    for i in 0..100 {
+        let text = said(&format!("write-{i:05}"));
+        edit(&ledger, &text, i % 2 == 1);
+        assert_eq!(ours(&mut mine, &f).1, text);
+        assert_eq!(theirs(&mut twin, &f).1, text);
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// A file system that keeps no change time gives an edited file its old stamp however
+/// long ago it was written. A server that starts compares each note with the index, so it
+/// leaves none out.
+#[unconfined]
+#[partial]
+#[test]
+fn a_server_that_starts_leaves_no_note_out_whatever_the_stamp_says() {
+    let f = fixture("no-change-time", true);
+    let before = vault_stamp(&f.dir);
+    edit(&f.dir.join("vaults/person/alex/decisions/ledger.md"), &said("write-once."), false);
+    forge(&f, &before, true);
+    let stored = std::fs::read_to_string(store::vault_stamp_path(&f.dir)).unwrap();
+    assert!(stored_len(&stored, &vault_stamp(&f.dir)).is_some());
+    assert_eq!(started(&f), [(false, said("write-once.")), (false, said("write-once."))]);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// The two builds store the same text for the same files, digests included, so each can
+/// use the index of the other.
+#[unconfined]
+#[partial]
+#[test]
+fn both_builds_read_the_same_files_for_a_digest() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let f = fixture("digests", false);
+    let vault = f.dir.join("vaults/person/alex");
+    for path in [
+        LOG,
+        ".exograph/authors/00000000.md",
+        "with space\n.md",
+        "closed.md",
+        "picture.png",
+        ".draft.md",
+        ".git/refs.md",
+        "decisions/.trash/old.md",
+        "decisions/.exograph/x.md",
+    ] {
+        std::fs::create_dir_all(vault.join(path).parent().unwrap()).unwrap();
+        std::fs::write(vault.join(path), path).unwrap();
+    }
+    std::fs::set_permissions(vault.join("closed.md"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    let big = std::fs::File::create(vault.join("big.md")).unwrap();
+    big.set_len(exo_notes_rt::build::MAX_NOTE_BYTES + 1).unwrap();
+    std::fs::write(f.dir.join("vaults/person/loose.md"), "no").unwrap();
+    let mine = crate::shared::notes::Files::found(&f.dir, crate::shared::notes::look(&f.dir)).stored_with(b"index");
+    let twin = exo_tools::notes::Files::found(&f.dir, exo_tools::notes::look(&f.dir)).stored_with(b"index");
+    assert_eq!(mine, twin);
+    let mut digests: Vec<&str> = Vec::new();
+    for line in mine.lines() {
+        if let Some(read) = line.strip_prefix("read ") {
+            digests.push(read.split(' ').next().unwrap());
+        }
+    }
+    // The fixture's two notes, and the first four and the sixth above.
+    assert_eq!(digests.len(), 7, "{mine}");
+    for path in [LOG, ".exograph/authors/00000000.md", "with space\n.md", ".draft.md"] {
+        assert!(digests.contains(&exo_hash_rt::sha256_hex(path.as_bytes()).as_str()), "{path:?}");
+    }
+    let files = vault_stamp(&f.dir);
+    for bad in [format!("{files}read x"), format!("{files}read x y\n"), mine.replacen("read ", "reed ", 1)] {
+        assert_eq!((stored_len(&bad, &files), exo_tools::notes::stored_len(&bad, &files)), (None, None));
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// A session opens a repository anew when its state file changed and kept its heads, its
+/// length and its time.
+#[unconfined]
+#[partial]
+#[test]
+fn a_view_is_opened_anew_when_the_state_kept_its_length_and_time() {
+    let f = fixture("same-stamp-state", true);
+    let mut mine = store::Views::new();
+    let mut twin = exo_tools::store::Views::new();
+    let was = mine.repo(&f.dir, &f.rt_config, TINY).ok().unwrap().counts.blobs;
+    assert_eq!(twin.repo(&f.dir, &f.config, TINY).unwrap().counts.blobs, was);
+    let path = store::repo_dir(&f.dir, TINY).join("state");
+    let time = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let mut state = exo_tools::store::read_state(&f.dir, TINY).unwrap();
+    assert!(was < 9);
+    state.counts.blobs = was + 1;
+    exo_tools::store::write_state(&f.dir, TINY, &state).unwrap();
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(time).unwrap();
+    drop(file);
+    assert_eq!(mine.repo(&f.dir, &f.rt_config, TINY).ok().unwrap().counts.blobs, was + 1);
+    assert_eq!(twin.repo(&f.dir, &f.config, TINY).unwrap().counts.blobs, was + 1);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}

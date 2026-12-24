@@ -6,11 +6,18 @@
 //! names that index. When the files changed since (a `note_append`, an edit by hand), or
 //! the index is another one, it builds the index again in memory from the files as they
 //! are, and never writes it.
+//!
+//! The stamp of a file that was written just before the look says nothing of its bytes: a
+//! second write within the same tick of the file system's clock leaves it as it was. Such
+//! files are read again, and compared by digest, until their times are old ([`Files`]).
 
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use exo_config::Config;
+use exo_git::{FileStamp, clock_seconds};
 use exo_notes::build::World;
 use exo_notes::gate::Snapshot;
 use exo_notes::rows::Index;
@@ -25,29 +32,101 @@ const STAMP_MAX_DEPTH: usize = 64;
 const STAMP_MAX_ENTRIES: usize = 4_000_000;
 /// A partial listing cannot tell whether the number of skipped entries changed.
 const INCOMPLETE: &str = "incomplete\n";
+/// How long after its first look at a stamp a process trusts it, whatever the times in it
+/// say: by then the file system's clock has moved on from them. Longer than the coarsest
+/// tick, which is two seconds.
+const OWN_WAIT: Duration = Duration::from_secs(3);
 
-/// Entries under `<root>/vaults`, including the write log. Even an
-/// empty folder or a link can change the counts. Hex keeps each name on one line
-/// and distinguishes invalid UTF-8 from a literal replacement character.
+/// What a directory under `vaults/` holds, for the index.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// Vaults: `person/`, `team/` and `agent/`.
+    Kind,
+    /// A vault itself: notes, and `.exograph/`.
+    Vault,
+    Notes,
+    /// `.exograph/` and what is below it: the author records and the write log.
+    Internal,
+    /// Another dot-directory, such as `.git/`: the index is not made from it.
+    Other,
+}
+
+impl Place {
+    /// What the directory `name` in this one holds.
+    fn below(self, name: &[u8]) -> Place {
+        match self {
+            Place::Kind => Place::Vault,
+            Place::Internal => Place::Internal,
+            Place::Other => Place::Other,
+            Place::Vault | Place::Notes => {
+                if self == Place::Vault && name == b".exograph" {
+                    Place::Internal
+                } else if name.starts_with(b".") {
+                    Place::Other
+                } else {
+                    Place::Notes
+                }
+            }
+        }
+    }
+
+    /// Whether the index is made from the bytes of a file in this directory.
+    fn is_read(self, name: &[u8], len: u64) -> bool {
+        match self {
+            Place::Vault | Place::Notes => name.ends_with(b".md") && len <= exo_notes::build::MAX_NOTE_BYTES,
+            Place::Internal => true,
+            Place::Kind | Place::Other => false,
+        }
+    }
+}
+
+/// One look at the vaults. It reads no file.
+pub struct Look {
+    /// The [`vault_stamp`].
+    stamp: String,
+    /// The files the index is made from whose stamp was not settled at the look
+    /// ([`FileStamp::is_settled`]), as the stamp names them.
+    unsettled: Vec<String>,
+    /// From before the look.
+    at: Instant,
+}
+
+impl Look {
+    fn incomplete(at: Instant) -> Look {
+        Look { stamp: String::from(INCOMPLETE), unsettled: Vec::new(), at }
+    }
+}
+
+/// The stamp of the vaults, a line for each entry under `<root>/vaults`, including the
+/// write log. Even an empty folder or a link can change the counts. Hex keeps each name
+/// on one line and distinguishes invalid UTF-8 from a literal replacement character.
 pub fn vault_stamp(root_dir: &Path) -> String {
+    look(root_dir).stamp
+}
+
+/// Looks at the vaults as they are now.
+pub fn look(root_dir: &Path) -> Look {
+    let at = Instant::now();
+    let now = clock_seconds();
     let base = root_dir.join("vaults");
     let mut lines: Vec<String> = Vec::new();
+    let mut unsettled: Vec<String> = Vec::new();
     // Open the same paths as vaults_on_disk. The parent can be searchable
     // without being listable, and only the three kind directories may be links.
-    let mut stack: Vec<(PathBuf, String, usize)> = Vec::new();
+    let mut stack: Vec<(PathBuf, String, usize, Place)> = Vec::new();
     for kind in ["person", "team", "agent"] {
-        stack.push((base.join(kind), String::from(kind), 1));
+        stack.push((base.join(kind), String::from(kind), 1, Place::Kind));
     }
     let org = base.join("org");
     if is_plain_dir(&org) {
-        stack.push((org, String::from("org"), 1));
+        stack.push((org, String::from("org"), 1, Place::Vault));
     }
     let mut listed = 0usize;
-    while let Some((dir, rel, depth)) = stack.pop() {
+    while let Some((dir, rel, depth, place)) = stack.pop() {
         // A linked parent can be retargeted to a tree with identical names
         // and file times. A directory change time can also reveal an entry
         // added and removed between the stamp and the next check.
-        let parent = depth == 1 && rel != "org";
+        let parent = place == Place::Kind;
         let info = if parent {
             // Keep the entry itself as well as the directory it resolves to.
             // A switch away and back need not change the target directory.
@@ -83,11 +162,11 @@ pub fn vault_stamp(root_dir: &Path) -> String {
         for entry in entries {
             let entry = match entry {
                 Ok(entry) => entry,
-                Err(_) => return String::from(INCOMPLETE),
+                Err(_) => return Look::incomplete(at),
             };
             listed = listed.saturating_add(1);
             if listed > STAMP_MAX_ENTRIES {
-                return String::from(INCOMPLETE);
+                return Look::incomplete(at);
             }
             // As in vaults_on_disk, only plain vault directories under
             // the kind parent contribute. A linked parent may also contain
@@ -102,8 +181,9 @@ pub fn vault_stamp(root_dir: &Path) -> String {
                     continue;
                 }
             }
-            let name = exo_hash::hex_encode(entry.file_name().as_os_str().as_encoded_bytes());
-            let child = format!("{rel}/{name}");
+            let raw = entry.file_name();
+            let name = raw.as_os_str().as_encoded_bytes();
+            let child = format!("{rel}/{}", exo_hash::hex_encode(name));
             // The listing can tell us the kind even if the full path is too
             // long for a metadata lookup. Use it just as the note walk does.
             let kind = match entry.file_type() {
@@ -115,9 +195,9 @@ pub fn vault_stamp(root_dir: &Path) -> String {
             };
             if kind.is_dir() {
                 if depth >= STAMP_MAX_DEPTH {
-                    return String::from(INCOMPLETE);
+                    return Look::incomplete(at);
                 }
-                stack.push((entry.path(), child, depth + 1));
+                stack.push((entry.path(), child, depth + 1, place.below(name)));
                 continue;
             }
             let tag = if kind.is_symlink() {
@@ -134,46 +214,188 @@ pub fn vault_stamp(root_dir: &Path) -> String {
                     continue;
                 }
             };
-            let modified = match meta.modified() {
-                Ok(time) => match time.duration_since(std::time::UNIX_EPOCH) {
-                    Ok(d) => d.as_nanos(),
-                    Err(_) => 0,
-                },
-                Err(_) => 0,
-            };
             let mode = meta.mode();
-            lines.push(format!("{} {} {tag} {mode} {child}", meta.len(), modified));
+            let stamp = FileStamp::of(&meta);
+            let FileStamp { len, modified, changed, device, inode } = stamp;
+            lines.push(format!(
+                "{len} {}:{} {}:{} {device}:{inode} {tag} {mode} {child}",
+                modified.0, modified.1, changed.0, changed.1
+            ));
+            if kind.is_file() && !stamp.is_settled(now) && place.is_read(name, len) {
+                unsettled.push(child);
+            }
         }
     }
     lines.sort();
-    let mut out = String::from("exo_tools vault stamp 3\n");
+    let mut out = String::from("exo_tools vault stamp 4\n");
     for line in lines {
         out.push_str(&line);
         out.push('\n');
     }
-    out
+    Look { stamp: out, unsettled, at }
 }
 
-/// What `vault/stamp` holds: the stamp of the files an index was built from, then which
-/// index that is, by length and SHA-256. The two files are written one after the other,
-/// and after `rm -rf index/` two processes can write them at once
-/// (`Lease::still_held`), so a stamp alone does not say which index lies beside it.
+/// The file under `<root>/vaults` that a line of the stamp names.
+fn named_file(root_dir: &Path, child: &str) -> Option<PathBuf> {
+    let mut path = root_dir.join("vaults");
+    let mut kind = true;
+    for part in child.split('/') {
+        if kind {
+            path.push(part);
+            kind = false;
+        } else {
+            path.push(std::ffi::OsStr::from_bytes(&exo_hash::hex_decode(part)?));
+        }
+    }
+    Some(path)
+}
+
+/// The SHA-256 of a file's bytes, or `-` for one that cannot be read.
+fn digest(root_dir: &Path, child: &str) -> String {
+    let path = match named_file(root_dir, child) {
+        Some(path) => path,
+        None => return String::from("-"),
+    };
+    match std::fs::read(&path) {
+        Ok(bytes) => exo_hash::sha256_hex(&bytes),
+        Err(_) => String::from("-"),
+    }
+}
+
+/// The files an index was built from, as far as it takes to tell whether they changed.
+pub struct Files {
+    stamp: String,
+    /// The files whose stamp does not answer for their bytes yet, each with the digest
+    /// of what it held before the index was built.
+    unsettled: Vec<(String, String)>,
+    /// From before the look at which this process first met this stamp.
+    since: Instant,
+    /// How many files were read again to compare them.
+    reread: u64,
+}
+
+impl Files {
+    /// The files `look` found. The index is to be built after this: a write between the
+    /// two then makes them other files at the next look, and costs one more build.
+    pub fn found(root_dir: &Path, look: Look) -> Files {
+        let mut unsettled = Vec::with_capacity(look.unsettled.len());
+        for child in look.unsettled {
+            let held = digest(root_dir, &child);
+            unsettled.push((child, held));
+        }
+        Files { stamp: look.stamp, unsettled, since: look.at, reread: 0 }
+    }
+
+    /// Whether the files `look` found are these, unchanged. Only those whose stamp was
+    /// not settled are read again, for the last time at a look that finds it settled.
+    /// Their times can lie ahead of this machine's clock, so that is so too once
+    /// [`OWN_WAIT`] has passed since the first look at the stamp.
+    pub fn are_unchanged(&mut self, root_dir: &Path, look: &Look) -> bool {
+        if look.stamp == INCOMPLETE || look.stamp != self.stamp {
+            return false;
+        }
+        for (child, held) in &self.unsettled {
+            self.reread = self.reread.saturating_add(1);
+            if digest(root_dir, child) != *held {
+                return false;
+            }
+        }
+        if look.unsettled.is_empty() || look.at.saturating_duration_since(self.since) > OWN_WAIT {
+            self.unsettled.clear();
+        }
+        true
+    }
+
+    /// What `vault/stamp` holds for an index built from these files: their stamp; a line
+    /// for each whose stamp was not settled, with its digest; and which index that is, by
+    /// length and SHA-256. The two files are written one after the other, and after
+    /// `rm -rf index/` two processes can write them at once (`Lease::still_held`), so a
+    /// stamp alone does not say which index lies beside it.
+    pub fn stored_with(&self, index: &[u8]) -> String {
+        let mut files = self.stamp.clone();
+        for (child, held) in &self.unsettled {
+            files.push_str(&format!("read {held} {child}\n"));
+        }
+        stored_stamp(&files, index)
+    }
+
+    /// How many files were read again to see whether they changed.
+    pub fn reread(&self) -> u64 {
+        self.reread
+    }
+}
+
+/// `files`, then which index was built from them.
 pub fn stored_stamp(files: &str, index: &[u8]) -> String {
     format!("{files}index {} {}\n", index.len(), exo_hash::sha256_hex(index))
 }
 
+/// A `vault/stamp` that was read.
+pub struct Stored {
+    text: String,
+    pub files: Files,
+    /// The length of the index it was written for.
+    pub index_len: u64,
+}
+
+impl Stored {
+    /// The stamp `text`, when it is whole and of the files `look` found, as far as their
+    /// stamps tell.
+    pub fn parse(text: &str, look: &Look) -> Option<Stored> {
+        let (unsettled, index_len) = after_files(text.strip_prefix(look.stamp.as_str())?)?;
+        let files = Files { stamp: look.stamp.clone(), unsettled, since: look.at, reread: 0 };
+        Some(Stored { text: text.to_string(), files, index_len })
+    }
+
+    /// Whether `text` is what this was read from.
+    pub fn is_of(&self, text: &str) -> bool {
+        self.text == text
+    }
+
+    /// Whether `index` is the one the stamp was written for.
+    pub fn names(&self, index: &[u8]) -> bool {
+        self.text.ends_with(&stored_stamp("", index))
+    }
+}
+
+/// What follows the stamp of the files in a `vault/stamp`: the digests, each with the
+/// file it is of, and the length of the index. `None` when it is not whole: the line of
+/// the index ends it.
+fn after_files(rest: &str) -> Option<(Vec<(String, String)>, u64)> {
+    let mut unsettled: Vec<(String, String)> = Vec::new();
+    let mut index_len: Option<u64> = None;
+    for line in rest.split_inclusive('\n') {
+        if index_len.is_some() {
+            return None;
+        }
+        let line = line.strip_suffix('\n')?;
+        match line.strip_prefix("read ") {
+            Some(read) => {
+                let (held, child) = read.split_once(' ')?;
+                unsettled.push((child.to_string(), held.to_string()));
+            }
+            None => {
+                let (len, digest) = line.strip_prefix("index ")?.split_once(' ')?;
+                if digest.len() != 64 {
+                    return None;
+                }
+                match len.parse::<u64>() {
+                    Ok(len) => index_len = Some(len),
+                    Err(_) => return None,
+                }
+            }
+        }
+    }
+    Some((unsettled, index_len?))
+}
+
 /// The length of the index that `stored` was written for, when it was built from the
-/// files that `files` describes and from no more: the digest ends the stamp.
+/// files whose stamp is `files` and from no more.
 pub fn stored_len(stored: &str, files: &str) -> Option<u64> {
     if files == INCOMPLETE {
         return None;
     }
-    let index = stored.strip_prefix(files)?.strip_prefix("index ")?.strip_suffix('\n')?;
-    let (len, digest) = index.split_once(' ')?;
-    if digest.len() != 64 {
-        return None;
-    }
-    len.parse().ok()
+    Some(after_files(stored.strip_prefix(files)?)?.1)
 }
 
 /// What reading the vaults gave.
@@ -207,7 +429,7 @@ pub fn load(root_dir: &Path, config: &Config) -> Result<Loaded> {
 }
 
 /// The bytes of every note file, without parsing: what a stored index is bound to.
-fn read_docs(root_dir: &Path, config: &Config) -> Result<Vec<(String, String, Vec<u8>)>> {
+fn read_docs(root_dir: &Path, config: &Config) -> Result<Docs> {
     let write_config = config.write_config();
     let state = RootState::new();
     let root = match Root::open(root_dir, &write_config, &state) {
@@ -235,11 +457,67 @@ fn read_docs(root_dir: &Path, config: &Config) -> Result<Vec<(String, String, Ve
     Ok(docs)
 }
 
+/// Every note read: vault, path and bytes.
+type Docs = Vec<(String, String, Vec<u8>)>;
+
+/// Whether `docs` are the notes `index` was built from, by checksum. A note can change
+/// between the look and the read, and a file system that keeps no change time can give
+/// an edited note the stamp it had. A call would leave such a note out.
+fn is_index_of(index: &Index, docs: &Docs) -> bool {
+    if docs.len() != index.notes().len() {
+        return false;
+    }
+    for (vault, path, bytes) in docs {
+        let id = match index.vault_named(vault) {
+            Some(vault) => index.note_at(vault, path),
+            None => None,
+        };
+        let row = match id {
+            Some(id) => index.notes().get(id as usize),
+            None => None,
+        };
+        let same = match row {
+            Some(row) => row.checksum == exo_hash::sha256(bytes),
+            None => false,
+        };
+        if !same {
+            return false;
+        }
+    }
+    true
+}
+
+/// The index `sync` wrote and the notes it is of, when it was built from the files
+/// `look` found and is the one its stamp was written for.
+fn from_disk(root_dir: &Path, config: &Config, look: &Look) -> Result<Option<(Files, Index, Docs)>> {
+    let text = std::fs::read_to_string(store::vault_stamp_path(root_dir)).unwrap_or_default();
+    let mut stored = match Stored::parse(&text, look) {
+        Some(stored) => stored,
+        None => return Ok(None),
+    };
+    let bytes = match std::fs::read(store::vault_index_path(root_dir)) {
+        Ok(bytes) => bytes,
+        Err(_) => return Ok(None),
+    };
+    if !stored.names(&bytes) || !stored.files.are_unchanged(root_dir, look) {
+        return Ok(None);
+    }
+    let index = match exo_notes::codec::decode(&bytes) {
+        Ok(index) => index,
+        Err(_) => return Ok(None),
+    };
+    let docs = read_docs(root_dir, config)?;
+    if !is_index_of(&index, &docs) {
+        return Ok(None);
+    }
+    Ok(Some((stored.files, index, docs)))
+}
+
 /// The notes of a session.
 #[derive(Default)]
 pub struct NotesState {
-    /// The stamp of the files `index` and `docs` describe; `None` before the first use.
-    stamp: Option<String>,
+    /// The files `index` and `docs` describe; `None` before the first use.
+    files: Option<Files>,
     index: Option<Index>,
     docs: Vec<(String, String, Vec<u8>)>,
     /// True when `index` is the one `sync` wrote; false when it was built in memory
@@ -255,35 +533,43 @@ impl NotesState {
 
     /// Brings the state in line with the vault files as they are now.
     pub fn refresh(&mut self, root_dir: &Path, config: &Config) -> Result<()> {
-        let now = vault_stamp(root_dir);
-        if now.as_str() != INCOMPLETE
-            && self.index.is_some()
-            && self.stamp.as_deref() == Some(now.as_str())
-        {
-            return Ok(());
-        }
-        // The index sync wrote, when it still describes these files and is the one its
-        // stamp was written for.
-        let stored = std::fs::read_to_string(store::vault_stamp_path(root_dir)).unwrap_or_default();
-        if stored_len(&stored, &now).is_some() {
-            if let Ok(bytes) = std::fs::read(store::vault_index_path(root_dir)) {
-                if stored == stored_stamp(&now, &bytes) {
-                    if let Ok(index) = exo_notes::codec::decode(&bytes) {
-                        self.docs = read_docs(root_dir, config)?;
-                        self.index = Some(index);
-                        self.stamp = Some(now);
-                        self.from_disk = true;
-                        return Ok(());
-                    }
-                }
+        let look = look(root_dir);
+        if let Some(files) = &mut self.files {
+            if self.index.is_some() && files.are_unchanged(root_dir, &look) {
+                return Ok(());
             }
         }
+        if let Some((files, index, docs)) = from_disk(root_dir, config, &look)? {
+            self.files = Some(files);
+            self.index = Some(index);
+            self.docs = docs;
+            self.from_disk = true;
+            return Ok(());
+        }
+        let files = Files::found(root_dir, look);
         let loaded = load(root_dir, config)?;
+        self.files = Some(files);
         self.index = Some(loaded.index);
         self.docs = loaded.docs;
-        self.stamp = Some(now);
         self.from_disk = false;
         Ok(())
+    }
+
+    /// [`Files::reread`], since the notes were last loaded.
+    pub fn reread(&self) -> u64 {
+        match &self.files {
+            Some(files) => files.reread(),
+            None => 0,
+        }
+    }
+
+    /// Takes the stamp the files have now for that of what is held, as if they had been
+    /// written again within one tick of the clock.
+    #[cfg(test)]
+    pub(crate) fn take_stamp(&mut self, root_dir: &Path) {
+        if let Some(files) = &mut self.files {
+            files.stamp = vault_stamp(root_dir);
+        }
     }
 
     /// The notes' bytes, as `Snapshot::bind` takes them.

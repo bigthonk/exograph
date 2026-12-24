@@ -558,6 +558,12 @@ drift state and basis. Each outcome, value or error, must print alike:
 - **`the_notes_load_as_the_twin_loads_them`.** The stamp, and `NotesState` after sync,
   after a note changed, after a new note and one past `MAX_NOTE_BYTES`, and fresh:
   whether the index is sync's, every document, and the snapshot's counts.
+- **`indexing/tests/same_stamp.rt`**, six tests that ask both builds the same: a note
+  edited in place and one renamed over, each with its length and time kept, and
+  no file read again while nothing changes; a second write within one tick to a note
+  and to the write log; writes in quick succession; a session that starts on a stored
+  stamp that fits an edited note; which files get a digest in the stored stamp; and a
+  view whose state file kept its length and time.
 - **`drift_and_note_lines_print_as_the_twin_prints_them`.** Every anchor's `Target`,
   its drift checked twice (the second time from the cache) and its `drift_json`, the
   count `drifted` gives, every observation line as `obs_line_json` prints it, and

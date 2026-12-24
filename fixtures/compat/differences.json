@@ -230,6 +230,11 @@
    "what": "status counts symbolic links and non-UTF-8 note and folder names under vault.skipped.unreadable for readable vaults. sync counts them across the root (contract row 107). The original reports neither.",
    "not_recorded": "The fixture vaults have only UTF-8 names and no symbolic links. The native status table test creates both on disk and compares the two rewrites."
   },
+  "exo_tools/17": {
+   "kind": "deliberate",
+   "what": "A note written twice within one tick of the file system's clock, with the same length, is read again: a running server and one that starts answer with the last text. The original compares length, times and inode only, and answers with the first text until the note changes again.",
+   "not_recorded": "The recorded calls run on vaults that do not change. The tests under same_stamp in exo_tools and exo_tools_rt write the files and compare the two rewrites."
+  },
   "exograph/fallback": {
    "kind": "deliberate",
    "what": "Without embedded assets the build instructions name the rewrite workspace and package."

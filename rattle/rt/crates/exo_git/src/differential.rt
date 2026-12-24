@@ -1755,6 +1755,51 @@ fn compare_repo(path: &std::path::Path) {
         other => panic!("refreshed packed id: {other:?}"),
     }
 
+    // The ref moves and the file keeps its length and its time.
+    let path = git.join("packed-refs");
+    let time = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let line = format!("{} refs/heads/later", fixtures::HEAD);
+    let mut move_to = |digit: &str| {
+        let moved = refreshed.replace(&line, &format!("{} refs/heads/later", digit.repeat(40)));
+        assert_eq!(moved.len(), refreshed.len());
+        std::fs::write(&path, moved.as_bytes()).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
+        FileStamp::of(&std::fs::metadata(&path).unwrap())
+    };
+    let later = |ours: &mut Repo| match ours.read_ref("refs/heads/later") {
+        Ok(Some(RefValue::Direct(id))) => id.to_hex(),
+        other => panic!("later: {other:?}"),
+    };
+    let _ = move_to("1");
+    same_ref_read(&ours.read_ref("refs/heads/later"), &theirs.read_ref("refs/heads/later"), "moved ref");
+    assert_eq!(later(&mut ours), "1".repeat(40));
+    // The next write lands in the same tick, and gives the file the stamp it had.
+    let stamp = move_to("2");
+    ours.packed.as_mut().unwrap().stamp = stamp;
+    assert_eq!(later(&mut ours), "2".repeat(40));
+    // Once the stamp answers for the bytes, the file is not read again.
+    ours.packed.as_mut().unwrap().unsettled = None;
+    let stamp = move_to("3");
+    ours.packed.as_mut().unwrap().stamp = stamp;
+    assert_eq!(later(&mut ours), "2".repeat(40), "the file was read again");
+    let _ = move_to("4");
+    assert_eq!(later(&mut ours), "4".repeat(40));
+    same_ref_read(&ours.read_ref("refs/heads/later"), &theirs.read_ref("refs/heads/later"), "moved again");
+    for (modified, changed, now) in [
+        (100, 100, 103),
+        (100, 100, 104),
+        (5, 100, 103),
+        (900, 100, 200),
+        (100, 100, i64::MIN),
+        (i64::MAX, 0, i64::MAX),
+    ] {
+        let settled = FileStamp { modified: (modified, 0), changed: (changed, 0), ..stamp }.is_settled(now);
+        let twin = exo_git::FileStamp { len: 1, modified: (modified, 0), changed: (changed, 0), device: 1, inode: 1 };
+        assert_eq!(settled, now == 104, "{modified} {changed} {now}");
+        assert_eq!(twin.is_settled(now), settled, "{modified} {changed} {now}");
+    }
+
     std::fs::write(git.join("packed-refs"), b"garbage\n").unwrap();
     same_found(&ours.find_ref("nope"), &theirs.find_ref("nope"), "damaged packed-refs");
     same_listed(&ours.list_refs("refs/"), &theirs.list_refs("refs/"), "list damaged packed-refs");

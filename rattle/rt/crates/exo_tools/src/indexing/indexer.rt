@@ -47,6 +47,7 @@ use crate::indexing::remote::{Lister, holds, poll};
 use crate::indexing::report::RepoSync;
 use crate::indexing::sync::{remove_unlisted, sync_one, sync_vault};
 use crate::shared::err::{Result, internal};
+use crate::shared::notes::Stored;
 use crate::shared::store;
 
 /// How often the indexer looks at the vault's files, at most. A shorter
@@ -195,6 +196,8 @@ pub struct Indexer<L: Lister> {
     unlisted: bool,
     /// In repository id order.
     failing: Vec<Failing>,
+    /// The vaults' stamp as last read, with what is left to compare of their files.
+    vault: Option<Stored>,
     /// Repositories whose note "indexed as it is on disk" was already logged.
     noted: Vec<String>,
     /// What passes between the two looks of [`Indexer::confirm_lease`] in the place of
@@ -240,6 +243,7 @@ impl<L: Lister> Indexer<L> {
             changed: Vec::new(),
             unlisted: false,
             failing: Vec::new(),
+            vault: None,
             noted: Vec::new(),
             between_looks: None,
         }
@@ -777,6 +781,17 @@ impl<L: Lister> Indexer<L> {
         (!self.synced, self.changed.len(), self.unlisted)
     }
 
+    /// How many files the vault checks read again since the vaults were last indexed.
+    #[cfg(test)]
+    #[unconfined]
+    #[partial]
+    pub(crate) fn reread(&self) -> u64 {
+        match &self.vault {
+            Some(vault) => vault.files.reread(),
+            None => 0,
+        }
+    }
+
     #[cfg(test)]
     #[unconfined]
     #[partial]
@@ -820,9 +835,18 @@ impl<L: Lister> Indexer<L> {
             Err(_) => String::new(),
         };
         let index = std::fs::metadata(store::vault_index_path(&self.root_dir));
-        let files = crate::shared::notes::vault_stamp(&self.root_dir);
-        let current = match (crate::shared::notes::stored_len(stored.as_str(), files.as_str()), index) {
-            (Some(len), Ok(index)) => index.is_file() && index.len() == len,
+        let look = crate::shared::notes::look(&self.root_dir);
+        let known = match &self.vault {
+            Some(vault) => vault.is_of(stored.as_str()),
+            None => false,
+        };
+        if !known {
+            self.vault = Stored::parse(stored.as_str(), &look);
+        }
+        let current = match (&mut self.vault, index) {
+            (Some(vault), Ok(index)) => {
+                index.is_file() && index.len() == vault.index_len && vault.files.are_unchanged(&self.root_dir, &look)
+            }
             _ => false,
         };
         if current {

@@ -66,7 +66,7 @@ reference's rule: it does not limit code by caller either.
     repos/<repo id>/refs/<16 hex>/history-<commit>    exo_history::encode (one index per tracked ref)
     repos/<repo id>/refs/<16 hex>/text-<commit>/      exo_text trigram runs
     vault/index                                       exo_notes::codec::encode
-    vault/stamp                                       the vault files the index was built from, and that index's length and SHA-256
+    vault/stamp                                       the vault files the index was built from, the SHA-256 of those too fresh for their stamp to answer for them, and that index's length and SHA-256
 ```
 
 `<16 hex>` starts the SHA-256 of the full ref name. It sits beside the reference's
@@ -86,6 +86,26 @@ notes index leaves one such file, until `index/` is deleted). The indexer writes
 lengths differ. It does not read the index on every tick, so another index of the same
 length stays until the vaults are next indexed, and sessions build theirs in memory until
 then.
+
+**Whether a file changed.** The server looks at the vaults before each call and at
+every tick of the indexer, and reads no file that cannot have changed. `exo_git`'s
+`FileStamp` has a file's length, modification and change times, device and inode: no
+program can put a change time back, and a file renamed into place has another inode.
+Two writes within one tick of the file system's clock still leave one stamp. So a stamp
+answers for a file's bytes only when both its times were more than 3 whole seconds old
+at the look (`is_settled`, the rule of git's index). Until then the file is read
+again at each look and compared by SHA-256, for the last time at the first look that
+finds it settled, or 3 seconds after the process first met the stamp, for times that
+lie ahead of its clock. `vault/stamp` keeps the digests of the files that were that
+fresh when the index was built. A session that starts reads every note anyway, and
+compares their checksums with the index it loads: it builds its own when one differs,
+whatever the stamp says. `packed-refs` (`exo_git`) goes by the same rule. An open
+view goes by the stamp of its state file and compares the heads as well.
+
+What is left: a running server on a file system that keeps no change time does not
+see an edit of the same length whose modification time is put back, once the file is
+settled, and neither does one on a network file system whose clock is more than 3 seconds behind
+the server's see a second write in one tick.
 
 **Incremental.** A second `sync` with nothing moved reads only refs and `state`
 (7 ms on the test root). When a head moves: contents already in the facts cache are
@@ -175,7 +195,8 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   the first failing repository whose pause is over (`indexer::backoff_seconds`:
   `poll_seconds` times 2, 4, 8, ... up to 15 minutes, the poll itself counted as at
   most `LONGEST_POLL_SECONDS`, a year, as the reference clamps it; a failing
-  repository is not polled), and index the vaults when their stamp changed.
+  repository is not polled), and index the vaults when a file in them changed
+  ("Whether a file changed").
   Syncs fetch through `exo_fetch` as `exograph sync` does and log what the reference
   logs (`indexed <repo>: N ref(s) moved, M new file content(s)`, `could not sync ...`,
   `could not ask the remote of ...`, `took the indexer lease; ...`).
@@ -547,6 +568,14 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
    counts them over the whole root. The reference keeps a separate count internally.
    Stamp version 3 distinguishes raw names, links and empty folders
    (`docs/decisions/2026-12-24-vault-skipped-counts.md`).
+17. **A second write within one tick of the file system's clock is noticed**, when it
+   keeps the note's length, by a running server as well as by one that starts. The
+   reference compares length, times and inode, as this build does, and stops there: it
+   answers with the first text until the note changes again
+   (`docs/ASSUMPTIONS.md`, "How often the vault is looked at"). Here a file is read
+   again until its times are old ("Whether a file changed"), and a starting session
+   compares every note with the index. Stamp version 4 has the change time, the device,
+   the inode and the digests, so an index of an earlier build is built again.
 
 ## The differential harness
 
@@ -726,7 +755,8 @@ nothing but its `state`, an index that cannot be deleted in `sync`'s report
 and at a poll, a poll that fails while the server stops, a failing repository whose
 refs change while a pass is owed, an indexer that goes on indexing under a bad file,
 a record that could not be written, the pause of a confirmation as a server takes it,
-the waits, a view under an unchanged stamp, and a `status` that
+the waits, a view under an unchanged stamp, files that change under an unchanged
+length and time (`tests/same_stamp.rs`), and a `status` that
 fails). The sessions of these tests are opened on the indexer's `Background`, so the
 role they report is the process's. Four parts need a directory that the user cannot
 delete from; where that cannot be had (root) they print `SKIPPED, not run: ...` and
