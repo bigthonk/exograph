@@ -183,6 +183,16 @@
     },
     {
       "file": "keyboard.e2e.ts",
+      "title": "the ring of a search field goes round its whole box on a laptop",
+      "areas": ["search", "keyboard"]
+    },
+    {
+      "file": "keyboard.e2e.ts",
+      "title": "the ring of a search field goes round its whole box on a phone",
+      "areas": ["search", "keyboard"]
+    },
+    {
+      "file": "keyboard.e2e.ts",
       "title": "keyboard only › the skip link is the first stop and lands on the content",
       "areas": ["keyboard"]
     },

@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { Page } from './Page';
 
@@ -32,6 +32,23 @@ describe('a view heading', () => {
   it('takes focus after a route change', () => {
     render(<Page title="Search">second</Page>);
     expect(heading('Search')).toHaveFocus();
+  });
+
+  // First in the file to press a key: a key pressed once counts from then on.
+  it('asks for no ring until a key has been pressed', () => {
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    try {
+      const welcome = render(<Page title="Welcome">second</Page>);
+      expect(heading('Welcome')).toHaveFocus();
+      expect(focus).toHaveBeenLastCalledWith({ focusVisible: false });
+      welcome.unmount();
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+      render(<Page title="Status">third</Page>);
+      expect(heading('Status')).toHaveFocus();
+      expect(focus).toHaveBeenLastCalledWith(undefined);
+    } finally {
+      focus.mockRestore();
+    }
   });
 
   it('leaves focus in an open modal dialog, such as the palette', () => {

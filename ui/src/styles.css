@@ -157,7 +157,7 @@
     background: var(--accent-soft);
     color: var(--accent-soft-fg);
   }
-  /* Section 7: one focus ring, drawn for keyboard focus only. */
+  /* Section 7: one focus ring, for keyboard focus, and on a text field for any focus. */
   :focus {
     outline: none;
   }

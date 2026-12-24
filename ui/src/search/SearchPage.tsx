@@ -314,7 +314,7 @@ export default function SearchPage() {
         <label className="sr-only" htmlFor="search-q">
           Search notes, code and history
         </label>
-        <div className="flex items-center gap-2 rounded-md border border-line-control bg-surface px-3">
+        <div className="flex items-center gap-2 rounded-md border border-line-control bg-surface px-3 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-focus">
           <SearchIcon className="shrink-0 text-fg-subtle" />
           <input
             ref={field}
@@ -325,7 +325,7 @@ export default function SearchPage() {
               setDraft(event.target.value);
             }}
             placeholder="Search notes, code and history"
-            className="h-10 w-full bg-transparent text-md text-fg placeholder:text-fg-subtle"
+            className="h-10 w-full bg-transparent text-md text-fg outline-none placeholder:text-fg-subtle"
             spellCheck={false}
             autoComplete="off"
           />
