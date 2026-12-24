@@ -123,6 +123,8 @@ describe('moving away from a slow first view', () => {
   let engine: AtlasEngine;
   let canvas: HTMLCanvasElement;
   let paint: () => unknown[][];
+  let now: number;
+  let operations: string[];
 
   beforeEach(() => {
     withPath2D();
@@ -130,7 +132,7 @@ describe('moving away from a slow first view', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
     document.documentElement.style.setProperty('--duration-slow', '0ms');
     // A frame costs at least 10 ms to draw, over the 8 ms threshold for reuse.
-    let now = 1000;
+    now = 1000;
     vi.spyOn(performance, 'now').mockImplementation(() => (now += 10));
     let next: FrameRequestCallback;
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -139,6 +141,7 @@ describe('moving away from a slow first view', () => {
     });
     paint = () => {
       next(now);
+      operations = calls.map((call) => call.name);
       return calls
         .splice(0)
         .filter((call) => call.name === 'drawImage')
@@ -163,7 +166,9 @@ describe('moving away from a slow first view', () => {
     engine.pan(20, 0);
     const draws = paint();
     expect(draws).toHaveLength(2);
-    expect(draws[0]).toEqual([canvas, 0, 0]);
+    expect(draws[0]?.[0]).toBe(canvas);
+    expect(draws[0]?.slice(1)).toEqual([0, 0]);
+    expect(operations.indexOf('drawImage')).toBeLessThan(operations.indexOf('fillRect'));
     const copy = draws[1]?.[0];
     expect(copy).toBeInstanceOf(HTMLCanvasElement);
     expect(copy).not.toBe(canvas);
@@ -171,6 +176,21 @@ describe('moving away from a slow first view', () => {
     const next = paint();
     expect(next).toHaveLength(1);
     expect(next[0]?.[0]).toBe(copy);
+  });
+
+  it('refills the same buffer after the previous frame expires', () => {
+    paint();
+    engine.pan(20, 0);
+    const copy = paint()[1]?.[0];
+    expect(copy).toBeInstanceOf(HTMLCanvasElement);
+    now += 201;
+    engine.pan(20, 0);
+    expect(paint()).toHaveLength(0);
+    engine.pan(20, 0);
+    const draws = paint();
+    expect(draws).toHaveLength(2);
+    expect(draws[0]?.[0]).toBe(canvas);
+    expect(draws[1]?.[0]).toBe(copy);
   });
 
   it('discards a frame without copying it when the map changed before a pan', () => {
