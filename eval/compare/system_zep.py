@@ -22,6 +22,10 @@ SEARCHES = {
 }
 
 
+class TaskFailed(RuntimeError):
+    """A failed or expired indexing or deletion task cannot be polled further."""
+
+
 class Cloud:
     """Fixed destination. Never follow redirects or return service errors to the model."""
 
@@ -44,6 +48,8 @@ class Cloud:
             if method == "DELETE" and response.status == 404:
                 # An earlier reset may have lost the reply to this deletion.
                 return None
+            if path.startswith("tasks/") and response.status == 404:
+                raise TaskFailed("Zep task no longer available")
             if not 200 <= response.status < 300:
                 raise RuntimeError("Zep HTTP %d" % response.status)
             return json.loads(response.read())
@@ -94,9 +100,11 @@ class Zep:
         for vault, graph in self.graphs.items():
             path = "graphs/%s/search/%s?page_size=5" % (graph, resource)
             page = self.cloud.request("POST", path, {"query": query})
-            for item in page["items"]:
+            for item in (page.get("items") or [])[:5]:
                 if item.get("graph_uuid", graph) != graph:
                     raise RuntimeError("Zep returned a result from another graph")
+                if not item.get(fields[0]):
+                    raise RuntimeError("Zep hit missing %s" % fields[0])
                 hits.append({"vault": vault, **{k: item[k] for k in fields if k in item}})
         return json.dumps(hits)
 

@@ -13,17 +13,13 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from seed_graphiti import describe, ref_times
-from system_zep import CORPUS, Cloud
+from system_zep import CORPUS, Cloud, TaskFailed
 
 
 def save(cloud, state):
     tmp = cloud.path.with_suffix(".tmp")
     tmp.write_text(json.dumps({"state": state, "signature": cloud.signature(state)}, indent=2))
     tmp.replace(cloud.path)
-
-
-class TaskFailed(RuntimeError):
-    pass
 
 
 def wait(cloud, task):
@@ -76,7 +72,8 @@ def reset(cloud):
     if "creating" in state:
         name = state["creating"]
         page = cloud.request("POST", "graphs/list", {"search": name})
-        matches = [g for g in page["items"] if g["name"] == name and g["type"] == "standard"]
+        matches = [g for g in (page.get("items") or [])
+                   if g.get("name") == name and g.get("type") == "standard"]
         if len(matches) > 1 or page.get("next_cursor"):
             raise RuntimeError("ambiguous Zep graph creation: inspect disposable project")
         if matches:

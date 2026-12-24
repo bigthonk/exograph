@@ -72,8 +72,13 @@ class ZepTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.cfg = {"run_dir": tmp.name}
         self.fake = FakeCloud()
+
+        def connect(host, timeout):
+            self.assertEqual(host, "api.getzep.com")
+            return self.fake
+
         for p in (patch.dict(os.environ, EVAL_ZEP_API_KEY="fixture-key", EVAL_ZEP_APPROVED="1"),
-                  patch("http.client.HTTPSConnection", return_value=self.fake),
+                  patch("http.client.HTTPSConnection", connect),
                   patch("urllib.request.urlopen", side_effect=AssertionError("network disabled"))):
             p.start()
             self.addCleanup(p.stop)
@@ -160,22 +165,40 @@ class ZepTest(unittest.TestCase):
         seed_zep.reset(self.cloud)
         self.assertFalse(self.fake.graphs)
 
-    def test_lost_delete_reply(self):
-        seed_zep.seed(self.cloud)
-        self.fake.status = 503
-        with self.assertRaisesRegex(RuntimeError, "503"):
+    def test_empty_graph_list_after_create_never_arrived(self):
+        original = self.fake.route
+
+        def interrupt(method, parts, body):
+            if parts == ["graphs"] and self.fake.graphs:
+                raise TimeoutError()
+            if parts == ["graphs", "list"]:
+                return {}
+            return original(method, parts, body)
+
+        with patch.object(self.fake, "route", interrupt):
+            with self.assertRaisesRegex(RuntimeError, "connection"):
+                seed_zep.seed(self.cloud)
+            self.assertEqual(len(self.fake.graphs), 1)
             seed_zep.reset(self.cloud)
-        self.assertEqual(len(self.fake.graphs), 22)
+            self.assertFalse(self.fake.graphs)
+
+    def test_expired_delete_task_and_already_deleted_graph(self):
+        seed_zep.seed(self.cloud)
+        self.fake.task_status = "pending"
         original = self.fake.route
 
         def retry(method, parts, body):
-            if method == "DELETE" and parts[1] not in self.fake.graphs:
+            if method == "GET" or (method == "DELETE" and parts[1] not in self.fake.graphs):
                 self.fake.status = 404
                 return {}
             self.fake.status = 200
             return original(method, parts, body)
 
-        with patch.object(self.fake, "route", retry):
+        with patch.object(self.fake, "route", retry), patch("time.sleep"):
+            with self.assertRaisesRegex(RuntimeError, "no longer available"):
+                seed_zep.reset(self.cloud)
+            self.assertEqual(len(self.fake.graphs), 22)
+            self.fake.task_status = "succeeded"
             seed_zep.reset(self.cloud)
         self.assertFalse(self.fake.graphs)
 
@@ -187,20 +210,32 @@ class ZepTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "another graph"):
                 system.call("search_episodes", {"query": "launch"})
 
+    def test_empty_pages_preserve_other_hits_and_bound_results(self):
+        seed_zep.seed(self.cloud)
+        system = SYSTEMS["zep"]("amara", self.cfg)
+        pages = [{"items": [{"content": "hit"}] * 8}, {"items": None}] + [{}] * len(system.graphs)
+        with patch.object(self.fake, "route", side_effect=pages):
+            hits = json.loads(system.call("search_episodes", {"query": "launch"}))
+            self.assertEqual([h["content"] for h in hits], ["hit"] * 5)
+        with patch.object(self.fake, "route", return_value={"items": [{}]}):
+            with self.assertRaisesRegex(RuntimeError, "missing fact"):
+                system.call("search_facts", {"query": "launch"})
+
     def test_set2_access_routes_only_to_permitted_graphs(self):
         seed_zep.seed(self.cloud)
         graphs = self.cloud.load()["graphs"]
-        fixture = system_zep.CORPUS.with_name("set2-questions.json")
-        access = [q for q in json.loads(fixture.read_text())["questions"]
-                  if q["class"].startswith("access-")]
-        self.assertEqual(len(access), 36)
-        for q in access:
+        fixture = system_zep.CORPUS.parents[1] / "results" / "2026-12-06" / "questions.json"
+        questions = json.loads(fixture.read_text())["questions"]
+        self.assertEqual(len(questions), 199)
+        self.assertEqual(sum(q["class"].startswith("access-") for q in questions), 36)
+        for q in questions:
             with self.subTest(question=q["id"]):
                 system = SYSTEMS["zep"](q["as"], dict(self.cfg, acting_for=q.get("for")))
-                self.fake.searches.clear()
-                system.call("search_facts", {"query": q["q"]})
-                self.assertEqual(graphs[q["vault"]] in self.fake.searches,
-                                 q["answer"] != ["NOT_AVAILABLE"])
+                if q["class"].startswith("access-"):
+                    self.fake.searches.clear()
+                    system.call("search_facts", {"query": q["q"]})
+                    self.assertEqual(graphs[q["vault"]] in self.fake.searches,
+                                     q["answer"] != ["NOT_AVAILABLE"])
                 system.close()
 
     def test_set2_agent_and_scoring(self):

@@ -23,7 +23,8 @@ Count the two configurations in one backend family. The existing
 1.1.5, FalkorDB, Haiku and local embeddings. This adapter tests managed extraction
 and retrieval through Zep's [episode](https://help.getzep.com/v4/sdk-reference/graph/search-episodes)
 and [edge](https://help.getzep.com/v4/sdk-reference/graph/search-edges) search endpoints.
-Each tool returns up to five hits per readable vault in service order.
+Each tool returns up to five hits per readable vault in service order. The common
+agent truncates results after 12,000 characters, so it may miss later vaults.
 
 Both seeders use the same event text, writer and chain description and reference
 time. Neither supplies read-sets or explicit supersession links. Here
@@ -56,6 +57,8 @@ python3 eval/compare/seed_zep.py "$run_dir" --reset
 unset EVAL_ZEP_API_KEY EVAL_ZEP_APPROVED
 ```
 
+The credit estimate assumes one uninterrupted seed. A failed request can stop
+seeding. Reset before trying again in a fresh run, and budget for repeated writes.
 The seeder reads only `eval/compare/sets/set2-org.json`. It waits for each
 [episode](https://help.getzep.com/v4/sdk-reference/graph/episode/add) to finish
 indexing before sending the next. The common agent keeps its 24-turn budget
