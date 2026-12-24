@@ -82,7 +82,8 @@ export default function SearchPage() {
   }
 
   // By its key a navigation is seen also when it leads to the address already shown: the
-  // page's own write in between may never have been.
+  // page's own write in between may never have been. An entry left and reached again
+  // before a render is the one still shown, and keeps what was typed and selected there.
   if (key !== seen.key) {
     setSeen({ key, address });
     // The page's own debounced write must not rewrite the field under the caret. It is

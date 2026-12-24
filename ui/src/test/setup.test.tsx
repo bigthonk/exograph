@@ -22,7 +22,7 @@ function Late({ answer }: { answer: Promise<void> }) {
   useLayoutEffect(() => {
     if (shown) void busy();
   }, [shown]);
-  // After the paint in a browser: a task of its own.
+  // Nothing here makes React run this early: it is a task of its scheduler.
   useEffect(() => {
     if (shown) field.current?.focus();
   }, [shown]);

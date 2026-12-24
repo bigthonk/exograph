@@ -93,8 +93,9 @@ export interface AtlasSnapshot {
   asOfError: ApiError | null;
   vaults: ReadonlyMap<string, VaultState>;
   /**
-   * The vaults whose notes are on the map. The same array while what they hold is the
-   * same, whatever else changes in `vaults`: the map is laid out again when it changes.
+   * The vaults whose notes are on the map. The same array until one joins, leaves or has
+   * its listing put in anew, whatever else changes in `vaults`: the map is laid out again
+   * when it changes.
    */
   drawn: readonly DrawnVault[];
   /** Notes in memory. */
@@ -770,7 +771,7 @@ function drawnOf(vaults: ReadonlyMap<string, VaultState>): DrawnVault[] {
     .map(([id, { folders, sources, edges, asOf }]) => ({ id, folders, sources, edges, asOf }));
 }
 
-/** Whether both draw the same: a listing's parts are never changed, only put in anew. */
+/** Whether both hold the very same parts: a listing's are never changed, only put in anew. */
 function sameDrawn(a: readonly DrawnVault[], b: readonly DrawnVault[]): boolean {
   return (
     a.length === b.length &&

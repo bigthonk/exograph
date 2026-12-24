@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
@@ -69,12 +69,20 @@ function renderApp(client: ReturnType<typeof fakeClient>, path: string) {
   return router;
 }
 
-/** Makes one navigation the moment the address holds `part`, before the page shows it. */
+/**
+ * Makes one navigation the moment the address holds `part`, before the page shows it.
+ * `before` lists the other addresses it went through on the way.
+ */
 function onArrival(router: ReturnType<typeof renderApp>, part: string, go: () => Promise<void>) {
-  const move = { made: false };
-  const stop = router.subscribe((state) => {
+  const from = router.state.location;
+  const move = { made: false, before: [] as string[] };
+  const stop = router.subscribe(({ location }) => {
     // `go` tells its subscribers before it returns.
-    if (move.made || !state.location.search.includes(part)) return;
+    if (move.made || location === from) return;
+    if (!location.search.includes(part)) {
+      move.before.push(location.search);
+      return;
+    }
     move.made = true;
     stop();
     void go();
@@ -456,15 +464,14 @@ describe('the Search view', () => {
   ])(
     'shows the address in the field when the page moves on before its own write is shown: %s',
     async (_, start, next, back) => {
-      const user = userEvent.setup();
       const router = renderApp(fakeClient({ search: result([NOTE]) }), start);
       const field = await screen.findByPlaceholderText('Search notes, code and history');
       // In one go with the page's own write of the address, so that it is never rendered.
       const move = onArrival(router, 'q=alpha', () => router.navigate(next));
-      await user.clear(field);
-      await user.type(field, 'alpha');
+      // In one change, so that the page writes the address once however slow the machine.
+      fireEvent.change(field, { target: { value: 'alpha' } });
       await waitFor(() => {
-        expect(move.made).toBe(true);
+        expect(move).toEqual({ made: true, before: [] });
       });
       await waitFor(() => {
         expect(field).toHaveValue('beta');
@@ -482,7 +489,6 @@ describe('the Search view', () => {
   );
 
   it('restores the field on a Back that leads to the address its unshown write had', async () => {
-    const user = userEvent.setup();
     const router = renderApp(fakeClient({ search: result([NOTE]) }), '/search?q=alpha&vault=eng');
     const field = await screen.findByPlaceholderText('Search notes, code and history');
     const written = (field as HTMLInputElement).value;
@@ -491,10 +497,9 @@ describe('the Search view', () => {
     expect(field).toHaveValue('beta');
     const move = onArrival(router, 'q=alpha', () => router.navigate(-1));
     // The same query as the entry before, in other words than the page's.
-    await user.clear(field);
-    await user.type(field, 'vault:eng alpha');
+    fireEvent.change(field, { target: { value: 'vault:eng alpha' } });
     await waitFor(() => {
-      expect(move.made).toBe(true);
+      expect(move).toEqual({ made: true, before: [] });
     });
     await waitFor(() => {
       expect(field).toHaveValue(written);
@@ -521,10 +526,9 @@ describe('the Search view', () => {
     await user.keyboard('{ArrowDown}');
     expect(current()).toEqual([null, 'true']);
     const move = onArrival(router, 'q=alpha', () => router.navigate(-1));
-    await user.clear(field);
-    await user.type(field, 'alpha');
+    fireEvent.change(field, { target: { value: 'alpha' } });
     await waitFor(() => {
-      expect(move.made).toBe(true);
+      expect(move).toEqual({ made: true, before: [] });
     });
     await waitFor(() => {
       expect(field).toHaveValue('beta');
