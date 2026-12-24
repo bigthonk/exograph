@@ -273,33 +273,37 @@ describe('the Search view', () => {
     });
   });
 
-  it('clears the previous code and citations while another hit loads', async () => {
-    const user = userEvent.setup();
-    const next: Hit = {
-      ...CODE,
-      loc: { repo: 'payments', path: 'src/order.rs', commit: '3c9d0e1f2a', lines: [4, 4] },
-    };
-    const answers = {
-      search: result([CODE, next]),
-      read: Promise.resolve({
-        loc: CODE.loc,
-        text: 'pub fn check_window(days: u32) -> bool {\n    days <= 30\n}\n',
-        truncated: false,
-        cited_by: [NOTE.loc],
-      }),
-    };
-    renderApp(fakeClient(answers), '/search?q=window&scope=code');
-    await user.click(await screen.findByRole('link', { name: /src\/refund.rs/i }));
-    const reader = () => within(screen.getByRole('complementary', { name: 'Code reader' }));
-    expect(await reader().findByText(/check_window/)).toBeInTheDocument();
-    expect(reader().getByRole('link', { name: /refund.md/ })).toBeInTheDocument();
+  it.each(['src/order.rs', 'src/refund.rs'])(
+    'clears the previous code and citations while another hit in %s loads',
+    async (path) => {
+      const user = userEvent.setup();
+      const next: Hit = {
+        ...CODE,
+        loc: { repo: 'payments', path, commit: '3c9d0e1f2a', lines: [4, 4] },
+        text: ['const WINDOW_DAYS: u32 = 30;'],
+      };
+      const answers = {
+        search: result([CODE, next]),
+        read: Promise.resolve({
+          loc: CODE.loc,
+          text: 'pub fn check_window(days: u32) -> bool {\n    days <= 30\n}\n',
+          truncated: false,
+          cited_by: [NOTE.loc],
+        }),
+      };
+      renderApp(fakeClient(answers), '/search?q=window&scope=code');
+      await user.click(await screen.findByRole('link', { name: /check_window/ }));
+      const reader = () => within(screen.getByRole('complementary', { name: 'Code reader' }));
+      expect(await reader().findByText(/check_window/)).toBeInTheDocument();
+      expect(reader().getByRole('link', { name: /refund.md/ })).toBeInTheDocument();
 
-    answers.read = new Promise(() => undefined);
-    await user.click(screen.getByRole('link', { name: /src\/order.rs/i }));
-    expect(reader().getByRole('heading', { name: 'src/order.rs' })).toBeInTheDocument();
-    expect(reader().queryByText(/check_window/)).not.toBeInTheDocument();
-    expect(reader().queryByRole('link', { name: /refund.md/ })).not.toBeInTheDocument();
-  });
+      answers.read = new Promise(() => undefined);
+      await user.click(screen.getByRole('link', { name: /WINDOW_DAYS/ }));
+      expect(reader().getByRole('heading', { name: path })).toBeInTheDocument();
+      expect(reader().queryByText(/check_window/)).not.toBeInTheDocument();
+      expect(reader().queryByRole('link', { name: /refund.md/ })).not.toBeInTheDocument();
+    },
+  );
 
   it('keeps the typed field while the page writes the URL', async () => {
     const user = userEvent.setup();
