@@ -113,7 +113,10 @@ test('each step has a link of its own that opens at that step', async t => {
   assert.deepEqual(hashes, steps.map(id => '#' + id));
   assert.deepEqual(await page.locator('main section').evaluateAll(all => all.map(s => s.id)), steps);
   const size = () => page.locator('main section').evaluateAll(all =>
-    all.map(s => [s.offsetHeight, s.querySelector('h2').offsetTop - s.offsetTop]));
+    all.map(s => {
+      const box = s.getBoundingClientRect();
+      return [box.height, s.querySelector('h2').getBoundingClientRect().top - box.top];
+    }));
   const sizes = await size();
   for (const id of steps) {
     const fresh = await page.context().newPage();
@@ -170,11 +173,13 @@ test('Back from a source comes to where the reader was', async t => {
   await page.goto(story);
   // The page has no script, may run none and may open no connection. So a source is a plain
   // link whatever its address, and this stand-in's address does for GitHub's.
-  const html = readFileSync(new URL('index.html', import.meta.url), 'utf8');
-  assert.doesNotMatch(html, /<script|<iframe|<object|<embed|<base|\son\w+\s*=|javascript:/i);
-  const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
-  assert.match(policy, /^default-src 'none';.* connect-src 'none';/);
-  assert.doesNotMatch(policy, /script-src|unsafe/i);
+  assert.equal(
+    await page.locator('head > meta[http-equiv="Content-Security-Policy"]').getAttribute('content'),
+    "default-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'",
+  );
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('*')]
+    .filter(el => el.matches('script, iframe, object, embed') || el.getAttributeNames().some(name => name.startsWith('on')))
+    .map(el => el.outerHTML)), []);
   await page.locator('summary').click();
   for (const id of steps.slice(0, -1)) {
     for (const [n, path] of sources[id].entries()) {
