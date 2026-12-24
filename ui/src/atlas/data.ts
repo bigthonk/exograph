@@ -44,7 +44,10 @@ export interface FolderCount {
 
 export interface VaultState {
   status: 'loading' | 'ready' | 'error';
-  /** A new listing is in flight while the previous one stays visible. */
+  /**
+   * A new listing is in flight while the previous one stays visible. After a failure the
+   * error stays too: the notes shown may be of another day (`asOf`).
+   */
   refreshing?: boolean;
   folders: readonly GraphFolder[];
   /**
@@ -525,8 +528,11 @@ export class AtlasStore {
       void this.fetchVault(id, null, true).finally(() => this.refilling.delete(id));
       return;
     }
-    this.makeRoom(listed.notes, new Set([id, ...keep]));
-    void this.fetchVault(id, null, false);
+    if (existing?.refreshing) return;
+    // Notes drawn before the failure stay until the new answer, as on a new date.
+    const drawn = existing?.loaded ?? 0;
+    this.makeRoom(listed.notes - drawn, new Set([id, ...keep]));
+    void this.fetchVault(id, drawn > 0 ? (existing?.folder ?? null) : null, drawn > 0);
   }
 
   /** Loads only one top folder of a vault: for a vault too big to hold whole (spec 12). */
@@ -550,7 +556,8 @@ export class AtlasStore {
       return;
     }
     for (const [id, state] of this.snapshot.vaults) {
-      if (state.status === 'error') void this.fetchVault(id, state.folder, false);
+      if (state.status === 'error' && !state.refreshing)
+        void this.fetchVault(id, state.folder, state.loaded > 0);
     }
   }
 

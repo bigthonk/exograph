@@ -334,6 +334,74 @@ describe('the atlas data', () => {
     expect(valid).toBeLessThan(all);
   });
 
+  it.each([
+    ['the view comes back to it', (store: AtlasStore) => store.ensureVault('eng')],
+    ['Try again is pressed', (store: AtlasStore) => store.retry()],
+  ])('keeps the notes of a vault that failed at a new date when %s', async (_, ask) => {
+    const world = makeFixtureWorld(['eng'], 40);
+    let fail = true;
+    const source = recordingSource((q) => {
+      if (q.vault && q.as_of && fail) throw new ApiError(0, 'network', 'Not reached.');
+      return answerFromWorld(world, q);
+    });
+    const store = new AtlasStore(source, ['eng']);
+    const eng = () => store.getSnapshot().vaults.get('eng');
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    const before = eng();
+    expect(before?.loaded).toBe(40);
+    await store.setAsOf('2025-01-06');
+    await until(() => eng()?.status === 'error' && !eng()?.refreshing);
+    // Every state from here on, until the new answer, holds the old notes as what they
+    // are: of the day they were listed on, with the failure still said.
+    const seen: Array<ReturnType<typeof eng>> = [];
+    const stop = store.subscribe(() => seen.push(eng()));
+    const asked = source.queries.length;
+    ask(store);
+    // Asked for once, however often the view comes back meanwhile.
+    ask(store);
+    await until(() => seen.length > 0 && !eng()?.refreshing);
+    expect(source.queries).toHaveLength(asked + 1);
+    for (const state of seen) {
+      expect(state?.folders).toBe(before?.folders);
+      expect(state?.loaded).toBe(40);
+      expect(state?.asOf).toBeNull();
+      expect(state?.status).toBe('error');
+      expect(state?.error?.code).toBe('network');
+    }
+    stop();
+    fail = false;
+    ask(store);
+    await until(() => eng()?.status === 'ready');
+    expect(eng()?.asOf).toBe('2025-01-06');
+    expect(eng()?.error).toBeNull();
+    expect(eng()?.folders).not.toBe(before?.folders);
+  });
+
+  it('asks again for the folder drawn when its listing failed at a new date', async () => {
+    const world = makeFixtureWorld(['eng'], 40);
+    const folder =
+      world.vaults[0]?.notes.find((n) => n.path.includes('/'))?.path.split('/')[0] ?? '';
+    const source = recordingSource((q) => {
+      if (q.vault && q.as_of) throw new ApiError(0, 'network', 'Not reached.');
+      return answerFromWorld(world, q);
+    });
+    const store = new AtlasStore(source, ['eng']);
+    const eng = () => store.getSnapshot().vaults.get('eng');
+    await store.load();
+    store.loadFolder('eng', folder);
+    await settle(store);
+    const drawn = eng()?.folders;
+    await store.setAsOf('2025-01-06');
+    await until(() => eng()?.status === 'error' && !eng()?.refreshing);
+    store.ensureVault('eng');
+    await until(() => source.inFlight() === 0 && !eng()?.refreshing);
+    expect(source.queries.at(-1)).toEqual({ vault: 'eng', folder, as_of: '2025-01-06' });
+    expect(eng()?.folders).toBe(drawn);
+    expect(eng()?.folder).toBe(folder);
+  });
+
   it('starts a listing again from the first page when its cursor expires, and says so', async () => {
     const world = makeFixtureWorld(['eng'], 120);
     let expired = false;
