@@ -423,8 +423,11 @@ describe('New observation on a source', () => {
     expectNoComposer(router);
   });
 
-  it('is not opened by an address that asks for it', async () => {
-    await open({ compose: 'new' });
+  it.each([
+    ['its path', SOURCE],
+    ['its title', 'Garden'],
+  ])('is not opened by an address that asks for it by %s', async (_name, note) => {
+    await open({ note, compose: 'new' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(asked.requests).toEqual([]);
   });
