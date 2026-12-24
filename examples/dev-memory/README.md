@@ -75,8 +75,9 @@ empty list there.
 
 That connection could also be set up for somebody else, or for another memory. So the preview
 says what to look at first: who the session is, which commit of the project it has and, for a
-new note, where no checksum would show it, something the memory holds. That does not tell a
-memory from a copy of it: the server has no name for a memory. Keep the `root` of the opt-in
+new note, where no checksum would show it, something the memory holds. The server
+has no name for a memory, so two that agree on all of this, such as a copy, or two of yours
+with the same project whose shared vault is still empty, are not told apart. Keep the `root` of the opt-in
 and the one in your client's MCP settings the same.
 
 A shared vault needs `--share team/<name>` each time. The preview says `SHARED`, and compares
@@ -128,5 +129,5 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-29 tests in about fifteen seconds, on invented code and notes, against a real server. CI does not
+30 tests in about fifteen seconds, on invented code and notes, against a real server. CI does not
 run them.

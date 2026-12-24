@@ -302,6 +302,9 @@ class DevMemory(unittest.TestCase):
         docs = [self.finding(text="For rollback see https://docs.example.org/v%d" % n) for n in (1, 2)]
         self.assertEqual(len(self.run_check(self.proposal(*docs))[0]["observations"]), 2)
         self.refused("related links", self.finding(text="Broken, see https://github.com/example/atlas/issues/7"))
+        deeper = "The code is at see https://github.com/example/atlas/pull/7%s"
+        parts = [self.finding(text=deeper % part) for part in ("/files", "#issuecomment-1")]
+        self.assertEqual(len(self.run_check(self.proposal(*parts))[0]["observations"]), 2)
         wide, tight = (self.finding(text="The separator is 'a%sb'" % gap) for gap in ("  ", " "))
         self.send(self.run_check(self.proposal(wide, note="gap.md", title="Gap"))[0])
         self.assertIn("Nothing new", self.run_check(self.proposal(wide))[1])
@@ -468,6 +471,15 @@ class DevMemory(unittest.TestCase):
         links.record(self.cfg, item, item["target"], "accept")
         with mock.patch.object(links, "matches", lambda *_: [(item["reason"], ["src/moved.py#" + item["target"].split("#")[-1]])]):
             self.assertNotIn(item["line"]["loc"], [i["line"]["loc"] for i in self.suggested()[0]])
+
+    def test_a_linked_name_is_settled_for_its_own_project_only(self):
+        item = self.suggested()[0][0]
+        links.record(self.cfg, item, item["target"], "accept")
+        with Session(self.cfg, ["person:mara"]) as m:
+            note = m.note(VAULT, REVIEWS)
+        key = (item["line"]["loc"]["line_id"], links.named(item["reason"]))
+        self.assertIn(key, links.reviewed(note, PROJECT))
+        self.assertNotIn(key, links.reviewed(note, PROJECT + "-two"))
 
     def test_an_older_suggestion_respects_a_name_settled_since(self):
         unclear = self.suggested()[1][0]

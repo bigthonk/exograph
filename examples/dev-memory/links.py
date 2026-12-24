@@ -91,9 +91,9 @@ def matches(memory, text, loose):
     return out
 
 
-def reviewed(note):
+def reviewed(note, repo):
     """The (line id, target) pairs somebody already answered for. The name in the line that led
-    to a link is answered for as well, wherever the code for it is by now."""
+    to a link is answered for as well, wherever the code for it is by now in that project."""
     pairs = {}
     for line in note["lines"] if note else []:
         old = re.search(r"\[\[[^\]]+#\^([0-9a-f]{12})\]\]", line["text"])
@@ -101,7 +101,8 @@ def reviewed(note):
             continue
         said = line["text"]
         targets = re.findall(r"code://(\S+)@[0-9a-f]{40,64}", said) + re.findall(r"<([^<>\s]+)>", said)
-        targets += re.findall(r" as of this review (for [^\s,]+)", said)
+        if any(t.startswith(repo + "/") for t in targets):
+            targets += re.findall(r" as of this review (for [^\s,]+)", said)
         for target in targets:
             pairs[old.group(1), target] = line
     return pairs
@@ -116,7 +117,7 @@ def suggestions(memory, vault):
     """What to ask about, what is ambiguous, and how many lines were left alone."""
     memory.writable(vault)
     head = memory.head()
-    done = reviewed(memory.note(vault, REVIEWS))
+    done = reviewed(memory.note(vault, REVIEWS), memory.repo)
     hits, _ = memory.pages("search", "hits", query=r"^\s*- \[", mode="regex", scope=["notes"], vault=[vault], verbosity="detailed")
     # A note with an anchor leads to code already. A looser guess beside it is only a nuisance.
     led = {h["line"]["loc"]["note"] for h in hits if h.get("line") and h["line"]["anchors"]}
@@ -195,7 +196,7 @@ def record(config, item, target, answer):
             if not now or not standing(now[0]):
                 raise Stop("The older line changed or was replaced since it was shown.")
             note = memory.note(vault, REVIEWS)
-            done, about = reviewed(note), ["%s/%s" % (project, t) for t in (target, proposed) if t]
+            done, about = reviewed(note, project), ["%s/%s" % (project, t) for t in (target, proposed) if t]
             for key in about + [named(item["reason"])]:
                 if (line["loc"]["line_id"], key) in done:
                     return "Already answered at %s" % place(done[line["loc"]["line_id"], key]["loc"])

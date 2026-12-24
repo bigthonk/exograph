@@ -19,7 +19,7 @@ FIELDS = {"note", "title", "claims", "read_not_cited"}
 CLAIM = {"category", "provenance", "text", "date", "sources", "code", "unsourced", "supersedes", "related"}
 OWN_WORD = ("decision", "rule", "reason")
 RESERVED = ("supersedes", "superseded", "endorsed", "contradiction", "linked", "not_linked")
-SPARE = re.compile(r"#(?:stated|inferred|hunch)\b|\(by:|src:|code://|@effective|\(unsourced|#\^|see " + RELATED)
+SPARE = re.compile(r"#(?:stated|inferred|hunch)\b|\(by:|src:|code://|@effective|\(unsourced|#\^|see " + RELATED + r"(?!\S)")
 NEAR = 3
 APPEND = json.loads((REPO / "docs/contract/tools-v2.json").read_text(encoding="utf-8"))
 
@@ -146,7 +146,7 @@ def recorded(memory, vault, note, text):
 def witness(memory, vault):
     """Something to look at in the session that will write, for a note that does not exist yet:
     with no checksum to send, the server could not notice that the session is elsewhere. The
-    server has no name for a memory, so a copy that holds the same note looks the same."""
+    server has no name for a memory, so one that agrees on all that is looked at looks the same."""
     hits = memory.must("search", query=".", mode="regex", scope=["notes"], vault=[vault], limit=1)["hits"]
     if not hits:
         return "search %s for the regex . must find nothing" % vault
