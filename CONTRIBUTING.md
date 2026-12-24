@@ -38,13 +38,16 @@ cargo test --workspace --locked --no-fail-fast
 
 **Rattle rewrite**
 
-The rewrite has its own workspace and lockfile. Run its checks on Linux with Git installed.
+The rewrite has its own workspace and lockfile. CI uses Ubuntu 24.04's Git 2.43
+because the HTTPS fixtures check how the rewrite classifies Git's error messages.
+Run these checks on Linux with Git, Python 3 and OpenSSL installed.
 
 ```sh
 cargo fmt --manifest-path rattle/rust/Cargo.toml --all --check
 cargo clippy --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --locked -- -D warnings
 cargo build --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --locked
-cargo test --manifest-path rattle/rust/Cargo.toml --workspace --locked --no-fail-fast
+GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.test \
+  cargo test --manifest-path rattle/rust/Cargo.toml --workspace --locked --no-fail-fast
 ```
 
 Use a full clone to run the repository tests. They skip linked worktrees and

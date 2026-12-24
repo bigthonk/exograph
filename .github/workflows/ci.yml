@@ -57,7 +57,7 @@ jobs:
 
   rewrite:
     name: Rattle rewrite (fmt, clippy, build, test)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -67,6 +67,14 @@ jobs:
           persist-credentials: false
           # exo_git and exo_history compare the full ancestry of HEAD with git rev-list.
           fetch-depth: 0
+
+      # The HTTPS fixtures check how the rewrite classifies Git's diagnostics.
+      # Use Ubuntu's maintained Git 2.43 packages, including security updates.
+      - name: Install Ubuntu's Git for the transport tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --allow-downgrades git/noble-updates git-man/noble-updates
+          git --version
 
       - name: Install Rust (the pinned release, with rustfmt and clippy)
         env:
@@ -87,6 +95,10 @@ jobs:
         run: cargo build --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --locked
 
       - name: Test
+        # The conflicting merge in exo_history runs without a global Git config.
+        env:
+          GIT_COMMITTER_NAME: Test
+          GIT_COMMITTER_EMAIL: test@example.test
         run: cargo test --manifest-path rattle/rust/Cargo.toml --workspace --locked --no-fail-fast
 
   # The sequence-level property tests of audit P1 (check 1.9): a reference model run side
