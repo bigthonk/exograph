@@ -405,7 +405,7 @@ and waits for the owner's approval. What is there, and checked with no model:
 python3 eval/compare/corpus.py <corpus>
 mkdir <run dir>
 cp eval/compare/sets/set2-org.json <run dir>/org.json
-cp eval/compare/results/2026-12-06/questions.json <run dir>/questions.json  # the wording every published run was asked
+cp eval/compare/results/2026-12-06/questions.json <run dir>/questions.json  # the wording of the published full set-2 comparisons
 python3 eval/compare/seed2.py <run dir> <corpus>
 python3 -m venv <venv>  # and in it the packages that docs/landscape/tools/mem0-eligibility.md pins, fastembed among them
 <venv>/bin/python eval/compare/seed_vector.py <run dir>

@@ -93,8 +93,8 @@ om-venv/bin/pip install --uploaded-prior-to 2026-07-29T00:00:00Z \
 was removed; it needs a pip of 2026.
 
 The run directory holds `org.json` (a copy of `eval/compare/sets/set2-org.json`),
-`questions.json` (a copy of `eval/compare/results/2026-12-06/questions.json`, the wording every
-published run was asked) and a `settings.json` with the two absolute paths:
+`questions.json` (a copy of `eval/compare/results/2026-12-06/questions.json`, the wording of the
+published full set-2 comparisons) and a `settings.json` with the two absolute paths:
 
 ```json
 {"om_python": "<folder>/om-venv/bin/python", "om_source": "<folder>/om-src/openmemory/api"}
