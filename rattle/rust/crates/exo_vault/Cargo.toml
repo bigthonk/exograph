@@ -1,11 +1,14 @@
 [package]
 name = "exo_vault"
-version = "0.0.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
-exo_hash = { path = "../exo_hash" }
+exo_hash.workspace = true

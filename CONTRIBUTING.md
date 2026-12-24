@@ -135,16 +135,26 @@ estimates as estimates. `docs/EVAL.md` describes the harness.
 
 The owner releases; the steps are in the workflows' headers.
 
-1. Raise `version` in `Cargo.toml`, merge, and push the tag `v<version>`.
-   `.github/workflows/release.yml` builds the four archives, writes `SHA256SUMS` and the
-   release's `install.sh`, and drafts a GitHub Release.
+1. Raise the version, merge, and push the tag `v<version>`. The version is
+   `[workspace.package] version` in `rattle/rust/Cargo.toml`. cargo stops at any line below
+   it that still has the old one, and `cargo test -p exo_cli --test version` in
+   `rattle/rust/` names the two copies that Bazel needs. `cargo update --workspace` there
+   brings `Cargo.lock` along. `.github/workflows/release.yml` builds the four archives from
+   `rattle/rust/`, writes `SHA256SUMS` and the release's `install.sh`, installs them on
+   each platform, and drafts a GitHub Release. Run by hand, it does all but the draft.
 2. Check the draft and publish it. Publishing runs `.github/workflows/publish.yml`,
-   which pushes the Homebrew formula to `bigthonk/homebrew-tap` and publishes the crate
-   to crates.io (once `publish = false` is gone from `Cargo.toml`).
+   which pushes the Homebrew formula to `bigthonk/homebrew-tap` (with the secret
+   `HOMEBREW_TAP_DEPLOY_KEY`) and publishes the crates of `rattle/rust/` to crates.io
+   (once `rattle/rust/Cargo.toml` says `publish = true`; the workflow's header says what
+   comes before that).
 
 `curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh`
 and `brew install bigthonk/tap/exograph` then install the new version
 (`docs/decisions/2026-12-16-install-and-init.md`).
+
+A version with a hyphen, such as `0.2.0-rc.1`, is a prerelease: those two commands keep
+installing the last release before it, and the tap is not touched. To try one, use the
+installer at `https://github.com/bigthonk/exograph/releases/download/v<version>/install.sh`.
 
 ## Reporting a security problem
 

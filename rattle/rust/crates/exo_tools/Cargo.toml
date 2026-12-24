@@ -1,34 +1,37 @@
 [package]
 name = "exo_tools"
-version = "0.0.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [lib]
 path = "src/lib.rs"
 
 [dependencies]
-exo_access = { path = "../exo_access" }
-exo_cli = { path = "../exo_cli", default-features = false }
-exo_code = { path = "../exo_code" }
-exo_config = { path = "../exo_config" }
-exo_diff = { path = "../exo_diff" }
-exo_fetch = { path = "../exo_fetch" }
-exo_git = { path = "../exo_git" }
-exo_graph = { path = "../exo_graph" }
-exo_hash = { path = "../exo_hash" }
-exo_history = { path = "../exo_history" }
-exo_json = { path = "../exo_json" }
-exo_mcp = { path = "../exo_mcp" }
-exo_notes = { path = "../exo_notes" }
-exo_regex = { path = "../exo_regex" }
-exo_search = { path = "../exo_search" }
-exo_smart = { path = "../exo_smart" }
-exo_syntax = { path = "../exo_syntax" }
-exo_text = { path = "../exo_text" }
-exo_trust = { path = "../exo_trust" }
-exo_vault = { path = "../exo_vault" }
-exo_write = { path = "../exo_write" }
+exo_access.workspace = true
+exo_cli.workspace = true
+exo_code.workspace = true
+exo_config.workspace = true
+exo_diff.workspace = true
+exo_fetch.workspace = true
+exo_git.workspace = true
+exo_graph.workspace = true
+exo_hash.workspace = true
+exo_history.workspace = true
+exo_json.workspace = true
+exo_mcp.workspace = true
+exo_notes.workspace = true
+exo_regex.workspace = true
+exo_search.workspace = true
+exo_smart.workspace = true
+exo_syntax.workspace = true
+exo_text.workspace = true
+exo_trust.workspace = true
+exo_vault.workspace = true
+exo_write.workspace = true
 
 [lints]
 workspace = true
