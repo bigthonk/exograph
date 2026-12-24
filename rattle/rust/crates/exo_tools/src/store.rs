@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use exo_code::{BlobSource, Inputs, Options, Record, RecordCache};
 use exo_config::Config;
-use exo_git::{Oid, Repo};
+use exo_git::{FileStamp, Oid, Repo};
 use exo_graph::Graph;
 use exo_history::Lookup;
 use exo_search::CodeIndex;
@@ -674,22 +674,16 @@ pub fn read_blob(source: &mut RepoSource, oid: &Oid, max: u64) -> Result<Option<
 // ---------------------------------------------------------------------------
 
 /// What tells an index file that changed from one that did not.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Stamp {
-    len: u64,
-    modified: Option<std::time::SystemTime>,
-}
-
-fn stamp(path: &Path) -> Option<Stamp> {
+fn stamp(path: &Path) -> Option<FileStamp> {
     match std::fs::metadata(path) {
-        Ok(meta) => Some(Stamp { len: meta.len(), modified: meta.modified().ok() }),
+        Ok(meta) => Some(FileStamp::of(&meta)),
         Err(_) => None,
     }
 }
 
 struct OpenRepo {
     view: RepoView,
-    files: (Option<Stamp>, Option<Stamp>),
+    files: (Option<FileStamp>, Option<FileStamp>),
     used: u64,
 }
 
