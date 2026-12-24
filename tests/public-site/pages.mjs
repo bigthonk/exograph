@@ -223,7 +223,9 @@ export async function checkSections(site, pages) {
     for (const { url, name } of links) {
       const target = onSite(site, url);
       const { hash } = URL.canParse(target) ? new URL(target) : {};
-      const goal = hash && routeOf(site, target);
+      let goal = hash && routeOf(site, target);
+      // The host adds the slash to a folder's address.
+      if (goal && !pages.has(goal)) goal += '/';
       if (goal === undefined || !hash || !pages.has(goal)) continue;
       const problem = goal === 'scenarios/' ? wrongStory : hiddenTarget;
       const expected = `the section ${hash} in view`;
@@ -336,12 +338,12 @@ const markStops = () => {
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  /** Whether the outline stands out from what is behind the control (WCAG 1.4.11, 3:1). */
-  const outlined = (node) => {
+  /** The outline, if it stands out from what is behind the control (WCAG 1.4.11, 3:1). */
+  const ring = (node) => {
     const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(node);
-    if (outlineStyle === 'none' || parseFloat(outlineWidth) === 0) return false;
+    if (outlineStyle === 'none' || parseFloat(outlineWidth) === 0) return '';
     // The browser's own ring picks its colours to be seen.
-    if (outlineStyle === 'auto') return true;
+    if (outlineStyle === 'auto') return 'auto';
     let behind = node.parentElement;
     while (behind && rgba(getComputedStyle(behind).backgroundColor)[3] < 128) {
       behind = behind.parentElement;
@@ -351,20 +353,13 @@ const markStops = () => {
     const line = rgba(outlineColor);
     const drawn = under.map((part, i) => part + ((line[i] - part) * line[3]) / 255);
     const [low, high] = [luminance(under), luminance(drawn)].sort((a, b) => a - b);
-    return (high + 0.05) / (low + 0.05) >= 3;
+    return (high + 0.05) / (low + 0.05) >= 3 ? `${outlineWidth} ${outlineColor}` : '';
   };
   const style = (node) => {
     const s = getComputedStyle(node);
     // A skip link shows its focus by coming in from above the page.
     const away = node.getBoundingClientRect().bottom + scrollY <= 0;
-    return [
-      away,
-      outlined(node),
-      s.boxShadow,
-      s.backgroundColor,
-      s.borderColor,
-      s.textDecorationLine,
-    ].join();
+    return [away, s.boxShadow, s.backgroundColor, s.borderColor, s.textDecorationLine].join();
   };
   const selector = 'a[href], area[href], button, input, select, textarea, summary, [tabindex]';
   const stops = [...document.querySelectorAll(selector)].filter(
@@ -374,7 +369,7 @@ const markStops = () => {
       !node.matches(':disabled, [inert] *, input[type="radio"]') &&
       node.checkVisibility({ visibilityProperty: true }),
   );
-  const before = stops.map(style);
+  const before = stops.map((node) => ({ ring: ring(node), style: style(node) }));
   const name = (node) =>
     (node.innerText || node.getAttribute('aria-label') || node.localName).trim().slice(0, 60);
   window.keyboardCheck = {
@@ -387,7 +382,9 @@ const markStops = () => {
       const index = stops.indexOf(node);
       if (index < 0) return {};
       this.left.delete(node);
-      if (style(node) === before[index]) return { problem: `no visible focus on "${name(node)}"` };
+      const ringed = ring(node) !== '' && ring(node) !== before[index].ring;
+      if (!ringed && style(node) === before[index].style)
+        return { problem: `no visible focus on "${name(node)}"` };
       const { top, bottom, left, right } = node.getBoundingClientRect();
       if (bottom <= 0 || top >= innerHeight || right <= 0 || left >= innerWidth) {
         return { problem: `the focus is outside the window on "${name(node)}"` };

@@ -57,7 +57,7 @@ export function baseOf(text) {
   if (url.username || url.password || url.search || url.hash) {
     throw new Unable('Give the address without a sign-in, a query or a section.');
   }
-  const onThisMachine = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  const onThisMachine = ['localhost', '127.0.0.1'].includes(url.hostname);
   if (url.protocol === 'http:' && !onThisMachine) throw new Unable('Give the https address.');
   return url.href.replace(/\/*$/, '/');
 }

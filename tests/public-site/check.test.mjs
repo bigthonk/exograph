@@ -176,6 +176,14 @@ const defects = {
       ['section-clicked', '/#install', /the section is hidden/],
     ],
   ],
+  'a section of a page linked without its slash': [
+    'sections',
+    [['demo/index.html', home, `<p><a href="../scenarios#gone">Gone</a></p>${home}`]],
+    [
+      ['section-opened', '/scenarios/#gone', /no story is shown/],
+      ['section-clicked', '/scenarios/#gone', /no story is shown/],
+    ],
+  ],
   'a story link that selects nothing': [
     'sections',
     [['scenarios/stories.js', "'stale-decision':", "'stale':"]],
@@ -282,6 +290,17 @@ main { background: #f2f2f2; color: #101010 }
 main :focus-visible { outline-color: #101010 }
 main #before:focus-visible { outline-color: transparent }
 </style></head>`,
+      ],
+    ],
+    [['keyboard', '/demo/', /^no visible focus on "Before correction"$/]],
+  ],
+  'an outline that the focus takes away': [
+    'pages',
+    [
+      [
+        'demo/index.html',
+        '</head>',
+        '<style>#before { outline: 3px solid } #before:focus { outline: none }</style></head>',
       ],
     ],
     [['keyboard', '/demo/', /^no visible focus on "Before correction"$/]],
