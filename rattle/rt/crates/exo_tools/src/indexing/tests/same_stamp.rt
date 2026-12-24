@@ -255,6 +255,7 @@ fn both_builds_read_the_same_files_for_a_digest() {
         ".exograph/authors/old/x.md",
         ".exograph/writes/loose.jsonl",
         ".exograph/writes/2026-12/x.tmp",
+        ".exograph/writes/2026-12/.jsonl",
         ".draft.md",
         ".git/refs.md",
         "decisions/.trash/old.md",
@@ -377,6 +378,38 @@ fn an_index_with_a_note_too_many_or_too_few_is_of_no_files() {
         twin.take_notes(&f.dir, &found.1, &theirs.index);
         assert_eq!(mine.are_unchanged(&f.dir, &found.0), case == "whole", "{case}");
         assert_eq!(twin.are_unchanged(&f.dir, &found.1), case == "whole", "{case}");
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// A note that may not be opened is left out of the index and does not have it built again.
+/// One that could be opened when its digest was taken does.
+#[unconfined]
+#[partial]
+#[test]
+fn only_a_note_that_was_closed_all_along_is_left_out() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let f = fixture("closed-note", false);
+    let ledger = f.dir.join("vaults/person/alex/decisions/ledger.md");
+    ahead(&ledger);
+    let mode = |mode: u32| std::fs::set_permissions(&ledger, std::fs::Permissions::from_mode(mode)).unwrap();
+    for closed_before in [true, false] {
+        mode(if closed_before { 0o000 } else { 0o644 });
+        let found = (crate::shared::notes::look(&f.dir), exo_tools::notes::look(&f.dir));
+        let mut mine = crate::shared::notes::Files::found(&f.dir, &found.0);
+        let mut twin = exo_tools::notes::Files::found(&f.dir, &found.1);
+        mode(0o000);
+        let ours = crate::shared::notes::load(&f.dir, &f.rt_config).ok().unwrap();
+        let theirs = exo_tools::notes::load(&f.dir, &f.config).unwrap();
+        mine.take_notes(&f.dir, &found.0, &ours.index);
+        twin.take_notes(&f.dir, &found.1, &theirs.index);
+        // Root opens it all the same, and then nothing is left out.
+        let is_open = ours.index.notes().len() == 2;
+        if !closed_before {
+            mode(0o644);
+        }
+        assert_eq!(mine.are_unchanged(&f.dir, &found.0), closed_before || is_open);
+        assert_eq!(twin.are_unchanged(&f.dir, &found.1), closed_before || is_open);
     }
     let _ = std::fs::remove_dir_all(&f.dir);
 }

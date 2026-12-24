@@ -214,6 +214,7 @@ fn only_files_the_index_is_made_from_are_read_for_a_digest() {
         (".exograph/authors/old/x.md", "no"),
         (".exograph/writes/loose.jsonl", "no"),
         (".exograph/writes/2026-12/x.tmp", "no"),
+        (".exograph/writes/2026-12/.jsonl", "no"),
         (".draft.md", "a note"),
         (".git/refs.md", "no"),
         ("decisions/.trash/old.md", "no"),
@@ -328,6 +329,32 @@ fn an_index_with_a_note_too_many_or_too_few_is_of_no_files() {
         files.take_notes(&root.dir, &found, &loaded.index);
         assert_eq!(files.are_unchanged(&root.dir, &found), whole);
         assert_eq!(Stored::parse(&files.stored_with(b"index"), &found).is_some(), whole);
+    }
+}
+
+/// A note that may not be opened is left out of the index and does not have it built again.
+/// One that could be opened when its digest was taken does.
+#[test]
+fn only_a_note_that_was_closed_all_along_is_left_out() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (root, config) = synced("closed-note");
+    ahead(&ledger(&root));
+    let mode = |mode: u32| {
+        std::fs::set_permissions(ledger(&root), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for closed_before in [true, false] {
+        mode(if closed_before { 0o000 } else { 0o644 });
+        let found = look(&root.dir);
+        let mut files = Files::found(&root.dir, &found);
+        mode(0o000);
+        let loaded = load(&root.dir, &config).unwrap();
+        files.take_notes(&root.dir, &found, &loaded.index);
+        // Root opens it all the same, and then nothing is left out.
+        let is_open = loaded.index.notes().len() == 1;
+        if !closed_before {
+            mode(0o644);
+        }
+        assert_eq!(files.are_unchanged(&root.dir, &found), closed_before || is_open);
     }
 }
 

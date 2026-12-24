@@ -102,7 +102,8 @@ impl Place {
         match self {
             Place::Vault | Place::Notes => is_note(name) && len <= exo_notes::build::MAX_NOTE_BYTES,
             Place::Authors => name.ends_with(b".md") && len <= exo_write::authors::MAX_RECORD_BYTES,
-            Place::Month => name.ends_with(b".jsonl"),
+            // A name that is all extension has none, for `Path` and so for the log's reader.
+            Place::Month => name.ends_with(b".jsonl") && name != b".jsonl",
             Place::Kind | Place::Internal | Place::Writes | Place::Other => false,
         }
     }
@@ -343,12 +344,12 @@ fn digest(root_dir: &Path, child: &str, len: u64) -> String {
     }
 }
 
-/// Whether a file is there and cannot be opened.
+/// Whether a file may not be opened.
 fn is_closed(root_dir: &Path, child: &str) -> bool {
     match named_file(root_dir, child) {
         Some(path) => match std::fs::File::open(path) {
             Ok(_) => false,
-            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+            Err(e) => e.kind() == std::io::ErrorKind::PermissionDenied,
         },
         None => false,
     }
@@ -384,7 +385,8 @@ impl Files {
     /// these files. A note that changed twice since can hold again what it held then, and
     /// the index what it held in between. When the index has a note that the look did not
     /// find, or lacks one, it is of no files, and the next look has it built again. Only a
-    /// note that cannot be opened is rightly left out.
+    /// note that may not be opened, and could not be when it was found, is rightly left
+    /// out.
     pub fn take_notes(&mut self, root_dir: &Path, look: &Look, index: &Index) {
         let mut sums = BTreeMap::new();
         let mut indexed = 0usize;
@@ -393,19 +395,20 @@ impl Files {
             if !file.is_note {
                 continue;
             }
-            match sum_of(index, file.name.as_str()) {
-                Some(sum) => {
-                    indexed = indexed.saturating_add(1);
-                    if !file.settled {
-                        sums.insert(file.name.as_str(), sum);
-                    }
-                }
+            let sum = sum_of(index, file.name.as_str());
+            match sum {
+                Some(_) => indexed = indexed.saturating_add(1),
                 None => is_whole = is_whole && is_closed(root_dir, file.name.as_str()),
+            }
+            if !file.settled {
+                sums.insert(file.name.as_str(), sum);
             }
         }
         for held in &mut self.unsettled {
-            if let Some(sum) = sums.get(held.name.as_str()) {
-                held.sum = exo_hash::hex_encode(sum);
+            match sums.get(held.name.as_str()) {
+                Some(Some(sum)) => held.sum = exo_hash::hex_encode(sum),
+                Some(None) => is_whole = is_whole && held.sum == "-",
+                None => {}
             }
         }
         if !is_whole || indexed != index.notes().len() {
@@ -489,7 +492,8 @@ pub struct Stored {
 
 impl Stored {
     /// The stamp `text`, when it is whole and of the files `look` found, as far as their
-    /// stamps tell. A digest is only taken of a file that `look` found.
+    /// stamps tell. A digest is only taken of a file that `look` found,
+    /// and none is missing. One that is not a digest matches no file.
     pub fn parse(text: &str, look: &Look) -> Option<Stored> {
         if look.stamp.as_str() == INCOMPLETE {
             return None;
