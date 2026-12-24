@@ -77,7 +77,8 @@ cd ui && npm ci && npm run check   # lint, typecheck, test, build into ui/dist
 cargo build --features ui          # embeds ui/dist; without the feature, pages say how to build it
 ```
 
-CI also checks the [offline browser demo](site/demo/README.md), the
+CI also checks the [homepage's layout](site/README.md#layout), the
+[offline browser demo](site/demo/README.md), the
 [decision stories](site/scenarios/README.md), the [guide for AI agents](site/agents/README.md)
 and all [UI journeys](ui/e2e/README.md)
 on every pull request (`.github/workflows/web.yml`). To run the same checks, use these

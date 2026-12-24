@@ -20,9 +20,36 @@ Then open <http://127.0.0.1:8000/>.
 
 | Route | What it is |
 |---|---|
-| `/` | The landing page: `#install`, `#data` and `#limits` are its deep links |
+| `/` | The landing page: `#install`, `#benchmarks`, `#mission`, `#agents`, `#data` and `#limits` are its deep links |
 | [Simulated replay](https://exograph.ai/demo/) | Switch assistants and check a correction in a public sample. The separate [Larkspur demo](../demo/README.md#larkspur-one-week) runs locally. |
 | [Decision stories](https://exograph.ai/scenarios/) | Trace three decisions and check their sources. |
+
+## Layout
+
+The pages share `style.css`. A page's header is a `header` around a `.band.top`, which holds
+the `.name` link and either a `.button` or a `nav`. The links of that `nav` stand beside the
+name. Two short ones fit there on a 390 px phone too. Five or six move to a row below the name
+at 860 px and stand three to a row at 640 px. Avoid seven, which leaves one alone on a phone,
+and check how three or four wrap. A `nav` elsewhere on a page keeps its own layout.
+
+Link to a page from the homepage once it is in `site/`. When a better evidence page than
+the decision stories is there, change the link in the navigation and the second button
+together, and the `evidence` constant in the layout tests with them.
+
+With Node and the [UI's browser test setup](../ui/e2e/README.md), run the layout tests from
+the repository root:
+
+```sh
+node --test site/layout-tests/*.test.mjs
+```
+
+They open the homepage offline in Chromium at 390 × 844 and 1280 × 800. In light and dark
+modes they check that the opening screen has every next step on it, that keyboard focus in
+the navigation and on the opening screen stays in sight with a ring of at least 3 to 1
+contrast, and that axe finds no accessibility fault.
+In light mode they check that the navigation keeps its rows from 320 to 1440 px wide, that no
+text or box is cut off at the sides, that the tables need no sideways scrolling, and that
+each section opens at its heading.
 
 ## Checks
 

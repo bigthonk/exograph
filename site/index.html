@@ -50,6 +50,7 @@
   <nav aria-label="Main">
     <a href="#mission">Mission</a>
     <a href="#agents">For AI agents</a>
+    <a href="scenarios/index.html">Stories</a>
     <a href="#install">Install</a>
     <a href="#benchmarks">Benchmarks</a>
     <a href="https://github.com/bigthonk/exograph">GitHub ↗</a>
@@ -61,13 +62,13 @@
  <div class="pitch">
   <p class="eyebrow">The Exograph project</p>
   <h1 id="promise">The model is<br><em>one node.</em></h1>
-  <p class="intro">What if we put as much thought into how people, software and AI learn from one another as we put into making a single model smarter?</p>
-  <p class="today">Exograph is open-source memory for people and AI agents. Trace a decision back to the person who made it and the evidence they saw. <a href="#data">Run it locally or host it yourself</a>.</p>
+  <p class="intro">What if we put as much thought into how people, software and AI learn from one another as we put into making a single model smarter? <a href="#mission">Read the mission&nbsp;↓</a></p>
+  <p class="today">Exograph is open-source memory for people and AI agents. Trace a decision back to the person who made it and the evidence they saw.</p>
   <div class="actions">
     <a class="button" href="#install">Install Exograph <span aria-hidden="true">→</span></a>
-    <a class="mission-link" href="#mission">Read the mission ↓</a>
+    <a class="button quiet" href="scenarios/index.html">See a decision traced</a>
   </div>
-  <p class="small">Open source · macOS and Linux · <a href="#limits">Pre-alpha</a></p>
+  <p class="small">macOS and Linux · <a href="#data">Local or self-hosted</a> · <a href="#limits">Pre-alpha</a></p>
  </div>
 
  <figure class="example" aria-label="An example of a release decision shared by a person, a test suite and an AI agent">
@@ -119,9 +120,8 @@
    <p class="lead">“Ask Sarah. She was here when we tried that.”</p>
   </div>
   <div>
-   <p>The org chart tells you who Sarah reports to. A commit tells you who changed the code. A colleague knows that Sarah remembers why the first attempt failed.</p>
-   <p>Every team has a network like this. Much of it grows by accident. What could a team learn if we designed those connections deliberately?</p>
    <p><strong>Our mission is to build a shared memory that helps people, deterministic software and AI agents think together, while leaving people in control of what they share.</strong></p>
+   <p>The org chart tells you who Sarah reports to. A colleague knows that she remembers why the first attempt failed. Every team has a network like this, and much of it grows by accident. What could a team learn if we designed it deliberately?</p>
    <p><a href="https://github.com/bigthonk/exograph/blob/main/docs/WHY.md">Why I’m building Exograph ↗</a></p>
   </div>
  </div>
@@ -134,8 +134,8 @@
    <h2 id="agent-title">Before you ask your user to repeat themselves…</h2>
   </div>
   <div>
-   <p>Look up what they chose to share. Another agent may have worked through the same problem yesterday. Read the original decision, see who made it and look for corrections.</p>
-   <p>When you learn something worth keeping, ask before saving it unless you already have permission. Leave the next agent a source it can check.</p>
+   <p>Look up what they chose to share. Read the original decision, see who made it and look for corrections.</p>
+   <p>Ask before saving something new unless you already have permission. Leave the next agent a source it can check.</p>
    <div class="actions"><a href="https://github.com/bigthonk/exograph/blob/main/docs/GUIDE.md">Integration guide ↗</a>
    <a href="https://github.com/bigthonk/exograph/blob/main/docs/contract/tools-v2.json">MCP tools ↗</a></div>
   </div>
@@ -318,15 +318,25 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
 
 <section class="band" id="benchmarks" aria-labelledby="benchmarks-h">
   <h2 id="benchmarks-h">How 11 systems compared</h2>
+  <div class="pair">
+  <div>
   <p class="lead">We wrote 199 questions about an invented organisation and eight public
     repositories. The <strong>plain agent</strong> with grep, file reads, directory listings
     and read-only git was the strongest alternative overall. It used the fewest input
     tokens per exact answer.</p>
-  <p>Exograph’s row is a December 18, 2026 source build of the original Rust implementation
-    (<code>6bc1419</code>), with shorter tool descriptions than release 0.1.0. We didn’t
-    measure 0.1.0 itself or either
+  <p>Exograph’s row is a source build from December 18, 2026. We didn’t measure release 0.1.0.
+    The other rows come from December 4–6. Totals include correct refusals and questions
+    outside a specialist’s scope. Token counts exclude models inside the tools.</p>
+  <details>
+  <summary>Which build was measured</summary>
+  <p>The build is <code>6bc1419</code> of the original Rust implementation, with shorter tool
+    descriptions than 0.1.0. We didn’t measure either
     <a href="https://github.com/bigthonk/exograph/blob/main/docs/RATTLE.md">Rattle rewrite</a>
-    here. The other rows come from December 4–6.</p>
+    here.</p>
+  </details>
+  <p><a href="https://github.com/bigthonk/exograph/blob/main/docs/BENCHMARKS.md">See the
+    full comparison by category, run settings, raw answers and offline checks</a>.</p>
+  </div>
   <div class="scores" role="region" aria-label="Benchmark results" tabindex="0">
 <!-- Generated by eval/compare/publish.py -->
 
@@ -352,10 +362,7 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
 
 <!-- End comparison -->
   </div>
-  <p>Totals include correct refusals and questions outside a specialist’s scope.
-    Token counts exclude models inside the tools.
-    <a href="https://github.com/bigthonk/exograph/blob/main/docs/BENCHMARKS.md">See the
-    full comparison by category, run settings, raw answers and offline checks</a>.</p>
+  </div>
 </section>
 
 <section class="band" aria-labelledby="docs-h">
