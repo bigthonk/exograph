@@ -46,8 +46,8 @@ test('the excerpts from commits are what the history has', t => {
   };
   const pinned = [...record.quotations, ...record.rounds].filter(row => !row.source.startsWith('pull/'));
   assert.equal(pinned.length, 2 + 12);
-  const commits = pinned.map(row => row.source.split('/')[1]);
-  if (commits.some(commit => git('cat-file', '-e', commit + '^{commit}').status !== 0)) {
+  // With the whole history at hand, a commit that is missing is a mistake in the record.
+  if (git('rev-parse', '--is-shallow-repository').stdout?.trim() !== 'false') {
     return t.skip('this copy of the repository does not have the whole history');
   }
   for (const { source, text, says } of pinned) {
