@@ -1,7 +1,7 @@
 // robots.txt and sitemap.xml of the project website. README.md, beside this file, says how
 // to use it and which pages the sitemap lists. Node's standard library only.
-import { readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const BASE = "https://exograph.ai/";
@@ -9,7 +9,7 @@ export const SITE = fileURLToPath(new URL("../../site/", import.meta.url));
 
 /** The attributes of every `<name ...>` in the head of a page, comments left out. */
 function elements(html, name) {
-  const [head] = html.replace(/<!--[^]*?-->/g, "").split(/<\/head\s*>|<body[\s>]/i);
+  const head = html.replace(/<!--[^]*?-->/g, "").match(/^[^]*?(?=<\/head\s*>)/i)?.[0] ?? "";
   const tag = new RegExp(`<${name}\\s((?:"[^"]*"|'[^']*'|[^>"'])*)>`, "gi");
   return [...head.matchAll(tag)].map(([, text]) =>
     Object.fromEntries(
@@ -42,7 +42,10 @@ export function pages(dir, path = "") {
       if (!/^([a-z0-9_-]+\/)*$/.test(path)) {
         throw new Error(`${path}: name a page's folder with a-z, 0-9, "-" and "_" only`);
       }
-      if (!hidden(readFileSync(join(dir, path, entry.name), "utf8"))) found.push(path);
+      const html = readFileSync(join(dir, path, entry.name), "utf8");
+      // HTML lets a page leave the tag out, but then its head has no end to look for.
+      if (!/<\/head\s*>/i.test(html)) throw new Error(`${path}index.html: close the head with </head>`);
+      if (!hidden(html)) found.push(path);
     }
   }
   return found.sort();
@@ -62,10 +65,12 @@ export const files = (paths) => ({
   ].join("\n"),
 });
 
+const NO_HOMEPAGE = "the site has no homepage to list";
+
 /** What is wrong with the two files of a copy of the site. */
 export function check(dir) {
   const paths = pages(dir);
-  if (!paths.includes("")) return ["the site has no homepage to list"];
+  if (!paths.includes("")) return [NO_HOMEPAGE];
   return Object.entries(files(paths)).flatMap(([name, want]) => {
     let have;
     try {
@@ -154,6 +159,7 @@ async function main([mode, dir, ...rest]) {
   const from = dir ?? SITE;
   const paths = pages(from);
   if (mode === "write") {
+    if (!paths.includes("")) throw new Error(NO_HOMEPAGE);
     for (const [name, text] of Object.entries(files(paths))) writeFileSync(join(SITE, name), text);
   }
   const { wrong, heads } =
@@ -170,12 +176,17 @@ async function main([mode, dir, ...rest]) {
   for (const path of paths) console.log(`listed: ${BASE}${path}`);
   for (const what of heads) console.log(`for the page's owner: ${what}`);
   for (const what of wrong) console.error(`WRONG: ${what}`);
-  if (check(SITE).length && !dir) {
+  if (!dir && check(SITE).length) {
     console.error("Run `node scripts/discovery/discovery.mjs write` and commit site/.");
   }
   return wrong.length ? 1 : 0;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = await main(process.argv.slice(2));
+if (basename(process.argv[1] ?? "") === "discovery.mjs") {
+  try {
+    process.exitCode = await main(process.argv.slice(2));
+  } catch (error) {
+    console.error(`WRONG: ${error.message}`);
+    process.exitCode = 1;
+  }
 }

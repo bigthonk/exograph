@@ -7,8 +7,8 @@ or later. It has no dependencies.
 
 ## Add a page
 
-A page is a folder in `site/` with an `index.html`. After adding, moving or removing one,
-run this and commit the two files with the page.
+A page is a folder in `site/` with an `index.html` that closes its head with `</head>`.
+After adding, moving or removing one, run this and commit the two files with the page.
 
 ```sh
 node scripts/discovery/discovery.mjs write

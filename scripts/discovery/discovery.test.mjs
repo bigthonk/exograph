@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { BASE, check, files, hidden, live, metadata, pages, SITE } from "./discovery.mjs";
 
 const HEAD = (path) => `<!doctype html><html><head>
@@ -40,7 +42,7 @@ test("the sitemap lists each published page once, by its folder", (t) => {
     "index.html": HEAD(""),
     "scenarios/index.html": HEAD("scenarios/"),
     "agents/setup/index.html": HEAD("agents/setup/"),
-    "draft/index.html": NOINDEX,
+    "draft/index.html": `${NOINDEX}</head>`,
     "404.html": "",
     "scenarios/stories.js": "",
     "layout-tests/index.html": "",
@@ -66,6 +68,34 @@ test("a folder name that would need escaping in an address is refused", (t) => {
   assert.throws(() => pages(dir), /Q&A\/: name a page's folder/);
 });
 
+test("a page whose head has no end is refused", (t) => {
+  const body = `<title>Public</title><main><template>${NOINDEX}</template></main>`;
+  assert.throws(() => pages(folder(t, { "a/index.html": body })), /a\/index.html: close the head/);
+});
+
+test("the command writes nothing without a homepage and checks an export by itself", (t) => {
+  const dir = folder(t, { "site/index.html": HEAD(""), "export/index.html": HEAD("") });
+  const script = join(dir, "scripts/discovery/discovery.mjs");
+  cpSync(fileURLToPath(new URL("discovery.mjs", import.meta.url)), script, { recursive: true });
+  const run = (...args) => {
+    const { status, stderr } = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+    return [status, stderr];
+  };
+  assert.deepEqual(run("write"), [0, ""]);
+  const sitemap = readFileSync(join(dir, "site/sitemap.xml"), "utf8");
+  assert.equal(sitemap, files([""])["sitemap.xml"]);
+
+  writeFileSync(join(dir, "site/index.html"), HEAD("").replace("<link", `${NOINDEX}<link`));
+  assert.deepEqual(run("write"), [1, "WRONG: the site has no homepage to list\n"]);
+  assert.equal(readFileSync(join(dir, "site/sitemap.xml"), "utf8"), sitemap);
+
+  // The copy in site/ is still wrong, and the export is not.
+  for (const [name, text] of Object.entries(files([""]))) writeFileSync(join(dir, "export", name), text);
+  assert.deepEqual(run("check", join(dir, "export")), [0, ""]);
+  assert.equal(run("check")[0], 1);
+  assert.equal(run("write", "site")[0], 2);
+});
+
 test("a missing file, a new page and a page left out of an export are found", (t) => {
   const dir = folder(t, { "index.html": HEAD(""), "demo/index.html": HEAD("demo/") });
   assert.deepEqual(check(dir), ["robots.txt is missing", "sitemap.xml is missing"]);
@@ -85,13 +115,13 @@ test("a missing file, a new page and a page left out of an export are found", (t
 });
 
 test("a page is hidden only by its own robots tag", () => {
-  assert.equal(hidden(NOINDEX), true);
-  assert.equal(hidden("<meta name='robots' content='none'>"), true);
-  assert.equal(hidden(`<!-- ${NOINDEX} -->`), false);
-  assert.equal(hidden('<meta name="robots" content="index, max-image-preview:none">'), false);
-  assert.equal(hidden(`<meta name="robots" content="max-snippet:-1">${NOINDEX}`), true);
+  assert.equal(hidden(`${NOINDEX}</head>`), true);
+  assert.equal(hidden("<head><meta name='robots' content='none'></head>"), true);
+  assert.equal(hidden(`<!-- ${NOINDEX} --></head>`), false);
+  assert.equal(hidden('<meta name="robots" content="index, max-image-preview:none"></head>'), false);
+  assert.equal(hidden(`<meta name="robots" content="max-snippet:-1">${NOINDEX}</head>`), true);
   assert.equal(hidden(`<head></head><body><template>${NOINDEX}</template></body>`), false);
-  assert.equal(hidden('<meta name="description" content="What noindex means">'), false);
+  assert.equal(hidden('<meta name="description" content="What noindex means"></head>'), false);
 });
 
 test("a head that disagrees with its address is reported", () => {
