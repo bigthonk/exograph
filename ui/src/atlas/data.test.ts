@@ -379,6 +379,42 @@ describe('the atlas data', () => {
     expect(eng()?.folders).not.toBe(before?.folders);
   });
 
+  it('keeps the notes drawn when a listing asked for again fails after its first page', async () => {
+    const world = makeFixtureWorld(['eng'], 40);
+    let served = 0;
+    const source = recordingSource((q) => {
+      // At the new date: nothing at first, then only the first page.
+      if (q.vault && q.as_of && (served === 0 || q.cursor !== undefined)) {
+        served += 1;
+        throw new ApiError(0, 'network', 'Not reached.');
+      }
+      return answerFromWorld(world, q, q.as_of ? { pageSize: 10 } : {});
+    });
+    const store = new AtlasStore(source, ['eng']);
+    const eng = () => store.getSnapshot().vaults.get('eng');
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    const before = eng();
+    expect(before?.loaded).toBe(40);
+    await store.setAsOf('2025-01-06');
+    await until(() => eng()?.status === 'error' && !eng()?.refreshing);
+    const asked = source.queries.length;
+    const seen: Array<ReturnType<typeof eng>> = [];
+    store.subscribe(() => seen.push(eng()));
+    store.retry();
+    await until(() => served === 2 && !eng()?.refreshing);
+    // The first page came, and the second was refused.
+    expect(source.queries.slice(asked).map((q) => q.cursor !== undefined)).toEqual([false, true]);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const state of seen) {
+      expect(state?.folders).toBe(before?.folders);
+      expect(state?.asOf).toBeNull();
+      expect(state?.status).toBe('error');
+      expect(state?.error?.code).toBe('network');
+    }
+  });
+
   it('asks again for the folder drawn when its listing failed at a new date', async () => {
     const world = makeFixtureWorld(['eng'], 40);
     const folder =
