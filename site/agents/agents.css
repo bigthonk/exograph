@@ -1,5 +1,5 @@
 .band {
-  max-width: 900px;
+  max-width: var(--width-page, 900px);
   padding-block: clamp(32px, 5vw, 56px);
 }
 
@@ -22,16 +22,16 @@
 }
 
 h1 {
-  font-size: clamp(2.3rem, 6vw, 3.6rem);
+  font-size: var(--text-title, clamp(2.3rem, 6vw, 3.6rem));
 }
 
 h2 {
-  font-size: clamp(1.7rem, 3.6vw, 2.3rem);
+  font-size: var(--text-heading, clamp(1.7rem, 3.6vw, 2.3rem));
 }
 
 section li {
-  margin-top: 0.8rem;
-  max-width: 66ch;
+  margin-top: var(--space-2, .75rem);
+  max-width: var(--measure, 66ch);
 }
 
 section ul {
@@ -39,22 +39,24 @@ section ul {
   padding-left: 1.2rem;
 }
 
+/* Recorded output, not commands to copy: smaller than --text-code, so that its long lines
+   break less often. */
 pre {
-  font-size: 0.84rem;
+  font-size: .84rem;
   line-height: 1.65;
 }
 
 /* What the assistant sends, apart from what comes back. */
 .call {
   border-left: 4px solid var(--link);
-  border-radius: 0 10px 10px 0;
+  border-radius: 0 var(--radius, 10px) var(--radius, 10px) 0;
 }
 
 blockquote {
-  max-width: 66ch;
+  max-width: var(--measure, 66ch);
   margin: 1.2rem 0 0;
-  padding: 2px 20px 16px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
+  padding: 2px var(--space-4, 1.5rem) var(--space-3, 1rem);
+  border: var(--rule, 1px solid var(--line));
+  border-radius: var(--radius-large, 14px);
   background: var(--sheet);
 }

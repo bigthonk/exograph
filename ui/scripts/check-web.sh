@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 export CI=true
 
 npm run check
-node --test ../site/*/*.test.mjs
+node --test ../site/*/*.test.mjs ../site/design/tests/*.test.mjs
 
 # Embed the bundle that passed the checks above. Supplying the binary keeps the
 # journey setup from building the original Rust implementation instead.
