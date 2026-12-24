@@ -37,10 +37,10 @@ With Rust 1.100 or later and a C compiler, `cargo install exograph` builds 0.1.0
 and `cargo binstall exograph` fetches its prebuilt binary. crates.io has no other version
 yet.
 
-Releases after 0.1.0 are built from the rewrite in `rattle/rust/`, with the
-[web UI](#browse-your-memory-source-build) inside, for the same platforms. To build that
-program from a checkout, you need Rust 1.100 or later, a linker (such as the one that comes
-with a C compiler) and Node 22.12 or later:
+The next release will use the portable Rust rewrite in `rattle/rust/` with the
+[web UI](#browse-your-memory-source-build) included. To build that program now
+from a checkout, you need Rust 1.100 or later, a linker (such as the one that
+comes with a C compiler) and Node 22.12 or later.
 
 ```sh
 packaging/build-ui.sh --release
@@ -51,9 +51,9 @@ Node. To do without Node and the UI, run
 `cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph`
 instead.
 
-**To upgrade from 0.1.0,** install the newer release the same way, over the old one, and
-restart your clients. Your memory is used as it is. The newer program keeps an index of its
-own: notes are found at once, and a repository once a server has indexed it, or you run
+**When the next release ships**, install it over 0.1.0 using the same method and
+restart your clients. The rewrite uses the same memory and keeps its own index.
+It finds notes at once and repositories once the server indexes them or you run
 `exograph sync`. The old index stays, so 0.1.0 still works if you go back.
 
 Before installing, try the [simulated replay](https://exograph.ai/demo/) or

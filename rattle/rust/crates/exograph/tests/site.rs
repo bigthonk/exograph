@@ -490,21 +490,32 @@ const PAGES: [(&str, &str, &str); 2] = [
 /// bracket that opens its words in the same paragraph, and with no `!` before that
 /// bracket, which makes a picture. It has words or a picture to select, and no link
 /// inside its words: GitHub follows the inner one and shows the outer as text. A code span
-/// is what stands between two backticks.
+/// is delimited by matching runs of backticks.
 fn links_and_code(prose: &str) -> (BTreeSet<String>, BTreeSet<String>) {
     let (mut links, mut code) = (BTreeSet::new(), BTreeSet::new());
     // Where the words of each link found so far begin.
     let mut found: Vec<usize> = Vec::new();
     // The prose with a lone backtick where each code span stood.
     let mut plain = String::new();
-    for (n, part) in prose.split('`').enumerate() {
-        if n % 2 == 1 {
-            code.insert(part.to_string());
+    let mut rest = prose;
+    while let Some(start) = rest.find('`') {
+        plain.push_str(&rest[..start]);
+        let span = &rest[start..];
+        rest = span.trim_start_matches('`');
+        let marker = &span[..span.len() - rest.len()];
+        let close = rest.match_indices(marker).find(|&(at, _)| {
+            !rest[..at].ends_with('`') && !rest[at + marker.len()..].starts_with('`')
+        });
+        if let Some((at, _)) = close {
+            code.insert(rest[..at].to_string());
             plain.push('`');
+            rest = &rest[at + marker.len()..];
         } else {
-            plain.push_str(part);
+            plain.push_str(marker);
         }
     }
+    plain.push_str(rest);
+    let replay = format!("{BASE}demo/");
     let mut from = 0;
     while let Some(at) = plain[from..].find("](") {
         let close = from + at;
@@ -534,7 +545,22 @@ fn links_and_code(prose: &str) -> (BTreeSet<String>, BTreeSet<String>) {
         {
             // With nothing to select it leads nowhere, and is still a link inside another.
             found.push(open);
-            if !plain[open + 1..close].trim().is_empty() {
+            let label = plain[open + 1..close].trim();
+            if !label.is_empty() {
+                // Check labels even on additional links with titles. Keep the
+                // exact destination check for the required links below.
+                let target = plain[from..from + len]
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .trim_matches(['<', '>']);
+                if target == replay {
+                    let words = label.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert!(
+                        words.to_lowercase().contains("simulated replay"),
+                        "unlabelled replay: {label}"
+                    );
+                }
                 links.insert(plain[from..from + len].to_string());
             }
         }
@@ -569,11 +595,6 @@ fn the_links_of_the_readme_and_the_guides_lead_somewhere() {
                 !text.contains(stale),
                 "{rel}: stale site information: {stale}"
             );
-        }
-        let replay = format!("]({BASE}demo/)");
-        for (before, _) in text.match_indices(&replay) {
-            let label = text[..before].rsplit_once('[').unwrap().1;
-            assert!(label.contains("simulated replay"), "{rel}: {label}");
         }
     }
 }
