@@ -55,6 +55,38 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked --no-fail-fast
 
+  rewrite:
+    name: Rattle rewrite (fmt, clippy, build, test)
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (the pinned release, with rustfmt and clippy)
+        env:
+          RUST_RELEASE: "1.100.1"
+        run: |
+          rustup toolchain install "$RUST_RELEASE" --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default "$RUST_RELEASE"
+          rustc --version
+          cargo --version
+
+      - name: Format
+        run: cargo fmt --manifest-path rattle/rust/Cargo.toml --all --check
+
+      - name: Clippy
+        run: cargo clippy --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --locked -- -D warnings
+
+      - name: Build
+        run: cargo build --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --locked
+
+      - name: Test
+        run: cargo test --manifest-path rattle/rust/Cargo.toml --workspace --locked --no-fail-fast
+
   # The sequence-level property tests of audit P1 (check 1.9): a reference model run side
   # by side with a real root through the real tools. The harness is a package of its own
   # (an empty [workspace] table and its own Cargo.lock), so the exograph workspace gains

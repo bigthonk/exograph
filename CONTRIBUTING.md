@@ -24,17 +24,38 @@ you have already made, `git rebase --signoff main` and force-push your branch.
 
 ## The gates every change passes
 
-CI runs these on every pull request (`.github/workflows/ci.yml`). Run them locally first:
+CI checks both Cargo workspaces on every pull request and push to `main`
+(`.github/workflows/ci.yml`). Run both sets of commands from the repository root.
+
+**Root workspace**
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo build --workspace --all-targets --locked
+cargo test --workspace --locked --no-fail-fast
 ```
 
-and, if you have it installed, `cargo deny check` (licences, advisories, sources; see
-`deny.toml`). CI also runs the audit's property tests, `cargo test --locked --release` in
-`docs/audits/harness/2026-12-p1-props`. That package and the fuzz package beside it keep
+**Rattle rewrite**
+
+The rewrite has its own workspace and lockfile. Run its checks on Linux with Git installed.
+
+```sh
+cargo fmt --manifest-path rattle/rust/Cargo.toml --all --check
+cargo clippy --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --locked -- -D warnings
+cargo build --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --locked
+cargo test --manifest-path rattle/rust/Cargo.toml --workspace --locked --no-fail-fast
+```
+
+The proved builds with Rattle and Bazel are a separate check (see
+[`rattle/TOOLCHAIN.md`](rattle/TOOLCHAIN.md)).
+
+**Other checks**
+
+If you have cargo-deny installed, run `cargo deny check` in the root workspace to check
+licences, advisories and sources against `deny.toml`. CI also runs the audit's property
+tests with `cargo test --locked --release` in `docs/audits/harness/2026-12-p1-props`.
+That package and the fuzz package beside it keep
 their own `Cargo.lock`: a change to exograph's dependencies or their features needs
 `cargo update -p exograph` in each of the two directories too, or the locked step fails.
 
