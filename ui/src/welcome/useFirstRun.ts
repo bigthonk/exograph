@@ -81,6 +81,8 @@ export function useFirstRun(
     },
     preparing,
     loading: preparing || (check && loading),
+    /** Nothing is asked of `status` here, or it has answered: no failure, and no retry due. */
+    settled: !preparing && (!check || (retry === undefined && !loading && data !== undefined)),
     check,
     error: failure,
     reload: () => {

@@ -134,7 +134,6 @@ function paint(
     lineMarks: null,
     pulses: [],
     counts,
-    reefs: scene.world.reefs,
     kinds: new Map<string, VaultKind>(scene.world.islands.map((i) => [i.id, i.kind])),
   });
   if (finish) ctx.getImageData(0, 0, 1, 1);

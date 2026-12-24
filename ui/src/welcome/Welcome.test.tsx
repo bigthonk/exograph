@@ -25,6 +25,15 @@ const empty = {
 
 beforeEach(quietCanvas);
 
+/**
+ * The welcome page's own question, whether the memory is empty: `status` as it is. The
+ * Atlas asks for `status` in detail as well, for its list of repositories.
+ */
+const ownQuestion = (tool: string, args: unknown) =>
+  tool === 'status' && JSON.stringify(args) === '{}';
+const ownCalls = (call: { mock: { calls: ReadonlyArray<readonly unknown[]> } }) =>
+  call.mock.calls.filter(([tool, args]) => ownQuestion(tool as string, args));
+
 it('welcome-1: offers three ways to start and a keyboard path back to the Atlas', async () => {
   const user = userEvent.setup();
   const client = graphClient({ answer: () => empty, tools: { status: fresh } });
@@ -104,7 +113,7 @@ it('keeps a refused date visible after falling back to an empty Atlas at Now', a
   await waitFor(() => expect(router.state.location.search).toBe(''));
   expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
   expect(screen.getByRole('alert')).toHaveTextContent('as_of must be a day');
-  expect(client.calls.some((call) => call.tool === 'status')).toBe(false);
+  expect(client.calls.some((call) => ownQuestion(call.tool, call.args))).toBe(false);
 });
 
 it('checks status afresh when returning from a filtered Atlas', async () => {
@@ -131,7 +140,7 @@ it('leaves a deep link alone even with no derived notes', async () => {
   const client = graphClient({ answer: () => empty, tools: { status: fresh } });
   renderApp(client, '/atlas?as_of=2026-01-01');
   expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
-  expect(client.calls.some((call) => call.tool === 'status')).toBe(false);
+  expect(client.calls.some((call) => ownQuestion(call.tool, call.args))).toBe(false);
   expect(screen.queryByText('Try the sample')).toBeNull();
 });
 
@@ -218,7 +227,7 @@ it('keeps local filters when switching Live firing off clears the URL', async ()
   expect(router.state.location.search).toBe('');
   expect(toggle).toHaveFocus();
   expect(drifted).toBeChecked();
-  expect(client.calls.some((call) => call.tool === 'status')).toBe(false);
+  expect(client.calls.some((call) => ownQuestion(call.tool, call.args))).toBe(false);
 });
 
 it('waits for an open vault to refresh after returning from a past date', async () => {
@@ -239,7 +248,7 @@ it('waits for an open vault to refresh after returning from a past date', async 
   await screen.findByText('No notes you can read yet.');
   await act(() => router.navigate('/atlas'));
   await waitFor(() => expect(fail).toBeDefined());
-  expect(client.calls.some((call) => call.tool === 'status')).toBe(false);
+  expect(client.calls.some((call) => ownQuestion(call.tool, call.args))).toBe(false);
   expect(screen.queryByText('Try the sample')).toBeNull();
   fail?.(new ApiError(503, 'internal', 'Refresh refused'));
   expect(await screen.findByRole('alert')).toHaveTextContent('Refresh refused');
@@ -270,7 +279,7 @@ it('recovers an interrupted vault refresh when the server rejects the next date'
   listings[0]?.();
   await userEvent.click(dismiss);
   expect(screen.queryByText('Try the sample')).toBeNull();
-  expect(client.calls.some((call) => call.tool === 'status')).toBe(false);
+  expect(client.calls.some((call) => ownQuestion(call.tool, call.args))).toBe(false);
   listings[1]?.();
   expect(await screen.findByText('Try the sample')).toBeVisible();
 });
@@ -289,7 +298,7 @@ it('keeps an explicit status retry pending while a filtered Atlas lists a vault'
   const retry = await screen.findByRole('button', { name: 'Try again' });
   await userEvent.click(screen.getByRole('button', { name: 'Live firing' }));
   await userEvent.click(retry);
-  expect(call).toHaveBeenCalledTimes(2);
+  expect(ownCalls(call)).toHaveLength(2);
   const signal = call.mock.calls[1]?.[2]?.signal;
   await act(() => router.navigate('/atlas?live=1&vault=eng'));
   await waitFor(() => expect(client.graphCalls).toContainEqual({ vault: 'eng' }));
@@ -301,7 +310,7 @@ it('keeps an explicit status retry pending while a filtered Atlas lists a vault'
   finish?.();
   expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
   expect(screen.queryByText('Try the sample')).toBeNull();
-  expect(call).toHaveBeenCalledTimes(2);
+  expect(ownCalls(call)).toHaveLength(2);
 });
 
 it('requires fresh status after a date change supersedes an explicit retry', async () => {
@@ -327,7 +336,7 @@ it('requires fresh status after a date change supersedes an explicit retry', asy
     .mockReturnValue(current);
   const router = renderApp(client);
   await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-  expect(call).toHaveBeenCalledTimes(2);
+  expect(ownCalls(call)).toHaveLength(2);
   await act(() => router.navigate('/atlas?vault=eng&as_of=2026-01-01'));
   await waitFor(() =>
     expect(client.graphCalls).toContainEqual({ vault: 'eng', as_of: '2026-01-01' }),
@@ -338,7 +347,7 @@ it('requires fresh status after a date change supersedes an explicit retry', asy
   await waitFor(() =>
     expect(client.graphCalls.slice(beforeReturn)).toContainEqual({ vault: 'eng' }),
   );
-  await waitFor(() => expect(call).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(ownCalls(call)).toHaveLength(3));
   await act(async () => {
     finish?.();
     await stale;
@@ -368,7 +377,7 @@ it('honours a status retry delay across Live firing changes and local filters', 
   await userEvent.click(within(filters).getByRole('checkbox', { name: 'Drifted code anchors' }));
   expect(screen.queryByText('No notes you can read yet.')).toBeNull();
   expect(screen.queryByRole('button', { name: 'New note' })).toBeNull();
-  expect(call).toHaveBeenCalledTimes(1);
+  expect(ownCalls(call)).toHaveLength(1);
   expect(retry).toBeVisible();
   expect(retry).toHaveAttribute('aria-disabled', 'true');
 });
@@ -385,10 +394,10 @@ it('checks again when the person retries a refused status request', async () => 
   await userEvent.click(retry);
   expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
   expect(screen.queryByText('Try the sample')).toBeNull();
-  expect(call).toHaveBeenCalledTimes(2);
+  expect(ownCalls(call)).toHaveLength(2);
   await userEvent.click(toggle);
   expect(await screen.findByText('Try the sample')).toBeVisible();
-  expect(call).toHaveBeenCalledTimes(3);
+  expect(ownCalls(call)).toHaveLength(3);
 });
 
 it('measures the Atlas at the current window height after leaving Welcome', async () => {
@@ -452,7 +461,7 @@ it('gives way to the Atlas when the first note is saved elsewhere, with no reloa
   const first = (query: Parameters<typeof answerFromWorld>[1]) => answerFromWorld(world, query);
   renderApp(client, '/');
   expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
-  const statusCalls = client.calls.filter((call) => call.tool === 'status').length;
+  const statusCalls = client.calls.filter((call) => ownQuestion(call.tool, call.args)).length;
 
   graph = undefined;
   act(() => {
@@ -468,7 +477,9 @@ it('gives way to the Atlas when the first note is saved elsewhere, with no reloa
   expect(screen.getByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Try the sample' })).toBeNull();
   // The map answered; the count of sources and repositories was not asked for again.
-  expect(client.calls.filter((call) => call.tool === 'status')).toHaveLength(statusCalls);
+  expect(client.calls.filter((call) => ownQuestion(call.tool, call.args))).toHaveLength(
+    statusCalls,
+  );
 });
 
 it('stays as it is, without a flicker, while nothing has been saved', async () => {

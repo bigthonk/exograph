@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { useReadySession } from '../app/session-context';
+import { NO_CODE } from '../atlas/code/place';
 import { atlasSearch } from '../atlas/url';
 import { Button } from '../components/Button';
 import { Page } from '../components/Page';
@@ -82,6 +83,7 @@ function projectAtlasHref(scope: Scope): string {
     source: null,
     asOf: null,
     live: false,
+    ...NO_CODE,
   })}`;
 }
 

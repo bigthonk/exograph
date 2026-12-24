@@ -257,6 +257,11 @@ describe('the Search view', () => {
     expect(await within(pane).findByText(/check_window/)).toBeInTheDocument();
     expect(pane.querySelector('pre')?.textContent).toBe('  40  pub fn check_window');
     expect(within(pane).getByText('This span has no citing notes.')).toBeInTheDocument();
+    const { symbol } = CODE.loc as { symbol?: string };
+    expect(within(pane).getByRole('link', { name: 'Show on the Atlas' })).toHaveAttribute(
+      'href',
+      `/atlas?repo=payments&path=src%2Frefund.rs${symbol ? `&symbol=${symbol}` : ''}`,
+    );
     expect(client.calls.find((call) => call.tool === 'read')?.args).toEqual({
       repo: 'payments',
       path: 'src/refund.rs',
