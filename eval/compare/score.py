@@ -9,7 +9,7 @@ def parse(text):
             v = json.loads(m.group(1))
             if isinstance(v, list):
                 found = [str(x) for x in v]
-        except ValueError:
+        except (ValueError, RecursionError):  # not JSON, or nested past what Python reads
             pass
     return found
 

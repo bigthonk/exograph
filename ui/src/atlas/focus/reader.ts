@@ -55,8 +55,10 @@ export interface FocusNode {
   key: string;
   kind: NodeKind;
   title: string;
-  /** Where it is: the vault and folder of a note, the repository and path of code. */
+  /** Where it is: the vault and folder of a note, the path of code in its repository. */
   place: string;
+  /** The id of the repository of code. */
+  repo: string | null;
   vault: string | null;
   path: string | null;
   anchor: string | null;
@@ -133,6 +135,7 @@ interface Candidate {
   anchor: string | null;
   drift: DriftState | null;
   place: string;
+  repo: string | null;
   matches: Set<string>;
   edges: Array<{ edge: FocusEdge; line: string | undefined }>;
 }
@@ -685,7 +688,8 @@ class Reading {
           path: at?.note ?? null,
           anchor,
           drift: link.drift?.drift ?? null,
-          place: code ? `${code.repo} · ${code.path}` : at ? placeOf(at.vault, at.note) : '',
+          place: code ? code.path : at ? placeOf(at.vault, at.note) : '',
+          repo: code?.repo ?? null,
           matches: new Set<string>(),
           edges: [],
         };
@@ -756,6 +760,7 @@ class Reading {
       kind: 'match',
       title: this.titleOf(match.key, match.path),
       place: placeOf(match.vault, match.path),
+      repo: null,
       vault: match.vault,
       path: match.path,
       anchor: null,
@@ -773,6 +778,7 @@ class Reading {
       kind: c.kind,
       title: c.path !== null ? this.titleOf(c.key, c.path) : (hash ?? file),
       place: c.place,
+      repo: c.repo,
       vault: c.vault,
       path: c.path,
       anchor: c.anchor,

@@ -3,7 +3,7 @@
 // 1,000 notes.
 
 import { visibleBounds, worldToScreen, type Camera, type Viewport } from './camera';
-import type { FolderRegion, Group, Island, PlacedNote, ShelfCell } from './layout';
+import type { FolderRegion, Group, Island, PlacedNote, Reef, ShelfCell } from './layout';
 import {
   activeFilterCount,
   edgeValidOn,
@@ -35,6 +35,10 @@ export function lodFor(zoom: number): Lod {
 export interface FrameState {
   selected: string | null;
   hovered: string | null;
+  /** The repository under the pointer, or with the list's focus: named before the others. */
+  repo?: string | null;
+  /** What a repository is called, by its id; the id itself unless given. */
+  repoName?: (id: string) => string;
   /** The vault of the selection, of the tree's focus, or the one under the view's centre. */
   focusedVault: string | null;
   /** Neighbourhood focus: everything else is dimmed. */
@@ -82,6 +86,8 @@ export interface GroupPlan {
 export interface FramePlan {
   lod: Lod;
   islands: IslandPlan[];
+  /** The repositories in view; one whose name would cover another name is drawn without it. */
+  reefs: Array<{ reef: Reef; label: Label | null }>;
   /** The one vault's folders, drawn instead of islands. */
   groups: GroupPlan[];
   /** The sources at the end of a drawn edge. No other source is on the map. */
@@ -101,6 +107,8 @@ export interface FramePlan {
 
 /** Rough text widths, so the plan does not need a canvas to measure. */
 const CHAR = { vault: 8.4, folder: 7.6, title: 6.9 };
+/** The least radius a repository is drawn at, in screen pixels. */
+export const REEF_MIN = 9;
 const MAX_TITLES = 320;
 
 function overlaps(a: Label, b: Label): boolean {
@@ -279,30 +287,8 @@ export function planFrame(
     else planned.label = null;
   }
 
-  const visible = (n: PlacedNote) => passes(state.filters, n, state.focusedVault);
-  // On an island every note the filters show has its disc. On a group, only where a disc
-  // can say something: with room for titles, in the group in view, or at an end of what is
-  // selected. Elsewhere the group's name and count stand for its notes.
   const part = groups ? partOfSelection(scene, state) : null;
-  const discDrawn = (n: PlacedNote) =>
-    part === null || lodFor(camera.zoom) >= 2 || n.folder === state.openGroup || part.has(n.key);
-  const plan: FramePlan = {
-    lod,
-    islands,
-    groups: [],
-    sources: [],
-    folders: [],
-    discs: [],
-    edges: [],
-    edgeLabels: [],
-    titles: [],
-    glyphs: [],
-    lineMarks: null,
-    visibleVaults,
-  };
-  if (lod === 0) return plan;
-
-  plan.groups = planGroups(
+  const groupPlans = planGroups(
     (groups ?? [])
       .filter((group) => inView(group.cx, group.cy, group.r))
       .map((group) => ({
@@ -314,8 +300,58 @@ export function planFrame(
     state,
     part ?? new Set(),
   );
-  for (const { name, count } of plan.groups)
+  for (const { name, count } of groupPlans)
     for (const label of [name, count]) if (label) taken.push(label);
+
+  // The repositories' names, after the vaults' and the groups': the one pointed at or
+  // focused first.
+  const reefs: FramePlan['reefs'] = [];
+  for (const reef of scene.world.reefs) {
+    if (!inView(reef.x, reef.y, reef.r)) continue;
+    reefs.push({ reef, label: null });
+  }
+  const pointedAt = (r: { reef: Reef }) => (r.reef.repo === state.repo ? 0 : 1);
+  for (const planned of [...reefs].sort((a, b) => pointedAt(a) - pointedAt(b))) {
+    const { reef } = planned;
+    const at = worldToScreen(camera, viewport, reef.x, reef.y);
+    const text = state.repoName?.(reef.repo) ?? reef.repo;
+    const width = text.length * CHAR.title + 8;
+    const away = Math.max(reef.r * camera.zoom, REEF_MIN) + 12;
+    // Under its mark, or over it where another name is in the way.
+    const [below, above] = [away, -away].map((dy): Label => ({
+      text,
+      x: keptInside(at.x, width, viewport.width),
+      y: at.y + dy,
+      width,
+      height: 16,
+    }));
+    const place = [below, above].find((label) => label && free(label, taken));
+    planned.label = place ?? (pointedAt(planned) === 0 ? (below ?? null) : null);
+    if (planned.label) taken.push(planned.label);
+  }
+
+  const visible = (n: PlacedNote) => passes(state.filters, n, state.focusedVault);
+  // On an island every note the filters show has its disc. On a group, only where a disc
+  // can say something: with room for titles, in the group in view, or at an end of what is
+  // selected. Elsewhere the group's name and count stand for its notes.
+  const discDrawn = (n: PlacedNote) =>
+    part === null || lodFor(camera.zoom) >= 2 || n.folder === state.openGroup || part.has(n.key);
+  const plan: FramePlan = {
+    lod,
+    islands,
+    reefs,
+    groups: groupPlans,
+    sources: [],
+    folders: [],
+    discs: [],
+    edges: [],
+    edgeLabels: [],
+    titles: [],
+    glyphs: [],
+    lineMarks: null,
+    visibleVaults,
+  };
+  if (lod === 0) return plan;
 
   // Folder regions; their names give way to vault names (spec 8.1).
   for (const id of visibleVaults) {

@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
+import { NO_CODE } from '../atlas/code/place';
 import { answerFromWorld, makeFixtureWorld } from '../atlas/fixture';
 import { NO_FILTERS, topFolder } from '../atlas/model';
 import { graphClient } from '../atlas/test-helpers';
@@ -25,6 +26,7 @@ const view: View = {
     source: null,
     asOf: '2026-12-10T00:00:00Z',
     live: true,
+    ...NO_CODE,
   },
   filters: {
     hiddenVaults: new Set(['shared']),

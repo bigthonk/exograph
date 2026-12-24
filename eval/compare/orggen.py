@@ -38,6 +38,7 @@ The year, in short:
 """
 import argparse, collections, datetime, json, os, random, re, subprocess, sys
 
+import gitenv  # noqa: F401 (git without the user's variables and configuration)
 import reach
 
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -2,7 +2,7 @@
 // same matches, sources, code and connections the map draws. A row opens in place, so
 // the map beside it never changes size.
 
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { Link } from 'react-router';
 
 import { Button } from '../../components/Button';
@@ -20,6 +20,7 @@ import {
 } from '../../provenance';
 import type { SearchState } from '../../search/grammar';
 import { markParts } from '../../search/highlight';
+import { useNamesAmongAll, type RepositoryNames } from '../code/names';
 import type { Place } from './memory';
 import type { FocusAnswer, FocusNode, MatchLine, NodeKind } from './reader';
 import { connectionsOf, restWord, roleOf } from './words';
@@ -83,6 +84,10 @@ export function FocusList(props: FocusListProps) {
     for (const el of box.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])
       if (el.dataset['key'] === closed) el.focus({ preventScroll: true });
   }, [selected]);
+  const names = useNamesAmongAll(
+    useMemo(() => answer.nodes.flatMap((n) => n.repo ?? []), [answer.nodes]),
+    answer.failed !== null,
+  );
   const follow = (key: string) => {
     following.current = true;
     props.onSelect(key);
@@ -128,6 +133,7 @@ export function FocusList(props: FocusListProps) {
                     props.onMore(match);
                   }}
                   node={node}
+                  names={names}
                   button={node.key === selected ? row : undefined}
                 />
               ))}
@@ -154,6 +160,7 @@ export function FocusList(props: FocusListProps) {
 
 function Row({
   node,
+  names,
   button,
   answer,
   state,
@@ -165,6 +172,7 @@ function Row({
   onMore,
 }: FocusListProps & {
   node: FocusNode;
+  names: RepositoryNames;
   button: RefObject<HTMLButtonElement | null> | undefined;
   onFollow: (key: string) => void;
 }) {
@@ -196,7 +204,11 @@ function Row({
             >
               {node.title}
             </span>{' '}
-            <span className={`block text-sm break-words ${open ? '' : 'text-fg-muted'}`}>
+            <span
+              title={node.repo ?? undefined}
+              className={`block text-sm break-words ${open ? '' : 'text-fg-muted'}`}
+            >
+              {node.repo === null ? '' : `${names.of(node.repo)} · `}
               {node.place}
               {node.alsoMatches ? ' · also matches' : ''}
             </span>{' '}

@@ -453,7 +453,6 @@ describe('a painted frame', () => {
       lineMarks: null,
       pulses: [],
       counts: new Map(scene.world.islands.map((i) => [i.id, i.count])),
-      reefs: scene.world.reefs,
       kinds: new Map(scene.world.islands.map((i) => [i.id, i.kind])),
     });
     return recorded;

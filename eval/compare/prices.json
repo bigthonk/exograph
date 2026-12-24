@@ -1,0 +1,8 @@
+{
+ "read": "2026-12-24",
+ "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+ "unit": "US dollars per million tokens; cache_write is the five-minute cache agent.py uses",
+ "models": {
+  "claude-opus-5-5": {"input": 4.0, "cache_write": 5.0, "cache_read": 0.2, "output": 20.0}
+ }
+}

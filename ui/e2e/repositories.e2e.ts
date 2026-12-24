@@ -1,0 +1,466 @@
+// Exploring an indexed repository on the Atlas (issue 565): from its name to a symbol with
+// no note anywhere, beside a full vault that does not mention it, and with a note that
+// does; by keyboard; for two people who read different vaults; at a size that must not
+// load at once; and what the page says when there is no code to show.
+
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+import type { Locator, Page } from '@playwright/test';
+
+import {
+  type UiServer,
+  removeRoot,
+  startUis,
+  sync,
+  syncWithRepositories,
+  tempRoot,
+} from './support/exograph.ts';
+import { KNOWN, TIDEPOOL, addRepository, manyFiles } from './support/tidepool.ts';
+import { expect, expectAccessible, newContext, open, recordApi, test } from './support/test.ts';
+import { CONFIG, writeFixtureRoot } from './support/vaults.ts';
+
+const ALICE = 'person:alice';
+const BOB = 'person:bob';
+
+/** A root with no note in it, which `fill` adds to before it is indexed. */
+function bareRoot(name: string, fill: (root: string) => void): string {
+  const root = tempRoot(name);
+  mkdirSync(join(root, 'vaults'), { recursive: true });
+  writeFileSync(join(root, 'exograph.toml'), CONFIG);
+  fill(root);
+  syncWithRepositories(root);
+  return root;
+}
+
+/** Runs `use` with the root served to `people`, and leaves nothing of it. */
+async function serving(
+  root: string,
+  people: string[],
+  use: (...servers: UiServer[]) => Promise<void>,
+) {
+  let servers: UiServer[] = [];
+  try {
+    servers = await startUis(root, people);
+    await use(...servers);
+  } finally {
+    await Promise.all(servers.map((server) => server.stop()));
+    removeRoot(root);
+  }
+}
+
+const place = (params: Record<string, string>) =>
+  `/atlas?${new URLSearchParams(params).toString()}`;
+const SYMBOL = { repo: TIDEPOOL, path: KNOWN.path, symbol: KNOWN.symbol };
+
+const list = (page: Page) => page.getByRole('list', { name: /^Repositories/ });
+const level = (page: Page, name: string) => page.getByRole('list', { name, exact: true });
+const heading = (page: Page, name: string) =>
+  page.getByRole('heading', { level: 2, name, exact: true });
+const linked = (page: Page) => page.getByRole('region', { name: 'Linked notes' });
+
+async function expectDefinition(page: Page) {
+  await expect(heading(page, KNOWN.symbol)).toBeVisible();
+  await expect(level(page, `Symbols in ${KNOWN.path}`)).toBeVisible();
+  const [first, last] = KNOWN.lines;
+  await expect(page.getByText(`lines ${String(first)}–${String(last)}`)).toBeVisible();
+  await expect(page.getByText(KNOWN.body)).toBeVisible();
+}
+
+async function findCode(page: Page, text: string) {
+  const form = page.getByRole('search', { name: 'Find code' });
+  await form.getByRole('searchbox').fill(text);
+  await form.getByRole('searchbox').press('Enter');
+  return form;
+}
+
+const write = (root: string, file: string, line: string) => {
+  const at = join(root, 'vaults', file);
+  mkdirSync(dirname(at), { recursive: true });
+  writeFileSync(at, `---\ntitle: Pricing\ntype: note\n---\n# Pricing\n\n${line}\n`);
+};
+
+/**
+ * Comes back to the window after a file was edited elsewhere, until the page shows
+ * `what`: the server takes a few seconds to see the file, and the page then reads again.
+ */
+async function comesBackTo(page: Page, what: Locator) {
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(what).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 30_000 });
+}
+
+test.describe('exploring a repository on the Atlas', () => {
+  test('with no note at all, it is found by name and read down to a symbol', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await serving(bareRoot('zero', addRepository), [ALICE], async (alice) => {
+      await open(page, alice);
+      const entry = list(page).getByRole('button', { name: TIDEPOOL });
+      await expect(entry).toBeVisible();
+      await expect(page.getByText('No notes you can read yet.')).toBeVisible();
+      await expectAccessible(page, 'the Atlas of a repository without notes');
+      await page.screenshot({ path: test.info().outputPath('zero-anchor-overview.png') });
+
+      await entry.click();
+      await expect(heading(page, TIDEPOOL)).toBeFocused();
+      await level(page, `In ${TIDEPOOL}`).getByRole('button', { name: /^src/ }).click();
+      await level(page, 'In src')
+        .getByRole('button', { name: /^pricing/ })
+        .click();
+      await level(page, 'In src/pricing')
+        .getByRole('button', { name: /^rules/ })
+        .click();
+      await level(page, 'In src/pricing/rules')
+        .getByRole('button', { name: /^discount\.rs/ })
+        .click();
+      await level(page, `Symbols in ${KNOWN.path}`)
+        .getByRole('button', { name: new RegExp(`^${KNOWN.symbol}`) })
+        .click();
+      await expectDefinition(page);
+      await expect(linked(page).getByText('No linked notes yet.')).toBeVisible();
+      const references = page.getByRole('region', { name: 'References in the code' });
+      await expect(references.getByRole('button', { name: 'place_order' }).first()).toBeVisible();
+      await expectAccessible(page, 'a symbol on the Atlas');
+      await page.screenshot({ path: test.info().outputPath('symbol-view.png') });
+
+      // One step of Back for each choice, to the map it began on.
+      for (const name of ['discount.rs', 'rules', 'pricing', 'src', TIDEPOOL]) {
+        await page.goBack();
+        await expect(heading(page, name)).toBeVisible();
+      }
+      await page.goBack();
+      await expect(page.getByRole('navigation', { name: 'Code path' })).toBeHidden();
+      await expect(page.getByTestId('atlas-canvas')).toBeVisible();
+    });
+  });
+
+  test('by keyboard alone, down to the symbol and back up to the map', async ({ page }) => {
+    await serving(bareRoot('keys', addRepository), [ALICE], async (alice) => {
+      await open(page, alice);
+      const entry = list(page).getByRole('button', { name: TIDEPOOL });
+      await expect(entry).toBeVisible();
+      const search = page.getByRole('search', { name: 'Find code' });
+      await search.getByRole('searchbox').focus();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
+      await expect(entry).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(heading(page, TIDEPOOL)).toBeFocused();
+      const steps: Array<[string, RegExp]> = [
+        [`In ${TIDEPOOL}`, /^src/],
+        ['In src', /^pricing/],
+        ['In src/pricing', /^rules/],
+        ['In src/pricing/rules', /^discount\.rs/],
+        [`Symbols in ${KNOWN.path}`, new RegExp(`^${KNOWN.symbol}`)],
+      ];
+      for (const [name, target] of steps) {
+        const tile = level(page, name).getByRole('button', { name: target });
+        await expect(tile).toBeVisible();
+        await page.keyboard.press('Tab');
+        for (let i = 0; i < 10; i++) {
+          if (await tile.evaluate((el) => el === document.activeElement)) break;
+          await page.keyboard.press('ArrowRight');
+        }
+        await expect(tile).toBeFocused();
+        await page.keyboard.press('Enter');
+      }
+      await expectDefinition(page);
+      for (const [name, target] of steps.reverse()) {
+        await page.keyboard.press('Escape');
+        // The symbol's tile had the focus already: wait until its details are gone as well,
+        // so the next Escape is not pressed on the level this one left.
+        await expect(heading(page, KNOWN.symbol)).toHaveCount(0);
+        await expect(level(page, name).getByRole('button', { name: target })).toBeFocused();
+      }
+      await page.keyboard.press('Escape');
+      await expect(entry).toBeFocused();
+      expect(new URL(page.url()).search).toBe('');
+    });
+  });
+
+  test('in a narrow window, a symbol brings its details into view each time it is chosen', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await serving(bareRoot('narrow', addRepository), [ALICE], async (alice) => {
+      await open(page, alice, place(SYMBOL));
+      const tile = level(page, `Symbols in ${KNOWN.path}`).getByRole('button', {
+        name: new RegExp(`^${KNOWN.symbol}`),
+      });
+      const details = page.getByRole('heading', { level: 3, name: KNOWN.symbol, exact: true });
+      await expect(details).toBeVisible();
+      await page.getByRole('button', { name: 'discount.rs', exact: true }).click();
+      for (let i = 0; i < 2; i++) {
+        await tile.click();
+        await expect(details).toBeFocused();
+        await expect(details).toBeInViewport();
+        await page.keyboard.press('Escape');
+        await expect(tile).toBeFocused();
+      }
+      await expectAccessible(page, 'code in a narrow window');
+    });
+  });
+
+  test('beside a full vault that never mentions it, a symbol is found without its notes', async ({
+    page,
+  }) => {
+    const root = tempRoot('dense');
+    writeFixtureRoot(root, { atlasNotes: 300 });
+    addRepository(root);
+    syncWithRepositories(root);
+    await serving(root, [ALICE], async (alice) => {
+      await open(page, alice);
+      await expect(page.getByRole('treeitem', { name: /team\/platform/ })).toBeVisible();
+      await expect(list(page).getByRole('button', { name: TIDEPOOL })).toBeVisible();
+      const record = recordApi(page);
+      const form = await findCode(page, KNOWN.symbol);
+      await expectDefinition(page);
+      const found = form.getByRole('list', { name: 'Code found' });
+      await expect(found.getByRole('button').first()).toContainText(KNOWN.symbol);
+      await expect(linked(page).getByText('No linked notes yet.')).toBeVisible();
+      const searches = (await record.answers()).filter(({ url }) => url === '/api/search');
+      expect(searches.length).toBeGreaterThan(0);
+      for (const { body } of searches) expect(body).not.toContain('platformword');
+
+      // By path too, and nothing for what only a note says.
+      await findCode(page, 'rules/disc');
+      await found.getByRole('button', { name: /^discount\.rs/ }).click();
+      await expect(heading(page, 'discount.rs')).toBeVisible();
+      await findCode(page, '[order]/page');
+      await found.getByRole('button', { name: /^page\.ts/ }).click();
+      await expect(heading(page, 'page.ts')).toBeVisible();
+      await findCode(page, 'platformword');
+      await expect(form.getByText('No code found for “platformword”.')).toBeVisible();
+    });
+  });
+
+  test('a note joins the symbol it points at, and the code stays when the note goes', async ({
+    page,
+  }) => {
+    let commit = '';
+    const root = bareRoot('anchor', (at) => {
+      commit = addRepository(at);
+    });
+    const file = 'team/platform/pricing.md';
+    const line = `- [rule] Ten items earn the bulk price #stated (unsourced - pricing desk) code://${TIDEPOOL}/${KNOWN.path}#${KNOWN.symbol}@${commit} (2026-12-01)`;
+    await serving(root, [ALICE], async (alice) => {
+      await open(page, alice, place(SYMBOL));
+      await expectDefinition(page);
+      await expect(linked(page).getByText('No linked notes yet.')).toBeVisible();
+      write(root, file, line);
+      await comesBackTo(page, linked(page).getByRole('link', { name: 'pricing' }));
+      await expect(linked(page)).toContainText('Ten items earn the bulk price');
+      const tile = level(page, `Symbols in ${KNOWN.path}`).getByRole('button', {
+        name: new RegExp(`^${KNOWN.symbol}`),
+      });
+      await expect(tile).toContainText('1 linked note');
+      await expect(list(page).getByRole('button')).toHaveCount(1);
+      await expectAccessible(page, 'a symbol with a linked note');
+
+      rmSync(join(root, 'vaults', file));
+      await comesBackTo(page, linked(page).getByText('No linked notes yet.'));
+      await expectDefinition(page);
+      await expect(tile).not.toContainText('linked');
+      await expect(list(page).getByRole('button')).toHaveCount(1);
+    });
+  });
+
+  test('is called by its folder when it has no remote, with its whole path on request', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // The words the map draws: they are nowhere else to be read.
+    await page.addInitScript(() => {
+      const drawn: string[] = [];
+      const { prototype } = CanvasRenderingContext2D;
+      const fillText = Reflect.get(prototype, 'fillText') as (...args: unknown[]) => void;
+      prototype.fillText = function (...args) {
+        drawn.push(args[0]);
+        Reflect.apply(fillText, this, args);
+      };
+      Object.assign(window, { drawn });
+    });
+    const drawn = () => page.evaluate(() => (window as unknown as { drawn: string[] }).drawn);
+    const FOLDERS = 'localhost/home/ada/work/clients/northwind/2026';
+    const LEDGER = `${FOLDERS}/ledger`;
+    const [MINE, OLD] = [`${FOLDERS}/my-project`, 'localhost/home/ada/archive/my-project'];
+    const root = tempRoot('local');
+    writeFixtureRoot(root, { atlasNotes: 40 });
+    for (const id of [LEDGER, MINE, OLD]) addRepository(root, { id });
+    syncWithRepositories(root);
+    await serving(root, [ALICE], async (alice) => {
+      await open(page, alice);
+      const names = ['2026/my-project', 'archive/my-project', 'ledger'];
+      const rows = list(page).getByRole('button');
+      await expect(rows).toHaveText(names);
+      await expect(rows.nth(2)).toHaveAttribute('title', LEDGER);
+      for (const name of names) await expect.poll(drawn).toContain(name);
+      expect((await drawn()).filter((text) => text.includes('home/ada'))).toEqual([]);
+      await expect(page.locator('body')).not.toContainText('home/ada');
+      await page.screenshot({ path: test.info().outputPath('local-overview.png') });
+
+      const form = await findCode(page, 'rules/disc');
+      const found = form.getByRole('list', { name: 'Code found' }).getByRole('button');
+      await expect(found).toHaveCount(3);
+      for (const name of names) await expect(found.filter({ hasText: name })).toHaveCount(1);
+      await rows.nth(2).click();
+      await expect(heading(page, 'ledger')).toBeFocused();
+      expect(new URL(page.url()).searchParams.get('repo')).toBe(LEDGER);
+      const id = page.getByText(LEDGER, { exact: true });
+      await expect(id).toBeHidden();
+      await page.getByText('Full repository name').click();
+      await expect(id).toBeVisible();
+      await expectAccessible(page, 'a repository without a remote');
+      await page.screenshot({ path: test.info().outputPath('local-code.png') });
+
+      // On a phone the way back to the map and the name are on one line.
+      await page.setViewportSize({ width: 390, height: 844 });
+      const path = page.getByRole('navigation', { name: 'Code path' });
+      const box = await path.boundingBox();
+      expect(box?.height).toBeLessThan(40);
+
+      await page.goto(new URL('/search?q=bulk_discount&scope=code', page.url()).href);
+      const hits = page.getByRole('list', { name: 'Search results' });
+      await expect(hits.getByTitle(LEDGER).first()).toHaveText('ledger');
+      await expect(hits.getByTitle(OLD).first()).toHaveText('archive/my-project');
+      await expect(page.locator('body')).not.toContainText('home/ada');
+    });
+  });
+
+  test('shows a person only the linked notes of vaults they read, and counts no other', async ({
+    page,
+    browser,
+  }) => {
+    let commit = '';
+    const root = bareRoot('access', (at) => {
+      commit = addRepository(at);
+      for (const vault of ['person/alice', 'team/platform']) {
+        write(
+          at,
+          `${vault}/kestrelquill.md`,
+          `- [fact] The kestrelquill price #stated (unsourced - a call) code://${TIDEPOOL}/${KNOWN.path}#${KNOWN.symbol}@${commit} (2026-12-01)`,
+        );
+      }
+    });
+    await serving(root, [ALICE, BOB], async (alice, bob) => {
+      // What the notes say and where they are. The name he searches for is not in it: the
+      // server repeats a name it does not know in its answer.
+      const secret = /kestrelquill price|kestrelquill\.md|person\/alice|team\/platform/;
+      const hers = recordApi(page);
+      await open(page, alice, place(SYMBOL));
+      await expect(linked(page).getByRole('link', { name: 'kestrelquill' })).toHaveCount(2);
+      const linksOf = (answers: Array<{ url: string; body: string }>) =>
+        answers.filter(({ url }) => url === '/api/links');
+      expect(linksOf(await hers.answers()).some(({ body }) => secret.test(body))).toBe(true);
+
+      const context = await newContext(browser, {});
+      try {
+        const his = await context.newPage();
+        const record = recordApi(his);
+        await open(his, bob, place(SYMBOL));
+        await expectDefinition(his);
+        await expect(linked(his).getByText('No linked notes yet.')).toBeVisible();
+        await findCode(his, 'kestrelquill');
+        await expect(his.getByText('No code found for “kestrelquill”.')).toBeVisible();
+        for (const crumb of ['discount.rs', 'src', TIDEPOOL]) {
+          await his
+            .getByRole('navigation', { name: 'Code path' })
+            .getByRole('button', { name: crumb })
+            .click();
+          await expect(heading(his, crumb)).toBeVisible();
+          await expect(linked(his).getByText('No linked notes yet.')).toBeVisible();
+        }
+        await expect(his.locator('body')).not.toContainText(/\d linked note/);
+        const answers = await record.answers();
+        expect(linksOf(answers).length).toBeGreaterThan(0);
+        for (const { url, body } of answers) expect(body, url).not.toMatch(secret);
+      } finally {
+        await context.close();
+      }
+    });
+  });
+
+  test('a repository taken out of the configuration is as if it had never been there', async ({
+    page,
+  }) => {
+    const root = bareRoot('hidden', (at) => {
+      addRepository(at);
+      addRepository(at, { id: 'larkspur/secretcove' });
+    });
+    const config = join(root, 'exograph.toml');
+    const kept = readFileSync(config, 'utf8').split('\n[[repo]]\nid = "larkspur/secretcove"')[0];
+    writeFileSync(config, kept ?? '');
+    sync(root);
+    await serving(root, [ALICE], async (alice) => {
+      const record = recordApi(page);
+      await open(page, alice);
+      await expect(list(page).getByRole('button')).toHaveCount(1);
+      await findCode(page, KNOWN.symbol);
+      await expectDefinition(page);
+      for (const { url, body } of await record.answers()) {
+        expect(body, url).not.toContain('secretcove');
+      }
+      // A link to it says what a link to a name nobody ever used says.
+      const said: string[] = [];
+      for (const repo of ['larkspur/secretcove', 'larkspur/neverthere']) {
+        await open(page, alice, place({ ...SYMBOL, repo }));
+        await page.reload();
+        await expect(page.getByText('Not in the code index')).toBeVisible();
+        await expect(page.getByText(KNOWN.body)).toBeHidden();
+        const status = page.getByRole('main');
+        said.push((await status.innerText()).replaceAll(repo, '<repo>'));
+      }
+      expect(said[0]).toBe(said[1]);
+    });
+  });
+
+  test('a large repository opens with a part of it, and more on demand', async ({ page }) => {
+    const FILES = 900;
+    const root = bareRoot('large', (at) => {
+      addRepository(at, { more: manyFiles(FILES) });
+    });
+    await serving(root, [ALICE], async (alice) => {
+      const record = recordApi(page);
+      await open(page, alice);
+      await list(page).getByRole('button', { name: TIDEPOOL }).click();
+      const generated = level(page, `In ${TIDEPOOL}`).getByRole('button', { name: /^generated/ });
+      await expect(generated).toContainText(`${String(FILES)} files`);
+      // The top level names no file below it, and no symbol was asked for.
+      const first = await record.answers();
+      for (const { url, body } of first) expect(body, url).not.toContain('part_0');
+      expect(first.some(({ url }) => url === '/api/symbol')).toBe(false);
+
+      await generated.click();
+      const tiles = level(page, 'In generated').getByRole('button');
+      await expect(tiles).toHaveCount(60);
+      await page.getByRole('button', { name: /^Show 60 more/ }).click();
+      await expect(tiles).toHaveCount(120);
+      for (const { url, body } of await record.answers()) {
+        expect(body.length, `${url} is bounded`).toBeLessThan(256 * 1024);
+      }
+      // The last of them is one search away.
+      await findCode(page, 'part_0899');
+      await expect(heading(page, 'part_0899')).toBeVisible();
+    });
+  });
+
+  test('says an empty index, a failure and a repository without notes apart', async ({ page }) => {
+    const none = bareRoot('none', () => {});
+    await serving(none, [ALICE], async (alice) => {
+      await open(page, alice, '/atlas?as_of=2026-12-01');
+      await expect(page.getByText(/No repository is configured/)).toBeVisible();
+    });
+    await serving(bareRoot('failing', addRepository), [ALICE], async (alice) => {
+      const failure = { error: { code: 'internal', message: 'The index cannot be read.' } };
+      await page.route('**/api/map', (route) => route.fulfill({ status: 500, json: failure }));
+      await open(page, alice, place({ repo: TIDEPOOL }));
+      await expect(page.getByRole('alert')).toContainText('The index cannot be read.');
+      await expect(page.getByText('No linked notes yet.')).toBeHidden();
+      await page.unroute('**/api/map');
+      await page.getByRole('button', { name: 'Try again' }).click();
+      await expect(level(page, `In ${TIDEPOOL}`)).toBeVisible();
+      await expect(linked(page).getByText('No linked notes yet.')).toBeVisible();
+    });
+  });
+});

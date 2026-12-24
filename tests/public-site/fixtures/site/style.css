@@ -1,0 +1,59 @@
+:root {
+  color-scheme: light dark;
+  --ink: #101010;
+  --paper: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #fafafa;
+    --paper: #080808;
+  }
+}
+
+body {
+  margin: 16px;
+  overflow-x: clip;
+  background: var(--paper);
+  color: var(--ink);
+  font: 17px/1.5 sans-serif;
+}
+
+section {
+  min-height: 700px;
+}
+
+a {
+  color: inherit;
+}
+
+header a,
+nav a,
+button {
+  display: inline-block;
+  min-height: 44px;
+  min-width: 44px;
+}
+
+:focus-visible {
+  outline: 3px solid var(--ink);
+}
+
+.skip {
+  position: absolute;
+  top: -80px;
+}
+
+.skip:focus {
+  top: 12px;
+  outline-color: var(--paper);
+}
+
+#session {
+  text-transform: uppercase;
+}
+
+pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

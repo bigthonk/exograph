@@ -110,9 +110,10 @@ not byte for byte as it was seeded (its server log aside, which is not used), or
 server does not read back what was written.
 
 `run.py` goes on after such a refusal: it calls no model for the question and records it as a
-`harness_error` with the reason, scored 0. **Such a row is not a score of OpenMemory.** A run
-over part of the questions keeps the rows of earlier runs, so a file can hold both kinds. Ask
-one question first, and look for `harness_error` in the `stop` fields before using a result.
+`harness_error` with the reason, scored 0, unless the question has a saved answer, which stays.
+**Such a row is not a score of OpenMemory.** A run over part of the questions keeps the rows of
+earlier runs, so a file can hold both kinds. Ask one question first, and look for
+`harness_error` in the `stop` fields before using a result.
 
 The tests need none of this. To run them against the real server as well, name it:
 

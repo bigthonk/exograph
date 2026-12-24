@@ -8,7 +8,7 @@ import type { Hit, NoteLoc, SearchResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
 import { publishMemoryChange } from '../live/changes';
-import { fakeClient } from '../test/fixtures';
+import { STATUS, fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 
 const NOTE: Hit = {
@@ -240,6 +240,61 @@ describe('the Search view', () => {
     expect(client.calls.filter((call) => call.tool === 'search').length).toBeGreaterThan(1);
   });
 
+  it('names a repository on this disk by its folder, apart from another of that name', async () => {
+    const user = userEvent.setup();
+    const local = 'localhost/home/ada/work/refunds';
+    const other = 'localhost/home/ada/archive/refunds';
+    const loc = { repo: local, path: 'src/refund.rs', commit: '3c9d0e1f2a' };
+    const client = fakeClient({
+      search: result([{ ...CODE, loc }, CODE], {
+        unindexed: { repos: [other] },
+        // A vault can be called what a folder is.
+        partial: [{ repo: local }, { vault: 'work/refunds' }],
+      }),
+      status: {
+        ...STATUS,
+        repos: [local, other].map((repo) => ({ repo, ref: 'main', lag_seconds: 0 })),
+      },
+      read: { loc, text: 'pub fn check_window', truncated: false, cited_by: [] },
+    });
+    renderApp(client, '/search?q=window&scope=code');
+    const list = await screen.findByRole('list', { name: 'Search results' });
+    const [hit, remote] = within(list).getAllByRole('link');
+    if (!hit || !remote) throw new Error('two hits expected');
+    expect(await within(hit).findByText('work/refunds')).toHaveAttribute('title', local);
+    expect(within(remote).getByText('payments')).toBeVisible();
+    expect(screen.getByText('Unindexed repositories: archive/refunds')).toHaveAttribute(
+      'title',
+      other,
+    );
+    const partial = screen.getAllByText('Partial scan of work/refunds');
+    expect(partial.map((line) => line.getAttribute('title'))).toEqual([local, null]);
+    await user.click(hit);
+    const pane = await screen.findByRole('complementary', { name: 'Code reader' });
+    expect(within(pane).getByText('work/refunds')).toHaveAttribute('title', local);
+    expect(screen.queryByText(/home\/ada/)).toBeNull();
+  });
+
+  it('tells apart those it shows when the index does not say what else there is', async () => {
+    const hits = ['work', 'archive'].map((folder) => ({
+      ...CODE,
+      loc: { repo: `localhost/ada/${folder}/refunds`, path: 'src/refund.rs', commit: '3c9d0e1f2a' },
+    }));
+    const client = fakeClient({ search: result(hits) });
+    renderApp(client, '/search?q=window&scope=code');
+    expect(await screen.findByText('work/refunds')).toBeVisible();
+    expect(screen.getByText('archive/refunds')).toBeVisible();
+    // Asked, and refused.
+    expect(client.calls.filter((c) => c.tool === 'status')).toHaveLength(1);
+  });
+
+  it('asks for no other repository when none it names is on this disk', async () => {
+    const client = fakeClient({ search: result([CODE]) });
+    renderApp(client, '/search?q=window&scope=code');
+    expect(await screen.findByText('payments')).toBeVisible();
+    expect(client.calls.some((c) => c.tool === 'status')).toBe(false);
+  });
+
   it('opens a code hit in the reader pane', async () => {
     const user = userEvent.setup();
     const client = fakeClient({
@@ -257,6 +312,11 @@ describe('the Search view', () => {
     expect(await within(pane).findByText(/check_window/)).toBeInTheDocument();
     expect(pane.querySelector('pre')?.textContent).toBe('  40  pub fn check_window');
     expect(within(pane).getByText('This span has no citing notes.')).toBeInTheDocument();
+    const { symbol } = CODE.loc as { symbol?: string };
+    expect(within(pane).getByRole('link', { name: 'Show on the Atlas' })).toHaveAttribute(
+      'href',
+      `/atlas?repo=payments&path=src%2Frefund.rs${symbol ? `&symbol=${symbol}` : ''}`,
+    );
     expect(client.calls.find((call) => call.tool === 'read')?.args).toEqual({
       repo: 'payments',
       path: 'src/refund.rs',

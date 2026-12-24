@@ -19,10 +19,14 @@ not fail.
 --sample N keeps the N questions `run.py --sample N` takes (default seed), to compare
 a full run with a run over the sample.
 
+A run that has not finished (<system>.json.partial) is named and not in the tables, and
+fails --check, as do a file without answers or with two to one question, a file whose
+recorded question set is another one, and a directory without any result.
+
 gate.py prints input tokens per exact answer rounded down; this prints them rounded to
 the nearest token, as docs/BENCHMARKS.md does. Python standard library only.
 """
-import argparse, json, os, sys
+import argparse, hashlib, json, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import score  # noqa: E402
@@ -47,6 +51,16 @@ def load(results_dir):
         if isinstance(data, dict) and isinstance(data.get("rows"), list):
             out.append((name[:-5], data))
     return out
+
+
+def fingerprint(questions):
+    """Of a question set, wording included. run.py records it as `asked`."""
+    return "sha256:" + hashlib.sha256(json.dumps(questions, sort_keys=True).encode()).hexdigest()
+
+
+def unfinished(results_dir):
+    """The files of runs that stopped before their last question (run.py --resume)."""
+    return sorted(n for n in os.listdir(results_dir) if n.endswith(".json.partial"))
 
 
 def total(rows):
@@ -82,7 +96,9 @@ def abstentions(rows):
 def check(rows, questions):
     """(problems, notes): what fails the check, and what is only reported."""
     by_id = {q["id"]: q for q in questions}
-    problems, other_asker, no_text = [], [], 0
+    ids = [x["id"] for x in rows]
+    problems, other_asker, no_text = [] if rows else ["no answers"], [], 0
+    problems += ["%s: answered %d times" % (i, ids.count(i)) for i in sorted(set(ids)) if ids.count(i) > 1]
     for x in rows:
         q = by_id.get(x["id"])
         if q is None:
@@ -140,6 +156,8 @@ def report(results, questions=None, do_check=False, sample=None):
         lines.append("")
         for name, r in results:
             problems, notes = check(r["rows"], questions)
+            if r.get("asked", fingerprint(questions)) != fingerprint(questions):
+                problems.append("asked another question set than this one, or in other words")
             lines.append("%-34s %s" % (name, "FAIL" if problems else "every stored score comes out the same"))
             lines += ["    " + p for p in problems + notes]
             code = code or (1 if problems else 0)
@@ -157,7 +175,13 @@ def main():
     if a.check or a.sample:
         with open(a.questions or os.path.join(a.results_dir, "questions.json")) as f:
             questions = json.load(f)["questions"]
-    code, lines = report(load(a.results_dir), questions, a.check, a.sample)
+    results, stopped = load(a.results_dir), unfinished(a.results_dir)
+    code, lines = report(results, questions, a.check, a.sample)
+    lines += ["%s: %d input and %d output tokens of %s are not in the tables" % (n, sum(x["input_tokens"] for x in r[k]), sum(x["output_tokens"] for x in r[k]), what)
+              for n, r in results for k, what in (("unfinished", "attempts that gave no answer"), ("replaced", "answers that were asked for again")) if r.get(k)]
+    lines += ["UNFINISHED, not in the tables: " + n for n in stopped] + ([] if results else ["no result file in " + a.results_dir])
+    if a.check and (stopped or not results):
+        code = 1
     print("\n".join(lines))
     sys.exit(code)
 

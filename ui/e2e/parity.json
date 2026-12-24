@@ -292,6 +292,56 @@
       "areas": ["sign-in", "access"]
     },
     {
+      "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › with no note at all, it is found by name and read down to a symbol",
+      "areas": ["graph", "search", "accessibility"]
+    },
+    {
+      "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › by keyboard alone, down to the symbol and back up to the map",
+      "areas": ["graph", "keyboard"]
+    },
+    {
+      "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › in a narrow window, a symbol brings its details into view each time it is chosen",
+      "areas": ["graph", "keyboard", "accessibility"]
+    },
+    {
+      "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › beside a full vault that never mentions it, a symbol is found without its notes",
+      "areas": ["graph", "search"]
+    },
+    {
+      "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › a note joins the symbol it points at, and the code stays when the note goes",
+      "areas": ["graph", "attribution"]
+    },
+    {
+      "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › is called by its folder when it has no remote, with its whole path on request",
+      "areas": ["graph", "search", "accessibility"]
+    },
+    {
+      "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › shows a person only the linked notes of vaults they read, and counts no other",
+      "areas": ["access", "graph"]
+    },
+    {
+      "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › a repository taken out of the configuration is as if it had never been there",
+      "areas": ["access", "graph", "search"]
+    },
+    {
+      "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › a large repository opens with a part of it, and more on demand",
+      "areas": ["graph", "performance"]
+    },
+    {
+      "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › says an empty index, a failure and a repository without notes apart",
+      "areas": ["graph"]
+    },
+    {
       "file": "resume.e2e.ts",
       "title": "Resume carries the selected project across clients without the transcript",
       "areas": ["attribution", "accessibility"]

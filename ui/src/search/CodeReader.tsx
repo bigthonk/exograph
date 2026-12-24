@@ -4,12 +4,22 @@ import { Link } from 'react-router';
 
 import type { Hit, Loc, ReadArgs } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
+import type { RepositoryNames } from '../atlas/code/names';
+import { codeHref, placeOfLoc } from '../atlas/code/place';
 import { Button } from '../components/Button';
 import { ServerError } from '../components/RetryLater';
 import { LoadingState } from '../components/states';
 import { isCodeLoc, isCommitLoc } from './loc';
 
-export function CodeReader({ hit, onClose }: { hit: Hit; onClose: () => void }) {
+export function CodeReader({
+  hit,
+  names,
+  onClose,
+}: {
+  hit: Hit;
+  names: RepositoryNames;
+  onClose: () => void;
+}) {
   const loc = hit.loc;
   const args = readerArgs(loc);
   const read = useToolQuery('read', args);
@@ -25,13 +35,25 @@ export function CodeReader({ hit, onClose }: { hit: Hit; onClose: () => void }) 
         <div className="min-w-0">
           <h2 className="truncate text-lg text-fg">{readerTitle(loc)}</h2>
           <p className="text-sm text-fg-muted">
-            {isCodeLoc(loc) || isCommitLoc(loc) ? loc.repo : ''}
+            {isCodeLoc(loc) || isCommitLoc(loc) ? (
+              <span title={loc.repo}>{names.of(loc.repo)}</span>
+            ) : null}
             {isCodeLoc(loc) || isCommitLoc(loc) ? ` · ${loc.commit}` : ''}
           </p>
         </div>
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          {isCodeLoc(loc) ? (
+            <Link
+              to={codeHref(placeOfLoc(loc))}
+              className="rounded-sm text-md text-accent underline underline-offset-2 hover:text-accent-hover"
+            >
+              Show on the Atlas
+            </Link>
+          ) : null}
+          <Button variant="ghost" onClick={onClose}>
+            Close
+          </Button>
+        </div>
       </div>
       {read.loading && !read.data ? <LoadingState label="Reading the span" /> : null}
       {read.error ? <ServerError error={read.error} onRetry={read.reload} /> : null}

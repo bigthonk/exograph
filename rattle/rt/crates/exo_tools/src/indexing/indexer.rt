@@ -653,7 +653,7 @@ impl<L: Lister> Indexer<L> {
                 return;
             }
             let done = match &self.lease {
-                Some(lease) => sync_one(&self.root_dir, &self.config, lease, repo, self.lister.fetcher()),
+                Some(lease) => sync_one(&self.root_dir, &self.config, lease, repo, self.lister.fetcher(), Some(background)),
                 None => return,
             };
             self.report(&done);

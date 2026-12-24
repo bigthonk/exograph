@@ -24,6 +24,7 @@ use exo_mcp_rt::ToolError;
 use exo_search_rt::RepoSource;
 use exo_trust_rt::TrustStore;
 
+use crate::indexing::background::Background;
 use crate::indexing::files::{self, Lease, write_replacing};
 use crate::indexing::remote::{differs, has_ref};
 use crate::indexing::report::{RefSync, RepoSync, SyncReport, VaultSync};
@@ -158,7 +159,7 @@ pub fn sync(root_dir: &Path, config: &Config, options: &SyncOptions) -> Result<S
             continue;
         }
         let fetching = if options.fetch { Some(&mut fetcher) } else { None };
-        repos.push(sync_one(root_dir, config, &lease, repo, fetching));
+        repos.push(sync_one(root_dir, config, &lease, repo, fetching, None));
     }
     let vault = match sync_vault(root_dir, config) {
         Ok(done) => done,
@@ -566,6 +567,12 @@ pub fn remove_unlisted_while<H: Holding>(root_dir: &Path, config: &Config, holdi
 /// Syncs one repository under the lease, fetching through `fetcher` when one is given,
 /// and records for `status` what the run learnt of its remote
 /// ([`crate::indexing::remote::record_sync`]). A failure is the repository's `error`.
+///
+/// `stopping` is the server whose indexer syncs, when one does, as in
+/// [`crate::indexing::remote::poll`]: a failure that ends once that server was told to
+/// stop is not recorded, when a fetcher was given. The twin asks its fetcher the same
+/// (`Fetcher::stopped`), whose transfer the stop may have cancelled. The next server's
+/// first pass meets again whatever else was wrong.
 #[unconfined]
 #[partial]
 pub fn sync_one(
@@ -574,9 +581,16 @@ pub fn sync_one(
     _lease: &Lease,
     repo: &RepoConfig,
     fetcher: Option<&mut Fetcher>,
+    stopping: Option<&Background>,
 ) -> RepoSync {
     let mut asked_at: Option<i64> = None;
-    let done = match sync_repo(root_dir, config, repo, fetcher, &mut asked_at) {
+    let fetching = fetcher.is_some();
+    let outcome = sync_repo(root_dir, config, repo, fetcher, &mut asked_at);
+    let stopped = match stopping {
+        Some(background) => fetching && background.stopped(),
+        None => false,
+    };
+    let done = match outcome {
         Ok(done) => done,
         Err(e) => {
             let mut failed = RepoSync::new(repo.id.as_str());
@@ -584,7 +598,9 @@ pub fn sync_one(
             failed
         }
     };
-    crate::indexing::remote::record_sync(root_dir, repo.url.as_str(), &done, asked_at, store::now_unix());
+    if done.error.is_none() || !stopped {
+        crate::indexing::remote::record_sync(root_dir, repo.url.as_str(), &done, asked_at, store::now_unix());
+    }
     done
 }
 

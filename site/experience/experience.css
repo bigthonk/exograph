@@ -1,0 +1,108 @@
+.band {
+  max-width: 860px;
+  padding-block: clamp(24px, 5vw, 56px);
+}
+
+.top {
+  padding-block: 12px;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+h1 {
+  font-size: clamp(2.3rem, 6vw, 3.4rem);
+}
+
+h2 {
+  font-size: 1.6rem;
+}
+
+h2 a {
+  text-decoration: none;
+}
+
+h2 a:hover {
+  text-decoration: underline;
+}
+
+main section {
+  margin-top: 28px;
+  padding-top: 28px;
+  border-top: 1px solid var(--line);
+}
+
+/* A shared link to a step shows which step it means. */
+main section:target {
+  border-top: 4px solid var(--link);
+}
+
+.short {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 16px 28px;
+  margin: 28px 0 0;
+}
+
+main nav {
+  margin-top: 28px;
+  gap: 0 22px;
+}
+
+main nav a {
+  min-height: 44px;
+  text-decoration: underline;
+}
+
+.who {
+  margin-top: 12px;
+}
+
+blockquote {
+  margin: 16px 0 0;
+  padding: 2px 20px 18px;
+  border-left: 4px solid var(--link);
+  background: var(--code);
+}
+
+section ul {
+  padding-left: 1.2rem;
+}
+
+section li + li {
+  margin-top: 10px;
+}
+
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 18px;
+  font-size: .94rem;
+}
+
+.sources a,
+.rounds a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+details {
+  margin-top: 1rem;
+}
+
+.rounds {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.rounds li + li {
+  margin-top: 0;
+}
