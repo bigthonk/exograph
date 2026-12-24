@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import type { RepoStatus, StatusResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
+import { NoRepository } from '../app/NoRepository';
 import { useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Page } from '../components/Page';
@@ -128,9 +129,11 @@ function Repositories({ status }: { status: StatusResult }) {
   if (status.repos.length === 0) {
     return (
       <p className="text-md text-fg-muted">
-        {status.totals.repos === 0
-          ? 'No repository is configured. Add a [[repo]] table to exograph.toml.'
-          : `All ${status.totals.repos} repositories are up to date.`}
+        {status.totals.repos === 0 ? (
+          <NoRepository />
+        ) : (
+          `All ${status.totals.repos} repositories are up to date.`
+        )}
       </p>
     );
   }

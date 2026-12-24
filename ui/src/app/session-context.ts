@@ -7,7 +7,8 @@ import type { Session } from '../api/generated';
 export type SessionState =
   | { status: 'loading' }
   | { status: 'signed-out'; reason: 'none' | 'rejected' }
-  | { status: 'unreachable'; message: string }
+  /** No session: no answer came, or the server answered with an error. */
+  | { status: 'unreachable'; error: Error }
   | { status: 'ready'; session: Session };
 
 export interface SessionValue {
@@ -17,7 +18,7 @@ export interface SessionValue {
   signIn: (token: string) => void;
   /** Forgets the tab's token. */
   signOut: () => void;
-  /** Asks the server again, after it could not be reached. */
+  /** Asks the server again, after it could not be reached or answered with an error. */
   retry: () => void;
 }
 

@@ -494,6 +494,11 @@
       "areas": ["search", "accessibility"]
     },
     {
+      "file": "status.e2e.ts",
+      "title": "a config the server cannot read is named as the cause, and the pages return once it is good",
+      "areas": ["access", "accessibility"]
+    },
+    {
       "file": "welcome.e2e.ts",
       "title": "a clean install opens the welcome screen through the usual sign-in link",
       "areas": ["sign-in", "keyboard"]

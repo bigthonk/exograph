@@ -201,6 +201,21 @@ impl Fixture {
             .token
     }
 
+    /// Replaces `exograph.toml`. With `None` it is put back as it was at the start.
+    pub fn write_config(&self, text: Option<&str>) {
+        std::fs::write(self.root.join("exograph.toml"), text.unwrap_or(CONFIG)).unwrap();
+    }
+
+    /// Takes `exograph.toml` away.
+    pub fn remove_config(&self) {
+        std::fs::remove_file(self.root.join("exograph.toml")).unwrap();
+    }
+
+    /// The directory of the root, as the server was given it.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// The calls that reached the tools, in order.
     pub fn seen(&self) -> Vec<Seen> {
         self.tools.seen.lock().unwrap().clone()

@@ -32,6 +32,9 @@ import {
 /** The header that names the write session a call runs in. */
 export const SESSION_HEADER = 'Exograph-Session';
 
+// How a server words that refusal. Its status and code are those of a busy server too.
+const CONFIG_REFUSAL = /^(?:internal: )?the server's config cannot be read(?:: (.*))?$/s;
+
 /** A failed call: the server's error code and message, or a transport failure. */
 export class ApiError extends Error {
   override readonly name = 'ApiError';
@@ -63,6 +66,16 @@ export class ApiError extends Error {
     this.body = body;
     this.field = field;
     this.retryAfter = retryAfter;
+  }
+
+  /**
+   * Set when the server runs but refuses every call because it cannot read its
+   * `exograph.toml`: the reason, with the line of the file when it has one, or '' when
+   * the server keeps the reason to its log, as a hosted one does.
+   */
+  get configProblem(): string | undefined {
+    const refusal = this.status === 503 ? CONFIG_REFUSAL.exec(this.message) : null;
+    return refusal ? (refusal[1] ?? '') : undefined;
   }
 
   /** The token is missing, wrong, expired or revoked: sign in again. */

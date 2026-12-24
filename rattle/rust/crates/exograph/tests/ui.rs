@@ -15,6 +15,9 @@ const WAIT: Duration = Duration::from_secs(30);
 /// What the log and the pages of a build without the UI say.
 const MISSING: &str = "the web UI is not built into this binary";
 
+/// A repository table without its `url`, as somebody may write it by hand.
+const BARE_TABLE: &str = "\n[[repo]]\n";
+
 /// A root of `person:dan` in a sandbox of its own.
 struct Sandbox(PathBuf);
 
@@ -55,6 +58,21 @@ impl Sandbox {
             String::from_utf8_lossy(&done.stderr)
         );
         String::from_utf8(done.stdout).unwrap()
+    }
+
+    /// Adds a `[[repo]]` table with nothing in it: the line of the file it is on.
+    fn break_config(&self) -> usize {
+        let path = self.0.join("root/exograph.toml");
+        let good = std::fs::read_to_string(&path).unwrap();
+        let bad = format!("{good}{BARE_TABLE}");
+        std::fs::write(&path, &bad).unwrap();
+        bad.lines().count()
+    }
+
+    fn mend_config(&self) {
+        let path = self.0.join("root/exograph.toml");
+        let bad = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, bad.strip_suffix(BARE_TABLE).unwrap()).unwrap();
     }
 
     /// Starts a server and reads its log until a line that starts with `ready`.
@@ -278,6 +296,13 @@ fn credential(sandbox: &Sandbox) -> String {
     after.split('"').next().unwrap().to_string()
 }
 
+/// The body of every answer while `exograph.toml` cannot be read.
+fn refusal(why: &str) -> String {
+    format!(
+        "{{\"error\":{{\"code\":\"internal\",\"message\":\"internal: the server's config cannot be read{why}\"}}}}"
+    )
+}
+
 #[test]
 fn exograph_ui_serves_one_person_and_outlives_a_browser_that_does_not_start() {
     let sandbox = Sandbox::new("local");
@@ -296,6 +321,17 @@ fn exograph_ui_serves_one_person_and_outlives_a_browser_that_does_not_start() {
     server.until(why);
     server.serves_the_ui(&token, "local");
     assert_eq!(server.post("/mcp", &token, INITIALIZE).status, 404);
+    // While exograph.toml is broken the browser says where, as the log does. The same
+    // server goes on once the file is good.
+    let line = sandbox.break_config();
+    let told = server.send("GET", "/api/session", Some(&token), "", "");
+    let why = format!("TOML parse error at line {line}, column 1: missing field `url`");
+    assert_eq!(told.status, 503, "{}", told.body);
+    assert_eq!(told.body, refusal(&format!(": exograph.toml: {why}")));
+    server.until("cannot read exograph.toml, refusing requests: config: exograph.toml: ");
+    sandbox.mend_config();
+    let session = server.send("GET", "/api/session", Some(&token), "", "");
+    assert_eq!(session.status, 200, "{}", session.body);
     server.logged_a_missing_ui();
 }
 
@@ -316,8 +352,14 @@ fn a_hosted_server_serves_the_ui_only_when_asked_and_mcp_either_way() {
             );
         }
     }
-    let server = sandbox.serve(&["serve", "--http", "127.0.0.1:0", "--ui"], ready);
+    let mut server = sandbox.serve(&["serve", "--http", "127.0.0.1:0", "--ui"], ready);
     server.initializes(&token);
     server.serves_the_ui(&token, "hosted");
+    // Here the reason is for whoever runs the server: it is in the log alone.
+    sandbox.break_config();
+    let told = server.send("GET", "/api/session", Some(&token), "", "");
+    assert_eq!((told.status, told.body), (503, refusal("")));
+    server.until("cannot read exograph.toml, refusing requests: config: exograph.toml: ");
+    sandbox.mend_config();
     server.logged_a_missing_ui();
 }

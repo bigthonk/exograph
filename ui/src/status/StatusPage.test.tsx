@@ -8,7 +8,7 @@ import type { RepoStatus, StatusResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import '../test/views';
 import { SessionProvider } from '../app/session';
-import { STATUS, fakeClient } from '../test/fixtures';
+import { SESSION, STATUS, fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 
 const WHY =
@@ -305,5 +305,27 @@ describe('the Notes card of the Status page', () => {
       expect(stat(await notesCard(), 'Left out').textContent).toBe('0');
     });
     expect(reasons(await notesCard())).toEqual([]);
+  });
+});
+
+describe('the Status page of a memory without a repository', () => {
+  const EMPTY = { ...STATUS, totals: { ...STATUS.totals, repos: 0 }, repos: [] };
+
+  it('names the command that adds one, and never the table to write by hand', async () => {
+    show(fakeClient({ status: EMPTY }));
+    const hint = await screen.findByText(/No repository is configured/);
+    expect(hint).toHaveTextContent(
+      'To add one, run exograph repo add . inside it, or give the command a clone URL in place of the dot. If this memory is not in the default folder, add --root and its folder.',
+    );
+    expect(hint).not.toHaveTextContent('[[repo]]');
+  });
+
+  it('says on a hosted server who can add one', async () => {
+    show(fakeClient({ status: EMPTY }, { ...SESSION, mode: 'hosted' }));
+    const hint = await screen.findByText(/No repository is configured/);
+    expect(hint).toHaveTextContent(
+      'Whoever runs this server can add one there with exograph repo add and a clone URL.',
+    );
+    expect(hint).not.toHaveTextContent('inside it');
   });
 });

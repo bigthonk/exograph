@@ -1502,7 +1502,21 @@ the server rejects the token, the form shows an error and an empty field.
 
 Starting: the mark and "Opening the inspector".
 
-Unreachable: the server could not be reached, the message, and Try again.
+Unreachable: the server could not be reached, the message, whether
+`exograph ui` still runs, and Try again. Only a call that got no answer
+says this. When the server answered with an error, the heading says so and
+the message is the server's.
+
+A server that cannot read its `exograph.toml` answers every call `503`.
+The heading is then "The server cannot read its exograph.toml", with the
+reason and the line of the file as `exograph ui` gives them, and that no
+restart is needed once the file is corrected. A hosted server keeps the
+reason to its log, and the page says to look there. A view that is already
+open says the same in its error state.
+
+With no repository configured, Status and the Atlas name
+`exograph repo add .` and `--root`. Hosted, they say that whoever runs the
+server can add one.
 
 ### 8.8 Setup
 
@@ -1601,7 +1615,7 @@ Try again when a retry can help.
 |---|---|---|---|
 | Saved view | Missing items get a dismissible notice. | "Opening saved view…" | Back to Atlas, plus Try again when a retry can help. |
 | Atlas | "No notes you can read yet." Action: New note, if the caller can write. With sources and no other note: "3 notes in sources/ are ready to search." and Open Search too. Until they are counted, or if they cannot be: "No notes on the map yet." | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. |
-| Atlas repositories | "No repository is configured". One without an index is listed as "not indexed yet". | "Loading the repositories". | Alert in the list, with Try again; the vaults stay. While the server fails or asks for time: "The repositories are listed once the server answers." |
+| Atlas repositories | "No repository is configured", and the command that adds one (8.7). One without an index is listed as "not indexed yet". | "Loading the repositories". | Alert in the list, with Try again; the vaults stay. While the server fails or asks for time: "The repositories are listed once the server answers." |
 | Atlas code | A directory or file with nothing in it says so. A file without symbols shows its text. Unknown place: "Not in the code index". Repository without an index: "Not indexed yet". | "Loading the code" in place of the tiles. | Alert in place of the tiles; the breadcrumb stays. Linked notes and references fail on their own. |
 | After a write | n/a | "Superseded (indexing…)" on the original line, re-read for up to 15s. | Pending mark stays, with Retry. |
 | Search | No query: "Search notes, code and history." Query with no hits: "No hits for <q>." plus the vaults searched. | "Searching" in the results region. Previous hits stay until the new answer arrives. | Alert above the results. |
@@ -1624,7 +1638,8 @@ A `401` returns the tab to sign-in. `ambiguous` opens a picker of the
 candidates the server returned, each named by vault and path; the page
 does not add candidates of its own. `403` and `refused` show the server's
 message. `429` shows the message and enables Retry after the
-`Retry-After` delay. `503` says the server is busy and offers Retry.
+`Retry-After` delay. `503` says the server is busy and offers Retry, or
+that it cannot read its `exograph.toml` (8.7).
 An invalid `as_of` is handled as in 8.1.
 
 ## 10. Reduced motion

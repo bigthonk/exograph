@@ -486,6 +486,21 @@ describe('the write session', () => {
     expect(await screen.findByText(/Appends to/)).toBeInTheDocument();
   });
 
+  it('says that the server cannot read its config, not that it is busy', async () => {
+    const why =
+      "internal: the server's config cannot be read: exograph.toml: TOML parse error at line 30, column 1: missing field `url`";
+    const transport = fakeTransport({
+      read: () => NOTE_READ,
+      open: () => new ApiError(503, 'internal', why),
+    });
+    setup(request('replace', 1), { transport });
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The server cannot read its exograph.toml.');
+    expect(alert).toHaveTextContent('Your draft is kept');
+    expect(alert).toHaveTextContent('line 30');
+    expect(alert).not.toHaveTextContent('busy');
+  });
+
   it('says when a session cannot open, and tries again', async () => {
     let fail = true;
     const transport = fakeTransport({

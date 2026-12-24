@@ -401,3 +401,19 @@ describe('Retry-After', () => {
     expect(new ApiError(429, 'refused', 'wait', undefined, undefined, 3).retryAfter).toBe(3);
   });
 });
+
+describe('a server that cannot read its config', () => {
+  const REFUSAL = "internal: the server's config cannot be read";
+  const why = (status: number, message: string) =>
+    new ApiError(status, 'internal', message).configProblem;
+
+  it('is told from a busy one, with the reason when the server gave it', () => {
+    expect(why(503, REFUSAL)).toBe('');
+    expect(why(503, `${REFUSAL}: exograph.toml: line 3: no: such: key`)).toBe(
+      'exograph.toml: line 3: no: such: key',
+    );
+    expect(why(503, 'internal: the server is busy')).toBeUndefined();
+    expect(why(503, `${REFUSAL}y`)).toBeUndefined();
+    expect(why(500, REFUSAL)).toBeUndefined();
+  });
+});

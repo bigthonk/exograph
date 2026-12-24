@@ -111,7 +111,8 @@ the file a TOML error quotes, and with `<root>` for the root's path
 `SessionInfo::config_error`, and `status` shows it as `server.config_error`; a session
 of an HTTP server does not, because that server reads the whole file again for every
 request and refuses the request while it is bad (`503`, "internal: the server's config
-cannot be read"). `Looked::current` is false while the file is bad or in the middle of
+cannot be read"). The API of `exograph ui` adds the same one-line reason to that message:
+its one person started the server. A hosted server says it in its log alone. `Looked::current` is false while the file is bad or in the middle of
 a change, which is what keeps a process from indexing by a list it could not confirm
 (`exo_tools`' NOTES.md, "The indexer").
 

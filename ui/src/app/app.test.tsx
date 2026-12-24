@@ -67,6 +67,82 @@ describe('the app shell', () => {
       fakeClient({}, new ApiError(0, 'network', 'The Exograph server could not be reached.')),
     );
     expect(await screen.findByText('The server could not be reached')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Is exograph ui still running?');
+  });
+
+  // What `exograph ui` answers every call with: rattle/rust/crates/exo_cli/src/api/tests.rs.
+  const REFUSAL = "internal: the server's config cannot be read";
+  const WHY = 'exograph.toml: TOML parse error at line 30, column 1: missing field `url`';
+
+  it('says which line of the config the server cannot read, and opens once it can', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ status: STATUS });
+    const session = vi
+      .spyOn(client, 'session')
+      .mockRejectedValueOnce(new ApiError(503, 'internal', `${REFUSAL}: ${WHY}`));
+    renderApp(client, '/status');
+    expect(
+      await screen.findByRole('heading', { name: 'The server cannot read its exograph.toml' }),
+    ).toBeVisible();
+    const alert = screen.getByRole('alert');
+    expect(within(alert).getByText(WHY)).toBeVisible();
+    expect(
+      within(alert).getByText(
+        'Once the file is corrected, try again. The server does not need a restart.',
+      ),
+    ).toBeVisible();
+    expect(alert).not.toHaveTextContent(/log|still running/);
+    expect(document.body).not.toHaveTextContent('could not be reached');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('payments')).toBeInTheDocument();
+    expect(session).toHaveBeenCalledTimes(2);
+  });
+
+  it('points to the log when the server does not say why it cannot read the config', async () => {
+    renderApp(fakeClient({}, new ApiError(503, 'internal', REFUSAL)));
+    expect(
+      await screen.findByRole('heading', { name: 'The server cannot read its exograph.toml' }),
+    ).toBeVisible();
+    const alert = screen.getByRole('alert');
+    expect(within(alert).getByText(REFUSAL)).toBeVisible();
+    expect(alert).toHaveTextContent(
+      'The reason is in the server’s log. For exograph ui that is the terminal it runs in.',
+    );
+    expect(alert).not.toHaveTextContent('still running');
+  });
+
+  it.each([
+    new ApiError(503, 'refused', 'refused: the server has 64 API sessions open'),
+    new ApiError(500, 'internal', 'internal: the disk is full'),
+    new ApiError(403, 'refused', 'refused: person:alice may no longer act under exograph.toml'),
+  ])('says that the server answered with an error: $message', async (error) => {
+    renderApp(fakeClient({}, error));
+    expect(
+      await screen.findByRole('heading', { name: 'The server answered with an error' }),
+    ).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent(error.message);
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/still running|corrected/);
+    expect(document.body).not.toHaveTextContent('could not be reached');
+  });
+
+  it('says it in a view that was open when the config broke', async () => {
+    const client = fakeClient({ status: STATUS });
+    const call = client.call.bind(client);
+    let broken = true;
+    client.call = (tool, args, options) =>
+      broken && tool === 'status'
+        ? Promise.reject(new ApiError(503, 'internal', `${REFUSAL}: ${WHY}`))
+        : call(tool, args, options);
+    const user = userEvent.setup();
+    renderApp(client, '/status');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The server cannot read its exograph.toml');
+    expect(alert).toHaveTextContent('line 30, column 1: missing field `url`');
+    expect(alert).toHaveTextContent('Once the file is corrected, try again.');
+    expect(alert).not.toHaveTextContent('refused this');
+    broken = false;
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('payments')).toBeInTheDocument();
   });
 
   it('brings the tab of the current view into sight on a narrow screen', async () => {

@@ -95,9 +95,17 @@ export function RetryLater({ error, onRetry }: { error: ApiError; onRetry: () =>
   );
 }
 
-/** Any failed call: the calm wait for a 429 or 503, else the shared error state. */
+/**
+ * Any failed call: the calm wait for a 429 or 503, else the shared error state. A server
+ * that cannot read its config answers 503 too, but waiting does not help there.
+ */
 export function ServerError({ error, onRetry }: { error: ApiError | Error; onRetry?: () => void }) {
-  if (onRetry && error instanceof ApiError && (error.status === 429 || error.status === 503)) {
+  if (
+    onRetry &&
+    error instanceof ApiError &&
+    (error.status === 429 || error.status === 503) &&
+    error.configProblem === undefined
+  ) {
     return <RetryLater error={error} onRetry={onRetry} />;
   }
   return <ErrorState error={error} {...(onRetry ? { onRetry } : {})} />;

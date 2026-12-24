@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError } from '../api/client';
 import type { AppendResult, Lines, NoteLoc, ReadResult } from '../api/generated';
+import { CONFIG_UNREADABLE } from '../components/states';
 import { noteTitle, type ComposeRequest } from '../provenance';
 import { appendArgs, initialDraft, withNoteChange, type Draft, type DraftField } from './draft';
 import {
@@ -125,6 +126,12 @@ export function describeWriteError(error: unknown, vault: string): ServerProblem
     case 'network':
       return { ...base, summary: 'The server could not be reached. Your draft is kept.' };
     default:
+      if (error.configProblem !== undefined) {
+        return {
+          ...base,
+          summary: `${CONFIG_UNREADABLE}. Your draft is kept: append again once the file is corrected.`,
+        };
+      }
       return error.status === 503
         ? { ...base, summary: 'The server is busy. Your draft is kept: append again.' }
         : { ...base, summary: 'The write did not go through. Your draft is kept.' };
@@ -138,9 +145,11 @@ function describeReadError(error: unknown, vault: string): ServerProblem {
   const why =
     code === 'network'
       ? 'The server could not be reached.'
-      : error instanceof ApiError && error.status === 503
-        ? 'The server is busy.'
-        : 'The note could not be read whole.';
+      : error instanceof ApiError && error.configProblem !== undefined
+        ? `${CONFIG_UNREADABLE}.`
+        : error instanceof ApiError && error.status === 503
+          ? 'The server is busy.'
+          : 'The note could not be read whole.';
   return {
     summary: `${why} Nothing can be saved until the whole note was read. Your draft is kept.`,
     message,
