@@ -287,10 +287,13 @@ function Results({
 
   const scope = useMemo(() => {
     const searched = answer?.vaults.length ? answer.vaults : state.vault;
-    const holds = new Map((overview?.vaults ?? []).map((v) => [v.id, v.notes]));
-    // A vault with no notes, such as a new person's own, says nothing here.
-    const held = searched.filter((id) => holds.get(id) !== 0);
-    return (held.length > 0 ? held : searched).join(', ');
+    const matched = answer?.matchVaults ?? [];
+    if (matched.length === 0 || answer?.moreMatches) return searched.join(', ');
+    // A vault with nothing written in it, such as a new person's own, says nothing here,
+    // unless a match is in it: the overview's count is without the notes in sources/.
+    const written = new Map((overview?.vaults ?? []).map((v) => [v.id, v.notes]));
+    const named = searched.filter((id) => written.get(id) !== 0 || matched.includes(id));
+    return (named.length > 0 ? named : searched).join(', ');
   }, [answer, state.vault, overview]);
 
   const hits = answer?.nodes.filter((n) => n.kind === 'match').length ?? 0;

@@ -104,7 +104,10 @@ export interface FocusAnswer {
   notices: string[];
   /** The matches whose connections or text could not be read, and why. */
   failed: { titles: string[]; error: ApiError } | null;
+  /** The vaults the search covered, whether or not a match is in them. */
   vaults: string[];
+  /** Those of the matching notes found so far, shown or not. */
+  matchVaults: string[];
   /** Nothing is missing that the server did not give: no failed call, no part left out. */
   whole: boolean;
   /** The connected nodes shown, in order, each with the match it was asked for of, if any. */
@@ -623,6 +626,7 @@ class Reading {
             }
           : null,
       vaults: [...new Set(this.pages.flatMap((page) => page.vaults ?? []))],
+      matchVaults: [...new Set([...this.matches.values()].map((match) => match.vault))],
       whole:
         failed.size === 0 &&
         this.cutShort().length === 0 &&

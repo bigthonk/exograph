@@ -519,6 +519,63 @@ describe('what is said', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  // `person/alice` holds nothing but sources, which the overview does not count.
+  describe('of the vaults, when one holds only sources', () => {
+    const raise: FakeNote = {
+      vault: 'person/alice',
+      path: 'sources/notes/salary.md',
+      title: 'Salary notes',
+      lines: [{ text: 'The osprey review decides my raise' }],
+    };
+    const written = (i: number): FakeNote => ({
+      path: `m/${i}.md`,
+      title: `M${i}`,
+      lines: [{ text: 'The osprey review' }],
+    });
+    const search = async (notes: FakeNote[], q = 'osprey+review') => {
+      const opened = open('/atlas', notes);
+      opened.memory.extra = { vaults: ['org', 'person/alice'] };
+      await act(() => opened.router.navigate(`/atlas?q=${q}`));
+      return opened;
+    };
+
+    it('names it when the match is in it', async () => {
+      await search([raise]);
+      expect(
+        await screen.findByText('1 matching note for “osprey review” in org, person/alice'),
+      ).toBeVisible();
+      expect(row(/^Salary notes/)).toHaveTextContent('person/alice · sources/notes');
+    });
+
+    it('leaves it out when every match is in another', async () => {
+      await search([raise, { ...written(0), lines: [{ text: 'The heron release' }] }], 'heron');
+      expect(await screen.findByText('1 matching note for “heron” in org')).toBeVisible();
+    });
+
+    it('names it when its match is found but not shown yet', async () => {
+      await search([...Array.from({ length: 12 }, (_, i) => written(i)), raise]);
+      expect(
+        await screen.findByText(
+          'Showing 12 of 13 matching notes for “osprey review” in org, person/alice',
+        ),
+      ).toBeVisible();
+    });
+
+    it('names it while there are matches still to find', async () => {
+      await search([...Array.from({ length: 50 }, (_, i) => written(i)), raise]);
+      expect(
+        await screen.findByText(
+          'Showing 12 of 50 or more matching notes for “osprey review” in org, person/alice',
+        ),
+      ).toBeVisible();
+    });
+
+    it('names it when nothing matches, as it was searched too', async () => {
+      await search([raise], 'zebra');
+      expect(await screen.findByText(/^Searched org, person\/alice\./)).toBeVisible();
+    });
+  });
+
   it('while the search is on its way, and when it fails, with a way to ask again', async () => {
     const { memory, user } = open('/atlas');
     let fail: (e: Error) => void = () => undefined;
