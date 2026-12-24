@@ -277,7 +277,9 @@ describe('the Notes card of the Status page', () => {
     expect(refresh).toBeEnabled();
     expect(refresh).toHaveAttribute('aria-disabled', 'true');
     // From where the skip link leads.
-    document.getElementById('main')?.focus();
+    const main = screen.getByRole('main');
+    main.focus();
+    expect(main).toHaveFocus();
     await userEvent.tab();
     expect(refresh).toHaveFocus();
     await userEvent.keyboard('{Enter}');

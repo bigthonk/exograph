@@ -761,7 +761,8 @@ export class AtlasStore {
 
 /**
  * A vault is drawn once its listing is in, so its notes take their places once and keep
- * them (spec 8.1); the tree lists them as they come.
+ * them (spec 8.1); the tree lists them as they come. A listing that failed part way is
+ * drawn with the notes it had.
  */
 function drawnOf(vaults: ReadonlyMap<string, VaultState>): DrawnVault[] {
   return [...vaults]

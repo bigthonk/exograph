@@ -69,6 +69,19 @@ function renderApp(client: ReturnType<typeof fakeClient>, path: string) {
   return router;
 }
 
+/** Makes one navigation the moment the address holds `part`, before the page shows it. */
+function onArrival(router: ReturnType<typeof renderApp>, part: string, go: () => Promise<void>) {
+  const move = { made: false };
+  const stop = router.subscribe((state) => {
+    // `go` tells its subscribers before it returns.
+    if (move.made || !state.location.search.includes(part)) return;
+    move.made = true;
+    stop();
+    void go();
+  });
+  return move;
+}
+
 describe('the Search view', () => {
   it('shows the empty state and focuses the field when q is empty', async () => {
     renderApp(fakeClient(), '/search');
@@ -447,17 +460,12 @@ describe('the Search view', () => {
       const router = renderApp(fakeClient({ search: result([NOTE]) }), start);
       const field = await screen.findByPlaceholderText('Search notes, code and history');
       // In one go with the page's own write of the address, so that it is never rendered.
-      let moved: Promise<void> | undefined;
-      const stop = router.subscribe((state) => {
-        if (moved || !state.location.search.includes('q=alpha')) return;
-        moved = router.navigate(next);
-      });
+      const move = onArrival(router, 'q=alpha', () => router.navigate(next));
       await user.clear(field);
       await user.type(field, 'alpha');
       await waitFor(() => {
-        expect(moved).toBeDefined();
+        expect(move.made).toBe(true);
       });
-      stop();
       await waitFor(() => {
         expect(field).toHaveValue('beta');
       });
@@ -472,6 +480,26 @@ describe('the Search view', () => {
       expect(field).toHaveValue(shown);
     },
   );
+
+  it('restores the field on a Back that leads to the address its unshown write had', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(fakeClient({ search: result([NOTE]) }), '/search?q=alpha&vault=eng');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    const written = (field as HTMLInputElement).value;
+    expect(written).toBe('alpha vault:eng');
+    await act(() => router.navigate('/search?q=beta'));
+    expect(field).toHaveValue('beta');
+    const move = onArrival(router, 'q=alpha', () => router.navigate(-1));
+    // The same query as the entry before, in other words than the page's.
+    await user.clear(field);
+    await user.type(field, 'vault:eng alpha');
+    await waitFor(() => {
+      expect(move.made).toBe(true);
+    });
+    await waitFor(() => {
+      expect(field).toHaveValue(written);
+    });
+  });
 
   it('does not open a stale hit while the next query is still loading', async () => {
     const user = userEvent.setup();
