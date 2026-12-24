@@ -1,13 +1,14 @@
 // What the atlas remembers while the person is elsewhere, for as long as this session's
 // client lives: each overview as it was left, so Clear and Back put back the one a search
-// began from, and the results as they were when a note was opened or another search made.
+// began from, and how far a search was opened and where its map was, so Back does too.
+// What a search found is not kept: it is read again, as some of it may be closed since.
 // Both are kept by history entry and not by what they show: the same search made twice is
 // two searches.
 
 import type { ApiClient } from '../../api/client';
 import type { Camera } from '../camera';
 import type { Filters } from '../model';
-import type { FocusAnswer, Wanted } from './reader';
+import type { Taken, Wanted } from './reader';
 
 export interface OverviewMemory {
   /** Its address, without the day. */
@@ -19,8 +20,9 @@ export interface OverviewMemory {
 }
 
 export interface FocusMemory {
-  answer: FocusAnswer;
   wanted: Wanted;
+  /** What was shown beside the matches, to be shown again if it still may. */
+  taken: Taken;
 }
 
 /** Searches and overviews kept, the latest ones. */
@@ -97,11 +99,6 @@ export class AtlasMemory {
 
   keepFocus(run: string, focus: FocusMemory) {
     keepLatest(this.searches, run, { focus, place: this.placeOf(run) }, SEARCHES);
-  }
-
-  /** What it held may no longer be shown. */
-  dropFocus(run: string) {
-    this.searches.delete(run);
   }
 
   focusOf(run: string): FocusMemory | null {

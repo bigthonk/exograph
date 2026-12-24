@@ -28,6 +28,8 @@ const GROUP_GAP = 32;
 const PAD = 20;
 /** Room for the name above the matches with no connection. */
 const APART_LABEL = 28;
+/** Its width, on one line. */
+const APART_WIDTH = 200;
 /** Room beside a column for the lines between two of its own cards. */
 const BEND = 36;
 
@@ -128,7 +130,7 @@ export function placeFocus(
     cards,
     byKey: new Map(cards.map((c) => [c.node.key, c])),
     card: { width, height: CARD_HEIGHT },
-    width: Math.max(...cards.map((c) => c.x + width), 0) + PAD,
+    width: Math.max(...cards.map((c) => c.x + width), apart ? PAD + APART_WIDTH : 0) + PAD,
     height: Math.max(...cards.map((c) => c.y + CARD_HEIGHT), 0) + PAD,
     apart,
   };

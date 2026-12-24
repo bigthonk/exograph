@@ -103,26 +103,30 @@ export function FocusMap({
     }
   }, [layout, start]);
 
-  // Another answer lays the cards out anew. The chosen one, else the first in view, stays
-  // where it was on the screen, as far as the map scrolls.
+  // Another answer lays the cards out anew. The chosen one, else the first one in view,
+  // stays where it was on the screen, as far as the map scrolls.
   const drawn = useRef<{ answer: FocusAnswer; layout: FocusLayout; scale: number } | null>(null);
   useLayoutEffect(() => {
     const el = box.current;
-    if (!el || !layout) return;
+    if (!el || !layout || !room) return;
     const was = drawn.current;
     drawn.current = { answer, layout, scale };
     if (!was || was.answer === answer) return;
-    const inView = was.layout.cards.find(
-      (c) =>
-        (c.y + was.layout.card.height) * was.scale > el.scrollTop && layout.byKey.has(c.node.key),
+    const { card, cards } = was.layout;
+    const inView = cards.filter(
+      ({ x, y, node }) =>
+        layout.byKey.has(node.key) &&
+        (x + card.width) * was.scale > el.scrollLeft &&
+        x * was.scale < el.scrollLeft + room.width &&
+        (y + card.height) * was.scale > el.scrollTop &&
+        y * was.scale < el.scrollTop + room.height,
     );
-    const key = selected !== null && was.layout.byKey.has(selected) ? selected : inView?.node.key;
-    const from = key === undefined ? undefined : was.layout.byKey.get(key);
-    const to = key === undefined ? undefined : layout.byKey.get(key);
+    const from = inView.find((c) => c.node.key === selected) ?? inView[0];
+    const to = from && layout.byKey.get(from.node.key);
     if (!from || !to) return;
     el.scrollLeft += to.x * scale - from.x * was.scale;
     el.scrollTop += to.y * scale - from.y * was.scale;
-  }, [answer, layout, scale, selected]);
+  }, [answer, layout, room, scale, selected]);
 
   useImperativeHandle(ref, () => {
     const to = (next: number | null) => {
@@ -227,10 +231,10 @@ export function FocusMap({
             </svg>
             {layout.apart ? (
               <p
-                className="absolute text-sm text-fg-muted"
+                className="absolute text-sm whitespace-nowrap text-fg-muted"
                 style={{ left: layout.apart.x, top: layout.apart.y }}
               >
-                Not connected to the other matches shown
+                Not connected to the others
               </p>
             ) : null}
             {layout.cards.map((card) => {

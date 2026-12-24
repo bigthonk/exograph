@@ -101,7 +101,7 @@ export interface FocusAnswer {
   /** The notes whose connections or text could not be read, and why the first failed. */
   failed: { titles: string[]; error: ApiError } | null;
   vaults: string[];
-  /** Nothing is missing that the server could not give: no failed call, no part left out. */
+  /** Nothing is missing that the server did not give: no failed call, no part left out. */
   whole: boolean;
   /** The connected nodes shown, in order, each with the match it was asked for of, if any. */
   taken: Taken;
@@ -138,7 +138,12 @@ interface Candidate {
 }
 
 export function isAbort(cause: unknown): boolean {
-  return cause instanceof DOMException && cause.name === 'AbortError';
+  // By name: what aborts a call need not be an Error of this page's own making.
+  return (cause as { name?: unknown } | null)?.name === 'AbortError';
+}
+
+export function stopIfAborted(signal: AbortSignal) {
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
 }
 
 /** The memory changed between two calls of one reading, so it has to start again. */
@@ -146,6 +151,10 @@ class Moved extends Error {
   constructor(readonly error: ApiError) {
     super(error.message);
   }
+}
+
+function movedBy(error: ApiError): boolean {
+  return error.code === 'cursor_expired' || error.code === 'not_found';
 }
 
 function asApiError(cause: unknown): ApiError {
@@ -204,8 +213,8 @@ function cites(edge: FocusEdge, key: string): boolean {
 
 /**
  * Reads a search for the map, once: showing more takes a new one, which reads it all
- * again. What is on the map is then of one moment, and never holds what the caller may no
- * longer read. What was shown before keeps its place where it still applies.
+ * again, so nothing on the map is left from before a change the server told of. What was
+ * shown before is shown again where it still applies.
  */
 export class FocusReader {
   private reading: Reading;
@@ -226,19 +235,38 @@ export class FocusReader {
 
   async load(wanted: Wanted, signal: AbortSignal): Promise<FocusAnswer> {
     for (let restarts = 1; ; restarts++) {
+      // Its own signal: when a reading is given up, so is every call it still has out.
+      const own = new AbortController();
+      const stop = () => {
+        own.abort();
+      };
+      signal.addEventListener('abort', stop);
+      if (signal.aborted) stop();
       try {
-        return await this.reading.load(wanted, signal);
+        return await this.reading.load(wanted, own.signal);
       } catch (cause) {
+        stop();
         if (!(cause instanceof Moved)) throw cause;
-        if (restarts > RESTARTS) throw cause.error;
-        // A call of the old reading may still be on its way: it has nothing to add to.
+        // Nothing it read is trusted after that, by `lost` neither.
         this.reading = this.begin(restarts);
+        if (restarts > RESTARTS) throw cause.error;
+      } finally {
+        signal.removeEventListener('abort', stop);
       }
     }
   }
 
-  lost(earlier: FocusAnswer, signal: AbortSignal): Promise<boolean> {
-    return this.reading.lost(earlier, signal);
+  /**
+   * Whether a note of an earlier answer is gone, or closed to the caller, as far as the
+   * server says: that answer may then not stay on the map. `onWait` is told of a server
+   * that asks for time instead, after which nothing more is asked.
+   */
+  lost(
+    earlier: FocusAnswer,
+    signal: AbortSignal,
+    onWait: (error: ApiError) => void,
+  ): Promise<boolean> {
+    return this.reading.lost(earlier, signal, onWait);
   }
 }
 
@@ -279,7 +307,8 @@ class Reading {
       try {
         answer = await this.api.call('search', args, { signal });
       } catch (cause) {
-        if (this.cursor !== undefined) this.startAgain(cause);
+        if (this.cursor !== undefined && cause instanceof ApiError && movedBy(cause))
+          throw new Moved(cause);
         if (asksToWait(asApiError(cause))) this.waits = true;
         throw cause;
       }
@@ -288,16 +317,6 @@ class Reading {
       this.cursor = answer.more ? answer.cursor : undefined;
       for (const hit of filterHits(answer.hits ?? [], this.state)) this.add(hit);
     }
-  }
-
-  /**
-   * Throws `Moved` when a call on a listing, or on a match the search just gave, says that
-   * the memory changed since: with it may have changed what the caller can read, so nothing
-   * read before is kept. After RESTARTS the call's own failure stands.
-   */
-  private startAgain(cause: unknown) {
-    if (!(cause instanceof ApiError) || this.restarts >= RESTARTS) return;
-    if (cause.code === 'cursor_expired' || cause.code === 'not_found') throw new Moved(cause);
   }
 
   private add(hit: Hit) {
@@ -332,9 +351,8 @@ class Reading {
     try {
       answer = await page(known?.cursor);
     } catch (cause) {
-      this.startAgain(cause);
-      // It was there to list a moment ago: nothing of it can be trusted to be there now.
-      if (known && cause instanceof ApiError && cause.code === 'not_found') throw new Moved(cause);
+      // It was there to list a moment ago: nothing read before is sure to be there now.
+      if (known && cause instanceof ApiError && movedBy(cause)) throw new Moved(cause);
       throw cause;
     }
     this.links.set(match.key, {
@@ -344,23 +362,29 @@ class Reading {
     });
   }
 
-  /**
-   * Whether a note of an earlier answer is gone, or closed to the caller, as far as the
-   * server says: that answer may then not stay on the map in place of this reading's.
-   */
-  async lost(earlier: FocusAnswer, signal: AbortSignal): Promise<boolean> {
+  private refuses(): boolean {
+    return this.waits;
+  }
+
+  async lost(
+    earlier: FocusAnswer,
+    signal: AbortSignal,
+    onWait: (error: ApiError) => void,
+  ): Promise<boolean> {
     let lost = false;
-    let refused = this.waits;
     await each(earlier.nodes, async ({ key, vault, path }) => {
       if (this.gone.has(key)) lost = true;
-      if (lost || refused || vault === null || path === null || this.reads.has(key)) return;
+      if (lost || this.refuses() || vault === null || path === null || this.reads.has(key)) return;
       try {
         await this.api.call('read', { vault, note: path, max_lines: 1 }, { signal });
       } catch (cause) {
-        if (isAbort(cause)) throw cause;
+        if (isAbort(cause) || signal.aborted) throw cause;
         const error = asApiError(cause);
         if (error.code === 'not_found') lost = true;
-        else if (asksToWait(error)) refused = true;
+        else if (asksToWait(error)) {
+          this.waits = true;
+          onWait(error);
+        }
       }
     });
     return lost;
@@ -372,6 +396,7 @@ class Reading {
     const { gone } = this;
     /** A call for one note. A failure leaves that note out of the answer, and is said. */
     const attempt = async (key: string, path: string, task: () => Promise<void>) => {
+      stopIfAborted(signal);
       if (gone.has(key)) return false;
       if (this.waits) {
         failed.add(path);
@@ -384,9 +409,14 @@ class Reading {
         if (isAbort(cause) || signal.aborted || cause instanceof Moved) throw cause;
         const error = asApiError(cause);
         if (error.unauthorized) throw error;
-        // Deleted, or no longer readable, since the search: it is not there to show.
-        if (error.code === 'not_found') gone.add(key);
-        else {
+        // Deleted, or no longer readable.
+        if (error.code === 'not_found') {
+          // The search listed it, so the memory changed since, and the reading starts
+          // again. Listed still after that, it is only an index behind: it is left out.
+          if (this.matches.has(key) && this.restarts < RESTARTS) throw new Moved(error);
+          this.matches.delete(key);
+          gone.add(key);
+        } else {
           // Of several, the one that asks for the longest wait is held to.
           const wait = (e: ApiError) => (asksToWait(e) ? 1 + (e.retryAfter ?? 0) : 0);
           if (!failure || wait(error) > wait(failure)) failure = error;
@@ -420,9 +450,7 @@ class Reading {
       await each(next, async (match) => {
         asked.add(match.key);
         await read(match.vault, match.path);
-        if (gone.has(match.key)) this.startAgain(new ApiError(404, 'not_found', match.path));
         await attempt(match.key, match.path, () => this.readLinks(match, false, signal));
-        if (gone.has(match.key)) this.matches.delete(match.key);
       });
     }
     const shownKeys = new Set(shown.map((m) => m.key));
@@ -431,12 +459,15 @@ class Reading {
     let { between, candidates } = this.connections(shownKeys);
     const taken = new Map<string, string | null>();
     const refused = new Set<string>();
+    /** Those looked at, whatever came of it. */
+    const weighed = new Set<string>();
     const before = this.shown.flatMap(([key, by]) => {
       const c = candidates.get(key);
       return c ? [{ c, by }] : [];
     });
     const still = new Set<string>();
     await each(before, async ({ c }) => {
+      weighed.add(c.key);
       if (await this.admit(c, read)) still.add(c.key);
     });
     for (const { c, by } of before) {
@@ -461,6 +492,7 @@ class Reading {
         let moved = false;
         const matches = new Map(batch.map((c) => [c.key, c.matches.size]));
         await each(batch, async (c) => {
+          weighed.add(c.key);
           if (await this.admit(c, read)) kept.add(c.key);
         });
         for (const c of batch) {
@@ -505,12 +537,18 @@ class Reading {
         if (!(await attempt(match.key, match.path, () => this.readLinks(match, true, signal))))
           break;
         ({ between, candidates } = this.connections(shownKeys));
-        refused.clear();
-        // The edges are listed anew, so each is weighed anew.
-        for (const key of [...taken.keys()]) {
+        // Every candidate is made anew, so what was found of each is found again; a note
+        // that could not be read is not asked for twice.
+        for (const key of weighed) {
           const c = candidates.get(key);
-          if (!c || !(await this.admit(c, read))) taken.delete(key);
+          const known = c && (c.path === null || this.reads.has(key));
+          if (known && (await this.admit(c, read))) refused.delete(key);
+          else {
+            refused.add(key);
+            taken.delete(key);
+          }
         }
+        candidates = ranked(candidates.values());
       }
     }
 
@@ -548,6 +586,7 @@ class Reading {
       vaults: [...new Set(this.pages.flatMap((page) => page.vaults ?? []))],
       whole:
         failed.size === 0 &&
+        this.cutShort().length === 0 &&
         !this.pages.some((p) => p.cut || p.unindexed?.notes || (p.partial ?? []).length > 0),
       taken: [...taken],
     };
@@ -709,23 +748,27 @@ class Reading {
     };
   }
 
+  /** The notes read in part only, when it takes their lines to tell what holds. */
+  private cutShort(): string[] {
+    if (this.day === null && !asksOfLines(this.state)) return [];
+    return [...this.reads].filter(([, answer]) => answer.truncated).map(([key]) => key);
+  }
+
   /** `titles`: of what is shown. Nothing left out is named here either. */
   private notices(titles: ReadonlyMap<string, string>): string[] {
     const said = new Set<string>();
     if (this.restarts > 0) said.add('The memory changed while it was read, so it was read again.');
-    if (this.day !== null || asksOfLines(this.state)) {
-      const long = [...this.reads].filter(([, answer]) => answer.truncated).map(([key]) => key);
-      const names = long.flatMap((key) => titles.get(key) ?? []);
-      const lines = MAX_LINES.toLocaleString();
-      if (names.length > 0)
-        said.add(
-          `Only the first ${lines} lines of ${names.join(', ')} were read; connections further down may be missing.`,
-        );
-      if (long.length > names.length)
-        said.add(
-          `Some connected notes are longer than the ${lines} lines read of each, so connections may be missing.`,
-        );
-    }
+    const long = this.cutShort();
+    const names = long.flatMap((key) => titles.get(key) ?? []);
+    const lines = MAX_LINES.toLocaleString();
+    if (names.length > 0)
+      said.add(
+        `Only the first ${lines} lines of ${names.join(', ')} were read; connections further down may be missing.`,
+      );
+    if (long.length > names.length)
+      said.add(
+        `Some connected notes are longer than the ${lines} lines read of each, so connections may be missing.`,
+      );
     const partial = new Set<string>();
     for (const page of this.pages) {
       if (page.unindexed?.notes) said.add('Notes are not indexed yet, so matches may be missing.');
@@ -742,4 +785,20 @@ class Reading {
 
 function uniqueEdges(edges: readonly FocusEdge[]): FocusEdge[] {
   return [...new Map(edges.map((edge) => [edge.key, edge])).values()];
+}
+
+/**
+ * An earlier answer that stays because the next could not be had whole. What it counted
+ * without showing was not looked at again, so how many that is, is no longer said.
+ */
+export function withoutCounts(earlier: FocusAnswer): FocusAnswer {
+  const shown = earlier.nodes.filter((n) => n.kind === 'match').length;
+  return {
+    ...earlier,
+    matched: shown,
+    moreMatches: earlier.moreMatches || earlier.matched > shown,
+    rest: Object.fromEntries(
+      Object.keys(earlier.rest).map((key) => [key, { count: 0, exact: false, more: true }]),
+    ),
+  };
 }

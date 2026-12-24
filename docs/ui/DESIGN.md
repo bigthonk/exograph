@@ -671,7 +671,7 @@ The results take the place of the overview:
   connections. Nothing else is on it. A match, a source, a code symbol
   and a context note differ by outline and by a word on the card, not by
   colour alone. A match with no connection to the others stands apart
-  under "Not connected to the other matches shown". Each source is drawn
+  under "Not connected to the others". Each source is drawn
   once, however many matches cite it.
 - Beside it a list says the same: matching notes, sources, code and
   context notes, each with its connections in words. Choosing a card or a
@@ -704,27 +704,33 @@ says so. A date that is none is refused before anything is asked.
 
 A new search calls off the one before it. When a neighbour's read fails
 the matches stay, with the names of the notes whose connections are
-missing and Try again. When the memory changes between two calls of one
-reading, the reading starts again, which is said; a match still listed
-though it is gone gives its place to the next.
+missing and Try again. When a listing expires or a match is gone, the
+memory changed since the reading began: it starts again with nothing
+kept, twice at most, and says so. A match still listed though it is gone
+gives its place to the next.
 
-While the memory changes the results are read again in the background.
-If that fails, whole or in part, or the server could search only a part,
-the whole answer before it stays, but only while every note it names can
-still be read. Showing more reads it all again too, so the map is of one
-moment and holds nothing the person may no longer read. What was shown
-beside the matches is shown still, and the chosen card, else the first
-in view, stays where it was on the screen as far as the map scrolls.
+When the memory changes the results are read again in the background; a
+change that comes during a reading is followed by another. An answer
+stays when the next cannot be had, and in the background also when it
+was whole and the next is not: a call failed, a note was cut short, or
+the server searched only a part. It then no longer says how many more
+there were, and it stays only if the server does not say that a note it
+names is gone or closed. Showing more reads the search again from its
+start.
 
-Back restores the results as they were left: what was chosen, what was
+What was shown beside the matches is shown still where it applies, and
+the card chosen, else the first one, if it is in view, stays where it
+was on the screen as far as the map scrolls.
+
+Back reads the results again and restores what was chosen, what was
 opened further, and the map's pan and zoom, for the last eight searches.
 Each search made is one of its own: made again, even with the same
 words, it opens afresh. Clear search restores the overview that search
 began from: its filters, folder, open rows, pan and zoom, on the day now
 shown.
 
-On the overview, the sources of a vault wait for its listing on the day
-chosen.
+On the overview, the sources of a vault, and what its notes cite, wait
+for its listing on the day chosen.
 
 **Level of detail at 1,000+ notes**
 
@@ -1625,7 +1631,7 @@ Searched:
 | MATCHING NOTES (3)| [Client retries]--cites--(Outage review)       |
 |  Client retries   |        |                       |               |
 |  Gateway limits   |    <spend_budget>         [Gateway limits]     |
-|  Batch import ... |  Not connected to the other matches shown      |
+|  Batch import ... |  Not connected to the others                   |
 | SOURCES (1) ...   | [Batch import rules]                           |
 ```
 

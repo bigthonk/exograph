@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { EMPTY_STATE } from '../../search/grammar';
 import { CARD_HEIGHT, placeFocus, type FocusLayout } from './place';
-import { FocusReader } from './reader';
+import { FocusReader, type FocusNode } from './reader';
 import { FakeMemory, threeHits, type FakeNote } from './testing';
 
 async function answerOf(notes: FakeNote[]) {
@@ -61,4 +61,24 @@ describe('the places of the results', () => {
       Math.max(y('Gateway limits'), y('Outage review')),
     );
   });
+});
+
+it('keeps room for the words above the matches that stand alone', () => {
+  const match = (key: string): FocusNode => ({
+    key,
+    kind: 'match',
+    title: key,
+    place: 'org',
+    vault: 'org',
+    path: `${key}.md`,
+    anchor: null,
+    drift: null,
+    lines: [],
+    alsoMatches: false,
+  });
+  const uses = { key: 'e', kind: 'relation', name: 'uses', from: 'a', to: 'b' } as const;
+  // A narrow map on which nothing beside the words is as wide as they are.
+  const layout = placeFocus([match('a'), match('b'), match('c')], [uses], 286);
+  expect(layout.width).toBeGreaterThanOrEqual((layout.apart?.x ?? Infinity) + 190);
+  expect(layout.width).toBeLessThanOrEqual(286);
 });

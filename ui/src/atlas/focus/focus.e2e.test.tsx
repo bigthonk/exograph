@@ -2,7 +2,7 @@
 // says what the map draws, what is said when there is nothing, too much or a failure,
 // and the ways back (design spec 8.1, "Search this map").
 
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -119,15 +119,13 @@ describe('the three notes of issue 564', () => {
     );
   });
 
-  it('come back from the Inspector as they were, the row in focus, with nothing read first', async () => {
-    const { memory, router, user } = open('/atlas?q=retry+budget');
+  it('come back from the Inspector as they were, the row in focus', async () => {
+    const { router, user } = open('/atlas?q=retry+budget');
     await expectThree();
     await user.click(row(/^Outage review/));
     const there = address(router);
     await user.click(screen.getByRole('link', { name: 'Open this source' }));
     await screen.findByRole('heading', { name: 'Inspector', level: 1 });
-    // The next answers never come: what is shown is what was kept.
-    memory.before = () => new Promise(() => undefined);
     await act(() => router.navigate(-1));
     expect(address(router)).toBe(there);
     await expectThree();
@@ -216,7 +214,42 @@ describe('gone back to, or asked anew', () => {
   });
 });
 
-describe('an incomplete reading in the background', () => {
+describe('a change that comes while the results are read', () => {
+  it('is followed by another reading', async () => {
+    const { memory, user } = open(
+      '/atlas?q=retry+budget',
+      Array.from({ length: 20 }, (_, i): FakeNote => ({
+        path: `m/${i}.md`,
+        title: `M${i}`,
+        lines: [{ text: 'retry budget' }],
+      })),
+    );
+    await section(/^Matching notes \(12\)/);
+    let release: () => void = () => undefined;
+    memory.before = (tool, args) =>
+      tool === 'links' && args['note'] === 'm/19.md'
+        ? new Promise<void>((resolve) => {
+            release = resolve;
+          })
+        : undefined;
+    const reads = memory.count('read');
+    await user.click(screen.getByRole('button', { name: 'Show more results' }));
+    await waitFor(() => {
+      expect(memory.count('read')).toBe(reads + 20);
+    });
+    // M0 is read by now, and is deleted before the last answer comes.
+    memory.remove('M0');
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 1100)));
+    memory.before = () => undefined;
+    release();
+    await screen.findByText(/^19 matching notes/, {}, PATIENT);
+  });
+});
+
+describe('an incomplete reading', () => {
   const closing = () =>
     threeHits().map((note) =>
       note.path.startsWith('sources/') ? { ...note, vault: 'team/pay' } : note,
@@ -262,6 +295,52 @@ describe('an incomplete reading in the background', () => {
     watch.disconnect();
     expect(flashed).toBe(false);
     expect(document.body.textContent).not.toContain('Outage review');
+  });
+
+  it('does not keep it when more is asked for and the search fails', async () => {
+    const { memory, user } = open(
+      '/atlas?q=retry+budget',
+      [
+        ...closing(),
+        ...Array.from({ length: 20 }, (_, i): FakeNote => ({
+          path: `m/${i}.md`,
+          title: `M${i}`,
+          lines: [{ text: 'retry budget' }],
+        })),
+      ],
+      ['org', 'team/pay'],
+    );
+    await screen.findByRole('button', { name: /^Outage review/ }, PATIENT);
+    memory.closed.add('team/pay');
+    memory.before = (tool) => {
+      if (tool === 'search') throw new ApiError(500, 'internal', 'broken');
+    };
+    await user.click(screen.getByRole('button', { name: 'Show more results' }));
+    await screen.findByRole('alert', {}, PATIENT);
+    expect(document.body.textContent).not.toContain('Outage review');
+  });
+
+  it('no longer says how many more there were, where it leaves the one before', async () => {
+    const { memory } = open('/atlas?q=retry+budget', [
+      { path: 'hub.md', title: 'Hub', lines: [{ text: 'retry budget' }] },
+      ...Array.from({ length: 4 }, (_, i): FakeNote => ({
+        vault: i === 3 ? 'team/pay' : 'org',
+        path: `n/${i}.md`,
+        title: `N${i}`,
+        lines: [{ text: 'x' }],
+        relations: [['uses', 'Hub']],
+      })),
+    ]);
+    const hub = await screen.findByRole('button', { name: /^Hub / }, PATIENT);
+    expect(screen.getByTestId('focus-map')).toHaveTextContent('+ 1 more connection');
+    memory.closed.add('team/pay');
+    memory.extra = { partial: [{ vault: 'org' }] };
+    refresh();
+    await waitFor(() => {
+      expect(screen.getByTestId('focus-map')).not.toHaveTextContent('+ 1 more');
+    }, PATIENT);
+    expect(hub).toBeVisible();
+    expect(cards()).toHaveLength(4);
   });
 
   it('leaves a whole answer up when the server gives only a part of the next', async () => {
@@ -536,6 +615,86 @@ describe('the card that is chosen', () => {
   });
 });
 
+describe('with nothing chosen', () => {
+  it('the first card in view stays in place, not one out of sight', async () => {
+    const { memory, user } = open('/atlas?q=retry+budget', [
+      { path: 'a.md', title: 'Hub', lines: [{ text: 'retry budget' }] },
+      ...Array.from({ length: 9 }, (_, i): FakeNote => ({
+        path: `n/${i}.md`,
+        title: `N${i}`,
+        lines: [{ text: 'x' }],
+        relations: [['uses', 'Hub']],
+      })),
+    ]);
+    await section(/^Matching notes \(1\)/);
+    await user.click(row(/^Hub /));
+    await user.click(screen.getByRole('button', { name: /^Show .*more connections$/ }));
+    await waitFor(() => {
+      expect(cards()).toHaveLength(10);
+    });
+    await user.click(screen.getByRole('button', { name: /^Hub /, expanded: true }));
+    const map = screen.getByTestId('focus-map');
+    const top = (title: string) =>
+      parseFloat(map.querySelector<HTMLElement>(`[title="${title}"]`)?.style.top ?? '');
+    const scale = () => Number(/scale\((.+?)\)/.exec(map.innerHTML)?.[1]);
+    // The hub, in the middle of its column, is above what is in view.
+    map.scrollTop = (top('Hub') + 100) * scale();
+    fireEvent.scroll(map);
+    const hub = top('Hub');
+    const seen = ['N5', 'N6', 'N7', 'N8'].find((t) => (top(t) + 68) * scale() > map.scrollTop);
+    if (!seen) throw new Error('nothing in view');
+    const before = top(seen) * scale() - map.scrollTop;
+    memory.add({
+      path: 'b.md',
+      title: 'Other',
+      lines: [{ text: 'retry budget' }],
+      relations: [['uses', 'N8']],
+    });
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await section(/^Matching notes \(2\)/);
+    expect(top('Hub')).not.toBe(hub);
+    expect(top(seen) * scale() - map.scrollTop).toBeCloseTo(before);
+  });
+
+  it('nor one further down, which only the scroll would reach', async () => {
+    const { memory, user } = open('/atlas?q=retry+budget', [
+      { path: 'a.md', title: 'Hub', lines: [{ text: 'retry budget' }] },
+      ...Array.from({ length: 15 }, (_, i): FakeNote => ({
+        path: `n/${String(i).padStart(2, '0')}.md`,
+        title: `N${i}`,
+        lines: [{ text: 'x' }],
+        relations: [['uses', 'Hub']],
+      })),
+    ]);
+    await section(/^Matching notes \(1\)/);
+    await user.click(row(/^Hub /));
+    for (const shown of [10, 16]) {
+      await user.click(screen.getByRole('button', { name: /^Show .*more connections$/ }));
+      await waitFor(() => {
+        expect(cards()).toHaveLength(shown);
+      });
+    }
+    await user.click(screen.getByRole('button', { name: /^Hub /, expanded: true }));
+    const map = screen.getByTestId('focus-map');
+    map.scrollTop = 0;
+    fireEvent.scroll(map);
+    memory.add({
+      path: 'b.md',
+      title: 'Other',
+      lines: [{ text: 'retry budget' }],
+      relations: [['uses', 'N14']],
+    });
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await section(/^Matching notes \(2\)/);
+    // N0, at the top, did not move, so neither does the map.
+    expect(map.scrollTop).toBe(0);
+  });
+});
+
 describe('the day', () => {
   it('typed in the field goes to its own control, which Now then clears', async () => {
     const { router, user } = open('/atlas?q=retry+budget');
@@ -552,7 +711,7 @@ describe('the day', () => {
 
 describe('two searches at once', () => {
   it('show the later one, however late the earlier one answers', async () => {
-    const { memory, router, user } = open('/atlas');
+    const { memory, user } = open('/atlas');
     // The older answer comes, though its call was called off.
     memory.deaf = true;
     let release: () => void = () => undefined;
@@ -572,12 +731,6 @@ describe('two searches at once', () => {
       release();
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    await expectThree();
-    // Nor does it take the place of what Back returns to.
-    await act(() => router.navigate('/status'));
-    await screen.findByRole('heading', { name: 'Status', level: 1 });
-    memory.before = () => new Promise(() => undefined);
-    await act(() => router.navigate(-1));
     await expectThree();
   });
 });
@@ -711,7 +864,53 @@ describe('the sources on another day', () => {
     await act(() => router.navigate('/atlas?as_of=2026-10-20'));
     await screen.findByRole('button', { name: 'Sources (0)' }, PATIENT);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Sources (0)' }));
-    expect(screen.getByText('The sources of the day chosen are not all loaded.')).toBeVisible();
+    expect(
+      screen.getByText('The sources of the day chosen, and what cites them, are not all loaded.'),
+    ).toBeVisible();
+  });
+});
+
+describe('a citation of the day before, from another vault', () => {
+  it('is not counted for a source of a vault listed already', async () => {
+    const vaults = ['org', 'team/pay'];
+    const held = makeFixtureWorld(vaults, 40);
+    const source = answerFromWorld(held, { vault: 'org' }).vaults[0]?.sources?.[0];
+    const citing = answerFromWorld(held, { vault: 'team/pay' }).vaults[0]?.folders?.find(
+      (f) => f.path !== 'sources' && f.notes.length > 0,
+    )?.notes[0];
+    if (!source || !citing) throw new Error('no source or note');
+    const graph = graphClient({
+      session: { ...session, vaults: { read: vaults, write: ['org'] } },
+      answer: (query) => {
+        if (query.as_of !== undefined && query.vault === 'team/pay')
+          throw new ApiError(500, 'internal', 'broken');
+        const answer = answerFromWorld(held, query);
+        if (query.vault === undefined) return answer;
+        const across = {
+          from: { vault: 'team/pay', note: citing.path },
+          to: { vault: 'org', note: source.path },
+          kind: 'citation' as const,
+        };
+        return { ...answer, edges: query.vault === 'team/pay' ? [across] : [] };
+      },
+    });
+    const router = renderApp({ ...graph, call: new FakeMemory([]).call }, '/atlas');
+    const user = userEvent.setup();
+    // The vault that cites is loaded, and then the one with the source is looked at.
+    for (const vault of ['team/pay', 'org'])
+      await user.click(
+        await screen.findByRole('treeitem', { name: new RegExp(`^${vault}, `) }, PATIENT),
+      );
+    await user.click(await screen.findByRole('button', { name: /^Sources \(/ }));
+    const panel = screen.getByRole('region', { name: 'Sources' });
+    await waitFor(() => {
+      expect(panel.textContent).toContain('cited by 1 note');
+    }, PATIENT);
+    await act(() => router.navigate('/atlas?as_of=2026-10-20'));
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Sources' }).textContent).toContain('what cites');
+    }, PATIENT);
+    expect(screen.getByRole('region', { name: 'Sources' }).textContent).not.toContain('cited by 1');
   });
 });
 

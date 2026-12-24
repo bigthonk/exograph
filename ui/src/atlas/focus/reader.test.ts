@@ -605,6 +605,145 @@ describe('a memory that changes while it is read', () => {
   });
 });
 
+describe('what was read before the memory changed', () => {
+  const pay = (path: string, more: Partial<FakeNote> = {}): FakeNote => ({
+    vault: 'team/pay',
+    path,
+    title: 'Pay',
+    lines: [{ text: 'retry budget' }],
+    ...more,
+  });
+  const plain = (n: number): FakeNote[] =>
+    Array.from({ length: n }, (_, i) => ({
+      path: `m/${String(i).padStart(2, '0')}.md`,
+      title: `M${i}`,
+      lines: [{ text: 'retry budget' }],
+    }));
+
+  it('is not answered with, though the listing expires each time', async () => {
+    const memory = new FakeMemory([
+      { path: 'hub.md', title: 'Hub', lines: [{ text: 'retry budget' }] },
+      pay('pay.md'),
+      ...Array.from({ length: 230 }, (_, i): FakeNote => ({
+        path: `n/${i}.md`,
+        title: `N${i}`,
+        lines: [{ text: 'x' }],
+        relations: [['uses', 'Hub']],
+      })),
+    ]);
+    let expired = 0;
+    memory.before = (tool, args) => {
+      if (tool !== 'links' || !args['cursor']) return;
+      expired += 1;
+      if (expired === 3) memory.closed.add('team/pay');
+      throw new ApiError(410, 'cursor_expired', 'moved');
+    };
+    const wanted = { hits: HITS_STEP, more: { [memory.key('Hub')]: 210 } };
+    const before = await reading(memory)();
+    const reader = new FocusReader(memory as never, asked({}), null, before.taken);
+    const signal = new AbortController().signal;
+    await expect(reader.load(wanted, signal)).rejects.toMatchObject({ code: 'cursor_expired' });
+    expect(expired).toBe(3);
+    // Nor does having read it vouch for the answer before.
+    expect(titles(before, 'match')).toContain('Pay');
+    expect(await reader.lost(before, signal, () => undefined)).toBe(true);
+  });
+
+  it('is not counted when a match is closed that only a neighbour led to', async () => {
+    const memory = new FakeMemory([
+      ...plain(12).map((n, i): FakeNote => (i === 0 ? { ...n, relations: [['uses', 'Pay']] } : n)),
+      pay('pay.md'),
+    ]);
+    memory.before = (tool, args) => {
+      if (tool === 'read' && args['vault'] === 'team/pay') memory.closed.add('team/pay');
+    };
+    const answer = await reading(memory)();
+    expect(countLine(answer)).toBe('12 matching notes');
+    expect(answer.moreMatches).toBe(false);
+  });
+
+  it('asks nothing more once it is given up', async () => {
+    const memory = new FakeMemory(plain(4));
+    memory.deaf = true;
+    const held: Array<() => void> = [];
+    let first = true;
+    memory.before = (tool) => {
+      if (tool !== 'read') return;
+      if (first) {
+        first = false;
+        memory.remove('M0');
+        return;
+      }
+      if (held.length < 3) return new Promise<void>((resolve) => held.push(resolve));
+    };
+    const answer = await reading(memory)();
+    expect(titles(answer, 'match')).toEqual(['M1', 'M2', 'M3']);
+    expect(memory.count('links')).toBe(3);
+    // The three calls of the reading given up come back at last.
+    for (const release of held) release();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(held).toHaveLength(3);
+    expect(memory.count('links')).toBe(3);
+  });
+
+  it('is found out by looking for each note, which stops at a wait', async () => {
+    const memory = new FakeMemory(threeHits());
+    const signal = new AbortController().signal;
+    const waits: ApiError[] = [];
+    const lost = async () => {
+      const answer = await reading(memory)();
+      memory.before = (tool) => {
+        if (tool === 'search') throw new ApiError(500, 'internal', 'broken');
+        if (tool === 'read') throw new ApiError(429, 'refused', 'later', undefined, undefined, 60);
+      };
+      const reader = new FocusReader(memory as never, asked({}), null);
+      await expect(reader.load(FIRST, signal)).rejects.toMatchObject({ status: 500 });
+      return reader.lost(answer, signal, (error) => waits.push(error));
+    };
+    const reads = memory.count('read');
+    expect(await lost()).toBe(false);
+    expect(waits.map((e) => e.retryAfter)).toContain(60);
+    expect(memory.count('read') - reads).toBeLessThanOrEqual(4 + IN_FLIGHT);
+  });
+
+  it('is not whole when a note is too long to tell what holds', async () => {
+    const memory = new FakeMemory([
+      {
+        path: 'a.md',
+        title: 'A',
+        lines: [
+          { text: 'retry budget', from: '2026-01-01' },
+          { text: 'x', from: '2026-01-01', cites: ['Log'] },
+        ],
+      },
+      { path: 'sources/log.md', title: 'Log', lines: [] },
+    ]);
+    const load = reading(memory, {}, '2026-03-01');
+    expect((await load()).whole).toBe(true);
+    memory.longest = 1;
+    expect((await load()).whole).toBe(false);
+  });
+
+  it('stays refused for one match while another is read further', async () => {
+    const memory = new FakeMemory([
+      { path: 'a.md', title: 'A', lines: [{ text: 'retry budget' }], relations: [['uses', 'I']] },
+      { path: 'b.md', title: 'B', lines: [{ text: 'retry budget' }] },
+      { path: 'i.md', title: 'I', lines: [{ text: 'x', provenance: 'inferred' }] },
+      ...Array.from({ length: 230 }, (_, i): FakeNote => ({
+        path: `n/${i}.md`,
+        title: `N${i}`,
+        lines: [{ text: 'x' }],
+        relations: [['uses', 'B']],
+      })),
+    ]);
+    const load = reading(memory, { prov: ['stated'] });
+    expect((await load()).rest).not.toHaveProperty(memory.key('A'));
+    const more = await load({ hits: HITS_STEP, more: { [memory.key('B')]: 210 } });
+    expect(titles(more, 'context').length).toBeGreaterThan(200);
+    expect(more.rest).not.toHaveProperty(memory.key('A'));
+  });
+});
+
 describe('what a note is to the matches', () => {
   it('is weighed by the edges that hold, so shared evidence comes before the rest', async () => {
     // Twelve notes seem to cite all four matches, and on this day each cites one.
