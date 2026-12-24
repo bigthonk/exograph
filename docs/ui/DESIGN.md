@@ -569,6 +569,9 @@ focuses the search field; elsewhere it opens the palette.
 - Modal dialogs trap Tab. The palette's only tab stop is its input; arrows
   move the list.
 - Route changes move focus to the view's `h1`, which is `tabIndex=-1`.
+- Opening the code reader in Search scrolls it into view and focuses it.
+  Close returns focus to the result or field that opened it. If the result
+  is gone, or Back removes the focused reader, focus returns to the field.
 - A search on the map leaves focus in the field it was typed in. Following a
   connection in the list of results moves it to the row that opens. Back from a note it
   led to, focus is on the row that was open; after Clear search, on the field.

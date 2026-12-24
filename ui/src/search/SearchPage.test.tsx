@@ -809,6 +809,29 @@ describe('results left open while the memory is written to elsewhere', () => {
     expect(screen.getByPlaceholderText('Search notes, code and history')).toHaveFocus();
   });
 
+  it('returns to the opened line when a refresh reuses its row for another line', async () => {
+    const user = userEvent.setup();
+    const answers = {
+      search: result([CODE]),
+      read: { loc: CODE.loc, text: 'pub fn check_window', truncated: false },
+    };
+    renderApp(fakeClient(answers), '/search?q=window');
+    await user.click(await screen.findByRole('link', { name: /check_window/ }));
+    const earlier: Hit = {
+      ...CODE,
+      loc: { ...CODE.loc, lines: [3, 3] },
+      text: ['const WINDOW_DAYS: u32 = 30;'],
+    };
+    answers.search = result([earlier, { ...CODE }]);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await screen.findByRole('link', { name: /WINDOW_DAYS/ }, SOON);
+    const pane = screen.getByRole('complementary', { name: 'Code reader' });
+    await user.click(within(pane).getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('link', { name: /check_window/ })).toHaveFocus();
+  });
+
   it('keeps the hits, with no error, when that search fails', async () => {
     const answers: Record<string, unknown> = { search: result([NOTE]) };
     const client = fakeClient(answers);

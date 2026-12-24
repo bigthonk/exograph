@@ -25,7 +25,7 @@ export function HitRow({
   active: boolean;
   id: string;
   names: RepositoryNames;
-  onOpenCode: (hit: Hit, opener: HTMLAnchorElement) => void;
+  onOpenCode: (hit: Hit) => void;
   onOpenNote: (hit: Hit) => void;
 }) {
   const href = inspectHref(hit, asOf);
@@ -108,7 +108,7 @@ export function HitRow({
       aria-current={active ? 'true' : undefined}
       onClick={(event) => {
         event.preventDefault();
-        onOpenCode(hit, event.currentTarget);
+        onOpenCode(hit);
       }}
     >
       {body}

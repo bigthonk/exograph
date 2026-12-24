@@ -52,7 +52,7 @@ export default function SearchPage() {
   const state = useMemo(() => parseSearchParams(params), [params]);
   const [draft, setDraft] = useState(() => formatTypedQuery(state));
   const [cursor, setCursor] = useState(0);
-  const [reader, setReader] = useState<{ hit: Hit; opener: HTMLElement } | null>(null);
+  const [reader, setReader] = useState<{ hit: Hit; fromField: boolean } | null>(null);
   const address = params.toString();
   const { key, state: entry } = useLocation() as { key: string; state: unknown };
   const navigation = useNavigationType();
@@ -172,9 +172,9 @@ export default function SearchPage() {
           event.preventDefault();
           const link = document.getElementById(`${listId}-${String(focusedIndex)}`);
           link?.click();
-        } else if (isReadableHit(hit) && target instanceof HTMLElement) {
+        } else if (isReadableHit(hit)) {
           event.preventDefault();
-          setReader({ hit, opener: target });
+          setReader({ hit, fromField: inField });
         }
       }
     };
@@ -303,8 +303,8 @@ export default function SearchPage() {
                 active={index === selected}
                 id={`${listId}-${String(index)}`}
                 names={names}
-                onOpenCode={(hit, opener) => {
-                  setReader({ hit, opener });
+                onOpenCode={(opened) => {
+                  setReader({ hit: opened, fromField: false });
                 }}
                 onOpenNote={(opened) => {
                   if (!isNoteLoc(opened.loc)) return;
@@ -343,8 +343,13 @@ export default function SearchPage() {
           names={names}
           onClose={() => {
             setReader(null);
-            const opener = reader.opener.isConnected ? reader.opener : field.current;
-            opener?.focus();
+            // A refresh may have reused the original link for a different line.
+            const loc = JSON.stringify(reader.hit.loc);
+            const index = reader.fromField
+              ? -1
+              : hits.findIndex((hit) => JSON.stringify(hit.loc) === loc);
+            const link = index < 0 ? null : document.getElementById(`${listId}-${String(index)}`);
+            (link ?? field.current)?.focus();
           }}
         />
       ) : null}
