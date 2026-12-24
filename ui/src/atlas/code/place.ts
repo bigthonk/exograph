@@ -95,12 +95,12 @@ export interface Crumb {
   place: CodePlace;
 }
 
-/** Every level from the repository to `place`, for the breadcrumb. */
-export function crumbsOf(place: CodePlace): Crumb[] {
+/** Every level from the repository, by its name, to `place`, for the breadcrumb. */
+export function crumbsOf(place: CodePlace, repository: string): Crumb[] {
   const crumbs: Crumb[] = [];
   for (let at: CodePlace | null = place; at !== null; at = parentOf(at)) {
     crumbs.unshift({
-      text: at.symbol ?? (at.path === null ? at.repo : baseName(at.path)),
+      text: at.symbol ?? (at.path === null ? repository : baseName(at.path)),
       place: at,
     });
   }

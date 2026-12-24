@@ -69,6 +69,7 @@ it('keeps room for the words above the matches that stand alone', () => {
     kind: 'match',
     title: key,
     place: 'org',
+    repo: null,
     vault: 'org',
     path: `${key}.md`,
     anchor: null,

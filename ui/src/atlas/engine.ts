@@ -67,6 +67,8 @@ export interface EngineInputs {
   onFocusVault: (id: string) => void;
   /** A repository was pressed: its code opens. */
   onOpenRepo?: (id: string) => void;
+  /** What the map calls a repository, by its id. */
+  repoName?: (id: string) => string;
   onFocusFolder?: (vault: string, folder: string) => void;
   /** Names a note in the address that the map has not loaded, so its vault loads. */
   onFocusNote: (vault: string, path: string) => void;
@@ -500,6 +502,7 @@ export class AtlasEngine {
         selected: p.selected,
         hovered: this.hovered,
         repo: this.hoveredRepo ?? (p.treeFocus?.kind === 'repo' ? p.treeFocus.id : null),
+        ...(p.repoName ? { repoName: p.repoName } : {}),
         focusedVault: this.focusedVaultNow(),
         neighbourhood: p.neighbourhood,
         filters: p.filters,

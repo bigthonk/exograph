@@ -2,7 +2,8 @@ import { Link } from 'react-router';
 
 import type { Hit } from '../api/generated';
 import { markParts } from './highlight';
-import { hitPlace, hitTitle, inspectHref } from './loc';
+import type { RepositoryNames } from '../atlas/code/names';
+import { hitPlace, hitTitle, inspectHref, isReadableHit } from './loc';
 import { isDefect, isDrifted } from './filters';
 import type { Mode } from './grammar';
 
@@ -13,6 +14,7 @@ export function HitRow({
   asOf,
   active,
   id,
+  names,
   onOpenCode,
   onOpenNote,
 }: {
@@ -22,6 +24,7 @@ export function HitRow({
   asOf: string;
   active: boolean;
   id: string;
+  names: RepositoryNames;
   onOpenCode: (hit: Hit) => void;
   onOpenNote: (hit: Hit) => void;
 }) {
@@ -40,7 +43,13 @@ export function HitRow({
           {hit.scope}
         </span>
         <span className="text-md font-medium text-fg">{hitTitle(hit)}</span>
-        <span className="text-sm text-fg-muted">{hitPlace(hit)}</span>
+        {isReadableHit(hit) ? (
+          <span title={hit.loc.repo} className="text-sm text-fg-muted">
+            {names.of(hit.loc.repo)}
+          </span>
+        ) : (
+          <span className="text-sm text-fg-muted">{hitPlace(hit)}</span>
+        )}
       </div>
       {snippet ? (
         <p className="mt-1 font-mono text-mono text-fg">

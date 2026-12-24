@@ -119,6 +119,17 @@ describe('the three notes of issue 564', () => {
     );
   });
 
+  it('name the repository of the code by its folder, when it is on this disk', async () => {
+    const { memory, user } = open('/atlas');
+    memory.repo = 'localhost/home/ada/work/shop';
+    await user.type(await field(), 'retry budget{Enter}');
+    await expectThree();
+    const code = row(/^spend_budget/);
+    expect(code).toHaveTextContent('shop · src/spend_budget.rs');
+    expect(within(code).getByTitle(memory.repo)).toBeVisible();
+    expect(screen.queryByText(/home\/ada/)).toBeNull();
+  });
+
   it('come back from the Inspector as they were, the row in focus', async () => {
     const { router, user } = open('/atlas?q=retry+budget');
     await expectThree();
@@ -318,6 +329,27 @@ describe('an incomplete reading', () => {
     expect(screen.queryByTestId('focus-map')).toBeNull();
     expect(document.body.textContent).not.toContain('Gateway limits');
     expect(document.body.textContent).not.toMatch(/\d matching notes/);
+  });
+
+  it.each([
+    ['failed', 500, undefined],
+    ['asked for time', 503, 30],
+  ])('asks for no other repository of the disk while the server %s', async (_, status, wait) => {
+    const { memory, user } = open('/atlas?q=retry+budget');
+    memory.repo = 'localhost/home/ada/work/shop';
+    memory.before = (tool, args) => {
+      if (tool === 'links' && args['note'] === 'decisions/gateway-limits.md')
+        throw new ApiError(status, 'internal', 'broken', undefined, undefined, wait);
+    };
+    await screen.findByText(/^Some connections of/, {}, PATIENT);
+    expect(row(/^spend_budget/)).toHaveTextContent('shop · src/spend_budget.rs');
+    expect(memory.count('status')).toBe(0);
+    if (wait !== undefined) return;
+    memory.before = () => undefined;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(memory.count('status')).toBe(1);
+    }, PATIENT);
   });
 
   it('names the match and never the neighbour that could not be read', async () => {

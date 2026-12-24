@@ -21,6 +21,7 @@ import {
   inspectLineHref,
   rawLine,
 } from '../provenance';
+import { useRepositoryNames } from './code/names';
 import { decisionText } from './decisionText';
 import type { ShownLine } from './NoteLines';
 import type { SceneEdge } from './model';
@@ -115,6 +116,7 @@ function Fact({
   sample: FocusProps['sample'];
 }) {
   const { line, raw } = item;
+  const names = useRepositoryNames();
   const day = asOf ?? undefined;
   const defect = defectReason(line);
   const count = replacedCount(line, lineDay ?? day, { raw, startOf });
@@ -173,7 +175,7 @@ function Fact({
       {line.anchors.map((a, i) => {
         const ref = describeAnchor(a.anchor);
         const title = ref
-          ? `${ref.place}${ref.fragment ? '#' + ref.fragment : ''}@${ref.commit.slice(0, 12)}`
+          ? `${names.inPlace(ref.place)}${ref.fragment ? '#' + ref.fragment : ''}@${ref.commit.slice(0, 12)}`
           : a.anchor;
         return (
           <div key={i} className="flex flex-wrap items-center gap-1">
