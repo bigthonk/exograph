@@ -11,13 +11,16 @@ what the others had done.
 I thought I wanted a better memory for my assistant. Then I watched two agents
 use Exograph to help build Exograph.
 
-One recorded a summary of a long code review. The other read it in a different
-application and pointed out that the summary contradicted itself. It said the
-review had never had a clean round, then listed thirteen rounds with no blockers.
+One agent summarized a long code review. It said there had never been a
+clean round. It also described thirteen rounds in a row with no blockers.
+A second agent read the summary and thought it had found a contradiction.
 
-Both agents could have remembered that summary perfectly and still been wrong.
-What helped was that the second agent could go back to the exact words of the
-first, question them and tell me where to look.
+Both statements could be true. A reviewer can flag small problems without
+finding anything serious enough to hold up a release. The distinction was
+there in the review history, and we could go back and check it.
+
+That made me wonder how often a team remembers the words perfectly and
+loses the distinction that mattered.
 
 ## How does a team know something?
 
