@@ -55,6 +55,7 @@ REASONS = {
     "not_yet": "but for endorsements, no line that was found holds on that day, and at least one starts later",
     "same_name": "several notes have this name; choose one with --vault or its path",
     "no_such_project": "no readable note has this name",
+    "damaged_name": "a title, path or other name has U+FFFD, which can stand for bytes that are not UTF-8",
     "incomplete": "not everything could be read and checked; a narrower question may do",
 }
 
@@ -67,6 +68,10 @@ class Moved(Exception):
     def __init__(self, what, why=None):
         super().__init__(what)
         self.why = why
+
+
+class DamagedName(Exception):
+    """A name that has U+FFFD. The server gives that for bytes that are not UTF-8, and finds notes by it."""
 
 
 class ToolError(Exception):
@@ -132,6 +137,13 @@ def title_in(text, whole, name):
         if heading:
             return heading
     return name if whole else None
+
+
+def names_in(value):
+    """Each string of an answer but its free text: paths, what pointers and citations name, authors."""
+    if isinstance(value, dict):
+        value = [x for key, x in value.items() if key not in ("text", "message", "unsourced")]
+    return [value] if isinstance(value, str) else [name for x in value for name in names_in(x)] if isinstance(value, list) else []
 
 
 def said(obs):
@@ -449,11 +461,15 @@ class Reader:
                 self.links[json.dumps(edge, sort_keys=True)] = edge
             elif "line_id" in edge["to"] and edge["name"] in ("supersedes", "contradicts"):
                 self.by_text[key_of(edge["to"])] = True   # another line than an observation does
+        names = [args.get("note", ""), *names_in(body)]
         if "text" in body and (body["loc"].get("lines") or [1])[0] == 1:   # whatever it was read for
             stem = body["loc"]["note"].rsplit("/", 1)[-1].removesuffix(".md")
             title = title_in(body["text"], "lines" not in args and not body.get("truncated", True), stem)
             if title is not None:
                 self.headings[note_of(body["loc"])] = title
+                names.append(title)
+        if any("\ufffd" in name for name in names):   # the one place where names come in: nothing is answered by such a one
+            raise DamagedName(names)
         if "text" in body and not body["loc"]["note"].startswith("sources/"):   # where no line is a relation
             self.keep_text(body)
         return ok, body
@@ -695,12 +711,15 @@ class Reader:
                         elif places([o["loc"]])[0] not in places(line.into[pointer["type"]]):
                             self.line(o["loc"])   # its own links say whether another note's line is meant
             known = {key_of(o["loc"]) for o in self.observed.values()}
+            holding = {}   # the notes that any answer showed to have such a line, also by a link or as one that replaces
+            for loc in self.seen.values():
+                if key_of(loc) not in self.by_text:
+                    holding.setdefault((loc["vault"], loc["line_id"]), {})[loc["note"]] = loc
             for row, loc in rows:   # a plain line can be too new to be among the links
-                for target, at in plain_pointers(row):
-                    copies = {o["loc"]["note"]: o["loc"] for o in self.observed.values()
-                              if (o["loc"]["vault"], o["loc"]["line_id"]) == (loc["vault"], at)}
-                    about = {line.obs["loc"]["note"]: line.obs["loc"] for line in by_id.get((loc["vault"], at), [])}
-                    self.full |= about != {} and self.misled({"target": target, "resolved": False}, loc["vault"], [], {**copies, **about}, about)
+                for target, at in plain_pointers(row) if by_id else ():
+                    if (loc["vault"], at) in by_id:
+                        about = {line.obs["loc"]["note"]: line.obs["loc"] for line in by_id[loc["vault"], at]}
+                        self.full |= self.misled({"target": target, "resolved": False}, loc["vault"], [], {**holding.get((loc["vault"], at), {}), **about}, about)
                 if (re.match(MARKER + r"\[", row) and key_of({**loc, "line_id": line_id(row)}) not in known
                         and any((loc["vault"], at) in by_id for _, at, _, _ in links_of(row))):
                     self.whole(loc)   # the server says if it is an observation, and what it points at
@@ -830,8 +849,6 @@ class Reader:
             title = self.written_title(loc)
         else:
             title = self.headings.get(note_of(loc), False)
-            if title and "\ufffd" in title and title in (target, before):   # it can stand for bytes that are not UTF-8
-                title = self.written_title(loc)
         least = min((4 * at + way for at, one in enumerate([target] + [before] * (before != ""))   # `./` is a name too
                      for way, x in enumerate((loc["note"], path, title, path.rsplit("/", 1)[-1])) if x == one), default=NOWAY)
         return min(least, 2) if title is None else least, least
@@ -839,8 +856,9 @@ class Reader:
     def misled(self, pointer, vault, ends, copies, about=None):
         """Whether the pointer may mean none of `ends`, the lines it is linked with that have its id, by the
         notes as they were read: `copies` have such a line, by note. Of one that is not resolved, or of a line
-        of text: whether it may mean the line in one of the notes `about`, else in any of `copies`. The server takes the notes it finds
-        the soonest way, and of these the first that has the line (Resolver::resolve_line())."""
+        of text: whether it may mean the line in one of the notes `about`, else in any of `copies`. The server
+        takes the notes it finds the soonest way, and of these the first that has the line
+        (Resolver::resolve_line())."""
         name, linked = pointer["target"], {x["note"] for x in ends}
         others = [(*self.ways({"vault": vault, "note": note, "checksum": checksum}, name, note in copies), note)
                   for (at, _, note), checksum in [(x.partition(":"), c) for x, c in self.checksums.items()]
@@ -877,13 +895,8 @@ class Reader:
         by, is sure."""
         if odd(name):   # the server may not trim it as this does
             return None
-        having, path = [loc for loc in locs if self.has_name(loc, name) is not False], name.strip(SPACE)
-        if len(having) == 1 and note_of(having[0]) in self.knows(locs[0]["vault"], name, locs):
-            if "\ufffd" in name and having[0]["note"] not in (path, path + ".md") and not self.whole(having[0]):
-                return None   # `read` found it by its title, whatever else finds it too
-            # a title that is not settled could have bytes that are not UTF-8
-            return having[0] if self.has_name(having[0], name) or self.whole(having[0]) else None
-        return None
+        having = [loc for loc in locs if self.has_name(loc, name) is not False]
+        return having[0] if len(having) == 1 and note_of(having[0]) in self.knows(locs[0]["vault"], name, locs) else None
 
     def written_title(self, loc):
         """The title as the first lines of the note give it, or None if they do not settle it."""
@@ -900,10 +913,7 @@ class Reader:
                 text, all_ = "\n".join(rows[:100]), rows != [] and rows[100:] in ([], [""])
             stem = loc["note"].rsplit("/", 1)[-1].removesuffix(".md")
             self.written_titles[note_of(loc)] = title_in(text, all_, stem)
-        title = self.written_titles[note_of(loc)]
-        if title and "\ufffd" in title and not self.whole(loc):   # which can stand for bytes that are not UTF-8
-            return None   # and no reader of it has read all
-        return title
+        return self.written_titles[note_of(loc)]
 
     def matches(self, hit, words):
         """True for an observation line that, with its note's title, holds every word. The
@@ -1310,9 +1320,10 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
     last indexed them. Until an edit is indexed the two differ, both times alike, and the answer can
     be old or wrong. So `settle` seconds pass between the two: if indexing takes less, an edit made
     before the question is in the index for the second. The tools do not say whether it is. The
-    rewrite (rattle/rust/) looks for changed files at each call, and does not need that. But it knows
-    a file as changed only by its path, its length and the time of its last change: after an edit in place that
-    keeps all three, the answer can stay the old one, however long one waits (README.md, Limits).
+    rewrite (rattle/rust/) looks for changed files at each call, and does not need that. But it
+    does not read a file to see whether it changed: after an edit in place that keeps its length, its
+    mode and the time of its last change, the answer can stay the old one, however long one waits
+    (README.md, Limits).
     """
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", on):
         raise ValueError("on must be a day, YYYY-MM-DD: %r" % on)
@@ -1330,6 +1341,8 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
             if _answer(client, query, on, project, vault) == answer:
                 return answer
             raise Moved("the answer")
+        except DamagedName:
+            return unknown("damaged_name", on)
         except Moved as moved:
             if wait is None:
                 raise moved.why or moved

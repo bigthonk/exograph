@@ -75,14 +75,16 @@ class Answers(unittest.TestCase):
                     path = os.path.join(FIXTURE, "vaults", receipt["vault"], receipt["note"])
                     with open(path, encoding="utf-8") as f:
                         rows = f.read().split("\n")
-                    fenced = [sum(x.lstrip(WHITE).startswith("```") for x in rows[:n]) % 2 for n in range(len(rows))]
+                    # The server has rules for what is no line though it looks like one. The fixture needs none of them.
+                    self.assertFalse([x for x in rows if x.lstrip(WHITE).startswith(("```", "~~~"))])
+                    self.assertFalse([x for x in rows[:rows.index("---", 1)] if x.lstrip(WHITE).startswith("- ")] if rows[0] == "---" else [])
                     quote = rows[receipt["line"] - 1]
                     self.assertEqual(receipt["quote"], quote)
                     self.assertEqual(receipt["checksum"], checksum(path))
                     self.assertEqual(receipt["id"], "%s:%s#^%s" % (receipt["vault"], receipt["note"], id_of(quote)))
                     self.assertEqual([(x["line"], x["quote"]) for x in [receipt] + receipt["copies"]],
                                      [(n, row) for n, row in enumerate(rows, 1)
-                                      if row.lstrip(WHITE).startswith("- ") and id_of(row) == id_of(quote) and not fenced[n - 1]])
+                                      if row.lstrip(WHITE).startswith("- ") and id_of(row) == id_of(quote)])
                     stamp = re.search(r"^\s*- \[(\w+)\].* #(\w+)(?: \(by:(\w+) .*)?$", quote)
                     self.assertEqual((receipt["category"], receipt["provenance"]), stamp.group(1, 2))
                     who = stamp.group(3) or "alice"   # unstamped lines are the note author's
@@ -180,7 +182,7 @@ class Answers(unittest.TestCase):
             answer = ask(CASES[name])
             for receipt in answer["current"] + answer["previous"]:
                 self.assertEqual(len(receipt["copies"]), 1)
-                self.assertEqual(receipt["copies"][0]["quote"].strip(), receipt["quote"])
+                self.assertEqual(receipt["copies"][0]["quote"].strip(), receipt["quote"].strip())
                 self.assertTrue(receipt["has_source"])
             self.assertEqual(answer["previous"][0]["replaced_by"], [answer["current"][0]["id"]])
             self.assertIn("line 22, and the same again on line 23", "\n".join(ca.show(answer)))

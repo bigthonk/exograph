@@ -380,10 +380,12 @@ class Linked(Model):
     @staticmethod
     def pointers(line):
         """The name and line id of each. What stands after a bar in it is not of the name, and a citation is
-        none. The server also leaves out a link that an anchor overlaps, which the model is not asked for."""
+        none. What the model does not know is refused: a link that an anchor may overlap, a letter before
+        `src:` that this Python may not know for one, and `[superseded]`."""
+        if (re.search(r"\[\[[^\[\]]*://|://\S*\[\[", line.text) or re.search(r"[^\x00-\x7f]src:\[\[", line.text)
+                or line.category == "superseded"):
+            raise AssertionError("not in the model: " + line.text)
         links = [x[1] for x in re.finditer(r"\[\[([^\[\]]+)\]\]", line.text) if not re.search(r"(?<!\w)src:$", line.text[:x.start()])]
-        if any("://" in link for link in links):
-            raise AssertionError("an anchor in a link")
         found = [re.fullmatch(r"(.*)#\^([0-9a-f]{12})", link.split("|")[0].strip(WHITE), re.DOTALL)
                  for link in links if line.category in POINTS]
         return [(x[1].strip(WHITE), x[2]) for x in found if x and x[1].strip(WHITE)]
@@ -924,8 +926,13 @@ class Properties(unittest.TestCase):
         self.assertEqual([x["line_id"] for x in told["superseded_by"]], [noon.id])
         self.assertNotIn("to", told["valid"])   # which only the index gives
         self.assertNotIn("superseded_by", model.observation(2, ten))
-        cited = Line("supersedes", "pear src:[[n#^%s]]" % ten.id, "stated", "ai", "2026-12-02", None, [], note="m.md")
-        self.assertEqual(Linked.pointers(cited), [])
+        def pear(link, category="supersedes"):
+            return Line(category, "pear " + link % ten.id, "stated", "ai", "2026-12-02", None, [], note="m.md")
+        self.assertEqual(Linked.pointers(pear("src:[[n#^%s]]")), [])
+        for unknown in (pear("\u0345src:[[n#^%s]]"), pear("code://a.b/c/[[n#^%s]]@abcdef0"), pear("src:[[n#^%s|code://a.b/c/d@abcdef0]]"),
+                        pear("[[n#^%s]]", "superseded")):
+            with self.assertRaises(AssertionError):
+                Linked.pointers(unknown)
 
     def test_a_plain_line_means_the_note_that_its_name_finds_first(self):
         """`- contradicts [[n#^id]]` finds n.md by its path, and not dir/n.md, which has the line."""
@@ -957,6 +964,15 @@ class Properties(unittest.TestCase):
                     answer = ca.current_answer(Plain([ten, *[twin] * twice, over], titles), "apple", ON, project="b/n.md", waits=(), settle=0)
                     with self.subTest(rel=rel, first=first, twice=twice, titles=titles):
                         self.assertEqual((answer["state"], [x["id"] for x in answer["current"]]), ("current", [ten.key]) if sure else ("unknown", []))
+                    model = Plain([ten, *[twin] * twice], titles)   # and if a link is all that shows the line in the other note
+                    reader = ca.Reader(model)
+                    self.assertTrue(reader.line(model.loc(ten)) and reader.whole(model.loc(ten)))
+                    if twice:
+                        reader.same(model.loc(twin))
+                    else:
+                        reader.knows("org", first)
+                    reader.check_ends()
+                    self.assertEqual(reader.full, not sure)
 
     def test_more_notes_of_a_title_than_the_limit_are_not_each_asked_about(self):
         """Not with `--project`, and not if a search finds them. With one note less each is."""
@@ -965,8 +981,16 @@ class Properties(unittest.TestCase):
                 titles = {"%02d.md" % n: "Launch" for n in range(ca.MAX_SAME + more)}
             model = Many([Line("fact", "apple", "stated", "ai", "2026-12-01", None, [], note=note) for note in Many.titles])
             for project in (None, "Launch"):
-                answer = ca.current_answer(model, "apple", ON, project=project, waits=(), settle=0)
+                asked = []
+
+                class Counted:
+                    def call(self, tool, args):
+                        if tool == "search" and args["query"] == "apple" and "path" in args:
+                            asked.append(args["path"])
+                        return model.call(tool, args)
+                answer = ca.current_answer(Counted(), "apple", ON, project=project, waits=(), settle=0)
                 with self.subTest(more=more, project=project):
+                    self.assertEqual(len(set(asked)), 0 if more else len(model.titles))   # each by itself
                     self.assertEqual((answer["reason"], len(answer.get("projects", [])), len(answer["leads"])),
                                      ("incomplete", 0, len(model.titles)) if more else ("same_name", len(model.titles), 0))
 
@@ -1817,23 +1841,6 @@ class Properties(unittest.TestCase):
         reader.check_ends()
         self.assertTrue(reader.full)
 
-    def test_a_title_that_is_not_utf8_holds_no_word(self):
-        """The endorsement is a match by its title, and it alone confirms the fact."""
-        guess = Line("fact", "pear", "inferred", "ai", "2026-12-01", None, [])
-        seal = Line("endorsed", "apple", "stated", "human", "2026-12-02", None, [guess], note="m.md")
-        for broken, state in ((False, "current"), (True, "unknown")):
-            class Odd(Model):
-                titles = {"n.md": "n", "m.md": "ferry \ufffd"}
-
-                def __init__(self, lines):
-                    super().__init__(lines)
-                    if broken:   # the checksum is of bytes that the text does not show
-                        self.checksums["m.md"] = "sha256:" + "0" * 64
-            for title, late in (("ferry \ufffd", 0), ("ferry \ufffd\u00a0port", 0), ("ferry \ufffd", 120)):
-                Odd.titles["m.md"], Odd.head = title, lambda self, note: ["x"] * late * (note == "m.md") + Model.head(self, note)
-                answer = ca.current_answer(Odd([guess, seal]), "apple ferry", ON, waits=(), settle=0)
-                self.assertEqual(answer["state"], state, (title, late))
-
     def test_what_any_answer_tells_of_a_line_must_be_what_was_read_of_it(self):
         """Even if only another reader was told, before or after the line was read."""
         nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
@@ -2459,63 +2466,93 @@ class Properties(unittest.TestCase):
         self.assertEqual(ca.current_answer(Counted([nine]), "s" * 682, ON, waits=(), settle=0)["state"], "current")
         self.assertLess(len(asked), 40)
 
-    def test_a_title_that_is_not_utf8_names_no_source(self):
-        for sum_, want in ((None, "sources/a.md"), ("0" * 64, None)):
-            text = "# Rad\ufffdo\n"
-            loc = {"vault": "org", "note": "sources/a.md",
-                   "checksum": "sha256:" + (sum_ or hashlib.sha256(text.encode()).hexdigest())}
+    def test_nothing_is_answered_by_a_name_that_is_not_utf8(self):
+        """The server gives U+FFFD for such bytes, and finds a note by what it gives. Each row has such a name at
+        one place where names reach the client, and without the name another answer would be right."""
+        odd = "Rad\ufffd"
 
-            class One:
-                def call(self, tool, args):
-                    return True, {"loc": {**loc, "lines": [1, 1]}, "text": text, "truncated": False}
-            reader = ca.Reader(One())
-            for each in (reader, ca.Reader(One(), reader)):   # what one could not read, no other has read
-                self.assertEqual((each.written_title(loc), each.full), ("Rad\ufffdo" if want else None, not want))
-            text = "x\n" * 100 + text   # too late to be read as a title
-            loc = {**loc, "checksum": "sha256:" + (sum_ or hashlib.sha256(text.encode()).hexdigest())}
+        def line(category, words, provenance="stated", kind="ai", day=1, note="n.md", at=(), end=None):
+            made = Line(category, words, provenance, kind, "2026-12-0%d" % day, end, [], note=note)
+            for name, target in at:
+                made = pointing(made, name, target)
+            return made
 
-            class Late:
-                def call(self, tool, args):
-                    first = args.get("max_lines") == 100
-                    return True, {"loc": {**loc, "lines": [1, 101]}, "text": text[:200] if first else text, "truncated": first}
-            for name in ("Rad\ufffdo", "sources/a.md"):
-                reader = ca.Reader(Late())
-                path = name == "sources/a.md"   # which does not depend on the title
-                self.assertEqual((reader.named(name, [loc]), reader.full), (loc if want or path else None, not want and not path))
-            reader = ca.Reader(One())
-            self.assertEqual((reader.named("sources/a.md", [loc]), reader.full), (loc, False))
-            # To ask for the path shows the title. A file name or a path before a `#` counts for no more than the title.
-            for note, title in (("sources/a.md", "Rad\ufffdo"), ("sources/Radio.md", "Radio#\ufffd"), ("sources/Radio.md", "sources/Radio#\ufffd"),
-                                ("sources/Radio.md", "sources/Radio.md#\ufffd")):
-                text = "# %s\n" % title
-                loc = {"vault": "org", "note": note, "checksum": "sha256:" + (sum_ or hashlib.sha256(text.encode()).hexdigest())}
+        def rows():
+            nine, guess = line("fact", "apple nine"), line("fact", "apple nine", "inferred")
+            there, titled = [line("fact", "pear", note=note) for note in (odd + ".md", "e.md")]
+            title, north = {"n.md": "North", "e.md": odd}, {"n.md": "North", odd + ".md": "Path"}
+            yield "a hit", north, [line("fact", "apple nine", note=odd + ".md")], {}
+            yield "a hit in a note with such a title", title, [line("fact", "apple nine", note="e.md")], {}
+            yield "a word in such a title", title, [guess, line("endorsed", "check", kind="human", day=2, note="e.md", at=[("n", guess)])], {"query": "check rad"}
+            yield "a title after many rows", title, [line("fact", "apple nine", note="e.md")], {"late": 120}
+            yield "a title after more rows than one read shows", title, [line("fact", "apple nine", note="e.md")], {"late": 450}
+            yield "a project by its title", title, [nine, titled], {"project": odd}
+            yield "a project by its path", north, [nine, there], {"project": odd + ".md"}
+            yield "a project that is not there", {"n.md": "North"}, [nine], {"project": odd}
+            for category in ("supersedes", "contradiction"):
+                yield "a link from the answer, by a path", north, [there, line(category, "apple nine", day=2, at=[(odd, there)])], {}
+                yield "a link from the answer, by a title", title, [titled, line(category, "apple nine", day=2, at=[(odd, titled)])], {}
+                yield "a link to the answer", north, [nine, line(category, "pear", day=2, note=odd + ".md", at=[("n", nine)])], {}
+                yield "a pointer that is not resolved", {"n.md": "North"}, [nine, line(category, "apple ten", day=2, end="2026-12-05", at=[(odd, titled)])], {}
+                # Alice confirms the inference in e.md, and the replacement takes that away by the title.
+                seal = line("endorsed" if category == "supersedes" else "contradiction", "check", kind="human", day=2, note="e.md", at=[("n", guess)])
+                yield "a pointer from an answer to what confirms another", title, [guess, seal, line(category, "apple ten", day=3, at=[(odd, seal)])], {}
+            for name in (odd, "n#\ufffd"):   # the server takes it whole before it leaves out what follows the `#`
+                yield "an endorsement by a title", {"n.md": "North", "e.md": name}, [line("fact", "apple nine", "inferred", note="e.md"),
+                       line("endorsed", "check", kind="human", day=2, at=[(name, line("fact", "apple nine", "inferred", note="e.md"))])], {}
+            for more in ({"author": {"actor": "person:" + odd, "kind": "human", "chain": ["person:" + odd]}},
+                         {"sources": [{"target": odd, "resolved": True}]}, {"sources": [{"target": "sources/%s.md" % odd, "resolved": False}]}):
+                yield "an author or a citation", {"n.md": "North"}, [nine], {"more": more}
+        seen = set()
+        for where, titles, lines, asked in rows():
+            class Named(Linked):
+                def head(self, note):
+                    return ["x"] * asked.get("late", 0) * (note == "e.md") + super().head(note)
 
-                class First:
-                    def call(self, tool, args):
-                        return True, {"loc": {**loc, "lines": [1, 1]}, "text": text, "truncated": False}
-                for names in ((note, title), (title, note), (title,)):
-                    reader = ca.Reader(First())
-                    with self.subTest(names=names, want=want):
-                        self.assertEqual([reader.named(name, [loc]) for name in names], [loc if want or name == note else None for name in names])
-                        self.assertEqual(reader.full, not want)
+                def observation(self, at, line):
+                    return {**super().observation(at, line), **asked.get("more", {})}
+            for damaged in (False, True):   # typed so, or bytes that the text does not show
+                model = Named(lines, titles)
+                if damaged and "e.md" in titles:
+                    model.checksums["e.md"] = "sha256:" + "0" * 64
+                answer = ca.current_answer(model, asked.get("query", "apple"), ON, project=asked.get("project"), waits=(), settle=0)
+                with self.subTest(where=where, damaged=damaged):
+                    want = "unknown", "damaged_name"
+                    if "more rows than one" in where:   # it is not seen as a title, but the note is read whole, and its checksum compared
+                        want = ("unknown", "incomplete") if damaged else ("current", None)
+                    self.assertEqual((answer["state"], answer["reason"]), want)
+                    seen.add(where)
+        self.assertEqual(len(seen), 15)
 
-    def test_a_title_with_a_replacement_character_counts_once_it_is_checked(self):
-        """The contradiction means o.md, which has the whole name for its title, and not n.md, which has what is
-        before the `#`. If the bytes of o.md are others, that is not sure."""
-        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
-        other = pointing(Line("contradiction", "pear", "stated", "ai", "2026-12-02", None, []), "n#\ufffd", nine)
+    def test_a_name_that_is_not_utf8_and_not_used_changes_nothing(self):
+        """Of a note that is in the vault and in no answer, or in the text of a line."""
+        nine = Line("fact", "apple nine \ufffd [[Rad\ufffd]]", "stated", "ai", "2026-12-01", None, [])
+        fig = Line("fact", "fig", "stated", "ai", "2026-12-01", None, [], note="e.md")
+        answer = ca.current_answer(Linked([nine, fig], {"n.md": "North", "e.md": "Rad\ufffd"}), "apple", ON, waits=(), settle=0)
+        self.assertEqual([x["id"] for x in answer["current"]], [nine.key])
 
-        class Damaged(Linked):
-            def __init__(self, *args):
-                super().__init__(*args)
-                self.checksums["o.md"] = "sha256:" + "0" * 64
-        for made, full in ((Linked, False), (Damaged, True)):
-            model = made([nine, other], {"n.md": "North", "o.md": "n#\ufffd"})
-            reader = ca.Reader(model)
-            reader.read_all(map(model.loc, [nine, other]))
-            reader.knows("org", "o.md")   # as for a citation
-            reader.check_ends()
-            self.assertEqual(reader.full, full)
+    def test_a_title_that_is_not_settled_names_a_source_only_as_the_server_says(self):
+        """A code fence stands above the heading. The server finds the note by the title, which has no U+FFFD."""
+        text = "```\n```\n# Radio\n"
+        loc = {"vault": "org", "note": "sources/a.md", "checksum": "sha256:" + "0" * 64}
+
+        class One:
+            def call(self, tool, args):
+                if args["note"] not in ("Radio", "sources/a.md"):
+                    return False, {"error": {"code": "not_found", "message": ""}}
+                return True, {"loc": {**loc, "lines": [1, 3]}, "text": text, "truncated": False}
+        self.assertEqual([ca.Reader(One()).named(name, [loc]) for name in ("Radio", "sources/a.md", "Other")], [loc, loc, None])
+
+    def test_an_objection_to_any_confirmed_line_opens_a_dispute(self):
+        """Also to one that is over and about something else (README, Limits). An endorsement has to hold by now."""
+        friday = Line("decision", "apple friday", "stated", "ai", "2026-12-01", None, [])
+        for provenance, ends, state in (("stated", None, "disputed"), ("inferred", None, "disputed"), ("inferred", "2026-12-04", "current")):
+            pear = Line("fact", "pear", provenance, "ai", "2026-12-01", "2026-12-05", [])
+            seal = Line("endorsed", "check", "stated", "human", "2026-12-02", ends, [pear])
+            thursday = Line("contradiction", "apple thursday", "inferred", "ai", "2026-12-06", None, [pear])
+            answer = ask([friday, pear, thursday] + [seal] * (provenance == "inferred"))
+            with self.subTest(provenance=provenance, ends=ends):
+                self.assertEqual((answer["state"], friday.key in {x["id"] for x in answer["current"]}), (state, True))
 
     def test_an_endorsement_that_is_not_utf8_confirms_nothing(self):
         guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])

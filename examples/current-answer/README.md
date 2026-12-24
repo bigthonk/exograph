@@ -28,7 +28,7 @@ line would hold, not a sentence.
 | `current` | One line that was stated, or endorsed by a human, holds on that day. |
 | `disputed` | More than one line holds and the record does not say which goes. For example, one contradicts another, both match and neither replaces the other, two lines replace the same one, one endorsement is of two lines, or only one side of a dispute was replaced. All are shown, and the client picks none. |
 | `previous` | Nothing holds on that day, but something did. A change withdrawn before its first day is listed as `withdrawn`. |
-| `unknown` | The record does not settle it. `reason` says why: nothing matches, no line that was stated or endorsed by a human holds, a line that counts was replaced only by one that is neither, a line starts later, such a line holds but does not match and is tied to a match by too little (such as an objection, an inference, a planned change or an endorsement that is over), a line has no date, several projects share the name, or not everything could be read and checked. |
+| `unknown` | The record does not settle it. `reason` says why: nothing matches, no line that was stated or endorsed by a human holds, a line that counts was replaced only by one that is neither, a line starts later, such a line holds but does not match and is tied to a match by too little (such as an objection, an inference, a planned change or an endorsement that is over), a line has no date, several projects share the name, a name has bytes that are not UTF-8, or not everything could be read and checked. |
 
 An endorsement is no answer, so these states do not speak of it. One that confirms a
 line is named with that line.
@@ -95,22 +95,22 @@ that line carries its own later `@effective` end date.
   both lines match your words. An inference that holds disputes the answer in three cases. It
   matches your words and has the category of the answer or of a line that this goes back to. Or it
   is a line that the answer goes back to, or that one of these contradicts. Or it is a
-  `[contradiction]` of one of these, or of any other line that was stated or endorsed, even if that
-  one is over and about something else. Any other inference is listed as unconfirmed, even if it
-  says something else than the answer.
+  `[contradiction]` of one of these, or of any other line, even one that is over and about something
+  else, if that was stated or has an endorsement that holds on the day. Any other inference is
+  listed as unconfirmed, even if it says something else than the answer.
 - To settle a dispute, write one `[supersedes]` line that points at both. Replacing only
   the line objected to leaves the objection open, since the client cannot tell whether the
   new line answers it.
 - It answers from the notes the server has indexed. `exograph status` counts those it skipped,
   such as notes that are too large, and a line in one of them is not seen.
-- There are two servers: the original in `src/`, and the rewrite in `rattle/rust/`. A line in a
-  note with a backslash in its file name is not seen. The original passes over it in a search
-  without saying so, and the rewrite counts the note as skipped. The original also trims a name,
-  so that a path that starts with a space is another one to it. It then finds the note only if no
-  other has the trimmed path and its title is that name, in any case. If not, a question for which
-  the client has to read the note ends with an error or is `unknown`. `--project` takes a name
-  with a backslash for a title, and refuses an empty one and one with space around it. `--vault`
-  refuses an empty name and one with `*`.
+- There are two servers: the original in `src/`, and the rewrite in `rattle/rust/`. A line in a note
+  with a backslash, or with bytes that are not UTF-8, in its file name is not seen. The original
+  passes over it in a search without saying so, and the rewrite counts the note as skipped. The
+  original also trims a name, so that a path that starts with a space is another one to it. It then
+  finds the note only if no other has the trimmed path and its title is that name, in any case. If
+  not, a question for which the client has to read the note ends with an error or is `unknown`.
+  `--project` takes a name with a backslash for a title, and refuses an empty one and one with space
+  around it. `--vault` refuses an empty name and one with `*`.
 - **On the original server, an answer can be old or wrong until an edit is indexed.** It reads the
   text of a note as it is now, and knows titles, words and links as it last indexed them. Between
   two looks for edited files it waits 5 seconds at most, and work such as a long sync comes on top
@@ -128,13 +128,13 @@ that line carries its own later `@effective` end date.
   words and links were taken from. So an edit made before the question is in the answer, but for the
   next point. One made during it is noticed or comes too late for it, as step 6 says. A call for
   which a file changes just while the server reads it can miss that note; the next call has it.
-- **The rewrite does not see an edit made in place that keeps the length of the file and the time of
-  its last change.** Ordinary saving changes the time. But a tool can set it back, and two saves
-  within one tick of the file system's clock can have the same, if the new text is as long as the
-  old. A running server then goes on with the old text, and a newly started one can leave the note
-  out. The answer can be old or wrong, and no wait helps, until a later change that the server does
-  see, to that file or another in a vault, or until the server is stopped, `exograph sync` run and
-  the server started again.
+- **The rewrite does not see an edit made in place that keeps the length and mode of the file and
+  the time of its last change, if its directory does not change either.** Ordinary saving changes
+  the time. But a tool can set it back, and two saves within one tick of the file system's clock can
+  have the same, if the new text is as long as the old. A running server then goes on with the old
+  text, and a newly started one can leave the note out. The answer can be old or wrong, and no wait
+  helps, until a later change that the server does see, to that file or another in a vault, or until
+  the server is stopped, `exograph sync` run and the server started again.
 - The search finds a line only if it holds at least one of the words itself: one that matches only
   by its note's title is not found. Such a line still counts through its links with a line that is
   found: it can replace or contradict that one.
@@ -193,7 +193,10 @@ that line carries its own later `@effective` end date.
 - A line whose own dates end before they start, or on the same day, never held. If it bears on
   the answer, that is `unknown`. So is a line replaced on its first day if the client cannot
   tell whether it gives that end itself (see above).
-- A line or a title that is not UTF-8 is not trusted, so an answer that depends on one is `unknown`.
+- **Names that are not UTF-8.** The server gives U+FFFD (`�`) for such bytes, and finds notes by a
+  name with it. So if the client is given a title, path, pointer, citation or author with that
+  character, the answer is `unknown`, also if somebody typed the character itself, and even if a
+  finer answer was possible. The text of a line can hold it if the bytes of its note are UTF-8.
 - A line whose words are edited by hand gets a new id, so older lines that point at it no
   longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.
