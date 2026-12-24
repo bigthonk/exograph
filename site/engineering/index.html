@@ -85,10 +85,11 @@
         on an Apple silicon laptop without installing a proof toolchain.
         The shared Rust dialect also builds under Rattle, which can check it for
         undefined behavior. Bad indices can still panic.</p>
-      <p><strong>Native Rattle.</strong> In <code>rattle/rt/</code> we give functions
-        explicit contracts. We state the assumptions and what a function must do.
+      <p><strong>Native Rattle.</strong> In <code>rattle/rt/</code> we write explicit
+        contracts for selected behaviors. We state the assumptions and what a function must do.
         AnTT, Rattle’s proof assistant, checks the proof against that specification
-        and the code. People still have to decide whether we asked the right question.</p>
+        and the code. Each component documents its remaining proof goals.
+        People still have to decide whether we asked the right question.</p>
       <p class="small">See <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/docs/RATTLE.md">the two rewrites</a>
         and <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/rattle/TOOLCHAIN.md">the Bazel build instructions</a>.
         Our Rattle toolchain requires x86-64 Linux with AVX2.</p>
@@ -128,7 +129,9 @@
       <p>A separate <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/docs/BENCHMARKS.md">comparison of 11 systems</a>
         asked 199 questions about an invented organization and eight public repositories.
         We wrote the questions around problems Exograph was built to solve.
-        Correct refusals counted as exact answers.</p>
+        Correct refusals counted as exact answers. We scored one answer per system
+        per question. We’d already fixed problems in Exograph and the answer key
+        that these questions exposed, so some tuning to this set is likely.</p>
       <p>The original Rust source build at
         <a href="https://github.com/bigthonk/exograph/commit/6bc1419e83f798681edb7e5dbfbb7c39be430622">6bc1419</a>
         scored 199/199. The plain agent scored 180/199 and used fewer input tokens

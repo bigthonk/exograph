@@ -17,9 +17,15 @@ const revision = '68d04fe663b28f7aee78a329ba090fb20a30ab81';
 // Works in a shallow checkout. After a change, compare the cited passages with
 // the essays, update the prose and permalinks, then refresh the digests below.
 test('essay sources have not changed since ' + revision, () => {
-  const essays = read('site/mission/index.html') + read('site/engineering/index.html');
+  const essays = ['mission', 'engineering'].map(name => read('site/' + name + '/index.html'));
+  for (const page of essays) {
+    assert.ok(page.includes('<code>' + revision.slice(0, 9) + '</code>'));
+    for (const [, sha] of page.matchAll(/\/blob\/([^/]+)\//g)) {
+      assert.equal(sha, revision, 'Check the source revision of each permalink');
+    }
+  }
   function source(path, digest, start, end) {
-    assert.ok(essays.includes('/blob/' + revision + '/' + path), path);
+    assert.ok(essays.some(page => page.includes('/blob/' + revision + '/' + path)), path);
     let text = read(path);
     if (start) {
       const from = text.indexOf(start);
@@ -32,10 +38,12 @@ test('essay sources have not changed since ' + revision, () => {
   }
 
   source('docs/WHY.md', 'abcf915d64ec75ef6d799b09e9d0f56339303ace982e0761233db951e5b62a14');
-  source('README.md', '0f894802821f1b2eb634cd05ebfef830946bda766d7a50562592749d1f530daf',
-    '## The mission\n', '## What works today\n');
-  source('README.md', '6dae6848bc9e59185a6caa8da4ab250ff0ab0b428667bcfee5596e5a7dddf987',
-    '## Why Rust and Rattle\n', '## For AI agents\n');
+  assert.match(read('README.md'), /^Pre-alpha · macOS and Linux · Apache-2\.0$/m);
+  // Includes "What works today" and "Why Rust and Rattle".
+  source('README.md', '9e3926ca4b16da691ddf1bbbebd642a5ddb9e81a224445c3b274139cf0c49db0',
+    '## The mission\n', '## For AI agents\n');
+  source('README.md', 'f7af2dfbe7f1a9d9f163c6cb38cb27a36038b7a70f4de306b7596f97a51f55ad',
+    '## Limits\n', '## Does it work?\n');
   source('README.md', '3b9e84e84742a84ff354e5c7446b50cf09831ff44b688d64bba55d99c297ed9b',
     '## The handoff\n', '## What is on your disk\n');
   source('docs/RATTLE.md', '7229e97be13cf4b34f8af7c80368b6d2bd06c6f618b324585debc66abeadc405');
@@ -55,6 +63,11 @@ const headings = {
   mission: ['mission', 'connections', 'evidence', 'control', 'today'],
   engineering: ['engineering', 'first-read', 'builds', 'vault', 'benchmarks'],
 };
+
+function inViewport(element) {
+  const rect = element.getBoundingClientRect();
+  return rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth;
+}
 
 for (const [name, ids] of Object.entries(headings)) {
   const other = name === 'mission' ? 'engineering' : 'mission';
@@ -94,7 +107,7 @@ for (const [name, ids] of Object.entries(headings)) {
       }
 
       await page.keyboard.press('Tab');
-      assert.ok(await page.locator('.skip:focus-visible').isVisible());
+      assert.ok(await page.locator('.skip:focus-visible').evaluate(inViewport));
       await page.keyboard.press('Enter');
       assert.ok(await page.locator('main:focus').count());
       for (const link of await page.locator('main a').all()) {
@@ -104,10 +117,7 @@ for (const [name, ids] of Object.entries(headings)) {
       }
       for (const id of ids) {
         await page.goto(url + '#' + id);
-        assert.ok(await page.locator(':target').evaluate(h => {
-          const rect = h.getBoundingClientRect();
-          return rect.top >= 0 && rect.bottom <= innerHeight;
-        }), id);
+        assert.ok(await page.locator(':target').evaluate(inViewport), id);
       }
       await page.locator('header a[href="../' + other + '/"]').press('Enter');
       assert.equal(page.url(), site + other + '/');
