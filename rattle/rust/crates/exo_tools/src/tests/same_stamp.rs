@@ -42,6 +42,13 @@ fn edit(path: &Path, text: &str, replace: bool) {
     assert_eq!((after.len(), after.modified().unwrap()), (before.len(), before.modified().unwrap()));
 }
 
+/// Puts a file's time an hour ahead of the clock: its stamp is not settled then however
+/// long the test takes.
+fn ahead(path: &Path) {
+    let time = std::time::SystemTime::now() + Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+}
+
 fn answer(tools: &mut Tools, root: &TestRoot) -> String {
     let read = call(tools, root, "read", r#"{"note":"decisions/ledger.md"}"#).unwrap();
     exo_json::to_string(&read)
@@ -81,8 +88,7 @@ fn forge(root: &TestRoot, before: &str) {
 #[test]
 fn an_edit_that_keeps_length_and_time_is_seen_and_an_old_vault_is_not_read_again() {
     let (root, config) = synced("same-stamp");
-    let ahead = std::time::SystemTime::now() + Duration::from_secs(3600);
-    std::fs::File::options().write(true).open(ledger(&root)).unwrap().set_modified(ahead).unwrap();
+    ahead(&ledger(&root));
     let mut indexer = indexer(&root, &config);
     let mut tools = Tools::new();
     let mut notes = NotesState::new();
@@ -131,6 +137,9 @@ fn a_second_write_in_the_same_tick_is_seen() {
     let author = vault(&root).join(".exograph/authors/00000000.md");
     std::fs::create_dir_all(author.parent().unwrap()).unwrap();
     std::fs::write(&author, "one").unwrap();
+    for path in [ledger(&root), log.clone(), author.clone()] {
+        ahead(&path);
+    }
     let mut indexer = indexer(&root, &config);
     for (path, text) in [
         (ledger(&root), said("write-once.")),
@@ -139,15 +148,18 @@ fn a_second_write_in_the_same_tick_is_seen() {
     ] {
         let mut notes = NotesState::new();
         assert!(refreshed(&mut notes, &root, &config).0);
+        // The indexer meets the stamp it wrote.
+        indexer.tick();
         let before = vault_stamp(&root.dir);
-        let index = std::fs::read(store::vault_stamp_path(&root.dir)).unwrap();
         edit(&path, &text, false);
         notes.take_stamp(&root.dir);
         forge(&root, &before);
+        indexer.take_stamp();
+        let forged = std::fs::read(store::vault_stamp_path(&root.dir)).unwrap();
         assert!(!refreshed(&mut notes, &root, &config).0, "{}", path.display());
         assert!(!refreshed(&mut NotesState::new(), &root, &config).0, "{}", path.display());
         indexer.tick();
-        assert_ne!(std::fs::read(store::vault_stamp_path(&root.dir)).unwrap(), index);
+        assert_ne!(std::fs::read(store::vault_stamp_path(&root.dir)).unwrap(), forged);
         assert!(refreshed(&mut NotesState::new(), &root, &config).0, "{}", path.display());
     }
     assert!(answer(&mut Tools::new(), &root).contains("write-once."));
@@ -175,7 +187,7 @@ fn a_server_that_starts_leaves_no_note_out_whatever_the_stamp_says() {
     // The stamp fits the files as they are, and its index is of what they were.
     let index = std::fs::read(store::vault_index_path(&root.dir)).unwrap();
     let found = look(&root.dir);
-    let stored = Files::found(&root.dir, look(&root.dir)).stored_with(&index);
+    let stored = Files::found(&root.dir, &look(&root.dir)).stored_with(&index);
     assert!(Stored::parse(&stored, &found).unwrap().files.are_unchanged(&root.dir, &found));
     std::fs::write(store::vault_stamp_path(&root.dir), stored).unwrap();
     assert_eq!(refreshed(&mut NotesState::new(), &root, &config), (false, said("write-once.")));
@@ -186,6 +198,7 @@ fn a_server_that_starts_leaves_no_note_out_whatever_the_stamp_says() {
 /// has none.
 #[test]
 fn only_files_the_index_is_made_from_are_read_for_a_digest() {
+    use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::fs::PermissionsExt as _;
     let (root, _) = synced("digests");
     let vault = vault(&root);
@@ -195,6 +208,8 @@ fn only_files_the_index_is_made_from_are_read_for_a_digest() {
         ("with space\n.md", "name"),
         ("closed.md", "closed"),
         ("picture.png", "no"),
+        ("back\\slash.md", "no"),
+        ("back\\slash/x.md", "no"),
         (".exograph/unrelated.tmp", "no"),
         (".exograph/authors/old/x.md", "no"),
         (".exograph/writes/loose.jsonl", "no"),
@@ -206,14 +221,18 @@ fn only_files_the_index_is_made_from_are_read_for_a_digest() {
     ] {
         std::fs::create_dir_all(vault.join(path).parent().unwrap()).unwrap();
         std::fs::write(vault.join(path), bytes).unwrap();
+        ahead(&vault.join(path));
     }
+    ahead(&ledger(&root));
+    let raw = std::ffi::OsStr::from_bytes(b"\xff.md");
+    std::fs::write(vault.join(raw), "no").unwrap();
     std::fs::set_permissions(vault.join("closed.md"), std::fs::Permissions::from_mode(0o000)).unwrap();
     let big = std::fs::File::create(vault.join("big.md")).unwrap();
     big.set_len(exo_notes::build::MAX_NOTE_BYTES + 1).unwrap();
     std::os::unix::fs::symlink("closed.md", vault.join("link.md")).unwrap();
     std::fs::write(root.dir.join("vaults/person/loose.md"), "no").unwrap();
 
-    let stored = Files::found(&root.dir, look(&root.dir)).stored_with(b"index");
+    let stored = Files::found(&root.dir, &look(&root.dir)).stored_with(b"index");
     assert_eq!(stored_len(&stored, &vault_stamp(&root.dir)), Some(5));
     let mut digests: Vec<String> = Vec::new();
     for line in stored.lines() {
@@ -267,14 +286,55 @@ fn the_digest_of_a_note_is_of_the_bytes_that_were_indexed() {
         let line = stored.lines().find(|line| line.starts_with("read ")).unwrap().to_string();
         line.split(' ').nth(1).unwrap().to_string()
     };
-    edit(&ledger(&root), NOTE, false);
-    let mut files = Files::found(&root.dir, look(&root.dir));
+    ahead(&ledger(&root));
+    let found = look(&root.dir);
+    let mut files = Files::found(&root.dir, &found);
     assert_eq!(read(&files), exo_hash::sha256_hex(NOTE.as_bytes()));
     edit(&ledger(&root), &said("write-once."), false);
     let loaded = load(&root.dir, &config).unwrap();
     edit(&ledger(&root), NOTE, false);
-    files.take_notes(&loaded.index);
+    files.take_notes(&found, &loaded.index);
     assert_eq!(read(&files), exo_hash::sha256_hex(said("write-once.").as_bytes()));
+}
+
+/// The same for a note that was gone while the vault was indexed, and for one that was
+/// there only then: the index is of no files, and is built again.
+#[test]
+fn an_index_with_a_note_too_many_or_too_few_is_of_no_files() {
+    let (root, config) = synced("too-few");
+    ahead(&ledger(&root));
+    let aside = root.dir.join("aside.md");
+    let other = vault(&root).join("other.md");
+    let gone = || std::fs::rename(ledger(&root), &aside).unwrap();
+    let back = || std::fs::rename(&aside, ledger(&root)).unwrap();
+    for (during, after, whole) in [
+        (&(|| ()) as &dyn Fn(), &(|| ()) as &dyn Fn(), true),
+        (&gone, &back, false),
+        (&|| std::fs::write(&other, "other").unwrap(), &|| std::fs::remove_file(&other).unwrap(), false),
+    ] {
+        let found = look(&root.dir);
+        let mut files = Files::found(&root.dir, &found);
+        during();
+        let loaded = load(&root.dir, &config).unwrap();
+        after();
+        files.take_notes(&found, &loaded.index);
+        assert_eq!(files.are_unchanged(&root.dir, &found), whole);
+        assert_eq!(Stored::parse(&files.stored_with(b"index"), &found).is_some(), whole);
+    }
+}
+
+/// A file that grew since the look is read no further than it takes to tell.
+#[test]
+fn a_file_that_grew_is_not_read_to_its_end() {
+    let (root, _) = synced("grown");
+    ahead(&ledger(&root));
+    let found = look(&root.dir);
+    let file = std::fs::File::options().write(true).open(ledger(&root)).unwrap();
+    file.set_len(1 << 40).unwrap();
+    let grown = Files::found(&root.dir, &found).stored_with(b"index");
+    assert!(!grown.contains(&exo_hash::sha256_hex(NOTE.as_bytes())));
+    let read = NOTE.to_string() + "\0";
+    assert!(grown.contains(&exo_hash::sha256_hex(read.as_bytes())));
 }
 
 /// Each file is read again until it is settled, on its own. One whose time lies ahead of
@@ -283,11 +343,10 @@ fn the_digest_of_a_note_is_of_the_bytes_that_were_indexed() {
 fn each_file_is_read_again_until_it_is_settled() {
     let (root, _) = synced("until-settled");
     std::fs::write(vault(&root).join("other.md"), "other").unwrap();
-    let ahead = std::time::SystemTime::now() + Duration::from_secs(3600);
-    std::fs::File::options().write(true).open(ledger(&root)).unwrap().set_modified(ahead).unwrap();
+    ahead(&ledger(&root));
     let first = look(&root.dir);
     std::thread::sleep(Duration::from_millis(4100));
-    let mut files = Files::found(&root.dir, first);
+    let mut files = Files::found(&root.dir, &first);
     for reread in [2, 3, 4] {
         assert!(files.are_unchanged(&root.dir, &look(&root.dir)));
         assert_eq!(files.reread(), reread);

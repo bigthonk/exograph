@@ -34,6 +34,22 @@ const STAMP_MAX_DEPTH: usize = 64;
 const STAMP_MAX_ENTRIES: usize = 4_000_000;
 /// A partial listing cannot tell whether the number of skipped entries changed.
 const INCOMPLETE: &str = "incomplete\n";
+/// Whether the walk for notes (`exo_write`'s `walk_notes`) enters a folder of this name.
+fn is_folder(name: &[u8]) -> bool {
+    match std::str::from_utf8(name) {
+        Ok(name) => !name.starts_with('.') && exo_vault::path::is_folder_name(name),
+        Err(_) => false,
+    }
+}
+
+/// Whether it takes a file of this name for a note.
+fn is_note(name: &[u8]) -> bool {
+    match std::str::from_utf8(name) {
+        Ok(name) => name.ends_with(".md") && exo_vault::path::is_file_name(name),
+        Err(_) => false,
+    }
+}
+
 /// What a directory under `vaults/` holds, for the index.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
@@ -72,10 +88,10 @@ impl Place {
             Place::Vault | Place::Notes => {
                 if self == Place::Vault && name == b".exograph" {
                     Place::Internal
-                } else if name.starts_with(b".") {
-                    Place::Other
-                } else {
+                } else if is_folder(name) {
                     Place::Notes
+                } else {
+                    Place::Other
                 }
             }
         }
@@ -84,7 +100,7 @@ impl Place {
     /// Whether the index is made from the bytes of a file in this directory.
     fn is_read(self, name: &[u8], len: u64) -> bool {
         match self {
-            Place::Vault | Place::Notes => name.ends_with(b".md") && len <= exo_notes::build::MAX_NOTE_BYTES,
+            Place::Vault | Place::Notes => is_note(name) && len <= exo_notes::build::MAX_NOTE_BYTES,
             Place::Authors => name.ends_with(b".md") && len <= exo_write::authors::MAX_RECORD_BYTES,
             Place::Month => name.ends_with(b".jsonl"),
             Place::Kind | Place::Internal | Place::Writes | Place::Other => false,
@@ -92,13 +108,29 @@ impl Place {
     }
 }
 
+/// A file the index is made from, as a look found it.
+struct Input {
+    /// As the stamp names it.
+    name: String,
+    len: u64,
+    is_note: bool,
+    /// Whether its stamp was settled ([`FileStamp::is_settled`]).
+    settled: bool,
+}
+
+/// A file whose stamp does not answer for its bytes yet.
+struct Held {
+    name: String,
+    len: u64,
+    /// The digest of what the index was built from; see [`digest`].
+    sum: String,
+}
+
 /// One look at the vaults. It reads no file.
 pub struct Look {
     /// The [`vault_stamp`].
     stamp: String,
-    /// The files the index is made from, as the stamp names them, and whether the stamp
-    /// of each was settled at the look ([`FileStamp::is_settled`]).
-    read: Vec<(String, bool)>,
+    read: Vec<Input>,
     began: Instant,
 }
 
@@ -107,38 +139,27 @@ impl Look {
         Look { stamp: String::from(INCOMPLETE), read: Vec::new(), began }
     }
 
-    /// The files whose stamp was not settled.
-    fn unsettled(&self) -> BTreeSet<&str> {
-        let mut out = BTreeSet::new();
-        for (child, settled) in &self.read {
-            if !*settled {
-                out.insert(child.as_str());
-            }
-        }
-        out
-    }
-
-    /// Whether `digests` are of files the index is made from, one for each, and none is
-    /// missing for a file that is not settled.
-    fn is_covered(&self, digests: &[(String, String)]) -> bool {
-        if digests.is_empty() {
-            return self.unsettled().is_empty();
-        }
+    /// The files that `digests` are of, when each is of a file the index is made from,
+    /// once, and none is missing for a file that is not settled.
+    fn held(&self, digests: &[(String, String)]) -> Option<Vec<Held>> {
         let mut left = BTreeMap::new();
-        for (child, settled) in &self.read {
-            left.insert(child.as_str(), *settled);
-        }
-        for (child, _) in digests {
-            if left.remove(child.as_str()).is_none() {
-                return false;
+        for file in &self.read {
+            // Of a settled file a digest is only looked for when there are any.
+            if !file.settled || !digests.is_empty() {
+                left.insert(file.name.as_str(), file);
             }
         }
-        for settled in left.values() {
-            if !*settled {
-                return false;
+        let mut out = Vec::with_capacity(digests.len());
+        for (name, sum) in digests {
+            let file = left.remove(name.as_str())?;
+            out.push(Held { name: name.clone(), len: file.len, sum: sum.clone() });
+        }
+        for file in left.values() {
+            if !file.settled {
+                return None;
             }
         }
-        true
+        Some(out)
     }
 }
 
@@ -155,7 +176,7 @@ pub fn look(root_dir: &Path) -> Look {
     let now = clock_seconds();
     let base = root_dir.join("vaults");
     let mut lines: Vec<String> = Vec::new();
-    let mut read: Vec<(String, bool)> = Vec::new();
+    let mut read: Vec<Input> = Vec::new();
     // Open the same paths as vaults_on_disk. The parent can be searchable
     // without being listable, and only the three kind directories may be links.
     let mut stack: Vec<(PathBuf, String, usize, Place)> = Vec::new();
@@ -267,7 +288,8 @@ pub fn look(root_dir: &Path) -> Look {
                 modified.0, modified.1, changed.0, changed.1
             ));
             if kind.is_file() && place.is_read(name, len) {
-                read.push((child, stamp.is_settled(now)));
+                let is_note = matches!(place, Place::Vault | Place::Notes);
+                read.push(Input { name: child, len, is_note, settled: stamp.is_settled(now) });
             }
         }
     }
@@ -296,11 +318,12 @@ fn named_file(root_dir: &Path, child: &str) -> Option<PathBuf> {
 }
 
 /// The SHA-256 of a file's bytes, or `-` for one that cannot be read. A write log has no
-/// size limit, so the file is read a block at a time.
-fn digest(root_dir: &Path, child: &str) -> String {
+/// size limit, so the file is read a block at a time. One that has grown past `len`, its
+/// length at the look, is another file already, and is read no further than one byte on.
+fn digest(root_dir: &Path, child: &str, len: u64) -> String {
     let mut file = match named_file(root_dir, child) {
         Some(path) => match std::fs::File::open(path) {
-            Ok(file) => file,
+            Ok(file) => file.take(len.saturating_add(1)),
             Err(_) => return String::from("-"),
         },
         None => return String::from("-"),
@@ -323,9 +346,7 @@ fn digest(root_dir: &Path, child: &str) -> String {
 /// The files an index was built from, as far as it takes to tell whether they changed.
 pub struct Files {
     stamp: String,
-    /// The files whose stamp does not answer for their bytes yet, each with the digest
-    /// of what it held before the index was built.
-    unsettled: Vec<(String, String)>,
+    unsettled: Vec<Held>,
     /// From after the look at which this process first met this stamp.
     since: Instant,
     /// How many files were read again to compare them.
@@ -336,23 +357,47 @@ impl Files {
     /// The files `look` found. The index is to be built after this, and
     /// [`Files::take_notes`] is to have it: a write between the two then makes them other
     /// files at the next look, and costs one more build.
-    pub fn found(root_dir: &Path, look: Look) -> Files {
+    pub fn found(root_dir: &Path, look: &Look) -> Files {
         let since = Instant::now();
         let mut unsettled = Vec::new();
-        for child in look.unsettled() {
-            unsettled.push((String::from(child), digest(root_dir, child)));
+        for file in &look.read {
+            if !file.settled {
+                let sum = digest(root_dir, file.name.as_str(), file.len);
+                unsettled.push(Held { name: file.name.clone(), len: file.len, sum });
+            }
         }
         Files { stamp: look.stamp.clone(), unsettled, since, reread: 0 }
     }
 
-    /// Takes the digests of the notes from `index`, which was built from these files: a
-    /// note that changed twice since [`Files::found`] can hold again what it held then,
-    /// and the index what it held in between.
-    pub fn take_notes(&mut self, index: &Index) {
-        for (child, held) in &mut self.unsettled {
-            if let Some(sum) = sum_of(index, child.as_str()) {
-                *held = exo_hash::hex_encode(&sum);
+    /// Takes the digests of the notes from `index`, which was built after `look` found
+    /// these files. A note that changed twice since can hold again what it held then, and
+    /// the index what it held in between. When the index has a note that the look did not
+    /// find, or lacks one that could be read, it is of no files, and the next look has it
+    /// built again.
+    pub fn take_notes(&mut self, look: &Look, index: &Index) {
+        let mut sums = BTreeMap::new();
+        let mut indexed = 0usize;
+        for file in &look.read {
+            if file.is_note {
+                let sum = sum_of(index, file.name.as_str());
+                if sum.is_some() {
+                    indexed = indexed.saturating_add(1);
+                }
+                if !file.settled {
+                    sums.insert(file.name.as_str(), sum);
+                }
             }
+        }
+        let mut is_whole = indexed == index.notes().len();
+        for held in &mut self.unsettled {
+            match sums.get(held.name.as_str()) {
+                Some(Some(sum)) => held.sum = exo_hash::hex_encode(sum),
+                Some(None) => is_whole = is_whole && held.sum == "-",
+                None => {}
+            }
+        }
+        if !is_whole {
+            self.stamp = String::from(INCOMPLETE);
         }
     }
 
@@ -366,18 +411,23 @@ impl Files {
         if self.unsettled.is_empty() {
             return true;
         }
-        for (child, held) in &self.unsettled {
+        for held in &self.unsettled {
             self.reread = self.reread.saturating_add(1);
-            if digest(root_dir, child.as_str()).as_str() != held.as_str() {
+            if digest(root_dir, held.name.as_str(), held.len).as_str() != held.sum.as_str() {
                 return false;
             }
         }
         let mut left = Vec::new();
         if !has_waited(self.since, look.began) {
-            let unsettled = look.unsettled();
-            for file in std::mem::take(&mut self.unsettled) {
-                if unsettled.contains(file.0.as_str()) {
-                    left.push(file);
+            let mut young = BTreeSet::new();
+            for file in &look.read {
+                if !file.settled {
+                    young.insert(file.name.as_str());
+                }
+            }
+            for held in std::mem::take(&mut self.unsettled) {
+                if young.contains(held.name.as_str()) {
+                    left.push(held);
                 }
             }
         }
@@ -392,8 +442,8 @@ impl Files {
     /// stamp alone does not say which index lies beside it.
     pub fn stored_with(&self, index: &[u8]) -> String {
         let mut files = self.stamp.clone();
-        for (child, held) in &self.unsettled {
-            files.push_str(&format!("read {held} {child}\n"));
+        for held in &self.unsettled {
+            files.push_str(&format!("read {} {}\n", held.sum, held.name));
         }
         stored_stamp(&files, index)
     }
@@ -401,6 +451,14 @@ impl Files {
     /// How many files were read again to see whether they changed.
     pub fn reread(&self) -> u64 {
         self.reread
+    }
+
+    /// Takes the stamp the files have now, as if they had been written again within one
+    /// tick of the clock.
+    #[cfg(test)]
+    fn take_stamp(&mut self, root_dir: &Path) {
+        self.stamp = vault_stamp(root_dir);
+        self.since = Instant::now();
     }
 }
 
@@ -421,10 +479,11 @@ impl Stored {
     /// The stamp `text`, when it is whole and of the files `look` found, as far as their
     /// stamps tell. A digest is only taken of a file that `look` found.
     pub fn parse(text: &str, look: &Look) -> Option<Stored> {
-        let (unsettled, index_len) = after_files(text.strip_prefix(look.stamp.as_str())?)?;
-        if !look.is_covered(&unsettled) {
+        if look.stamp.as_str() == INCOMPLETE {
             return None;
         }
+        let (digests, index_len) = after_files(text.strip_prefix(look.stamp.as_str())?)?;
+        let unsettled = look.held(&digests)?;
         let files = Files { stamp: look.stamp.clone(), unsettled, since: Instant::now(), reread: 0 };
         Some(Stored { text: text.to_string(), files, index_len })
     }
@@ -432,6 +491,13 @@ impl Stored {
     /// Whether `text` is what this was read from.
     pub fn is_of(&self, text: &str) -> bool {
         self.text == text
+    }
+
+    /// [`Files::take_stamp`], and that this was read from `text`.
+    #[cfg(test)]
+    pub(crate) fn take_stamp(&mut self, root_dir: &Path, text: &str) {
+        self.text = String::from(text);
+        self.files.take_stamp(root_dir);
     }
 
     /// Whether `index` is the one the stamp was written for.
@@ -646,9 +712,9 @@ impl NotesState {
             self.from_disk = true;
             return Ok(());
         }
-        let mut files = Files::found(root_dir, look);
+        let mut files = Files::found(root_dir, &look);
         let loaded = load(root_dir, config)?;
-        files.take_notes(&loaded.index);
+        files.take_notes(&look, &loaded.index);
         self.files = Some(files);
         self.index = Some(loaded.index);
         self.docs = loaded.docs;
@@ -669,7 +735,7 @@ impl NotesState {
     #[cfg(test)]
     pub(crate) fn take_stamp(&mut self, root_dir: &Path) {
         if let Some(files) = &mut self.files {
-            files.stamp = vault_stamp(root_dir);
+            files.take_stamp(root_dir);
         }
     }
 

@@ -13,9 +13,9 @@ use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt;
 use std::time::Instant;
 
-/// How many whole seconds a file's times must lie behind the clock. The coarsest clock
-/// in use counts by two seconds (FAT); the third is for a clock that is a little apart
-/// from the file system's.
+/// How many whole seconds a file's times must lie behind the clock, and then some. The
+/// coarsest clock in use counts by two seconds (FAT). With it, a file system's clock may
+/// still be two seconds behind this machine's.
 pub const SETTLE_SECONDS: i64 = 3;
 
 /// How many whole seconds a process waits by its own clock ([`has_waited`]).

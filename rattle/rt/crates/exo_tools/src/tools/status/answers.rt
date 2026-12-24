@@ -391,13 +391,16 @@ fn status_answers_as_the_twin_on_an_indexed_root() {
     assert!(vaults.len() >= 2, "{vaults:?}");
     // The notes as `sync` stores them: the index and the stamp of the files it was
     // built from, which a new session reads instead of the files.
+    let look = crate::shared::notes::look(&dir);
+    let mut files = crate::shared::notes::Files::found(&dir, &look);
     let loaded = match crate::shared::notes::load(&dir, &native_config) {
         Ok(loaded) => loaded,
         Err(e) => panic!("{}", e.message),
     };
     std::fs::create_dir_all(crate::shared::store::vault_index_path(&dir).parent().unwrap()).unwrap();
     let index = exo_notes_rt::codec::encode(&loaded.index);
-    let stamp = crate::shared::notes::stored_stamp(&crate::shared::notes::vault_stamp(&dir), index.as_slice());
+    files.take_notes(&look, &loaded.index);
+    let stamp = files.stored_with(index.as_slice());
     std::fs::write(crate::shared::store::vault_index_path(&dir), index).unwrap();
     std::fs::write(crate::shared::store::vault_stamp_path(&dir), stamp).unwrap();
     // Both sides read that index, not the files.

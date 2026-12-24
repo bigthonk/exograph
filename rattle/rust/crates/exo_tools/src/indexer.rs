@@ -739,6 +739,13 @@ impl<L: Lister> Indexer<L> {
         }
     }
 
+    /// Takes the stored stamp for the one it knows, and as the stamp the files have.
+    #[cfg(test)]
+    pub(crate) fn take_stamp(&mut self) {
+        let stored = std::fs::read_to_string(store::vault_stamp_path(&self.root_dir)).unwrap();
+        self.vault.as_mut().unwrap().take_stamp(&self.root_dir, &stored);
+    }
+
     /// How many files the vault checks read again since the vaults were last indexed.
     #[cfg(test)]
     pub(crate) fn reread(&self) -> u64 {

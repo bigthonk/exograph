@@ -36,6 +36,15 @@ fn edit(path: &Path, text: &str, replace: bool) {
     assert_eq!((after.len(), after.modified().unwrap()), (before.len(), before.modified().unwrap()));
 }
 
+/// Puts a file's time an hour ahead of the clock: its stamp is not settled then however
+/// long the test takes.
+#[unconfined]
+#[partial]
+fn ahead(path: &Path) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(std::time::SystemTime::now() + Duration::from_secs(3600)).unwrap();
+}
+
 /// Whether a session of this build answers from the stored index, and its ledger. No
 /// note is left out.
 #[unconfined]
@@ -106,10 +115,8 @@ fn forge(f: &Fixture, before: &str) {
 fn an_edit_that_keeps_length_and_time_is_seen_and_an_old_vault_is_not_read_again() {
     let f = fixture("same-stamp-edit", true);
     let ledger = f.dir.join("vaults/person/alex/decisions/ledger.md");
-    let ahead = std::time::SystemTime::now() + Duration::from_secs(3600);
-    let file = std::fs::File::options().write(true).open(&ledger).unwrap();
-    file.set_modified(ahead).unwrap();
-    drop(file);
+    ahead(&ledger);
+    ahead(&f.dir.join("vaults/person/alex/notes/cited.md"));
     let background = Background::new();
     let mut indexer = an_indexer(&f, &background);
     let mut mine = NotesState::new();
@@ -157,6 +164,9 @@ fn a_second_write_in_the_same_tick_is_seen() {
     let author = vault.join(".exograph/authors/00000000.md");
     std::fs::create_dir_all(author.parent().unwrap()).unwrap();
     std::fs::write(&author, "one").unwrap();
+    for path in [&vault.join("decisions/ledger.md"), &log, &author] {
+        ahead(path);
+    }
     let background = Background::new();
     let mut indexer = an_indexer(&f, &background);
     let edits: [(PathBuf, String); 3] = [
@@ -167,16 +177,19 @@ fn a_second_write_in_the_same_tick_is_seen() {
     for (path, text) in edits.iter() {
         let mut mine = NotesState::new();
         assert!(ours(&mut mine, &f).0);
+        // The indexer meets the stamp it wrote.
+        indexer.tick(&background);
         let before = vault_stamp(&f.dir);
-        let index = std::fs::read(store::vault_stamp_path(&f.dir)).unwrap();
         edit(path, text, false);
         mine.take_stamp(&f.dir);
         forge(&f, &before);
+        indexer.take_stamp();
+        let forged = std::fs::read(store::vault_stamp_path(&f.dir)).unwrap();
         let edited = (false, said("write-once."));
         assert_eq!(ours(&mut mine, &f), edited);
         assert_eq!(started(&f), [edited.clone(), edited]);
         indexer.tick(&background);
-        assert_ne!(std::fs::read(store::vault_stamp_path(&f.dir)).unwrap(), index);
+        assert_ne!(std::fs::read(store::vault_stamp_path(&f.dir)).unwrap(), forged);
         assert_eq!(started(&f), [(true, said("write-once.")), (true, said("write-once."))]);
     }
     let _ = std::fs::remove_dir_all(&f.dir);
@@ -212,7 +225,7 @@ fn a_server_that_starts_leaves_no_note_out_whatever_the_stamp_says() {
     // The stamp fits the files as they are, and its index is of what they were.
     let index = std::fs::read(store::vault_index_path(&f.dir)).unwrap();
     let found = crate::shared::notes::look(&f.dir);
-    let stored = crate::shared::notes::Files::found(&f.dir, crate::shared::notes::look(&f.dir)).stored_with(&index);
+    let stored = crate::shared::notes::Files::found(&f.dir, &crate::shared::notes::look(&f.dir)).stored_with(&index);
     let mut fits = crate::shared::notes::Stored::parse(&stored, &found).unwrap();
     assert!(fits.files.are_unchanged(&f.dir, &found));
     std::fs::write(store::vault_stamp_path(&f.dir), stored).unwrap();
@@ -226,6 +239,7 @@ fn a_server_that_starts_leaves_no_note_out_whatever_the_stamp_says() {
 #[partial]
 #[test]
 fn both_builds_read_the_same_files_for_a_digest() {
+    use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::fs::PermissionsExt as _;
     let f = fixture("digests", false);
     let vault = f.dir.join("vaults/person/alex");
@@ -235,6 +249,8 @@ fn both_builds_read_the_same_files_for_a_digest() {
         "with space\n.md",
         "closed.md",
         "picture.png",
+        "back\\slash.md",
+        "back\\slash/x.md",
         ".exograph/unrelated.tmp",
         ".exograph/authors/old/x.md",
         ".exograph/writes/loose.jsonl",
@@ -246,13 +262,17 @@ fn both_builds_read_the_same_files_for_a_digest() {
     ] {
         std::fs::create_dir_all(vault.join(path).parent().unwrap()).unwrap();
         std::fs::write(vault.join(path), path).unwrap();
+        ahead(&vault.join(path));
     }
+    ahead(&vault.join("decisions/ledger.md"));
+    ahead(&vault.join("notes/cited.md"));
+    std::fs::write(vault.join(std::ffi::OsStr::from_bytes(b"\xff.md")), "no").unwrap();
     std::fs::set_permissions(vault.join("closed.md"), std::fs::Permissions::from_mode(0o000)).unwrap();
     let big = std::fs::File::create(vault.join("big.md")).unwrap();
     big.set_len(exo_notes_rt::build::MAX_NOTE_BYTES + 1).unwrap();
     std::fs::write(f.dir.join("vaults/person/loose.md"), "no").unwrap();
-    let mine = crate::shared::notes::Files::found(&f.dir, crate::shared::notes::look(&f.dir)).stored_with(b"index");
-    let twin = exo_tools::notes::Files::found(&f.dir, exo_tools::notes::look(&f.dir)).stored_with(b"index");
+    let mine = crate::shared::notes::Files::found(&f.dir, &crate::shared::notes::look(&f.dir)).stored_with(b"index");
+    let twin = exo_tools::notes::Files::found(&f.dir, &exo_tools::notes::look(&f.dir)).stored_with(b"index");
     assert_eq!(mine, twin);
     let mut digests: Vec<&str> = Vec::new();
     for line in mine.lines() {
@@ -300,8 +320,10 @@ fn both_builds_read_the_same_files_for_a_digest() {
 fn the_digest_of_a_note_is_of_the_bytes_that_were_indexed() {
     let f = fixture("put-back", false);
     let ledger = f.dir.join("vaults/person/alex/decisions/ledger.md");
-    let mut mine = crate::shared::notes::Files::found(&f.dir, crate::shared::notes::look(&f.dir));
-    let mut twin = exo_tools::notes::Files::found(&f.dir, exo_tools::notes::look(&f.dir));
+    ahead(&ledger);
+    let found = (crate::shared::notes::look(&f.dir), exo_tools::notes::look(&f.dir));
+    let mut mine = crate::shared::notes::Files::found(&f.dir, &found.0);
+    let mut twin = exo_tools::notes::Files::found(&f.dir, &found.1);
     let first = mine.stored_with(b"index");
     assert_eq!(first, twin.stored_with(b"index"));
     assert!(first.contains(&exo_hash_rt::sha256_hex(LEDGER.as_bytes())));
@@ -309,12 +331,47 @@ fn the_digest_of_a_note_is_of_the_bytes_that_were_indexed() {
     let ours = crate::shared::notes::load(&f.dir, &f.rt_config).ok().unwrap();
     let theirs = exo_tools::notes::load(&f.dir, &f.config).unwrap();
     edit(&ledger, LEDGER, false);
-    mine.take_notes(&ours.index);
-    twin.take_notes(&theirs.index);
+    mine.take_notes(&found.0, &ours.index);
+    twin.take_notes(&found.1, &theirs.index);
     let then = mine.stored_with(b"index");
     assert_eq!(then, twin.stored_with(b"index"));
     let held = exo_hash_rt::sha256_hex(LEDGER.as_bytes());
     assert_eq!(then, first.replace(&held, &exo_hash_rt::sha256_hex(said("write-once.").as_bytes())));
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// The same for a note that was gone while the vault was indexed, and for one that was
+/// there only then: the index is of no files, and is built again.
+#[unconfined]
+#[partial]
+#[test]
+fn an_index_with_a_note_too_many_or_too_few_is_of_no_files() {
+    let f = fixture("too-few", false);
+    let ledger = f.dir.join("vaults/person/alex/decisions/ledger.md");
+    let other = f.dir.join("vaults/person/alex/other.md");
+    let aside = f.dir.join("aside.md");
+    ahead(&ledger);
+    for case in ["whole", "gone", "more"] {
+        let found = (crate::shared::notes::look(&f.dir), exo_tools::notes::look(&f.dir));
+        let mut mine = crate::shared::notes::Files::found(&f.dir, &found.0);
+        let mut twin = exo_tools::notes::Files::found(&f.dir, &found.1);
+        match case {
+            "gone" => std::fs::rename(&ledger, &aside).unwrap(),
+            "more" => std::fs::write(&other, "other").unwrap(),
+            _ => {}
+        }
+        let ours = crate::shared::notes::load(&f.dir, &f.rt_config).ok().unwrap();
+        let theirs = exo_tools::notes::load(&f.dir, &f.config).unwrap();
+        match case {
+            "gone" => std::fs::rename(&aside, &ledger).unwrap(),
+            "more" => std::fs::remove_file(&other).unwrap(),
+            _ => {}
+        }
+        mine.take_notes(&found.0, &ours.index);
+        twin.take_notes(&found.1, &theirs.index);
+        assert_eq!(mine.are_unchanged(&f.dir, &found.0), case == "whole", "{case}");
+        assert_eq!(twin.are_unchanged(&f.dir, &found.1), case == "whole", "{case}");
+    }
     let _ = std::fs::remove_dir_all(&f.dir);
 }
 
@@ -325,17 +382,11 @@ fn the_digest_of_a_note_is_of_the_bytes_that_were_indexed() {
 #[test]
 fn each_file_is_read_again_until_it_is_settled() {
     let f = fixture("until-settled", false);
-    let ahead = std::time::SystemTime::now() + Duration::from_secs(3600);
-    let file = std::fs::File::options()
-        .write(true)
-        .open(f.dir.join("vaults/person/alex/decisions/ledger.md"))
-        .unwrap();
-    file.set_modified(ahead).unwrap();
-    drop(file);
+    ahead(&f.dir.join("vaults/person/alex/decisions/ledger.md"));
     let first = (crate::shared::notes::look(&f.dir), exo_tools::notes::look(&f.dir));
     std::thread::sleep(Duration::from_millis(4100));
-    let mut mine = crate::shared::notes::Files::found(&f.dir, first.0);
-    let mut twin = exo_tools::notes::Files::found(&f.dir, first.1);
+    let mut mine = crate::shared::notes::Files::found(&f.dir, &first.0);
+    let mut twin = exo_tools::notes::Files::found(&f.dir, &first.1);
     let mut same = |reread: u64| {
         assert!(mine.are_unchanged(&f.dir, &crate::shared::notes::look(&f.dir)));
         assert!(twin.are_unchanged(&f.dir, &exo_tools::notes::look(&f.dir)));

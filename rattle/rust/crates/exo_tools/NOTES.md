@@ -106,7 +106,7 @@ writes that file anew and renames it into place, so it never changes under its i
 
 What is left: a running server on a file system that keeps no change time does not
 see an edit of the same length whose modification time is put back, once the file is
-settled, and neither does one on a network file system whose clock is more than 3 seconds behind
+settled, and neither does one on a network file system whose clock is more than 2 seconds behind
 the server's see a second write in one tick. And an author record or a write log that is
 changed and put back within one tick, just while the index reads it, stays indexed as
 it was in between until the vaults are indexed again. The log is only ever appended to.
