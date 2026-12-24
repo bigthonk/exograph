@@ -17,7 +17,14 @@ import { FakeMemory, threeHits, type FakeNote } from './testing';
 const session: Session = { ...SESSION, vaults: { read: ['org', 'person/alice'], write: ['org'] } };
 const world = makeFixtureWorld(['org'], 40);
 
-function open(path: string, notes: FakeNote[] = threeHits(), vaults = ['org'], size = 40) {
+function open(
+  path: string,
+  notes: FakeNote[] = threeHits(),
+  vaults = ['org'],
+  size = 40,
+  /** Repositories that notes point at. */
+  reefs: string[] = [],
+) {
   const memory = new FakeMemory(notes);
   const held = vaults.length === 1 && size === 40 ? world : makeFixtureWorld(vaults, size);
   const graph = graphClient({
@@ -25,7 +32,11 @@ function open(path: string, notes: FakeNote[] = threeHits(), vaults = ['org'], s
     answer: (query) => {
       const answer = answerFromWorld(held, query);
       return query.vault === undefined
-        ? { ...answer, vaults: [...answer.vaults, { id: 'person/alice', notes: 0 }] }
+        ? {
+            ...answer,
+            vaults: [...answer.vaults, { id: 'person/alice', notes: 0 }],
+            reefs: [...answer.reefs, ...reefs],
+          }
         : answer;
     },
   });
@@ -661,19 +672,22 @@ describe('words that no note holds', () => {
     expect(await screen.findByRole('checkbox', { name: /drifted/i })).toBeChecked();
   });
 
-  it('name a repository of this disk as the overview does, apart from one not found', async () => {
-    const [mine, old] = ['localhost/home/ada/work/shop', 'localhost/home/ada/archive/shop'];
-    const { memory } = open('/atlas?q=retry_budget');
+  it.each([
+    ['the index lists', true],
+    ['only a note points at, as the index cut its list', false],
+  ])('name a repository as the overview does, apart from one that %s', async (_, listed) => {
+    const [mine, old] = ['localhost/projects/work/shop', 'localhost/projects/archive/shop'];
+    const reefs = listed ? [] : [old];
+    const { memory } = open('/atlas?q=retry_budget', threeHits(), ['org'], 40, reefs);
     memory.code.push({ ...BUDGET, loc: { ...BUDGET.loc, repo: mine } });
     const [repo] = memory.status.repos;
     if (!repo) throw new Error('no repository');
-    memory.status = { ...memory.status, repos: [mine, old].map((id) => ({ ...repo, repo: id })) };
+    const repos = (listed ? [mine, old] : [mine]).map((id) => ({ ...repo, repo: id }));
+    memory.status = { ...memory.status, repos };
     const found = await within(await form()).findByRole('button', { name: /^retry_budget/ });
     await waitFor(() => {
-      expect(found).toHaveTextContent('work/shop');
+      expect(within(found).getByTitle(mine).textContent).toBe('work/shop');
     });
-    expect(within(found).getByTitle(mine)).toBeVisible();
-    expect(screen.queryByText(/home\/ada/)).toBeNull();
   });
 
   it('open the one definition when they are asked for in Find code itself', async () => {

@@ -365,6 +365,7 @@ function Results({
               // As it is now: the form may have come and gone as the memory changed.
               offer={memoryOf(api).placeOf(run).code ?? state.q}
               pastDate={day !== null}
+              overview={overview}
               onAsk={(code) => {
                 onPlace({ code });
               }}
@@ -410,16 +411,21 @@ function Results({
 function CodeBelow({
   offer,
   pastDate,
+  overview,
   onAsk,
   onOpen,
 }: {
   offer: string;
   pastDate: boolean;
+  overview: Overview | null;
   onAsk: (text: string) => void;
   onOpen: (place: CodePlace) => void;
 }) {
   const { list } = useRepositories(true);
-  const names = useMemo(() => repositoryNames(list.map((r) => r.id)), [list]);
+  const names = useMemo(
+    () => repositoryNames([...(overview?.reefs ?? []), ...list.map((r) => r.id)]),
+    [overview, list],
+  );
   return (
     <section aria-label="In the code" className="mx-auto -mt-4 max-w-md px-3 pb-8">
       <RepositoryNamesContext value={names}>
