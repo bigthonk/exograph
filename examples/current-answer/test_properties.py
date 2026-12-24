@@ -382,7 +382,7 @@ class Linked(Model):
         """The name and line id of each. What stands after a bar in it is not of the name, and a citation is
         none. What the model does not know is refused: a link that an anchor may overlap, a letter before
         `src:` that this Python may not know for one, and `[superseded]`."""
-        if (re.search(r"\[\[[^\[\]]*://|://\S*\[\[", line.text) or re.search(r"[^\x00-\x7f]src:\[\[", line.text)
+        if (re.search(r"\[\[[^\[\]]*://|://[^%s]*\[\[" % WHITE, line.text) or re.search(r"[^\x00-\x7f]src:\[\[", line.text)
                 or line.category == "superseded"):
             raise AssertionError("not in the model: " + line.text)
         links = [x[1] for x in re.finditer(r"\[\[([^\[\]]+)\]\]", line.text) if not re.search(r"(?<!\w)src:$", line.text[:x.start()])]
@@ -929,7 +929,7 @@ class Properties(unittest.TestCase):
         def pear(link, category="supersedes"):
             return Line(category, "pear " + link % ten.id, "stated", "ai", "2026-12-02", None, [], note="m.md")
         self.assertEqual(Linked.pointers(pear("src:[[n#^%s]]")), [])
-        for unknown in (pear("\u0345src:[[n#^%s]]"), pear("code://a.b/c/[[n#^%s]]@abcdef0"), pear("src:[[n#^%s|code://a.b/c/d@abcdef0]]"),
+        for unknown in (pear("\u0345src:[[n#^%s]]"), pear("code://a.b/c/[[n#^%s]]@abcdef0"), pear("code://a.b/c/\x1c[[n#^%s]]@abcdef0"), pear("src:[[n#^%s|code://a.b/c/d@abcdef0]]"),
                         pear("[[n#^%s]]", "superseded")):
             with self.assertRaises(AssertionError):
                 Linked.pointers(unknown)
@@ -974,8 +974,31 @@ class Properties(unittest.TestCase):
                     reader.check_ends()
                     self.assertEqual(reader.full, not sure)
 
+    def test_a_plain_objection_to_one_copy_leaves_the_other_alone(self):
+        """Of two projects of one name with the same line. The server links the plain line to the first by its path."""
+        for rel in ("contradicts", "supersedes"):
+            for name in ("n", "Launch"):
+                ten = Line("fact", "apple ten", "stated", "ai", "2026-12-01", None, [], note="a/n.md")
+                twin = copy.copy(ten)
+                twin.note = "b/n.md"
+
+                class Plain(Linked):
+                    def rows(self, note):
+                        return super().rows(note) + ["- %s [[%s#^%s]]%s" % (rel, name, ten.id, self.ending)] * (note == "b/n.md")
+
+                    def links(self, args):
+                        body = super().links(args)
+                        if self.named(args["note"]) == ["a/n.md"]:
+                            start = {k: v for k, v in {**self.loc(twin), "lines": [3, 3]}.items() if k != "line_id"}
+                            body["edges"].append({"name": rel, "from": start, "to": self.loc(ten)})
+                        return body
+                answer = ca.current_answer(Plain([ten, twin], {"a/n.md": "Launch", "b/n.md": "Launch"}), "apple", ON, project="Launch", waits=(), settle=0)
+                with self.subTest(rel=rel, name=name):
+                    self.assertEqual([(x["note"], x["answer"]["state"]) for x in answer["projects"]], [("a/n.md", "unknown"), ("b/n.md", "current")])
+
     def test_more_notes_of_a_title_than_the_limit_are_not_each_asked_about(self):
-        """Not with `--project`, and not if a search finds them. With one note less each is."""
+        """The question is not asked of each, with `--project` or if a search finds them. Without a project their
+        titles are looked up first. With one note less each is asked about."""
         for more in (0, 1):
             class Many(Model):
                 titles = {"%02d.md" % n: "Launch" for n in range(ca.MAX_SAME + more)}
@@ -2500,29 +2523,59 @@ class Properties(unittest.TestCase):
             for name in (odd, "n#\ufffd"):   # the server takes it whole before it leaves out what follows the `#`
                 yield "an endorsement by a title", {"n.md": "North", "e.md": name}, [line("fact", "apple nine", "inferred", note="e.md"),
                        line("endorsed", "check", kind="human", day=2, at=[(name, line("fact", "apple nine", "inferred", note="e.md"))])], {}
-            for more in ({"author": {"actor": "person:" + odd, "kind": "human", "chain": ["person:" + odd]}},
-                         {"sources": [{"target": odd, "resolved": True}]}, {"sources": [{"target": "sources/%s.md" % odd, "resolved": False}]}):
-                yield "an author or a citation", {"n.md": "North"}, [nine], {"more": more}
+            for name in (odd, "sources/%s.md" % odd):
+                cited = with_text(line("fact", "apple nine"), nine.text.replace(" #stated", " src:[[%s]] #stated" % name))
+                yield "a citation", {"n.md": "North"}, [cited], {"more": {"sources": [{"target": name, "resolved": False}]}}
+            # The server does not read the stamp, and gives the author of the note, who is a human.
+            seal = line("endorsed", "check", kind="human", day=2, at=[("n", guess)])
+            yield "an author", {"n.md": "North"}, [guess, with_text(seal, seal.text.replace("(by:human", "(by:sc\ufffdut"))], {}
+            for rel in ("contradicts", "supersedes"):   # no name of a note, so the server has no link
+                yield "a plain line", {"n.md": "North"}, [nine], {"rows": ["- %s [[Nor\ufffdth#^%s]]" % (rel, nine.id)]}
+            confirmed = [guess, line("endorsed", "check", kind="human", day=2, note="e.md", at=[("n", guess)])]
+            yield "a word in a title after more rows than one read shows", title, confirmed, {"query": "check rad", "late": 450}
+            yield "a word in a title after long rows", title, confirmed, {"query": "check rad", "late": 90, "long": 3200}
+            yield "a word in a title after a code fence", title, confirmed, {"query": "check rad", "fence": True}
         seen = set()
         for where, titles, lines, asked in rows():
             class Named(Linked):
                 def head(self, note):
-                    return ["x"] * asked.get("late", 0) * (note == "e.md") + super().head(note)
+                    above = ["x" * asked.get("long", 1)] * asked.get("late", 0) + ["```", "```"] * asked.get("fence", False)
+                    return above * (note == "e.md") + super().head(note)
+
+                def rows(self, note):
+                    return super().rows(note) + [row + self.ending for row in asked.get("rows", [])] * (note == "n.md")
+
+                def read(self, args):   # an answer over the cap comes cut short, and the client reads fewer rows
+                    body = super().read(args)
+                    return body if len(body["text"]) < 1 << 18 else {**body, "text": body["text"][:1 << 18], "cut": True}
 
                 def observation(self, at, line):
                     return {**super().observation(at, line), **asked.get("more", {})}
-            for damaged in (False, True):   # typed so, or bytes that the text does not show
+            for damaged in (False, True):   # typed so, or bytes that the text does not show, in each note with it
                 model = Named(lines, titles)
-                if damaged and "e.md" in titles:
-                    model.checksums["e.md"] = "sha256:" + "0" * 64
+                for note in titles:
+                    if damaged and "\ufffd" in "".join(model.rows(note)):
+                        model.checksums[note] = "sha256:" + "0" * 64
                 answer = ca.current_answer(model, asked.get("query", "apple"), ON, project=asked.get("project"), waits=(), settle=0)
                 with self.subTest(where=where, damaged=damaged):
                     want = "unknown", "damaged_name"
-                    if "more rows than one" in where:   # it is not seen as a title, but the note is read whole, and its checksum compared
+                    if where == "a title after more rows than one read shows":   # which no word is in, and nothing depends on
                         want = ("unknown", "incomplete") if damaged else ("current", None)
+                    elif damaged and "query" in asked and ("late" in asked or "fence" in asked):
+                        want = answer["state"], answer["reason"]   # the whole note is read first, and its checksum is not that of the text
+                        self.assertIn(want, [("unknown", "incomplete"), ("unknown", "damaged_name")])
                     self.assertEqual((answer["state"], answer["reason"]), want)
                     seen.add(where)
-        self.assertEqual(len(seen), 15)
+        self.assertEqual(len(seen), 20)
+
+    def test_a_name_that_is_not_utf8_in_an_answer_cut_short(self):
+        """Or asked for, when what comes back is cut short: a list of many notes with one title."""
+        loc = {"vault": "org", "note": "n.md", "checksum": "sha256:" + "0" * 64}
+        for name, note in (("Rad\ufffd", "n.md"), ("Rad", "Rad\ufffd.md")):
+            client = type("Cut", (), {"call": lambda self, tool, args: (False, {"error": {
+                "code": "ambiguous", "message": "", "candidates": [{**loc, "note": note}], "cut": True}})})()
+            answer = ca.current_answer(client, "apple", ON, project=name, vault="org", waits=(), settle=0)
+            self.assertEqual((answer["reason"], answer["leads"]), ("damaged_name", []))
 
     def test_a_name_that_is_not_utf8_and_not_used_changes_nothing(self):
         """Of a note that is in the vault and in no answer, or in the text of a line."""
@@ -2534,13 +2587,15 @@ class Properties(unittest.TestCase):
     def test_a_title_that_is_not_settled_names_a_source_only_as_the_server_says(self):
         """A code fence stands above the heading. The server finds the note by the title, which has no U+FFFD."""
         text = "```\n```\n# Radio\n"
-        loc = {"vault": "org", "note": "sources/a.md", "checksum": "sha256:" + "0" * 64}
+        loc = {"vault": "org", "note": "sources/a.md", "checksum": "sha256:" + hashlib.sha256(text.encode()).hexdigest()}
 
         class One:
             def call(self, tool, args):
                 if args["note"] not in ("Radio", "sources/a.md"):
                     return False, {"error": {"code": "not_found", "message": ""}}
-                return True, {"loc": {**loc, "lines": [1, 3]}, "text": text, "truncated": False}
+                last = min(3, args.get("max_lines", 400))
+                return True, {"loc": {**loc, "lines": [1, last]}, "text": "".join(text.splitlines(True)[:last]), "truncated": last < 3,
+                              **({"next": [last + 1, 3]} if last < 3 else {})}
         self.assertEqual([ca.Reader(One()).named(name, [loc]) for name in ("Radio", "sources/a.md", "Other")], [loc, loc, None])
 
     def test_an_objection_to_any_confirmed_line_opens_a_dispute(self):

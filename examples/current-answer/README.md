@@ -69,11 +69,12 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    `[decision]`, and an inferred `[reason]` beside it does not.
 5. Read the whole note of each line shown, to cite every place the line is written. The text
    must have the note's checksum, and hold each line read before just as it was.
-6. Check that the calls agree: note checksums, the line id against the quote, replacements in
-   the search, the read and the links, and the dated search against the dates read. Then do
-   it all a second time: another writer can change a note between two calls, so an answer is
-   given only if both times agree. If not, ask again, then stop with an error. This covers one
-   change while the question is asked, not every series of them (see Limits).
+6. Check that the calls agree: note checksums, the line id against the quote, replacements in the
+   search, the read and the links, and the dated search against the dates read. Then do it all a
+   second time: another writer can change a note between two calls, so an answer is given only if
+   both times agree. If not, ask again, then stop with an error. This covers one change while the
+   question is asked, not every series of them (see Limits). Only a name that is not UTF-8 ends the
+   question at once, with `unknown`.
 7. Leave 7 seconds between the two times. The original server looks for edited files again after 5
    at most, once it has finished what it is doing, and until then it knows the old words, titles
    and links of an edited note. So an edit made before the question is normally in the index for
@@ -193,10 +194,14 @@ that line carries its own later `@effective` end date.
 - A line whose own dates end before they start, or on the same day, never held. If it bears on
   the answer, that is `unknown`. So is a line replaced on its first day if the client cannot
   tell whether it gives that end itself (see above).
+- The author of a line is who the server says. For a line without a stamp, or with one that the
+  server does not read as such, that is the author of the note.
 - **Names that are not UTF-8.** The server gives U+FFFD (`�`) for such bytes, and finds notes by a
-  name with it. So if the client is given a title, path, pointer, citation or author with that
-  character, the answer is `unknown`, also if somebody typed the character itself, and even if a
-  finer answer was possible. The text of a line can hold it if the bytes of its note are UTF-8.
+  name with it. So if the client reads a title, path, pointer, citation, or author in a stamp with
+  that character, the answer is `unknown`, also if somebody typed the character itself, and even if
+  a finer answer was possible. So it is if a word of yours is in a title that the client cannot tell
+  from the text, and the note has that character anywhere. Elsewhere the text of a line can hold it,
+  if the bytes of its note are UTF-8.
 - A line whose words are edited by hand gets a new id, so older lines that point at it no
   longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.

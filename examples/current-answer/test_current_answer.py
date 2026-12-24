@@ -77,7 +77,8 @@ class Answers(unittest.TestCase):
                         rows = f.read().split("\n")
                     # The server has rules for what is no line though it looks like one. The fixture needs none of them.
                     self.assertFalse([x for x in rows if x.lstrip(WHITE).startswith(("```", "~~~"))])
-                    self.assertFalse([x for x in rows[:rows.index("---", 1)] if x.lstrip(WHITE).startswith("- ")] if rows[0] == "---" else [])
+                    self.assertEqual((rows[0], [x for x in rows if x.rstrip(WHITE) in ("---", "...")]), ("---", ["---", "---"]))
+                    self.assertFalse([x for x in rows[:rows.index("---", 1)] if x.lstrip(WHITE).startswith("- ")])
                     quote = rows[receipt["line"] - 1]
                     self.assertEqual(receipt["quote"], quote)
                     self.assertEqual(receipt["checksum"], checksum(path))

@@ -74,6 +74,14 @@ class DamagedName(Exception):
     """A name that has U+FFFD. The server gives that for bytes that are not UTF-8, and finds notes by it."""
 
 
+def sound(name):
+    """The name. Nothing is answered by one with U+FFFD: all that the server gives (Reader.ask()) and each
+    title that is made of its text (title_in()) goes through here."""
+    if "\ufffd" in name:
+        raise DamagedName(name)
+    return name
+
+
 class ToolError(Exception):
     def __init__(self, tool, body):
         self.code = body["error"]["code"]
@@ -128,22 +136,27 @@ def title_in(text, whole, name):
         found = re.match(r"""title: (?:"([^"\\]+)"|'((?:[^'\\]|'')+)'(?!')|([^\s"'#&*!|>\[{~-](?:(?! #).)*)$)""", value)
         if len(keys) > 1 or not found or value.lower() == "title: null" or rows[keys[0]].strip() == "title:":
             return None
-        return next(g for g in found.groups() if g).replace("''", "'" if found[2] else "''").strip() or None
+        return sound(next(g for g in found.groups() if g).replace("''", "'" if found[2] else "''").strip()) or None
     for row in rows[end + 1:]:
         if row.strip()[:1] in ("#", "`", "~") and odd(row) or re.match(r"\s*(?:```|~~~)", row):
             return None
         found = re.match(r"\s{0,3}#{1,6}[ \t]+(.*?)[ \t]*$", row)
         heading = found and re.sub(r"(?:^| )#+$", "", found[1]).rstrip(" \t")   # hashes may close it
         if heading:
-            return heading
+            return sound(heading)
     return name if whole else None
 
 
-def names_in(value):
-    """Each string of an answer but its free text: paths, what pointers and citations name, authors."""
+def names_in(value, text=False):
+    """Each name in an answer: paths, what pointers and citations name, authors. Its free `text` has some
+    too, in the stamp of a line and in a line that replaces or contradicts another without being an observation."""
     if isinstance(value, dict):
-        value = [x for key, x in value.items() if key not in ("text", "message", "unsourced")]
-    return [value] if isinstance(value, str) else [name for x in value for name in names_in(x)] if isinstance(value, list) else []
+        return [name for key, x in value.items() for name in names_in(x, key in ("text", "message", "unsourced"))]
+    if isinstance(value, list):
+        return [name for x in value for name in names_in(x, text)]
+    if not isinstance(value, str):
+        return []
+    return re.findall(r"(?m)\(by:[^()]*|^%s(?:supersedes|contradicts) \[\[.*" % MARKER, value) if text else [value]
 
 
 def said(obs):
@@ -445,6 +458,8 @@ class Reader:
         held anything, so until its note is read whole in smaller parts no answer is sure."""
         ok, body = self.client.call(tool, args)
         self.asked[len(self.asked)] = tool
+        for name in [args.get("note", ""), *names_in(body)]:
+            sound(name)
         for loc in locations(body):
             self.same(loc)
         if cut_short(body):
@@ -461,15 +476,11 @@ class Reader:
                 self.links[json.dumps(edge, sort_keys=True)] = edge
             elif "line_id" in edge["to"] and edge["name"] in ("supersedes", "contradicts"):
                 self.by_text[key_of(edge["to"])] = True   # another line than an observation does
-        names = [args.get("note", ""), *names_in(body)]
         if "text" in body and (body["loc"].get("lines") or [1])[0] == 1:   # whatever it was read for
             stem = body["loc"]["note"].rsplit("/", 1)[-1].removesuffix(".md")
             title = title_in(body["text"], "lines" not in args and not body.get("truncated", True), stem)
             if title is not None:
                 self.headings[note_of(body["loc"])] = title
-                names.append(title)
-        if any("\ufffd" in name for name in names):   # the one place where names come in: nothing is answered by such a one
-            raise DamagedName(names)
         if "text" in body and not body["loc"]["note"].startswith("sources/"):   # where no line is a relation
             self.keep_text(body)
         return ok, body
@@ -713,8 +724,7 @@ class Reader:
             known = {key_of(o["loc"]) for o in self.observed.values()}
             holding = {}   # the notes that any answer showed to have such a line, also by a link or as one that replaces
             for loc in self.seen.values():
-                if key_of(loc) not in self.by_text:
-                    holding.setdefault((loc["vault"], loc["line_id"]), {})[loc["note"]] = loc
+                holding.setdefault((loc["vault"], loc["line_id"]), {})[loc["note"]] = loc
             for row, loc in rows:   # a plain line can be too new to be among the links
                 for target, at in plain_pointers(row) if by_id else ():
                     if (loc["vault"], at) in by_id:
@@ -939,8 +949,8 @@ class Reader:
             self.words_in_titles[key] = any(
                 note_of(h["loc"]) == key[0] and "line_id" not in h["loc"] and "matched" not in h for h in hits)
             if self.words_in_titles[key]:
-                if self.written_title(loc) is None:   # it could have bytes that are not UTF-8
-                    self.whole(loc)
+                if self.written_title(loc) is None:   # then it can be any part of the text
+                    sound("".join((self.whole(loc) or [{}])[0].values()))
             else:   # the index can miss a part of a word
                 title = self.written_title(loc)
                 self.full |= title is None or all(fold(w) in fold(title) for w in words_of(word))
@@ -1322,8 +1332,8 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
     before the question is in the index for the second. The tools do not say whether it is. The
     rewrite (rattle/rust/) looks for changed files at each call, and does not need that. But it
     does not read a file to see whether it changed: after an edit in place that keeps its length, its
-    mode and the time of its last change, the answer can stay the old one, however long one waits
-    (README.md, Limits).
+    mode and the time of its last change, while its directory stays as it is, the answer can stay the
+    old one, however long one waits (README.md, Limits).
     """
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", on):
         raise ValueError("on must be a day, YYYY-MM-DD: %r" % on)
@@ -1341,7 +1351,7 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
             if _answer(client, query, on, project, vault) == answer:
                 return answer
             raise Moved("the answer")
-        except DamagedName:
+        except DamagedName:   # a second time would not make an answer of it
             return unknown("damaged_name", on)
         except Moved as moved:
             if wait is None:
