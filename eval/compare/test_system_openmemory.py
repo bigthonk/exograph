@@ -33,7 +33,7 @@ TOOLS = ["add_memories", "search_memory", "list_memories", "delete_memories", "d
 def load():
     if os.path.exists("openmemory.db"):
         return json.load(open("openmemory.db"))
-    return {"config": {}, "memories": [], "reads": 0}
+    return {"config": {}, "memories": [], "queries": []}
 
 
 def words(text):
@@ -51,7 +51,7 @@ def tool(db, client, name, a):
         m = {"id": str(uuid.uuid4()), "memory": a["text"], "metadata": {"source_app": "openmemory", "mcp_client": client}}
         db["memories"].append(m)
         return json.dumps({"results": [{"id": m["id"], "memory": m["memory"], "event": "ADD"}]})
-    db["reads"] += 1
+    db["queries"].append(a.get("query"))
     if name == "search_memory":
         if MODE == "mem0-2":
             return "Error searching memory: Qdrant.search() got an unexpected keyword argument 'limit'"
@@ -120,7 +120,11 @@ def event(eid, chain, vault, date, text, **more):
                  "title": "Notes of %s" % vault, "date": date, "category": "fact", "text": text}, **more)
 
 
-EVENTS = [event("e1", ["ana"], "org", "2026-01-05", "Wren is planned to launch on 2026-06-01"),
+# Entries that share no word with a question, so that a home holds more than the ten memories a
+# search returns, and only a search for the question finds what answers it.
+NOISE = [event("n%d" % i, ["ben"], "org", "2026-01-02", "Plant %d got water" % i) for i in range(12)]
+EVENTS = NOISE + [
+          event("e1", ["ana"], "org", "2026-01-05", "Wren is planned to launch on 2026-06-01"),
           event("e2", ["ana"], "team/core", "2026-01-06", "The core team moved its internal Wren target to 2026-05-11"),
           event("e3", ["ana", "ana-helper"], "org", "2026-02-02", "Wren is planned to launch on 2026-07-15", supersedes="e1"),
           event("e4", ["ben"], "person/ben", "2026-02-03", "Ben keeps Friday free for reviews")]
@@ -200,15 +204,16 @@ class ScriptedAgent:
         return next(q for q in self.asked if (q["q"], q["as"]) == (text, user))
 
 
-def run_questions(run_dir, questions=None):
-    """run.py over the fixture with the scripted agent. Returns (rows by id, the agent)."""
+def run_questions(run_dir, questions=None, post=None):
+    """run.py over the fixture with the scripted agent, or with `post` in place of the model.
+    Returns (rows by id, the agent)."""
     scripted, rows = ScriptedAgent(), {}
     key = os.path.join(run_dir, "key.env")
     with open(key, "w") as f:
         f.write("ANTHROPIC_API_KEY=not-a-key\n")
     for q in questions or QUESTIONS:  # one at a time: two fixture questions may share their words
         scripted.asked = [q]
-        with mock.patch.object(agent, "_post", scripted.post), mock.patch.dict(os.environ, {"EVAL_ENV_FILE": key}), \
+        with mock.patch.object(agent, "_post", post or scripted.post), mock.patch.dict(os.environ, {"EVAL_ENV_FILE": key}), \
                 mock.patch.object(sys, "argv", ["run.py", run_dir, "openmemory", q["id"]]), contextlib.redirect_stdout(io.StringIO()):
             run.main()
     with open(os.path.join(run_dir, "results", "openmemory.json")) as f:
@@ -287,15 +292,15 @@ def stored(home):
 class Seeding(Fixture):
     def test_each_home_holds_the_roster_and_the_vaults_its_chain_reaches(self):
         texts = dict((e["id"], seeder.memory_text(e, dict((x["id"], x) for x in EVENTS))) for e in EVENTS)
-        lines = seeder.roster(MODEL)
-        self.assertEqual(stored(self.home("ana")), lines + [texts["e1"], texts["e3"], texts["e2"]])
-        self.assertEqual(stored(self.home("ben")), lines + [texts["e1"], texts["e3"], texts["e4"]])
+        lines, noise = seeder.roster(MODEL), [texts[e["id"]] for e in NOISE]
+        self.assertEqual(stored(self.home("ana")), lines + noise + [texts["e1"], texts["e3"], texts["e2"]])
+        self.assertEqual(stored(self.home("ben")), lines + noise + [texts["e1"], texts["e3"], texts["e4"]])
         self.assertEqual(stored(self.home("core-bot", "ben")), [])
         self.assertTrue(self.home("core-bot", "ben").endswith("r-none"))
 
     def test_a_memory_says_when_who_for_whom_where_and_what_it_replaces(self):
         by_id = dict((e["id"], e) for e in EVENTS)
-        self.assertEqual(seeder.memory_text(EVENTS[2], by_id), "[fact] 2026-02-02: Wren is planned to launch on 2026-07-15 "
+        self.assertEqual(seeder.memory_text(by_id["e3"], by_id), "[fact] 2026-02-02: Wren is planned to launch on 2026-07-15 "
                          '(written by ana-helper for ana; note notes/org.md, "Notes of org", in org; replaces the entry of 2026-01-05 by ana)')
         self.assertEqual(seeder.written_by(["a", "b", "c", "d"]), "written by d for a via b, c")
 
@@ -309,14 +314,14 @@ class Seeding(Fixture):
     def test_the_writer_is_the_client_name(self):
         with open(os.path.join(self.home("ana"), "openmemory.db")) as f:
             clients = [m["metadata"]["mcp_client"] for m in json.load(f)["memories"]]
-        self.assertEqual(clients, ["eval-harness"] * 4 + ["ana", "ana-helper", "ana"])
+        self.assertEqual(clients, ["eval-harness"] * 4 + ["ben"] * 12 + ["ana", "ana-helper", "ana"])
 
     def test_the_summary_counts_what_was_written(self):
         with open(os.path.join(self.run_dir, "openmemory", "homes.json")) as f:
             homes = json.load(f)["homes"]
-        # the roster (4) and two org events in all but one; a team or personal event each
-        self.assertEqual(sorted(h["memories"] for h in homes.values()), [0, 7, 7, 7])
-        self.assertEqual((self.summary["homes"], self.summary["memories"], self.summary["writes"]), (4, 21, 9))
+        # the roster (4) and fourteen org events in all but one; a team or personal event each
+        self.assertEqual(sorted(h["memories"] for h in homes.values()), [0, 19, 19, 19])
+        self.assertEqual((self.summary["homes"], self.summary["memories"], self.summary["writes"]), (4, 57, 21))
         self.assertEqual(self.summary["categorisations_stubbed"], self.summary["writes"])
         self.assertNotIn("org-vault", os.listdir(os.path.join(self.run_dir, "openmemory")))
 
@@ -370,9 +375,11 @@ class Adapter(Fixture):
         with open(os.path.join(self.home("ana"), "openmemory.db")) as f:
             before = f.read()
         s = self.open("ana")
-        s.call("search_memory", {"query": "Wren"})
+        asked = [QUESTIONS[0]["q"], "Friday"]
+        for q in asked:
+            s.call("search_memory", {"query": q})
         with open(os.path.join(s.dir, "home", "openmemory.db")) as f:
-            self.assertGreater(json.load(f)["reads"], json.loads(before)["reads"])  # the copy did change
+            self.assertEqual(json.load(f)["queries"][-2:], asked)  # the copy did change
         with open(os.path.join(s.dir, "home", "started.json")) as f:
             pid = json.load(f)["pid"]
         s.close()
@@ -424,9 +431,10 @@ class Adapter(Fixture):
     def test_a_server_that_cannot_answer_stops_the_run_and_leaves_nothing(self):
         for mode, why in (("down", "currently unavailable"), ("mem0-2", "unexpected keyword"), ("newer", "update_memory"), ("dies", "fastmcp")):
             type(self).mode = mode
-            with self.subTest(mode), mock.patch.object(agent, "_post", side_effect=AssertionError("a model was called")) as post:
+            post = mock.Mock(side_effect=AssertionError("a model was called"))
+            with self.subTest(mode):
                 with self.assertRaisesRegex(seeder.OpenMemoryError, why):
-                    run_questions(self.run_dir, QUESTIONS[:1])
+                    run_questions(self.run_dir, QUESTIONS[:1], post)
                 post.assert_not_called()
                 self.assertEqual(self.left_behind(), [])
 
@@ -436,21 +444,46 @@ class Adapter(Fixture):
             with self.assertRaisesRegex(seeder.OpenMemoryError, "Error getting memories"):
                 s.call("list_memories", {})
 
-    def test_a_home_that_lost_a_memory_is_refused(self):
-        run_dir = os.path.join(self.tmp, "lossy")
+    def test_the_tools_are_asked_for_once_before_the_question(self):
+        s = self.open("ana")
+        with mock.patch.object(s.server, "rpc", side_effect=AssertionError("asked again")):
+            self.assertEqual([t["name"] for t in s.tools()], ["search_memory", "list_memories"])
+
+    def test_a_home_with_another_askers_memories_is_refused(self):
+        run_dir = os.path.join(self.tmp, "swapped")
         shutil.copytree(self.run_dir, run_dir)
-        path = os.path.join(run_dir, "openmemory", "homes", os.path.basename(self.home("ana")), "openmemory.db")
-        with open(path) as f:
-            db = json.load(f)
-        db["memories"].pop()
-        with open(path, "w") as f:
-            json.dump(db, f)
-        with self.assertRaisesRegex(seeder.OpenMemoryError, "7 memories written, 6 stored"):
-            adapter.OpenMemory("ana", self.cfg(run_dir=run_dir))
+        homes = os.path.join(run_dir, "openmemory", "homes")
+        ana, ben = (os.path.join(homes, os.path.basename(self.home(x))) for x in ("ana", "ben"))
+        self.assertEqual(len(stored(ana)), len(stored(ben)))  # a count would not tell them apart
+        shutil.rmtree(ben)
+        shutil.copytree(ana, ben)
+        with self.assertRaisesRegex(seeder.OpenMemoryError, "not as it was seeded"):
+            adapter.OpenMemory("ben", self.cfg(run_dir=run_dir))
+        self.assertEqual(self.left_behind(), [])
+
+    def test_a_server_that_does_not_show_every_memory_is_refused(self):
+        with mock.patch.object(seeder.Server, "count", return_value=18):
+            with self.assertRaisesRegex(seeder.OpenMemoryError, "19 memories written, 18 stored"):
+                adapter.OpenMemory("ana", self.cfg())
+
+    def test_paths_may_be_relative_to_the_callers_folder(self):
+        run_dir = os.path.join(self.tmp, "relative")
+        write_run_dir(run_dir)
+        python, source, here = os.path.join(self.tmp, "bin", "python"), os.path.join(self.tmp, "src"), os.getcwd()
+        os.makedirs(source)
+        os.makedirs(os.path.dirname(python))
+        os.symlink(sys.executable, python)
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.tmp)
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(seeder, "server_argv", side_effect=seeder.server_argv) as argv:
+            seeder.seed(run_dir, "bin/python", "src")
+            adapter.OpenMemory("ana", self.cfg(run_dir=run_dir, om_python="bin/python", om_source="src")).close()
+        self.assertEqual(set(c.args[:2] for c in argv.call_args_list), {(python, source)})
 
     def test_homes_of_another_organisation_or_version_or_reach_are_refused(self):
         for name, change, why in (("org", lambda b, m: m["events"].pop(), "org_sha256"),
                                   ("version", lambda b, m: b["packages"].update(mem0ai="2.0.0"), "packages"),
+                                  ("digest", lambda b, m: b["homes"][os.path.basename(self.home("ana"))].pop("sha256"), "not as it was seeded"),
                                   ("reach", lambda b, m: b["homes"].pop(os.path.basename(self.home("ana"))), "no home was built for ana")):
             run_dir = os.path.join(self.tmp, "stale-" + name)
             shutil.copytree(self.run_dir, run_dir)
@@ -489,6 +522,7 @@ class Scoring(Fixture):
         self.assertEqual(set(map(tuple, self.scripted.tools)), {("search_memory", "list_memories")})
 
     def test_an_asker_is_never_shown_what_its_chain_cannot_read(self):
+        self.assertGreater(len(stored(self.home("ana"))), 10)  # a search cannot return a whole home
         q = "What is the core team's internal Wren target?"
         self.assertIn("2026-05-11", self.scripted.seen[("ana", q)])
         self.assertNotIn("2026-05-11", self.scripted.seen[("ben", q)])
@@ -534,6 +568,16 @@ class Prerequisites(unittest.TestCase):
                 mock.patch.object(seeder, "SOURCE_SHA256", seeder.source_digest(self.tmp)):
             self.assertIsNone(seeder.check_prerequisites(sys.executable, self.tmp))
 
+    def test_the_interpreter_is_asked_without_the_callers_environment(self):
+        wrapper, seen = os.path.join(self.tmp, "python"), os.path.join(self.tmp, "seen")
+        with open(wrapper, "w") as f:
+            f.write("#!/bin/sh\nenv > '%s'\nexec '%s' \"$@\"\n" % (seen, sys.executable))
+        os.chmod(wrapper, 0o755)
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "the-callers-key"}):
+            seeder.package_versions(wrapper)
+        with open(seen) as f:
+            self.assertNotIn("the-callers-key", f.read())
+
     def test_versions_are_read_from_the_interpreter(self):
         with mock.patch.object(seeder, "PACKAGES", {"no-such-package-of-any-kind": "1"}):
             self.assertEqual(seeder.package_versions(sys.executable), {"no-such-package-of-any-kind": None})
@@ -550,10 +594,10 @@ class Prerequisites(unittest.TestCase):
     def test_a_run_without_them_stops_before_any_model_call(self):
         run_dir = os.path.join(self.tmp, "run")
         write_run_dir(run_dir)
-        with mock.patch.object(agent, "_post", side_effect=AssertionError("a model was called")) as post:
-            with self.assertRaisesRegex(seeder.OpenMemoryError, "om_python"):
-                run_questions(run_dir, QUESTIONS[:1])
-            post.assert_not_called()
+        post = mock.Mock(side_effect=AssertionError("a model was called"))
+        with self.assertRaisesRegex(seeder.OpenMemoryError, "om_python"):
+            run_questions(run_dir, QUESTIONS[:1], post)
+        post.assert_not_called()
 
     def test_the_seeder_stops_with_the_reason_and_writes_nothing(self):
         run_dir = os.path.join(self.tmp, "run")
@@ -580,8 +624,8 @@ class RealServer(unittest.TestCase):
             os.symlink(os.path.abspath(os.environ["OPENMEMORY_MODELS"]), os.path.join(run_dir, "openmemory-models"))
         with contextlib.redirect_stdout(io.StringIO()):
             summary = seeder.seed(run_dir, PYTHON, SOURCE)
-        self.assertEqual((summary["homes"], summary["memories"], summary["writes"]), (4, 21, 9))
-        self.assertEqual(summary["categorisations_stubbed"], 9)
+        self.assertEqual((summary["homes"], summary["memories"], summary["writes"]), (4, 57, 21))
+        self.assertEqual(summary["categorisations_stubbed"], 21)
         rows, scripted = run_questions(run_dir)
         self.assertEqual(dict((i, r["exact"]) for i, r in rows.items()), EXACT)
         self.assertEqual(set(map(tuple, scripted.tools)), {("search_memory", "list_memories")})

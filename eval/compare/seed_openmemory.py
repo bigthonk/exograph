@@ -12,7 +12,7 @@ this script needs (both may also stand in <run dir>/settings.json):
   om_source   --source   openmemory/api of mem0ai/mem0 at SOURCE_COMMIT
 Both are checked before anything is written. This script itself is standard library only.
 
-No model is called and no key is read. The server gets an environment built here, not the
+No paid model is called and no key is read. The server gets an environment built here, not the
 caller's; memories are stored verbatim (`infer: false`, the tool's own parameter); embeddings
 are local (EMBEDDER, fetched once from its public host at seeding); and OpenAI's address points
 at a stub in this process, because the server asks OpenAI to categorise every new memory and
@@ -23,7 +23,7 @@ Layout in <run dir>:
   openmemory/homes/<key>/   one home per distinct reach (reach.py, the rule Exograph enforces):
                             openmemory.db (SQLite) and qdrant/ (Qdrant's embedded store), with
                             only what that reach may read
-  openmemory/homes.json     written last: {"homes": {key: {vaults, memories}}, versions, digests}
+  openmemory/homes.json     written last: {"homes": {key: {vaults, memories, sha256}}, versions}
   openmemory/seed-log.json, seed-summary.json
 --reset deletes <run dir>/openmemory/ (and nothing else) before seeding.
 
@@ -84,10 +84,17 @@ def package_versions(python):
     """{package: version or None} of PACKAGES in that interpreter."""
     code = ("import importlib.metadata as m, json, sys\nout = {}\nfor p in sys.argv[1:]:\n"
             "    try: out[p] = m.version(p)\n    except m.PackageNotFoundError: out[p] = None\nprint(json.dumps(out))")
-    r = subprocess.run([python, "-I", "-c", code] + sorted(PACKAGES), capture_output=True, text=True, timeout=120)
+    r = subprocess.run([python, "-I", "-c", code] + sorted(PACKAGES), env={"PATH": PATH, "LANG": "C.UTF-8"},
+                       capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
         raise OpenMemoryError("%s does not run: %s" % (python, r.stderr.strip()[-300:]))
     return json.loads(r.stdout)
+
+
+def absolute(path):
+    """The server runs in its home, so its paths cannot be relative to ours. Links are kept: a
+    virtual environment's interpreter is one."""
+    return os.path.abspath(path) if path else path
 
 
 def check_prerequisites(python, source):
@@ -319,6 +326,20 @@ def writes_for(model, vaults):
     return out + [(e["id"], e["by"], memory_text(e, by_id)) for e in model["events"] if e["vault"] in vaults]
 
 
+def home_digest(home):
+    """One digest over every file of a stopped home, its server's log aside."""
+    h = hashlib.sha256()
+    for d, dirs, files in os.walk(home):
+        dirs.sort()
+        for n in sorted(files):
+            path = os.path.join(d, n)
+            name = os.path.relpath(path, home).replace(os.sep, "/")
+            if name != "server.log":
+                with open(path, "rb") as f:
+                    h.update(("%s %s\n" % (hashlib.sha256(f.read()).hexdigest(), name)).encode())
+    return h.hexdigest()
+
+
 def org_digest(model):
     return hashlib.sha256(json.dumps(model, sort_keys=True).encode()).hexdigest()
 
@@ -359,6 +380,7 @@ def fetch_model(python, models):
 
 
 def seed(run_dir, python, source, jobs=4, reset=False):
+    python, source = absolute(python), absolute(source)
     check_prerequisites(python, source)
     with open(os.path.join(run_dir, "org.json")) as f:
         model = json.load(f)
@@ -405,7 +427,8 @@ def seed(run_dir, python, source, jobs=4, reset=False):
     summary = {"events": len(model["events"]), "homes": len(homes), "memories": sum(memories.values()), "writes": sum(len(x) for x in logs.values()),
                "categorisations_stubbed": stub.asked, "model_seconds": round(t1 - t0, 1), "write_seconds": round(time.time() - t1, 1)}
     done = {"source_commit": SOURCE_COMMIT, "packages": PACKAGES, "embedder": EMBEDDER, "org_sha256": org_digest(model),
-            "homes": dict((k, {"vaults": homes[k], "memories": memories[k]}) for k in sorted(homes))}
+            "homes": dict((k, {"vaults": homes[k], "memories": memories[k],
+                                      "sha256": home_digest(os.path.join(root, "homes", k))}) for k in sorted(homes))}
     for name, value in (("seed-log.json", logs), ("seed-summary.json", summary), ("homes.json", done)):
         with open(os.path.join(root, name), "w") as f:
             json.dump(value, f, indent=1)

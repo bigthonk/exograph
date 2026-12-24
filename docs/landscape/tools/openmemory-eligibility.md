@@ -34,7 +34,7 @@ from it, and stores it in a vector store, Qdrant by default.
 | Storage beside the vectors | SQLite: users, client apps, memory states, categories, an access log | The library keeps a history database; the server uses PostgreSQL |
 | Accounts | None. The [URL names the user][mcp-http] and the client app | The server has logins and API keys, on by default |
 | Search over MCP | [The ten nearest vectors][mcp-search], read straight from the vector store, past the library's own search | The library's `search` |
-| Models it calls | The library's, and [one OpenAI call per new memory][categories] to categorise it, whatever model is configured | The library's |
+| Models it calls | The library's, and [an OpenAI call for each new memory][categories] to categorise it, tried up to three times, whatever model is configured | The library's |
 | `mem0ai` version | 1.x only (below) | Current: 2.2.1 |
 
 **So the two must not be counted as two independent systems.** A score for OpenMemory is a
@@ -76,7 +76,7 @@ Apache-2.0: run and described here, and none of its code is copied.
 
 ## Preparing a run
 
-It needs Python 3.12 and git, no Docker, no model key and no OpenAI account. The commands
+It needs Python 3.12 and git, no Docker, no key and no account. The commands
 make two folders, `om-src` and `om-venv`; keep them outside this repository.
 
 ```sh
@@ -106,7 +106,9 @@ python3 eval/compare/seed_openmemory.py <run dir>
 The seeder and the adapter refuse to start, and say what is missing, when the source is not
 that commit's or one of the four pinned packages has another version. The adapter also stops
 the run before a question's first model call when nothing is seeded, when the homes belong to
-another `org.json`, or when the server does not read back what was written.
+another `org.json`, when a home is not byte for byte as it was seeded (its
+server log aside, which is not used), or when the server
+does not read back what was written.
 
 The tests need none of this. To run them against the real server as well, name it:
 
@@ -165,7 +167,7 @@ Things to know when reading a score:
 
 | Part | Estimate |
 |---|---|
-| Software, embeddings, seeding | $0. No model is called. 922 writes for set 2, a few minutes on a busy machine |
+| Software, embeddings, seeding | $0. No paid API is called; the embedding model runs locally. 922 writes for set 2, a few minutes on a busy machine |
 | The scoring agent, one run of the 199 questions | About $12 to $14, **an estimate and not a measurement** |
 | OpenMemory's own model calls, as set up here | None. Its request to categorise each memory is answered by a stub in the seeder with "no categories"; no MCP tool shows categories |
 | OpenMemory with its defaults | Unknown. At least three paid OpenAI requests per memory: fact extraction, embedding and categorisation. And one embedding per search |

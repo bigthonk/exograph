@@ -12,8 +12,9 @@ it says nothing about OpenMemory.
 
 Each question gets its own server on a throwaway copy of that store, deleted when the question
 ends, because reading changes OpenMemory's state (it logs every access). Before the agent sees
-a tool, the copy must hold the number of memories that were seeded and both tools must answer;
-otherwise the run stops there, before the question's first model call.
+a tool, the copy (which leaves out the server's log) must be, byte for byte, what was seeded for that
+reach, and both tools must answer from it; otherwise the run stops there, before the question's
+first model call.
 
 The agent gets the read tools as the server lists them, `search_memory` (the ten nearest
 memories) and `list_memories` (at most a hundred), and not the ones that write: the questions
@@ -26,8 +27,8 @@ Settings (run dir settings.json), both needed:
 """
 import json, os, shutil, tempfile
 import reach
-from seed_openmemory import (EMBEDDER, PACKAGES, SOURCE_COMMIT, OpenMemoryError, Server, chain_of, check_prerequisites,
-                             org_digest, reach_key)
+from seed_openmemory import (EMBEDDER, PACKAGES, SOURCE_COMMIT, OpenMemoryError, Server, absolute, chain_of, check_prerequisites,
+                             home_digest, org_digest, reach_key)
 
 SYSTEM_NAME = "openmemory"
 
@@ -38,25 +39,30 @@ class OpenMemory:
 
     def __init__(self, user, cfg):
         self.user, self.server, self.dir = user, None, None
-        python, source, run_dir = cfg.get("om_python"), cfg.get("om_source"), os.path.abspath(cfg["run_dir"])
+        python, source, run_dir = absolute(cfg.get("om_python")), absolute(cfg.get("om_source")), os.path.abspath(cfg["run_dir"])
         check_prerequisites(python, source)
-        key, memories = self._home(run_dir, user, cfg.get("acting_for"))
+        key, built = self._home(run_dir, user, cfg.get("acting_for"))
         try:
             self.dir = tempfile.mkdtemp(prefix="openmemory-question-")
             home = os.path.join(self.dir, "home")
             shutil.copytree(os.path.join(run_dir, "openmemory", "homes", key), home, ignore=shutil.ignore_patterns("server.log"))
+            if home_digest(home) != built.get("sha256"):
+                raise OpenMemoryError("the home %s is not as it was seeded: run seed_openmemory.py --reset" % key)
             self.server = Server(python, source, home, os.path.join(run_dir, "openmemory-models"))
-            names = set(t["name"] for t in self.server.rpc(user, "tools/list", {})["tools"])
+            listed = self.server.rpc(user, "tools/list", {})["tools"]
+            names = set(t["name"] for t in listed)
             if names != set(self.KEEP + self.HIDE):
                 raise OpenMemoryError("the server lists other tools: %s" % ", ".join(sorted(names)))
-            self.server.check_reads(user, memories)
+            self._tools = [{"name": t["name"], "description": t.get("description", ""), "input_schema": t["inputSchema"]}
+                           for t in listed if t["name"] in self.KEEP]
+            self.server.check_reads(user, built["memories"])
         except BaseException:
             self.close()
             raise
 
     @staticmethod
     def _home(run_dir, user, acting_for):
-        """The key of the asking chain's home and how many memories it was seeded with."""
+        """The key of the asking chain's home and what homes.json says of it."""
         path = os.path.join(run_dir, "openmemory", "homes.json")
         if not os.path.exists(path):
             raise OpenMemoryError("nothing is seeded in the run directory: run seed_openmemory.py")
@@ -73,11 +79,10 @@ class OpenMemory:
         home = built["homes"].get(reach_key(vaults))
         if home is None or home["vaults"] != vaults:
             raise OpenMemoryError("no home was built for %s: run seed_openmemory.py --reset" % " > ".join(chain))
-        return reach_key(vaults), home["memories"]
+        return reach_key(vaults), home
 
     def tools(self):
-        return [{"name": t["name"], "description": t.get("description", ""), "input_schema": t["inputSchema"]}
-                for t in self.server.rpc(self.user, "tools/list", {})["tools"] if t["name"] in self.KEEP]
+        return self._tools
 
     def call(self, name, args):
         if name not in self.KEEP:
