@@ -16,7 +16,7 @@ import {
   syncWithRepositories,
   tempRoot,
 } from './support/exograph.ts';
-import { KNOWN, TIDEPOOL, addRepository, manyFiles } from './support/tidepool.ts';
+import { KNOWN, TIDEPOOL, addRepository, manyFiles, updateReadme } from './support/tidepool.ts';
 import { expect, expectAccessible, newContext, open, recordApi, test } from './support/test.ts';
 import { CONFIG, writeFixtureRoot } from './support/vaults.ts';
 
@@ -92,8 +92,13 @@ async function comesBackTo(page: Page, what: Locator) {
 }
 
 test('Search opens a code result at the matching line', async ({ page }) => {
-  await serving(bareRoot('search-code', addRepository), [ALICE], async (alice) => {
-    await open(page, alice, '/search?q=made&scope=code');
+  let commit = '';
+  const root = bareRoot('search-code', (at) => {
+    commit = addRepository(at);
+    updateReadme(at, '# Tidepool\n\nA different shop.\n');
+  });
+  await serving(root, [ALICE], async (alice) => {
+    await open(page, alice, `/search?q=made&scope=code&as_of=${commit}`);
     await page.getByRole('link', { name: /README\.md/ }).click();
     const reader = page.getByRole('complementary', { name: 'Code reader' });
     await expect(reader.locator('pre')).toHaveText('3 A made-up shop.');
