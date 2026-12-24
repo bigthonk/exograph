@@ -2,12 +2,13 @@
 
 The **plain agent** was the strongest alternative overall on our 199 questions.
 It used the fewest input tokens per exact answer. Exograph also answered questions
-the agent had no records for, such as what a writer had read before making a decision.
+about what a writer had read before making a decision. The agent had no record of those reads.
 
 We wrote the questions for the problems we built Exograph to solve. The Exograph row
 is the **December 18, 2026 source build** [`6bc1419`](https://github.com/bigthonk/exograph/commit/6bc1419)
-of the original Rust implementation, after release 0.1.0. Neither the Cargo rewrite
-nor native Rattle was measured. The other rows come from December 4–6, 2026.
+of the original Rust implementation, after release 0.1.0. We didn't measure the
+release itself or either [Rattle rewrite](RATTLE.md) (the portable Rust workspace
+built with Cargo and the native Rattle code). The other rows come from December 4–6, 2026.
 
 ## All 11 systems
 
@@ -34,7 +35,7 @@ by its exact answers and rounded to the nearest token.
 
 The December 18 build used **2.93 times** the plain agent's input tokens per exact answer.
 
-The December 6 Exograph run scored 198/199. Its build commit was not recorded.
+The final December 6 Exograph run scored 198/199. Its build commit was not recorded.
 
 Basic Memory matched 44/44 answers on changes over time. Sourcebot matched 34/34 on git history.
 
@@ -79,14 +80,18 @@ Basic Memory matched 44/44 answers on changes over time. Sourcebot matched 34/34
   authors and dates, but no record of what each writer had read (the read-set).
   It saw every note without the access rules. On each access miss it supplied a
   fact the asker should not see.
-- **Specialists faced questions outside their coverage.** The
-  [Basic Memory adapter](../eval/compare/system_basic_memory.py)
-  limited each asker's view to the permitted projects and had no repositories
-  mounted. Its results on access and time can get lost in a total that also counts
-  code and history. The code tools had the opposite problem. Sourcebot,
-  codebase-memory-mcp and Zoekt earned all their access and time points by
-  abstaining. Compare the groups that matter for your work.
-- **A correct refusal can also be a failed lookup.** The answer key expects
+- **Missing data affects the totals.** As the [setup notes](landscape/matrix.md#set-up-handicaps)
+  explain, none of the nine other adapters supplied a record of reads. The Cognee
+  and PipesHub setups supplied code without git history. Basic Memory, Graphiti,
+  Krimto and mcp-memory-service had neither the code corpus nor its git history.
+  A zero in those groups tells us little about retrieval.
+- **The harness sometimes controlled access.** The
+  [Basic Memory adapter](../eval/compare/system_basic_memory.py) mounted only
+  permitted projects. The [Graphiti adapter](../eval/compare/system_graphiti.py)
+  chose the groups each asker could read. These results include the effect of
+  that filtering.
+- **A correct refusal can also be a failed lookup.** Sourcebot, codebase-memory-mcp
+  and Zoekt earned all their access and time points by abstaining. The answer key expects
   `NOT_AVAILABLE` for 18 access questions and twice when asking about a date before
   a fact was recorded. Matching that answer alone cannot establish that a system
   enforced a permission.
@@ -116,7 +121,8 @@ price of running a system.
   kept 57 rows from an earlier sample. Some rows use an earlier asker name or
   prompt wording. Cognee combines 150 answers reconstructed from a log with 49
   from a resumed run. The reconstructed rows lack final messages and separate
-  cached-token counts. The [December 6 Exograph file](../eval/compare/results/2026-12-06/exograph2.json)
+  cached-token counts. After an [earlier full run](../eval/compare/results/2026-12-06/exograph2-wave3.json),
+  the [final December 6 Exograph run](../eval/compare/results/2026-12-06/exograph2.json)
   missed g041 on a direct write. The two later chain-only reruns used revised
   wording and do not replace that answer.
 - [December 18 files and build details](../eval/compare/results/2026-12-18/README.md).
@@ -125,8 +131,9 @@ price of running a system.
   same questions. The plain agent's file is a copy. The [token gate](EVAL.md#token-gate)
   checks the ratio against the plain agent using these archived results.
 
-Each system contributes **one scored answer per question**. We fixed issues found
-on this set before measuring it. These runs tell us neither how scores vary between
+Each system contributes **one scored answer per question**. We fixed Exograph and
+answer-key issues found on this set before the full runs, so some tuning to these
+questions is likely. These runs tell us neither how scores vary between
 attempts nor how well they generalise to other organisations or larger repositories.
 
 ## Reproduce the tables offline

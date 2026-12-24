@@ -10,7 +10,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 EARLY = "2026-12-06"
 LATE = "2026-12-18"
-# Select one full file per system. The archives also hold controls and partial reruns.
+# Select one full file per system. The archives also hold earlier builds and partial reruns.
 SYSTEMS = {
     "exograph2": "Exograph",
     "baseline": "Plain agent",
@@ -95,14 +95,14 @@ def pages():
         categories[name] = {group: f"{e}/{n}" for group, e, n, _ in report.groups(rows)}
 
     old = report.total(runs[EARLY, "exograph2"])
-    earlier = (f'The December 6 Exograph run scored {old["exact"]}/{old["questions"]}. '
+    earlier = (f'The final December 6 Exograph run scored {old["exact"]}/{old["questions"]}. '
                'Its build commit was not recorded.')
     examples = (f'Basic Memory matched {categories["basic-memory"]["time"]} answers on changes over time. '
                 f'Sourcebot matched {categories["sourcebot"]["history"]} on git history.')
     headers = ["System", "Exact", "Tokens"]
     readme = table(headers, compact) + "\n\n" + earlier + "\n" + examples
 
-    html = ['  <table>', '    <caption>Agent input tokens per exact answer</caption>',
+    html = ['  <table>', '    <caption>Exact answers and agent input tokens per exact answer</caption>',
             '    <thead><tr>' + ''.join(f'<th scope="col">{h}</th>' for h in headers) + '</tr></thead>',
             '    <tbody>']
     for label, score, tokens in compact:

@@ -1,10 +1,12 @@
 # Comparison set 2: the result files of 2026-12-06
 
-The result files behind the table in the README ("How well it works") and the set-2
-tables of `docs/landscape/matrix.md`: eleven systems on the 199 questions of comparison
-set 2, as `run.py` wrote them. Every row holds the question id and class, who asked, the
-expected answer (`want`), the answer given (`given`), the final message (`text`), the
-score, the tool calls with their arguments, the token counts and the seconds.
+These files cover eleven systems on the 199 questions of comparison set 2.
+The README, website and [benchmark guide](../../../../docs/BENCHMARKS.md) use the
+[December 18 build](../2026-12-18/) for Exograph and this archive for the other
+ten systems. Each row holds the question id and class, who asked, the expected
+answer (`want`), the answer given (`given`), the score, token totals and seconds.
+All but the reconstructed Cognee rows also hold the final message (`text`) and
+the tool calls with their arguments.
 
 All timestamps are UTC, from each file's `when`, which `run.py` sets when it writes the
 file. Model `claude-opus-5-5`, effort `low`, in every file.
@@ -14,10 +16,11 @@ file. Model `claude-opus-5-5`, effort `low`, in every file.
 No model, no network, Python standard library only. From the repository root:
 
 ```sh
-# Every row of the README table and of the matrix's set-2 tables: exact answers, input
-# tokens per exact answer, the six question groups, the NOT_AVAILABLE answers. --check
-# scores every stored answer again with score.py against questions.json.
+# Recompute exact answers, input tokens per exact answer, the six question groups
+# and correct abstentions. Check both archives and the three published comparisons.
 python3 eval/compare/report.py eval/compare/results/2026-12-06 --check
+python3 eval/compare/report.py eval/compare/results/2026-12-18 --check
+python3 eval/compare/publish.py
 
 # The token gate: Exograph against the plain agent. Printed "ratio 3.12, limit 3.50: pass"
 # when the limit was 3.5; since 2026-12-18 the limit is 3.15 (../2026-12-18).
