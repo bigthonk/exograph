@@ -24,6 +24,8 @@ export function readOpened(params: URLSearchParams): Opened | null {
   const commit = params.get('commit');
   if (!repo || !commit) return null;
   const path = params.get('file');
+  // Without its file it would be the whole commit.
+  if (!path && ['file', 'lines', 'symbol'].some((part) => params.has(part))) return null;
   const told = params.get('in');
   const scope = told === 'code' || told === 'commits' || told === 'diffs' ? told : null;
   if (!path) return { loc: { repo, commit }, scope: scope ?? 'commits' };

@@ -6,6 +6,7 @@
 import type { ApiClient } from '../api/client';
 import type { Hit } from '../api/generated';
 import { isNoteLoc } from './loc';
+import { locKey } from './opened';
 
 /** Which hit of a list, so that it can be found in the list read next. */
 export interface HitMark {
@@ -29,8 +30,8 @@ export interface Place {
   fromField: boolean;
   /** How far the view was scrolled. */
   scroll: number;
-  /** Where the reader, if it had the focus, or else the selected result began. */
-  from: number;
+  /** Where the reader, if it had the focus, or else the selected result, if any, began. */
+  from: number | null;
 }
 
 /** Entries kept, the latest ones: a query as it is typed takes several. */
@@ -78,6 +79,13 @@ function hitPlace(hit: Hit): string {
   return JSON.stringify([hit.scope, loc.repo, loc.commit]);
 }
 
+/** The whole location, whatever order its parts came in. */
+function exactly({ loc }: Hit): string {
+  return isNoteLoc(loc)
+    ? JSON.stringify([loc.vault, loc.note, loc.checksum, loc.line_id ?? null, loc.lines ?? null])
+    : locKey(loc);
+}
+
 export function markOf(hits: readonly Hit[], index: number): HitMark | null {
   const hit = hits[index];
   if (!hit) return null;
@@ -85,7 +93,7 @@ export function markOf(hits: readonly Hit[], index: number): HitMark | null {
   return {
     index,
     place,
-    exact: JSON.stringify(hit.loc),
+    exact: exactly(hit),
     nth: hits.slice(0, index).filter((other) => hitPlace(other) === place).length,
   };
 }
@@ -96,8 +104,8 @@ export function markOf(hits: readonly Hit[], index: number): HitMark | null {
  * hits of that place. A hit that is gone leaves its index.
  */
 export function findMark(mark: HitMark, hits: readonly Hit[]): number {
-  const there = hits.flatMap((hit, at) => (hitPlace(hit) === mark.place ? [at] : []));
-  const unchanged = there.filter((at) => JSON.stringify(hits[at]?.loc) === mark.exact);
-  if (unchanged.length === 1) return unchanged[0] ?? mark.index;
-  return there[Math.min(mark.nth, there.length - 1)] ?? mark.index;
+  const there = hits.flatMap((hit, at) => (hitPlace(hit) === mark.place ? [{ hit, at }] : []));
+  const unchanged = there.filter(({ hit }) => exactly(hit) === mark.exact);
+  const found = unchanged.length === 1 ? unchanged[0] : there[Math.min(mark.nth, there.length - 1)];
+  return found?.at ?? mark.index;
 }

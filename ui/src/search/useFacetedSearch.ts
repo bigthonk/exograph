@@ -49,6 +49,7 @@ interface Acc {
 
 interface Settled {
   key: string;
+  visit: number;
   acc: Acc;
   error: ApiError | undefined;
 }
@@ -215,7 +216,7 @@ export function useFacetedSearch(
     }).then(
       (acc) => {
         if (controller.signal.aborted) return;
-        setSettled({ key: request, acc, error: undefined });
+        setSettled({ key: request, visit, acc, error: undefined });
       },
       (cause: unknown) => {
         if (controller.signal.aborted) return;
@@ -223,7 +224,7 @@ export function useFacetedSearch(
         const apiError = asApiError(cause);
         if (apiError.code === 'cursor_expired') {
           if (restartedRef.current) {
-            setSettled({ key: request, acc: asFarAsRead(read), error: apiError });
+            setSettled({ key: request, visit, acc: asFarAsRead(read), error: apiError });
             return;
           }
           restartedRef.current = true;
@@ -231,13 +232,13 @@ export function useFacetedSearch(
           setGeneration((g) => g + 1);
           return;
         }
-        setSettled({ key: request, acc: asFarAsRead(read), error: apiError });
+        setSettled({ key: request, visit, acc: asFarAsRead(read), error: apiError });
       },
     );
     return () => {
       controller.abort();
     };
-  }, [api, pages, request, state]);
+  }, [api, pages, request, state, visit]);
 
   const reload = useCallback(() => {
     restartedRef.current = false;
@@ -263,7 +264,7 @@ export function useFacetedSearch(
       (acc) => {
         over();
         if (controller.signal.aborted || requestRef.current !== started) return;
-        setSettled({ key: started, acc, error: undefined });
+        setSettled({ key: started, visit, acc, error: undefined });
       },
       (cause: unknown) => {
         over();
@@ -272,7 +273,7 @@ export function useFacetedSearch(
         const apiError = asApiError(cause);
         if (apiError.code === 'cursor_expired') {
           if (restartedRef.current) {
-            setSettled({ key: started, acc: current, error: apiError });
+            setSettled({ key: started, visit, acc: current, error: apiError });
             return;
           }
           restartedRef.current = true;
@@ -280,10 +281,10 @@ export function useFacetedSearch(
           setGeneration((g) => g + 1);
           return;
         }
-        setSettled({ key: started, acc: current, error: apiError });
+        setSettled({ key: started, visit, acc: current, error: apiError });
       },
     );
-  }, [api, request, settled, state]);
+  }, [api, request, settled, state, visit]);
 
   const refresh = useCallback(() => {
     if (request === null || state === null) return;
@@ -307,7 +308,7 @@ export function useFacetedSearch(
         // may have added to them, or failed.
         setSettled((prev) =>
           prev?.key === started && prev.acc === shown && prev.error === undefined
-            ? { key: started, acc, error: undefined }
+            ? { key: started, visit, acc, error: undefined }
             : prev,
         );
         setRefreshes((n) => n + 1);
@@ -318,7 +319,7 @@ export function useFacetedSearch(
         if (!controller.signal.aborted) quietFailure(cause);
       },
     );
-  }, [api, request, settled, state]);
+  }, [api, request, settled, state, visit]);
 
   if (request === null) {
     return {
@@ -337,10 +338,13 @@ export function useFacetedSearch(
     };
   }
   const current = settled?.key === request ? settled : null;
+  // As a query is typed its last results stay until the next. Those of another entry of the
+  // history do not: they are none of this one's.
+  const shown = settled?.visit === visit ? settled.acc : EMPTY_ACC;
   return {
-    hits: current ? current.acc.hits : (settled?.acc.hits ?? EMPTY_ACC.hits),
-    scanned: current ? current.acc.scanned : (settled?.acc.scanned ?? 0),
-    result: current ? current.acc.result : settled?.acc.result,
+    hits: shown.hits,
+    scanned: shown.scanned,
+    result: shown.result,
     error: current?.error,
     loading: current === null,
     restarted,

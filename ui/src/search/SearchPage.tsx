@@ -130,7 +130,8 @@ export default function SearchPage() {
       setOpenings(0);
       setFromField(next?.place?.fromField ?? false);
     }
-  } else if (!landed && !search.loading && !search.error) {
+  } else if (!landed && !search.loading && !(search.error && arrival?.place)) {
+    // A reader that came with the address has nothing to wait for when the search fails.
     setLanded(true);
     const mark = arrival?.place?.selected;
     const at = mark ? findMark(mark, hits) : opened ? indexOfOpened(opened, hits) : 0;
@@ -384,7 +385,13 @@ export default function SearchPage() {
       {hits.length > 0 ? (
         <ul id={listId} aria-label="Search results" className="mt-3 flex flex-col gap-2">
           {hits.map((hit, index) => (
-            <li key={hitKey(hit, index)}>
+            <li
+              key={hitKey(hit, index)}
+              // The result that has the focus is the one selected.
+              onFocus={() => {
+                setCursor(index);
+              }}
+            >
               <HitRow
                 hit={hit}
                 query={state.q}

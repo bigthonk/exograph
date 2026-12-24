@@ -558,6 +558,55 @@ describe('Back to a search', () => {
     expect(main().scrollTop).toBe(40);
   });
 
+  it('shows none of the results of another entry while its own are on their way', async () => {
+    const client = searching((query, cursor) =>
+      query === 'window' ? twoPages(note)(query, cursor) : page(range(50, 55).map(note)),
+    );
+    const router = renderApp(client, '/search?q=window');
+    await hits(20);
+    await act(() => router.navigate('/search?q=door'));
+    await hits(5);
+    let answer: () => void = () => undefined;
+    client.finds(
+      () =>
+        new Promise((resolve) => {
+          answer = () => {
+            resolve(twoPages(note)('window', undefined));
+          };
+        }),
+    );
+    await back(router);
+    expect(screen.getByText('Searching')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Search results' })).toBeNull();
+    answer();
+    await hits(20);
+  });
+
+  it('returns to the result that had the focus, by Tab as well', async () => {
+    const client = searching(twoPages(note));
+    const { user, router } = await leftAt25(client);
+    await back(router);
+    await hits(30);
+    await user.tab();
+    expect(chosen()).toBe(26);
+    await act(() => router.navigate(1));
+    await back(router);
+    await hits(30);
+    expect(row(26)).toHaveFocus();
+    expect(chosen()).toBe(26);
+  });
+
+  it('stays at the top when a search that found nothing now finds something', async () => {
+    const client = searching(() => page([]));
+    const router = renderApp(client, '/search?q=window');
+    await screen.findByText('No hits for window.');
+    await act(() => router.navigate('/status'));
+    client.finds(twoPages(note));
+    await back(router);
+    await hits(20);
+    expect(main().scrollTop).toBe(0);
+  });
+
   it('opens the same search afresh when it is made again', async () => {
     const client = searching(twoPages(note));
     const { router } = await leftAt25(client);
@@ -743,6 +792,39 @@ describe('the code reader and the address', () => {
     expect(into.mock.contexts).toContain(reader());
     expect(chosen()).toBe(3);
     expect(searches(client)).toBe(1);
+  });
+
+  it('is gone to from a link also when the search fails', async () => {
+    const client = searching(() => new ApiError(503, 'not_indexed', 'Starting.'));
+    renderApp(
+      client,
+      '/search?q=window&repo=payments&file=src%2Fpart-3.rs&commit=3c9d0e1f2a&lines=1-1',
+    );
+    await screen.findByRole('alert');
+    await waitFor(() => {
+      expect(reader()).toHaveFocus();
+    });
+  });
+
+  it('keeps the place when the reader is closed before all the results are there', async () => {
+    const client = searching(twoPages(code));
+    const { user, router, citing } = await reading(client);
+    await user.click(citing);
+    client.finds((_, cursor) =>
+      cursor
+        ? new ApiError(503, 'not_indexed', 'Starting.')
+        : page([...range(0, 19), 22].map(code), 'c1'),
+    );
+    await back(router);
+    await screen.findByRole('alert');
+    await user.click(within(reader()).getByRole('button', { name: 'Close' }));
+    expect(router.state.location.search).toBe('?q=window&scope=code');
+    await act(() => router.navigate(1));
+    client.finds(twoPages(code));
+    await back(router);
+    await hits(30);
+    expect(chosen()).toBe(22);
+    expect(main().scrollTop).toBe(3500);
   });
 
   it('stays open while the query is typed on, and closes with a facet', async () => {

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 
-import { SearchMemory, type Place } from './memory';
+import type { Hit } from '../api/generated';
+import { SearchMemory, findMark, markOf, type Place } from './memory';
 
 const place = (scroll: number): Place => ({
   pages: 1,
@@ -19,4 +20,14 @@ it('lets the entry go that was kept longest ago', () => {
   expect(memory.placeOf('entry 1')).toBeNull();
   expect(memory.placeOf('entry 0')?.scroll).toBe(1000);
   expect(memory.placeOf('entry 2')?.scroll).toBe(2);
+});
+
+it('knows a hit by its location, whatever order the parts of that come in', () => {
+  const line = (n: number, turned: boolean): Hit => {
+    const at = { lines: [n, n] as [number, number], symbol: 'window' };
+    const file = { repo: 'payments', path: 'a.rs', commit: '3c9d' };
+    return { scope: 'code', score: 1, loc: turned ? { ...at, ...file } : { ...file, ...at } };
+  };
+  const mark = markOf([line(1, false), line(2, false)], 1);
+  expect(mark && findMark(mark, [line(2, true), line(1, true)])).toBe(0);
 });

@@ -50,7 +50,11 @@ export function usePlace(view: View): {
     const main = document.getElementById('main');
     const pane = view.pane.current;
     // A reader without its pane is one being closed: the focus it gives back is no choice.
-    if (!main || !shown || pending.current || (reading && !pane)) return;
+    if (!main || (reading && !pane)) return;
+    // Not all there yet, or not at all: what was left is still what there is to go back to,
+    // also when the page has written another entry over the one gone back to.
+    if (!landed && arrival?.place) memoryOf(api).keep(entry, arrival.place);
+    if (!shown || pending.current) return;
     const result = document.getElementById(row);
     const active = document.activeElement;
     const focus = pane?.contains(active)
@@ -63,7 +67,7 @@ export function usePlace(view: View): {
       ...shown,
       focus,
       scroll: main.scrollTop,
-      from: from ? startOf(from, main) : 0,
+      from: from ? startOf(from, main) : null,
     });
   };
 
@@ -77,7 +81,8 @@ export function usePlace(view: View): {
       // Measured from the same thing as when it was left: what is above it may have changed.
       const from = place.focus === 'reader' ? pane : result;
       if (place.focus) from?.focus({ preventScroll: true });
-      main.scrollTop = place.scroll + (from ? startOf(from, main) - place.from : 0);
+      const moved = from && place.from !== null ? startOf(from, main) - place.from : 0;
+      main.scrollTop = place.scroll + moved;
     } else {
       pane?.focus({ preventScroll: true });
       pane?.scrollIntoView({ block: 'start' });

@@ -1004,7 +1004,7 @@ again, scrolled to it. Opening one makes no entry of its own in the history:
 Back leaves the search. Typing on in the field keeps the reader open; a facet
 that changes the search closes it.
 
-Opening a result selects it. Back to a search reads the results again, as many
+Opening a result selects it, and so does moving the focus to it. Back to a search reads the results again, as many
 pages as had been read, and restores the selection, the scroll position and
 the reader. The session keeps the last 200 places, counting each address a
 query passes through as it is typed. The selected

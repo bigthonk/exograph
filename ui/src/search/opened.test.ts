@@ -30,6 +30,9 @@ describe('the open code in the address of Search', () => {
   it.each([
     'repo=payments&file=a.rs&lines=1-2',
     'commit=3c9d&file=a.rs&lines=1-2',
+    'repo=payments&commit=3c9d&file=',
+    'repo=payments&commit=3c9d&lines=4-8',
+    'repo=payments&commit=3c9d&symbol=window',
     ...['', '4', '0-4', '5-4', '-1-4', '1-2-3', 'a-b', '1-9999999999'].map(
       (lines) => `repo=payments&commit=3c9d&file=a.rs&lines=${lines}`,
     ),
