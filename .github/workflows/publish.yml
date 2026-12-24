@@ -60,7 +60,8 @@ jobs:
           path: dist/exograph.rb
           if-no-files-found: error
 
-      # Asked of GitHub, and not of the event, which a run by hand does not have.
+      # A prerelease is one that GitHub marks so, which is asked for since a run by hand has
+      # no release in its event, or one whose tag has a hyphen, as in release.yml.
       - name: Is the formula for the tap, and is there a key
         id: token
         env:
@@ -68,6 +69,7 @@ jobs:
           TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
           prerelease=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)
+          case "$TAG" in *-*) prerelease=true ;; esac
           if [ "$prerelease" != false ]; then
             echo "::notice::$TAG is a prerelease: the formula is in the workflow's artifacts and was not pushed to bigthonk/homebrew-tap"
             echo "push=false" >> "$GITHUB_OUTPUT"
