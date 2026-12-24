@@ -101,11 +101,11 @@ export function markOf(hits: readonly Hit[], index: number): HitMark | null {
 /**
  * Where the marked hit is in `hits`. Several hits can share a place (two in one symbol):
  * the one whose location is unchanged, or else the one that comes as far down among the
- * hits of that place. A hit that is gone leaves its index.
+ * hits of that place. For a hit that is gone, what is now at its index, or the last.
  */
 export function findMark(mark: HitMark, hits: readonly Hit[]): number {
   const there = hits.flatMap((hit, at) => (hitPlace(hit) === mark.place ? [{ hit, at }] : []));
   const unchanged = there.filter(({ hit }) => exactly(hit) === mark.exact);
   const found = unchanged.length === 1 ? unchanged[0] : there[Math.min(mark.nth, there.length - 1)];
-  return found?.at ?? mark.index;
+  return found?.at ?? Math.max(0, Math.min(mark.index, hits.length - 1));
 }

@@ -9,6 +9,7 @@ import { ApiError } from '../api/client';
 import type { Hit, ReadArgs, SearchArgs, SearchResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
+import { publishMemoryChange } from '../live/changes';
 import { fakeClient } from '../test/fixtures';
 import '../test/views';
 import { ThemeProvider } from '../theme/theme';
@@ -314,6 +315,53 @@ describe('Back to a search', () => {
     expect(main().scrollTop).toBe(2100);
   });
 
+  it('returns to the first result too, wherever the focus went in a part of them', async () => {
+    const client = searching(twoPages(note));
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=window');
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await hits(30);
+    await user.click(row(0));
+    client.finds((_, cursor) =>
+      cursor ? new ApiError(503, 'not_indexed', 'Starting.') : page(range(0, 20).map(note), 'c1'),
+    );
+    await back(router);
+    await screen.findByRole('alert');
+    act(() => {
+      row(6).focus();
+    });
+    client.finds(twoPages(note));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await hits(30);
+    expect(chosen()).toBe(0);
+    expect(row(0)).toHaveFocus();
+  });
+
+  it('keeps the selection where it is shown when More follows a shorter list', async () => {
+    const client = searching(twoPages(note));
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=window');
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await hits(30);
+    screen.getByPlaceholderText('Search notes, code and history').focus();
+    await user.keyboard('{ArrowUp}');
+    expect(chosen()).toBe(29);
+    await act(() => router.navigate('/status'));
+    client.finds((_, cursor) =>
+      cursor === 'c2'
+        ? page(range(40, 60).map(note))
+        : cursor
+          ? page(range(5, 10).map(note), 'c2')
+          : page(range(0, 5).map(note), 'c1'),
+    );
+    await back(router);
+    await hits(10);
+    expect(chosen()).toBe(9);
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await hits(30);
+    expect(chosen()).toBe(9);
+  });
+
   it('starts over once, as far as it was, when the listing changes while it is read', async () => {
     const client = searching(twoPages(note));
     const { router } = await leftAt25(client);
@@ -525,6 +573,8 @@ describe('Back to a search', () => {
     fireEvent.change(field, { target: { value: 'windows' } });
     await hits(20);
     expect(searches(client)).toBe(asked + 1);
+    // And from its first result: Enter in the field opens that.
+    expect(chosen()).toBe(0);
     await user.click(row(3));
     await back(router);
     await hits(20);
@@ -613,6 +663,35 @@ describe('Back to a search', () => {
     await act(() => router.navigate('/search?q=window'));
     await hits(20);
     expect(chosen()).toBe(0);
+  });
+});
+
+describe('a refresh of the results', () => {
+  it('leaves the focus on the result selected when another takes its row', async () => {
+    const match = (line: number): Hit => ({
+      ...code(1),
+      loc: { repo: 'payments', path: 'src/a.rs', commit: '3c9d0e1f2a', lines: [line, line] },
+      text: [`line ${String(line)}`],
+    });
+    const client = searching(() => page([match(20), match(40)]));
+    renderApp(client, '/search?q=line&scope=code');
+    await hits(2);
+    act(() => {
+      row(0).focus();
+    });
+    client.finds(() => page([match(10), match(20), match(40)]));
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(
+      () => {
+        expect(rows()).toHaveLength(3);
+      },
+      { timeout: 3000 },
+    );
+    expect(chosen()).toBe(1);
+    expect(row(1)).toHaveTextContent('line 20');
+    expect(row(1)).toHaveFocus();
   });
 });
 
@@ -805,6 +884,32 @@ describe('the code reader and the address', () => {
       expect(reader()).toHaveFocus();
     });
   });
+
+  it.each(['fails again', 'works by then'])(
+    'is put back where it was though the search failed, when that %s',
+    async (then) => {
+      const client = searching(() => new ApiError(503, 'not_indexed', 'Starting.'));
+      const user = userEvent.setup();
+      const router = renderApp(
+        client,
+        '/search?q=window&repo=payments&file=src%2Fpart-3.rs&commit=3c9d0e1f2a&lines=1-1',
+      );
+      const citing = () => screen.findByRole('link', { name: /cites\.md/ });
+      await user.click(await citing());
+      await back(router);
+      await citing();
+      scrollTo(640);
+      await user.click(await citing());
+      const works = then === 'works by then';
+      if (works) client.finds(() => page([code(3)]));
+      await back(router);
+      await citing();
+      expect(reader()).toHaveFocus();
+      // The reader comes after the results there now are.
+      if (works) await hits(1);
+      expect(main().scrollTop).toBe(640 + (works ? ROW : 0));
+    },
+  );
 
   it('keeps the place when the reader is closed before all the results are there', async () => {
     const client = searching(twoPages(code));

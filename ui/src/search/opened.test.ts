@@ -40,6 +40,11 @@ describe('the open code in the address of Search', () => {
     expect(readOpened(new URLSearchParams(address))).toBeNull();
   });
 
+  it('is a commit without a file, whatever scope is named', () => {
+    const params = new URLSearchParams('repo=payments&commit=3c9d0e1f2a&in=code');
+    expect(readOpened(params)).toEqual({ loc: COMMIT, scope: 'commits' });
+  });
+
   it('finds its hit by the scope as well, whatever order the location is in', () => {
     const hit = (scope: Hit['scope'], loc: Hit['loc']): Hit => ({ scope, loc, score: 1 });
     const hits = [

@@ -288,7 +288,9 @@ for (const size of [
       await expect(hits).toHaveCount(20);
       await more.click();
       await expect(hits).toHaveCount(25);
-      await hits.filter({ hasText: cited }).click();
+      const code = hits.filter({ hasText: cited });
+      await code.click();
+      await expect(code).toHaveAttribute('aria-current', 'true');
       const citing = reader.getByRole('link', { name: /parts\.md/ });
       const atlas = reader.getByRole('link', { name: 'Show on the Atlas' });
       for (const [link, there] of [

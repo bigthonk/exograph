@@ -28,7 +28,7 @@ export function readOpened(params: URLSearchParams): Opened | null {
   if (!path && ['file', 'lines', 'symbol'].some((part) => params.has(part))) return null;
   const told = params.get('in');
   const scope = told === 'code' || told === 'commits' || told === 'diffs' ? told : null;
-  if (!path) return { loc: { repo, commit }, scope: scope ?? 'commits' };
+  if (!path) return { loc: { repo, commit }, scope: scope === 'diffs' ? scope : 'commits' };
   const loc: CodeLoc = { repo, path, commit };
   if (params.has('lines')) {
     const lines = linesIn(params.get('lines'));

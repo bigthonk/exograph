@@ -100,6 +100,16 @@ export function usePlace(view: View): {
     latest.current.keep();
   }, []);
 
+  // The result that has the focus is the one selected. A refresh can put another in the
+  // focused row, or move the selection with its own.
+  useLayoutEffect(() => {
+    const result = document.getElementById(row);
+    const active = document.activeElement;
+    if (result && result !== active && result.closest('ul')?.contains(active)) {
+      result.focus({ preventScroll: true });
+    }
+  }, [row, shown]);
+
   useLayoutEffect(() => {
     pending.current = arrival;
   }, [arrival]);

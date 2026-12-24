@@ -80,7 +80,7 @@ export default function SearchPage() {
   const pane = useRef<HTMLElement>(null);
   const listId = useId();
   const searching = hasSearch(state) && state.q.trim().length > 0;
-  const search = useFacetedSearch(searching ? state : null, arrival?.place?.pages ?? null, visit);
+  const search = useFacetedSearch(searching ? state : null, arrival?.place?.pages || null, visit);
   const hits = search.hits;
   const names = useNamesAmongAll(
     useMemo(
@@ -115,8 +115,10 @@ export default function SearchPage() {
     const own = navigation === NavigationType.Replace && entry === OWN_WRITE;
     if (!own) setDraft(formatTypedQuery(state));
     if (own) {
-      // Another search was typed: there is nothing of the one before to go back to.
+      // Another search was typed: it starts at its first result, and there is nothing of the
+      // one before to go back to.
       if (searched !== seen.searched) {
+        setCursor(0);
         setArrival(null);
         setLanded(true);
       }
@@ -130,17 +132,17 @@ export default function SearchPage() {
       setOpenings(0);
       setFromField(next?.place?.fromField ?? false);
     }
-  } else if (!landed && !search.loading && !(search.error && arrival?.place)) {
-    // A reader that came with the address has nothing to wait for when the search fails.
+  } else if (!landed && !search.loading && !(search.error && arrival?.place?.selected)) {
+    // With no result to go back to, only a reader, a search that fails is not waited for.
     setLanded(true);
     const mark = arrival?.place?.selected;
     const at = mark ? findMark(mark, hits) : opened ? indexOfOpened(opened, hits) : 0;
-    if (at > 0) setCursor(at);
+    setCursor(Math.max(at, 0));
   }
 
   // Not while there is only a part of what was left: that is what is kept, until the person
   // chooses something in this one.
-  const there = landed && !search.loading && (hits.length > 0 || !search.error);
+  const there = landed && !search.loading && (hits.length > 0 || !search.error || reading);
   const shown = useMemo(
     () => (there ? { pages: search.pages, selected: markOf(hits, selected), fromField } : null),
     [fromField, hits, search.pages, selected, there],
