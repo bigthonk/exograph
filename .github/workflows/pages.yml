@@ -1,0 +1,188 @@
+name: Site
+
+# Publishes site/ at https://exograph.ai/ with GitHub Pages. docs/launch/pages.md has the
+# settings, the checks and the way back.
+#
+# Runs that may publish wait in one line ("pages"), and each builds the tip of main when its
+# turn comes, whichever commit started it. So no run publishes an older commit than the run
+# before it. Pull requests, dry runs and other branches build and check only.
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", "scripts/pages/**", ".github/workflows/pages.yml"]
+  pull_request:
+    paths: ["site/**", "scripts/pages/**", "tests/public-site/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and check only, publish nothing
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !inputs.dry_run && 'pages' || format('pages-build-{0}', github.run_id) }}
+  cancel-in-progress: false
+  # Without this, a new run takes the place of a waiting one, even if it is only a repeat of
+  # an old run's last job and publishes nothing.
+  queue: max
+
+jobs:
+  build:
+    name: build and check the export
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      revision: ${{ steps.export.outputs.revision }}
+      attempt: ${{ github.run_attempt }}
+      source: ${{ steps.source.outputs.build_type }}
+    steps:
+      # On main, the tip as it is now. Elsewhere, the commit that started the run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'refs/heads/main' || '' }}
+          # The history without the files' contents, for the ancestry check below.
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: The tip of main holds the commit that started this run
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" HEAD
+
+      - name: Test the script
+        run: python3 scripts/pages/pages_test.py
+
+      - name: Export site/
+        id: export
+        run: |
+          python3 scripts/pages/pages.py export HEAD "$RUNNER_TEMP/site"
+          echo "revision=$(cat "$RUNNER_TEMP/site/revision.txt")" >> "$GITHUB_OUTPUT"
+
+      - name: Check the export on a local server
+        run: python3 scripts/pages/pages.py check "$RUNNER_TEMP/site"
+
+      # Taken before the npm packages below run, so they cannot change it. Named after the
+      # attempt, so that the job that publishes finds the export of its own attempt or none.
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/site
+
+      # The browser checks of issue 593, from the day they are in the repository.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: hashFiles('tests/public-site/check') != ''
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Check the export in a browser
+        if: hashFiles('tests/public-site/check') != ''
+        run: |
+          (cd ui && npm ci && npx playwright install --with-deps chromium-headless-shell)
+          tests/public-site/check --local "$RUNNER_TEMP/site" --allow-known
+      - name: Test the browser checks themselves
+        if: github.event_name == 'pull_request' && hashFiles('tests/public-site/check.test.mjs') != ''
+        run: node --test tests/public-site/check.test.mjs
+
+      # For the reader of the run. It never stops a publication.
+      - name: Compare with the live site
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          {
+            echo "Export of \`$(cat "$RUNNER_TEMP/site/revision.txt")\` against https://exograph.ai/:"
+            echo '```'
+            python3 scripts/pages/pages.py compare "$RUNNER_TEMP/site"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # With a branch as its source, the site is not this workflow's to publish. That is
+      # so before the first activation, and after a rollback to gh-pages.
+      - name: Read which source Pages has
+        id: source
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build_type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)
+          echo "build_type=$build_type" >> "$GITHUB_OUTPUT"
+          if [ "$build_type" != workflow ]; then
+            echo "::warning::Nothing is published: the Pages source is a branch, not GitHub Actions (docs/launch/pages.md)."
+          fi
+
+  # The only job that may publish. It runs nothing from the repository. The github-pages
+  # environment, too, takes deployments from main and gh-pages only.
+  deploy:
+    name: publish
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !inputs.dry_run && needs.build.outputs.source == 'workflow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # Run again on its own, this job would publish the export of the earlier attempt,
+      # which may be older than what is live.
+      # And the source may have been put back on gh-pages since the build looked.
+      - name: The export is from this attempt, and Pages still takes it
+        env:
+          BUILT_IN: ${{ needs.build.outputs.attempt }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$BUILT_IN" != "$GITHUB_RUN_ATTEMPT" ]; then
+            echo "::error::Choose \"Re-run all jobs\", or start the workflow by hand: this export is from an earlier attempt."
+            exit 1
+          fi
+          build_type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)
+          if [ "$build_type" != workflow ]; then
+            echo "::error::Nothing is published: the Pages source is no longer GitHub Actions."
+            exit 1
+          fi
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+
+  verify:
+    name: check the live site
+    needs: [build, deploy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      REVISION: ${{ needs.build.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.revision }}
+          persist-credentials: false
+
+      # Pages lets caches keep a file for ten minutes.
+      - name: Check every published address
+        run: |
+          python3 scripts/pages/pages.py export "$REVISION" "$RUNNER_TEMP/site"
+          python3 scripts/pages/pages.py check "$RUNNER_TEMP/site" --live --wait 660
+          echo "https://exograph.ai/ serves \`$REVISION\`." >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: hashFiles('tests/public-site/check') != ''
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Check the live site in a browser
+        if: hashFiles('tests/public-site/check') != ''
+        run: |
+          (cd ui && npm ci && npx playwright install --with-deps chromium-headless-shell)
+          tests/public-site/check --base-url https://exograph.ai --no-external --allow-known
