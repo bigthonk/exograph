@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { ApiClient } from '../api/client';
 import type { RepoStatus, StatusResult } from '../api/generated';
 import { ROUTES } from '../app/router';
+import '../test/views';
 import { SessionProvider } from '../app/session';
 import { STATUS, fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
@@ -256,6 +257,42 @@ describe('the Notes card of the Status page', () => {
     // The other numbers do not take them in.
     expect(stat(card, 'Notes').textContent).toBe('7');
     expect(stat(card, 'Defects').textContent).toBe('0');
+  });
+
+  it('keeps Refresh in reach of the keyboard while the status loads, and asks once', async () => {
+    let answer: (status: StatusResult) => void = () => undefined;
+    const client = fakeClient({});
+    const asked: string[] = [];
+    client.call = (tool: string) => {
+      asked.push(tool);
+      return new Promise((resolve) => {
+        answer = resolve as typeof answer;
+      });
+    };
+    show(client);
+    // The page's one control: with it out of reach, Tab from the skip link leaves the page.
+    const refresh = await screen.findByRole('button', { name: 'Refresh' });
+    const ofStatus = () => asked.filter((tool) => tool === 'status').length;
+    expect(ofStatus()).toBe(1);
+    expect(refresh).toBeEnabled();
+    expect(refresh).toHaveAttribute('aria-disabled', 'true');
+    // From where the skip link leads.
+    const main = screen.getByRole('main');
+    main.focus();
+    expect(main).toHaveFocus();
+    await userEvent.tab();
+    expect(refresh).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(ofStatus()).toBe(1);
+    act(() => {
+      answer(STATUS);
+    });
+    await notesCard();
+    expect(refresh).not.toHaveAttribute('aria-disabled');
+    // A press while it can answer keeps the focus where the reader has it.
+    await userEvent.keyboard('{Enter}');
+    expect(ofStatus()).toBe(2);
+    expect(refresh).toHaveFocus();
   });
 
   it('follows the counts when they are read again', async () => {

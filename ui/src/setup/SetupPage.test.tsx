@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { ReadResult, Session } from '../api/generated';
 import { ROUTES } from '../app/router';
+import '../test/views';
 import { SessionProvider } from '../app/session';
 import { fakeClient, SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';

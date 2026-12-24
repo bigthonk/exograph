@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Hit, SearchResult } from '../api/generated';
 import { ApiError } from '../api/client';
 import { ROUTES } from '../app/router';
+import '../test/views';
 import { SessionProvider } from '../app/session';
 import { fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';

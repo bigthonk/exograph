@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NoteAppendArgs, ReviewItem } from '../api/generated';
 import { ROUTES } from '../app/router';
+import '../test/views';
 import { SessionProvider } from '../app/session';
 import { ANCHOR, CHECKSUM, NOTE, NOTE_READ, NOTE_TEXT, VAULT } from '../provenance/testing';
 import { ThemeProvider } from '../theme/theme';

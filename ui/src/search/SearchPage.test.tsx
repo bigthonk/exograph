@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { Hit, NoteLoc, SearchResult } from '../api/generated';
 import { ROUTES } from '../app/router';
+import '../test/views';
 import { SessionProvider } from '../app/session';
 import { publishMemoryChange } from '../live/changes';
 import { STATUS, fakeClient } from '../test/fixtures';
@@ -66,6 +67,27 @@ function renderApp(client: ReturnType<typeof fakeClient>, path: string) {
     </ThemeProvider>,
   );
   return router;
+}
+
+/**
+ * Makes one navigation the moment the address holds `part`, before the page shows it.
+ * `before` lists the other addresses it went through on the way.
+ */
+function onArrival(router: ReturnType<typeof renderApp>, part: string, go: () => Promise<void>) {
+  const from = router.state.location;
+  const move = { made: false, before: [] as string[] };
+  const stop = router.subscribe(({ location }) => {
+    // `go` tells its subscribers before it returns.
+    if (move.made || location === from) return;
+    if (!location.search.includes(part)) {
+      move.before.push(location.search);
+      return;
+    }
+    move.made = true;
+    stop();
+    void go();
+  });
+  return move;
 }
 
 describe('the Search view', () => {
@@ -434,6 +456,87 @@ describe('the Search view', () => {
     });
     expect(router.state.location.search).toContain('q=alpha');
     expect(field).toHaveValue('alpha');
+  });
+
+  it.each([
+    ['another query, then Back', '/search', '/search?q=beta', true],
+    ['the query shown before it', '/search?q=beta', '/search?q=beta', false],
+  ])(
+    'shows the address in the field when the page moves on before its own write is shown: %s',
+    async (_, start, next, back) => {
+      const router = renderApp(fakeClient({ search: result([NOTE]) }), start);
+      const field = await screen.findByPlaceholderText('Search notes, code and history');
+      // In one go with the page's own write of the address, so that it is never rendered.
+      const move = onArrival(router, 'q=alpha', () => router.navigate(next));
+      // In one change, so that the page writes the address once however slow the machine.
+      fireEvent.change(field, { target: { value: 'alpha' } });
+      await waitFor(() => {
+        expect(move).toEqual({ made: true, before: [] });
+      });
+      await waitFor(() => {
+        expect(field).toHaveValue('beta');
+      });
+      if (back) await act(() => router.navigate(-1));
+      const shown = back ? 'alpha' : 'beta';
+      expect(field).toHaveValue(shown);
+      // Nor does the field's write put the other query back.
+      await new Promise((resolve) => {
+        window.setTimeout(resolve, 200);
+      });
+      expect(router.state.location.search).toContain(`q=${shown}`);
+      expect(field).toHaveValue(shown);
+    },
+  );
+
+  it('restores the field on a Back that leads to the address its unshown write had', async () => {
+    const router = renderApp(fakeClient({ search: result([NOTE]) }), '/search?q=alpha&vault=eng');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    const written = (field as HTMLInputElement).value;
+    expect(written).toBe('alpha vault:eng');
+    await act(() => router.navigate('/search?q=beta'));
+    expect(field).toHaveValue('beta');
+    const move = onArrival(router, 'q=alpha', () => router.navigate(-1));
+    // The same query as the entry before, in other words than the page's.
+    fireEvent.change(field, { target: { value: 'vault:eng alpha' } });
+    await waitFor(() => {
+      expect(move).toEqual({ made: true, before: [] });
+    });
+    await waitFor(() => {
+      expect(field).toHaveValue(written);
+    });
+  });
+
+  it('starts at the first hit again on a Back to another entry with the same address', async () => {
+    const user = userEvent.setup();
+    const second: Hit = {
+      ...NOTE,
+      loc: { ...NOTE.loc, note: 'payments.md', line_id: 'cccccccccccc' },
+      text: ['Payments go through refunds'],
+    };
+    const client = fakeClient({ search: result([NOTE, second]) });
+    const router = renderApp(client, '/search?q=beta');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    await act(() => router.navigate('/search?q=beta'));
+    const list = await screen.findByRole('list', { name: 'Search results' });
+    const current = () =>
+      within(list)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('aria-current'));
+    field.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(current()).toEqual([null, 'true']);
+    const move = onArrival(router, 'q=alpha', () => router.navigate(-1));
+    fireEvent.change(field, { target: { value: 'alpha' } });
+    await waitFor(() => {
+      expect(move).toEqual({ made: true, before: [] });
+    });
+    await waitFor(() => {
+      expect(field).toHaveValue('beta');
+    });
+    expect(current()).toEqual(['true', null]);
+    await user.keyboard('{Enter}');
+    expect(router.state.location.pathname).toBe('/inspect');
+    expect(router.state.location.search).toContain('refund.md');
   });
 
   it('does not open a stale hit while the next query is still loading', async () => {

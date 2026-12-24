@@ -2,7 +2,13 @@
 // focuses it. Facets live in the URL. Up, Down and Enter move and open hits.
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import {
+  Link,
+  NavigationType,
+  useLocation,
+  useNavigationType,
+  useSearchParams,
+} from 'react-router';
 
 import type { Hit, Scope } from '../api/generated';
 import { useNamesAmongAll, type RepositoryNames } from '../atlas/code/names';
@@ -37,6 +43,9 @@ import { useFacetedSearch } from './useFacetedSearch';
 
 const DEBOUNCE_MS = 120;
 
+/** The history state of the page's own write of what is typed to the address. */
+const OWN_WRITE = 'search: written as typed';
+
 export default function SearchPage() {
   const session = useReadySession();
   const [params, setParams] = useSearchParams();
@@ -44,8 +53,10 @@ export default function SearchPage() {
   const [draft, setDraft] = useState(() => formatTypedQuery(state));
   const [cursor, setCursor] = useState(0);
   const [reader, setReader] = useState<Hit | null>(null);
-  const [seenParams, setSeenParams] = useState(() => params.toString());
-  const [ownWrite, setOwnWrite] = useState<string | null>(null);
+  const address = params.toString();
+  const { key, state: entry } = useLocation() as { key: string; state: unknown };
+  const navigation = useNavigationType();
+  const [seen, setSeen] = useState({ key, address });
   const field = useRef<HTMLInputElement>(null);
   const listId = useId();
   const searching = hasSearch(state) && state.q.trim().length > 0;
@@ -70,16 +81,20 @@ export default function SearchPage() {
     }
   }
 
-  if (params.toString() !== seenParams) {
-    setSeenParams(params.toString());
-    // The page's own debounced write must not rewrite the field under the caret.
-    if (params.toString() !== ownWrite) {
+  // By its key a navigation is seen also when it leads to the address already shown: the
+  // page's own write in between may never have been. An entry left and reached again
+  // before a render is the one still shown, and keeps what was typed and selected there.
+  if (key !== seen.key) {
+    setSeen({ key, address });
+    // The page's own debounced write must not rewrite the field under the caret. It is
+    // known by the navigation itself, a replacement: Back to the entry it wrote is not one.
+    if (navigation !== NavigationType.Replace || entry !== OWN_WRITE) {
       setDraft(formatTypedQuery(state));
-      setCursor(0);
-      setReader(null);
-    } else {
-      // Consume the mark so a later Back to this URL still restores the field.
-      setOwnWrite(null);
+      // Back leads to another entry of the history, even one with the same address.
+      if (address !== seen.address || navigation === NavigationType.Pop) {
+        setCursor(0);
+        setReader(null);
+      }
     }
   }
 
@@ -99,8 +114,7 @@ export default function SearchPage() {
       const next = parseTypedQuery(draft, draftBase(state));
       const serialized = serializeSearchParams(next).toString();
       if (serialized !== params.toString()) {
-        setOwnWrite(serialized);
-        setParams(serialized, { replace: true });
+        setParams(serialized, { replace: true, state: OWN_WRITE });
       }
     }, DEBOUNCE_MS);
     return () => {
@@ -167,7 +181,6 @@ export default function SearchPage() {
   }, [draft, hits, listId, params, search.loading, selected, state]);
 
   const write = (next: SearchState) => {
-    setOwnWrite(null);
     setParams(serializeSearchParams(next), { replace: true });
   };
 

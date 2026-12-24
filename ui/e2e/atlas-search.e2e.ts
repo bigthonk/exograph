@@ -13,7 +13,7 @@ const PHONE = { width: 390, height: 844 };
 
 const list = (page: Page) => page.getByTestId('focus-list');
 const map = (page: Page) => page.getByTestId('focus-map');
-const field = (page: Page) => page.getByRole('textbox', { name: 'Search this map' });
+const field = (page: Page) => page.getByRole('textbox', { name: 'Search notes on this map' });
 const card = (page: Page, title: string) => map(page).locator(`[data-card][title="${title}"]`);
 
 /** The three hits, the source two of them cite and the code one points to; nothing else. */
@@ -192,8 +192,32 @@ test.describe('search on the map of one vault', () => {
     await page.getByLabel('Date to view').blur();
     await expect(page).toHaveURL(/as_of=2026-10-20/);
     await expect(page.getByRole('button', { name: 'Sources (0)' })).toBeVisible();
-    await expect.poll(drawn).not.toContain(FOCUS.source.title);
-    expect(await drawn()).toContain(FOCUS.gateway.title);
+    // Read from one frame: the note is on the map, and its source is not.
+    const noteAndSource = async () => {
+      const names = await drawn();
+      return [FOCUS.gateway.title, FOCUS.source.title].map((title) => names.includes(title));
+    };
+    await expect.poll(noteAndSource).toEqual([true, false]);
+    // The failure is said. Asked for again, and failed again: the map is as it was.
+    const again = page.getByRole('alert').getByRole('button', { name: 'Try again' });
+    await expect(again).toBeVisible();
+    const asked = page.waitForRequest((request) => {
+      const { pathname, searchParams } = new URL(request.url());
+      return (
+        pathname === '/api/graph' &&
+        searchParams.get('vault') === 'org' &&
+        searchParams.get('as_of') === '2026-10-20'
+      );
+    });
+    await again.click();
+    const second = await asked;
+    await expect.poll(() => second.failure()).not.toBeNull();
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    await expect.poll(noteAndSource).toEqual([true, false]);
+    await expect(page.getByRole('button', { name: 'Sources (0)' })).toBeVisible();
+    await expect(again).toBeVisible();
   });
 
   test('shows the same three notes from Atlas and from Search', async ({ page }) => {

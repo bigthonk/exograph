@@ -30,6 +30,7 @@ import {
   type NoteRow,
 } from '../provenance';
 import { AsOfBar, BadAsOf } from './AsOfBar';
+import { AtRest } from './AtRest';
 import { onNewObservationRequest } from './compose-request';
 import { ComposerHost } from './ComposerHost';
 import { REASON_NOT_A_PERSON, writeGate, type WriteGate } from './gate';
@@ -885,7 +886,10 @@ export function NoteInspector({
                 : 'min-[1100px]:max-h-[calc(100dvh-248px)]'
             }`}
           >
-            {lineage}
+            {/* A key marks the line at once; its lineage follows when it stays. */}
+            <AtRest about={current && `${note.vault ?? ''}:${note.path}:${String(current.number)}`}>
+              {lineage}
+            </AtRest>
           </aside>
         ) : null}
       </div>

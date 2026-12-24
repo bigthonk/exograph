@@ -5,6 +5,7 @@ unset CDPATH
 cd "$(dirname "$0")/.."
 export CI=true
 
+node --test ../scripts/discovery/*.test.mjs
 npm run check
 node --test ../site/*/*.test.mjs ../site/design/tests/*.test.mjs
 
@@ -12,6 +13,10 @@ node --test ../site/*/*.test.mjs ../site/design/tests/*.test.mjs
 # journey setup from building the original Rust implementation instead.
 root=$(cd .. && pwd)
 host=$(rustc --print host-tuple)
+# The journeys time the page beside this server, and the budgets are those of a production
+# build (docs/ui/DESIGN.md, section 12). Unoptimised, it takes three times as long to answer,
+# on the cores the browser needs to paint. The dev profile's checks stay on.
+export CARGO_PROFILE_DEV_OPT_LEVEL="${CARGO_PROFILE_DEV_OPT_LEVEL:-1}"
 cargo build --locked --manifest-path ../rattle/rust/Cargo.toml --package exograph \
     --bin exograph --features ui --target "$host" --target-dir "$root/target/portable"
 export EXOGRAPH_BIN="$root/target/portable/$host/debug/exograph"

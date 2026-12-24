@@ -9,6 +9,7 @@ import { publishMemoryChange } from '../live/changes';
 import { SESSION, STATUS, fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { ROUTES } from './router';
+import '../test/views';
 import { SessionProvider } from './session';
 
 function renderApp(client: ApiClient, path = '/') {

@@ -4,6 +4,7 @@ import { RouterProvider, createMemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 
 import { ROUTES } from '../app/router';
+import '../test/views';
 import type { ReadResult } from '../api/generated';
 import { SessionProvider } from '../app/session';
 import { buildNote } from '../provenance';

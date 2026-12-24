@@ -29,17 +29,19 @@ export interface FocusMemory {
 const SEARCHES = 8;
 const OVERVIEWS = 50;
 
-/** Where the map and the list of the results were. */
+/** Where the map and the list of the results were, and Find code when there were none. */
 export interface Place {
   /** Null while the map is fitted. */
   zoom: number | null;
   left: number;
   top: number;
   list: number;
+  /** What was last looked for in Find code beside them; null for the search's own words. */
+  code: string | null;
 }
 
 /** Where a search opens. */
-const START: Place = { zoom: null, left: 0, top: 0, list: 0 };
+const START: Place = { zoom: null, left: 0, top: 0, list: 0, code: null };
 
 /**
  * The search a history entry belongs to: the entry that began it, which every entry made
