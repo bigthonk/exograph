@@ -129,10 +129,12 @@ test.describe('the atlas at 1,200 notes', () => {
       perf.crisp.length = 0;
       w.__e2eEvents = 0;
       w.__e2eLong = [];
+      let firstInput = Infinity;
       for (const type of ['wheel', 'pointermove', 'pointerdown', 'pointerup', 'keydown']) {
         window.addEventListener(
           type,
           () => {
+            if (!w.__e2eEvents) firstInput = performance.now();
             w.__e2eEvents = (w.__e2eEvents ?? 0) + 1;
           },
           { capture: true, passive: true },
@@ -145,7 +147,11 @@ test.describe('the atlas at 1,200 notes', () => {
       const from = performance.now();
       new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
-          if (entry.startTime >= from) w.__e2eLong?.push(entry.duration);
+          // Profiling and locating Fit can take a whole frame before the first input.
+          // Keep a frame that overlaps that input, including any work before the handler.
+          if (entry.startTime >= from && entry.startTime + entry.duration >= firstInput) {
+            w.__e2eLong?.push(entry.duration);
+          }
         }
       }).observe({ type: 'long-animation-frame' });
     });
@@ -214,20 +220,58 @@ test.describe('the atlas at 1,200 notes', () => {
       type: 'main thread',
       description: `${events} input events: JavaScript ${scriptMs.toFixed(0)} ms (${perEvent.toFixed(2)} ms an event); all main-thread tasks ${mainThreadMs.toFixed(0)} ms, the rest being the browser's own rendering (software, headless); ${long.length} long animation frames${long.length ? ` (max ${Math.max(...long).toFixed(0)} ms)` : ''}`,
     });
-    // From the fit view to the closest zoom, past the line-mark level (above 120%).
-    expect(Math.min(...zooms), 'the walk starts near the fit view').toBeLessThan(100);
-    expect(Math.max(...zooms), 'the walk reaches the closest zoom').toBeGreaterThanOrEqual(400);
-    expect(frames.length).toBeGreaterThan(100);
-    expect(p95(frames), 'p95 cost of drawing a frame').toBeLessThanOrEqual(FRAME_P95_MS);
-    // Every input event's JavaScript (handlers, React, the draw, GC) fits in a frame on
-    // average, and nothing holds the main thread for a long animation frame. The browser's
-    // rendering is not held to the budget here: headless Chromium on a machine without a
-    // GPU rasterises in software, which says nothing of a person's browser.
-    expect(events, 'the walk sent input events').toBeGreaterThan(300);
-    expect(samples.length, 'the profile sampled the walk').toBeGreaterThan(1000);
-    expect(scriptMs, 'the profile saw the page run JavaScript').toBeGreaterThan(0);
-    expect(perEvent, 'JavaScript time per input event').toBeLessThanOrEqual(FRAME_P95_MS);
-    expect(long, 'long animation frames (over 50 ms)').toEqual([]);
+    // Give the public reporter a name and numbers, never an assertion message or stack.
+    const checks = {
+      // From the fit view to the closest zoom, past the line-mark level (above 120%).
+      minZoom() {
+        expect(Math.min(...zooms), 'the walk starts near the fit view').toBeLessThan(100);
+      },
+      maxZoom() {
+        expect(Math.max(...zooms), 'the walk reaches the closest zoom').toBeGreaterThanOrEqual(400);
+      },
+      draws() {
+        expect(frames.length).toBeGreaterThan(100);
+      },
+      drawP95Ms() {
+        expect(p95(frames), 'p95 cost of drawing a frame').toBeLessThanOrEqual(FRAME_P95_MS);
+      },
+      // Every input event's JavaScript (handlers, React, the draw, GC) fits in a frame on
+      // average, and nothing holds the main thread for a long animation frame. The browser's
+      // rendering is not held to the budget here: headless Chromium on a machine without a
+      // GPU rasterises in software, which says nothing of a person's browser.
+      events() {
+        expect(events, 'the walk sent input events').toBeGreaterThan(300);
+      },
+      samples() {
+        expect(samples.length, 'the profile sampled the walk').toBeGreaterThan(1000);
+      },
+      scriptMs() {
+        expect(scriptMs, 'the profile saw the page run JavaScript').toBeGreaterThan(0);
+      },
+      scriptPerEventMs() {
+        expect(perEvent, 'JavaScript time per input event').toBeLessThanOrEqual(FRAME_P95_MS);
+      },
+      longMs() {
+        expect(long, 'long animation frames (over 50 ms)').toEqual([]);
+      },
+    };
+    for (const [assertion, check] of Object.entries(checks)) {
+      try {
+        check();
+      } catch (error) {
+        test.info().annotations.push({
+          type: 'atlas-budget',
+          description: JSON.stringify({
+            assertion,
+            drawP95Ms: p95(frames),
+            drawMaxMs: Math.max(0, ...frames),
+            scriptPerEventMs: perEvent,
+            longMs: long,
+          }),
+        });
+        throw error;
+      }
+    }
   });
 
   test('every pan and zoom action has a keyboard path, and the tree moves by arrows', async ({

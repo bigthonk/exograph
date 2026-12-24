@@ -29,7 +29,7 @@ node --test ../site/agents/guide.test.mjs
 export E2E_STRICT=1
 
 # Even Playwright's terminal diagnostics may contain a sign-in link. Keep them
-# with the private reports and print only the counts and failing source locations.
+# with the private reports and print only counts, source locations and validated Atlas measurements.
 out="$root/target/ui-e2e"
 mkdir -p "$out"
 rm -f "$out/results.json"
