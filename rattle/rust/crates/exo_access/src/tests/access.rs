@@ -482,7 +482,10 @@ fn the_start_up_flags_build_a_local_caller_and_refuse_a_chain_that_reaches_nothi
     assert_eq!(code("person:alice", Some("person:bob")), "invalid_argument");
     assert_eq!(code("team:platform", None), "invalid_argument");
     assert_eq!(code("agent:juno", Some("")), "invalid_argument");
-    assert_eq!(code("agent:juno", Some("person:alice >")), "invalid_argument");
+    assert_eq!(
+        code("agent:juno", Some("person:alice >")),
+        "invalid_argument"
+    );
 }
 
 /// `--agent <name>` is an alias for `--as agent:<name>` (contract 7.4, row 30).

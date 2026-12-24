@@ -92,9 +92,13 @@ pub enum Incoming {
     Notification(Notification),
     /// A response to a request of the server's. The server makes none, so it is read,
     /// checked and dropped.
-    Response { id: RequestId },
+    Response {
+        id: RequestId,
+    },
     /// An error response; its id may be missing.
-    Error { id: Option<RequestId> },
+    Error {
+        id: Option<RequestId>,
+    },
 }
 
 /// Why bytes are not a message.
@@ -109,7 +113,10 @@ pub enum DecodeError {
     ///
     /// `id` is the value's `id` when it is one a request may have: the HTTP transport
     /// puts it into its refusal.
-    Shape { ignorable: bool, id: Option<RequestId> },
+    Shape {
+        ignorable: bool,
+        id: Option<RequestId>,
+    },
     /// A whole JSON value that is not a message, and then more text. rmcp reads the
     /// value, finds it is no message, and never looks at the rest: stdio answers
     /// `-32600` as for [`DecodeError::Shape`], HTTP answers `-32700` with the words of
@@ -140,7 +147,10 @@ pub fn decode(bytes: &[u8]) -> Result<Incoming, DecodeError> {
                 Some(id) => RequestId::from_value(id),
                 None => None,
             };
-            Err(DecodeError::Shape { ignorable: ignorable(&value), id })
+            Err(DecodeError::Shape {
+                ignorable: ignorable(&value),
+                id,
+            })
         }
     }
 }
@@ -165,7 +175,13 @@ pub fn from_value(value: &Value, text: &[u8]) -> Option<Incoming> {
             let id = RequestId::from_value(object.get("id")?)?;
             let method = object.get("method")?.as_str()?.to_string();
             let (params, meta, repeated) = split_params(object.get("params"), &keys, text)?;
-            Some(Incoming::Request(Request { id, method, params, meta, repeated }))
+            Some(Incoming::Request(Request {
+                id,
+                method,
+                params,
+                meta,
+                repeated,
+            }))
         }
         (true, false, false, false) => {
             if repeats(&keys, &["jsonrpc", "method", "params"]) {
@@ -173,7 +189,11 @@ pub fn from_value(value: &Value, text: &[u8]) -> Option<Incoming> {
             }
             let method = object.get("method")?.as_str()?.to_string();
             let (params, meta, _) = split_params(object.get("params"), &keys, text)?;
-            Some(Incoming::Notification(Notification { method, params, meta }))
+            Some(Incoming::Notification(Notification {
+                method,
+                params,
+                meta,
+            }))
         }
         (false, _, true, false) => {
             if repeats(&keys, &["jsonrpc", "id", "result"]) {
@@ -389,7 +409,14 @@ pub(crate) fn skip_value(text: &[u8], at: usize) -> Option<usize> {
         Some(_) => {
             let mut i = at;
             while let Some(&b) = text.get(i) {
-                if b == b',' || b == b'}' || b == b']' || b == b' ' || b == b'\t' || b == b'\n' || b == b'\r' {
+                if b == b','
+                    || b == b'}'
+                    || b == b']'
+                    || b == b' '
+                    || b == b'\t'
+                    || b == b'\n'
+                    || b == b'\r'
+                {
                     break;
                 }
                 i = i.checked_add(1)?;
@@ -447,7 +474,11 @@ pub struct RpcError {
 
 impl RpcError {
     pub fn new(code: i32, message: &str) -> RpcError {
-        RpcError { code, message: message.to_string(), data: None }
+        RpcError {
+            code,
+            message: message.to_string(),
+            data: None,
+        }
     }
 
     /// `-32601`, with the method as the message, as rmcp words it.
@@ -468,14 +499,23 @@ impl RpcError {
 /// only the `tools` capability and no `listChanged`, no notification.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outgoing {
-    Result { id: RequestId, result: Value },
+    Result {
+        id: RequestId,
+        result: Value,
+    },
     /// `id` is left out of the text when the request's id could not be read.
-    Error { id: Option<RequestId>, error: RpcError },
+    Error {
+        id: Option<RequestId>,
+        error: RpcError,
+    },
 }
 
 impl Outgoing {
     pub fn error(id: Option<RequestId>, code: i32, message: &str) -> Outgoing {
-        Outgoing::Error { id, error: RpcError::new(code, message) }
+        Outgoing::Error {
+            id,
+            error: RpcError::new(code, message),
+        }
     }
 
     /// The id this answers, when it has one.

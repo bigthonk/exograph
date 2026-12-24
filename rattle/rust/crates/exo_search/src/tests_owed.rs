@@ -24,12 +24,58 @@ fn engine(p: &Pattern) -> Option<Regex> {
 #[test]
 fn a_planned_requirement_never_rejects_a_matching_line() {
     const PIECES: &[&str] = &[
-        "abc", "abcd", "price", "Quote", "x", "ab", "_id", "é", "größe", "σοφός", "k", "s", r"\.",
-        r"\(", r"\)", r"\[", r"\\", r"\{", r"\}", r"\t", " ", "::", "->", r"\+", ".", r"\w", r"\d",
-        r"\s", r"\S", "[a-c]", "[^x]", r"[\]a]", "[]x]", r"\pL", r"\p{Lu}", "^", "$", r"\b", r"\B",
-        r"\A", r"\z", r"\<", r"\>", "(?i)", "(?s)", "(?m)", "(?U)", "(?-i)",
+        "abc",
+        "abcd",
+        "price",
+        "Quote",
+        "x",
+        "ab",
+        "_id",
+        "é",
+        "größe",
+        "σοφός",
+        "k",
+        "s",
+        r"\.",
+        r"\(",
+        r"\)",
+        r"\[",
+        r"\\",
+        r"\{",
+        r"\}",
+        r"\t",
+        " ",
+        "::",
+        "->",
+        r"\+",
+        ".",
+        r"\w",
+        r"\d",
+        r"\s",
+        r"\S",
+        "[a-c]",
+        "[^x]",
+        r"[\]a]",
+        "[]x]",
+        r"\pL",
+        r"\p{Lu}",
+        "^",
+        "$",
+        r"\b",
+        r"\B",
+        r"\A",
+        r"\z",
+        r"\<",
+        r"\>",
+        "(?i)",
+        "(?s)",
+        "(?m)",
+        "(?U)",
+        "(?-i)",
     ];
-    const REPS: &[&str] = &["", "", "", "", "*", "+", "?", "{2}", "{0,2}", "{1,}", "*?", "+?", "{1}"];
+    const REPS: &[&str] = &[
+        "", "", "", "", "*", "+", "?", "{2}", "{0,2}", "{1,}", "*?", "+?", "{1}",
+    ];
 
     fn gen_concat(rng: &mut Rng, depth: usize) -> String {
         let mut out = String::new();
@@ -37,7 +83,11 @@ fn a_planned_requirement_never_rejects_a_matching_line() {
             if depth < 3 && rng.below(5) == 0 {
                 let open = *rng.pick(&["(", "(?:", "(?P<n>", "(?i:"]);
                 // A capture name may be used once, so nested groups stay unnamed.
-                let open = if open == "(?P<n>" && depth > 0 { "(" } else { open };
+                let open = if open == "(?P<n>" && depth > 0 {
+                    "("
+                } else {
+                    open
+                };
                 out.push_str(open);
                 out.push_str(&gen_alt(rng, depth + 1));
                 out.push(')');
@@ -46,7 +96,10 @@ fn a_planned_requirement_never_rejects_a_matching_line() {
                 let piece = *rng.pick(PIECES);
                 out.push_str(piece);
                 let is_item = !piece.starts_with("(?")
-                    && !matches!(piece, "^" | "$" | r"\b" | r"\B" | r"\A" | r"\z" | r"\<" | r"\>");
+                    && !matches!(
+                        piece,
+                        "^" | "$" | r"\b" | r"\B" | r"\A" | r"\z" | r"\<" | r"\>"
+                    );
                 if is_item {
                     out.push_str(rng.pick(REPS));
                 }
@@ -65,19 +118,62 @@ fn a_planned_requirement_never_rejects_a_matching_line() {
     }
 
     const WORDS: &[&str] = &[
-        "abc", "abcd", "ABC", "price", "PRICE", "quote", "Quote", "x", "ab", "_id", "é", "É",
-        "GRÖSSE", "größe", "Größe", "σοφός", "ΣΟΦΌΣ", "σοφόσ", "k", "\u{212A}", "s", "ſ", ".", "(",
-        ")", "[", "\\", "{", "}", "\t", " ", "::", "->", "+", "7", "abcabc", "xx",
+        "abc",
+        "abcd",
+        "ABC",
+        "price",
+        "PRICE",
+        "quote",
+        "Quote",
+        "x",
+        "ab",
+        "_id",
+        "é",
+        "É",
+        "GRÖSSE",
+        "größe",
+        "Größe",
+        "σοφός",
+        "ΣΟΦΌΣ",
+        "σοφόσ",
+        "k",
+        "\u{212A}",
+        "s",
+        "ſ",
+        ".",
+        "(",
+        ")",
+        "[",
+        "\\",
+        "{",
+        "}",
+        "\t",
+        " ",
+        "::",
+        "->",
+        "+",
+        "7",
+        "abcabc",
+        "xx",
     ];
 
     let mut rng = Rng(0x1234_5678_9ABC_DEF1);
-    let lines: Vec<String> =
-        (0..400).map(|_| (0..rng.below(8)).map(|_| *rng.pick(WORDS)).collect::<String>()).collect();
+    let lines: Vec<String> = (0..400)
+        .map(|_| {
+            (0..rng.below(8))
+                .map(|_| *rng.pick(WORDS))
+                .collect::<String>()
+        })
+        .collect();
     let (mut compiled, mut selective, mut matched) = (0, 0, 0);
     for _ in 0..3000 {
         let source = gen_alt(&mut rng, 0);
         for case_sensitive in [true, false] {
-            let p = Pattern { query: source.clone(), mode: SearchMode::Regex, case_sensitive };
+            let p = Pattern {
+                query: source.clone(),
+                mode: SearchMode::Regex,
+                case_sensitive,
+            };
             let Some(regex) = engine(&p) else {
                 continue;
             };
@@ -92,7 +188,11 @@ fn a_planned_requirement_never_rejects_a_matching_line() {
             for line in &lines {
                 let is_match = regex.is_match_with(&mut scratch, line);
                 if fast.literal_terms() == 1 && !line.contains(['\n', '\r']) {
-                    assert_eq!(fast.terms_matching(line) == 1, is_match, "{source:?} on {line:?}");
+                    assert_eq!(
+                        fast.terms_matching(line) == 1,
+                        is_match,
+                        "{source:?} on {line:?}"
+                    );
                 }
                 if is_match {
                     matched += 1;
@@ -104,8 +204,14 @@ fn a_planned_requirement_never_rejects_a_matching_line() {
             }
         }
     }
-    assert!(compiled > 3000, "most generated expressions compile ({compiled})");
-    assert!(selective > 500, "many plans require something ({selective})");
+    assert!(
+        compiled > 3000,
+        "most generated expressions compile ({compiled})"
+    );
+    assert!(
+        selective > 500,
+        "many plans require something ({selective})"
+    );
     assert!(matched > 10_000, "matches were checked ({matched})");
 }
 
@@ -114,7 +220,9 @@ fn a_planned_requirement_never_rejects_a_matching_line() {
 /// compile the requirement must still hold.
 #[test]
 fn noise_is_read_without_panic_and_without_a_wrong_requirement() {
-    let alphabet: Vec<char> = r"aabbc(|)[]{}*+?\.^$-,:<>!=#&~ 0123PpxiUusmdwSbBAzté".chars().collect();
+    let alphabet: Vec<char> = r"aabbc(|)[]{}*+?\.^$-,:<>!=#&~ 0123PpxiUusmdwSbBAzté"
+        .chars()
+        .collect();
     let lines = [
         "", "a", "ab", "abc", "aabb", "abab", "a.b", "a(b)c", "[ab]", "a{2}", "a\\b", "ab c",
         "aab bc", "abcabc", "xabcx", "é", "abé", "tab\tc", "a-b,c", "<a>", "a|b", "a*b+c?",
@@ -122,9 +230,15 @@ fn noise_is_read_without_panic_and_without_a_wrong_requirement() {
     let mut rng = Rng(0xDEAD_BEEF_0BAD_F00D);
     let (mut compiled, mut selective) = (0, 0);
     for _ in 0..30_000 {
-        let source: String = (0..1 + rng.below(10)).map(|_| *rng.pick(&alphabet)).collect();
+        let source: String = (0..1 + rng.below(10))
+            .map(|_| *rng.pick(&alphabet))
+            .collect();
         let query = regex_query(&source);
-        let p = Pattern { query: source.clone(), mode: SearchMode::Regex, case_sensitive: rng.below(2) == 0 };
+        let p = Pattern {
+            query: source.clone(),
+            mode: SearchMode::Regex,
+            case_sensitive: rng.below(2) == 0,
+        };
         let Some(regex) = engine(&p) else {
             assert!(Matcher::new(&p).is_err(), "{source:?}");
             continue;
@@ -134,7 +248,11 @@ fn noise_is_read_without_panic_and_without_a_wrong_requirement() {
         let fast = Matcher::new(&p).unwrap();
         for line in lines {
             let is_match = regex.is_match(line);
-            assert_eq!(fast.terms_matching(line) == 1, is_match, "{source:?} on {line:?}");
+            assert_eq!(
+                fast.terms_matching(line) == 1,
+                is_match,
+                "{source:?} on {line:?}"
+            );
             if is_match {
                 assert!(
                     query.accepts(line),
@@ -150,7 +268,11 @@ fn noise_is_read_without_panic_and_without_a_wrong_requirement() {
     let _ = regex_query(&"[".repeat(5000));
     let _ = regex_query(&"\\".repeat(5000));
     let _ = regex_query(&"a{".repeat(5000));
-    let _ = plan(&Pattern { query: "\u{1F600}".repeat(4000), mode: SearchMode::Literal, case_sensitive: false });
+    let _ = plan(&Pattern {
+        query: "\u{1F600}".repeat(4000),
+        mode: SearchMode::Literal,
+        case_sensitive: false,
+    });
 }
 
 fn single(mut mapped: impl Iterator<Item = char>) -> Option<char> {
@@ -208,7 +330,10 @@ fn characters_the_regex_engine_equates_share_a_key() {
             pairs += 1;
             at = m.end();
         }
-        let mut table: Vec<char> = case_fold_partners(*c).into_iter().filter(|d| cased.contains(d)).collect();
+        let mut table: Vec<char> = case_fold_partners(*c)
+            .into_iter()
+            .filter(|d| cased.contains(d))
+            .collect();
         table.push(*c);
         table.sort();
         assert_eq!(equated, table, "U+{:04X}", *c as u32);
@@ -246,7 +371,13 @@ fn no_case_pair_reaches_outside_the_checked_set() {
                 "{partner:?} (U+{:04X}) is equated with a cased character and was not checked",
                 partner as u32
             );
-            assert_eq!(fold_char(partner), fold_char(d), "U+{:04X} and U+{:04X}", d as u32, partner as u32);
+            assert_eq!(
+                fold_char(partner),
+                fold_char(d),
+                "U+{:04X} and U+{:04X}",
+                d as u32,
+                partner as u32
+            );
         }
     }
     assert!(with_partners > 2000, "{with_partners}");
@@ -269,7 +400,10 @@ fn no_case_pair_reaches_outside_the_checked_set() {
         class.push_str(&format!("\\x{{{a:X}}}-\\x{{{b:X}}}"));
     }
     class.push(']');
-    let closure = RegexBuilder::new(&class).case_insensitive(true).build().unwrap();
+    let closure = RegexBuilder::new(&class)
+        .case_insensitive(true)
+        .build()
+        .unwrap();
     let mut scratch = exo_regex::Scratch::new();
     let mut outside = 0u32;
     let mut buffer = [0u8; 4];

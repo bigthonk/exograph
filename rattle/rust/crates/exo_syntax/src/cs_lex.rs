@@ -5,7 +5,7 @@
 //! its span (each hole between a `{` and a `}` token). Preprocessor lines (`#if`,
 //! `#region`) are stepped over: the reference grammar reads the code of every branch.
 
-use crate::brace::{block_comment, line_comment, pair_brackets, Kind, Lexed};
+use crate::brace::{Kind, Lexed, block_comment, line_comment, pair_brackets};
 use crate::text::{at, is_name_byte, is_name_start};
 
 /// What the lexer is inside of.
@@ -35,7 +35,13 @@ pub(crate) fn lex(src: &[u8]) -> (Lexed, Vec<(u32, u8)>) {
     let mut nl = false;
     while i < src.len() {
         if let Some(Mode::Text(tok, verbatim, raw, dollars)) = modes.last().copied() {
-            i = text(src, i, (tok, verbatim, raw, dollars), &mut modes, &mut lexed);
+            i = text(
+                src,
+                i,
+                (tok, verbatim, raw, dollars),
+                &mut modes,
+                &mut lexed,
+            );
             line_start = false;
             continue;
         }
@@ -117,7 +123,13 @@ pub(crate) fn lex(src: &[u8]) -> (Lexed, Vec<(u32, u8)>) {
 }
 
 /// The text of an interpolated string from `i`: to a hole or to its end.
-fn text(src: &[u8], i: usize, string: (u32, bool, u32, u32), modes: &mut Vec<Mode>, lexed: &mut Lexed) -> usize {
+fn text(
+    src: &[u8],
+    i: usize,
+    string: (u32, bool, u32, u32),
+    modes: &mut Vec<Mode>,
+    lexed: &mut Lexed,
+) -> usize {
     let (tok, verbatim, raw, dollars) = string;
     let mut p = i;
     while p < src.len() {
@@ -228,7 +240,10 @@ fn token(src: &[u8], i: usize, nl: bool, modes: &mut Vec<Mode>, lexed: &mut Lexe
         }
         let mut end = plain_string(src, q, verbatim, raw, lexed);
         // `"text"u8` is one literal.
-        if matches!(at(src, end), b'u' | b'U') && at(src, end + 1) == b'8' && !is_name_byte(at(src, end + 2)) {
+        if matches!(at(src, end), b'u' | b'U')
+            && at(src, end + 1) == b'8'
+            && !is_name_byte(at(src, end + 2))
+        {
             end += 2;
         }
         lexed.push(Kind::Str, i, end, nl);

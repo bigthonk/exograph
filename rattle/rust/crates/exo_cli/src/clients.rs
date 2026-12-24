@@ -33,7 +33,12 @@ pub enum Client {
 }
 
 impl Client {
-    pub const ALL: [Client; 4] = [Client::ClaudeCode, Client::ClaudeDesktop, Client::Cursor, Client::Codex];
+    pub const ALL: [Client; 4] = [
+        Client::ClaudeCode,
+        Client::ClaudeDesktop,
+        Client::Cursor,
+        Client::Codex,
+    ];
 
     /// The name on the command line, which is also the client's agent in the config.
     pub fn name(self) -> &'static str {
@@ -106,7 +111,10 @@ impl Launch {
             args.push(Value::String(arg.clone()));
         }
         let mut entry = Map::new();
-        entry.insert("command", Value::String(self.command.to_string_lossy().into_owned()));
+        entry.insert(
+            "command",
+            Value::String(self.command.to_string_lossy().into_owned()),
+        );
         entry.insert("args", Value::Array(args));
         Value::Object(entry)
     }
@@ -154,7 +162,11 @@ impl Env {
             Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
             _ => None,
         };
-        Some(Env { home, path: std::env::var_os("PATH"), claude_dir })
+        Some(Env {
+            home,
+            path: std::env::var_os("PATH"),
+            claude_dir,
+        })
     }
 
     /// The first file called `name` in a directory of `PATH`.
@@ -293,7 +305,9 @@ pub fn register<R: Runner>(client: Client, launch: &Launch, env: &Env, runner: &
         Client::ClaudeCode => {
             let args = ["mcp", "add", "--scope", "user", SERVER_NAME, "--"];
             match register_by_command(env, runner, "claude", &args, launch, "user scope") {
-                Outcome::AlreadyThere(at) => existing_outcome(at, claude_entry(env).as_ref(), launch, REMOVE_FROM_CLAUDE),
+                Outcome::AlreadyThere(at) => {
+                    existing_outcome(at, claude_entry(env).as_ref(), launch, REMOVE_FROM_CLAUDE)
+                }
                 outcome => outcome,
             }
         }
@@ -307,7 +321,11 @@ pub fn register<R: Runner>(client: Client, launch: &Launch, env: &Env, runner: &
 
 /// The arguments of `<command> mcp add`: `args`, then the launch line word by word.
 pub fn command_args(args: &[&str], launch: &Launch) -> Vec<OsString> {
-    let mut all = Vec::with_capacity(args.len().saturating_add(launch.args.len()).saturating_add(1));
+    let mut all = Vec::with_capacity(
+        args.len()
+            .saturating_add(launch.args.len())
+            .saturating_add(1),
+    );
     for arg in args {
         all.push(OsString::from(*arg));
     }
@@ -391,7 +409,14 @@ fn register_with_codex<R: Runner>(env: &Env, runner: &mut R, launch: &Launch) ->
     if !said.to_lowercase().contains("no mcp server named") {
         return Outcome::Failed(format!("`codex mcp get` failed: {said}"));
     }
-    match register_by_command(env, runner, "codex", &["mcp", "add", SERVER_NAME, "--"], launch, CODEX_CONFIG) {
+    match register_by_command(
+        env,
+        runner,
+        "codex",
+        &["mcp", "add", SERVER_NAME, "--"],
+        launch,
+        CODEX_CONFIG,
+    ) {
         Outcome::AlreadyThere(at) => existing_outcome(at, None, launch, REMOVE_FROM_CODEX),
         outcome => outcome,
     }
@@ -475,16 +500,25 @@ fn entry_text(entry: Option<&Value>) -> String {
 
 /// What to say of another server: what it is, then how to replace it.
 fn other_server(what: &str, remove: &str) -> String {
-    format!("{what}\n      To replace it, {remove}, then run `exograph init` again with the same --root and --name, without --repo or --org.")
+    format!(
+        "{what}\n      To replace it, {remove}, then run `exograph init` again with the same --root and --name, without --repo or --org."
+    )
 }
 
 /// What a server named `exograph` that is in a client already comes to: the one `init`
 /// would register when `entry` has the same command line, whatever else it has, else
 /// another one, which stays.
-pub fn existing_outcome(at: String, entry: Option<&Value>, launch: &Launch, remove: &str) -> Outcome {
+pub fn existing_outcome(
+    at: String,
+    entry: Option<&Value>,
+    launch: &Launch,
+    remove: &str,
+) -> Outcome {
     if let Some(entry) = entry {
         if let Some(found) = entry_launch(entry) {
-            if found.command.to_string_lossy() == launch.command.to_string_lossy() && found.args == launch.args {
+            if found.command.to_string_lossy() == launch.command.to_string_lossy()
+                && found.args == launch.args
+            {
                 return Outcome::AlreadyThere(at);
             }
         }
@@ -499,7 +533,10 @@ pub fn json_config_place(client: Client, home: &Path, os: &str) -> Option<(PathB
         Client::Cursor => Some((home.join(".cursor"), "mcp.json")),
         Client::ClaudeDesktop => {
             if os == "macos" {
-                Some((home.join("Library/Application Support/Claude"), "claude_desktop_config.json"))
+                Some((
+                    home.join("Library/Application Support/Claude"),
+                    "claude_desktop_config.json",
+                ))
             } else {
                 Some((home.join(".config/Claude"), "claude_desktop_config.json"))
             }

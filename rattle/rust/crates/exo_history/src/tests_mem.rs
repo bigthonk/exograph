@@ -14,8 +14,8 @@ use crate::model::{AI_NOTES_REF, DEFAULT_MAX_TEXT_BYTES, Index, Touch};
 use crate::pickaxe::{Needles, ScanFrom, pickaxe};
 use crate::postings::{RUN_KIND, path_key, run_from, symbol_key};
 use crate::query::{
-    AuthorFilter, HistoryQuery, ResolvedAs, View, WhenBound, activity, author_keys, churn, commit, log,
-    owners, resolve_when, signals,
+    AuthorFilter, HistoryQuery, ResolvedAs, View, WhenBound, activity, author_keys, churn, commit,
+    log, owners, resolve_when, signals,
 };
 use crate::source::{Error, Source};
 use crate::testkit::MemRepo;
@@ -61,7 +61,10 @@ fn story() -> Story {
     repo.write("src/lib.rs", b"fn price() -> u32 {\n    1\n}\n");
     repo.write("README.md", b"# Shop\n");
     let c1 = repo.commit_work("Initial import\n\nThe first files.\n");
-    repo.write("src/lib.rs", b"fn price() -> u32 {\n    2\n}\n\nfn round(x: u32) -> u32 {\n    x\n}\n");
+    repo.write(
+        "src/lib.rs",
+        b"fn price() -> u32 {\n    2\n}\n\nfn round(x: u32) -> u32 {\n    x\n}\n",
+    );
     let c2 = repo.commit_work("Add rounding\n\nCo-authored-by: Claude <noreply@anthropic.com>\n");
 
     repo.checkout(&c1);
@@ -71,7 +74,10 @@ fn story() -> Story {
     repo.write("src/net.rs", b"fn fetch() {\n}\n");
     let b1 = repo.commit_work("Add the fetcher");
     repo.time = 1_700_000_200;
-    repo.write("src/net.rs", b"fn fetch() {\n    retry();\n}\n\nfn retry() {\n}\n");
+    repo.write(
+        "src/net.rs",
+        b"fn fetch() {\n    retry();\n}\n\nfn retry() {\n}\n",
+    );
     let b2 = repo.commit_work("Retry fetches");
 
     repo.checkout(&c2);
@@ -85,9 +91,22 @@ fn story() -> Story {
     repo.time = 1_702_000_000; // 2023-12-08
     let c4 = repo.commit_work("Drop the readme; add owners");
     repo.write("logo.bin", b"\x89PNG\x00\x01");
-    repo.write_mode("src/lib.rs", b"fn price() -> u32 {\n    2\n}\n\nfn round(x: u32) -> u32 {\n    x\n}\n", 0o100755);
+    repo.write_mode(
+        "src/lib.rs",
+        b"fn price() -> u32 {\n    2\n}\n\nfn round(x: u32) -> u32 {\n    x\n}\n",
+        0o100755,
+    );
     let c5 = repo.commit_work("Add a logo");
-    Story { repo, c1, c2, b1, b2, c3, c4, c5 }
+    Story {
+        repo,
+        c1,
+        c2,
+        b1,
+        b2,
+        c3,
+        c4,
+        c5,
+    }
 }
 
 fn built(repo: &mut MemRepo, head: &Oid) -> (Index, Lookup) {
@@ -97,11 +116,20 @@ fn built(repo: &mut MemRepo, head: &Oid) -> (Index, Lookup) {
 }
 
 fn view<'a>(index: &'a Index, lookup: &'a Lookup, repo: &'a mut MemRepo) -> View<'a, MemRepo> {
-    View { index, lookup, source: repo, repo_id: REPO, ref_name: REF }
+    View {
+        index,
+        lookup,
+        source: repo,
+        repo_id: REPO,
+        ref_name: REF,
+    }
 }
 
 fn query() -> HistoryQuery {
-    HistoryQuery { limit: 100, ..HistoryQuery::default() }
+    HistoryQuery {
+        limit: 100,
+        ..HistoryQuery::default()
+    }
 }
 
 fn oids(commits: &[crate::query::Commit]) -> Vec<Oid> {
@@ -115,17 +143,36 @@ fn oids(commits: &[crate::query::Commit]) -> Vec<Oid> {
 #[test]
 fn the_rows_of_a_small_history() {
     let mut s = story();
-    let (index, stats) = build(&mut s.repo, &mut SyntaxExtractor, &s.c5, DEFAULT_MAX_TEXT_BYTES).unwrap();
-    assert_eq!((stats.commits, stats.rewritten, stats.skipped), (7, false, 0));
+    let (index, stats) = build(
+        &mut s.repo,
+        &mut SyntaxExtractor,
+        &s.c5,
+        DEFAULT_MAX_TEXT_BYTES,
+    )
+    .unwrap();
+    assert_eq!(
+        (stats.commits, stats.rewritten, stats.skipped),
+        (7, false, 0)
+    );
     // Chain commits oldest first; what the merge brings in goes just before it, by time.
     let order: Vec<Oid> = index.commits.iter().map(|c| c.oid).collect();
     assert_eq!(order, [s.c1, s.c2, s.b1, s.b2, s.c3, s.c4, s.c5]);
-    let chain: Vec<Oid> = index.chain.iter().map(|seq| index.commits[*seq as usize].oid).collect();
+    let chain: Vec<Oid> = index
+        .chain
+        .iter()
+        .map(|seq| index.commits[*seq as usize].oid)
+        .collect();
     assert_eq!(chain, [s.c1, s.c2, s.c3, s.c4, s.c5]);
     assert_eq!(index.head(), Some(s.c5));
     assert_eq!(index.parents_of(4), [s.c2, s.b2]);
-    assert_eq!(index.strings.get(index.commits[0].subject), "Initial import");
-    assert_eq!(index.strings.get(index.commits[2].author_email), "bob@old.test");
+    assert_eq!(
+        index.strings.get(index.commits[0].subject),
+        "Initial import"
+    );
+    assert_eq!(
+        index.strings.get(index.commits[2].author_email),
+        "bob@old.test"
+    );
     for oid in &order {
         let seq = index.commit_seq(oid).unwrap();
         assert_eq!(index.commits[seq as usize].oid, *oid);
@@ -136,21 +183,43 @@ fn the_rows_of_a_small_history() {
         index
             .changes_of(seq)
             .iter()
-            .map(|c| (index.strings.get(c.path).to_string(), c.status.letter(), c.lines))
+            .map(|c| {
+                (
+                    index.strings.get(c.path).to_string(),
+                    c.status.letter(),
+                    c.lines,
+                )
+            })
             .collect()
     };
     let row = |p: &str, st: &'static str, l: Option<(u64, u64)>| (p.to_string(), st, l);
-    assert_eq!(changes(0), [row("README.md", "A", Some((1, 0))), row("src/lib.rs", "A", Some((3, 0)))]);
+    assert_eq!(
+        changes(0),
+        [
+            row("README.md", "A", Some((1, 0))),
+            row("src/lib.rs", "A", Some((3, 0)))
+        ]
+    );
     assert_eq!(changes(1), [row("src/lib.rs", "M", Some((5, 1)))]);
     assert_eq!(changes(3), [row("src/net.rs", "M", Some((4, 0)))]);
     // The merge against its first parent: everything the branch brought.
     assert_eq!(changes(4), [row("src/net.rs", "A", Some((6, 0)))]);
     assert_eq!(
         changes(5),
-        [row(".mailmap", "A", Some((1, 0))), row("CODEOWNERS", "A", Some((3, 0))), row("README.md", "D", Some((0, 1)))]
+        [
+            row(".mailmap", "A", Some((1, 0))),
+            row("CODEOWNERS", "A", Some((3, 0))),
+            row("README.md", "D", Some((0, 1)))
+        ]
     );
     // A binary file has no line counts; a change of the mode alone has none to count.
-    assert_eq!(changes(6), [row("logo.bin", "A", None), row("src/lib.rs", "M", Some((0, 0)))]);
+    assert_eq!(
+        changes(6),
+        [
+            row("logo.bin", "A", None),
+            row("src/lib.rs", "M", Some((0, 0)))
+        ]
+    );
 
     let touches = |seq: u32| -> Vec<(String, String, &'static str)> {
         index
@@ -168,10 +237,19 @@ fn the_rows_of_a_small_history() {
     };
     let t = |p: &str, q: &str, l: &'static str| (p.to_string(), q.to_string(), l);
     assert_eq!(touches(0), [t("src/lib.rs", "price", "A")]);
-    assert_eq!(touches(1), [t("src/lib.rs", "price", "M"), t("src/lib.rs", "round", "A")]);
+    assert_eq!(
+        touches(1),
+        [t("src/lib.rs", "price", "M"), t("src/lib.rs", "round", "A")]
+    );
     assert_eq!(touches(2), [t("src/net.rs", "fetch", "A")]);
-    assert_eq!(touches(3), [t("src/net.rs", "fetch", "M"), t("src/net.rs", "retry", "A")]);
-    assert_eq!(touches(4), [t("src/net.rs", "fetch", "A"), t("src/net.rs", "retry", "A")]);
+    assert_eq!(
+        touches(3),
+        [t("src/net.rs", "fetch", "M"), t("src/net.rs", "retry", "A")]
+    );
+    assert_eq!(
+        touches(4),
+        [t("src/net.rs", "fetch", "A"), t("src/net.rs", "retry", "A")]
+    );
     assert!(touches(5).is_empty() && touches(6).is_empty());
     assert_eq!(index.symkeys.len(), 4);
     assert_eq!(index.symkey("src/net.rs", "retry", "function"), Some(3));
@@ -179,8 +257,14 @@ fn the_rows_of_a_small_history() {
 
     assert_eq!(index.contribs.len(), 1);
     let contrib = &index.contribs[0];
-    assert_eq!((contrib.commit, contrib.ord, contrib.kind, contrib.tier), (1, 0, AuthorKind::Ai, 3));
-    assert_eq!(index.strings.get(contrib.email.unwrap()), "noreply@anthropic.com");
+    assert_eq!(
+        (contrib.commit, contrib.ord, contrib.kind, contrib.tier),
+        (1, 0, AuthorKind::Ai, 3)
+    );
+    assert_eq!(
+        index.strings.get(contrib.email.unwrap()),
+        "noreply@anthropic.com"
+    );
     assert!(index.skipped.is_empty());
     assert_eq!(index.notes, crate::model::NoteRows::default());
 }
@@ -221,7 +305,11 @@ fn oversize_missing_and_retyped_contents() {
             ("a.rs", "T", Some((1, 1))),
         ]
     );
-    assert_eq!(index.touches.len(), 2, "a added, then deleted with the file's type");
+    assert_eq!(
+        index.touches.len(),
+        2,
+        "a added, then deleted with the file's type"
+    );
     assert_eq!(index.touches[1].touch, Touch::Deleted);
     assert_eq!(index.commit_seq(&c1), Some(0));
 }
@@ -236,7 +324,8 @@ fn a_tree_past_the_budget_is_a_commit_without_its_change() {
     repo.write("c.rs", b"fn c() {}\n");
     let c3 = repo.commit_work("three");
     repo.make_bomb(&c2);
-    let (index, stats) = build(&mut repo, &mut SyntaxExtractor, &c3, DEFAULT_MAX_TEXT_BYTES).unwrap();
+    let (index, stats) =
+        build(&mut repo, &mut SyntaxExtractor, &c3, DEFAULT_MAX_TEXT_BYTES).unwrap();
     // c2 itself, and c3 whose first parent is c2, have no change to read.
     assert_eq!(stats.skipped, 2);
     assert_eq!(index.skipped, [1, 2]);
@@ -254,14 +343,25 @@ fn a_tree_past_the_budget_is_a_commit_without_its_change() {
 fn a_history_that_starts_at_a_missing_parent() {
     let mut s = story();
     s.repo.forget_commit(&s.b1);
-    let (index, _) = build(&mut s.repo, &mut SyntaxExtractor, &s.c5, DEFAULT_MAX_TEXT_BYTES).unwrap();
+    let (index, _) = build(
+        &mut s.repo,
+        &mut SyntaxExtractor,
+        &s.c5,
+        DEFAULT_MAX_TEXT_BYTES,
+    )
+    .unwrap();
     let order: Vec<Oid> = index.commits.iter().map(|c| c.oid).collect();
     assert_eq!(order, [s.c1, s.c2, s.b2, s.c3, s.c4, s.c5]);
     // b2's first parent is not there: it has no change rows.
     assert!(index.changes_of(2).is_empty());
     assert_eq!(index.parents_of(2), [s.b1]);
     assert_eq!(decode(&encode(&index).unwrap()).unwrap(), index);
-    assert_eq!(build(&mut s.repo, &mut SyntaxExtractor, &s.b1, 1).unwrap_err().code(), "not_found");
+    assert_eq!(
+        build(&mut s.repo, &mut SyntaxExtractor, &s.b1, 1)
+            .unwrap_err()
+            .code(),
+        "not_found"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -277,7 +377,11 @@ fn note_for(tool: &str, path: &str) -> Vec<u8> {
 
 fn note_path(oid: &Oid, fanout: bool) -> String {
     let hex = oid.to_hex();
-    if fanout { format!("{}/{}", &hex[..2], &hex[2..]) } else { hex }
+    if fanout {
+        format!("{}/{}", &hex[..2], &hex[2..])
+    } else {
+        hex
+    }
 }
 
 #[test]
@@ -285,20 +389,39 @@ fn notes_become_contrib_and_attr_rows_and_follow_the_ref() {
     let mut s = story();
     let n1 = s.repo.commit_tree(
         &[
-            (note_path(&s.c2, true).as_str(), note_for("claude", "src/lib.rs").as_slice()),
-            (note_path(&s.b1, false).as_str(), note_for("codex", "src/net.rs").as_slice()),
+            (
+                note_path(&s.c2, true).as_str(),
+                note_for("claude", "src/lib.rs").as_slice(),
+            ),
+            (
+                note_path(&s.b1, false).as_str(),
+                note_for("codex", "src/net.rs").as_slice(),
+            ),
             ("not-a-commit", b"x"),
         ],
         "notes",
     );
     s.repo.set_ref(AI_NOTES_REF, &n1);
-    let (index, _) = build(&mut s.repo, &mut SyntaxExtractor, &s.c5, DEFAULT_MAX_TEXT_BYTES).unwrap();
+    let (index, _) = build(
+        &mut s.repo,
+        &mut SyntaxExtractor,
+        &s.c5,
+        DEFAULT_MAX_TEXT_BYTES,
+    )
+    .unwrap();
     assert_eq!(index.notes.head, Some(n1));
     let rows: Vec<(u32, u32, &str, u8)> = index
         .notes
         .contribs
         .iter()
-        .map(|c| (c.commit, c.ord, index.notes.strings.get(c.tool.unwrap()), c.tier))
+        .map(|c| {
+            (
+                c.commit,
+                c.ord,
+                index.notes.strings.get(c.tool.unwrap()),
+                c.tier,
+            )
+        })
         .collect();
     // c2 has a trailer row already: its note row is ord 1.
     assert_eq!(rows, [(1, 1, "claude", 2), (2, 0, "codex", 2)]);
@@ -306,11 +429,24 @@ fn notes_become_contrib_and_attr_rows_and_follow_the_ref() {
         .notes
         .attrs
         .iter()
-        .map(|a| (a.commit, index.notes.strings.get(a.path), a.start_line, a.end_line, a.contrib_ord))
+        .map(|a| {
+            (
+                a.commit,
+                index.notes.strings.get(a.path),
+                a.start_line,
+                a.end_line,
+                a.contrib_ord,
+            )
+        })
         .collect();
     assert_eq!(
         attrs,
-        [(1, "src/lib.rs", 1, 2, 1), (1, "src/lib.rs", 5, 5, 1), (2, "src/net.rs", 1, 2, 0), (2, "src/net.rs", 5, 5, 0)]
+        [
+            (1, "src/lib.rs", 1, 2, 1),
+            (1, "src/lib.rs", 5, 5, 1),
+            (2, "src/net.rs", 1, 2, 0),
+            (2, "src/net.rs", 5, 5, 0)
+        ]
     );
     assert_eq!(index.attrs_of(2).len(), 2);
     let bytes = encode(&index).unwrap();
@@ -318,11 +454,23 @@ fn notes_become_contrib_and_attr_rows_and_follow_the_ref() {
 
     // The ref moves: the rows are written again, and equal a build's.
     let mut index = index;
-    let n2 = s.repo.commit_tree(&[(note_path(&s.c4, false).as_str(), note_for("cursor", "CODEOWNERS").as_slice())], "notes 2");
+    let n2 = s.repo.commit_tree(
+        &[(
+            note_path(&s.c4, false).as_str(),
+            note_for("cursor", "CODEOWNERS").as_slice(),
+        )],
+        "notes 2",
+    );
     s.repo.set_ref(AI_NOTES_REF, &n2);
     assert!(refresh_notes(&mut index, &mut s.repo).unwrap());
     assert!(!refresh_notes(&mut index, &mut s.repo).unwrap());
-    let (fresh, _) = build(&mut s.repo, &mut SyntaxExtractor, &s.c5, DEFAULT_MAX_TEXT_BYTES).unwrap();
+    let (fresh, _) = build(
+        &mut s.repo,
+        &mut SyntaxExtractor,
+        &s.c5,
+        DEFAULT_MAX_TEXT_BYTES,
+    )
+    .unwrap();
     assert_eq!(encode(&index).unwrap(), encode(&fresh).unwrap());
     assert_eq!(index.notes.contribs.len(), 1);
 
@@ -345,7 +493,14 @@ fn notes_become_contrib_and_attr_rows_and_follow_the_ref() {
 // Extending equals rebuilding
 // ---------------------------------------------------------------------------
 
-const PATHS: [&str; 6] = ["src/a.rs", "src/b.rs", "lib/c.py", "docs/notes.md", "src/deep/d.rs", "bin.dat"];
+const PATHS: [&str; 6] = [
+    "src/a.rs",
+    "src/b.rs",
+    "lib/c.py",
+    "docs/notes.md",
+    "src/deep/d.rs",
+    "bin.dat",
+];
 
 fn random_content(rng: &mut Rng, path: &str) -> Vec<u8> {
     let mut out = String::new();
@@ -370,7 +525,11 @@ fn random_content(rng: &mut Rng, path: &str) -> Vec<u8> {
 fn random_history(seed: u64, steps: usize) -> (MemRepo, Vec<Oid>) {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut repo = MemRepo::new();
-    let people = [("Ada", "ada@example.test"), ("Bob", "bob@old.test"), ("BOB", "Bob@New.test")];
+    let people = [
+        ("Ada", "ada@example.test"),
+        ("Bob", "bob@old.test"),
+        ("BOB", "Bob@New.test"),
+    ];
     let mut made: Vec<Oid> = Vec::new();
     let mut tips: Vec<Oid> = Vec::new();
     repo.write("src/a.rs", b"fn alpha() {\n}\n");
@@ -445,7 +604,11 @@ fn extending_equals_rebuilding_byte_for_byte() {
         let mut note_commits: Vec<Oid> = Vec::new();
         for round in 0..6 {
             // Any commit may be the next head: forwards, backwards or sideways.
-            let next = if round < 4 { (at + 1 + rng.below(8)).min(made.len() - 1) } else { rng.below(made.len()) };
+            let next = if round < 4 {
+                (at + 1 + rng.below(8)).min(made.len() - 1)
+            } else {
+                rng.below(made.len())
+            };
             // The notes ref moves, stays or goes between pushes.
             match rng.below(4) {
                 0 => {
@@ -455,10 +618,16 @@ fn extending_equals_rebuilding_byte_for_byte() {
                     for (i, oid) in note_commits.iter().enumerate() {
                         let path = note_path(oid, i % 2 == 0);
                         if !files.iter().any(|f| f.0 == path) {
-                            files.push((path, note_for(["claude", "codex"][i % 2], PATHS[i % PATHS.len()])));
+                            files.push((
+                                path,
+                                note_for(["claude", "codex"][i % 2], PATHS[i % PATHS.len()]),
+                            ));
                         }
                     }
-                    let refs: Vec<(&str, &[u8])> = files.iter().map(|f| (f.0.as_str(), f.1.as_slice())).collect();
+                    let refs: Vec<(&str, &[u8])> = files
+                        .iter()
+                        .map(|f| (f.0.as_str(), f.1.as_slice()))
+                        .collect();
                     let notes = repo.commit_tree(&refs, &format!("notes {round}"));
                     repo.set_ref(AI_NOTES_REF, &notes);
                 }
@@ -466,14 +635,25 @@ fn extending_equals_rebuilding_byte_for_byte() {
                 _ => {}
             }
             let head = made[next];
-            let (fresh, _) = build(&mut repo, &mut SyntaxExtractor, &head, DEFAULT_MAX_TEXT_BYTES).unwrap();
+            let (fresh, _) = build(
+                &mut repo,
+                &mut SyntaxExtractor,
+                &head,
+                DEFAULT_MAX_TEXT_BYTES,
+            )
+            .unwrap();
             let fresh_bytes = encode(&fresh).unwrap();
             if let Some(old) = index.take() {
                 let old_head = old.head().unwrap();
                 let old_commits = old.commits.len();
-                let (extended, stats) = extend(old, &mut repo, &mut SyntaxExtractor, &head).unwrap();
+                let (extended, stats) =
+                    extend(old, &mut repo, &mut SyntaxExtractor, &head).unwrap();
                 assert_eq!(extended, fresh, "seed {seed} round {round}");
-                assert_eq!(encode(&extended).unwrap(), fresh_bytes, "seed {seed} round {round}");
+                assert_eq!(
+                    encode(&extended).unwrap(),
+                    fresh_bytes,
+                    "seed {seed} round {round}"
+                );
                 let appended = on_chain(&mut repo, &head, &old_head);
                 assert_eq!(stats.rewritten, !appended, "seed {seed} round {round}");
                 if appended {
@@ -528,7 +708,10 @@ fn check_runs(index: &Index, split: u32) {
     }
     older.entries.retain(|entry| !entry.1.is_empty());
     let newer = run_from(index, split);
-    let files = vec![exo_text::run::encode_run(&older).unwrap(), exo_text::run::encode_run(&newer).unwrap()];
+    let files = vec![
+        exo_text::run::encode_run(&older).unwrap(),
+        exo_text::run::encode_run(&newer).unwrap(),
+    ];
     let mut stack = exo_text::store::mem_stack(&files, RUN_KIND).unwrap();
     let mut one = exo_text::store::mem_stack(&[whole_bytes], RUN_KIND).unwrap();
     // Every path and every symbol: the run's answer is the index's.
@@ -549,9 +732,16 @@ fn check_runs(index: &Index, split: u32) {
     }
     let lookup = Lookup::new(index);
     for (id, key) in index.symkeys.iter().enumerate() {
-        let expected: Vec<u64> = lookup.commits_touching(id as u32).iter().map(|t| u64::from(t.1)).collect();
-        let run_key =
-            symbol_key(index.strings.get(key.path), index.strings.get(key.qname), index.strings.get(key.kind));
+        let expected: Vec<u64> = lookup
+            .commits_touching(id as u32)
+            .iter()
+            .map(|t| u64::from(t.1))
+            .collect();
+        let run_key = symbol_key(
+            index.strings.get(key.path),
+            index.strings.get(key.qname),
+            index.strings.get(key.kind),
+        );
         assert_eq!(stack.lookup(&run_key).unwrap(), expected);
     }
     assert!(stack.lookup(&path_key("no/such/path")).unwrap().is_empty());
@@ -583,9 +773,21 @@ fn reseal(bytes: &mut [u8]) {
 
 fn story_bytes() -> (Index, Vec<u8>) {
     let mut s = story();
-    let n1 = s.repo.commit_tree(&[(note_path(&s.c2, true).as_str(), note_for("claude", "src/lib.rs").as_slice())], "notes");
+    let n1 = s.repo.commit_tree(
+        &[(
+            note_path(&s.c2, true).as_str(),
+            note_for("claude", "src/lib.rs").as_slice(),
+        )],
+        "notes",
+    );
     s.repo.set_ref(AI_NOTES_REF, &n1);
-    let (index, _) = build(&mut s.repo, &mut SyntaxExtractor, &s.c5, DEFAULT_MAX_TEXT_BYTES).unwrap();
+    let (index, _) = build(
+        &mut s.repo,
+        &mut SyntaxExtractor,
+        &s.c5,
+        DEFAULT_MAX_TEXT_BYTES,
+    )
+    .unwrap();
     let bytes = encode(&index).unwrap();
     (index, bytes)
 }
@@ -617,7 +819,10 @@ fn every_truncation_and_every_flipped_bit_is_refused() {
         }
     }
     assert_eq!(decode(b"EXOHIST1"), Err(CodecError::Length));
-    assert_eq!(decode(b"NOTANIDX________________________________________"), Err(CodecError::Magic));
+    assert_eq!(
+        decode(b"NOTANIDX________________________________________"),
+        Err(CodecError::Magic)
+    );
 }
 
 #[test]
@@ -671,26 +876,86 @@ fn rows_that_contradict_one_another_are_named() {
         CodecError::Value(text) => text,
         other => panic!("{other:?}"),
     };
-    assert_eq!(value(refused(&|i| i.chain.swap(0, 1))), "a chain that does not start at its oldest commit");
-    assert_eq!(value(refused(&|i| i.chain[2] = 3)), "a chain that does not follow first parents");
-    assert_eq!(value(refused(&|i| i.by_oid.swap(0, 1))), "an id lookup out of order, or a commit stored twice");
-    assert_eq!(value(refused(&|i| i.changes.swap(0, 1))), "change rows out of order");
-    assert_eq!(value(refused(&|i| i.changes[0].old = i.changes[0].new)), "a change whose sides do not fit its status");
-    assert_eq!(value(refused(&|i| i.changes[0].path = 9999)), "a change of a commit or a path that does not exist");
-    assert_eq!(value(refused(&|i| i.touches.swap(1, 2))), "touch rows out of order");
-    assert_eq!(value(refused(&|i| i.touches[0].key = 1)), "symbol keys that are not numbered by first touch");
-    assert_eq!(value(refused(&|i| i.symkeys_sorted.swap(0, 1))), "a symbol lookup out of order, or a symbol key stored twice");
-    assert_eq!(value(refused(&|i| i.symkeys[1] = i.symkeys[0])), "a symbol lookup out of order, or a symbol key stored twice");
-    assert_eq!(value(refused(&|i| i.contribs[0].ord = 1)), "contrib rows that do not count up");
-    assert_eq!(value(refused(&|i| i.contribs[0].tier = 0)), "a tier or a flag that does not exist");
-    assert_eq!(value(refused(&|i| i.notes.contribs[0].ord = 0)), "contrib rows that do not count up");
-    assert_eq!(value(refused(&|i| i.notes.attrs[0].contrib_ord = 0)), "an attr row of a contributor that does not exist");
-    assert_eq!(value(refused(&|i| i.notes.attrs[0].start_line = 0)), "an attr row that is not a line range");
-    assert_eq!(value(refused(&|i| i.notes.head = None)), "note rows without the notes commit they describe");
-    assert_eq!(value(refused(&|i| i.skipped = vec![2, 1])), "skipped commits out of order or out of range");
-    assert_eq!(value(refused(&|i| i.commits[3].parents_end = 0)), "parent offsets that run backwards or past the end");
-    assert_eq!(value(refused(&|i| i.commits[0].subject = 9999)), "a string id out of range");
-    assert_eq!(value(refused(&|i| i.chain.clear())), "commits without a chain, or a chain without commits");
+    assert_eq!(
+        value(refused(&|i| i.chain.swap(0, 1))),
+        "a chain that does not start at its oldest commit"
+    );
+    assert_eq!(
+        value(refused(&|i| i.chain[2] = 3)),
+        "a chain that does not follow first parents"
+    );
+    assert_eq!(
+        value(refused(&|i| i.by_oid.swap(0, 1))),
+        "an id lookup out of order, or a commit stored twice"
+    );
+    assert_eq!(
+        value(refused(&|i| i.changes.swap(0, 1))),
+        "change rows out of order"
+    );
+    assert_eq!(
+        value(refused(&|i| i.changes[0].old = i.changes[0].new)),
+        "a change whose sides do not fit its status"
+    );
+    assert_eq!(
+        value(refused(&|i| i.changes[0].path = 9999)),
+        "a change of a commit or a path that does not exist"
+    );
+    assert_eq!(
+        value(refused(&|i| i.touches.swap(1, 2))),
+        "touch rows out of order"
+    );
+    assert_eq!(
+        value(refused(&|i| i.touches[0].key = 1)),
+        "symbol keys that are not numbered by first touch"
+    );
+    assert_eq!(
+        value(refused(&|i| i.symkeys_sorted.swap(0, 1))),
+        "a symbol lookup out of order, or a symbol key stored twice"
+    );
+    assert_eq!(
+        value(refused(&|i| i.symkeys[1] = i.symkeys[0])),
+        "a symbol lookup out of order, or a symbol key stored twice"
+    );
+    assert_eq!(
+        value(refused(&|i| i.contribs[0].ord = 1)),
+        "contrib rows that do not count up"
+    );
+    assert_eq!(
+        value(refused(&|i| i.contribs[0].tier = 0)),
+        "a tier or a flag that does not exist"
+    );
+    assert_eq!(
+        value(refused(&|i| i.notes.contribs[0].ord = 0)),
+        "contrib rows that do not count up"
+    );
+    assert_eq!(
+        value(refused(&|i| i.notes.attrs[0].contrib_ord = 0)),
+        "an attr row of a contributor that does not exist"
+    );
+    assert_eq!(
+        value(refused(&|i| i.notes.attrs[0].start_line = 0)),
+        "an attr row that is not a line range"
+    );
+    assert_eq!(
+        value(refused(&|i| i.notes.head = None)),
+        "note rows without the notes commit they describe"
+    );
+    assert_eq!(
+        value(refused(&|i| i.skipped = vec![2, 1])),
+        "skipped commits out of order or out of range"
+    );
+    assert_eq!(
+        value(refused(&|i| i.commits[3].parents_end = 0)),
+        "parent offsets that run backwards or past the end"
+    );
+    assert_eq!(
+        value(refused(&|i| i.commits[0].subject = 9999)),
+        "a string id out of range"
+    );
+    assert_eq!(
+        value(refused(&|i| i.chain.clear())),
+        "commits without a chain, or a chain without commits"
+    );
     // A touch of a path the commit did not change.
     assert_eq!(
         value(refused(&|i| {
@@ -745,10 +1010,16 @@ fn log_in_both_orders_with_paging() {
     let mut v = view(&index, &lookup, &mut s.repo);
     let mut q = query();
     q.first_parent = true;
-    assert_eq!(oids(&log(&mut v, &q, None).unwrap()), [s.c5, s.c4, s.c3, s.c2, s.c1]);
+    assert_eq!(
+        oids(&log(&mut v, &q, None).unwrap()),
+        [s.c5, s.c4, s.c3, s.c2, s.c1]
+    );
     // Every non-merge commit, newest committer time first.
     q.first_parent = false;
-    assert_eq!(oids(&log(&mut v, &q, None).unwrap()), [s.c5, s.c4, s.b2, s.c2, s.b1, s.c1]);
+    assert_eq!(
+        oids(&log(&mut v, &q, None).unwrap()),
+        [s.c5, s.c4, s.b2, s.c2, s.b1, s.c1]
+    );
     // Pages of two, each after the last commit of the one before.
     q.limit = 2;
     let mut seen = Vec::new();
@@ -765,9 +1036,16 @@ fn log_in_both_orders_with_paging() {
     q.first_parent = true;
     assert_eq!(oids(&log(&mut v, &q, Some(&s.c4)).unwrap()), [s.c3, s.c2]);
     // A cursor that is not in the range.
-    assert_eq!(log(&mut v, &q, Some(&s.b1)).unwrap_err().code(), "cursor_expired");
+    assert_eq!(
+        log(&mut v, &q, Some(&s.b1)).unwrap_err().code(),
+        "cursor_expired"
+    );
     q.first_parent = false;
-    assert_eq!(log(&mut v, &q, Some(&s.c3)).unwrap_err().code(), "cursor_expired", "a merge is not visited");
+    assert_eq!(
+        log(&mut v, &q, Some(&s.c3)).unwrap_err().code(),
+        "cursor_expired",
+        "a merge is not visited"
+    );
     q.limit = 0;
     assert!(log(&mut v, &q, None).unwrap().is_empty());
 }
@@ -784,7 +1062,10 @@ fn log_by_path_symbol_and_range() {
     q.first_parent = true;
     assert_eq!(oids(&log(&mut v, &q, None).unwrap()), [s.c3]);
     q.path = Some(String::from("src"));
-    assert_eq!(oids(&log(&mut v, &q, None).unwrap()), [s.c5, s.c3, s.c2, s.c1]);
+    assert_eq!(
+        oids(&log(&mut v, &q, None).unwrap()),
+        [s.c5, s.c3, s.c2, s.c1]
+    );
     q.path = Some(String::from("**/*.md"));
     assert_eq!(oids(&log(&mut v, &q, None).unwrap()), [s.c4, s.c1]);
     q.path = Some(String::from("nothing/here"));
@@ -863,28 +1144,52 @@ fn log_by_author() {
         q.author = Some(author);
         oids(&log(v, &q, None).unwrap())
     };
-    let person = |p: &str| AuthorFilter { person: Some(p.to_string()), ..AuthorFilter::default() };
+    let person = |p: &str| AuthorFilter {
+        person: Some(p.to_string()),
+        ..AuthorFilter::default()
+    };
     // After the mailmap at the head, by name, email or both, whatever the case.
     assert_eq!(by(&mut v, person("bob builder")), [s.b2, s.b1]);
     assert_eq!(by(&mut v, person("BOB@new.test")), [s.b2, s.b1]);
-    assert_eq!(by(&mut v, person(" Bob Builder <bob@new.test> ")), [s.b2, s.b1]);
+    assert_eq!(
+        by(&mut v, person(" Bob Builder <bob@new.test> ")),
+        [s.b2, s.b1]
+    );
     assert!(by(&mut v, person("bob@old.test")).is_empty());
     assert_eq!(by(&mut v, person("Ada")), [s.c5, s.c4, s.c2, s.c1]);
-    let kind = |k: AuthorKind| AuthorFilter { kind: Some(k), ..AuthorFilter::default() };
+    let kind = |k: AuthorKind| AuthorFilter {
+        kind: Some(k),
+        ..AuthorFilter::default()
+    };
     assert_eq!(by(&mut v, kind(AuthorKind::Ai)), [s.c2]);
-    assert_eq!(by(&mut v, kind(AuthorKind::Unknown)), [s.c5, s.c4, s.b2, s.b1, s.c1]);
+    assert_eq!(
+        by(&mut v, kind(AuthorKind::Unknown)),
+        [s.c5, s.c4, s.b2, s.b1, s.c1]
+    );
     assert!(by(&mut v, kind(AuthorKind::Human)).is_empty());
-    let agent = AuthorFilter { agent: Some(String::from("claude")), ..AuthorFilter::default() };
+    let agent = AuthorFilter {
+        agent: Some(String::from("claude")),
+        ..AuthorFilter::default()
+    };
     assert_eq!(by(&mut v, agent), [s.c2]);
-    let agent = AuthorFilter { agent: Some(String::from("codex")), ..AuthorFilter::default() };
+    let agent = AuthorFilter {
+        agent: Some(String::from("codex")),
+        ..AuthorFilter::default()
+    };
     assert!(by(&mut v, agent).is_empty());
     let mut q = query();
-    q.author = Some(AuthorFilter { id: Some(String::from("x")), ..AuthorFilter::default() });
+    q.author = Some(AuthorFilter {
+        id: Some(String::from("x")),
+        ..AuthorFilter::default()
+    });
     match log(&mut v, &q, None).unwrap_err() {
         Error::Invalid { field, .. } => assert_eq!(field, "author.id"),
         other => panic!("{other:?}"),
     }
-    q.author = Some(AuthorFilter { principal: Some(String::from("x")), ..AuthorFilter::default() });
+    q.author = Some(AuthorFilter {
+        principal: Some(String::from("x")),
+        ..AuthorFilter::default()
+    });
     assert_eq!(signals(&mut v, &q).unwrap_err().code(), "invalid_argument");
     q.author = Some(kind(AuthorKind::Ai));
     let counted = signals(&mut v, &q).unwrap();
@@ -899,17 +1204,45 @@ fn a_detailed_commit() {
     let found = commit(&mut v, &s.c2, true).unwrap();
     assert_eq!(found.subject, "Add rounding");
     assert_eq!(found.time, 1_700_000_060);
-    assert_eq!(found.author, Some((String::from("Ada"), String::from("ada@example.test"))));
+    assert_eq!(
+        found.author,
+        Some((String::from("Ada"), String::from("ada@example.test")))
+    );
     assert_eq!(found.parents.as_deref(), Some([s.c1].as_slice()));
-    assert_eq!(found.body.as_deref(), Some("Co-authored-by: Claude <noreply@anthropic.com>"));
+    assert_eq!(
+        found.body.as_deref(),
+        Some("Co-authored-by: Claude <noreply@anthropic.com>")
+    );
     let files = found.files.unwrap();
     assert_eq!(files.len(), 1);
-    assert_eq!((files[0].path.as_str(), files[0].status, files[0].added, files[0].deleted), ("src/lib.rs", ChangeStatus::Modified, Some(5), Some(1)));
-    let symbols: Vec<(String, Touch)> = found.symbols.unwrap().into_iter().map(|t| (t.symbol, t.touch)).collect();
-    assert_eq!(symbols, [(String::from("price"), Touch::Modified), (String::from("round"), Touch::Added)]);
+    assert_eq!(
+        (
+            files[0].path.as_str(),
+            files[0].status,
+            files[0].added,
+            files[0].deleted
+        ),
+        ("src/lib.rs", ChangeStatus::Modified, Some(5), Some(1))
+    );
+    let symbols: Vec<(String, Touch)> = found
+        .symbols
+        .unwrap()
+        .into_iter()
+        .map(|t| (t.symbol, t.touch))
+        .collect();
+    assert_eq!(
+        symbols,
+        [
+            (String::from("price"), Touch::Modified),
+            (String::from("round"), Touch::Added)
+        ]
+    );
     let contrib = found.contrib.unwrap();
     assert_eq!(contrib.len(), 1);
-    assert_eq!((contrib[0].kind, contrib[0].signal, contrib[0].tier), (AuthorKind::Ai, "co-authored-by", 3));
+    assert_eq!(
+        (contrib[0].kind, contrib[0].signal, contrib[0].tier),
+        (AuthorKind::Ai, "co-authored-by", 3)
+    );
     let brief = commit(&mut v, &s.c2, false).unwrap();
     assert!(brief.author.is_none() && brief.files.is_none() && brief.body.is_none());
 
@@ -922,7 +1255,10 @@ fn a_detailed_commit() {
     assert_eq!(found.files.as_ref().unwrap().len(), 1);
     assert!(found.symbols.is_none() && found.contrib.is_none());
     let missing = v.source.add_blob(b"nothing");
-    assert_eq!(commit(&mut v, &missing, false).unwrap_err().code(), "not_found");
+    assert_eq!(
+        commit(&mut v, &missing, false).unwrap_err().code(),
+        "not_found"
+    );
     // ... and it is not a bound of a walk.
     let mut q = query();
     q.until = Some(side);
@@ -934,9 +1270,15 @@ fn a_detailed_commit() {
     assert_eq!(log(&mut v, &q, None).unwrap_err().code(), "not_found");
     // A lower bound the index has no row for hides what it reaches all the same.
     q.since = Some(side);
-    assert_eq!(oids(&log(&mut v, &q, None).unwrap()), [s.c5, s.c4, s.b2, s.c2, s.b1]);
+    assert_eq!(
+        oids(&log(&mut v, &q, None).unwrap()),
+        [s.c5, s.c4, s.b2, s.c2, s.b1]
+    );
     q.first_parent = true;
-    assert_eq!(oids(&log(&mut v, &q, None).unwrap()), [s.c5, s.c4, s.c3, s.c2]);
+    assert_eq!(
+        oids(&log(&mut v, &q, None).unwrap()),
+        [s.c5, s.c4, s.c3, s.c2]
+    );
 }
 
 #[test]
@@ -950,7 +1292,10 @@ fn when_arguments_resolve_against_the_chain() {
         assert_eq!((found.commit, found.as_), (s.c5, ResolvedAs::Ref), "{name}");
     }
     let found = resolve_when(&mut v, "v1", WhenBound::Upper).unwrap();
-    assert_eq!((found.commit, found.as_, found.commit_time), (s.c2, ResolvedAs::Ref, 1_700_000_060));
+    assert_eq!(
+        (found.commit, found.as_, found.commit_time),
+        (s.c2, ResolvedAs::Ref, 1_700_000_060)
+    );
     let hex = s.b1.to_hex();
     let found = resolve_when(&mut v, &hex[..10], WhenBound::Lower).unwrap();
     assert_eq!((found.commit, found.as_), (s.b1, ResolvedAs::Commit));
@@ -963,14 +1308,32 @@ fn when_arguments_resolve_against_the_chain() {
     assert_eq!(found.commit, s.c2);
     let found = resolve_when(&mut v, "2023-11-14T22:14:20Z", WhenBound::Lower).unwrap();
     assert_eq!(found.commit, s.c1, "since a time: the commit before it");
-    assert_eq!(resolve_when(&mut v, "2023-11-14", WhenBound::Lower).unwrap_err().code(), "not_found");
-    assert_eq!(resolve_when(&mut v, "2020-01-01", WhenBound::Upper).unwrap_err().code(), "not_found");
+    assert_eq!(
+        resolve_when(&mut v, "2023-11-14", WhenBound::Lower)
+            .unwrap_err()
+            .code(),
+        "not_found"
+    );
+    assert_eq!(
+        resolve_when(&mut v, "2020-01-01", WhenBound::Upper)
+            .unwrap_err()
+            .code(),
+        "not_found"
+    );
     let err = resolve_when(&mut v, "nonsense", WhenBound::Upper).unwrap_err();
-    assert_eq!(err.message(), format!("\"nonsense\" is not a date, a commit or a ref of {REPO}"));
+    assert_eq!(
+        err.message(),
+        format!("\"nonsense\" is not a date, a commit or a ref of {REPO}")
+    );
     // A commit the index does not hold.
     v.source.checkout(&s.c1);
     let side = v.source.commit_work("side");
-    assert_eq!(resolve_when(&mut v, &side.to_hex(), WhenBound::Upper).unwrap_err().code(), "not_indexed");
+    assert_eq!(
+        resolve_when(&mut v, &side.to_hex(), WhenBound::Upper)
+            .unwrap_err()
+            .code(),
+        "not_indexed"
+    );
 }
 
 #[test]
@@ -978,23 +1341,38 @@ fn activity_by_every_grouping() {
     let mut s = story();
     let (index, lookup) = built(&mut s.repo, &s.c5);
     let mut v = view(&index, &lookup, &mut s.repo);
-    let groups = |v: &mut View<'_, MemRepo>, q: &HistoryQuery| -> Vec<(String, u64, u64, u64, u64)> {
-        activity(v, q).unwrap().0.into_iter().map(|g| (g.key, g.commits, g.added, g.deleted, g.authors)).collect()
-    };
+    let groups =
+        |v: &mut View<'_, MemRepo>, q: &HistoryQuery| -> Vec<(String, u64, u64, u64, u64)> {
+            activity(v, q)
+                .unwrap()
+                .0
+                .into_iter()
+                .map(|g| (g.key, g.commits, g.added, g.deleted, g.authors))
+                .collect()
+        };
     let g = |k: &str, c: u64, a: u64, d: u64, n: u64| (k.to_string(), c, a, d, n);
     let mut q = query();
     q.group_by = Some(String::from("author"));
     assert_eq!(
         groups(&mut v, &q),
-        [g("Ada <ada@example.test>", 4, 13, 2, 1), g("Bob Builder <bob@new.test>", 2, 6, 0, 1)]
+        [
+            g("Ada <ada@example.test>", 4, 13, 2, 1),
+            g("Bob Builder <bob@new.test>", 2, 6, 0, 1)
+        ]
     );
     q.first_parent = true;
-    assert_eq!(groups(&mut v, &q), [g("Ada <ada@example.test>", 5, 19, 2, 1)]);
+    assert_eq!(
+        groups(&mut v, &q),
+        [g("Ada <ada@example.test>", 5, 19, 2, 1)]
+    );
     q.first_parent = false;
     q.group_by = Some(String::from("repo"));
     assert_eq!(groups(&mut v, &q), [g(REPO, 6, 19, 2, 2)]);
     q.group_by = Some(String::from("month"));
-    assert_eq!(groups(&mut v, &q), [g("2023-11", 4, 15, 1, 2), g("2023-12", 2, 4, 1, 1)]);
+    assert_eq!(
+        groups(&mut v, &q),
+        [g("2023-11", 4, 15, 1, 2), g("2023-12", 2, 4, 1, 1)]
+    );
     q.group_by = Some(String::from("kind"));
     let (found, counted) = activity(&mut v, &q).unwrap();
     assert_eq!(found.len(), 2);
@@ -1004,7 +1382,10 @@ fn activity_by_every_grouping() {
     assert_eq!((counted.commits, counted.with_signal), (6, 1));
     q.group_by = Some(String::from("path"));
     q.path = Some(String::from("src"));
-    assert_eq!(groups(&mut v, &q), [g("src/lib.rs", 3, 8, 1, 1), g("src/net.rs", 2, 6, 0, 1)]);
+    assert_eq!(
+        groups(&mut v, &q),
+        [g("src/lib.rs", 3, 8, 1, 1), g("src/net.rs", 2, 6, 0, 1)]
+    );
     q.limit = 1;
     assert_eq!(groups(&mut v, &q), [g("src/lib.rs", 3, 8, 1, 1)]);
     q.group_by = Some(String::from("week"));
@@ -1015,7 +1396,10 @@ fn activity_by_every_grouping() {
     let mut q = query();
     q.group_by = Some(String::from("repo"));
     assert!(activity(&mut v, &q).unwrap().1.is_none());
-    q.author = Some(AuthorFilter { kind: Some(AuthorKind::Ai), ..AuthorFilter::default() });
+    q.author = Some(AuthorFilter {
+        kind: Some(AuthorKind::Ai),
+        ..AuthorFilter::default()
+    });
     let (found, counted) = activity(&mut v, &q).unwrap();
     assert_eq!((found[0].commits, counted.unwrap().commits), (1, 6));
 }
@@ -1031,7 +1415,10 @@ fn churn_owners_and_author_keys() {
     assert_eq!((net.commits, net.authors), (1, 1));
     let rules = owners(&mut v).unwrap();
     assert_eq!(rules.len(), 2);
-    assert_eq!(crate::owners::owners_of(&rules, "src/net.rs"), ["@bob", "@ada"]);
+    assert_eq!(
+        crate::owners::owners_of(&rules, "src/net.rs"),
+        ["@bob", "@ada"]
+    );
     assert_eq!(crate::owners::owners_of(&rules, "src/lib.rs"), ["@ada"]);
     assert!(crate::owners::owners_of(&rules, "README.md").is_empty());
     assert_eq!(
@@ -1057,15 +1444,26 @@ fn blame_names_the_commit_of_every_line() {
     let mut v = view(&index, &lookup, &mut s.repo);
     let mut q = query();
     q.path = Some(String::from("src/lib.rs"));
-    let spans: Vec<([u32; 2], Oid, bool)> =
-        blame(&mut v, &q).unwrap().into_iter().map(|b| (b.lines, b.commit.oid, b.cut)).collect();
+    let spans: Vec<([u32; 2], Oid, bool)> = blame(&mut v, &q)
+        .unwrap()
+        .into_iter()
+        .map(|b| (b.lines, b.commit.oid, b.cut))
+        .collect();
     assert_eq!(
         spans,
         // The closing brace of `price` is matched with the last line, as git does.
-        [([1, 1], s.c1, false), ([2, 6], s.c2, false), ([7, 7], s.c1, false)]
+        [
+            ([1, 1], s.c1, false),
+            ([2, 6], s.c2, false),
+            ([7, 7], s.c1, false)
+        ]
     );
     q.lines = Some([6, 7]);
-    let spans: Vec<([u32; 2], Oid)> = blame(&mut v, &q).unwrap().into_iter().map(|b| (b.lines, b.commit.oid)).collect();
+    let spans: Vec<([u32; 2], Oid)> = blame(&mut v, &q)
+        .unwrap()
+        .into_iter()
+        .map(|b| (b.lines, b.commit.oid))
+        .collect();
     assert_eq!(spans, [([6, 6], s.c2), ([7, 7], s.c1)]);
     q.limit = 1;
     assert_eq!(blame(&mut v, &q).unwrap().len(), 1);
@@ -1073,15 +1471,29 @@ fn blame_names_the_commit_of_every_line() {
     // Through the merge to the branch commits.
     q.lines = None;
     q.path = Some(String::from("src/net.rs"));
-    let spans: Vec<([u32; 2], Oid)> = blame(&mut v, &q).unwrap().into_iter().map(|b| (b.lines, b.commit.oid)).collect();
+    let spans: Vec<([u32; 2], Oid)> = blame(&mut v, &q)
+        .unwrap()
+        .into_iter()
+        .map(|b| (b.lines, b.commit.oid))
+        .collect();
     assert_eq!(spans, [([1, 1], s.b1), ([2, 5], s.b2), ([6, 6], s.b1)]);
     // As of an older commit.
     q.until = Some(s.b1);
-    let spans: Vec<([u32; 2], Oid)> = blame(&mut v, &q).unwrap().into_iter().map(|b| (b.lines, b.commit.oid)).collect();
+    let spans: Vec<([u32; 2], Oid)> = blame(&mut v, &q)
+        .unwrap()
+        .into_iter()
+        .map(|b| (b.lines, b.commit.oid))
+        .collect();
     assert_eq!(spans, [([1, 2], s.b1)]);
     q.until = Some(s.c2);
     let err = blame(&mut v, &q).unwrap_err();
-    assert_eq!((err.code(), err.message()), ("not_found", format!("no file src/net.rs at commit {}", s.c2).as_str()));
+    assert_eq!(
+        (err.code(), err.message()),
+        (
+            "not_found",
+            format!("no file src/net.rs at commit {}", s.c2).as_str()
+        )
+    );
     q.until = None;
     q.lines = Some([0, 3]);
     assert_eq!(
@@ -1124,9 +1536,21 @@ fn pickaxe_finds_added_and_removed_lines() {
     q.path = None;
     q.limit = 1;
     assert_eq!(found(&mut v, &q, &["Shop"]), [s.c4]);
-    let scan = pickaxe(&mut v, &q, &Needles::new(&["Shop"], false), ScanFrom::After(s.c4)).unwrap();
+    let scan = pickaxe(
+        &mut v,
+        &q,
+        &Needles::new(&["Shop"], false),
+        ScanFrom::After(s.c4),
+    )
+    .unwrap();
     assert_eq!(oids(&scan.items), [s.c1]);
-    let scan = pickaxe(&mut v, &q, &Needles::new(&["Shop"], false), ScanFrom::At(s.c4)).unwrap();
+    let scan = pickaxe(
+        &mut v,
+        &q,
+        &Needles::new(&["Shop"], false),
+        ScanFrom::At(s.c4),
+    )
+    .unwrap();
     assert_eq!(oids(&scan.items), [s.c4]);
     let scan = pickaxe(&mut v, &q, &Needles::new(&["shop"], true), ScanFrom::Start).unwrap();
     assert_eq!(oids(&scan.items), [s.c4]);
@@ -1201,7 +1625,11 @@ fn log_agrees_with_its_definition_on_random_histories() {
         let head = *made.last().unwrap();
         let (index, lookup) = built(&mut repo, &head);
         let reach = crate::source::ancestors(&mut repo, &head).unwrap();
-        let mut indexed: Vec<Oid> = made.iter().copied().filter(|oid| reach.contains(oid)).collect();
+        let mut indexed: Vec<Oid> = made
+            .iter()
+            .copied()
+            .filter(|oid| reach.contains(oid))
+            .collect();
         indexed.sort();
         let mut rng = Rng(seed + 1000);
         for _ in 0..40 {

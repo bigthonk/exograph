@@ -13,7 +13,7 @@
 use crate::brace::{Kind, Toks};
 use crate::cs_lex::{is_keyword, is_predefined, lex};
 use crate::model::{RefKind, SymKind};
-use crate::out::{Decl, Out, ScopeKind, MAX_NAME_BYTES};
+use crate::out::{Decl, MAX_NAME_BYTES, Out, ScopeKind};
 use crate::route::{is_client_call, is_grpc_method};
 use crate::text::{push_bytes, push_compact, string_literal};
 
@@ -234,7 +234,11 @@ impl<'o, 'a> Cs<'o, 'a> {
             if what == b'i' && at >= before {
                 // Its `#endif` must come before the rest of the declaration.
                 let rest = self.after_attributes(i);
-                let limit = if rest < self.t.n() { self.t.start(rest) } else { self.out.src.len() as u32 };
+                let limit = if rest < self.t.n() {
+                    self.t.start(rest)
+                } else {
+                    self.out.src.len() as u32
+                };
                 let mut depth = 0u32;
                 let mut d = next;
                 while d < self.directives.len() && self.directives[d].0 < limit {
@@ -254,7 +258,10 @@ impl<'o, 'a> Cs<'o, 'a> {
         }
         // The run of comments before it.
         let mut run = None;
-        let mut c = self.t.comments.partition_point(|c| (c.before_tok as usize) < i);
+        let mut c = self
+            .t
+            .comments
+            .partition_point(|c| (c.before_tok as usize) < i);
         while c < self.t.comments.len() && self.t.comments[c].before_tok as usize == i {
             let comment = &self.t.comments[c];
             if comment.start >= start {
@@ -405,7 +412,9 @@ impl<'o, 'a> Cs<'o, 'a> {
                     }
                     Some(Kind::Punct) => {
                         let b = self.t.byte(i);
-                        let scope = b == b':' && (self.t.is_punct(i + 1, b':') || (i > 0 && self.t.is_punct(i - 1, b':')));
+                        let scope = b == b':'
+                            && (self.t.is_punct(i + 1, b':')
+                                || (i > 0 && self.t.is_punct(i - 1, b':')));
                         matches!(b, b'.' | b'!' | b'<' | b'>') || scope
                     }
                     Some(Kind::Semi) => false,
@@ -472,8 +481,10 @@ impl<'o, 'a> Cs<'o, 'a> {
         match self.t.byte(i) {
             b'?' => {
                 let next = self.t.byte(i + 1);
-                let punct = self.t.kind(i + 1) == Some(Kind::Punct) || self.t.kind(i + 1) == Some(Kind::Open);
-                let joined = punct && (next == b'.' || (self.t.adjacent(i) && matches!(next, b'?' | b'[')));
+                let punct = self.t.kind(i + 1) == Some(Kind::Punct)
+                    || self.t.kind(i + 1) == Some(Kind::Open);
+                let joined =
+                    punct && (next == b'.' || (self.t.adjacent(i) && matches!(next, b'?' | b'[')));
                 if !joined {
                     let top = self.top();
                     top.ternary = top.ternary.saturating_add(1);
@@ -585,14 +596,21 @@ impl<'o, 'a> Cs<'o, 'a> {
         };
         let brace = core.end;
         let close = self.t.mate_of(open);
-        if !(brace > 0 && self.t.is_punct(brace - 1, b'>') && self.t.is_open(brace, b'{') && self.t.after_group(brace) == close) {
+        if !(brace > 0
+            && self.t.is_punct(brace - 1, b'>')
+            && self.t.is_open(brace, b'{')
+            && self.t.after_group(brace) == close)
+        {
             return false;
         }
         // Its type arguments are plain names, and the value ends with the brackets.
         let mut q = open + 3;
         while q < brace {
             let name = self.t.is_ident(q) && !is_keyword(self.t.text(q));
-            if !(name || self.t.kind(q) == Some(Kind::Punct)) || self.t.is_punct(q, b'?') || self.t.is_punct(q, b'*') {
+            if !(name || self.t.kind(q) == Some(Kind::Punct))
+                || self.t.is_punct(q, b'?')
+                || self.t.is_punct(q, b'*')
+            {
                 return false;
             }
             q += 1;
@@ -618,7 +636,11 @@ impl<'o, 'a> Cs<'o, 'a> {
             let name = self.t.is_ident(q) && !is_keyword(self.t.text(q));
             if self.t.is_punct(q, b',') {
                 commas += 1;
-            } else if !(name || self.t.is_punct(q, b'.') || self.t.is_punct(q, b'<') || self.t.is_punct(q, b'>')) {
+            } else if !(name
+                || self.t.is_punct(q, b'.')
+                || self.t.is_punct(q, b'<')
+                || self.t.is_punct(q, b'>'))
+            {
                 return false;
             }
             q += 1;
@@ -661,7 +683,11 @@ impl<'o, 'a> Cs<'o, 'a> {
         }
         // After a cast it reads comparisons too, when every type argument is a name,
         // a value in brackets follows, and a comma would separate values here.
-        if self.in_cast() && self.t.is_open(after, b'(') && !self.t.is_close(after + 1, b')') && self.plain_args(p, after) {
+        if self.in_cast()
+            && self.t.is_open(after, b'(')
+            && !self.t.is_close(after + 1, b')')
+            && self.plain_args(p, after)
+        {
             return None;
         }
         // `G<A>(new D<T> { .. })`: comparisons.
@@ -669,7 +695,10 @@ impl<'o, 'a> Cs<'o, 'a> {
             return None;
         }
         // `G<A>(x)[0]`: comparisons and a cast of `[0]` to `x`.
-        if self.t.is_open(after, b'(') && self.t.is_closed(after) && self.t.is_open(self.t.mate_of(after) + 1, b'[') {
+        if self.t.is_open(after, b'(')
+            && self.t.is_closed(after)
+            && self.t.is_open(self.t.mate_of(after) + 1, b'[')
+        {
             let close = self.t.mate_of(after);
             let mut e = after + 1;
             let mut name = self.t.is_ident(e) && !is_keyword(self.t.text(e));
@@ -706,7 +735,9 @@ impl<'o, 'a> Cs<'o, 'a> {
     fn ident(&mut self, i: usize) -> usize {
         let word = self.t.text(i);
         // After `.`, but not after the `..` of a range.
-        let dotted = i > 0 && self.t.is_punct(i - 1, b'.') && !(i > 1 && self.t.is_punct(i - 2, b'.') && self.t.adjacent(i - 2));
+        let dotted = i > 0
+            && self.t.is_punct(i - 1, b'.')
+            && !(i > 1 && self.t.is_punct(i - 2, b'.') && self.t.adjacent(i - 2));
         let top = *self.top();
         if word == b"async" && !dotted && !self.t.is_ident(i + 1) && !self.t.is_open(i + 1, b'(') {
             // A value named `async` is an error to the reference grammar.
@@ -714,12 +745,19 @@ impl<'o, 'a> Cs<'o, 'a> {
         }
         if top.args && i > 0 && !dotted {
             // `Type name` as an argument declares a variable.
-            let first = self.t.is_punct(i - 1, b',') || (self.t.kind(i - 1) == Some(Kind::Open) && self.t.mate_of(i - 1) == top.close as usize);
+            let first = self.t.is_punct(i - 1, b',')
+                || (self.t.kind(i - 1) == Some(Kind::Open)
+                    && self.t.mate_of(i - 1) == top.close as usize);
             let named = i > 1 && self.t.is_punct(i - 1, b':') && self.t.is_ident(i - 2);
             if first || named {
                 let q = self.ty(i, Mode::Quiet, 0);
                 let ends = self.t.is_punct(q + 1, b',') || q + 1 == top.close as usize;
-                if q > i && self.t.is_ident(q) && !is_keyword(self.t.text(q)) && ends && word != b"await" {
+                if q > i
+                    && self.t.is_ident(q)
+                    && !is_keyword(self.t.text(q))
+                    && ends
+                    && word != b"await"
+                {
                     self.ty(i, Mode::Full, 0);
                     return q + 1;
                 }
@@ -745,12 +783,20 @@ impl<'o, 'a> Cs<'o, 'a> {
             if self.t.is_open(after, b'(') && !conditional {
                 let mut name = String::from(".");
                 push_bytes(&mut name, word);
-                let end = if after > 0 { self.t.end(after - 1) } else { self.t.end(i) };
+                let end = if after > 0 {
+                    self.t.end(after - 1)
+                } else {
+                    self.t.end(i)
+                };
                 self.call(name.as_bytes(), self.t.start(i), end, after);
             }
             return after;
         }
-        if matches!(word, b"await" | b"yield" | b"when" | b"and" | b"or" | b"not" | b"var") && !self.t.is_punct(i + 1, b'.') {
+        if matches!(
+            word,
+            b"await" | b"yield" | b"when" | b"and" | b"or" | b"not" | b"var"
+        ) && !self.t.is_punct(i + 1, b'.')
+        {
             if matches!(word, b"and" | b"or" | b"not") {
                 let next = self.pattern_item(i + 1);
                 return if next > i + 1 { next } else { i + 1 };
@@ -780,7 +826,11 @@ impl<'o, 'a> Cs<'o, 'a> {
         // `from Type name in ..` and `join Type name in ..` in a query.
         if (word == b"from" || word == b"join") && self.t.is_ident(i + 1) {
             let q = self.ty(i + 1, Mode::Quiet, 0);
-            if q > i + 1 && self.t.is_ident(q) && self.t.is_word(q + 1, b"in") && !is_keyword(self.t.text(q)) {
+            if q > i + 1
+                && self.t.is_ident(q)
+                && self.t.is_word(q + 1, b"in")
+                && !is_keyword(self.t.text(q))
+            {
                 self.ty(i + 1, Mode::Full, 0);
                 self.top().query = true;
                 return q + 1;
@@ -790,10 +840,27 @@ impl<'o, 'a> Cs<'o, 'a> {
             self.top().query = true;
             return i + 2;
         }
-        if top.query && matches!(word, b"select" | b"where" | b"orderby" | b"group" | b"by" | b"on" | b"equals" | b"into" | b"let" | b"join") {
+        if top.query
+            && matches!(
+                word,
+                b"select"
+                    | b"where"
+                    | b"orderby"
+                    | b"group"
+                    | b"by"
+                    | b"on"
+                    | b"equals"
+                    | b"into"
+                    | b"let"
+                    | b"join"
+            )
+        {
             return i + 1;
         }
-        if matches!(word, b"__makeref" | b"__reftype" | b"__refvalue" | b"__arglist") {
+        if matches!(
+            word,
+            b"__makeref" | b"__reftype" | b"__refvalue" | b"__arglist"
+        ) {
             return i + 1;
         }
         // A chain of names: `a`, `a.b.c`, `this.x`, `A.B<T>.c`.
@@ -841,7 +908,10 @@ impl<'o, 'a> Cs<'o, 'a> {
                 let end = self.t.end(after - 1);
                 let mut name = String::new();
                 if parts <= 4 && !aliased && receiver_end > 0 {
-                    push_compact(&mut name, self.out.text(self.t.start(i), self.t.end(receiver_end - 1)));
+                    push_compact(
+                        &mut name,
+                        self.out.text(self.t.start(i), self.t.end(receiver_end - 1)),
+                    );
                     name.push('.');
                     push_bytes(&mut name, self.t.text(last));
                     self.call(name.as_bytes(), self.t.start(i), end, after);
@@ -926,7 +996,11 @@ impl<'o, 'a> Cs<'o, 'a> {
             }
             b"for" | b"foreach" | b"using" | b"fixed" => {
                 if self.t.is_open(i + 1, b'(') {
-                    let head = if word == b"foreach" { Head::Each } else { Head::Declares };
+                    let head = if word == b"foreach" {
+                        Head::Each
+                    } else {
+                        Head::Declares
+                    };
                     self.head = (i as u32 + 1, head);
                 }
                 i + 1
@@ -1019,11 +1093,20 @@ impl<'o, 'a> Cs<'o, 'a> {
         };
         let after = core.end;
         let compared = self.in_cast() || self.created_alone(after);
-        if compared && core.args != NO && self.t.is_open(after, b'(') && !self.t.is_close(after + 1, b')') {
+        if compared
+            && core.args != NO
+            && self.t.is_open(after, b'(')
+            && !self.t.is_close(after + 1, b')')
+        {
             // `(T)new Name<A>(x)`: `new Name`, compared.
             let lt = core.args as usize;
             if self.plain_args(lt, after) {
-                self.out.add_ref(RefKind::Call, self.t.text(p), self.t.start(p), self.t.end(p));
+                self.out.add_ref(
+                    RefKind::Call,
+                    self.t.text(p),
+                    self.t.start(p),
+                    self.t.end(p),
+                );
                 return lt;
             }
         }
@@ -1037,11 +1120,25 @@ impl<'o, 'a> Cs<'o, 'a> {
             if !core.predefined {
                 if core.qualified {
                     let mut name = String::new();
-                    push_compact(&mut name, self.out.text(self.t.start(core.first), self.t.end(after - 1)));
-                    self.out.add_ref(RefKind::Call, name.as_bytes(), self.t.start(core.first), self.t.end(after - 1));
+                    push_compact(
+                        &mut name,
+                        self.out
+                            .text(self.t.start(core.first), self.t.end(after - 1)),
+                    );
+                    self.out.add_ref(
+                        RefKind::Call,
+                        name.as_bytes(),
+                        self.t.start(core.first),
+                        self.t.end(after - 1),
+                    );
                 } else {
                     let name = self.t.text(core.first);
-                    self.out.add_ref(RefKind::Call, name, self.t.start(core.first), self.t.end(core.first));
+                    self.out.add_ref(
+                        RefKind::Call,
+                        name,
+                        self.t.start(core.first),
+                        self.t.end(core.first),
+                    );
                     if core.args != NO {
                         self.type_args(core.args as usize, Mode::Full, 0);
                     }
@@ -1073,7 +1170,11 @@ impl<'o, 'a> Cs<'o, 'a> {
     /// one, and either there is one type argument or a comma may separate values here.
     /// Returns the token to go on from.
     fn compared_creation(&mut self, p: usize, after: usize) -> Option<usize> {
-        if !self.t.is_open(after, b'(') || !self.t.is_closed(after) || after == 0 || !self.t.is_punct(after - 1, b'>') {
+        if !self.t.is_open(after, b'(')
+            || !self.t.is_closed(after)
+            || after == 0
+            || !self.t.is_punct(after - 1, b'>')
+        {
             return None;
         }
         let close = self.t.mate_of(after);
@@ -1091,7 +1192,8 @@ impl<'o, 'a> Cs<'o, 'a> {
         let mut commas = 0;
         let mut q = lt + 1;
         while q + 1 < after {
-            let plain = (self.t.is_ident(q) && !is_keyword(self.t.text(q))) || self.t.is_punct(q, b'.');
+            let plain =
+                (self.t.is_ident(q) && !is_keyword(self.t.text(q))) || self.t.is_punct(q, b'.');
             if self.t.is_punct(q, b',') {
                 commas += 1;
             } else if !plain {
@@ -1115,8 +1217,16 @@ impl<'o, 'a> Cs<'o, 'a> {
             return None;
         }
         let mut name = String::new();
-        push_compact(&mut name, self.out.text(self.t.start(p), self.t.end(lt - 1)));
-        self.out.add_ref(RefKind::Call, name.as_bytes(), self.t.start(p), self.t.end(lt - 1));
+        push_compact(
+            &mut name,
+            self.out.text(self.t.start(p), self.t.end(lt - 1)),
+        );
+        self.out.add_ref(
+            RefKind::Call,
+            name.as_bytes(),
+            self.t.start(p),
+            self.t.end(lt - 1),
+        );
         self.type_ref(after + 1, close);
         self.skip(p, close + 1);
         if self.t.is_open(close + 1, b'{') {
@@ -1153,7 +1263,11 @@ impl<'o, 'a> Cs<'o, 'a> {
                 match self.t.kind(before) {
                     Some(Kind::Close) => block = block || self.t.byte(before) == b')',
                     Some(Kind::Punct) => {
-                        if self.t.byte(before) == b'>' && i >= 2 && self.t.is_punct(i - 2, b'=') && self.t.adjacent(i - 2) {
+                        if self.t.byte(before) == b'>'
+                            && i >= 2
+                            && self.t.is_punct(i - 2, b'=')
+                            && self.t.adjacent(i - 2)
+                        {
                             block = true;
                             value = true;
                         }
@@ -1163,7 +1277,14 @@ impl<'o, 'a> Cs<'o, 'a> {
                         block = block
                             || matches!(
                                 word,
-                                b"else" | b"do" | b"try" | b"finally" | b"catch" | b"unsafe" | b"checked" | b"unchecked"
+                                b"else"
+                                    | b"do"
+                                    | b"try"
+                                    | b"finally"
+                                    | b"catch"
+                                    | b"unsafe"
+                                    | b"checked"
+                                    | b"unchecked"
                             );
                     }
                     _ => {}
@@ -1240,7 +1361,11 @@ impl<'o, 'a> Cs<'o, 'a> {
             if self.t.is_punct(q, b',') {
                 return true;
             }
-            q = if self.t.kind(q) == Some(Kind::Open) { self.t.after_group(q) } else { q + 1 };
+            q = if self.t.kind(q) == Some(Kind::Open) {
+                self.t.after_group(q)
+            } else {
+                q + 1
+            };
         }
         false
     }
@@ -1254,7 +1379,9 @@ impl<'o, 'a> Cs<'o, 'a> {
             turns += 1;
             if self.t.is_open(p, b'[') && self.t.is_closed(p) {
                 p = self.t.mate_of(p) + 1;
-            } else if self.t.is_word(p, b"static") || (self.t.is_word(p, b"async") && !self.t.is_pair(p + 1, b'=', b'>')) {
+            } else if self.t.is_word(p, b"static")
+                || (self.t.is_word(p, b"async") && !self.t.is_pair(p + 1, b'=', b'>'))
+            {
                 p += 1;
             } else {
                 break;
@@ -1263,7 +1390,9 @@ impl<'o, 'a> Cs<'o, 'a> {
         if self.t.is_ident(p) && self.t.is_pair(p + 1, b'=', b'>') {
             return true;
         }
-        self.t.is_open(p, b'(') && self.t.is_closed(p) && self.t.is_pair(self.t.mate_of(p) + 1, b'=', b'>')
+        self.t.is_open(p, b'(')
+            && self.t.is_closed(p)
+            && self.t.is_pair(self.t.mate_of(p) + 1, b'=', b'>')
     }
 
     /// True when a value may start at token `i`.
@@ -1275,8 +1404,38 @@ impl<'o, 'a> Cs<'o, 'a> {
         match self.t.kind(before) {
             Some(Kind::Ident) => {
                 let word = self.t.text(before);
-                (is_keyword(word) && !matches!(word, b"this" | b"base" | b"true" | b"false" | b"null" | b"typeof" | b"sizeof" | b"default" | b"checked" | b"unchecked" | b"new" | b"delegate") && !is_predefined(word))
-                    || matches!(word, b"await" | b"yield" | b"when" | b"and" | b"or" | b"not" | b"select" | b"where" | b"orderby" | b"by" | b"equals" | b"on")
+                (is_keyword(word)
+                    && !matches!(
+                        word,
+                        b"this"
+                            | b"base"
+                            | b"true"
+                            | b"false"
+                            | b"null"
+                            | b"typeof"
+                            | b"sizeof"
+                            | b"default"
+                            | b"checked"
+                            | b"unchecked"
+                            | b"new"
+                            | b"delegate"
+                    )
+                    && !is_predefined(word))
+                    || matches!(
+                        word,
+                        b"await"
+                            | b"yield"
+                            | b"when"
+                            | b"and"
+                            | b"or"
+                            | b"not"
+                            | b"select"
+                            | b"where"
+                            | b"orderby"
+                            | b"by"
+                            | b"equals"
+                            | b"on"
+                    )
             }
             Some(Kind::Close) => self.t.byte(before) == b')',
             Some(Kind::Num) | Some(Kind::Str) | Some(Kind::Char) => false,
@@ -1296,17 +1455,29 @@ impl<'o, 'a> Cs<'o, 'a> {
         }
         let after = close + 1;
         let operand = match self.t.kind(after) {
-            Some(Kind::Ident) => !matches!(
-                self.t.text(after),
-                b"is" | b"as" | b"and" | b"or" | b"when" | b"switch" | b"with" | b"in"
-            ) && !(self.top().query
-                && matches!(
+            Some(Kind::Ident) => {
+                !matches!(
                     self.t.text(after),
-                    b"into" | b"select" | b"where" | b"orderby" | b"group" | b"by" | b"on" | b"equals" | b"ascending" | b"descending"
-                )),
+                    b"is" | b"as" | b"and" | b"or" | b"when" | b"switch" | b"with" | b"in"
+                ) && !(self.top().query
+                    && matches!(
+                        self.t.text(after),
+                        b"into"
+                            | b"select"
+                            | b"where"
+                            | b"orderby"
+                            | b"group"
+                            | b"by"
+                            | b"on"
+                            | b"equals"
+                            | b"ascending"
+                            | b"descending"
+                    ))
+            }
             Some(Kind::Num) | Some(Kind::Str) | Some(Kind::Char) => true,
             Some(Kind::Open) => {
-                (self.t.byte(after) == b'(' && !self.t.is_close(after + 1, b')')) || self.t.byte(after) == b'['
+                (self.t.byte(after) == b'(' && !self.t.is_close(after + 1, b')'))
+                    || self.t.byte(after) == b'['
             }
             Some(Kind::Punct) => {
                 let b = self.t.byte(after);
@@ -1365,9 +1536,21 @@ impl<'o, 'a> Cs<'o, 'a> {
             let query = self.top().query
                 && matches!(
                     name,
-                    b"select" | b"where" | b"orderby" | b"group" | b"into" | b"join" | b"let" | b"on" | b"equals" | b"by" | b"ascending" | b"descending"
+                    b"select"
+                        | b"where"
+                        | b"orderby"
+                        | b"group"
+                        | b"into"
+                        | b"join"
+                        | b"let"
+                        | b"on"
+                        | b"equals"
+                        | b"by"
+                        | b"ascending"
+                        | b"descending"
                 );
-            let designation = !is_keyword(name) && !matches!(name, b"and" | b"or" | b"when") && !query;
+            let designation =
+                !is_keyword(name) && !matches!(name, b"and" | b"or" | b"when") && !query;
             if designation {
                 self.ty_strict(p, Mode::Full);
                 return q + 1;
@@ -1389,7 +1572,9 @@ impl<'o, 'a> Cs<'o, 'a> {
             let close = self.t.mate_of(q);
             let mut e = q + 1;
             while e < close {
-                if self.t.is_ident(e) && (!is_keyword(self.t.text(e)) || is_predefined(self.t.text(e))) {
+                if self.t.is_ident(e)
+                    && (!is_keyword(self.t.text(e)) || is_predefined(self.t.text(e)))
+                {
                     let next = self.t.byte(e + 1);
                     let punct = matches!(self.t.kind(e + 1), Some(Kind::Punct) | Some(Kind::Open));
                     if punct && matches!(next, b'.' | b'(' | b'<') {
@@ -1397,7 +1582,11 @@ impl<'o, 'a> Cs<'o, 'a> {
                     }
                 }
                 while e < close && !self.t.is_punct(e, b',') {
-                    e = if self.t.kind(e) == Some(Kind::Open) { self.t.after_group(e) } else { e + 1 };
+                    e = if self.t.kind(e) == Some(Kind::Open) {
+                        self.t.after_group(e)
+                    } else {
+                        e + 1
+                    };
                 }
                 e += 1;
             }
@@ -1430,7 +1619,12 @@ impl<'o, 'a> Cs<'o, 'a> {
             Some(Kind::Close) | Some(Kind::Semi) | None => true,
             Some(Kind::Punct) => {
                 let b = self.t.byte(q);
-                b == b',' || b == b':' || (b == b'=' && self.t.is_punct(q + 1, b'>')) || b == b'&' || b == b'|' || b == b'?'
+                b == b','
+                    || b == b':'
+                    || (b == b'=' && self.t.is_punct(q + 1, b'>'))
+                    || b == b'&'
+                    || b == b'|'
+                    || b == b'?'
             }
             Some(Kind::Ident) => matches!(self.t.text(q), b"and" | b"or" | b"when"),
             _ => false,
@@ -1448,12 +1642,21 @@ impl<'o, 'a> Cs<'o, 'a> {
             if name == b"var" || is_predefined(name) {
                 return;
             }
-            self.out.add_ref(RefKind::Type, name, self.t.start(first), self.t.end(first));
+            self.out
+                .add_ref(RefKind::Type, name, self.t.start(first), self.t.end(first));
             return;
         }
         let mut name = String::new();
-        push_compact(&mut name, self.out.text(self.t.start(first), self.t.end(end - 1)));
-        self.out.add_ref(RefKind::Type, name.as_bytes(), self.t.start(first), self.t.end(end - 1));
+        push_compact(
+            &mut name,
+            self.out.text(self.t.start(first), self.t.end(end - 1)),
+        );
+        self.out.add_ref(
+            RefKind::Type,
+            name.as_bytes(),
+            self.t.start(first),
+            self.t.end(end - 1),
+        );
     }
 
     /// The name of a type from `p`, with its type arguments and without what follows
@@ -1464,7 +1667,13 @@ impl<'o, 'a> Cs<'o, 'a> {
         }
         let word = self.t.text(p);
         if is_predefined(word) {
-            return Some(Core { first: p, end: p + 1, qualified: false, args: NO, predefined: true });
+            return Some(Core {
+                first: p,
+                end: p + 1,
+                qualified: false,
+                args: NO,
+                predefined: true,
+            });
         }
         if is_keyword(word) {
             return None;
@@ -1497,7 +1706,13 @@ impl<'o, 'a> Cs<'o, 'a> {
             args = NO;
             end = next as usize + 1;
         }
-        Some(Core { first: p, end, qualified, args, predefined: false })
+        Some(Core {
+            first: p,
+            end,
+            qualified,
+            args,
+            predefined: false,
+        })
     }
 
     fn emit_core(&mut self, core: Core, mode: Mode) {
@@ -1549,7 +1764,9 @@ impl<'o, 'a> Cs<'o, 'a> {
             }
             e += 1;
             loop {
-                while self.t.is_ident(e) && matches!(self.t.text(e), b"ref" | b"out" | b"in" | b"readonly") {
+                while self.t.is_ident(e)
+                    && matches!(self.t.text(e), b"ref" | b"out" | b"in" | b"readonly")
+                {
                     e += 1;
                 }
                 let next = self.ty(e, mode, depth + 1);
@@ -1655,7 +1872,11 @@ impl<'o, 'a> Cs<'o, 'a> {
             break;
         }
         if let Some(core) = core {
-            let mode = if mode == Mode::Inner && wrapped { Mode::Full } else { mode };
+            let mode = if mode == Mode::Inner && wrapped {
+                Mode::Full
+            } else {
+                mode
+            };
             self.emit_core(core, mode);
         }
         q
@@ -1667,11 +1888,20 @@ impl<'o, 'a> Cs<'o, 'a> {
         let after = q + 1;
         match self.t.kind(after) {
             Some(Kind::Close) | Some(Kind::Semi) | None => true,
-            Some(Kind::Open) => self.t.byte(after) == b'[' && (self.t.is_close(after + 1, b']') || self.t.is_punct(after + 1, b',')),
+            Some(Kind::Open) => {
+                self.t.byte(after) == b'['
+                    && (self.t.is_close(after + 1, b']') || self.t.is_punct(after + 1, b','))
+            }
             Some(Kind::Punct) => {
                 let b = self.t.byte(after);
-                let coalesce = b == b'?' && self.t.is_punct(after + 1, b'?') && self.t.adjacent(after);
-                b == b',' || b == b'>' || b == b'=' || b == b'*' || coalesce || (strict && (b == b'&' || b == b'|'))
+                let coalesce =
+                    b == b'?' && self.t.is_punct(after + 1, b'?') && self.t.adjacent(after);
+                b == b','
+                    || b == b'>'
+                    || b == b'='
+                    || b == b'*'
+                    || coalesce
+                    || (strict && (b == b'&' || b == b'|'))
             }
             Some(Kind::Ident) => {
                 if strict {
@@ -1694,7 +1924,11 @@ impl<'o, 'a> Cs<'o, 'a> {
             while self.t.is_punct(q, b',') {
                 q += 1;
             }
-            return if self.t.is_punct(q, b'>') { Some(q + 1) } else { None };
+            return if self.t.is_punct(q, b'>') {
+                Some(q + 1)
+            } else {
+                None
+            };
         }
         loop {
             let next = self.ty(q, mode, depth + 1);
@@ -1750,13 +1984,17 @@ impl<'o, 'a> Cs<'o, 'a> {
             if emit {
                 let mut q = p + 1;
                 while q < close {
-                    if self.t.is_ident(q) && self.t.is_punct(q + 1, b':') && !self.t.is_punct(q + 2, b':') {
+                    if self.t.is_ident(q)
+                        && self.t.is_punct(q + 1, b':')
+                        && !self.t.is_punct(q + 2, b':')
+                    {
                         // `[return: A]`.
                         self.skip(q, q + 2);
                         q += 2;
                     }
                     let start = q;
-                    while self.t.is_ident(q) || self.t.is_punct(q, b'.') || self.t.is_punct(q, b':') {
+                    while self.t.is_ident(q) || self.t.is_punct(q, b'.') || self.t.is_punct(q, b':')
+                    {
                         q += 1;
                     }
                     self.skip(start, q);
@@ -1767,7 +2005,11 @@ impl<'o, 'a> Cs<'o, 'a> {
                         q = after;
                     }
                     while q < close && !self.t.is_punct(q, b',') {
-                        q = if self.t.kind(q) == Some(Kind::Open) { self.t.after_group(q) } else { q + 1 };
+                        q = if self.t.kind(q) == Some(Kind::Open) {
+                            self.t.after_group(q)
+                        } else {
+                            q + 1
+                        };
                     }
                     q += 1;
                 }
@@ -1785,13 +2027,17 @@ impl<'o, 'a> Cs<'o, 'a> {
         while p < close {
             let mut s = self.attributes(p, true);
             while self.t.is_ident(s)
-                && matches!(self.t.text(s), b"ref" | b"out" | b"in" | b"params" | b"this" | b"scoped" | b"readonly")
+                && matches!(
+                    self.t.text(s),
+                    b"ref" | b"out" | b"in" | b"params" | b"this" | b"scoped" | b"readonly"
+                )
                 && !self.t.is_punct(s + 1, b',')
                 && s + 1 < close
             {
                 s += 1;
             }
-            let lone = self.t.is_ident(s) && (s + 1 >= close || self.t.is_punct(s + 1, b',') || self.t.is_punct(s + 1, b'='));
+            let lone = self.t.is_ident(s)
+                && (s + 1 >= close || self.t.is_punct(s + 1, b',') || self.t.is_punct(s + 1, b'='));
             let mut read = s;
             if !(lambda && lone) {
                 let q = self.ty(s, Mode::Quiet, 0);
@@ -1806,7 +2052,11 @@ impl<'o, 'a> Cs<'o, 'a> {
             }
             let mut q = if read > p { read } else { p };
             while q < close && !self.t.is_punct(q, b',') {
-                q = if self.t.kind(q) == Some(Kind::Open) { self.t.after_group(q) } else { q + 1 };
+                q = if self.t.kind(q) == Some(Kind::Open) {
+                    self.t.after_group(q)
+                } else {
+                    q + 1
+                };
             }
             p = q + 1;
         }
@@ -1816,8 +2066,15 @@ impl<'o, 'a> Cs<'o, 'a> {
     fn constraints(&mut self, p: usize, stop: usize) {
         let mut q = p;
         while q < stop {
-            if !(self.t.is_word(q, b"where") && self.t.is_ident(q + 1) && self.t.is_punct(q + 2, b':')) {
-                q = if self.t.kind(q) == Some(Kind::Open) { self.t.after_group(q) } else { q + 1 };
+            if !(self.t.is_word(q, b"where")
+                && self.t.is_ident(q + 1)
+                && self.t.is_punct(q + 2, b':'))
+            {
+                q = if self.t.kind(q) == Some(Kind::Open) {
+                    self.t.after_group(q)
+                } else {
+                    q + 1
+                };
                 continue;
             }
             self.skip(q, q + 3);
@@ -1828,10 +2085,16 @@ impl<'o, 'a> Cs<'o, 'a> {
                     q += 3;
                 } else if self.t.is_word(q, b"default") {
                     // The reference grammar reads a type here.
-                    self.out.add_ref(RefKind::Type, b"default", self.t.start(q), self.t.end(q));
+                    self.out
+                        .add_ref(RefKind::Type, b"default", self.t.start(q), self.t.end(q));
                     self.skip(q, q + 1);
                     q += 1;
-                } else if self.t.is_ident(q) && matches!(self.t.text(q), b"class" | b"struct" | b"notnull" | b"unmanaged") {
+                } else if self.t.is_ident(q)
+                    && matches!(
+                        self.t.text(q),
+                        b"class" | b"struct" | b"notnull" | b"unmanaged"
+                    )
+                {
                     self.skip(q, q + 1);
                     q += 1;
                     if self.t.is_punct(q, b'?') {
@@ -1866,7 +2129,8 @@ impl<'o, 'a> Cs<'o, 'a> {
                 return p;
             }
             let word = self.t.text(p);
-            let next_names = self.t.is_ident(p + 1) || self.t.is_open(p + 1, b'(') && word == b"ref";
+            let next_names =
+                self.t.is_ident(p + 1) || self.t.is_open(p + 1, b'(') && word == b"ref";
             let modifier = matches!(
                 word,
                 b"public"
@@ -1882,8 +2146,10 @@ impl<'o, 'a> Cs<'o, 'a> {
                     | b"sealed"
                     | b"extern"
                     | b"unsafe"
-            ) || (matches!(word, b"new" | b"async" | b"partial" | b"required" | b"file" | b"ref" | b"scoped")
-                && next_names
+            ) || (matches!(
+                word,
+                b"new" | b"async" | b"partial" | b"required" | b"file" | b"ref" | b"scoped"
+            ) && next_names
                 && !(word == b"new" && !self.is_declaring_word(p + 1)));
             if !modifier {
                 return p;
@@ -1925,7 +2191,11 @@ impl<'o, 'a> Cs<'o, 'a> {
         let in_class = top.kind == FrameKind::Class;
         let in_file = top.kind == FrameKind::File;
         let limit = top.close as usize;
-        if in_file && self.t.is_open(i, b'[') && self.t.is_ident(i + 1) && self.t.is_punct(i + 2, b':') {
+        if in_file
+            && self.t.is_open(i, b'[')
+            && self.t.is_ident(i + 1)
+            && self.t.is_punct(i + 2, b':')
+        {
             let target = self.t.text(i + 1);
             if target == b"assembly" || target == b"module" {
                 // `[assembly: A(..)]` stands alone; a declaration may follow it.
@@ -1941,7 +2211,11 @@ impl<'o, 'a> Cs<'o, 'a> {
                 return Some(i);
             }
         }
-        let attributed = if in_group { i } else { self.attributes(i, false) };
+        let attributed = if in_group {
+            i
+        } else {
+            self.attributes(i, false)
+        };
         let mut p = self.modifiers(attributed);
         if p >= limit {
             return None;
@@ -1949,7 +2223,9 @@ impl<'o, 'a> Cs<'o, 'a> {
         // Statements that start with a keyword.
         if !in_class && !in_group && self.t.is_ident(p) {
             let word = self.t.text(p);
-            if word == b"await" && (self.t.is_word(p + 1, b"using") || self.t.is_word(p + 1, b"foreach")) {
+            if word == b"await"
+                && (self.t.is_word(p + 1, b"using") || self.t.is_word(p + 1, b"foreach"))
+            {
                 p += 1;
             }
             if self.t.is_word(p, b"using") {
@@ -1973,7 +2249,10 @@ impl<'o, 'a> Cs<'o, 'a> {
                 if attributed > i {
                     self.attributes(i, true);
                 }
-                return if self.t.is_open(p + 1, b'{') || self.t.is_semi(p + 1) || self.t.is_pair(p + 1, b'=', b'>') {
+                return if self.t.is_open(p + 1, b'{')
+                    || self.t.is_semi(p + 1)
+                    || self.t.is_pair(p + 1, b'=', b'>')
+                {
                     Some(if attributed > i { i } else { p + 1 })
                 } else {
                     None
@@ -2014,7 +2293,11 @@ impl<'o, 'a> Cs<'o, 'a> {
             if self.t.is_word(p, b"const") {
                 return self.typed(i, p + 1, top, false);
             }
-            if in_class && self.t.is_punct(p, b'~') && self.t.is_ident(p + 1) && self.t.is_open(p + 2, b'(') {
+            if in_class
+                && self.t.is_punct(p, b'~')
+                && self.t.is_ident(p + 1)
+                && self.t.is_open(p + 2, b'(')
+            {
                 // A destructor: no symbol.
                 self.attributes(i, true);
                 self.skip(p, p + 2);
@@ -2025,7 +2308,10 @@ impl<'o, 'a> Cs<'o, 'a> {
                 }
                 return Some(i);
             }
-            if in_class && (self.t.is_word(p, b"implicit") || self.t.is_word(p, b"explicit")) && self.t.is_word(p + 1, b"operator") {
+            if in_class
+                && (self.t.is_word(p, b"implicit") || self.t.is_word(p, b"explicit"))
+                && self.t.is_word(p + 1, b"operator")
+            {
                 let mut q = p + 2;
                 if self.t.is_word(q, b"checked") {
                     q += 1;
@@ -2058,7 +2344,11 @@ impl<'o, 'a> Cs<'o, 'a> {
                 self.register(e, frame);
                 break;
             }
-            e = if self.t.kind(e) == Some(Kind::Open) { self.t.after_group(e) } else { e + 1 };
+            e = if self.t.kind(e) == Some(Kind::Open) {
+                self.t.after_group(e)
+            } else {
+                e + 1
+            };
         }
     }
 
@@ -2105,7 +2395,10 @@ impl<'o, 'a> Cs<'o, 'a> {
             return None;
         }
         let mut name = String::new();
-        push_compact(&mut name, self.out.text(self.t.start(first), self.t.end(q - 1)));
+        push_compact(
+            &mut name,
+            self.out.text(self.t.start(first), self.t.end(q - 1)),
+        );
         if self.t.is_pair(first + 1, b':', b':') && first + 4 == q {
             // `global::A.B` is no name to the reference: the alias is all it finds.
             name.clear();
@@ -2122,7 +2415,12 @@ impl<'o, 'a> Cs<'o, 'a> {
             }
         }
         if !name.is_empty() {
-            self.out.add_ref(RefKind::Import, name.as_bytes(), self.t.start(start), self.t.end(q));
+            self.out.add_ref(
+                RefKind::Import,
+                name.as_bytes(),
+                self.t.start(start),
+                self.t.end(q),
+            );
         }
         self.top().at_start = true;
         Some(q + 1)
@@ -2138,7 +2436,10 @@ impl<'o, 'a> Cs<'o, 'a> {
             return None;
         }
         let mut name = String::new();
-        push_compact(&mut name, self.out.text(self.t.start(first), self.t.end(q - 1)));
+        push_compact(
+            &mut name,
+            self.out.text(self.t.start(first), self.t.end(q - 1)),
+        );
         let (begin, doc) = self.begin(start);
         if self.t.is_open(q, b'{') {
             let mut end = self.t.group_end(q);
@@ -2282,7 +2583,13 @@ impl<'o, 'a> Cs<'o, 'a> {
         Some(found)
     }
 
-    fn type_decl(&mut self, start: usize, keyword: usize, kind: SymKind, name: usize) -> Option<usize> {
+    fn type_decl(
+        &mut self,
+        start: usize,
+        keyword: usize,
+        kind: SymKind,
+        name: usize,
+    ) -> Option<usize> {
         let limit = self.top().close as usize;
         let mut e = name + 1;
         let mut body = NO;
@@ -2296,7 +2603,11 @@ impl<'o, 'a> Cs<'o, 'a> {
                 semi = e as u32;
                 break;
             }
-            e = if self.t.kind(e) == Some(Kind::Open) { self.t.after_group(e) } else { e + 1 };
+            e = if self.t.kind(e) == Some(Kind::Open) {
+                self.t.after_group(e)
+            } else {
+                e + 1
+            };
         }
         if body == NO && semi == NO {
             return None;
@@ -2364,7 +2675,11 @@ impl<'o, 'a> Cs<'o, 'a> {
         }
         self.constraints(h, stop);
         if body != NO {
-            let frame_kind = if kind == SymKind::Enum { FrameKind::Enum } else { FrameKind::Class };
+            let frame_kind = if kind == SymKind::Enum {
+                FrameKind::Enum
+            } else {
+                FrameKind::Class
+            };
             let frame = self.frame_for(body as usize, frame_kind);
             self.register(body as usize, frame);
         } else {
@@ -2387,9 +2702,17 @@ impl<'o, 'a> Cs<'o, 'a> {
         }
         let mut e = self.t.after_group(open);
         while e < limit && !self.t.is_semi(e) {
-            e = if self.t.kind(e) == Some(Kind::Open) { self.t.after_group(e) } else { e + 1 };
+            e = if self.t.kind(e) == Some(Kind::Open) {
+                self.t.after_group(e)
+            } else {
+                e + 1
+            };
         }
-        let end = if self.t.is_semi(e) { self.t.end(e) } else { self.t.end(e - 1) };
+        let end = if self.t.is_semi(e) {
+            self.t.end(e)
+        } else {
+            self.t.end(e - 1)
+        };
         let (begin, doc) = self.begin(start);
         self.out.add_sym(Decl {
             kind: SymKind::Type,
@@ -2454,14 +2777,20 @@ impl<'o, 'a> Cs<'o, 'a> {
         let in_class = top.kind == FrameKind::Class;
         let in_group = top.kind == FrameKind::Group;
         let limit = top.close as usize;
-        if in_class && self.t.is_ident(p) && self.t.is_open(p + 1, b'(') && !is_keyword(self.t.text(p)) {
+        if in_class
+            && self.t.is_ident(p)
+            && self.t.is_open(p + 1, b'(')
+            && !is_keyword(self.t.text(p))
+        {
             // A constructor.
             return self.method(start, p, p, p, p + 1, SymKind::Method);
         }
         if !in_group && self.t.is_ident(p) {
             let word = self.t.text(p);
             let excluded = (is_keyword(word) && !is_predefined(word))
-                || (!in_class && matches!(word, b"await" | b"yield" | b"nameof" | b"not" | b"when") && !self.t.is_punct(p + 1, b'.'));
+                || (!in_class
+                    && matches!(word, b"await" | b"yield" | b"nameof" | b"not" | b"when")
+                    && !self.t.is_punct(p + 1, b'.'));
             if excluded {
                 return None;
             }
@@ -2470,7 +2799,10 @@ impl<'o, 'a> Cs<'o, 'a> {
         if named == p || named >= limit {
             return None;
         }
-        if self.t.is_open(p, b'(') && (self.t.is_punct(named, b'=') && !self.t.is_punct(named + 1, b'=')) && !in_class {
+        if self.t.is_open(p, b'(')
+            && (self.t.is_punct(named, b'=') && !self.t.is_punct(named + 1, b'='))
+            && !in_class
+        {
             // `(A a, B b) = ..`: a declaration when every part has a name.
             if self.tuple_names(p) {
                 self.ty(p, Mode::Full, 0);
@@ -2481,7 +2813,11 @@ impl<'o, 'a> Cs<'o, 'a> {
         }
         if in_class && self.t.is_word(named, b"operator") {
             let mut q = named + 1;
-            while q < limit && !self.t.is_open(q, b'(') && self.t.kind(q) == Some(Kind::Punct) || self.t.is_word(q, b"checked") || self.t.is_word(q, b"true") || self.t.is_word(q, b"false") {
+            while q < limit && !self.t.is_open(q, b'(') && self.t.kind(q) == Some(Kind::Punct)
+                || self.t.is_word(q, b"checked")
+                || self.t.is_word(q, b"true")
+                || self.t.is_word(q, b"false")
+            {
                 q += 1;
             }
             if self.t.is_open(q, b'(') {
@@ -2524,28 +2860,47 @@ impl<'o, 'a> Cs<'o, 'a> {
             // A local function has a body.
             let mut e = self.t.after_group(after);
             while self.t.is_word(e, b"where") {
-                while e < limit && !self.t.is_open(e, b'{') && !self.t.is_pair(e, b'=', b'>') && !self.t.is_semi(e) {
+                while e < limit
+                    && !self.t.is_open(e, b'{')
+                    && !self.t.is_pair(e, b'=', b'>')
+                    && !self.t.is_semi(e)
+                {
                     e += 1;
                 }
             }
             // With a body, or declared only: `static extern int F(int x);`.
-            if self.t.is_closed(after) && (self.t.is_open(e, b'{') || self.t.is_pair(e, b'=', b'>') || self.t.is_semi(e)) {
+            if self.t.is_closed(after)
+                && (self.t.is_open(e, b'{') || self.t.is_pair(e, b'=', b'>') || self.t.is_semi(e))
+            {
                 // In the braces of a namespace it is a method to the reference.
                 let member = top.kind == FrameKind::File && self.frames.len() > 1;
-                let kind = if member { SymKind::Method } else { SymKind::Function };
+                let kind = if member {
+                    SymKind::Method
+                } else {
+                    SymKind::Function
+                };
                 return self.method(start, p, named, name, after, kind);
             }
             return None;
         }
         let heads = top.head == Head::Declares || top.head == Head::Each;
-        if in_group && top.head == Head::Each && self.t.is_punct(p + 1, b'<') && named > p + 2 && self.t.is_punct(named - 1, b'>') {
+        if in_group
+            && top.head == Head::Each
+            && self.t.is_punct(p + 1, b'<')
+            && named > p + 2
+            && self.t.is_punct(named - 1, b'>')
+        {
             // `foreach (A<B> x in ..)`: the reference grammar reads comparisons
             // when the type arguments are plain names without a comma.
             let mut q = p + 2;
             let mut plain = true;
             while q + 1 < named {
                 let name = self.t.is_ident(q) && !is_keyword(self.t.text(q));
-                if !(name || self.t.is_punct(q, b'.') || self.t.is_punct(q, b'<') || self.t.is_punct(q, b'>')) {
+                if !(name
+                    || self.t.is_punct(q, b'.')
+                    || self.t.is_punct(q, b'<')
+                    || self.t.is_punct(q, b'>'))
+                {
                     plain = false;
                 }
                 q += 1;
@@ -2560,7 +2915,9 @@ impl<'o, 'a> Cs<'o, 'a> {
         }
         let declares = self.t.is_semi(after)
             || self.t.is_punct(after, b',')
-            || (self.t.is_punct(after, b'=') && !self.t.is_punct(after + 1, b'=') && !self.t.is_punct(after + 1, b'>'))
+            || (self.t.is_punct(after, b'=')
+                && !self.t.is_punct(after + 1, b'=')
+                && !self.t.is_punct(after + 1, b'>'))
             || (in_group && heads && self.t.is_word(after, b"in"))
             || (in_group && heads && after == limit);
         if !declares || after != name + 1 || name != named {
@@ -2569,7 +2926,11 @@ impl<'o, 'a> Cs<'o, 'a> {
         // Fields, or local variables.
         let mut names: Vec<u32> = Vec::new();
         names.push(name as u32);
-        let (stop, ended) = if in_group { (after, false) } else { self.declarators(name, limit, &mut names) };
+        let (stop, ended) = if in_group {
+            (after, false)
+        } else {
+            self.declarators(name, limit, &mut names)
+        };
         if in_class && self.out.in_type() {
             let end = if ended {
                 self.t.end(stop)
@@ -2645,7 +3006,9 @@ impl<'o, 'a> Cs<'o, 'a> {
                         let after = e + 2;
                         let declares = self.t.is_semi(after)
                             || self.t.is_punct(after, b',')
-                            || (self.t.is_punct(after, b'=') && !self.t.is_punct(after + 1, b'=') && !self.t.is_punct(after + 1, b'>'));
+                            || (self.t.is_punct(after, b'=')
+                                && !self.t.is_punct(after + 1, b'=')
+                                && !self.t.is_punct(after + 1, b'>'));
                         if declares && names.len() < 4096 {
                             names.push(e as u32 + 1);
                         }
@@ -2660,7 +3023,14 @@ impl<'o, 'a> Cs<'o, 'a> {
 
     /// A property: first token `start`, type at `ty`, name chain at `named`, name at
     /// `name`.
-    fn property(&mut self, start: usize, ty: usize, named: usize, name: usize, event: bool) -> Option<usize> {
+    fn property(
+        &mut self,
+        start: usize,
+        ty: usize,
+        named: usize,
+        name: usize,
+        event: bool,
+    ) -> Option<usize> {
         let limit = self.top().close as usize;
         let after = name + 1;
         // Where it ends: after the accessors and an initialiser, or at the `;` of `=> ..;`.
@@ -2669,22 +3039,37 @@ impl<'o, 'a> Cs<'o, 'a> {
         if self.t.is_open(after, b'{') {
             e = self.t.after_group(after);
             end_tok = e;
-            if self.t.is_punct(e, b'=') && !self.t.is_punct(e + 1, b'=') && !self.t.is_punct(e + 1, b'>') {
+            if self.t.is_punct(e, b'=')
+                && !self.t.is_punct(e + 1, b'=')
+                && !self.t.is_punct(e + 1, b'>')
+            {
                 while e < limit && !self.t.is_semi(e) {
-                    e = if self.t.kind(e) == Some(Kind::Open) { self.t.after_group(e) } else { e + 1 };
+                    e = if self.t.kind(e) == Some(Kind::Open) {
+                        self.t.after_group(e)
+                    } else {
+                        e + 1
+                    };
                 }
                 end_tok = if self.t.is_semi(e) { e + 1 } else { e };
             }
         } else {
             while e < limit && !self.t.is_semi(e) {
-                e = if self.t.kind(e) == Some(Kind::Open) { self.t.after_group(e) } else { e + 1 };
+                e = if self.t.kind(e) == Some(Kind::Open) {
+                    self.t.after_group(e)
+                } else {
+                    e + 1
+                };
             }
             end_tok = if self.t.is_semi(e) { e + 1 } else { e };
         }
         if end_tok > limit {
             end_tok = limit;
         }
-        let end = if end_tok > 0 { self.t.end(end_tok - 1) } else { self.t.end(name) };
+        let end = if end_tok > 0 {
+            self.t.end(end_tok - 1)
+        } else {
+            self.t.end(name)
+        };
         if self.out.in_type() && !event {
             let (begin, doc) = self.begin(start);
             self.out.add_sym(Decl {
@@ -2712,7 +3097,15 @@ impl<'o, 'a> Cs<'o, 'a> {
     /// A method, constructor or local function: first token `start`, return type at
     /// `ret` (equal to `named` for a constructor), name chain at `named`, name at
     /// `name` and parameters at `open`.
-    fn method(&mut self, start: usize, ret: usize, named: usize, name: usize, open: usize, kind: SymKind) -> Option<usize> {
+    fn method(
+        &mut self,
+        start: usize,
+        ret: usize,
+        named: usize,
+        name: usize,
+        open: usize,
+        kind: SymKind,
+    ) -> Option<usize> {
         let limit = self.top().close as usize;
         let mut e = self.t.after_group(open);
         let mut body = NO;
@@ -2743,7 +3136,11 @@ impl<'o, 'a> Cs<'o, 'a> {
                 semi = e as u32;
                 break;
             }
-            e = if self.t.kind(e) == Some(Kind::Open) { self.t.after_group(e) } else { e + 1 };
+            e = if self.t.kind(e) == Some(Kind::Open) {
+                self.t.after_group(e)
+            } else {
+                e + 1
+            };
         }
         let header_end = if body != NO {
             body as usize
@@ -2753,14 +3150,21 @@ impl<'o, 'a> Cs<'o, 'a> {
             e
         };
         let (end, end_tok) = if body != NO {
-            (self.t.group_end(body as usize), self.t.after_group(body as usize))
+            (
+                self.t.group_end(body as usize),
+                self.t.after_group(body as usize),
+            )
         } else if semi != NO {
             (self.t.end(semi as usize), semi as usize + 1)
         } else {
             let last = if e > 0 { e - 1 } else { e };
             (self.t.end(last), e)
         };
-        let sig_end = if body != NO || arrow != NO { self.t.start(header_end) } else { end };
+        let sig_end = if body != NO || arrow != NO {
+            self.t.start(header_end)
+        } else {
+            end
+        };
         let (begin, mut doc) = self.begin(start);
         if kind == SymKind::Function && self.frames.len() == 1 {
             // A statement of the file wraps it, and the comments are that statement's.

@@ -5,11 +5,11 @@
 use crate::codec::{DecodeError, decode, encode, fnv1a};
 use crate::csr::{Graph, NONE};
 use crate::facts::{BlobFacts, DepFact, InputError, RefFact, Snapshot, SymFact, TreeEntry};
-use crate::reference_rows::{self, Fx};
 use crate::linker::{Edge, FUZZY_CAP, Resolver, link};
 use crate::queries::{
     Direction, FileDegree, MAX_COUNTERPARTS, MAX_FRONTIER, Neighbour, WalkEdge, in_dir, normal_name,
 };
+use crate::reference_rows::{self, Fx};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -556,7 +556,9 @@ fn several_candidates_are_fuzzy_and_capped() {
 
 #[test]
 fn the_same_file_and_the_same_directory_decide_between_candidates() {
-    same_as_reference(&reference_rows::THE_SAME_FILE_AND_THE_SAME_DIRECTORY_DECIDE_BETWEEN_CANDIDATES);
+    same_as_reference(
+        &reference_rows::THE_SAME_FILE_AND_THE_SAME_DIRECTORY_DECIDE_BETWEEN_CANDIDATES,
+    );
 }
 
 #[test]
@@ -1628,12 +1630,7 @@ fn counterparts_are_capped_and_only_for_c() {
         .map(|i| format!("impl{i:02}.c"))
         .collect();
     for path in &paths {
-        files.push(hand(
-            path.clone().leak(),
-            "c",
-            &[("function", "f")],
-            &[],
-        ));
+        files.push(hand(path.clone().leak(), "c", &[("function", "f")], &[]));
     }
     files.push(hand("f.py", "python", &[("function", "f")], &[]));
     let (snapshot, mut facts) = by_hand(&files);

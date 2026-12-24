@@ -43,7 +43,10 @@ pub fn now_unix() -> i64 {
 pub fn contract_catalog() -> Result<Arc<Catalog>> {
     match Catalog::contract() {
         Ok(catalog) => Ok(Arc::new(catalog)),
-        Err(e) => Err(Error::internal(format!("the tool schemas could not be read: {}", e.message))),
+        Err(e) => Err(Error::internal(format!(
+            "the tool schemas could not be read: {}",
+            e.message
+        ))),
     }
 }
 
@@ -61,7 +64,10 @@ pub struct Prefixed<'a, W: Write> {
 
 impl<'a, W: Write> Prefixed<'a, W> {
     pub fn new(inner: &'a mut W) -> Prefixed<'a, W> {
-        Prefixed { inner, line: Vec::new() }
+        Prefixed {
+            inner,
+            line: Vec::new(),
+        }
     }
 }
 
@@ -107,7 +113,17 @@ pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write, D: Shutdown>(
     log: &mut L,
     shutdown: D,
 ) -> Result<()> {
-    serve_stdio_within(root_dir, config, caller, source, input, output, log, shutdown, exo_mcp::limits::CALLS_GRACE)
+    serve_stdio_within(
+        root_dir,
+        config,
+        caller,
+        source,
+        input,
+        output,
+        log,
+        shutdown,
+        exo_mcp::limits::CALLS_GRACE,
+    )
 }
 
 /// [`serve_stdio`] with another grace for the call that runs at a stop.
@@ -125,8 +141,16 @@ pub(crate) fn serve_stdio_within<S: ToolSource, R: Read, W: Write, L: Write, D: 
     let catalog = contract_catalog()?;
     let mut shutdown = shutdown;
     shutdown.listen()?;
-    let turn = Arc::new(StdioTurn { at: Mutex::new(StdioAt::default()), changed: Condvar::new() });
-    let stop = StdioStop { turn: turn.clone(), source: source.clone(), root_dir: root_dir.to_path_buf(), config: config.clone() };
+    let turn = Arc::new(StdioTurn {
+        at: Mutex::new(StdioAt::default()),
+        changed: Condvar::new(),
+    });
+    let stop = StdioStop {
+        turn: turn.clone(),
+        source: source.clone(),
+        root_dir: root_dir.to_path_buf(),
+        config: config.clone(),
+    };
     std::thread::spawn(move || {
         if let Some(name) = shutdown.wait() {
             StderrLog.line(&format!("{name}: stopping"));
@@ -141,10 +165,25 @@ pub(crate) fn serve_stdio_within<S: ToolSource, R: Read, W: Write, L: Write, D: 
     let set = source.open(root_dir, &config);
     let mut log = Prefixed::new(log);
     let _ = writeln!(log, "serving {} as {}", root_dir.display(), set.role());
-    let tools = SessionTools::new(catalog, root_dir, config, set).via("stdio").following(follow, true);
-    let input = StoppableInput { inner: input, turn: turn.clone() };
-    let mut tools = StdioTools { inner: tools, turn: turn.clone() };
-    let ended = stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools);
+    let tools = SessionTools::new(catalog, root_dir, config, set)
+        .via("stdio")
+        .following(follow, true);
+    let input = StoppableInput {
+        inner: input,
+        turn: turn.clone(),
+    };
+    let mut tools = StdioTools {
+        inner: tools,
+        turn: turn.clone(),
+    };
+    let ended = stdio::serve(
+        input,
+        output,
+        &mut log,
+        server_info(),
+        caller.as_ref(),
+        &mut tools,
+    );
     let stopped = turn.settle();
     source.stop_serving();
     crate::events::flush();
@@ -233,12 +272,20 @@ impl<T: Tools> Tools for StdioTools<T> {
         self.inner.catalog()
     }
 
-    fn dispatch(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
+    fn dispatch(
+        &mut self,
+        name: &str,
+        args: &Map,
+        caller: Option<&Caller>,
+        context: &CallContext<'_>,
+    ) -> ToolResult {
         {
             let mut at = lock(&self.turn.at);
             // Read together with the call that ran at the stop.
             if at.stopping {
-                return Err(ToolError::refused("the call was cancelled before it ran; nothing was done"));
+                return Err(ToolError::refused(
+                    "the call was cancelled before it ran; nothing was done",
+                ));
             }
             at.calling = true;
         }
@@ -248,7 +295,13 @@ impl<T: Tools> Tools for StdioTools<T> {
         result
     }
 
-    fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
+    fn call(
+        &mut self,
+        name: &str,
+        args: &Map,
+        caller: Option<&Caller>,
+        context: &CallContext<'_>,
+    ) -> ToolResult {
         self.inner.call(name, args, caller, context)
     }
 }
@@ -375,7 +428,12 @@ pub fn bind_addresses(addr: &str, allow_remote: bool) -> Result<Vec<SocketAddr>>
                 addrs.push(one);
             }
         }
-        Err(e) => return Err(Error::invalid("http", format!("{addr:?} is not an address: {e}"))),
+        Err(e) => {
+            return Err(Error::invalid(
+                "http",
+                format!("{addr:?} is not an address: {e}"),
+            ));
+        }
     }
     if addrs.is_empty() {
         return Err(Error::invalid("http", format!("{addr:?} names no address")));
@@ -433,7 +491,13 @@ impl<S: ToolSource, L: Log> CliHost<S, L> {
     }
 
     /// The host of a server that starts on `root_dir` with `config`.
-    pub fn new(root_dir: &Path, config: &Config, catalog: Arc<Catalog>, source: S, log: L) -> CliHost<S, L> {
+    pub fn new(
+        root_dir: &Path,
+        config: &Config,
+        catalog: Arc<Catalog>,
+        source: S,
+        log: L,
+    ) -> CliHost<S, L> {
         CliHost {
             api: crate::api::Sessions::new(),
             root_dir: root_dir.to_path_buf(),
@@ -480,7 +544,8 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
                 let set = self.source.open(&self.root_dir, &config);
                 // The caller of each request is judged by the file as it is then, and a
                 // bad file refuses the request, so nothing refused is ever reported here.
-                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set).following(self.follow.clone(), false)
+                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set)
+                    .following(self.follow.clone(), false)
             }
             Err(e) => SessionTools::broken(self.catalog.clone(), &self.root_dir, &e.to_string()),
         };
@@ -591,9 +656,18 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
         let hosted = Arc::new(Hosted::new(host, settings));
         let removed = hosted.prune();
         if removed > 0 {
-            hosted.host().log.line(&format!("removed {removed} expired exchanged credentials"));
+            hosted
+                .host()
+                .log
+                .line(&format!("removed {removed} expired exchanged credentials"));
         }
-        Ok(HttpServer { server, hosted, allow_remote, root_dir: root_dir.to_path_buf(), config: config.clone() })
+        Ok(HttpServer {
+            server,
+            hosted,
+            allow_remote,
+            root_dir: root_dir.to_path_buf(),
+            config: config.clone(),
+        })
     }
 
     /// The address bound, with the port the system chose for port 0.
@@ -604,7 +678,10 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
     /// Asks a running [`HttpServer::run`] to return, as a signal would: new requests
     /// are refused, the calls in flight get their grace, the accept loop ends.
     pub fn stopper(&self) -> HttpStopper<S, L> {
-        HttpStopper { hosted: self.hosted.clone(), stopper: self.server.stopper() }
+        HttpStopper {
+            hosted: self.hosted.clone(),
+            stopper: self.server.stopper(),
+        }
     }
 
     /// Serves on this thread until `shutdown` says to stop (or a [`HttpStopper`] does).
@@ -625,9 +702,15 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
             "serving {} as {role} over HTTP at http://{local}/mcp",
             self.root_dir.display(),
         ));
-        let over = Arc::new(Over { done: Mutex::new(false), changed: Condvar::new() });
+        let over = Arc::new(Over {
+            done: Mutex::new(false),
+            changed: Condvar::new(),
+        });
 
-        let waiting = HttpStopper { hosted: self.hosted.clone(), stopper: self.server.stopper() };
+        let waiting = HttpStopper {
+            hosted: self.hosted.clone(),
+            stopper: self.server.stopper(),
+        };
         let mut shutdown = shutdown;
         std::thread::spawn(move || {
             if let Some(name) = shutdown.wait() {
@@ -642,7 +725,10 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
             while !wait_over(&timer_over, PRUNE_EVERY) {
                 let removed = pruned.prune();
                 if removed > 0 {
-                    pruned.host().log.line(&format!("removed {removed} expired exchanged credentials"));
+                    pruned
+                        .host()
+                        .log
+                        .line(&format!("removed {removed} expired exchanged credentials"));
                 }
             }
         });

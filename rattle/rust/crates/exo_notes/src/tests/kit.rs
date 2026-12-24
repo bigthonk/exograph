@@ -23,8 +23,10 @@ pub const VAULT: &str = "person/alex";
 pub fn fixture_config() -> Config {
     let mut b = OrgBuilder::new();
     b.person("alex", &[]).unwrap();
-    b.agent("claude-code", Some("person:alex"), &[], None).unwrap();
-    b.agent("research-bot", Some("person:alex"), &[], None).unwrap();
+    b.agent("claude-code", Some("person:alex"), &[], None)
+        .unwrap();
+    b.agent("research-bot", Some("person:alex"), &[], None)
+        .unwrap();
     let mut config = Config::new("alex", b.finish().unwrap());
     config.repo_ids = vec![PAYMENTS.to_string()];
     config.legacy.insert("claude".to_string(), AuthorKind::Ai);
@@ -114,7 +116,11 @@ impl Rng {
     }
 
     pub fn below(&mut self, n: usize) -> usize {
-        if n == 0 { 0 } else { (self.next() % n as u64) as usize }
+        if n == 0 {
+            0
+        } else {
+            (self.next() % n as u64) as usize
+        }
     }
 
     pub fn chance(&mut self, pct: usize) -> bool {
@@ -141,10 +147,14 @@ pub fn org_config() -> Config {
     b.person("alex", &["platform"]).unwrap();
     b.person("blake", &["platform", "billing"]).unwrap();
     b.person("casey", &[]).unwrap();
-    b.agent("claude-code", Some("person:alex"), &[], None).unwrap();
-    b.agent("team-bot", Some("team:platform"), &["platform"], None).unwrap();
-    b.agent("narrow", Some("person:blake"), &[], Some(&["person"])).unwrap();
-    b.agent("human-tool", Some("person:casey"), &[], None).unwrap();
+    b.agent("claude-code", Some("person:alex"), &[], None)
+        .unwrap();
+    b.agent("team-bot", Some("team:platform"), &["platform"], None)
+        .unwrap();
+    b.agent("narrow", Some("person:blake"), &[], Some(&["person"]))
+        .unwrap();
+    b.agent("human-tool", Some("person:casey"), &[], None)
+        .unwrap();
     let mut config = Config::new("alex", b.finish().unwrap());
     config.repo_ids = vec![PAYMENTS.to_string(), LEDGER.to_string()];
     config.legacy.insert("old-bot".to_string(), AuthorKind::Ai);
@@ -155,8 +165,18 @@ pub fn org_config() -> Config {
 /// Every chain the organisation accepts among: an identity alone, an identity for a
 /// person, and an identity for an agent for a person; with its read reach.
 pub fn chains(config: &Config) -> Vec<(String, Reach)> {
-    let people = ["person:alex", "person:blake", "person:casey", "person:nobody"];
-    let agents = ["agent:claude-code", "agent:team-bot", "agent:narrow", "agent:human-tool"];
+    let people = [
+        "person:alex",
+        "person:blake",
+        "person:casey",
+        "person:nobody",
+    ];
+    let agents = [
+        "agent:claude-code",
+        "agent:team-bot",
+        "agent:narrow",
+        "agent:human-tool",
+    ];
     let mut actors: Vec<&str> = Vec::new();
     actors.extend_from_slice(&people);
     actors.extend_from_slice(&agents);
@@ -182,9 +202,30 @@ pub fn chains(config: &Config) -> Vec<(String, Reach)> {
 }
 
 const WORDS: [&str; 24] = [
-    "pricing", "ledger", "refund", "window", "retry", "policy", "migration", "settlement", "rate",
-    "limit", "limiter", "burst", "queue", "worker", "timeout", "token", "tokens", "price",
-    "prices", "backoff", "quarter", "cache", "lookup", "quotes",
+    "pricing",
+    "ledger",
+    "refund",
+    "window",
+    "retry",
+    "policy",
+    "migration",
+    "settlement",
+    "rate",
+    "limit",
+    "limiter",
+    "burst",
+    "queue",
+    "worker",
+    "timeout",
+    "token",
+    "tokens",
+    "price",
+    "prices",
+    "backoff",
+    "quarter",
+    "cache",
+    "lookup",
+    "quotes",
 ];
 
 fn words(rng: &mut Rng, max: usize) -> String {
@@ -204,7 +245,11 @@ fn anchor(rng: &mut Rng) -> String {
     match rng.below(5) {
         0 => format!("code://{PAYMENTS}/{file}#Client.price@{COMMIT}"),
         1 => format!("code://{PAYMENTS}@{COMMIT}"),
-        2 => format!("code://{PAYMENTS}/{file}#L{}-L{}@{COMMIT}", 5 + rng.below(20), 30 + rng.below(20)),
+        2 => format!(
+            "code://{PAYMENTS}/{file}#L{}-L{}@{COMMIT}",
+            5 + rng.below(20),
+            30 + rng.below(20)
+        ),
         3 => format!("code://{LEDGER}/{file}@{COMMIT}"),
         _ => format!("code://{PAYMENTS}/{file}@{}", &COMMIT[..9]),
     }
@@ -241,8 +286,14 @@ pub fn generated(config: &Config, seed: u64) -> Vec<VaultInput> {
         let ids: Vec<String> = log.records.keys().cloned().collect();
         let n_notes = 3 + rng.below(4);
         for n in 0..n_notes {
-            let title = if n == 0 { "Topic".to_string() } else { format!("Topic {n}") };
-            let mut text = format!("---\ntitle: {title}\ntype: note\nauthor: alex\n---\n# {title}\n\n## Observations\n\n");
+            let title = if n == 0 {
+                "Topic".to_string()
+            } else {
+                format!("Topic {n}")
+            };
+            let mut text = format!(
+                "---\ntitle: {title}\ntype: note\nauthor: alex\n---\n# {title}\n\n## Observations\n\n"
+            );
             let mut lines: Vec<String> = Vec::new();
             for _ in 0..2 + rng.below(5) {
                 let stamp = match rng.below(4) {
@@ -256,9 +307,14 @@ pub fn generated(config: &Config, seed: u64) -> Vec<VaultInput> {
                 let mut category = ["fact", "decision", "risk", "idea"][rng.below(4)];
                 if rng.chance(30) && !known.is_empty() {
                     let (t, id) = known[rng.below(known.len())].clone();
-                    let id = if rng.chance(10) { "0123456789ab".to_string() } else { id };
+                    let id = if rng.chance(10) {
+                        "0123456789ab".to_string()
+                    } else {
+                        id
+                    };
                     body = format!("{body} [[{t}#^{id}]]");
-                    category = ["supersedes", "superseded", "endorsed", "contradiction"][rng.below(4)];
+                    category =
+                        ["supersedes", "superseded", "endorsed", "contradiction"][rng.below(4)];
                 }
                 if rng.chance(35) {
                     body = format!("{body} {}", anchor(&mut rng));
@@ -268,7 +324,12 @@ pub fn generated(config: &Config, seed: u64) -> Vec<VaultInput> {
                     1 => " (unsourced - owner fiat, standup)".to_string(),
                     _ => String::new(),
                 };
-                let date = ["", " (2026-03-02)", " (2026-09)", " @effective(2026-01-01..2026-07-01)"][rng.below(4)];
+                let date = [
+                    "",
+                    " (2026-03-02)",
+                    " (2026-09)",
+                    " @effective(2026-01-01..2026-07-01)",
+                ][rng.below(4)];
                 let line = format!("- [{category}] {body} {tag}{stamp}{evidence}{date}");
                 known.push((title.clone(), line_id(&line)));
                 lines.push(line.clone());
@@ -306,7 +367,9 @@ pub fn generated(config: &Config, seed: u64) -> Vec<VaultInput> {
                     });
                 }
                 if rng.chance(50) {
-                    served.tools.insert("read".to_string(), 1 + rng.below(5) as u64);
+                    served
+                        .tools
+                        .insert("read".to_string(), 1 + rng.below(5) as u64);
                 }
                 let take = 1 + rng.below(lines.len());
                 let n_entry = log.entries.len() as u64 + 1;

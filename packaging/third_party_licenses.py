@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """Writes the licence texts of every crate linked into the exograph binary, for the
-archives packaging/build.sh makes. The same as .github/workflows/third_party_licenses.py,
-which release.yml uses for the original implementation, but for crates of exograph's own
-workspace, which it leaves out, and a declared licence file in a subfolder, which it
-never misses for another of the same name.
+archives packaging/build.sh makes.
 
     python3 packaging/third_party_licenses.py --target <triple> \\
         --manifest-path rattle/rust/crates/exograph/Cargo.toml --out THIRD-PARTY-LICENSES.txt

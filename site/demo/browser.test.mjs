@@ -51,12 +51,24 @@ for (const [width, height, colorScheme] of [
     assert.deepEqual(brand, await identity(page));
     await homeLink.click();
     assert.equal(page.url(), home.href);
-    const tryDemo = page.getByRole('link', { name: 'Try it in your browser' });
-    await expect(tryDemo).toHaveCount(3); // Hero, install section and footer.
-    for (const link of await tryDemo.all()) {
-      assert.equal(await link.evaluate(a => a.href), demo.href);
+    const homeScan = await new AxeBuilder({ page }).analyze();
+    assert.deepEqual(homeScan.violations.map(v => [v.id, v.nodes.map(n => n.target)]), []);
+    const example = page.locator('.example');
+    for (const [person, text] of [
+      ['You', 'final go-ahead'],
+      ['Test suite', 'All 12,480 records match'],
+      ['AI agent', 'May I release build 814?'],
+    ]) {
+      const participant = example.getByRole('button', { name: person, exact: true });
+      await participant.press('Enter');
+      await expect(participant).toHaveAttribute('aria-pressed', 'true');
+      await expect(example.locator('.voices > div:visible')).toHaveCount(1);
+      await expect(example.locator('.voices > div:visible')).toContainText(text);
     }
-    await tryDemo.first().click();
+    await expect(page.getByRole('link', { name: 'Try it in your browser' })).toHaveCount(0);
+    await page.getByRole('link', { name: 'Install Exograph', exact: true }).click();
+    assert.equal(page.url(), home.href + '#install');
+    await page.goto(demo.href);
     assert.equal(page.url(), demo.href);
     const button = name => page.getByRole('button', { name });
     const answer = page.locator('#answer');

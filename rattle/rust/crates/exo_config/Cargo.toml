@@ -1,12 +1,15 @@
 [package]
 name = "exo_config"
-version = "0.0.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
-exo_access = { path = "../exo_access" }
-exo_write = { path = "../exo_write" }
+exo_access.workspace = true
+exo_write.workspace = true

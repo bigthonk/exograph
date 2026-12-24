@@ -35,12 +35,34 @@ fn eight_tools_in_the_contracts_order() {
     for tool in listed {
         let keys: Vec<&str> = tool.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["name", "description", "inputSchema", "annotations"]);
-        assert_eq!(tool.get("inputSchema").unwrap().get("type"), Some(&Value::from("object")));
+        assert_eq!(
+            tool.get("inputSchema").unwrap().get("type"),
+            Some(&Value::from("object"))
+        );
     }
     let append = catalog.find("note_append").unwrap();
-    assert_eq!(append.annotations.get("readOnlyHint"), Some(&Value::Bool(false)));
-    let hints: Vec<&str> = listed.get(6).unwrap().get("annotations").unwrap().as_object().unwrap().keys().collect();
-    assert_eq!(hints, ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"]);
+    assert_eq!(
+        append.annotations.get("readOnlyHint"),
+        Some(&Value::Bool(false))
+    );
+    let hints: Vec<&str> = listed
+        .get(6)
+        .unwrap()
+        .get("annotations")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    assert_eq!(
+        hints,
+        [
+            "readOnlyHint",
+            "destructiveHint",
+            "idempotentHint",
+            "openWorldHint"
+        ]
+    );
 }
 
 fn find_key(value: &Value, wanted: &[&str], depth: usize) -> Option<String> {
@@ -76,11 +98,30 @@ fn find_key(value: &Value, wanted: &[&str], depth: usize) -> Option<String> {
 #[test]
 fn served_schemas_hold_no_reference_or_combinator() {
     let catalog = Catalog::contract().unwrap();
-    assert_eq!(find_key(catalog.listed(), &["$ref", "$defs", "oneOf", "anyOf", "allOf", "not"], 0), None);
-    assert_eq!(find_key(catalog.listed(), &["additionalProperties", "uniqueItems", "minProperties"], 0), None);
+    assert_eq!(
+        find_key(
+            catalog.listed(),
+            &["$ref", "$defs", "oneOf", "anyOf", "allOf", "not"],
+            0
+        ),
+        None
+    );
+    assert_eq!(
+        find_key(
+            catalog.listed(),
+            &["additionalProperties", "uniqueItems", "minProperties"],
+            0
+        ),
+        None
+    );
     for def in catalog.defs() {
         assert_eq!(find_key(&def.input_schema, &["$ref"], 0), None);
-        assert_eq!(def.input_schema.get("additionalProperties"), Some(&Value::Bool(false)), "{}", def.name);
+        assert_eq!(
+            def.input_schema.get("additionalProperties"),
+            Some(&Value::Bool(false)),
+            "{}",
+            def.name
+        );
     }
 }
 
@@ -106,6 +147,12 @@ fn a_file_that_is_not_the_contract_is_an_error_not_a_panic() {
     }
     let small = r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":"object"},"description":"d"}}}"#;
     let catalog = Catalog::from_json(small, &["t"]).unwrap();
-    assert_eq!(exo_json::to_string(catalog.listed()), r#"[{"name":"t","description":"d","inputSchema":{"type":"object"}}]"#);
-    assert_eq!(j(TOOLS_V2_JSON).get("version"), j(TOOLS_V2_JSON).get("version"));
+    assert_eq!(
+        exo_json::to_string(catalog.listed()),
+        r#"[{"name":"t","description":"d","inputSchema":{"type":"object"}}]"#
+    );
+    assert_eq!(
+        j(TOOLS_V2_JSON).get("version"),
+        j(TOOLS_V2_JSON).get("version")
+    );
 }

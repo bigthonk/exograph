@@ -15,7 +15,7 @@
 //! follows it decides.
 
 use crate::brace::Kind;
-use crate::js_scan::{is_keyword, BodyKind, FrameKind, Js};
+use crate::js_scan::{BodyKind, FrameKind, Js, is_keyword};
 use crate::model::{RefKind, SymKind};
 use crate::out::{Decl, ScopeKind};
 use crate::text::{push_compact, sub};
@@ -181,7 +181,9 @@ impl<'o, 'a> Js<'o, 'a> {
         if self.t.is_word(f, b"abstract") && self.t.is_word(f + 1, b"new") {
             f += 1;
         }
-        if self.t.is_word(f, b"new") && (self.t.is_open(f + 1, b'(') || self.t.is_punct(f + 1, b'<')) {
+        if self.t.is_word(f, b"new")
+            && (self.t.is_open(f + 1, b'(') || self.t.is_punct(f + 1, b'<'))
+        {
             f += 1;
             function = true;
         }
@@ -656,7 +658,9 @@ impl<'o, 'a> Js<'o, 'a> {
     /// One member of an object type, from `m`: the token after it.
     fn type_member(&mut self, m: usize, interface: bool) -> usize {
         let mut p = m;
-        if (self.t.is_punct(p, b'-') || self.t.is_punct(p, b'+')) && self.t.is_word(p + 1, b"readonly") {
+        if (self.t.is_punct(p, b'-') || self.t.is_punct(p, b'+'))
+            && self.t.is_word(p + 1, b"readonly")
+        {
             p += 1;
         }
         // Modifiers, unless the word is itself the name.
@@ -673,7 +677,9 @@ impl<'o, 'a> Js<'o, 'a> {
         }
         // A call or a construct signature.
         let mut sig = p;
-        if self.t.is_word(sig, b"new") && (self.t.is_open(sig + 1, b'(') || self.t.is_punct(sig + 1, b'<')) {
+        if self.t.is_word(sig, b"new")
+            && (self.t.is_open(sig + 1, b'(') || self.t.is_punct(sig + 1, b'<'))
+        {
             sig += 1;
         }
         if self.t.is_punct(sig, b'<') || self.t.is_open(sig, b'(') {
@@ -704,7 +710,9 @@ impl<'o, 'a> Js<'o, 'a> {
                         self.ty(e + 1);
                     }
                     let mut q = after;
-                    if (self.t.is_punct(q, b'-') || self.t.is_punct(q, b'+')) && self.t.is_punct(q + 1, b'?') {
+                    if (self.t.is_punct(q, b'-') || self.t.is_punct(q, b'+'))
+                        && self.t.is_punct(q + 1, b'?')
+                    {
                         q += 1;
                     }
                     if self.t.is_punct(q, b'?') {
@@ -737,7 +745,11 @@ impl<'o, 'a> Js<'o, 'a> {
             }
             let doc = self.t.doc_for(self.out, m);
             let end = self.end_before(end_tok);
-            let kind = if self.out.in_type() { SymKind::Method } else { SymKind::Function };
+            let kind = if self.out.in_type() {
+                SymKind::Method
+            } else {
+                SymKind::Function
+            };
             let id = self.add(Decl {
                 kind,
                 name: text,
@@ -896,11 +908,19 @@ impl<'o, 'a> Js<'o, 'a> {
                             if self.t.is_punct(c, b':') {
                                 arrow = true;
                             }
-                            c = if self.t.kind(c) == Some(Kind::Open) { self.t.after_group(c) } else { c + 1 };
+                            c = if self.t.kind(c) == Some(Kind::Open) {
+                                self.t.after_group(c)
+                            } else {
+                                c + 1
+                            };
                         }
                         break;
                     }
-                    q = if self.t.kind(q) == Some(Kind::Open) { self.t.after_group(q) } else { q + 1 };
+                    q = if self.t.kind(q) == Some(Kind::Open) {
+                        self.t.after_group(q)
+                    } else {
+                        q + 1
+                    };
                 }
             }
             if !arrow {
@@ -1121,14 +1141,21 @@ impl<'o, 'a> Js<'o, 'a> {
             }
             return None;
         }
-        if word == b"abstract" && follows && self.t.text(next) == b"class" && self.t.is_ident(next + 1) {
+        if word == b"abstract"
+            && follows
+            && self.t.text(next) == b"class"
+            && self.t.is_ident(next + 1)
+        {
             self.operator();
             return Some(self.class(next, first, false));
         }
         if word == b"interface" && follows {
             return self.interface(i, first);
         }
-        if word == b"type" && follows && (self.t.is_punct(next + 1, b'=') || self.t.is_punct(next + 1, b'<')) {
+        if word == b"type"
+            && follows
+            && (self.t.is_punct(next + 1, b'=') || self.t.is_punct(next + 1, b'<'))
+        {
             return self.alias(i, first);
         }
         if word == b"enum" && follows && self.t.is_open(next + 1, b'{') {
@@ -1270,7 +1297,11 @@ impl<'o, 'a> Js<'o, 'a> {
             scope: None,
         });
         self.top().operand = true;
-        if self.t.kind(i) == Some(Kind::Str) { self.after_string(i) } else { i + 1 }
+        if self.t.kind(i) == Some(Kind::Str) {
+            self.after_string(i)
+        } else {
+            i + 1
+        }
     }
 
     /// `namespace A.B { .. }`, `module A { .. }` and `module "name" { .. }` from the
@@ -1381,7 +1412,11 @@ impl<'o, 'a> Js<'o, 'a> {
         if self.t.is_word(q, b"implements") {
             q = self.try_type_list(q + 1)?;
         }
-        if q < limit && self.t.is_open(q, b'{') { Some(q) } else { None }
+        if q < limit && self.t.is_open(q, b'{') {
+            Some(q)
+        } else {
+            None
+        }
     }
 
     /// What stands between the name of a class and its body, from `p`: type
@@ -1443,7 +1478,11 @@ pub(crate) struct Memo {
 
 impl Memo {
     pub(crate) fn new() -> Memo {
-        Memo { keys: Vec::new(), vals: Vec::new(), used: 0 }
+        Memo {
+            keys: Vec::new(),
+            vals: Vec::new(),
+            used: 0,
+        }
     }
 
     /// Never zero. A token index is far below 2^32, so nothing here overflows.
@@ -1521,7 +1560,11 @@ impl Memo {
     }
 
     fn grow(&mut self) {
-        let size = if self.keys.len() < 64 { 64 } else { self.keys.len() * 2 };
+        let size = if self.keys.len() < 64 {
+            64
+        } else {
+            self.keys.len() * 2
+        };
         let mut keys: Vec<u64> = Vec::new();
         let mut vals: Vec<u32> = Vec::new();
         while keys.len() < size {

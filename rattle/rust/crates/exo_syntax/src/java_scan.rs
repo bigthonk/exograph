@@ -14,7 +14,7 @@
 use crate::brace::{Kind, Toks};
 use crate::java_lex::{is_keyword, is_primitive, lex};
 use crate::model::{RefKind, SymKind};
-use crate::out::{Decl, Handler, Out, ScopeKind, MAX_NAME_BYTES};
+use crate::out::{Decl, Handler, MAX_NAME_BYTES, Out, ScopeKind};
 use crate::route::{http_method, is_client_call, is_grpc_method, normalize_route};
 use crate::text::{push_bytes, push_compact, string_literal, sub};
 
@@ -422,7 +422,11 @@ impl<'o, 'a> Java<'o, 'a> {
             let next = last + 2;
             if self.t.is_ident(next) {
                 let text = self.t.text(next);
-                if text == b"super" && self.t.is_punct(next + 1, b'.') && self.t.is_ident(next + 2) && self.t.is_open(next + 3, b'(') {
+                if text == b"super"
+                    && self.t.is_punct(next + 1, b'.')
+                    && self.t.is_ident(next + 2)
+                    && self.t.is_open(next + 3, b'(')
+                {
                     // `Type.super.name(..)` is a call of `Type.name`.
                     self.call_chain(i, last, parts, next + 2);
                     return next + 3;
@@ -491,7 +495,10 @@ impl<'o, 'a> Java<'o, 'a> {
     fn call_chain(&mut self, first: usize, last: usize, parts: usize, name: usize) {
         let mut full = String::new();
         if parts <= 3 {
-            push_compact(&mut full, self.out.text(self.t.start(first), self.t.end(last)));
+            push_compact(
+                &mut full,
+                self.out.text(self.t.start(first), self.t.end(last)),
+            );
         }
         full.push('.');
         push_bytes(&mut full, self.t.text(name));
@@ -500,7 +507,8 @@ impl<'o, 'a> Java<'o, 'a> {
 
     /// Records a call named `name` at token `at`, and the URL its first argument is.
     fn call(&mut self, name: &[u8], at: usize) {
-        self.out.add_ref(RefKind::Call, name, self.t.start(at), self.t.end(at));
+        self.out
+            .add_ref(RefKind::Call, name, self.t.start(at), self.t.end(at));
         let open = at + 1;
         let first = open + 1;
         if !self.t.is_open(open, b'(') || self.t.kind(first) != Some(Kind::Str) {
@@ -656,7 +664,10 @@ impl<'o, 'a> Java<'o, 'a> {
         }
         let first = p;
         let mut last = p;
-        while self.t.is_punct(last + 1, b'.') && self.t.is_ident(last + 2) && !is_keyword(self.t.text(last + 2)) {
+        while self.t.is_punct(last + 1, b'.')
+            && self.t.is_ident(last + 2)
+            && !is_keyword(self.t.text(last + 2))
+        {
             last += 2;
         }
         let mut after = last + 1;
@@ -669,9 +680,17 @@ impl<'o, 'a> Java<'o, 'a> {
         }
         if self.t.is_open(after, b'(') {
             let mut name = String::new();
-            push_compact(&mut name, self.out.text(self.t.start(first), self.t.end(last)));
-            let end = if after > 0 { self.t.end(after - 1) } else { self.t.end(last) };
-            self.out.add_ref(RefKind::Call, name.as_bytes(), self.t.start(first), end);
+            push_compact(
+                &mut name,
+                self.out.text(self.t.start(first), self.t.end(last)),
+            );
+            let end = if after > 0 {
+                self.t.end(after - 1)
+            } else {
+                self.t.end(last)
+            };
+            self.out
+                .add_ref(RefKind::Call, name.as_bytes(), self.t.start(first), end);
             if last > first {
                 self.type_ref(first, last);
             }
@@ -739,7 +758,8 @@ impl<'o, 'a> Java<'o, 'a> {
                     }
                     Some(Kind::Close) => self.t.byte(before) == b']',
                     Some(Kind::Open) => {
-                        self.t.byte(before) == b'(' || (self.t.byte(before) == b'{' && top.kind == FrameKind::Group)
+                        self.t.byte(before) == b'('
+                            || (self.t.byte(before) == b'{' && top.kind == FrameKind::Group)
                     }
                     _ => false,
                 };
@@ -793,7 +813,9 @@ impl<'o, 'a> Java<'o, 'a> {
         match self.t.kind(before) {
             Some(Kind::Ident) => {
                 let word = self.t.text(before);
-                is_keyword(word) && !matches!(word, b"this" | b"super" | b"true" | b"false" | b"null") && !is_primitive(word)
+                is_keyword(word)
+                    && !matches!(word, b"this" | b"super" | b"true" | b"false" | b"null")
+                    && !is_primitive(word)
             }
             Some(Kind::Close) => self.t.byte(before) == b')',
             Some(Kind::Num) | Some(Kind::Str) | Some(Kind::Char) => false,
@@ -827,7 +849,9 @@ impl<'o, 'a> Java<'o, 'a> {
             Some(Kind::Open) => self.t.byte(after) == b'(',
             Some(Kind::Punct) => {
                 let b = self.t.byte(after);
-                b == b'!' && !self.t.is_punct(after + 1, b'=') || b == b'~' || (primitive && (b == b'-' || b == b'+'))
+                b == b'!' && !self.t.is_punct(after + 1, b'=')
+                    || b == b'~'
+                    || (primitive && (b == b'-' || b == b'+'))
             }
             _ => false,
         };
@@ -848,7 +872,10 @@ impl<'o, 'a> Java<'o, 'a> {
     /// The token after annotations that start at `p`.
     fn after_annotations(&self, p: usize) -> usize {
         let mut p = p;
-        while self.t.is_punct(p, b'@') && self.t.is_ident(p + 1) && !self.t.is_word(p + 1, b"interface") {
+        while self.t.is_punct(p, b'@')
+            && self.t.is_ident(p + 1)
+            && !self.t.is_word(p + 1, b"interface")
+        {
             p += 2;
             while self.t.is_punct(p, b'.') && self.t.is_ident(p + 1) {
                 p += 2;
@@ -866,12 +893,25 @@ impl<'o, 'a> Java<'o, 'a> {
             if is_primitive(self.t.text(first)) {
                 return;
             }
-            self.out.add_ref(RefKind::Type, self.t.text(first), self.t.start(first), self.t.end(first));
+            self.out.add_ref(
+                RefKind::Type,
+                self.t.text(first),
+                self.t.start(first),
+                self.t.end(first),
+            );
             return;
         }
         let mut name = String::new();
-        push_compact(&mut name, self.out.text(self.t.start(first), self.t.end(last)));
-        self.out.add_ref(RefKind::Type, name.as_bytes(), self.t.start(first), self.t.end(last));
+        push_compact(
+            &mut name,
+            self.out.text(self.t.start(first), self.t.end(last)),
+        );
+        self.out.add_ref(
+            RefKind::Type,
+            name.as_bytes(),
+            self.t.start(first),
+            self.t.end(last),
+        );
     }
 
     /// Reads the type that starts at `p` and returns the token after it; `p` when no
@@ -897,7 +937,10 @@ impl<'o, 'a> Java<'o, 'a> {
             let mut args_end = NO;
             loop {
                 let next = last + 1;
-                if self.t.is_punct(next, b'.') && self.t.is_ident(next + 1) && !is_keyword(self.t.text(next + 1)) {
+                if self.t.is_punct(next, b'.')
+                    && self.t.is_ident(next + 1)
+                    && !is_keyword(self.t.text(next + 1))
+                {
                     last = next + 1;
                     continue;
                 }
@@ -931,7 +974,11 @@ impl<'o, 'a> Java<'o, 'a> {
                     self.type_args(args as usize, true, depth + 1);
                 }
             }
-            q = if args_end != NO { args_end as usize } else { last + 1 };
+            q = if args_end != NO {
+                args_end as usize
+            } else {
+                last + 1
+            };
         }
         loop {
             let dims = self.after_annotations(q);
@@ -1080,7 +1127,11 @@ impl<'o, 'a> Java<'o, 'a> {
             // To the next parameter.
             let mut q = if s > p { s } else { p };
             while q < close && !self.t.is_punct(q, b',') {
-                q = if self.t.kind(q) == Some(Kind::Open) { self.t.after_group(q) } else { q + 1 };
+                q = if self.t.kind(q) == Some(Kind::Open) {
+                    self.t.after_group(q)
+                } else {
+                    q + 1
+                };
             }
             p = q + 1;
         }
@@ -1093,7 +1144,10 @@ impl<'o, 'a> Java<'o, 'a> {
     fn file_start(&mut self, i: usize) -> Option<usize> {
         if self.t.is_word(i, b"package") {
             let mut q = i + 1;
-            while q < self.t.n() && !self.t.is_semi(q) && (self.t.is_ident(q) || self.t.is_punct(q, b'.')) {
+            while q < self.t.n()
+                && !self.t.is_semi(q)
+                && (self.t.is_ident(q) || self.t.is_punct(q, b'.'))
+            {
                 q += 1;
             }
             return Some(q);
@@ -1124,7 +1178,11 @@ impl<'o, 'a> Java<'o, 'a> {
             push_bytes(&mut path, self.t.text(q));
             q += 1;
         }
-        let mut end = if q > 0 { self.t.end(q - 1) } else { self.t.end(i) };
+        let mut end = if q > 0 {
+            self.t.end(q - 1)
+        } else {
+            self.t.end(i)
+        };
         if self.t.is_semi(q) {
             end = self.t.end(q);
             q += 1;
@@ -1136,7 +1194,8 @@ impl<'o, 'a> Java<'o, 'a> {
             path.push_str(".*");
         }
         if !path.is_empty() {
-            self.out.add_ref(RefKind::Import, path.as_bytes(), self.t.start(i), end);
+            self.out
+                .add_ref(RefKind::Import, path.as_bytes(), self.t.start(i), end);
         }
         let top = self.top();
         top.at_start = true;
@@ -1148,7 +1207,10 @@ impl<'o, 'a> Java<'o, 'a> {
     fn modifiers(&self, p: usize, found: &mut Vec<Annotation>) -> usize {
         let mut p = p;
         loop {
-            if self.t.is_punct(p, b'@') && self.t.is_ident(p + 1) && !self.t.is_word(p + 1, b"interface") {
+            if self.t.is_punct(p, b'@')
+                && self.t.is_ident(p + 1)
+                && !self.t.is_word(p + 1, b"interface")
+            {
                 let mut q = p + 2;
                 let mut simple = true;
                 while self.t.is_punct(q, b'.') && self.t.is_ident(q + 1) {
@@ -1161,7 +1223,10 @@ impl<'o, 'a> Java<'o, 'a> {
                     q = self.t.after_group(q);
                 }
                 if found.len() < 64 {
-                    found.push(Annotation { name: if simple { p as u32 + 1 } else { NO }, args });
+                    found.push(Annotation {
+                        name: if simple { p as u32 + 1 } else { NO },
+                        args,
+                    });
                 }
                 p = q;
                 continue;
@@ -1181,13 +1246,18 @@ impl<'o, 'a> Java<'o, 'a> {
                         | b"volatile"
                         | b"strictfp"
                 ) || (word == b"synchronized" && !self.t.is_open(p + 1, b'('))
-                    || (word == b"default" && !self.t.is_punct(p + 1, b':') && !self.t.is_pair(p + 1, b'-', b'>'))
+                    || (word == b"default"
+                        && !self.t.is_punct(p + 1, b':')
+                        && !self.t.is_pair(p + 1, b'-', b'>'))
                     || (word == b"sealed" && self.t.is_ident(p + 1));
                 if modifier {
                     p += 1;
                     continue;
                 }
-                if word == b"non" && self.t.is_punct(p + 1, b'-') && self.t.is_word(p + 2, b"sealed") {
+                if word == b"non"
+                    && self.t.is_punct(p + 1, b'-')
+                    && self.t.is_word(p + 2, b"sealed")
+                {
                     p += 3;
                     continue;
                 }
@@ -1210,7 +1280,8 @@ impl<'o, 'a> Java<'o, 'a> {
             b"interface" => (SymKind::Interface, p + 1, true),
             b"enum" => (SymKind::Enum, p + 1, false),
             b"record" => {
-                let shaped = self.t.is_ident(p + 1) && (self.t.is_open(p + 2, b'(') || self.t.is_punct(p + 2, b'<'));
+                let shaped = self.t.is_ident(p + 1)
+                    && (self.t.is_open(p + 2, b'(') || self.t.is_punct(p + 2, b'<'));
                 if !shaped {
                     return None;
                 }
@@ -1277,7 +1348,8 @@ impl<'o, 'a> Java<'o, 'a> {
             return self.method(i, p, params, q, q, &annotations);
         }
         let named = self.ty(q, false, 0);
-        if named == q || !self.t.is_ident(named) || is_keyword(self.t.text(named)) || named >= limit {
+        if named == q || !self.t.is_ident(named) || is_keyword(self.t.text(named)) || named >= limit
+        {
             return None;
         }
         if self.t.is_open(named + 1, b'(') {
@@ -1309,7 +1381,11 @@ impl<'o, 'a> Java<'o, 'a> {
             if self.t.is_open(body, b'{') {
                 break;
             }
-            body = if self.t.kind(body) == Some(Kind::Open) { self.t.after_group(body) } else { body + 1 };
+            body = if self.t.kind(body) == Some(Kind::Open) {
+                self.t.after_group(body)
+            } else {
+                body + 1
+            };
         }
         let doc = self.t.doc_for(self.out, start);
         let id = self.out.add_sym(Decl {
@@ -1353,7 +1429,9 @@ impl<'o, 'a> Java<'o, 'a> {
             h = self.t.after_group(h);
         }
         while h < body {
-            if self.t.is_ident(h) && matches!(self.t.text(h), b"extends" | b"implements" | b"permits") {
+            if self.t.is_ident(h)
+                && matches!(self.t.text(h), b"extends" | b"implements" | b"permits")
+            {
                 h = self.type_list(h + 1);
             } else {
                 h += 1;
@@ -1375,7 +1453,10 @@ impl<'o, 'a> Java<'o, 'a> {
 
     /// [`Self::mapping`], with the HTTP method the annotation names: by its name
     /// (`GetMapping`) or a `method = RequestMethod.GET` argument.
-    fn mapping_method(&self, annotations: &[Annotation]) -> Option<(String, usize, Option<&'static str>)> {
+    fn mapping_method(
+        &self,
+        annotations: &[Annotation],
+    ) -> Option<(String, usize, Option<&'static str>)> {
         for annotation in annotations {
             if annotation.name == NO || annotation.args == NO {
                 continue;
@@ -1398,7 +1479,11 @@ impl<'o, 'a> Java<'o, 'a> {
             while p < close {
                 let mut q = p;
                 while q < close && !self.t.is_punct(q, b',') {
-                    q = if self.t.kind(q) == Some(Kind::Open) { self.t.after_group(q) } else { q + 1 };
+                    q = if self.t.kind(q) == Some(Kind::Open) {
+                        self.t.after_group(q)
+                    } else {
+                        q + 1
+                    };
                 }
                 let mut literal = NO;
                 if q == p + 1 && self.t.kind(p) == Some(Kind::Str) {
@@ -1415,9 +1500,14 @@ impl<'o, 'a> Java<'o, 'a> {
                     if let Some(text) = string_literal(self.t.text(literal as usize)) {
                         found = Some((text, literal as usize));
                     }
-                } else if q > p + 2 && self.t.is_word(p, b"method") && self.t.is_punct(p + 1, b'=') {
+                } else if q > p + 2 && self.t.is_word(p, b"method") && self.t.is_punct(p + 1, b'=')
+                {
                     // `RequestMethod.GET`: the last dotted piece of the value as written.
-                    let text = sub(self.out.src, self.t.start(p + 2) as usize, self.t.end(q - 1) as usize);
+                    let text = sub(
+                        self.out.src,
+                        self.t.start(p + 2) as usize,
+                        self.t.end(q - 1) as usize,
+                    );
                     let mut from = text.len();
                     while from > 0 && text[from - 1] != b'.' {
                         from -= 1;
@@ -1466,8 +1556,18 @@ impl<'o, 'a> Java<'o, 'a> {
             if name.len() > MAX_NAME_BYTES || full.len() > MAX_NAME_BYTES {
                 continue;
             }
-            self.out.add_ref(RefKind::Route, path.as_bytes(), self.t.start(literal), self.t.end(literal));
-            self.out.add_route(full.as_bytes(), method, self.t.start(literal), Handler::Sym(sym));
+            self.out.add_ref(
+                RefKind::Route,
+                path.as_bytes(),
+                self.t.start(literal),
+                self.t.end(literal),
+            );
+            self.out.add_route(
+                full.as_bytes(),
+                method,
+                self.t.start(literal),
+                Handler::Sym(sym),
+            );
         }
     }
 
@@ -1500,20 +1600,31 @@ impl<'o, 'a> Java<'o, 'a> {
                 // The default of an annotation element, to the `;`.
                 e += 1;
                 while e < limit && !self.t.is_semi(e) {
-                    e = if self.t.kind(e) == Some(Kind::Open) { self.t.after_group(e) } else { e + 1 };
+                    e = if self.t.kind(e) == Some(Kind::Open) {
+                        self.t.after_group(e)
+                    } else {
+                        e + 1
+                    };
                 }
                 continue;
             }
             let header = match self.t.kind(e) {
                 Some(Kind::Ident) => true,
-                Some(Kind::Punct) => matches!(self.t.byte(e), b'.' | b',' | b'@' | b'<' | b'>' | b'?' | b'&'),
+                Some(Kind::Punct) => matches!(
+                    self.t.byte(e),
+                    b'.' | b',' | b'@' | b'<' | b'>' | b'?' | b'&'
+                ),
                 Some(Kind::Open) => self.t.byte(e) != b'{',
                 _ => false,
             };
             if !header {
                 break;
             }
-            e = if self.t.kind(e) == Some(Kind::Open) { self.t.after_group(e) } else { e + 1 };
+            e = if self.t.kind(e) == Some(Kind::Open) {
+                self.t.after_group(e)
+            } else {
+                e + 1
+            };
         }
         let (end, end_tok, sig_end) = if body != NO {
             let b = body as usize;
@@ -1634,7 +1745,11 @@ impl<'o, 'a> Java<'o, 'a> {
             } else {
                 self.t.end(name)
             };
-            let kind = if top.interface { SymKind::Const } else { SymKind::Field };
+            let kind = if top.interface {
+                SymKind::Const
+            } else {
+                SymKind::Field
+            };
             let mut doc = self.t.doc_for(self.out, start);
             for at in &names {
                 self.out.add_sym(Decl {
@@ -1690,7 +1805,11 @@ impl<'o, 'a> Java<'o, 'a> {
         if last >= limit {
             last = if limit > 0 { limit - 1 } else { name };
         }
-        let end = if last >= self.t.n() { self.out.src.len() as u32 } else { self.t.end(last) };
+        let end = if last >= self.t.n() {
+            self.out.src.len() as u32
+        } else {
+            self.t.end(last)
+        };
         let doc = self.t.doc_for(self.out, i);
         self.out.add_sym(Decl {
             kind: SymKind::Const,
@@ -1740,7 +1859,9 @@ impl<'o, 'a> Java<'o, 'a> {
             || self.t.is_punct(after, b',')
             || self.t.is_open(after, b'[')
             || (self.t.is_punct(after, b'=') && !self.t.is_punct(after + 1, b'='))
-            || (top.head == Head::For && self.t.is_punct(after, b':') && !self.t.is_punct(after + 1, b':'));
+            || (top.head == Head::For
+                && self.t.is_punct(after, b':')
+                && !self.t.is_punct(after + 1, b':'));
         if !declares {
             return None;
         }

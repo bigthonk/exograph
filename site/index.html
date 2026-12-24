@@ -7,30 +7,30 @@
      third party, and no Exograph server on the visitor's machine. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Exograph: switch AI assistants, keep the thread</title>
-<meta name="description" content="Exograph is an open-source memory for AI assistants. What you ask one to remember is there in the next, as Markdown files on your own disk. No account.">
+<title>Exograph · The model is one node</title>
+<meta name="description" content="Exograph is open-source memory for people and AI agents. Share decisions and evidence across tools on your computer or your own server.">
 <link rel="canonical" href="https://bigthonk.github.io/exograph/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#3529c4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#281d9c" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#080808" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Exograph">
-<meta property="og:title" content="Switch assistants. Keep the thread.">
-<meta property="og:description" content="An open-source memory for AI assistants, kept as Markdown files on your own disk.">
+<meta property="og:title" content="The model is one node.">
+<meta property="og:description" content="How do people, software and AI agents learn from one another? Exograph gives them a shared memory.">
 <meta property="og:url" content="https://bigthonk.github.io/exograph/">
 <meta property="og:image" content="https://bigthonk.github.io/exograph/social/card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Switch assistants. Keep the thread. A yellow thread runs through three notes: Thursday, crossed out; a guess; and Friday.">
+<meta property="og:image:alt" content="The model is one node.">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "Exograph",
-  "description": "An open-source memory server for AI assistants, kept as Markdown files in git on your own disk.",
+  "description": "Open-source memory for people and AI agents, available locally or as a self-hosted preview.",
   "url": "https://bigthonk.github.io/exograph/",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Linux",
@@ -44,34 +44,108 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="field">
-<div class="band top">
+<header>
+ <div class="band top">
   <a class="name" href="./"><img src="favicon.svg" width="32" height="32" alt="">Exograph</a>
   <nav aria-label="Main">
+    <a href="#mission">Mission</a>
+    <a href="#agents">For AI agents</a>
     <a href="#install">Install</a>
-    <a href="#data">Your data</a>
-    <a href="#limits">Limits</a>
-    <a href="https://github.com/bigthonk/exograph">GitHub</a>
+    <a href="#benchmarks">Benchmarks</a>
+    <a href="https://github.com/bigthonk/exograph">GitHub ↗</a>
   </nav>
-</div>
+ </div>
 </header>
-
 <main id="main" tabindex="-1">
-<section class="field" aria-labelledby="promise">
- <div class="band hero">
-  <div class="pitch">
-    <h1 id="promise">Switch assistants. Keep the thread.</h1>
-    <p>Exograph is an open-source memory for AI assistants. What you ask one to
-      remember is there when you open another, along with who said it and what it replaced.
-      It lives in Markdown files on your own disk.</p>
-    <p class="actions">
-      <a class="button" href="demo/">Try it in your browser</a>
-      <a class="button quiet" href="#install">Install it</a>
-    </p>
-    <p class="small">No account. Free, Apache-2.0. For macOS and Linux. Pre-alpha:
-      <a href="#limits">read the limits</a>.</p>
+<section class="band hero" aria-labelledby="promise">
+ <div class="pitch">
+  <p class="eyebrow">The Exograph project</p>
+  <h1 id="promise">The model is<br><em>one node.</em></h1>
+  <p class="intro">What if we put as much thought into how people, software and AI learn from one another as we put into making a single model smarter?</p>
+  <p class="today">Exograph is open-source memory for people and AI agents. Trace a decision back to the person who made it and the evidence they saw. <a href="#data">Run it locally or host it yourself</a>.</p>
+  <div class="actions">
+    <a class="button" href="#install">Install Exograph <span aria-hidden="true">→</span></a>
+    <a class="mission-link" href="#mission">Read the mission ↓</a>
   </div>
+  <p class="small">Open source · macOS and Linux · <a href="#limits">Pre-alpha</a></p>
+ </div>
 
+ <figure class="example" aria-label="An example of a release decision shared by a person, a test suite and an AI agent">
+  <div class="orbit">
+   <svg viewBox="0 0 500 320" aria-hidden="true" fill="none">
+    <g class="paths" stroke="currentColor">
+     <ellipse cx="250" cy="160" rx="216" ry="105" transform="rotate(-17 250 160)"/>
+     <ellipse cx="250" cy="160" rx="216" ry="105" transform="rotate(17 250 160)"/>
+     <ellipse cx="250" cy="160" rx="154" ry="119" stroke-dasharray="3 5"/>
+     <circle cx="250" cy="160" r="95"/>
+    </g>
+    <g stroke="currentColor" stroke-width="2">
+     <path d="M250 48V149M78 222Q159 238 250 155M422 222Q341 238 250 155"/>
+    </g>
+    <g fill="currentColor">
+     <circle cx="99" cy="66" r="4"/><circle cx="405" cy="72" r="4"/><circle cx="42" cy="114" r="3"/>
+     <circle cx="358" cy="205" r="5"/><circle cx="250" cy="88" r="5"/><circle cx="157" cy="219" r="5"/>
+     <circle cx="250" cy="279" r="4"/><circle cx="458" cy="206" r="3"/>
+    </g>
+    <g stroke="#111111" stroke-width="2" stroke-linejoin="round">
+     <path fill="#a6a6a6" d="M182 173l68-36 68 36v9l-68 36-68-36z"/>
+     <path fill="#ffffff" d="M182 173l68-36 68 36-68 36z"/>
+     <path fill="#cccccc" d="M182 155l68-36 68 36v9l-68 36-68-36z"/>
+     <path fill="#ffffff" d="M182 155l68-36 68 36-68 36z"/>
+     <path fill="#555555" d="M182 137l68-36 68 36v9l-68 36-68-36z"/>
+     <path fill="#080808" d="M182 137l68-36 68 36-68 36z"/>
+    </g>
+    <path d="M250 119l27 9v18l-27 9-27-9v-18zM250 119v18l27 9m-27-9-27 9" stroke="white" stroke-width="3"/>
+    <circle cx="250" cy="137" r="5" fill="white"/>
+   </svg>
+   <button type="button" aria-pressed="true" aria-controls="decision">You</button>
+   <button type="button" aria-pressed="false" aria-controls="build">Test suite</button>
+   <button type="button" aria-pressed="false" aria-controls="release">AI agent</button>
+  </div>
+  <div class="voices" aria-live="polite">
+   <div id="decision"><strong>You · Decision</strong><p>“Hold the release until the upgrade test passes. I’ll give the final go-ahead.”</p></div>
+   <div id="build"><strong>Test suite · Build 814</strong><p>Upgrade test passed. All 12,480 records match.</p></div>
+   <div id="release"><strong>AI agent · Follow-up</strong><p>“The upgrade test passed. You asked for the final say. May I release build 814?”</p></div>
+  </div>
+  <figcaption>Fictional example<span> · Choose a participant to read their side.</span></figcaption>
+ </figure>
+</section>
+
+<section class="band mission" id="mission" aria-labelledby="mission-title">
+ <p class="eyebrow">The mission</p>
+ <div class="mission-grid">
+  <div>
+   <h2 id="mission-title">How does a team know what it knows?</h2>
+   <p class="lead">“Ask Sarah. She was here when we tried that.”</p>
+  </div>
+  <div>
+   <p>The org chart tells you who Sarah reports to. A commit tells you who changed the code. A colleague knows that Sarah remembers why the first attempt failed.</p>
+   <p>Every team has a network like this. Much of it grows by accident. What could a team learn if we designed those connections deliberately?</p>
+   <p><strong>Our mission is to build a shared memory that helps people, deterministic software and AI agents think together, while leaving people in control of what they share.</strong></p>
+   <p><a href="https://github.com/bigthonk/exograph/blob/main/docs/WHY.md">Why I’m building Exograph ↗</a></p>
+  </div>
+ </div>
+</section>
+
+<section class="field" id="agents" aria-labelledby="agent-title">
+ <div class="band letter">
+  <div>
+   <p class="eyebrow">For AI agents</p>
+   <h2 id="agent-title">Before you ask your user to repeat themselves…</h2>
+  </div>
+  <div>
+   <p>Look up what they chose to share. Another agent may have worked through the same problem yesterday. Read the original decision, see who made it and look for corrections.</p>
+   <p>When you learn something worth keeping, ask before saving it unless you already have permission. Leave the next agent a source it can check.</p>
+   <div class="actions"><a href="https://github.com/bigthonk/exograph/blob/main/docs/GUIDE.md">Integration guide ↗</a>
+   <a href="https://github.com/bigthonk/exograph/blob/main/docs/contract/tools-v2.json">MCP tools ↗</a></div>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="file" aria-labelledby="file-h">
+  <p class="eyebrow">Inside a shared note</p>
+  <h2 id="file-h">Who said it? What changed?</h2>
+  <p class="lead">Exograph shares the notes you and your agents write. It doesn’t collect your chats. Here’s how a correction travels between two assistants.</p>
   <figure class="thread">
     <ol>
       <li class="slip right">
@@ -80,39 +154,33 @@
         <p class="then">Replaced later, and still on record.</p>
       </li>
       <li class="slip left">
-        <svg class="strand" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M95 0C95 75 5 25 5 100"/></svg>
         <p class="who"><b>Claude Code</b> <span class="tag guess">inferred</span></p>
         <p class="line">The launch may depend on the accessibility review</p>
         <p class="then">A guess, marked as one, with its source.</p>
       </li>
       <li class="slip right">
-        <svg class="strand" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M5 0C5 75 95 25 95 100"/></svg>
         <p class="who"><b>Alice</b> <span class="tag">stated</span></p>
         <p class="line">The launch is Friday</p>
         <p class="then">Names the line it replaces.</p>
       </li>
       <li class="slip left next">
-        <svg class="strand" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M95 0C95 75 5 25 5 100"/></svg>
         <p class="who"><b>Cursor</b>, in a new chat</p>
         <p class="then">It never saw the first conversation. It looks up the launch and gets
           all three lines: Friday is current, and Alice decided it.</p>
       </li>
     </ol>
     <figcaption>An invented example. The clients are simulated; the lines are
-      <a href="#file">real output</a>.</figcaption>
+      <a href="#markdown">real output</a>.</figcaption>
   </figure>
- </div>
-</section>
-
-<section class="band" id="file" aria-labelledby="file-h">
-  <h2 id="file-h">The memory is a file you can open</h2>
-  <p class="lead">These are that note’s lines as Exograph 0.1.0 wrote them. New lines are added and old
-    ones are never rewritten, so a correction keeps its history.</p>
+  <details id="markdown">
+  <summary>Open the underlying Markdown</summary>
+  <p>Exograph 0.1.0 wrote these lines. A correction adds a line and keeps the original.</p>
   <pre><code>- [decision] <s>The launch is Thursday</s> #stated (by:alice@8f5c015b 2026-12-23) (unsourced - owner fiat, planning meeting) (2026-12-23)
 - [reason] The launch may depend on the accessibility review #inferred (by:claude-code@97fe3f6e 2026-12-23) src:[[Review checklist]] (2026-12-23)
 - [supersedes] <mark>The launch is Friday</mark>; replaces [[Launch#^86afec77c279]] #stated (by:alice@8f5c015b 2026-12-23) (unsourced - owner fiat, planning update) (2026-12-23)</code></pre>
   <p class="small">The strike-through and the highlight are ours; the text is the file’s. Recorded
     with the installed program, writing as Alice and as her Claude Code agent. No model ran.</p>
+  </details>
 
   <h3>What you can ask once it is there</h3>
   <dl class="asks">
@@ -179,16 +247,15 @@
   </table>
   <p>One assistant is enough: a new chat in the same client reads the same memory. For any other
     MCP client, <code>exograph init --no-clients</code> prints the command it should run.</p>
-  <p class="small">On a phone? <a href="demo/">Try it in your browser</a> now and install it when
-    you are at your computer.</p>
  </div>
 </section>
 
 <section class="band" id="data" aria-labelledby="data-h">
-  <h2 id="data-h">You control your data</h2>
+  <h2 id="data-h">Every AI you use.<br>One memory you own.</h2>
+  <p class="lead">Your AI should be replaceable. Your memory shouldn’t be. You choose where the shared memory lives.</p>
   <div class="pair">
     <figure class="tree">
-      <figcaption>On your disk, in <code>~/exograph</code></figcaption>
+      <figcaption>Default local folder · <code>~/exograph</code></figcaption>
       <dl>
         <dt>vaults/</dt><dd>Your memory. Markdown, one git repository for each person, team or agent.</dd>
         <dt>exograph.toml</dt><dd>Who may read what, and which code to index. Yours to edit.</dd>
@@ -196,8 +263,8 @@
       </dl>
     </figure>
     <ul class="facts">
-      <li><b>Exograph runs on your machine.</b> There is no Exograph service to sign up to, and no
-        model inside it. It goes online to fetch the git repositories you list.</li>
+      <li><b>On your computer</b> Connect your tools to a local folder of Markdown notes. No Exograph account is required.</li>
+      <li><b>On a server you run · Preview</b> Give each client a credential and control access by vault. You provide the server and TLS. <a href="https://github.com/bigthonk/exograph/blob/main/docs/GUIDE.md">Read the setup guide ↗</a></li>
       <li><b>Your assistant still talks to its provider.</b> What it reads from your memory
         becomes part of that chat, and goes where the rest of the chat goes.</li>
       <li><b>Leaving is copying a folder.</b> The notes stay readable without Exograph. In local
@@ -215,7 +282,7 @@
     <li><b>No Windows yet.</b> It runs on macOS and Linux.</li>
     <li><b>Local mode trusts whoever runs it.</b> The files are plain, so any program running as
       you can read them. Access rules protect a note only in hosted mode.</li>
-    <li><b>Hosted mode is a preview.</b> It has not yet run in a real deployment.</li>
+    <li><b>Hosted mode is a preview.</b> Review the access rules before connecting a team.</li>
     <li><b>There is no erase command.</b> A line stays in its note, and in git once committed. Do
       not store passwords or keys in it.</li>
     <li><b>Search matches words, not meaning.</b> There are no embeddings.</li>
@@ -228,11 +295,53 @@
   </ul>
 </section>
 
+<section class="band" id="benchmarks" aria-labelledby="benchmarks-h">
+  <h2 id="benchmarks-h">How 11 systems compared</h2>
+  <p class="lead">We wrote 199 questions about an invented organisation and eight public
+    repositories. The <strong>plain agent</strong> with grep, file reads, directory listings
+    and read-only git was the strongest alternative overall. It used the fewest input
+    tokens per exact answer.</p>
+  <p>Exograph’s row is a December 18, 2026 source build of the original Rust implementation
+    (<code>6bc1419</code>), with shorter tool descriptions than release 0.1.0. We didn’t
+    measure 0.1.0 itself or either
+    <a href="https://github.com/bigthonk/exograph/blob/main/docs/RATTLE.md">Rattle rewrite</a>
+    here. The other rows come from December 4–6.</p>
+  <div class="scores" role="region" aria-label="Benchmark results" tabindex="0">
+<!-- Generated by eval/compare/publish.py -->
+
+  <table>
+    <caption>Exact answers and agent input tokens per exact answer</caption>
+    <thead><tr><th scope="col">System</th><th scope="col">Exact</th><th scope="col">Tokens</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Exograph</th><td>199/199</td><td>20,562</td></tr>
+      <tr><th scope="row">Plain agent</th><td>180/199</td><td>7,011</td></tr>
+      <tr><th scope="row">Cognee</th><td>127/199</td><td>42,590</td></tr>
+      <tr><th scope="row">Basic Memory</th><td>115/199</td><td>62,328</td></tr>
+      <tr><th scope="row">PipesHub</th><td>115/199</td><td>115,146</td></tr>
+      <tr><th scope="row">Krimto</th><td>83/199</td><td>21,465</td></tr>
+      <tr><th scope="row">mcp-memory-service</th><td>83/199</td><td>98,108</td></tr>
+      <tr><th scope="row">Sourcebot</th><td>75/199</td><td>51,061</td></tr>
+      <tr><th scope="row">Graphiti</th><td>51/199</td><td>200,275</td></tr>
+      <tr><th scope="row">codebase-memory-mcp</th><td>47/199</td><td>101,004</td></tr>
+      <tr><th scope="row">Zoekt</th><td>42/199</td><td>12,818</td></tr>
+    </tbody>
+  </table>
+  <p>The final December 6 Exograph run scored 198/199. Its build commit was not recorded.
+    Basic Memory matched 44/44 answers on changes over time. Sourcebot matched 34/34 on git history.</p>
+
+<!-- End comparison -->
+  </div>
+  <p>Totals include correct refusals and questions outside a specialist’s scope.
+    Token counts exclude models inside the tools.
+    <a href="https://github.com/bigthonk/exograph/blob/main/docs/BENCHMARKS.md">See the
+    full comparison by category, run settings, raw answers and offline checks</a>.</p>
+</section>
+
 <section class="band" aria-labelledby="docs-h">
   <h2 id="docs-h">Read more</h2>
   <ul class="docs">
     <li><a href="https://github.com/bigthonk/exograph/blob/main/README.md">README</a>
-      Setup, teams and the eight tools.</li>
+      Why Rust and Rattle, setup and the eight tools.</li>
     <li><a href="https://github.com/bigthonk/exograph/blob/main/docs/ARCHITECTURE.md">Architecture</a>
       How it is built.</li>
     <li><a href="https://github.com/bigthonk/exograph/blob/main/docs/CONTRACT.md">Contract</a>
@@ -249,9 +358,8 @@
 
 <footer class="field">
   <div class="band foot">
-    <p><b>Exograph</b> is open source under Apache-2.0. It is unrelated to exograph.dev.</p>
-    <p><a href="demo/">Try it in your browser</a>
-      <a href="scenarios/index.html">Decision stories</a>
+    <p><b>Exograph</b> is open source under Apache-2.0.</p>
+    <p><a href="scenarios/index.html">Decision stories</a>
       <a href="#install">Install</a>
       <a href="https://github.com/bigthonk/exograph">GitHub</a>
       <a href="https://github.com/bigthonk/exograph/issues">Report a problem</a></p>

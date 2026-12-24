@@ -2,13 +2,14 @@
 // focuses it. Facets live in the URL. Up, Down and Enter move and open hits.
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 
 import type { Hit, Scope } from '../api/generated';
+import { atlasHref } from '../atlas/focus/request';
 import { useReadySession } from '../app/session-context';
 import { rememberNote } from '../command/recent';
 import { Button } from '../components/Button';
-import { SearchIcon } from '../components/icons';
+import { AtlasIcon, SearchIcon } from '../components/icons';
 import { Page } from '../components/Page';
 import { ServerError } from '../components/RetryLater';
 import { EmptyState, LoadingState } from '../components/states';
@@ -17,10 +18,10 @@ import { CodeReader } from './CodeReader';
 import { HitRow } from './HitRow';
 import {
   DEFAULT_SCOPES,
-  EMPTY_STATE,
   MODES,
   PROVENANCES,
   SCOPES,
+  draftBase,
   formatTypedQuery,
   hasClientFilter,
   hasSearch,
@@ -167,6 +168,9 @@ export default function SearchPage() {
 
   const vaultsSearched = search.result?.vaults ?? session.vaults.read;
   const client = hasClientFilter(state);
+  // The same search on the map: every matching note, not only the hits listed here. As
+  // typed, which the address and the hits follow a moment later.
+  const onAtlas = searching ? atlasHref(parseTypedQuery(draft, draftBase(state))) : null;
 
   return (
     <Page
@@ -225,10 +229,26 @@ export default function SearchPage() {
 
       <Banners result={search.result} />
 
-      <div className="mt-4" aria-live="polite">
-        {searching && !search.loading && hits.length > 0
-          ? `${String(hits.length)} ${hits.length === 1 ? 'hit' : 'hits'} in ${vaultsSearched.join(', ')}`
-          : null}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        <div aria-live="polite">
+          {searching && !search.loading && hits.length > 0
+            ? `${String(hits.length)} ${hits.length === 1 ? 'hit' : 'hits'} in ${vaultsSearched.join(', ')}`
+            : null}
+        </div>
+        {onAtlas === null ? null : 'href' in onAtlas ? (
+          <p className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
+            <Link
+              to={onAtlas.href}
+              className="inline-flex h-9 items-center gap-2 rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
+            >
+              <AtlasIcon size={16} />
+              Show on Atlas
+            </Link>
+            {state.scope.length > 1 ? 'Maps the matching notes; code and history stay here.' : null}
+          </p>
+        ) : (
+          <p className="text-sm text-fg-muted">Not on Atlas: {onAtlas.why}</p>
+        )}
       </div>
 
       {!searching ? (
@@ -300,32 +320,6 @@ export default function SearchPage() {
       ) : null}
     </Page>
   );
-}
-
-/** Values the typed field cannot spell stay on the URL while the draft is parsed. */
-function draftBase(state: SearchState): SearchState {
-  const author: SearchState['author'] = {};
-  if (state.author.id && !/^[0-9a-fA-F]{8}$/.test(state.author.id)) author.id = state.author.id;
-  if (state.author.kind === 'mixed' || state.author.kind === 'unknown') {
-    author.kind = state.author.kind;
-  }
-  if (state.author.agent && /\s/.test(state.author.agent)) author.agent = state.author.agent;
-  if (state.author.principal && /\s/.test(state.author.principal)) {
-    author.principal = state.author.principal;
-  }
-  if (state.author.model && /\s/.test(state.author.model)) author.model = state.author.model;
-  return {
-    ...EMPTY_STATE,
-    mode: state.mode,
-    scope: state.scope,
-    since: state.since,
-    until: state.until,
-    as_of: /\s/.test(state.as_of) ? state.as_of : '',
-    author,
-    path: /\s/.test(state.path) ? state.path : '',
-    vault: state.vault.filter((vault) => /\s/.test(vault)),
-    cat: state.cat.filter((cat) => /\s/.test(cat)),
-  };
 }
 
 /**

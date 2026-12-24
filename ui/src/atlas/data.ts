@@ -60,6 +60,8 @@ export interface VaultState {
   total: number;
   /** The folder the notes were limited to, for a vault too big to hold whole. */
   folder: string | null;
+  /** The day the notes were listed on; null for now. */
+  asOf: string | null;
   /** Loading stopped at the memory cap: the rest are not drawn. */
   partial: boolean;
   /** The server cut an answer at its size limit (spec 16): some notes are missing. */
@@ -141,6 +143,7 @@ class Gate {
 function emptyVault(
   total: number,
   folder: string | null,
+  asOf: string | null,
   folderIndex: readonly FolderCount[] | null = null,
 ): VaultState {
   return {
@@ -152,6 +155,7 @@ function emptyVault(
     loaded: 0,
     total,
     folder,
+    asOf,
     partial: false,
     cut: false,
     error: null,
@@ -599,7 +603,7 @@ export class AtlasStore {
     // The vault's folder names stay known while it is listed again.
     let folderIndex = previous?.folderIndex ?? null;
     // A refresh keeps the old notes on screen until the new ones arrive.
-    if (!refresh || !previous) this.putVault(id, emptyVault(total, folder, folderIndex));
+    if (!refresh || !previous) this.putVault(id, emptyVault(total, folder, asOf, folderIndex));
     else if (!quiet) this.putVault(id, { ...previous, refreshing: true });
     const folders = new Map<string, GraphFolder>();
     let sources: VaultState['sources'] = [];
@@ -676,6 +680,7 @@ export class AtlasStore {
             loaded,
             total: vaultTotal,
             folder,
+            asOf,
             partial,
             cut,
             error: null,
@@ -699,7 +704,7 @@ export class AtlasStore {
         return;
       }
       this.putVault(id, {
-        ...(current ?? emptyVault(total, folder, folderIndex)),
+        ...(current ?? emptyVault(total, folder, asOf, folderIndex)),
         status: 'error',
         refreshing: false,
         error: this.held(failure),

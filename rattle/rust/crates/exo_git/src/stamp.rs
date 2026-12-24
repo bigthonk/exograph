@@ -48,7 +48,11 @@ impl FileStamp {
     /// is [`clock_seconds`] from before the stamp was taken. The later of the two times
     /// counts: a file system without a change time still moves the other one.
     pub fn is_settled(&self, now: i64) -> bool {
-        self.modified.0.max(self.changed.0).saturating_add(SETTLE_SECONDS) < now
+        self.modified
+            .0
+            .max(self.changed.0)
+            .saturating_add(SETTLE_SECONDS)
+            < now
     }
 }
 

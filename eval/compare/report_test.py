@@ -4,7 +4,7 @@ import os, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import gate, report  # noqa: E402
+import gate, publish, report  # noqa: E402
 
 SET2 = os.path.join(HERE, "results", "2026-12-06")
 SET2_SHORT = os.path.join(HERE, "results", "2026-12-18")
@@ -81,6 +81,39 @@ class Check(unittest.TestCase):
         self.assertEqual(report.report(bad)[0], 0)
 
 
+class Publication(unittest.TestCase):
+    def test_order_and_code_search_results(self):
+        runs = publish.results()
+        order = []
+        for name in publish.SYSTEMS:
+            date = publish.LATE if name == "exograph2" else publish.EARLY
+            rows = runs[date, name]
+            t = report.total(rows)
+            order.append((-t["exact"], t["per_exact"]))
+            if name in ("sourcebot", "cbm", "zoekt"):
+                for row in rows:
+                    if row["class"] in ("code", "code-cross-repo", "fact-code"):
+                        self.assertEqual(row["exact"], row["class"] != "fact-code", (name, row["id"]))
+        self.assertEqual(order, sorted(order))
+
+    def test_full_run_requires_each_id_once_and_the_same_key(self):
+        questions = [question("a", "code"), question("b", "code")]
+        a, b = row("a", "code", 1, 100), row("b", "code", 1, 100)
+        publish.check_full([b, a], questions)
+        for rows in ([a], [a, a], [a, b, b], [a, dict(b, want=["z"])]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                publish.check_full(rows, questions)
+
+    def test_the_three_pages_match_the_archives(self):
+        pages = publish.pages()
+        self.assertEqual(set(pages), {"README.md", "docs/BENCHMARKS.md", "site/index.html"})
+        for path, block in pages.items():
+            with self.subTest(path=path):
+                text = (publish.ROOT / path).read_text(encoding="utf-8")
+                self.assertEqual(publish.replace(text, block), text,
+                                 f"{path} is stale. Run python3 eval/compare/publish.py --write")
+
+
 class Committed(unittest.TestCase):
     """The set-2 runs in results/2026-12-06 give the rows of
     docs/landscape/matrix.md: exact answers of 199 and input tokens per exact answer."""
@@ -92,6 +125,7 @@ class Committed(unittest.TestCase):
 
     def test_the_published_rows(self):
         results = dict(report.load(SET2))
+        self.assertEqual(set(publish.SYSTEMS), set(self.PUBLISHED) - {"exograph2-wave3"})
         for name, (exact, per_exact) in self.PUBLISHED.items():
             t = report.total(results[name]["rows"])
             self.assertEqual((name, t["questions"], t["exact"], round(t["per_exact"])), (name, 199, exact, per_exact))

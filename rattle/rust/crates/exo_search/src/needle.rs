@@ -238,7 +238,9 @@ impl Needle {
             }
             None => {
                 while i < hay.len() {
-                    if self.anchor_first[hay[i] as usize] && self.matches_at(hay, i - self.anchor_offset) {
+                    if self.anchor_first[hay[i] as usize]
+                        && self.matches_at(hay, i - self.anchor_offset)
+                    {
                         return Some(i - self.anchor_offset);
                     }
                     i += 1;

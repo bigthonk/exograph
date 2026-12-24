@@ -335,10 +335,8 @@ fn the_first_prompt_names_exograph() {
     assert!(said[0].starts_with(" in Exograph: "), "{}", said[0]);
 }
 
-/// The headings of a Markdown file are not checked, so the page links to whole files. The
-/// site's other pages, the demo and the decision stories, each have at least one `<a>` that
-/// leads to them, written as `PAGES` gives it; where on the page it stands and what it says
-/// are not checked.
+/// Check whole files and section IDs. Only the stories are linked from the homepage.
+/// The standalone demo remains available from the repository.
 #[test]
 fn every_link_leads_somewhere() {
     let html = page();
@@ -379,10 +377,14 @@ fn every_link_leads_somewhere() {
         }
     }
     for (dir, link, what) in PAGES {
-        assert!(pages[link] > 0, "no <a href=\"{link}\"> leads to {what}");
+        if dir == "demo" {
+            assert_eq!(pages[link], 0, "the demo is unlisted on the homepage");
+        } else {
+            assert!(pages[link] > 0, "no <a href=\"{link}\"> leads to {what}");
+        }
         assert!(
             root().join("site").join(dir).join("index.html").is_file(),
-            "the page links to {link}, and site/{dir}/index.html is missing"
+            "site/{dir}/index.html is missing"
         );
     }
 }

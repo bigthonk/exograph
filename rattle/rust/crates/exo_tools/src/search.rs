@@ -33,8 +33,8 @@ use crate::cursor::{CursorScope, HeadKey, Position};
 use crate::err::{self, Result};
 use crate::store::{Views, find_head};
 use crate::support::{
-    Bound, ResolvedSet, WHEN_AS_OF, WHEN_REF, WHEN_SINCE, WHEN_UNTIL, WhenArg, expand_repos, found_nothing_yet,
-    resolved_ref,
+    Bound, ResolvedSet, WHEN_AS_OF, WHEN_REF, WHEN_SINCE, WHEN_UNTIL, WhenArg, expand_repos,
+    found_nothing_yet, resolved_ref,
 };
 
 /// The key of hits that have nothing to be grouped under.
@@ -54,7 +54,17 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
     };
 
     if !plan.notes {
-        return finish(ctx.views, ctx.drift, ctx.root_dir, ctx.config, &plan, found, &scope, offset, None);
+        return finish(
+            ctx.views,
+            ctx.drift,
+            ctx.root_dir,
+            ctx.config,
+            &plan,
+            found,
+            &scope,
+            offset,
+            None,
+        );
     }
     let vaults = selected_vaults(&ctx.readable_vaults(), plan.vaults.as_deref());
     ctx.notes.refresh(ctx.root_dir, ctx.config)?;
@@ -67,8 +77,21 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
     let documents = ctx.notes.documents();
     let snapshot = ctx.notes.snapshot(&documents, &repo_ids)?;
     let gate = Gate::new(&snapshot, &reach);
-    let scope_notes = NotesScope { gate: &gate, vaults };
-    finish(ctx.views, ctx.drift, ctx.root_dir, config, &plan, found, &scope, offset, Some(&scope_notes))
+    let scope_notes = NotesScope {
+        gate: &gate,
+        vaults,
+    };
+    finish(
+        ctx.views,
+        ctx.drift,
+        ctx.root_dir,
+        config,
+        &plan,
+        found,
+        &scope,
+        offset,
+        Some(&scope_notes),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -155,7 +178,9 @@ impl NoteWhen {
             None => return NoteWhen::Absent,
         };
         match WhenDate::parse(text.trim()) {
-            Some(WhenDate::Date(days)) => NoteWhen::Day(NoteDate::from_unix(days.saturating_mul(86_400))),
+            Some(WhenDate::Date(days)) => {
+                NoteWhen::Day(NoteDate::from_unix(days.saturating_mul(86_400)))
+            }
             Some(WhenDate::Time(unix)) => NoteWhen::Day(NoteDate::from_unix(unix)),
             None => NoteWhen::NotADate,
         }
@@ -201,10 +226,13 @@ impl AuthorArg {
             Value::Object(map) => map,
             _ => return Err(err::invalid("author", "expected an object")),
         };
-        if let Some(key) = map.unknown_key(&["id", "kind", "principal", "agent", "model", "person"]) {
+        if let Some(key) = map.unknown_key(&["id", "kind", "principal", "agent", "model", "person"])
+        {
             return Err(err::invalid(
                 "author",
-                &format!("unknown field `{key}`, expected one of `id`, `kind`, `principal`, `agent`, `model`, `person`"),
+                &format!(
+                    "unknown field `{key}`, expected one of `id`, `kind`, `principal`, `agent`, `model`, `person`"
+                ),
             ));
         }
         let kind = author_member(map, "kind")?;
@@ -212,7 +240,9 @@ impl AuthorArg {
             if exo_write::AuthorKind::parse(kind).is_none() {
                 return Err(err::invalid(
                     "author",
-                    &format!("unknown variant `{kind}`, expected one of `human`, `ai`, `mixed`, `unknown`"),
+                    &format!(
+                        "unknown variant `{kind}`, expected one of `human`, `ai`, `mixed`, `unknown`"
+                    ),
                 ));
             }
         }
@@ -355,7 +385,10 @@ impl Plan {
                 }
             }
             for filter in unmatched {
-                plan.skipped.push(Skipped { scope: scope.as_str(), filter });
+                plan.skipped.push(Skipped {
+                    scope: scope.as_str(),
+                    filter,
+                });
             }
         }
         Ok(plan)
@@ -444,7 +477,12 @@ impl Plan {
 fn selected_vaults(readable: &[String], patterns: Option<&[String]>) -> notes::Selection {
     let patterns = match patterns {
         Some(patterns) => patterns,
-        None => return notes::Selection { names: readable.to_vec(), all: true },
+        None => {
+            return notes::Selection {
+                names: readable.to_vec(),
+                all: true,
+            };
+        }
     };
     let mut names: Vec<String> = Vec::new();
     for id in readable {
@@ -582,13 +620,16 @@ fn repositories(ctx: &mut Ctx<'_>, plan: &Plan) -> Result<Found> {
             None => return Err(err::internal("no such head")),
         }
         if let Some(input) = &plan.ref_name {
-            found.resolved.add(WHEN_REF, resolved_ref(view, head, input)?);
+            found
+                .resolved
+                .add(WHEN_REF, resolved_ref(view, head, input)?);
         }
 
         if plan.code {
             let at = as_of.resolve(view, head, &mut found.resolved)?;
             if at != Bound::Nothing {
-                let (run, search) = code::collect(root_dir, view, head, plan, &matcher, at.commit())?;
+                let (run, search) =
+                    code::collect(root_dir, view, head, plan, &matcher, at.commit())?;
                 found.code.push(run);
                 found.searches.push(search);
             }
@@ -614,7 +655,10 @@ fn repositories(ctx: &mut Ctx<'_>, plan: &Plan) -> Result<Found> {
             };
             let scan = commits::scan(view, head, &query)?;
             if scan.truncated {
-                found.partial.push(Partial { repo: Some(id.clone()), stopped_at: scan.resume });
+                found.partial.push(Partial {
+                    repo: Some(id.clone()),
+                    stopped_at: scan.resume,
+                });
             }
             match plan.group_by {
                 None => {
@@ -674,7 +718,9 @@ fn repositories(ctx: &mut Ctx<'_>, plan: &Plan) -> Result<Found> {
     }
     if let Some(wanted) = &plan.ref_name {
         if indexed > 0 && tracking == 0 {
-            return Err(err::not_found(&format!("no selected repository tracks ref {wanted}")));
+            return Err(err::not_found(&format!(
+                "no selected repository tracks ref {wanted}"
+            )));
         }
     }
     since.check()?;
@@ -714,7 +760,12 @@ struct Entry {
 /// Repository, path and line: where a hit that is no note sorts among equal scores.
 /// A note has no repository, so it sorts before all of these, among its own in the
 /// order of its ranking (vault, path, line).
-fn place<'a>(entry: &Entry, searches: &'a [CodeSearch], commit_hits: &'a [commits::Hit], diff_hits: &'a [commits::Hit]) -> (&'a str, &'a str, u32) {
+fn place<'a>(
+    entry: &Entry,
+    searches: &'a [CodeSearch],
+    commit_hits: &'a [commits::Hit],
+    diff_hits: &'a [commits::Hit],
+) -> (&'a str, &'a str, u32) {
     match &entry.item {
         Item::Code(ranked) => match searches.get(ranked.search) {
             Some(search) => match search.files.get(ranked.file) {
@@ -727,7 +778,11 @@ fn place<'a>(entry: &Entry, searches: &'a [CodeSearch], commit_hits: &'a [commit
             None => ("", "", 0),
         },
         Item::Commit(at) => {
-            let list = if entry.scope == Scope::Diffs { diff_hits } else { commit_hits };
+            let list = if entry.scope == Scope::Diffs {
+                diff_hits
+            } else {
+                commit_hits
+            };
             match list.get(*at) {
                 Some(hit) => (hit.repo.as_str(), "", 0),
                 None => ("", "", 0),
@@ -761,13 +816,23 @@ fn commit_entries(hits: &[commits::Hit], scope: Scope, out: &mut Vec<Entry>) {
     }
     normalise(&mut scores);
     for (seq, score) in scores.into_iter().enumerate() {
-        out.push(Entry { score, scope, seq, item: Item::Commit(seq) });
+        out.push(Entry {
+            score,
+            scope,
+            seq,
+            item: Item::Commit(seq),
+        });
     }
 }
 
 fn note_entries(ranking: &notes::Ranking<'_>, out: &mut Vec<Entry>) {
     for seq in 0..ranking.len() {
-        out.push(Entry { score: ranking.score(seq), scope: Scope::Notes, seq, item: Item::Note(seq) });
+        out.push(Entry {
+            score: ranking.score(seq),
+            scope: Scope::Notes,
+            seq,
+            item: Item::Note(seq),
+        });
     }
 }
 
@@ -778,7 +843,12 @@ fn page_of<T>(items: Vec<T>, offset: usize, limit: usize) -> (Vec<T>, bool) {
 fn skipped_json(skipped: &[Skipped]) -> Value {
     let mut out = Vec::with_capacity(skipped.len());
     for entry in skipped {
-        out.push(ObjectBuilder::new().field("scope", entry.scope).field("filter", entry.filter).build());
+        out.push(
+            ObjectBuilder::new()
+                .field("scope", entry.scope)
+                .field("filter", entry.filter)
+                .build(),
+        );
     }
     Value::Array(out)
 }
@@ -830,7 +900,12 @@ fn envelope(
         out.insert("vaults", crate::out::strings(&vaults.names));
     }
     if !unindexed.is_empty() {
-        out.insert("unindexed", ObjectBuilder::new().field("repos", crate::out::strings(unindexed)).build());
+        out.insert(
+            "unindexed",
+            ObjectBuilder::new()
+                .field("repos", crate::out::strings(unindexed))
+                .build(),
+        );
     }
     if let Some(partial) = partial {
         out.insert("partial", partial);
@@ -849,8 +924,17 @@ fn finish(
     offset: usize,
     notes_scope: Option<&NotesScope<'_>>,
 ) -> Result<Value> {
-    let Found { heads: _, resolved, code: code_runs, searches, commit_hits, diff_hits, mut groups, unindexed, partial } =
-        found;
+    let Found {
+        heads: _,
+        resolved,
+        code: code_runs,
+        searches,
+        commit_hits,
+        diff_hits,
+        mut groups,
+        unindexed,
+        partial,
+    } = found;
     let vaults = match notes_scope {
         Some(scope) => Some(&scope.vaults),
         None => None,
@@ -907,12 +991,29 @@ fn finish(
             other => other,
         });
         let (page, more) = page_of(all, offset, plan.limit);
-        let next = if more { Some(cursor.encode(&Position::at(offset.saturating_add(page.len()) as u64))) } else { None };
+        let next = if more {
+            Some(cursor.encode(&Position::at(offset.saturating_add(page.len()) as u64)))
+        } else {
+            None
+        };
         let mut list = Vec::with_capacity(page.len());
         for (key, n) in &page {
-            list.push(ObjectBuilder::new().field("key", key.as_str()).field("count", *n).build());
+            list.push(
+                ObjectBuilder::new()
+                    .field("key", key.as_str())
+                    .field("count", *n)
+                    .build(),
+            );
         }
-        let mut out = envelope(plan, resolved, more, next, vaults, &unindexed, partial_json(&partial, false));
+        let mut out = envelope(
+            plan,
+            resolved,
+            more,
+            next,
+            vaults,
+            &unindexed,
+            partial_json(&partial, false),
+        );
         out.insert("groups", Value::Array(list));
         return Ok(Value::Object(out));
     }
@@ -920,7 +1021,12 @@ fn finish(
     // One list: each scope's scores as a share of its best, then the contract's order.
     let mut entries: Vec<Entry> = Vec::new();
     for (seq, ranked) in exo_search::order(&searches).into_iter().enumerate() {
-        entries.push(Entry { score: ranked.score, scope: Scope::Code, seq, item: Item::Code(ranked) });
+        entries.push(Entry {
+            score: ranked.score,
+            scope: Scope::Code,
+            seq,
+            item: Item::Code(ranked),
+        });
     }
     if let Some(ranking) = &ranking {
         note_entries(ranking, &mut entries);
@@ -1031,12 +1137,17 @@ fn finish(
                 };
                 let hit = ranking.build(scope.gate, *i, plan.detailed)?;
                 if let Some(slot) = built.get_mut(at) {
-                    let mut engine = crate::drift::DriftEngine::new(root_dir, config, &mut *views, &mut *drift);
+                    let mut engine =
+                        crate::drift::DriftEngine::new(root_dir, config, &mut *views, &mut *drift);
                     *slot = Some(notes::hit_json(&hit, entry.score, &mut engine));
                 }
             }
             Item::Commit(i) => {
-                let list = if entry.scope == Scope::Diffs { &diff_hits } else { &commit_hits };
+                let list = if entry.scope == Scope::Diffs {
+                    &diff_hits
+                } else {
+                    &commit_hits
+                };
                 let hit = match list.get(*i) {
                     Some(hit) => hit,
                     None => return Err(err::internal("a hit of the page was not built")),
@@ -1057,13 +1168,25 @@ fn finish(
         }
     }
 
-    let next = if more { Some(cursor.encode(&Position::at(offset.saturating_add(hits.len()) as u64))) } else { None };
+    let next = if more {
+        Some(cursor.encode(&Position::at(offset.saturating_add(hits.len()) as u64)))
+    } else {
+        None
+    };
     // A search of partial matches replaces what was cut before it: there was nothing.
     let partial_value = match words {
         Some(_) => partial_json(&[], notes_stopped),
         None => partial_json(&partial, notes_stopped),
     };
-    let mut out = envelope(plan, resolved, more, next, vaults, &unindexed, partial_value);
+    let mut out = envelope(
+        plan,
+        resolved,
+        more,
+        next,
+        vaults,
+        &unindexed,
+        partial_value,
+    );
     out.insert("hits", Value::Array(hits));
     if let Some(words) = words {
         out.insert("match", "partial");
@@ -1081,7 +1204,11 @@ mod tests {
             Ok(Value::Object(map)) => map,
             _ => panic!("not an object"),
         };
-        let call = Call { tool: "search", args: &args, given: &args };
+        let call = Call {
+            tool: "search",
+            args: &args,
+            given: &args,
+        };
         Plan::of(&call)
     }
 
@@ -1137,10 +1264,13 @@ mod tests {
 
     #[test]
     fn grouping_applies_to_some_scopes_only() {
-        let plan = plan_of(r#"{"query":"x","scope":["code","notes","commits"],"group_by":"author"}"#).unwrap();
+        let plan =
+            plan_of(r#"{"query":"x","scope":["code","notes","commits"],"group_by":"author"}"#)
+                .unwrap();
         assert!(!plan.code && plan.notes && plan.commits);
         assert_eq!(skipped(&plan), vec![("code", "group_by")]);
-        let plan = plan_of(r#"{"query":"x","scope":["code","notes","commits"],"group_by":"lang"}"#).unwrap();
+        let plan = plan_of(r#"{"query":"x","scope":["code","notes","commits"],"group_by":"lang"}"#)
+            .unwrap();
         assert!(plan.code && !plan.notes && !plan.commits);
     }
 
@@ -1161,13 +1291,20 @@ mod tests {
 
     #[test]
     fn a_vault_argument_selects_among_the_readable() {
-        let readable = vec!["person/alex".to_string(), "team/core".to_string(), "team/web".to_string()];
+        let readable = vec![
+            "person/alex".to_string(),
+            "team/core".to_string(),
+            "team/web".to_string(),
+        ];
         let all = selected_vaults(&readable, None);
         assert!(all.all);
         assert_eq!(all.names, readable);
         let some = selected_vaults(&readable, Some(&["team/*".to_string()]));
         assert!(!some.all);
-        assert_eq!(some.names, vec!["team/core".to_string(), "team/web".to_string()]);
+        assert_eq!(
+            some.names,
+            vec!["team/core".to_string(), "team/web".to_string()]
+        );
         let none = selected_vaults(&readable, Some(&["org/x".to_string()]));
         assert!(none.names.is_empty() && !none.all);
     }

@@ -22,7 +22,11 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> String {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();
-    assert!(out.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{program} {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -41,10 +45,23 @@ fn root(name: &str) -> PathBuf {
     run(&dir, "mkdir", &["work", "r"]);
     let work = dir.join("work");
     git(&work, &["init", "-q", "-b", "main", "."]);
-    std::fs::write(work.join("lib.rs"), "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n").unwrap();
+    std::fs::write(
+        work.join("lib.rs"),
+        "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n",
+    )
+    .unwrap();
     git(&work, &["add", "."]);
     git(&work, &["commit", "-q", "-m", "Start"]);
-    git(&dir, &["clone", "-q", "--bare", "work", &format!("r/mirrors/{REPO}.git")]);
+    git(
+        &dir,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            "work",
+            &format!("r/mirrors/{REPO}.git"),
+        ],
+    );
     std::fs::write(dir.join("r/exograph.toml"), CONFIG).unwrap();
     dir
 }
@@ -52,10 +69,17 @@ fn root(name: &str) -> PathBuf {
 /// Another commit in the work tree, pushed to the mirror.
 fn commit_more(dir: &Path) {
     let work = dir.join("work");
-    std::fs::write(work.join("more.rs"), "pub fn twice(a: i32) -> i32 {\n    a + a\n}\n").unwrap();
+    std::fs::write(
+        work.join("more.rs"),
+        "pub fn twice(a: i32) -> i32 {\n    a + a\n}\n",
+    )
+    .unwrap();
     git(&work, &["add", "."]);
     git(&work, &["commit", "-q", "-m", "Add twice"]);
-    git(&work, &["push", "-q", &format!("../r/mirrors/{REPO}.git"), "main"]);
+    git(
+        &work,
+        &["push", "-q", &format!("../r/mirrors/{REPO}.git"), "main"],
+    );
 }
 
 fn exograph(dir: &Path, args: &[&str]) -> String {
@@ -80,7 +104,11 @@ fn modes_under(top: &Path) -> Vec<(PathBuf, bool, u32)> {
 }
 
 fn mode_of(path: &Path) -> u32 {
-    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+    std::fs::symlink_metadata(path)
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777
 }
 
 /// Fails unless every directory under `top` is 0700 and every file 0600. The number of
@@ -88,7 +116,12 @@ fn mode_of(path: &Path) -> u32 {
 fn assert_private(top: &Path, what: &str) -> usize {
     let all = modes_under(top);
     for (path, is_dir, mode) in &all {
-        assert_eq!(*mode, if *is_dir { 0o700 } else { 0o600 }, "{what}: {} is {mode:o}", path.display());
+        assert_eq!(
+            *mode,
+            if *is_dir { 0o700 } else { 0o600 },
+            "{what}: {} is {mode:o}",
+            path.display()
+        );
     }
     all.iter().filter(|entry| !entry.1).count()
 }
@@ -109,8 +142,19 @@ fn under_umask_022_the_index_is_its_owners_alone() {
     // A note, read back by a session, and a moved head: the vault's pair and a head's
     // files are written again.
     let who = ["--as", "agent:codex", "--for", "person:alex"];
-    exograph(&dir, &[&["call", "--root", "r"], &who[..], &["note_append", LINE]].concat());
-    let found = exograph(&dir, &[&["call", "--root", "r"], &who[..], &["search", r#"{"query":"append-only"}"#]].concat());
+    exograph(
+        &dir,
+        &[&["call", "--root", "r"], &who[..], &["note_append", LINE]].concat(),
+    );
+    let found = exograph(
+        &dir,
+        &[
+            &["call", "--root", "r"],
+            &who[..],
+            &["search", r#"{"query":"append-only"}"#],
+        ]
+        .concat(),
+    );
     assert!(found.contains("ledger.md"), "{found}");
     commit_more(&dir);
     assert!(exograph(&dir, &["sync", "--root", "r", "--no-fetch"]).contains("\"ok\": true"));
@@ -130,11 +174,19 @@ fn an_index_made_at_0755_keeps_its_modes_and_what_is_written_is_private() {
     assert!(exograph(&dir, &["sync", "--root", "r", "--no-fetch"]).contains("\"ok\": true"));
     let index = r.join("index");
     for (path, is_dir, _) in modes_under(&index) {
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(if is_dir { 0o755 } else { 0o644 })).unwrap();
+        std::fs::set_permissions(
+            &path,
+            std::fs::Permissions::from_mode(if is_dir { 0o755 } else { 0o644 }),
+        )
+        .unwrap();
     }
     run(&r, "mkdir", &["-p", "vaults/person/alex/decisions"]);
     let note = r.join("vaults/person/alex/decisions/own.md");
-    std::fs::write(&note, "---\ntitle: Own\ntype: decision\n---\n# Own\n\n- [decision] The owner wrote this. #own\n").unwrap();
+    std::fs::write(
+        &note,
+        "---\ntitle: Own\ntype: decision\n---\n# Own\n\n- [decision] The owner wrote this. #own\n",
+    )
+    .unwrap();
     std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o644)).unwrap();
     let before = modes_under(&index);
     let owners = modes_under(&r.join("vaults"));
@@ -150,16 +202,30 @@ fn an_index_made_at_0755_keeps_its_modes_and_what_is_written_is_private() {
     let mut written = 0;
     for (path, is_dir, mode) in modes_under(&index) {
         match before.iter().find(|old| old.0 == path) {
-            Some(old) => assert!(mode == old.2 || (!is_dir && mode == 0o600), "{} went from {:o} to {mode:o}", path.display(), old.2),
+            Some(old) => assert!(
+                mode == old.2 || (!is_dir && mode == 0o600),
+                "{} went from {:o} to {mode:o}",
+                path.display(),
+                old.2
+            ),
             None => {
-                assert_eq!(mode, if is_dir { 0o700 } else { 0o600 }, "{} is {mode:o}", path.display());
+                assert_eq!(
+                    mode,
+                    if is_dir { 0o700 } else { 0o600 },
+                    "{} is {mode:o}",
+                    path.display()
+                );
                 written += 1;
             }
         }
     }
     assert!(written >= 3, "{written} new files and directories");
     for again in ["vault/index", "vault/stamp", &format!("repos/{REPO}/state")] {
-        assert_eq!(mode_of(&index.join("rattle-v1").join(again)), 0o600, "{again}");
+        assert_eq!(
+            mode_of(&index.join("rattle-v1").join(again)),
+            0o600,
+            "{again}"
+        );
     }
     // The owner's vault is as it was.
     assert_eq!(modes_under(&r.join("vaults")), owners);
