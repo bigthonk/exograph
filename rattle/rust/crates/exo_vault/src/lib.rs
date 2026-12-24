@@ -15,6 +15,7 @@
 //! | `frontmatter` | the YAML subset of a note's frontmatter | `vault/frontmatter.rs` |
 //! | `anchor` | `code://` anchors: the reader and the writer | `vault/anchor.rs` |
 //! | `parse` | lines, notes, and the canonical form of written lines | `vault/parse.rs` |
+//! | `path` | which paths inside a vault are a note's | `Env::note_file` of `vault/query.rs` |
 //!
 //! Nothing here reads a file, a clock or a database. SHA-256, hex and line ids come
 //! from `exo_hash`.
@@ -25,6 +26,7 @@ pub mod frontmatter;
 pub mod ids;
 pub mod model;
 pub mod parse;
+pub mod path;
 mod scan;
 pub mod text;
 mod word;

@@ -18,6 +18,7 @@
 //! | `frontmatter` | the YAML subset of a note's frontmatter |
 //! | `anchor` | `code://` anchors: the reader and the writer |
 //! | `parse` | lines, notes, and the canonical form of written lines |
+//! | `path` | which paths inside a vault are a note's |
 //!
 //! Nothing here reads a file, a clock or a database. SHA-256 and line ids come from
 //! `exo_hash_rt`, so every function, `parse_note` included, is `#[total]`.
@@ -31,6 +32,7 @@ pub mod frontmatter;
 pub mod ids;
 pub mod model;
 pub mod parse;
+pub mod path;
 pub(crate) mod scan;
 pub mod text;
 pub(crate) mod word;

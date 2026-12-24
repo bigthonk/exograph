@@ -213,6 +213,18 @@
    "what": "The indexer of a running server syncs what exograph.toml added or changed at its next tick and deletes the index of what it no longer lists, as the original does since its PR 339, which is after legacy-rust-final. A repository whose URL changed is behind until it is synced; which URL an index is of is marked in its remote file, so an index written before the mark is not seen as moved until its next sync or poll. sync beside a lease holder is refused in the original's later words, with this build's lock file (index/rattle-v1/sync.lock), where the tag says only that index/lease.lock is held.",
    "not_recorded": "No scenario changes exograph.toml under a running server or runs sync beside one. exograph/tests/follow.rs does both, against the program."
   },
+  "exo_tools/13": {
+   "kind": "deliberate",
+   "what": "status says why a repository's last clone, fetch, remote check or index pass failed, and since when, as sync_error on each of the repository's entries (contract row 106, issue #555). The original, frozen, shows such a repository as behind and gives no reason."
+  },
+  "exo_tools/14": {
+   "kind": "deliberate",
+   "what": "A file or folder with a backslash in its name is not indexed: no answer has it, status and sync count it under vault.skipped.unreadable, and not_found for such a name says so (contract row 107). A line cannot cite it as a source. The original counts it as a note, leaves it out of a search without any mark and says only that no note has the name."
+  },
+  "exo_tools/15": {
+   "kind": "deliberate",
+   "what": "read and links look for a note's name as it is given before they take the white space around it off (contract row 107). The original takes it off first, so for a file whose name starts with a space it answers with the note of the other name, or not_found."
+  },
   "exograph/fallback": {
    "kind": "deliberate",
    "what": "Without embedded assets the build instructions name the rewrite workspace and package."

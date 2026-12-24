@@ -221,6 +221,13 @@ fn variants(bases: &[String]) -> Vec<String> {
 #[unconfined]
 #[partial]
 fn run_calls(f: &Fixture, chain: Option<&str>, texts: &[String], file: &str, report: &mut String) -> usize {
+    run_tool(f, chain, "search", texts, file, report)
+}
+
+/// [`run_calls`] of any tool.
+#[unconfined]
+#[partial]
+fn run_tool(f: &Fixture, chain: Option<&str>, tool: &str, texts: &[String], file: &str, report: &mut String) -> usize {
     let catalog = exo_mcp::Catalog::contract().unwrap();
     let mut state = crate::tools::State::new();
     let mut twin = exo_tools::Tools::new();
@@ -244,11 +251,11 @@ fn run_calls(f: &Fixture, chain: Option<&str>, texts: &[String], file: &str, rep
             _ => panic!("not an object: {text}"),
         };
         for page in 0..4 {
-            let validated = match catalog.validate_arguments("search", &Value::Object(args.clone())) {
+            let validated = match catalog.validate_arguments(tool, &Value::Object(args.clone())) {
                 Ok(Value::Object(map)) => map,
                 _ => break,
             };
-            if exo_mcp::rules::check("search", &args).is_err() {
+            if exo_mcp::rules::check(tool, &args).is_err() {
                 break;
             }
             let native = {
@@ -262,14 +269,14 @@ fn run_calls(f: &Fixture, chain: Option<&str>, texts: &[String], file: &str, rep
                 };
                 let rt_args = rt_map(&validated);
                 let rt_given = rt_map(&args);
-                let call = crate::tools::Call { tool: "search", args: &rt_args, given: &rt_given };
+                let call = crate::tools::Call { tool, args: &rt_args, given: &rt_given };
                 match crate::tools::run(&mut state, given, &call) {
                     Some(Ok(value)) => Some(Ok(twin_value(&value))),
                     Some(Err(e)) => Some(Err(twin_error(&e))),
                     None => None,
                 }
             };
-            let theirs = twin.run("search", &validated, &args, twin_caller.as_ref(), None, &f.dir, &f.config);
+            let theirs = twin.run(tool, &validated, &args, twin_caller.as_ref(), None, &f.dir, &f.config);
             let a = twin_text(&native);
             let b = twin_text(&theirs);
             same(report, file, &format!("{text} page {page}"), &a, &b);
@@ -446,4 +453,64 @@ fn search_answers_as_the_twin_past_its_caps() {
     assert!(report.contains("\"partial\":[{}]"), "the notes did not stop");
     assert!(report.contains("\"match\":\"partial\""), "no words fallback");
     let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// The files of a vault whose names are odd, on a root synced and on one that is not:
+/// `search`, `read`, `links` and `status` answer as the twin's, every note a search
+/// finds is opened by its path, and what is left out is counted.
+#[unconfined]
+#[partial]
+#[test]
+fn odd_names_are_found_opened_and_counted_as_the_twins() {
+    let notes = [
+        "pair.md", " pair.md", "pair .md", "\tpair.md", " sub/pair.md", "sub/ pair.md", "\u{a0}nbsp.md", "line\nfeed.md",
+        "bidi\u{202E}.md", "-dash.md", "CON.md", ".hidden.md", ".md",
+    ];
+    let left_out = ["m\\copy.md", "sub/m\\copy.md", "back\\folder/n.md"];
+    for synced in [false, true] {
+        let what = if synced { "odd-names-synced" } else { "odd-names" };
+        let file = format!("{what}.txt");
+        let f = fixture(what, false);
+        let vault = f.dir.join("vaults/person/alex");
+        for name in notes.iter().chain(left_out.iter()) {
+            let path = vault.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "- [decision] The apple cart opens at nine #stated (2026-12-01)\n").unwrap();
+        }
+        if synced {
+            // The native sync wrote the index; both sides read it.
+            let source = crate::Source::new();
+            let done = exo_cli_rt::ToolSource::sync(&source, &f.dir, &f.rt_config, false, None).unwrap().ok().unwrap();
+            let printed = exo_json::to_string(&twin_value(&done.report));
+            assert!(printed.contains("\"unreadable\":3"), "{printed}");
+        }
+        let mut report = String::new();
+        let mut searches: Vec<String> = Vec::new();
+        for mode in ["words", "regex"] {
+            searches.push(format!("{{\"query\":\"apple cart\",\"mode\":\"{mode}\",\"scope\":[\"notes\"],\"limit\":100}}"));
+        }
+        run_tool(&f, Some("person:alex"), "search", &searches, &file, &mut report);
+        let mut reads: Vec<String> = Vec::new();
+        for name in notes.iter().chain(left_out.iter()) {
+            let quoted = exo_json::to_string(&Value::String(name.to_string()));
+            assert_eq!(report.matches(&format!("\"note\":{quoted}")).count() > 0, notes.contains(name), "{name:?}");
+            reads.push(format!("{{\"vault\":\"person/alex\",\"note\":{quoted}}}"));
+        }
+        for tool in ["read", "links"] {
+            let mut answers = String::new();
+            assert_eq!(run_tool(&f, Some("person:alex"), tool, &reads, &file, &mut answers), reads.len());
+            assert_eq!(answers.matches("\"code\":\"not_found\"").count(), left_out.len(), "{tool}: {answers}");
+            if tool == "read" {
+                for name in notes {
+                    let quoted = exo_json::to_string(&Value::String(name.to_string()));
+                    let line = answers.lines().find(|l| l.starts_with(&format!("same {{\"vault\":\"person/alex\",\"note\":{quoted}}} page 0: ")));
+                    assert!(line.unwrap().split(" page 0: ").nth(1).unwrap().contains(&format!("\"note\":{quoted}")), "{name:?}");
+                }
+            }
+        }
+        let mut status = String::new();
+        run_tool(&f, Some("person:alex"), "status", &["{}".to_string()], &file, &mut status);
+        assert!(status.contains("\"unreadable\":3"), "{status}");
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
 }

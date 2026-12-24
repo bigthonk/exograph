@@ -195,6 +195,10 @@ implement `search::Matcher` for a compiled expression (`exo_regex::Regex` has
    reference's bytes would be (40 or 64 digits after padding).
 6. Bounds this crate adds: `observations` lists at most 1000 lines a call; a chain is
    followed 32 steps and 1000 lines; at most 255 authors may share one id in a vault.
+7. **A name is looked for as it is given, then trimmed** (`names.rs`, contract row 107).
+   The reference trims first, and so opens `pair.md` for ` pair.md`. Which paths are a
+   note's is `exo_vault::path::is_note_path`, the rule the walk uses too, and `not_found`
+   for a name with a backslash says that such files are left out and counted.
 
 ## Where the reference leaks across the visibility boundary
 

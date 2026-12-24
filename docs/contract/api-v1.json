@@ -991,7 +991,7 @@
       "additionalProperties": false
     },
     "RepoStatus": {
-      "description": "Fields after lag_seconds appear at detailed.",
+      "description": "Fields after sync_error appear at detailed.",
       "type": "object",
       "required": ["repo", "ref", "lag_seconds"],
       "properties": {
@@ -1002,6 +1002,16 @@
           "description": "0 when up to date; null before the first remote check.",
           "type": ["integer", "null"],
           "minimum": 0
+        },
+        "sync_error": {
+          "description": "Why the repository's last clone, fetch, remote check or index pass failed, and when the first failure of that run was seen (contract 7.8 row 106). Left out when no failure is on record.",
+          "type": "object",
+          "required": ["message", "since"],
+          "properties": {
+            "message": {"type": "string"},
+            "since": {"type": "string"}
+          },
+          "additionalProperties": false
         },
         "indexed_at": {"type": "string"},
         "remote": {"$ref": "#/$defs/Oid"},

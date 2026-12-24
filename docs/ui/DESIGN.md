@@ -1236,6 +1236,12 @@ indexer role, organisation, note counts, defects, drifted anchors,
 rejected authors, and each repository's indexed commit and lag. Refresh
 re-calls `status`.
 
+A ref whose entry has `sync_error` (contract 7.8 row 106) reads "sync
+failing" in the warning colour in place of its lag, whatever the lag is.
+Under the repository's name, on the first of its refs, are the message
+and "Failing since" with the time in the reader's zone. "Not checked
+yet" is only a ref with a `null` lag and no `sync_error`.
+
 Sign-in: the product mark, one heading, one paragraph, a token field, and
 Sign in. Local mode tells the person to open the link `exograph ui`
 printed. Hosted mode asks for the credential token. A rejected token says
@@ -1636,8 +1642,11 @@ once a second except for the event stream.
 |        |                                                          |
 |        | Notes 128   Lines 540   Defects 3   Drifted 2            |
 |        |                                                          |
-|        | Repository                 Ref    Indexed     Freshness  |
-|        | example.test/acme/payments HEAD   3c9d0e1f2a  up to date |
+|        | Repository                 Ref   Indexed    Freshness    |
+|        | example.test/acme/payments HEAD  3c9d0e1f2a up to date   |
+|        | example.test/acme/ledger   HEAD  —          sync failing |
+|        |   git: authentication failed (check Git credentials)     |
+|        |   Failing since 23/12/2026, 19:04:11                     |
 +--------+----------------------------------------------------------+
 ```
 
