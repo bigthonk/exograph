@@ -30,6 +30,18 @@ describe('finding code', () => {
     });
   });
 
+  it('has one row for two definitions of one name on one line', async () => {
+    const { api, server } = client();
+    const symbols = [
+      { name: 'dup', kind: 'function', lines: [1, 1] },
+      { name: 'dup', kind: 'function', lines: [1, 1] },
+    ];
+    server.files['min.js'] = { text: 'x\n', symbols };
+    const answer = await findCode(api, 'dup', REPO, signal);
+    expect(answer.definitions).toBe(1);
+    expect(names(answer)).toEqual(['dup']);
+  });
+
   it('finds a file by part of its path', async () => {
     const { api } = client();
     const answer = await findCode(api, 'api/orders', null, signal);

@@ -667,6 +667,17 @@ describe('a large index', () => {
     expect(document.body).not.toHaveFocus();
   });
 
+  it('has one tile for two definitions of one name on one line', async () => {
+    const server = codeServer();
+    const symbols = [
+      { name: 'dup', kind: 'function', lines: [1, 1] },
+      { name: 'dup', kind: 'function', lines: [1, 1] },
+    ];
+    server.files['min.js'] = { text: 'x\n', symbols };
+    open(q({ repo: REPO, path: 'min.js' }), server);
+    expect(count(await tiles('Symbols in min.js'))).toBe(1);
+  });
+
   it('goes on to the first symbol that is new, past one that was shown before its page', async () => {
     const { user } = open('/atlas', many());
     const form = await screen.findByRole('search', { name: 'Find code' });
