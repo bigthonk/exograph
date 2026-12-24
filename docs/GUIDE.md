@@ -461,3 +461,9 @@ It serves on `127.0.0.1` to you alone and prints a link to open (`--open` opens 
 shows what you may read and nothing more, through the same checks as every MCP client. A
 shared server adds the same UI, where each person signs in with their own credential:
 `rattle/rust/target/release/exograph serve --root <folder> --http <addr> --ui`.
+
+To compare notes in the local inspector, Ctrl-click (Command-click on a Mac) or
+middle-click a note result or sidebar link. The new tab opens signed in.
+If a tab asks you to sign in, paste the whole link from the current run of
+`exograph ui` into **Token** to continue on that page. On a shared server, sign
+in separately in each tab with your own credential token.
