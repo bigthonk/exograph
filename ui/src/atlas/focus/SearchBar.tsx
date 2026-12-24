@@ -11,12 +11,15 @@ import { refusal, typedRequest } from './request';
 export function SearchBar({
   state,
   field,
+  hidden = false,
   onSearch,
   onClear,
 }: {
   /** The search shown, or the facets the map's filters stand for. */
   state: SearchState;
   field: Ref<HTMLInputElement>;
+  /** The map's filters show no vault: a search must name one, or it would search them all. */
+  hidden?: boolean;
   onSearch: (state: SearchState) => void;
   /** Back to the overview, while results are shown. */
   onClear: (() => void) | null;
@@ -40,9 +43,16 @@ export function SearchBar({
       onSubmit={(event) => {
         event.preventDefault();
         const next = typedRequest(draft, state);
-        const refused = refusal(next);
+        const refused =
+          refusal(next) ??
+          (hidden && next.vault.length === 0
+            ? 'Your filters hide every vault. Show one, or name it here, such as vault:org.'
+            : null);
         setWhy(refused);
-        if (refused === null) onSearch(next);
+        if (refused !== null) return;
+        // A day typed here moves to the day's own control, which has the last word on it.
+        setDraft(formatTypedQuery({ ...next, as_of: '' }));
+        onSearch(next);
       }}
     >
       <div className="flex flex-wrap items-center gap-2">

@@ -11,9 +11,11 @@ import { Button } from '../../components/Button';
 import { Page } from '../../components/Page';
 import { ServerError } from '../../components/RetryLater';
 import { EmptyState, LoadingState } from '../../components/states';
+import { useCharacterKeys } from '../../keyboard/useCharacterKeys';
 import { useMemoryRefresh } from '../../live/useMemoryRefresh';
 import type { SearchState } from '../../search/grammar';
 import { ResultsToolbar } from '../AtlasToolbar';
+import { ZOOM_STEP } from '../camera';
 import { asOfDay } from '../day';
 import type { AtlasStore, Overview } from '../data';
 import { noteKey } from '../layout';
@@ -87,6 +89,22 @@ export function FocusView({
   useEffect(() => {
     if (fieldFirst) field.current?.focus();
   }, [fieldFirst]);
+
+  // The map's keys, while its toolbar or the list has the focus (spec 6).
+  const keysHere = () => document.activeElement?.closest('[data-atlas-keys]') != null;
+  const zoomIn = () => {
+    if (keysHere()) map.current?.zoomBy(ZOOM_STEP);
+  };
+  useCharacterKeys({
+    '+': zoomIn,
+    '=': zoomIn,
+    '-': () => {
+      if (keysHere()) map.current?.zoomBy(1 / ZOOM_STEP);
+    },
+    '0': () => {
+      if (keysHere()) map.current?.fit();
+    },
+  });
 
   const left = filtersLeft(location.state);
   return (
@@ -279,12 +297,16 @@ function Results({
       {answer && hits === 0 ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <EmptyState
-            title={`No notes match “${state.q}”.`}
+            title={
+              answer.moreMatches
+                ? `No matches for “${state.q}” so far.`
+                : `No notes match “${state.q}”.`
+            }
             action={<Button onClick={clear}>Clear search</Button>}
           >
             {`Searched ${scope || 'every vault you can read'}${day === null ? '' : `, as it was on ${day}`}. ${
               answer.moreMatches
-                ? 'The filters left out every match read so far.'
+                ? 'The filters left out every match read so far, and there are more to read.'
                 : 'Try fewer words, or remove a filter from the field.'
             }`}
             {answer.moreMatches ? (

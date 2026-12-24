@@ -101,7 +101,12 @@ export function useFocusedSearch(state: SearchState, day: string | null): Focuse
     [api, request],
   );
 
-  const fresh = useCallback(() => new FocusReader(api, state, day), [api, state, day]);
+  // By what is asked and not by the object that says it: choosing a note changes the
+  // address and with it that object, and must not read the search again.
+  const fresh = useCallback(() => {
+    const [asked, on] = JSON.parse(request) as [SearchState, string | null];
+    return new FocusReader(api, asked, on);
+  }, [api, request]);
 
   // A search shown before (Back from a note) is there at once, and read again quietly.
   const wantedRef = useRef<Wanted>(FIRST);

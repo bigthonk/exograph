@@ -512,7 +512,8 @@ only when focus is not in an input, textarea or contenteditable, and only
 when character-key shortcuts are on. The keyboard-map dialog has a
 switch, "Character key shortcuts", default on, stored as
 `exograph.shortcuts`. Atlas keys also require the atlas tree or the atlas
-toolbar to have focus. `Cmd+K` and `Escape` always work.
+toolbar to have focus; over the results of a search, the list of results or
+the toolbar. `Cmd+K` and `Escape` always work.
 
 | Key | Action |
 |---|---|
@@ -562,7 +563,8 @@ focuses the search field; elsewhere it opens the palette.
 - Modal dialogs trap Tab. The palette's only tab stop is its input; arrows
   move the list.
 - Route changes move focus to the view's `h1`, which is `tabIndex=-1`.
-- A search on the map leaves focus in the field it was typed in. Back from a note it
+- A search on the map leaves focus in the field it was typed in. Following a
+  connection in the list of results moves it to the row that opens. Back from a note it
   led to, focus is on the row that was open; after Clear search, on the field.
 - After a successful append, the inspector shows a provisional row for
   the new line, marked "Appended (indexing…)", focus moves to that row,
@@ -679,16 +681,19 @@ The results take the place of the overview:
 - At first 12 matches and at most 12 neighbours, one step from a match:
   first what joins or is shared by several matches, then at most 3 of each
   match's own. What is left out is counted on its match ("+ 4 more
-  connections") and shown from there. "Showing 12 of 40 matching notes"
-  has "Show more results". Where the server has further pages the count
-  says "or more"; where a filter may leave out some neighbours not yet
-  read, "up to".
+  connections") and shown from there, beside what is already on the map.
+  "Showing 12 of 40 matching notes" has "Show more results", which makes
+  room for 12 more neighbours too. Where the server has further pages the
+  count says "or more"; where a filter may leave out some neighbours not
+  yet read, "up to".
 
 The matches come from `search`, over every vault in reach and not only the
 notes the map had loaded, and the neighbours from `links` and `read`. The
 filters in force on the overview become facets in the field; one that no
-facet can say is named above the results. Facets and the vaults in scope
-hold for the neighbours too. A neighbour that cannot be read is neither shown nor counted.
+facet can say is named above the results. While they hide every vault, a
+search must name one. Facets and the vaults in scope hold for the
+neighbours too, and for the line that carries a citation or a code link.
+A neighbour that cannot be read is neither shown nor counted.
 
 On a past day `search` is asked `as_of` that day. A citation or a code
 link is shown only if the line that carries it held then; a relation, only
@@ -697,7 +702,8 @@ says so. A date that is none is refused before anything is asked.
 
 A new search calls off the one before it. When a neighbour's read fails
 the matches stay, with the names of the notes whose connections are
-missing and Try again. While the memory changes the results are read again
+missing and Try again. A match deleted since the search gives its place
+to the next. While the memory changes the results are read again
 in the background, and stay if that fails.
 
 Back from a note restores the results: what was chosen, what was opened
@@ -1454,7 +1460,7 @@ Try again when a retry can help.
 | Trace | "No steps in this session." | Same as Live. | Same as Live. |
 | Sign-in | n/a | "Opening the inspector". | Rejected token, or unreachable, with Try again. |
 | Atlas filters | "No notes match these filters." Action: Clear filters. | n/a | n/a |
-| Search on the map | "No notes match “<q>”." plus the vaults searched. Action: Clear search. | "Searching the memory…" | Alert under the count, with Try again. If only some connections failed, the results stay and the alert names the notes. |
+| Search on the map | "No notes match “<q>”." plus the vaults searched. Action: Clear search. With pages still to read: "No matches for “<q>” so far." and Look further. | "Searching the memory…" | Alert under the count, with Try again. If only some connections failed, the results stay and the alert names the notes. |
 
 `not_indexed` says the index cannot answer yet and offers Retry.
 `cursor_expired` restarts the listing from the first page and says so.

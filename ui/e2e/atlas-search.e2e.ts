@@ -58,6 +58,36 @@ async function expectClear(page: Page) {
   }
 }
 
+interface Drawn {
+  text: string;
+  x: number;
+  y: number;
+}
+
+/** Keeps every text the page draws on a canvas since it was last cleared, with its place. */
+async function recordCanvasText(page: Page) {
+  await page.addInitScript(() => {
+    const drawn: Drawn[] = [];
+    Object.assign(window, { drawnText: drawn });
+    const proto = CanvasRenderingContext2D.prototype;
+    /* eslint-disable @typescript-eslint/unbound-method -- called with the context below */
+    const fill = proto.fillText;
+    const clear = proto.clearRect;
+    /* eslint-enable @typescript-eslint/unbound-method */
+    proto.fillText = function (text, x, y, ...rest) {
+      drawn.push({ text, x, y });
+      fill.call(this, text, x, y, ...rest);
+    };
+    proto.clearRect = function (...box) {
+      drawn.length = 0;
+      clear.apply(this, box);
+    };
+  });
+}
+
+const drawnText = (page: Page) =>
+  page.evaluate(() => (window as unknown as { drawnText: Drawn[] }).drawnText);
+
 /** Presses Tab until `target` has the focus: it can be reached without a mouse. */
 async function tabTo(page: Page, target: Locator) {
   for (let i = 0; i < 60; i++) {
@@ -83,9 +113,32 @@ test.describe('search on the map of one vault', () => {
   });
 
   test('opens on named groups, with the sources behind a button', async ({ page }) => {
+    await recordCanvasText(page);
     await page.setViewportSize(LAPTOP);
     await open(page, server, '/atlas');
     await expect(page.getByTestId('atlas-place')).toHaveText(`org · ${FOCUS_NOTES} notes`);
+    // Every folder is written on the canvas with its count, inside it, as the tree has them.
+    const rows = page.getByRole('treeitem', { level: 2 });
+    await expect(rows).toHaveCount(6);
+    const canvas = await page.getByTestId('atlas-canvas').boundingBox();
+    await expect
+      .poll(async () => {
+        const drawn = await drawnText(page);
+        // Read each time: a folder's count grows while the vault loads.
+        const folders = await rows.evaluateAll((items) =>
+          items.map((row) =>
+            /^(.+), (\d+ notes)/.exec(row.getAttribute('aria-label') ?? '')?.slice(1),
+          ),
+        );
+        return folders.flat().filter((text) => !drawn.some((d) => d.text === text));
+      })
+      .toEqual([]);
+    for (const { text, x, y } of await drawnText(page)) {
+      expect(x, text).toBeGreaterThan(0);
+      expect(x, text).toBeLessThan(canvas?.width ?? 0);
+      expect(y, text).toBeGreaterThan(0);
+      expect(y, text).toBeLessThan(canvas?.height ?? 0);
+    }
     await expect(page.getByRole('group', { name: 'Vault' })).toHaveCount(0);
     await expect(page.getByRole('slider')).toBeVisible();
     await expectAccessible(page, 'the atlas of one vault');
@@ -126,6 +179,14 @@ test.describe('search on the map of one vault', () => {
     await expect(map(page).locator('[data-lit]')).toHaveCount(2);
     expect(await boxesOf(map(page).locator('[data-card]'))).toEqual(placed);
     await expectAccessible(page, 'a match chosen on the map');
+
+    // The map's keys work on the results too, from its toolbar.
+    const controls = page.getByRole('group', { name: 'Map controls' });
+    await controls.getByRole('button', { name: 'Zoom in' }).click();
+    await expect(controls).toContainText('125%');
+    await page.keyboard.press('0');
+    await expect(controls).toContainText('100%');
+    expect(await boxesOf(map(page).locator('[data-card]'))).toEqual(placed);
 
     await page.goto(new URL(`/search?q=${encodeURIComponent(FOCUS.query)}`, page.url()).href);
     await page.getByRole('link', { name: 'Show on Atlas' }).click();

@@ -68,17 +68,19 @@ export function typedRequest(text: string, over: SearchState): SearchState {
 
 /**
  * The map's filters as facets, so a search from the overview keeps to the notes the
- * filters show, and says so in its field. `left` names the filters no facet can say.
+ * filters show, and says so in its field. `left` names the filters no facet can say;
+ * `hidden` says that they show no vault at all, which no list of vaults can say.
  */
 export function facetsOf(
   filters: Filters,
   focusedVault: string | null,
   readable: readonly string[],
-): { state: SearchState; left: string[] } {
+): { state: SearchState; left: string[]; hidden: boolean } {
   const state: SearchState = { ...EMPTY_STATE, scope: ['notes'], author: {} };
-  if (filters.hiddenVaults.size > 0)
-    state.vault = readable.filter((id) => !filters.hiddenVaults.has(id));
-  if (filters.folder !== null && focusedVault !== null) {
+  const visible = readable.filter((id) => !filters.hiddenVaults.has(id));
+  if (visible.length < readable.length) state.vault = visible;
+  const folderHidden = focusedVault !== null && filters.hiddenVaults.has(focusedVault);
+  if (filters.folder !== null && focusedVault !== null && !folderHidden) {
     state.vault = [focusedVault];
     // The vault's top has no folder to name: one segment, which only a note there has.
     state.path = filters.folder === '' ? '*.md' : filters.folder;
@@ -93,5 +95,5 @@ export function facetsOf(
   state.cat = [...filters.categories].sort();
   state.drift = filters.drifted;
   state.superseded = filters.superseded;
-  return { state, left };
+  return { state, left, hidden: visible.length === 0 && readable.length > 0 };
 }

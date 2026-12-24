@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { fitBounds, type Viewport } from './camera';
+import { fitBounds, worldToScreen, type Viewport } from './camera';
 import { answerFromWorld, makeFixtureWorld } from './fixture';
 import { layoutGroups } from './layout';
 import { planFrame, type FrameState, type Label } from './lod';
@@ -93,6 +93,30 @@ describe('the first view of one vault', () => {
       crossing(plan.groups.flatMap((g) => [g.name, g.count]).filter((l) => l !== null)),
     ).toEqual([]);
     expect(plan.sources).toEqual([]);
+  });
+
+  it('writes no name over another, however long they are', () => {
+    const long = [
+      { path: 'a'.repeat(72), notes: 250 },
+      { path: 'b'.repeat(28), notes: 250 },
+      { path: 'c'.repeat(40), notes: 30 },
+    ];
+    const world = layoutGroups([{ id: 'org', notes: 530 }], 'org', long, []);
+    const scene = buildScene(world, []);
+    for (const viewport of [LAPTOP, PHONE])
+      for (const zoom of [0.2, 0.3, 0.45, 0.69]) {
+        const camera = { ...fitBounds(world.bounds, viewport), zoom };
+        const plan = planFrame(scene, camera, viewport, state());
+        const labels = plan.groups.flatMap((g) => [g.name, g.count]).filter((l) => l !== null);
+        expect(crossing(labels)).toEqual([]);
+        // Wherever a group is whole in view and has room for a few letters, it is named.
+        const inView = plan.groups.filter(({ group: g }) => {
+          const at = worldToScreen(camera, viewport, g.cx, g.cy);
+          const r = g.r * zoom;
+          return r >= 40 && at.x > r && at.y > r && at.x + r < viewport.width;
+        });
+        for (const g of inView) expect(g.name).not.toBeNull();
+      }
   });
 
   it('keeps groups clear of each other, larger for more notes, the same each time', () => {

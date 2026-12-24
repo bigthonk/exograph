@@ -112,6 +112,19 @@ describe('the filters of the map', () => {
     expect(placePasses(top, 'org', 'services/a.md')).toBe(false);
   });
 
+  it('say when they show no vault, and never bring a hidden one back', () => {
+    const hiddenVaults = new Set(['org', 'team/pay']);
+    const all = facetsOf({ ...NO_FILTERS, hiddenVaults }, null, ['org', 'team/pay']);
+    expect(all.hidden).toBe(true);
+    const folder = facetsOf(
+      { ...NO_FILTERS, hiddenVaults: new Set(['org']), folder: 'services' },
+      'org',
+      ['org', 'team/pay'],
+    );
+    expect(folder.hidden).toBe(false);
+    expect(folder.state.vault).toEqual(['team/pay']);
+  });
+
   it('are named when no facet can say them', () => {
     const { state, left } = facetsOf(
       { ...NO_FILTERS, prov: new Set(['none', 'stated']), kinds: new Set(['human', 'ai']) },

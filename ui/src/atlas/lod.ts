@@ -149,46 +149,81 @@ function cutTo(text: string, width: number, char: number): string | null {
   return room >= 5 ? `${text.slice(0, room - 1)}…` : null;
 }
 
-/** A group's name and count: in its middle, or on its top edge while its notes show. */
-function planGroup(
-  region: FolderRegion | undefined,
-  group: Group,
+/** A text of a group and the room its own land gives it. */
+interface Slot {
+  text: string;
+  x: number;
+  y: number;
+  char: number;
+  height: number;
+  room: number;
+}
+
+/**
+ * The names and counts of the groups in view: in the middle of each, or on its top edge
+ * while its notes show. Each is first cut to its own group's width, where no other
+ * group's text belongs; then those cut are written whole wherever nothing is in the way.
+ */
+function planGroups(
+  groups: ReadonlyArray<{ group: Group; region: FolderRegion | undefined }>,
   camera: Camera,
   viewport: Viewport,
   state: FrameState,
-  taken: readonly Label[],
   part: ReadonlySet<string>,
-): GroupPlan {
-  const open =
-    lodFor(camera.zoom) >= 2 ||
-    group.path === state.openGroup ||
-    (region?.notes.some((n) => part.has(n.key)) ?? false);
-  const muted = state.filters.folder !== null && state.filters.folder !== group.path;
-  const middle = worldToScreen(camera, viewport, group.cx, group.cy);
-  const r = group.r * camera.zoom;
-  const total = `${group.count.toLocaleString()} ${group.count === 1 ? 'note' : 'notes'}`;
-  // Only a folder held whole can say how many of its notes the filters show.
-  const shown =
-    activeFilterCount(state.filters) > 0 && region?.notes.length === group.count
-      ? region.notes.filter((n) => passes(state.filters, n, state.focusedVault)).length
-      : group.count;
-  const counted = shown === group.count ? total : `${shown.toLocaleString()} of ${total}`;
-  const y = open ? middle.y - r : middle.y - 9;
-  // Whole where the sea around it is clear, else cut to the group's own width, where no
-  // other group's name can be.
-  const fit = (text: string, at: number, char: number, height: number): Label | null => {
-    const label = (words: string): Label => {
-      const width = words.length * char + 8;
-      return { text: words, x: keptInside(middle.x, width, viewport.width), y: at, width, height };
+): GroupPlan[] {
+  const slots: Array<{ plan: GroupPlan; of: 'name' | 'count'; slot: Slot }> = [];
+  const plans = groups.map(({ group, region }): GroupPlan => {
+    const open =
+      lodFor(camera.zoom) >= 2 ||
+      group.path === state.openGroup ||
+      (region?.notes.some((n) => part.has(n.key)) ?? false);
+    const muted = state.filters.folder !== null && state.filters.folder !== group.path;
+    const plan: GroupPlan = { group, open, muted, name: null, count: null };
+    const total = `${group.count.toLocaleString()} ${group.count === 1 ? 'note' : 'notes'}`;
+    // Only a folder held whole can say how many of its notes the filters show.
+    const shown =
+      activeFilterCount(state.filters) > 0 && region?.notes.length === group.count
+        ? region.notes.filter((n) => passes(state.filters, n, state.focusedVault)).length
+        : group.count;
+    const counted = shown === group.count ? total : `${shown.toLocaleString()} of ${total}`;
+    const middle = worldToScreen(camera, viewport, group.cx, group.cy);
+    const r = group.r * camera.zoom;
+    const y = open ? middle.y - r : middle.y - 9;
+    const at = { x: middle.x, room: r * 2 };
+    slots.push(
+      { plan, of: 'name', slot: { ...at, text: group.name, y, char: CHAR.vault, height: 20 } },
+      {
+        plan,
+        of: 'count',
+        slot: { ...at, text: counted, y: y + 18, char: CHAR.title, height: 16 },
+      },
+    );
+    return plan;
+  });
+  const place = ({ plan, of, slot }: (typeof slots)[number], text: string | null) => {
+    if (text === null) return;
+    const width = text.length * slot.char + 8;
+    const label: Label = {
+      text,
+      x: keptInside(slot.x, width, viewport.width),
+      y: slot.y,
+      width,
+      height: slot.height,
     };
-    const whole = label(text);
-    if (whole.width <= r * 2 || (r >= 14 && free(whole, taken))) return whole;
-    const cut = cutTo(text, r * 2, char);
-    return cut === null ? null : label(cut);
+    const others = plans
+      .filter((p) => p !== plan)
+      .flatMap((p) => [p.name, p.count])
+      .filter((l) => l !== null);
+    if (free(label, others)) plan[of] = label;
   };
-  const name = fit(group.name, y, CHAR.vault, 20);
+  const names = slots.filter((s) => s.of === 'name');
+  const counts = slots.filter((s) => s.of === 'count');
+  for (const s of [...names, ...counts]) place(s, cutTo(s.slot.text, s.slot.room, s.slot.char));
+  for (const s of [...names, ...counts])
+    if (s.slot.room >= 28 && s.plan[s.of]?.text !== s.slot.text) place(s, s.slot.text);
   // A count under no name would be a count of nothing.
-  return { group, open, muted, name, count: name && fit(counted, y + 18, CHAR.title, 16) };
+  for (const plan of plans) if (plan.name === null) plan.count = null;
+  return plans;
 }
 
 export function planFrame(
@@ -267,13 +302,20 @@ export function planFrame(
   };
   if (lod === 0) return plan;
 
-  for (const group of groups ?? []) {
-    if (!inView(group.cx, group.cy, group.r)) continue;
-    const region = scene.vaults.get(group.vault)?.folders.find((f) => f.group === group);
-    const planned = planGroup(region, group, camera, viewport, state, taken, part ?? new Set());
-    plan.groups.push(planned);
-    for (const label of [planned.name, planned.count]) if (label) taken.push(label);
-  }
+  plan.groups = planGroups(
+    (groups ?? [])
+      .filter((group) => inView(group.cx, group.cy, group.r))
+      .map((group) => ({
+        group,
+        region: scene.vaults.get(group.vault)?.folders.find((f) => f.group === group),
+      })),
+    camera,
+    viewport,
+    state,
+    part ?? new Set(),
+  );
+  for (const { name, count } of plan.groups)
+    for (const label of [name, count]) if (label) taken.push(label);
 
   // Folder regions; their names give way to vault names (spec 8.1).
   for (const id of visibleVaults) {

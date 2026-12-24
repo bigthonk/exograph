@@ -259,7 +259,7 @@ export function FocusMap({
             })}
             {layout.cards.map(({ node, x, y }) => {
               const rest = answer.rest[node.key];
-              if (!rest || rest.count === 0) return null;
+              if (!rest) return null;
               return (
                 <button
                   key={`more:${node.key}`}

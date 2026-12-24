@@ -17,22 +17,20 @@ import { FakeMemory, threeHits, type FakeNote } from './testing';
 const session: Session = { ...SESSION, vaults: { read: ['org', 'person/alice'], write: ['org'] } };
 const world = makeFixtureWorld(['org'], 40);
 
-function open(path: string, notes: FakeNote[] = threeHits()) {
+function open(path: string, notes: FakeNote[] = threeHits(), vaults = ['org'], size = 40) {
   const memory = new FakeMemory(notes);
-  const client = {
-    ...graphClient({
-      session,
-      answer: (query) => {
-        const graph = answerFromWorld(world, query);
-        return query.vault === undefined
-          ? { ...graph, vaults: [...graph.vaults, { id: 'person/alice', notes: 0 }] }
-          : graph;
-      },
-    }),
-    call: memory.call as never,
-  };
-  const router = renderApp(client, path);
-  return { memory, router, user: userEvent.setup() };
+  const held = vaults.length === 1 && size === 40 ? world : makeFixtureWorld(vaults, size);
+  const graph = graphClient({
+    session: { ...session, vaults: { read: [...vaults, 'person/alice'], write: ['org'] } },
+    answer: (query) => {
+      const answer = answerFromWorld(held, query);
+      return query.vault === undefined
+        ? { ...answer, vaults: [...answer.vaults, { id: 'person/alice', notes: 0 }] }
+        : answer;
+    },
+  });
+  const router = renderApp({ ...graph, call: memory.call }, path);
+  return { memory, router, user: userEvent.setup(), graphCalls: graph.graphCalls };
 }
 
 type Router = ReturnType<typeof open>['router'];
@@ -104,8 +102,12 @@ describe('the three notes of issue 564', () => {
         .map((c) => c.textContent)
         .filter((text) => /(cites it|it cites this|it points here)$/.test(text));
     expect(words().sort()).toEqual(['Outage reviewit cites this', 'spend_budgetit points here']);
-    // On to the source, and from it to the note that shares it.
-    await user.click(within(links).getByRole('button', { name: /Outage review/ }));
+    // On to the source, and from it to the note that shares it: the focus goes along.
+    within(links)
+      .getByRole('button', { name: /Outage review/ })
+      .focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: /^Outage review/, expanded: true })).toHaveFocus();
     const cited = screen.getByRole('list', { name: 'Connections of Outage review' });
     expect(within(cited).getAllByRole('button')).toHaveLength(2);
     expect(words().sort()).toEqual(['Client retriescites it', 'Gateway limitscites it']);
@@ -232,8 +234,11 @@ describe('what is said', () => {
     }));
     const { user } = open('/atlas?q=retry+budget', many);
     expect(await screen.findByText(/^Showing 12 of 20 matching notes/)).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Show more results' }));
+    screen.getByRole('button', { name: 'Show more results' }).focus();
+    await user.keyboard('{Enter}');
     expect(await screen.findByText(/^20 matching notes/)).toBeVisible();
+    // The button is gone with the last of them: the first one it added has the focus.
+    expect(row(/^M12 /)).toHaveFocus();
     expect(cards()).toHaveLength(20);
   });
 
@@ -246,11 +251,87 @@ describe('what is said', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('“main” is not a date');
     expect(memory.count('search')).toBe(0);
   });
+
+  it('when a filter left out all that was read, though there is more to read', async () => {
+    const notes = Array.from({ length: 251 }, (_, i): FakeNote => ({
+      path: `m/${String(i).padStart(3, '0')}.md`,
+      title: `M${i}`,
+      lines: [{ text: 'retry budget', provenance: i === 250 ? 'stated' : 'hunch' }],
+    }));
+    const { user } = open('/atlas?q=retry+budget&facets=prov%3Dstated', notes);
+    expect(await screen.findByText('No matches for “retry budget” so far.')).toBeVisible();
+    expect(screen.queryByText(/No notes match/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Look further' }));
+    expect(await screen.findByText(/^1 matching note for/)).toBeVisible();
+  });
+
+  it('when the filters hide every vault: a search must name one', async () => {
+    const { memory, router, user } = open('/atlas', threeHits(), ['org', 'team/pay']);
+    for (const name of ['org', 'team/pay', 'person/alice'])
+      await user.click(await screen.findByRole('checkbox', { name }));
+    await user.type(await field(), 'retry budget{Enter}');
+    expect(screen.getByRole('alert')).toHaveTextContent('Your filters hide every vault');
+    expect(memory.count('search')).toBe(0);
+    await user.type(await field(), ' vault:org{Enter}');
+    await expectThree();
+    expect(address(router)).toContain('vault%3Dorg');
+  });
+
+  it('nothing of a date that is none, on an address opened afresh', async () => {
+    const { graphCalls } = open('/atlas?q=budget&as_of=main');
+    expect(await screen.findByRole('alert')).toHaveTextContent('“main” is not a date');
+    expect(JSON.stringify(graphCalls)).not.toContain('main');
+  });
+});
+
+describe('choosing while more is on its way', () => {
+  it('reads nothing again, and loses nothing asked for', async () => {
+    const many = Array.from({ length: 20 }, (_, i): FakeNote => ({
+      path: `m/${i}.md`,
+      title: `M${i}`,
+      lines: [{ text: 'retry budget' }],
+    }));
+    const { memory, user } = open('/atlas?q=retry+budget', many);
+    await screen.findByText(/^Showing 12 of 20/);
+    const release: Array<() => void> = [];
+    memory.before = () =>
+      new Promise<void>((resolve) => {
+        release.push(resolve);
+      });
+    const asked = memory.calls.length;
+    const searches = memory.count('search');
+    await user.click(screen.getByRole('button', { name: 'Show more results' }));
+    await user.click(row(/^M3 /));
+    memory.before = () => undefined;
+    act(() => {
+      for (const go of release) go();
+    });
+    expect(await screen.findByText(/^20 matching notes/)).toBeVisible();
+    // Eight more notes, each read once with its links; the search is not asked again.
+    expect(memory.calls.length - asked).toBe(16);
+    expect(memory.count('search')).toBe(searches);
+  });
+});
+
+describe('the day', () => {
+  it('typed in the field goes to its own control, which Now then clears', async () => {
+    const { router, user } = open('/atlas?q=retry+budget');
+    await expectThree();
+    await user.type(await field(), ' as_of:2026-10-20{Enter}');
+    await screen.findByText(/^1 matching note for/);
+    expect(await field()).toHaveValue('retry budget');
+    await user.click(screen.getByRole('button', { name: 'Now' }));
+    await user.type(await field(), '{Enter}');
+    await expectThree();
+    expect(address(router)).toBe('/atlas?q=retry+budget');
+  });
 });
 
 describe('two searches at once', () => {
   it('show the later one, however late the earlier one answers', async () => {
-    const { memory, user } = open('/atlas');
+    const { memory, router, user } = open('/atlas');
+    // The older answer comes, though its call was called off.
+    memory.deaf = true;
     let release: () => void = () => undefined;
     memory.before = (tool, args) =>
       tool === 'search' && args['query'] === 'berth'
@@ -269,6 +350,12 @@ describe('two searches at once', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     await expectThree();
+    // Nor does it take the place of what Back returns to.
+    await act(() => router.navigate('/status'));
+    await screen.findByRole('heading', { name: 'Status', level: 1 });
+    memory.before = () => new Promise(() => undefined);
+    await act(() => router.navigate(-1));
+    await expectThree();
   });
 });
 
@@ -276,7 +363,7 @@ describe('a memory that changes', () => {
   it('is read again behind the results, which stay when that fails', async () => {
     const { memory } = open('/atlas?q=retry+budget');
     await expectThree();
-    memory.notes.push({ path: 'new.md', title: 'New rule', lines: [{ text: 'a retry budget' }] });
+    memory.add({ path: 'new.md', title: 'New rule', lines: [{ text: 'a retry budget' }] });
     act(() => {
       publishMemoryChange('look');
     });
@@ -335,5 +422,38 @@ describe('one vault that holds notes', () => {
     await act(() => router.navigate(-1));
     const back = await screen.findByRole('region', { name: 'Sources' });
     expect(await within(back).findByRole('list', { name: /^Notes that cite/ })).toBeVisible();
+    // Closed and gone back to on the same page, it opens again.
+    await user.click(await screen.findByRole('button', { name: /^Sources \(\d+\)$/ }));
+    expect(screen.queryByRole('region', { name: 'Sources' })).toBeNull();
+    await act(() => router.navigate(-1));
+    expect(await screen.findByRole('region', { name: 'Sources' })).toBeVisible();
+  });
+
+  it('too big to hold whole, is listed for the group in the address, Back included', async () => {
+    const { router, user, graphCalls } = open('/atlas', [], ['org'], 2600);
+    const listed = () => graphCalls.filter((q) => q.folder !== undefined).at(-1)?.folder;
+    const row = (name: string) =>
+      screen.findByRole('treeitem', { name: new RegExp(`^${name},`) }, { timeout: 4000 });
+    const [a = '', b = ''] = [
+      ...new Set(
+        makeFixtureWorld(['org'], 2600)
+          .vaults[0]?.notes.filter((n) => n.path.includes('/'))
+          .map((n) => n.path.split('/')[0] ?? ''),
+      ),
+    ];
+    await row(a);
+    await act(() => router.navigate(`/atlas?vault=org&folder=${a}`));
+    await waitFor(() => {
+      expect(listed()).toBe(a);
+    });
+    await user.click(await row(b));
+    await waitFor(() => {
+      expect(listed()).toBe(b);
+    });
+    await act(() => router.navigate(-1));
+    expect(address(router)).toBe(`/atlas?vault=org&folder=${a}`);
+    await waitFor(() => {
+      expect(listed()).toBe(a);
+    });
   });
 });

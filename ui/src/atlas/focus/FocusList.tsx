@@ -68,15 +68,35 @@ export function FocusList(props: FocusListProps) {
       window.clearTimeout(timer);
     };
   }, [returning]);
-  // Chosen on the map: its row is brought into view, without taking the focus.
+  // Chosen on the map: its row is brought into view, without taking the focus. Followed
+  // from another row: the button pressed is gone with that row, so the new one takes it.
+  const following = useRef(false);
   useEffect(() => {
     row.current?.scrollIntoView({ block: 'nearest' });
+    if (following.current) row.current?.focus();
+    following.current = false;
   }, [selected]);
+  const follow = (key: string) => {
+    following.current = true;
+    props.onSelect(key);
+  };
+  // "Show more" that has shown the last of them is gone too: the focus goes to the first
+  // result it added, or to the row it stood in.
+  const asked = useRef<{ matches: number | null } | null>(null);
+  useEffect(() => {
+    const from = asked.current;
+    if (from === null || props.growing) return;
+    asked.current = null;
+    if (document.activeElement !== document.body) return;
+    const rows = box.current?.querySelectorAll<HTMLElement>('[data-row="match"]');
+    (from.matches === null ? row.current : rows?.[from.matches])?.focus();
+  }, [answer, props.growing]);
 
   return (
     <div
       ref={box}
       data-testid="focus-list"
+      data-atlas-keys=""
       className="overflow-y-auto border-line bg-surface max-md:border-t md:w-88 md:shrink-0 md:border-r"
       onScroll={(event) => {
         onPlace({ list: event.currentTarget.scrollTop });
@@ -95,13 +115,26 @@ export function FocusList(props: FocusListProps) {
                 <Row
                   key={node.key}
                   {...props}
+                  onFollow={follow}
+                  onMore={(match) => {
+                    asked.current = { matches: null };
+                    props.onMore(match);
+                  }}
                   node={node}
                   button={node.key === selected ? row : undefined}
                 />
               ))}
             </ul>
             {kind === 'match' && (nodes.length < answer.matched || answer.moreMatches) ? (
-              <Button className="m-2" disabled={props.growing} onClick={props.onMoreMatches}>
+              <Button
+                className="m-2"
+                aria-disabled={props.growing}
+                onClick={() => {
+                  if (props.growing) return;
+                  asked.current = { matches: nodes.length };
+                  props.onMoreMatches();
+                }}
+              >
                 Show more results
               </Button>
             ) : null}
@@ -121,8 +154,13 @@ function Row({
   selected,
   growing,
   onSelect,
+  onFollow,
   onMore,
-}: FocusListProps & { node: FocusNode; button: RefObject<HTMLButtonElement | null> | undefined }) {
+}: FocusListProps & {
+  node: FocusNode;
+  button: RefObject<HTMLButtonElement | null> | undefined;
+  onFollow: (key: string) => void;
+}) {
   const open = node.key === selected;
   const connections = connectionsOf(answer, node.key);
   const rest = answer.rest[node.key];
@@ -134,6 +172,7 @@ function Row({
         ref={button}
         type="button"
         aria-expanded={open}
+        data-row={node.kind}
         onClick={() => {
           onSelect(open ? null : node.key);
         }}
@@ -156,7 +195,7 @@ function Row({
             <span className={`block text-sm ${open ? '' : 'text-fg-muted'}`}>
               {connections.length === 0
                 ? rest
-                  ? restWord(rest)
+                  ? `None shown, ${restWord(rest)}`
                   : 'No connections'
                 : node.kind === 'match'
                   ? summary(cites, code, connections.length - cites - code)
@@ -183,7 +222,7 @@ function Row({
                   <button
                     type="button"
                     onClick={() => {
-                      onSelect(other.key);
+                      onFollow(other.key);
                     }}
                     className="flex min-h-7 w-full items-start gap-2 rounded-md px-2 py-1 text-left text-md text-fg hover:bg-surface-2"
                   >
@@ -209,12 +248,12 @@ function Row({
               ))}
             </ul>
           ) : null}
-          {rest && rest.count > 0 ? (
+          {rest ? (
             <Button
               className="self-start"
-              disabled={growing}
+              aria-disabled={growing}
               onClick={() => {
-                onMore(node.key);
+                if (!growing) onMore(node.key);
               }}
             >
               Show {restWord(rest)}

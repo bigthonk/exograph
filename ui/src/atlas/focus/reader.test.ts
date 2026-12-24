@@ -4,7 +4,7 @@ import { ApiError } from '../../api/client';
 import { EMPTY_STATE, type SearchState } from '../../search/grammar';
 import { CONTEXT_CAP, FocusReader, HITS_STEP, IN_FLIGHT, OWN_CAP, type Wanted } from './reader';
 import { FakeMemory, anchorOf, threeHits, type FakeNote } from './testing';
-import { connectionsOf, countLine } from './words';
+import { connectionsOf, countLine, restWord } from './words';
 
 const FIRST: Wanted = { hits: HITS_STEP, more: {} };
 const asked = (over: Partial<SearchState> = {}): SearchState => ({
@@ -78,7 +78,7 @@ describe('what is beside the matches', () => {
     const answer = await load();
     const key = memory.key('Hub');
     expect(titles(answer, 'context')).toHaveLength(OWN_CAP);
-    expect(answer.rest[key]).toEqual({ count: 20 - OWN_CAP, exact: true });
+    expect(answer.rest[key]).toEqual({ count: 20 - OWN_CAP, exact: true, more: false });
     const before = memory.count('read');
     const more = await load({ hits: HITS_STEP, more: { [key]: 6 } });
     expect(titles(more, 'context')).toHaveLength(OWN_CAP + 6);
@@ -241,6 +241,139 @@ describe('more results than fit', () => {
     const answer = await load({ hits: 60, more: {} });
     expect(titles(answer, 'match')).toHaveLength(60);
     expect(new Set(answer.nodes.map((n) => n.key)).size).toBe(answer.nodes.length);
+  });
+});
+
+describe('what was found in review', () => {
+  it('shows evidence more than twelve notes share, when asked for more', async () => {
+    const logs = Array.from({ length: 13 }, (_, i) => `Log ${i}`);
+    const memory = new FakeMemory([
+      { path: 'a.md', title: 'A', lines: [{ text: 'retry budget', cites: logs }] },
+      { path: 'b.md', title: 'B', lines: [{ text: 'retry budget', cites: logs }] },
+      ...logs.map((title, i): FakeNote => ({ path: `sources/${i}.md`, title, lines: [] })),
+    ]);
+    const load = reading(memory);
+    const first = await load();
+    expect(titles(first, 'source')).toHaveLength(12);
+    expect(first.rest[memory.key('A')]?.count).toBe(1);
+    const more = await load({ hits: HITS_STEP, more: { [memory.key('A')]: 6 } });
+    expect(titles(more, 'source')).toHaveLength(13);
+    expect(more.rest).toEqual({});
+  });
+
+  it('adds to one match without taking from the others', async () => {
+    const memory = new FakeMemory(
+      [0, 1, 2, 3].flatMap((i): FakeNote[] => [
+        { path: `m${i}.md`, title: `Match ${i}`, lines: [{ text: 'retry budget' }] },
+        ...Array.from({ length: i === 0 ? 9 : 3 }, (_, j): FakeNote => ({
+          path: `c${i}-${j}.md`,
+          title: `C${i}-${j}`,
+          lines: [{ text: 'x' }],
+          relations: [['uses', `Match ${i}`]],
+        })),
+      ]),
+    );
+    const load = reading(memory);
+    const first = await load();
+    expect(titles(first, 'context')).toHaveLength(12);
+    const more = await load({ hits: HITS_STEP, more: { [memory.key('Match 0')]: 6 } });
+    expect(titles(more, 'context')).toHaveLength(18);
+    expect(more.nodes.slice(0, first.nodes.length)).toEqual(first.nodes);
+  });
+
+  it('reads on past the links the server lists at first, and says there are more', async () => {
+    const memory = new FakeMemory(hub(300));
+    const load = reading(memory);
+    const key = memory.key('Hub');
+    const first = await load();
+    expect(first.rest[key]).toEqual({ count: 197, exact: true, more: true });
+    expect(restWord(first.rest[key] ?? { count: 0, exact: true, more: false })).toBe(
+      '197 or more connections',
+    );
+    const all = await load({ hits: HITS_STEP, more: { [key]: 297 } });
+    expect(titles(all, 'context')).toHaveLength(300);
+    expect(all.rest).toEqual({});
+  });
+
+  it('forgets what it read when the listing starts again: a vault may be closed since', async () => {
+    const memory = new FakeMemory([
+      {
+        path: 'a.md',
+        title: 'A',
+        lines: [{ text: 'retry budget', cites: ['Pay log'] }],
+      },
+      { vault: 'team/pay', path: 'sources/pay.md', title: 'Pay log', lines: [] },
+      ...Array.from({ length: 80 }, (_, i): FakeNote => ({
+        path: `m/${i}.md`,
+        title: `M${i}`,
+        lines: [{ text: 'retry budget' }],
+      })),
+    ]);
+    const load = reading(memory);
+    expect(titles(await load(), 'source')).toEqual(['Pay log']);
+    memory.closed.add('team/pay');
+    let refused = 0;
+    memory.before = (_tool, args) => {
+      if (args['cursor'] && refused++ === 0) throw new ApiError(410, 'cursor_expired', 'moved');
+    };
+    const after = await load({ hits: 60, more: {} });
+    expect(titles(after, 'match')).toHaveLength(60);
+    expect(titles(after, 'source')).toEqual([]);
+    expect(JSON.stringify(after)).not.toContain('pay');
+  });
+
+  it('gives the place of a match deleted since to the next one', async () => {
+    const memory = new FakeMemory(threeHits());
+    memory.before = (tool) => {
+      if (tool === 'read' && memory.notes.some((n) => n.title === 'Gateway limits'))
+        memory.remove('Gateway limits');
+    };
+    const answer = await reading(memory)({ hits: 2, more: {} });
+    expect(titles(answer, 'match')).toEqual(['Client retries', 'Batch import rules']);
+    expect(answer.matched).toBe(2);
+    expect(answer.failed).toBeNull();
+  });
+
+  it('shows no evidence of a line the filters hide', async () => {
+    const notes = (provenance: 'stated' | 'inferred'): FakeNote[] => [
+      {
+        path: 'a.md',
+        title: 'A',
+        lines: [
+          { text: 'retry budget' },
+          { text: 'other', cites: ['Log'], anchors: [anchorOf('spend')], provenance },
+        ],
+      },
+      { path: 'sources/log.md', title: 'Log', lines: [] },
+    ];
+    const hidden = await reading(new FakeMemory(notes('inferred')), { prov: ['stated'] })();
+    expect(hidden.nodes.map((n) => n.title)).toEqual(['A']);
+    expect(hidden.rest).toEqual({});
+    const stated = await reading(new FakeMemory(notes('stated')), { prov: ['stated'] })();
+    expect(stated.nodes.map((n) => n.title)).toEqual(['A', 'Log', 'spend']);
+  });
+
+  it('does not take a link that names no line to have held on a past day', async () => {
+    const memory = new FakeMemory([
+      {
+        path: 'a.md',
+        title: 'A',
+        lines: [
+          { text: 'retry budget', from: '2026-01-01' },
+          {
+            text: 'later',
+            from: '2026-06-01',
+            cites: ['Log'],
+            anchors: [anchorOf('late')],
+            unnamed: true,
+          },
+        ],
+      },
+      { path: 'sources/log.md', title: 'Log', lines: [] },
+    ]);
+    const then = await reading(memory, {}, '2026-03-01')();
+    expect(then.nodes.map((n) => n.title)).toEqual(['A']);
+    expect((await reading(memory)()).nodes).toHaveLength(3);
   });
 });
 

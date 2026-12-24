@@ -1,6 +1,6 @@
 // The words the map and the list share, so both say the same of a node and an edge.
 
-import type { FocusAnswer, FocusEdge, FocusNode, NodeKind } from './reader';
+import type { FocusAnswer, FocusEdge, FocusNode, NodeKind, Rest } from './reader';
 
 export const KIND_WORD: Record<NodeKind, string> = {
   match: 'Match',
@@ -59,9 +59,13 @@ export function countLine(answer: FocusAnswer): string {
   return `${total} matching ${one ? 'note' : 'notes'}`;
 }
 
-/** "4 more connections", or "up to 4 more" where the filters or the day may leave some out. */
-export function restWord(rest: { count: number; exact: boolean }): string {
-  if (rest.count === 0) return 'More connections than the server lists';
-  const n = rest.count.toLocaleString();
-  return `${rest.exact ? '' : 'up to '}${n} more ${rest.count === 1 ? 'connection' : 'connections'}`;
+/**
+ * "4 more connections"; "up to 4 more" where the filters or the day may leave some out;
+ * "4 or more" where the server has not listed them all.
+ */
+export function restWord({ count, exact, more }: Rest): string {
+  if (count === 0 || (more && !exact)) return 'more connections';
+  const n = count.toLocaleString();
+  if (more) return `${n} or more connections`;
+  return `${exact ? '' : 'up to '}${n} more ${count === 1 ? 'connection' : 'connections'}`;
 }

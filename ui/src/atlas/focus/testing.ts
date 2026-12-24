@@ -17,6 +17,8 @@ import { noteKey } from '../layout';
 
 export interface FakeLine {
   text: string;
+  /** The server names no line for what this one carries. */
+  unnamed?: boolean;
   /** Titles of the notes it cites, and its code anchors. */
   cites?: string[];
   anchors?: string[];
@@ -46,10 +48,26 @@ export class FakeMemory {
   private running = 0;
   /** Asked before each answer: a rejection is the call's failure, a promise its delay. */
   before: (tool: ToolName, args: Record<string, unknown>) => Promise<void> | void = () => undefined;
+  /** Answers even a call that was called off, as a transport may. */
+  deaf = false;
+  /** Vaults the caller may no longer read. */
+  readonly closed = new Set<string>();
   /** Added to every search answer. */
   extra: Record<string, unknown> = {};
 
-  constructor(public notes: FakeNote[]) {}
+  constructor(private readonly all: FakeNote[]) {}
+
+  get notes(): FakeNote[] {
+    return this.all.filter((n) => !this.closed.has(n.vault ?? 'org'));
+  }
+
+  add(note: FakeNote) {
+    this.all.push(note);
+  }
+
+  remove(title: string) {
+    this.all.splice(this.all.indexOf(this.byTitle(title)), 1);
+  }
 
   key(title: string): string {
     const note = this.byTitle(title);
@@ -106,19 +124,21 @@ export class FakeMemory {
   private links(): Link[] {
     return this.notes.flatMap((note) => [
       ...note.lines.flatMap((line, i): Link[] => [
-        ...(line.cites ?? []).map((title): Link => ({
-          kind: 'relation',
-          name: 'src',
-          depth: 1,
-          from: this.loc(note, i),
-          to: this.loc(this.byTitle(title)),
-        })),
+        ...(line.cites ?? [])
+          .filter((title) => this.notes.some((n) => n.title === title))
+          .map((title): Link => ({
+            kind: 'relation',
+            name: 'src',
+            depth: 1,
+            from: this.loc(note, line.unnamed ? undefined : i),
+            to: this.loc(this.byTitle(title)),
+          })),
         ...(line.anchors ?? []).map((anchor): Link => {
           const symbol = /#(\w+)@/.exec(anchor)?.[1] ?? '';
           return {
             kind: 'anchor',
             depth: 1,
-            from: this.loc(note, i),
+            from: this.loc(note, line.unnamed ? undefined : i),
             to: {
               repo: 'example.test/shop',
               path: `src/${symbol}.rs`,
@@ -187,10 +207,16 @@ export class FakeMemory {
     if (tool === 'search') return this.search(args as SearchArgs);
     if (tool === 'read') return this.read(args as ReadArgs);
     if (tool === 'links') {
-      const { vault, note, limit = 20 } = args as LinksArgs;
+      const { vault, note, limit = 20, cursor } = args as LinksArgs;
       const at = (end: Link['from']) => 'note' in end && end.note === note && end.vault === vault;
       const edges = this.links().filter((l) => at(l.from) || at(l.to));
-      return { edges: edges.slice(0, limit), more: edges.length > limit };
+      const start = Number(cursor ?? 0);
+      const more = edges.length > start + limit;
+      return {
+        edges: edges.slice(start, start + limit),
+        more,
+        ...(more ? { cursor: String(start + limit) } : {}),
+      };
     }
     throw new Error(`no answer for ${tool}`);
   }
@@ -206,7 +232,7 @@ export class FakeMemory {
     try {
       await this.before(tool, args as Record<string, unknown>);
       await Promise.resolve();
-      if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      if (options?.signal?.aborted && !this.deaf) throw new DOMException('Aborted', 'AbortError');
       return this.answer(tool, args) as never;
     } finally {
       this.running -= 1;

@@ -72,7 +72,8 @@ function authorPasses(line: ObsLine, want: SearchState['author']): boolean {
   return true;
 }
 
-function linePasses(line: ObsLine, state: SearchState): boolean {
+/** Whether the facets let one line through. */
+export function linePasses(line: ObsLine, state: SearchState): boolean {
   if (state.cat.length > 0 && !state.cat.includes(line.category)) return false;
   if (!authorPasses(line, state.author)) return false;
   const date = line.date ?? line.written;
@@ -85,7 +86,7 @@ function linePasses(line: ObsLine, state: SearchState): boolean {
 }
 
 /** Whether any facet looks at a note's lines, and not only at where the note is. */
-function asksOfLines(state: SearchState): boolean {
+export function asksOfLines(state: SearchState): boolean {
   return (
     state.cat.length > 0 ||
     Object.keys(state.author).length > 0 ||

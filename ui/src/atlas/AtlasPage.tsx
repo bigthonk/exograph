@@ -143,8 +143,10 @@ function AtlasSession({ restored }: { restored: Restored | null }) {
     [location.search],
   );
   const source = useMemo(() => sourceFor(api), [api]);
-  const { store, snapshot } = useAtlasStore(source, session.vaults.read, loc.asOf);
   const request = useMemo(() => requestOf(loc), [loc]);
+  // The results refuse a date that is none, so nothing is asked on it.
+  const badDay = request !== null && loc.asOf !== null && asOfDay(loc.asOf) === null;
+  const { store, snapshot } = useAtlasStore(source, session.vaults.read, badDay ? null : loc.asOf);
   // Whether the other of the two was here before: the field keeps the focus then, and
   // the overview comes back as it was left.
   const [seen, setSeen] = useState({ focused: request !== null, swapped: false });
@@ -396,14 +398,21 @@ function LiveAtlas({
   );
   // The focused vault (the selection's) is always loaded, and loaded again if dropped.
   const focusedListing = focusedVault ? snapshot.vaults.get(focusedVault)?.folder : undefined;
+  // A vault too big to hold whole is listed for one folder: the filter's, else the group
+  // the address names, so Back and a link list the group they show.
+  const listedFolder =
+    filters.folder ??
+    (only !== null && loc.vault === only && loc.folder && (counts.get(only) ?? 0) > MEMORY_CAP
+      ? loc.folder
+      : null);
   useEffect(() => {
     if (!focusedVault) return;
     // Follow the committed address. A pin can target an already loaded
     // whole-vault listing that stopped short of the requested folder.
-    if (focusedListing == null && filters.folder && (counts.get(focusedVault) ?? 0) > MEMORY_CAP)
-      store.loadFolder(focusedVault, filters.folder, keep);
+    if (focusedListing == null && listedFolder && (counts.get(focusedVault) ?? 0) > MEMORY_CAP)
+      store.loadFolder(focusedVault, listedFolder, keep);
     else store.ensureVault(focusedVault, keep);
-  }, [focusedVault, focusedListing, filters.folder, counts, store, keep]);
+  }, [focusedVault, focusedListing, listedFolder, counts, store, keep]);
   useEffect(() => {
     // A neighbourhood can survive clearing its note. Only that detached
     // centre needs a separate load, and only while opening this entry.
@@ -434,10 +443,10 @@ function LiveAtlas({
   useEffect(() => {
     for (const [id, state] of snapshot.vaults) {
       if (state.folder === null) continue;
-      const wanted = id === focusedVault && filters.folder ? filters.folder : null;
+      const wanted = id === focusedVault && listedFolder ? listedFolder : null;
       if (state.folder !== wanted) store.loadFolder(id, wanted, keep);
     }
-  }, [snapshot.vaults, focusedVault, filters.folder, store, keep]);
+  }, [snapshot.vaults, focusedVault, listedFolder, store, keep]);
 
   // A note named in the address: expand its branch and bring it into view once loaded.
   const revealed = useRef<string | null>(kept?.camera ? selectedKey : null);
@@ -639,6 +648,12 @@ function LiveAtlas({
       : null;
   const chosenSource = sources.find((entry) => entry.key === sourceKey) ?? null;
   const [sourcesOpen, setSourcesOpen] = useState(loc.source !== null && loc.note === null);
+  // Back to an address that names a source: the panel that shows it opens with it.
+  const [seenSource, setSeenSource] = useState(sourceKey);
+  if (seenSource !== sourceKey) {
+    setSeenSource(sourceKey);
+    if (sourceKey !== null && navigationType === NavigationType.Pop) setSourcesOpen(true);
+  }
   const sourcesButton = useRef<HTMLButtonElement>(null);
 
   // Atlas keys fire only while the tree or the toolbar has focus (spec 6).
@@ -1024,19 +1039,19 @@ function LiveAtlas({
   // it in the address) and listed for that folder, as picking it in Filters does.
   const loadFolder = (row: TreeRow) => {
     if (row.folder === undefined || row.folder === '') return;
+    if (row.vault === only) {
+      focusFolder(row.vault, row.folder);
+      return;
+    }
     store.loadFolder(row.vault, row.folder, [...keep, row.vault]);
     setChosen({ filters: { ...filters, folder: row.folder }, vault: row.vault });
   };
 
-  // A folder in view: its notes show, and one the memory cap left out is listed.
+  // A folder in view: its notes show, and a big vault is listed for it (above). A filter
+  // on another folder would show it empty, so it is let go.
   const focusFolder = (vault: string, folder: string) => {
-    if (focusedState && (focusedState.partial || focusedState.folder !== null)) {
-      const next = folder === '' ? null : folder;
-      if (focusedState.folder !== next) {
-        store.loadFolder(vault, next, [...keep, vault]);
-        setChosen({ filters: { ...filters, folder: next }, vault });
-      }
-    }
+    if (filters.folder !== null && filters.folder !== folder)
+      setFilters({ ...filters, folder: null });
     setExpanded((open) => new Set([...open, ...pathTo(vault, folder)]));
     setFocusId(folder === '' ? vaultRowId(vault) : folderRowId(vault, folder));
     update({ vault, folder, note: null, line: null });
@@ -1276,7 +1291,13 @@ function LiveAtlas({
         data-atlas-held={snapshot.held}
         className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm"
       >
-        <SearchBar state={facets.state} field={field} onSearch={onSearch} onClear={null} />
+        <SearchBar
+          state={facets.state}
+          field={field}
+          hidden={facets.hidden}
+          onSearch={onSearch}
+          onClear={null}
+        />
         <AsOfBanner asOf={asOf} resolved={resolved} />
         <div role="status" aria-label="Linked note">
           {missing && announceAt === loc ? (
