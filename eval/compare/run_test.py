@@ -7,6 +7,11 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run  # noqa: E402
+# CI runs this file by name; the checks of issue #570 come with it.
+from expansion_test import *  # noqa: E402,F401,F403
+from test_system_mem0 import Mem0Test  # noqa: E402,F401
+from test_system_openmemory import Adapter, Prerequisites, RealServer, Scoring, Seeding  # noqa: E402,F401
+from test_system_zep import ZepTest  # noqa: E402,F401
 import systems  # noqa: E402
 import retirement  # noqa: E402
 import trials  # noqa: E402
@@ -306,13 +311,14 @@ class SessionStartup(unittest.TestCase):
     def test_run_keeps_prior_answers_after_startup_error(self):
         from pathlib import Path
         questions, _ = retirement.dataset(2)
-        system = Mock()
+        system, described = (Mock(spec=["tools", "call", "close"], **{"tools.return_value": []}) for _ in range(2))
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "questions.json").write_text(json.dumps({"questions": questions[:2]}))
             first = dict(text="", stop="end_turn", tool_calls=0, input_tokens=1, cached_tokens=0,
                          cache_write_tokens=1, output_tokens=1, seconds=1)
             with patch.object(sys, "argv", ["run.py", tmp, "test"]), redirect_stdout(io.StringIO()), \
-                    patch.dict(run.SYSTEMS, test=Mock(side_effect=[system, RuntimeError("startup")])), \
+                    patch.dict(run.SYSTEMS, test=Mock(side_effect=[described, system, RuntimeError("startup")])), \
+                    patch.object(run.agent, "_key", return_value="offline"), \
                     patch.object(run.agent, "run", return_value=first):
                 run.main()
             rows = json.loads((Path(tmp) / "results/test.json").read_text())["rows"]

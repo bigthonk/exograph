@@ -62,6 +62,7 @@ import argparse, json, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import gitenv  # noqa: F401 (git without the user's variables and configuration)
 from systems import McpStdio
 
 EMAIL = "%s@larkspur.example"

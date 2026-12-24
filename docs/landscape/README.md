@@ -54,6 +54,7 @@ second fails, the default is to narrow to the classes where the gap is smallest.
 | `watchlist.md` | One row per tool: what it is, licence, last release, whether it is maintained, why it is tracked |
 | `tools/<name>.md` | One page per tool: what its own material documents, with links and the date read, and its scores |
 | `matrix.md` | Every tool side by side: versions, how each was run, and the scores |
+| `eligibility.md` | The candidates for the next comparison: who can be run, at what version and cost, and who cannot and why. Written from `eval/compare/candidates.json` |
 | `hands-on.md` | How each tool is driven, the test plan, and the first scored run |
 | `reviews/YYYY-MM.md` | The dated review: what changed, what to borrow, where we stay different, and the recommendation |
 | `eval/compare/` (repository root) | The adapters, seeders and result files of the other tools on the same corpus and questions as ours |
