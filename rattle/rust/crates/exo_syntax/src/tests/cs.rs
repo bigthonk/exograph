@@ -67,22 +67,50 @@ fn the_reference_fixture() {
 #[test]
 fn syntax_errors_keep_what_was_read() {
     let cases = [
-        ("class Ok { void M() {} }\nclass Broken { void N( {\n", "Ok.M"),
-        ("class Ok { int a; }\nclass B { string s = \"never closed\n  void After() {} }\n", "Ok.a"),
-        ("class Ok { void M() {} }\n/* never closed\nclass Lost {}\n", "Ok.M"),
-        ("class Ok { void M() {} }\n}}}\n)\n]\nclass After { int x; }\n", "After.x"),
-        ("class Ok { void M() { var t = \"\"\"\n never closed\n", "Ok.M"),
+        (
+            "class Ok { void M() {} }\nclass Broken { void N( {\n",
+            "Ok.M",
+        ),
+        (
+            "class Ok { int a; }\nclass B { string s = \"never closed\n  void After() {} }\n",
+            "Ok.a",
+        ),
+        (
+            "class Ok { void M() {} }\n/* never closed\nclass Lost {}\n",
+            "Ok.M",
+        ),
+        (
+            "class Ok { void M() {} }\n}}}\n)\n]\nclass After { int x; }\n",
+            "After.x",
+        ),
+        (
+            "class Ok { void M() { var t = \"\"\"\n never closed\n",
+            "Ok.M",
+        ),
         ("class Ok { void M() { var t = $\"{a + \n", "Ok.M"),
-        ("class Ok { List<Dictionary<string, x; void M() {} }\n", "Ok.M"),
-        ("class Ok { void M() {} }\n#if A\nclass P {\n#else\nclass Q {\n#endif\n}\n", "Ok.M"),
-        ("namespace N;\nclass Ok { void M(bool async) { Use(async); } }\n", "N.Ok.M"),
+        (
+            "class Ok { List<Dictionary<string, x; void M() {} }\n",
+            "Ok.M",
+        ),
+        (
+            "class Ok { void M() {} }\n#if A\nclass P {\n#else\nclass Q {\n#endif\n}\n",
+            "Ok.M",
+        ),
+        (
+            "namespace N;\nclass Ok { void M(bool async) { Use(async); } }\n",
+            "N.Ok.M",
+        ),
     ];
     for (source, kept) in cases {
         let x = match checked("c_sharp", source, source.as_bytes()) {
             Some(x) => x,
             None => panic!("{source}: no rows"),
         };
-        assert!(x.syms.iter().any(|s| s.qname == kept), "{source}: {:?}", syms(&x));
+        assert!(
+            x.syms.iter().any(|s| s.qname == kept),
+            "{source}: {:?}",
+            syms(&x)
+        );
     }
 }
 
@@ -90,7 +118,33 @@ fn syntax_errors_keep_what_was_read() {
 /// more than their length.
 #[test]
 fn deep_nesting_and_long_lists_are_bounded() {
-    for open in ["(", "[", "{", "new A<", "List<", "(Foo) (", "a.b(", "x => {", "new { A = ", "class A { class B {", "[A(", "o is { P: ", "o switch { ", "if (x) {", "A<B<", "(A, ", "$\"{", "$\"{$\"", "delegate*<", "new A<B>(", "(T)a.B<C>(", "namespace N {", "#if A\n", "x ? ", "a?."] {
+    for open in [
+        "(",
+        "[",
+        "{",
+        "new A<",
+        "List<",
+        "(Foo) (",
+        "a.b(",
+        "x => {",
+        "new { A = ",
+        "class A { class B {",
+        "[A(",
+        "o is { P: ",
+        "o switch { ",
+        "if (x) {",
+        "A<B<",
+        "(A, ",
+        "$\"{",
+        "$\"{$\"",
+        "delegate*<",
+        "new A<B>(",
+        "(T)a.B<C>(",
+        "namespace N {",
+        "#if A\n",
+        "x ? ",
+        "a?.",
+    ] {
         let mut deep = String::from("class C { void M() { object v = ");
         for round in 0..3000 {
             deep.push_str(open);

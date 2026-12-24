@@ -56,8 +56,15 @@ impl GitDir {
         std::fs::create_dir_all(dir.join("objects")).unwrap();
         std::fs::create_dir_all(dir.join("refs/heads")).unwrap();
         std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
-        std::fs::write(dir.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = true\n").unwrap();
-        GitDir { dir: dir.to_path_buf(), clock: 1_700_000_000 }
+        std::fs::write(
+            dir.join("config"),
+            "[core]\n\trepositoryformatversion = 0\n\tbare = true\n",
+        )
+        .unwrap();
+        GitDir {
+            dir: dir.to_path_buf(),
+            clock: 1_700_000_000,
+        }
     }
 
     fn object(&self, kind: Kind, body: &[u8]) -> Oid {
@@ -124,14 +131,23 @@ impl GitDir {
     }
 
     /// A commit of `files` on `parents`, a minute after the last one.
-    pub fn commit(&mut self, files: &[(&str, &[u8])], parents: &[Oid], author: &str, message: &str) -> Oid {
+    pub fn commit(
+        &mut self,
+        files: &[(&str, &[u8])],
+        parents: &[Oid],
+        author: &str,
+        message: &str,
+    ) -> Oid {
         let tree = self.tree(files);
         self.clock += 60;
         let mut body = format!("tree {}\n", tree.to_hex());
         for parent in parents {
             body.push_str(&format!("parent {}\n", parent.to_hex()));
         }
-        body.push_str(&format!("author {author} {} +0000\ncommitter {author} {} +0000\n\n{message}\n", self.clock, self.clock));
+        body.push_str(&format!(
+            "author {author} {} +0000\ncommitter {author} {} +0000\n\n{message}\n",
+            self.clock, self.clock
+        ));
         self.object(Kind::Commit, body.as_bytes())
     }
 
@@ -186,15 +202,31 @@ pub fn root(what: &str) -> TestRoot {
     std::fs::write(dir.join("exograph.toml"), CONFIG).unwrap();
     let mut git = GitDir::create(&dir.join("mirrors/example.test/acme/tiny.git"));
     let alex = "Alex Example <alex@example.test>";
-    let first = git.commit(&[("src/lib.rs", LIB_V1.as_bytes()), ("README.md", b"# tiny\n")], &[], alex, "Start");
+    let first = git.commit(
+        &[
+            ("src/lib.rs", LIB_V1.as_bytes()),
+            ("README.md", b"# tiny\n"),
+        ],
+        &[],
+        alex,
+        "Start",
+    );
     let main = git.commit(
-        &[("src/lib.rs", LIB_V2.as_bytes()), ("README.md", b"# tiny\n"), ("bin/blob.bin", &[0u8, 159, 146, 150])],
+        &[
+            ("src/lib.rs", LIB_V2.as_bytes()),
+            ("README.md", b"# tiny\n"),
+            ("bin/blob.bin", &[0u8, 159, 146, 150]),
+        ],
         &[first],
         alex,
         "Add twice\n\nIt calls add.",
     );
     let feature = git.commit(
-        &[("src/lib.rs", LIB_V2.as_bytes()), ("README.md", b"# tiny\n"), ("tools/tool.py", TOOL_PY.as_bytes())],
+        &[
+            ("src/lib.rs", LIB_V2.as_bytes()),
+            ("README.md", b"# tiny\n"),
+            ("tools/tool.py", TOOL_PY.as_bytes()),
+        ],
         &[main],
         "Blake Example <blake@example.test>",
         "Add a tool",
@@ -204,5 +236,11 @@ pub fn root(what: &str) -> TestRoot {
     let vault = dir.join("vaults/person/alex/decisions");
     std::fs::create_dir_all(&vault).unwrap();
     std::fs::write(vault.join("ledger.md"), NOTE).unwrap();
-    TestRoot { dir, git, first, main, feature }
+    TestRoot {
+        dir,
+        git,
+        first,
+        main,
+        feature,
+    }
 }

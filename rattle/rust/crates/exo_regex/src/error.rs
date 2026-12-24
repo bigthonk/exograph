@@ -180,9 +180,7 @@ fn kind_message(kind: &ErrorKind) -> String {
         ErrorKind::GroupUnclosed => "unclosed group",
         ErrorKind::GroupUnopened => "unopened group",
         ErrorKind::NestLimitExceeded(limit) => {
-            return format!(
-                "exceed the maximum number of nested parentheses/brackets ({limit})"
-            );
+            return format!("exceed the maximum number of nested parentheses/brackets ({limit})");
         }
         ErrorKind::RepetitionCountInvalid => {
             "invalid repetition count range, the start must be <= the end"
@@ -320,7 +318,11 @@ impl fmt::Display for Error {
                 ));
             }
         }
-        let padding = if number_width == 0 { 4 } else { 2 + number_width };
+        let padding = if number_width == 0 {
+            4
+        } else {
+            2 + number_width
+        };
         let mut notated = String::new();
         for (index, line) in lines.iter().enumerate() {
             if number_width > 0 {

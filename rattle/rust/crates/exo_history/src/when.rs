@@ -219,7 +219,10 @@ mod tests {
         assert_eq!(format_rfc3339(1_796_076_845), "2026-11-30T22:14:05Z");
         assert_eq!(format_rfc3339(-1), "1969-12-31T23:59:59Z");
         assert_eq!(parse_rfc3339("2026-11-30T22:14:05Z"), Some(1_796_076_845));
-        assert_eq!(parse_rfc3339("2026-11-30T23:14:05.25+01:00"), Some(1_796_076_845));
+        assert_eq!(
+            parse_rfc3339("2026-11-30T23:14:05.25+01:00"),
+            Some(1_796_076_845)
+        );
         assert_eq!(parse_rfc3339("2026-02-30T00:00:00Z"), None);
         assert_eq!(parse_rfc3339("2026-11-30"), None);
         assert_eq!(parse_rfc3339("2026-11-30T22:14:05"), None);
@@ -233,9 +236,15 @@ mod tests {
         assert_eq!(WhenDate::parse("2026-02-30"), None);
         assert_eq!(WhenDate::parse("main"), None);
         assert_eq!(WhenDate::parse("deadbeef12"), None);
-        assert_eq!(WhenDate::parse("1970-01-01T00:00:10Z"), Some(WhenDate::Time(10)));
+        assert_eq!(
+            WhenDate::parse("1970-01-01T00:00:10Z"),
+            Some(WhenDate::Time(10))
+        );
         let day = WhenDate::Date(1);
-        assert_eq!((day.lower_unix(), day.upper_unix()), (86_400, 2 * 86_400 - 1));
+        assert_eq!(
+            (day.lower_unix(), day.upper_unix()),
+            (86_400, 2 * 86_400 - 1)
+        );
         let time = WhenDate::Time(10);
         assert_eq!((time.lower_unix(), time.upper_unix()), (10, 10));
     }
@@ -245,7 +254,10 @@ mod tests {
         assert_eq!(month_key(0), "1970-01");
         assert_eq!(month_key(-1), "1969-12");
         assert_eq!(month_key(1_797_567_602), "2026-12");
-        assert_eq!(month_key(i64::MIN), "0000-01".replace("01", &month_key(i64::MIN)[5..]));
+        assert_eq!(
+            month_key(i64::MIN),
+            "0000-01".replace("01", &month_key(i64::MIN)[5..])
+        );
         assert_eq!(&month_key(i64::MAX)[..4], "9999");
     }
 }

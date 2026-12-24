@@ -48,7 +48,11 @@ fn holds(ids: &[u64], id: u64) -> bool {
 ///
 /// A content is a function of its id, so a document that is present is never read
 /// again.
-pub fn text_batch<B: BlobSource>(present: &[u64], inputs: &Inputs, source: &mut B) -> (Batch, BuildStats) {
+pub fn text_batch<B: BlobSource>(
+    present: &[u64],
+    inputs: &Inputs,
+    source: &mut B,
+) -> (Batch, BuildStats) {
     let mut batch = Batch::new();
     let mut stats = BuildStats::default();
     let mut wanted: Vec<u64> = Vec::with_capacity(inputs.oids.len());
@@ -74,7 +78,9 @@ pub fn text_batch<B: BlobSource>(present: &[u64], inputs: &Inputs, source: &mut 
                 stats.added += 1;
                 stats.bytes += bytes.len() as u64;
             }
-            Err(_) => stats.failed.push((*oid, String::from("the content is not UTF-8"))),
+            Err(_) => stats
+                .failed
+                .push((*oid, String::from("the content is not UTF-8"))),
         }
     }
     // `oids` ascend and `blob_id` is their first eight bytes, so `wanted` ascends too;

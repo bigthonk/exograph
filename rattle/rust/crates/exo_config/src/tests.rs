@@ -145,7 +145,11 @@ fn the_reference_cases() {
             assert_eq!(toml_answer(&doc), unescape(rest), "TOML layer on {doc:?}");
             toml_cases += 1;
         } else if let Some(rest) = line.strip_prefix("C ") {
-            assert_eq!(config_answer(&doc), unescape(rest), "typed layer on {doc:?}");
+            assert_eq!(
+                config_answer(&doc),
+                unescape(rest),
+                "typed layer on {doc:?}"
+            );
             config_cases += 1;
         } else {
             panic!("bad line {line:?}");
@@ -201,11 +205,17 @@ fn hostile_input_is_refused_or_read() {
 fn nesting_is_limited() {
     let deep = format!("a = {}1{}\n", "[".repeat(100_000), "]".repeat(100_000));
     let e = document::parse(&deep).unwrap_err();
-    assert_eq!(e.message(), "cannot recurse further; max recursion depth met");
+    assert_eq!(
+        e.message(),
+        "cannot recurse further; max recursion depth met"
+    );
     let ok = format!("a = {}1{}\n", "[".repeat(80), "]".repeat(80));
     assert!(document::parse(&ok).is_ok());
     let keys = format!("{}x = 1\n", "a.".repeat(80));
-    assert_eq!(document::parse(&keys).unwrap_err().message(), "recursion limit");
+    assert_eq!(
+        document::parse(&keys).unwrap_err().message(),
+        "recursion limit"
+    );
     let unclosed = "a = {b=[".repeat(50_000);
     assert!(document::parse(&unclosed).is_err());
 }
@@ -313,7 +323,10 @@ fn schema_1_is_refused_and_says_what_to_do() {
         "config: schema = 0 is not supported; this binary reads schema = 2"
     );
     // A file that is not TOML is answered about its TOML, whatever its schema line.
-    assert!(refusal("schema = 1\na = \n").starts_with("config: exograph.toml: TOML parse error at line 2, column 5\n"));
+    assert!(
+        refusal("schema = 1\na = \n")
+            .starts_with("config: exograph.toml: TOML parse error at line 2, column 5\n")
+    );
 }
 
 #[test]
@@ -324,7 +337,8 @@ fn a_half_converted_file_is_told_what_replaces_each_schema_1_key() {
         "config: principal is not a key of schema = 2: organisation replaces it"
     );
     let organisation = header.replace("principal = \"alex\"", "organisation = \"alex\"");
-    let vault = "config: [vault] is not a key of schema = 2: vaults live under vaults/ (contract 7.2)";
+    let vault =
+        "config: [vault] is not a key of schema = 2: vaults live under vaults/ (contract 7.2)";
     assert_eq!(refusal(&organisation), vault);
     assert_eq!(
         refusal("schema = 2\norganisation = \"alex\"\n[vault]\n"),
@@ -359,7 +373,10 @@ fn parses_the_schema_2_example() {
     for kind in VaultKind::ALL {
         assert!(juno.ceiling.allows(kind), "all four vault kinds by default");
     }
-    assert_eq!(c.agents["alice-assistant"].owner.to_string(), "person:alice");
+    assert_eq!(
+        c.agents["alice-assistant"].owner.to_string(),
+        "person:alice"
+    );
     let teams = c.teams();
     let members: Vec<String> = teams["platform"].iter().map(|m| m.to_string()).collect();
     assert_eq!(members, ["person:alice", "agent:juno"]);
@@ -485,8 +502,15 @@ kind = "human"
         c.agents["claude-code"].model.as_deref(),
         Some("anthropic/claude-fable-5-2")
     );
-    assert_eq!(c.agents["claude-code"].harness.as_deref(), Some("claude-code"));
-    assert_eq!(c.agents["claude-code"].kind, AuthorKind::Ai, "kind defaults to ai");
+    assert_eq!(
+        c.agents["claude-code"].harness.as_deref(),
+        Some("claude-code")
+    );
+    assert_eq!(
+        c.agents["claude-code"].kind,
+        AuthorKind::Ai,
+        "kind defaults to ai"
+    );
     assert_eq!(c.agents["desk"].kind, AuthorKind::Human);
 }
 
@@ -510,11 +534,26 @@ fn rejects_bad_configs() {
     let base = "schema = 2\norganisation = \"alex\"\n";
     let people = "schema = 2\norganisation = \"o\"\n[people.alice]\nteams = [\"platform\"]\n";
     let cases = [
-        ("organisation = \"alex\"\n".to_string(), "missing field `schema`"),
-        ("schema = 2\norganisation = \"\"\n".to_string(), "organisation must be a non-empty single line"),
-        ("schema = 2\n".to_string(), "organisation must be a non-empty single line"),
-        (format!("{base}colour = \"red\"\n"), "unknown field `colour`"),
-        (format!("{base}[index]\nmax_bytes = 1\n"), "unknown field `max_bytes`, expected `max_text_bytes`"),
+        (
+            "organisation = \"alex\"\n".to_string(),
+            "missing field `schema`",
+        ),
+        (
+            "schema = 2\norganisation = \"\"\n".to_string(),
+            "organisation must be a non-empty single line",
+        ),
+        (
+            "schema = 2\n".to_string(),
+            "organisation must be a non-empty single line",
+        ),
+        (
+            format!("{base}colour = \"red\"\n"),
+            "unknown field `colour`",
+        ),
+        (
+            format!("{base}[index]\nmax_bytes = 1\n"),
+            "unknown field `max_bytes`, expected `max_text_bytes`",
+        ),
         (
             format!("{base}[[repo]]\nurl = \"git@h:a/b.git\"\n[[repo]]\nurl = \"https://h/a/b\"\n"),
             "[[repo]] table 2 of the file: its id is configured twice",
@@ -543,7 +582,10 @@ fn rejects_bad_configs() {
             format!("{base}[agents.bot]\nowner = \"person:alex\"\nharness = \"a\\nb\"\n"),
             "[agents.bot]: harness must be a non-empty single line",
         ),
-        (format!("{people}[agents.bot]\n"), "[agents.bot]: owner is required"),
+        (
+            format!("{people}[agents.bot]\n"),
+            "[agents.bot]: owner is required",
+        ),
         (
             format!("{people}[agents.bot]\nowner = \"alice\"\n"),
             "[agents.bot]: owner: identity: \"alice\" is not an identity: write person:<name>, agent:<name> or team:<name>",
@@ -564,7 +606,10 @@ fn rejects_bad_configs() {
             format!("{people}[agents.alice]\nowner = \"person:alice\"\n"),
             "alice is both a person and an agent",
         ),
-        (format!("{people}[people.platform]\n"), "platform is both a team and a person"),
+        (
+            format!("{people}[people.platform]\n"),
+            "platform is both a team and a person",
+        ),
         (
             format!("{people}[agents.platform]\nowner = \"person:alice\"\n"),
             "platform is both a team and an agent",
@@ -574,7 +619,9 @@ fn rejects_bad_configs() {
             "[agents.bot]: ceiling holds \"repo\"; the vault kinds are org, team, person and agent",
         ),
         (
-            format!("{people}[agents.bot]\nowner = \"person:alice\"\nceiling = [\"org\", \"org\"]\n"),
+            format!(
+                "{people}[agents.bot]\nowner = \"person:alice\"\nceiling = [\"org\", \"org\"]\n"
+            ),
             "[agents.bot]: ceiling lists \"org\" twice",
         ),
         (
@@ -602,7 +649,10 @@ fn rejects_bad_configs() {
     for (text, needle) in cases {
         let err = Config::parse(&text).unwrap_err();
         assert!(matches!(err, Error::Config(_)), "{text}");
-        assert!(err.to_string().contains(needle), "{err} should mention {needle}");
+        assert!(
+            err.to_string().contains(needle),
+            "{err} should mention {needle}"
+        );
     }
 }
 
@@ -614,26 +664,50 @@ fn a_toml_error_has_its_line_and_column() {
     );
     let e = document::parse("a = 1\nb = [1, 2\nc = 3\n").unwrap_err();
     assert_eq!(e.line_column("a = 1\nb = [1, 2\nc = 3\n"), Some((3, 1)));
-    assert_eq!(e.message(), "missing comma between array elements, expected `,`");
+    assert_eq!(
+        e.message(),
+        "missing comma between array elements, expected `,`"
+    );
 }
 
 #[test]
 fn repository_ids_from_urls() {
     let cases = [
-        ("git@github.com:acme/payments.git", "github.com/acme/payments"),
+        (
+            "git@github.com:acme/payments.git",
+            "github.com/acme/payments",
+        ),
         ("github.com:acme/payments", "github.com/acme/payments"),
-        ("git@GitHub.com:Acme/Payments.git", "github.com/Acme/Payments"),
-        ("ssh://git@github.com/acme/payments.git", "github.com/acme/payments"),
-        ("ssh://git@github.com:22/acme/payments.git", "github.com/acme/payments"),
-        ("https://github.com/acme/payments.git", "github.com/acme/payments"),
-        ("https://github.com/acme/payments/", "github.com/acme/payments"),
+        (
+            "git@GitHub.com:Acme/Payments.git",
+            "github.com/Acme/Payments",
+        ),
+        (
+            "ssh://git@github.com/acme/payments.git",
+            "github.com/acme/payments",
+        ),
+        (
+            "ssh://git@github.com:22/acme/payments.git",
+            "github.com/acme/payments",
+        ),
+        (
+            "https://github.com/acme/payments.git",
+            "github.com/acme/payments",
+        ),
+        (
+            "https://github.com/acme/payments/",
+            "github.com/acme/payments",
+        ),
         (
             "https://user:token@gitlab.example.com:8443/group/sub/repo.git",
             "gitlab.example.com/group/sub/repo",
         ),
         ("git://[::1]:9418/acme/payments.git", "::1/acme/payments"),
         ("file:///srv/git/payments.git", "localhost/srv/git/payments"),
-        ("file://localhost/srv/git/payments.git", "localhost/srv/git/payments"),
+        (
+            "file://localhost/srv/git/payments.git",
+            "localhost/srv/git/payments",
+        ),
         ("/srv/git/payments.git", "localhost/srv/git/payments"),
         ("../fixtures/payments", "localhost/fixtures/payments"),
         ("./a/b:c", "localhost/a/b:c"),
@@ -642,7 +716,12 @@ fn repository_ids_from_urls() {
         assert_eq!(repo_id_from_url(url).unwrap(), id, "{url}");
         validate_repo_id(id).unwrap();
     }
-    for url in ["", "https://github.com", "https://github.com/", "git@github.com:"] {
+    for url in [
+        "",
+        "https://github.com",
+        "https://github.com/",
+        "git@github.com:",
+    ] {
         assert!(repo_id_from_url(url).is_err(), "{url:?}");
     }
     assert_eq!(
@@ -787,10 +866,16 @@ fn repository_ids_from_urls() {
 
 #[test]
 fn repository_id_validation() {
-    for ok in ["github.com/acme/payments", "example.test/a", "localhost/tmp/x y"] {
+    for ok in [
+        "github.com/acme/payments",
+        "example.test/a",
+        "localhost/tmp/x y",
+    ] {
         validate_repo_id(ok).unwrap();
     }
-    for bad in ["", "/a", "a/", "a//b", "a/../b", "./a", "a\\b", "a/-rf", "a\nb"] {
+    for bad in [
+        "", "/a", "a/", "a//b", "a/../b", "./a", "a\\b", "a/-rf", "a\nb",
+    ] {
         assert!(validate_repo_id(bad).is_err(), "{bad:?}");
     }
     assert_eq!(
@@ -807,7 +892,10 @@ fn clone_urls() {
         url: url.into(),
         refs: vec!["HEAD".into()],
     };
-    assert_eq!(repo("../fixtures/p").clone_url(root), "/roots/alex/../fixtures/p");
+    assert_eq!(
+        repo("../fixtures/p").clone_url(root),
+        "/roots/alex/../fixtures/p"
+    );
     assert_eq!(repo("/abs/p").clone_url(root), "/abs/p");
     assert_eq!(repo("git@h:a/b.git").clone_url(root), "git@h:a/b.git");
     assert_eq!(repo("file:///abs/p").clone_url(root), "file:///abs/p");
@@ -858,7 +946,10 @@ fn the_default_root_is_the_variable_then_the_home_directory() {
         default_root_from(Some("".into()), home.clone()),
         Some(PathBuf::from("/home/a/exograph"))
     );
-    assert_eq!(default_root_from(None, home), Some(PathBuf::from("/home/a/exograph")));
+    assert_eq!(
+        default_root_from(None, home),
+        Some(PathBuf::from("/home/a/exograph"))
+    );
     assert_eq!(default_root_from(None, Some(PathBuf::new())), None);
     assert_eq!(default_root_from(None, None), None);
 }
@@ -903,7 +994,9 @@ fn the_config_text_is_the_reference_s() {
         "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,\n# section 7.1, has every key.\nschema       = 2\norganisation = \"dan\"\n\n# You. Your private notes are in vaults/person/dan.\n[people.dan]\n\n# Code to index. `exograph repo add` adds a repository; a running server\n# fetches it, or run `exograph sync`. Private repositories need the same\n# ssh key or credential helper that `git clone` uses.\n# [[repo]]\n# url  = \"https://github.com/BurntSushi/memchr.git\"\n# refs = [\"HEAD\"]\n"
     );
     assert_eq!(
-        new_root(&["https://github.com/a/b.git", "/srv/git/\"odd\""]).config_text().unwrap(),
+        new_root(&["https://github.com/a/b.git", "/srv/git/\"odd\""])
+            .config_text()
+            .unwrap(),
         "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,\n# section 7.1, has every key.\nschema       = 2\norganisation = \"alice\"\n\n# You. Your private notes are in vaults/person/alice.\n[people.alice]\n\n# One agent per AI client, owned by you. A client connects as its agent\n# acting for you: --as agent:<name> --for person:alice.\n[agents.claude-code]\nowner = \"person:alice\"\n\n[agents.cursor]\nowner = \"person:alice\"\n\n# Code to index. `exograph repo add` adds a repository; a running server\n# fetches it, or run `exograph sync`. Private repositories need the same\n# ssh key or credential helper that `git clone` uses.\n[[repo]]\nurl = \"https://github.com/a/b.git\"\n\n[[repo]]\nurl = '/srv/git/\"odd\"'\n"
     );
 }
@@ -955,7 +1048,11 @@ fn strings_are_quoted_as_toml_quotes_them() {
         // And it reads back as the same string.
         let doc = format!("a = {ours}\n");
         let table = document::parse(&doc).unwrap();
-        assert_eq!(table.get("a"), Some(&Value::String(text.to_string())), "{doc}");
+        assert_eq!(
+            table.get("a"),
+            Some(&Value::String(text.to_string())),
+            "{doc}"
+        );
     }
 }
 
@@ -997,7 +1094,9 @@ fn an_existing_config_is_never_replaced() {
         "schema = 2\norganisation = \"o\"\n"
     );
     assert_eq!(Config::load(&root).unwrap().principal, "o");
-    let missing = Config::load(&dir.0.join("nowhere")).unwrap_err().to_string();
+    let missing = Config::load(&dir.0.join("nowhere"))
+        .unwrap_err()
+        .to_string();
     assert!(missing.starts_with("read "), "{missing}");
 }
 

@@ -19,7 +19,7 @@
 use crate::brace::{Kind, Toks};
 use crate::js_lex::{expects_value, lex};
 use crate::model::{RefKind, SymKind};
-use crate::out::{Decl, Handler, Out, ScopeKind, MAX_NAME_BYTES};
+use crate::out::{Decl, Handler, MAX_NAME_BYTES, Out, ScopeKind};
 use crate::route::{http_method, is_client_call, is_grpc_method, is_router_name, normalize_route};
 use crate::text::{at, push_bytes, push_compact, replace_interpolations, string_literal, sub};
 
@@ -100,7 +100,8 @@ pub(crate) fn is_keyword(word: &[u8]) -> bool {
 fn is_control(word: &[u8]) -> bool {
     matches!(
         word,
-        b"if" | b"for"
+        b"if"
+            | b"for"
             | b"while"
             | b"do"
             | b"switch"
@@ -240,7 +241,11 @@ impl<'o, 'a> Js<'o, 'a> {
     // -----------------------------------------------------------------------
 
     pub(crate) fn push_frame(&mut self, kind: FrameKind, open: usize) {
-        let close = if open < self.t.n() { self.t.mate_of(open) } else { self.t.n() };
+        let close = if open < self.t.n() {
+            self.t.mate_of(open)
+        } else {
+            self.t.n()
+        };
         self.frames.push(Frame {
             close: close as u32,
             kind,
@@ -351,7 +356,10 @@ impl<'o, 'a> Js<'o, 'a> {
 
     pub(crate) fn chain_ref(&mut self, kind: RefKind, start: usize, end: usize) {
         let mut name = String::new();
-        push_compact(&mut name, self.out.text(self.t.start(start), self.t.end(end)));
+        push_compact(
+            &mut name,
+            self.out.text(self.t.start(start), self.t.end(end)),
+        );
         self.out
             .add_ref(kind, name.as_bytes(), self.t.start(start), self.t.end(end));
     }
@@ -375,7 +383,11 @@ impl<'o, 'a> Js<'o, 'a> {
     /// A statement inside another keeps the outer comment unless it has its own.
     pub(crate) fn carry_for(&mut self, i: usize, control: bool) {
         let depth = self.frames.len();
-        let doc = if control { None } else { self.t.doc_for(self.out, i) };
+        let doc = if control {
+            None
+        } else {
+            self.t.doc_for(self.out, i)
+        };
         if depth <= self.carry_depth || self.carry.is_none() || doc.is_some() {
             self.carry = doc;
             self.carry_depth = depth;
@@ -514,9 +526,10 @@ impl<'o, 'a> Js<'o, 'a> {
         // A line break after a finished expression ends the statement.
         if top.kind == FrameKind::Block && top.operand && self.t.nl(i) {
             let starts = match kind {
-                Some(Kind::Ident) => {
-                    !matches!(self.t.text(i), b"in" | b"instanceof" | b"of" | b"as" | b"satisfies")
-                }
+                Some(Kind::Ident) => !matches!(
+                    self.t.text(i),
+                    b"in" | b"instanceof" | b"of" | b"as" | b"satisfies"
+                ),
                 Some(Kind::Num) | Some(Kind::Str) | Some(Kind::Tag) | Some(Kind::Char) => true,
                 Some(Kind::Punct) => self.ts && self.t.byte(i) == b'@',
                 // A block of its own, not the body of what stands before it.
@@ -847,7 +860,10 @@ impl<'o, 'a> Js<'o, 'a> {
             return i + 1;
         }
         let mut object = String::new();
-        push_compact(&mut object, self.out.text(self.t.start(start), self.t.end(end - 2)));
+        push_compact(
+            &mut object,
+            self.out.text(self.t.start(start), self.t.end(end - 2)),
+        );
         if object.as_bytes().contains(&b'?') {
             return i + 1;
         }
@@ -878,7 +894,11 @@ impl<'o, 'a> Js<'o, 'a> {
             pops += 1;
         }
         let id = self.add(Decl {
-            kind: if owner.is_some() { SymKind::Method } else { SymKind::Function },
+            kind: if owner.is_some() {
+                SymKind::Method
+            } else {
+                SymKind::Function
+            },
             name: self.t.text(end),
             start: span_start,
             end: span_end,
@@ -917,7 +937,10 @@ impl<'o, 'a> Js<'o, 'a> {
             }
         }
         let deco = self.top().deco;
-        if kind == FrameKind::Block && deco != NO && matches!(word, b"export" | b"class" | b"abstract") {
+        if kind == FrameKind::Block
+            && deco != NO
+            && matches!(word, b"export" | b"class" | b"abstract")
+        {
             // Decorators before a class: the declaration starts at the first.
             self.top().deco = NO;
             if let Some(next) = self.statement(i, deco as usize) {
@@ -1168,20 +1191,36 @@ impl<'o, 'a> Js<'o, 'a> {
         }
         // `f?.(x)` moved the end of the operand to the `.`; the name ends before `?.`.
         if direct && parts <= 4 {
-            let last = if self.t.is_ident(end) { end } else { end.max(2) - 2 };
+            let last = if self.t.is_ident(end) {
+                end
+            } else {
+                end.max(2) - 2
+            };
             push_compact(name, self.out.text(self.t.start(start), self.t.end(last)));
-            self.out
-                .add_ref(RefKind::Call, name.as_bytes(), self.t.start(start), self.t.end(last));
+            self.out.add_ref(
+                RefKind::Call,
+                name.as_bytes(),
+                self.t.start(start),
+                self.t.end(last),
+            );
             if new {
                 name.clear();
             }
         } else if field != NO && field as usize + 1 == open && !new {
             let field = field as usize;
-            let at = if self.t.is_ident(field) { field } else { field.max(2) - 2 };
+            let at = if self.t.is_ident(field) {
+                field
+            } else {
+                field.max(2) - 2
+            };
             name.push('.');
             push_bytes(name, self.t.text(at));
-            self.out
-                .add_ref(RefKind::Call, name.as_bytes(), self.t.start(at), self.t.end(at));
+            self.out.add_ref(
+                RefKind::Call,
+                name.as_bytes(),
+                self.t.start(at),
+                self.t.end(at),
+            );
         }
     }
 
@@ -1198,8 +1237,12 @@ impl<'o, 'a> Js<'o, 'a> {
         if !self.t.is_punct(after, b',') && after != self.t.mate_of(open) {
             return;
         }
-        self.out
-            .add_ref(RefKind::Import, module.as_bytes(), self.t.start(first), self.t.end(first));
+        self.out.add_ref(
+            RefKind::Import,
+            module.as_bytes(),
+            self.t.start(first),
+            self.t.end(first),
+        );
     }
 
     /// A string as the first argument of a call: a route registered with a router, or
@@ -1229,24 +1272,37 @@ impl<'o, 'a> Js<'o, 'a> {
                     None => false,
                 };
                 if short {
-                    self.out
-                        .add_ref(RefKind::Route, bytes, self.t.start(first), self.t.end(first));
+                    self.out.add_ref(
+                        RefKind::Route,
+                        bytes,
+                        self.t.start(first),
+                        self.t.end(first),
+                    );
                 }
                 let method = http_method(sub(name, last, name.len()));
                 // A comment after the last argument is the reference's last argument.
                 let handler = match self.t.last_argument(open) {
-                    Some((a, b)) if b == a + 1 && self.t.is_ident(a) && !self.t.comment_between(a, close) => {
+                    Some((a, b))
+                        if b == a + 1
+                            && self.t.is_ident(a)
+                            && !self.t.comment_between(a, close) =>
+                    {
                         Handler::Named(self.t.text(a))
                     }
                     _ => Handler::None,
                 };
-                self.out.add_route(bytes, method, self.t.start(first), handler);
+                self.out
+                    .add_route(bytes, method, self.t.start(first), handler);
                 return;
             }
         }
         if is_client_call(name, bytes) {
-            self.out
-                .add_ref(RefKind::ClientUrl, bytes, self.t.start(first), self.t.end(first));
+            self.out.add_ref(
+                RefKind::ClientUrl,
+                bytes,
+                self.t.start(first),
+                self.t.end(first),
+            );
         }
     }
 
@@ -1258,7 +1314,11 @@ impl<'o, 'a> Js<'o, 'a> {
     /// group (`limit`), a `,` when `commas` says so, or the first token of a new line
     /// that cannot go on with what stands before it.
     pub(crate) fn value_end(&mut self, p: usize, limit: usize, commas: bool) -> usize {
-        let limit = if limit > self.t.n() { self.t.n() } else { limit };
+        let limit = if limit > self.t.n() {
+            self.t.n()
+        } else {
+            limit
+        };
         let mut q = p;
         // What stands before `q` is a finished operand.
         let mut operand = false;
@@ -1341,7 +1401,8 @@ impl<'o, 'a> Js<'o, 'a> {
                 }
                 Some(Kind::Ident) => {
                     let word = self.t.text(q);
-                    let joins = matches!(word, b"in" | b"instanceof" | b"of" | b"as" | b"satisfies");
+                    let joins =
+                        matches!(word, b"in" | b"instanceof" | b"of" | b"as" | b"satisfies");
                     if operand && self.t.nl(q) && !joins {
                         return q;
                     }
@@ -1447,7 +1508,11 @@ impl<'o, 'a> Js<'o, 'a> {
                     }
                     return Value::Other;
                 }
-                b = if self.t.kind(b) == Some(Kind::Open) { self.t.after_group(b) } else { b + 1 };
+                b = if self.t.kind(b) == Some(Kind::Open) {
+                    self.t.after_group(b)
+                } else {
+                    b + 1
+                };
             }
             return Value::Other;
         }
@@ -1476,7 +1541,11 @@ impl<'o, 'a> Js<'o, 'a> {
     /// in TypeScript a return type may stand before it.
     pub(crate) fn body_after(&mut self, p: usize, q: usize) -> Option<usize> {
         let p = self.returns_end(p);
-        if p < q && self.t.is_open(p, b'{') { Some(p) } else { None }
+        if p < q && self.t.is_open(p, b'{') {
+            Some(p)
+        } else {
+            None
+        }
     }
 
     /// The token after the return type that starts at `p` with a `:`; `p` when there
@@ -1553,7 +1622,8 @@ impl<'o, 'a> Js<'o, 'a> {
             return Some(next);
         }
         if matches!(word, b"const" | b"let" | b"var") {
-            if word == b"let" && !(self.t.is_ident(i + 1) || self.t.kind(i + 1) == Some(Kind::Open)) {
+            if word == b"let" && !(self.t.is_ident(i + 1) || self.t.kind(i + 1) == Some(Kind::Open))
+            {
                 return None;
             }
             self.operator();
@@ -1580,7 +1650,11 @@ impl<'o, 'a> Js<'o, 'a> {
             }
             let after = self.t.after_group(params);
             let ret = self.returns_end(after);
-            let body = if self.t.is_open(ret, b'{') { Some(ret) } else { None };
+            let body = if self.t.is_open(ret, b'{') {
+                Some(ret)
+            } else {
+                None
+            };
             self.operator();
             let start = self.t.start(first);
             let end = match body {
@@ -1666,7 +1740,11 @@ impl<'o, 'a> Js<'o, 'a> {
                 kind: SymKind::Class,
                 name: self.t.text(name),
                 start,
-                end: if value { self.class_value_end(i, body) } else { self.declaration_end(body) },
+                end: if value {
+                    self.class_value_end(i, body)
+                } else {
+                    self.declaration_end(body)
+                },
                 sig_start: start,
                 sig_end: self.t.start(body),
                 doc: None,
@@ -1674,7 +1752,10 @@ impl<'o, 'a> Js<'o, 'a> {
             });
             if let Some(id) = id {
                 self.end_scopes_at(until, 1);
-                if self.t.is_punct(first, b'@') && !self.t.is_word(i.max(1) - 1, b"export") && !self.t.is_word(i.max(2) - 2, b"export") {
+                if self.t.is_punct(first, b'@')
+                    && !self.t.is_word(i.max(1) - 1, b"export")
+                    && !self.t.is_word(i.max(2) - 2, b"export")
+                {
                     // The decorators of a class that is not exported are inside it.
                     self.out.enclose_refs(self.deco_refs, id);
                 }
@@ -1682,7 +1763,11 @@ impl<'o, 'a> Js<'o, 'a> {
         } else {
             self.carry = None;
         }
-        let kind = if value { BodyKind::ClassValue } else { BodyKind::Class };
+        let kind = if value {
+            BodyKind::ClassValue
+        } else {
+            BodyKind::Class
+        };
         self.bodies.push((body as u32, kind));
         if self.ts {
             return self.ts_heritage(p, body);
@@ -1757,7 +1842,11 @@ impl<'o, 'a> Js<'o, 'a> {
             single = false;
         }
         let span = if single {
-            let stop = if explicit { self.t.end(end) } else { self.end_before(end) };
+            let stop = if explicit {
+                self.t.end(end)
+            } else {
+                self.end_before(end)
+            };
             Some((self.t.start(first), stop))
         } else {
             None
@@ -1775,7 +1864,11 @@ impl<'o, 'a> Js<'o, 'a> {
         }
         let q = self.value_end(p, until, true);
         let pattern = self.t.kind(p) == Some(Kind::Open);
-        let name_end = if pattern { self.t.after_group(p) } else { p + 1 };
+        let name_end = if pattern {
+            self.t.after_group(p)
+        } else {
+            p + 1
+        };
         let eq = self.equals_after(name_end, q);
         let value = match eq {
             Some(eq) => self.value(eq + 1, q),
@@ -1788,10 +1881,18 @@ impl<'o, 'a> Js<'o, 'a> {
             match eq {
                 // TypeScript: the loop reads a type that stands after the name.
                 Some(eq) => {
-                    if self.ts && eq > name_end { name_end } else { eq + 1 }
+                    if self.ts && eq > name_end {
+                        name_end
+                    } else {
+                        eq + 1
+                    }
                 }
                 None => {
-                    if self.ts && name_end < q { name_end } else { q }
+                    if self.ts && name_end < q {
+                        name_end
+                    } else {
+                        q
+                    }
                 }
             }
         };
@@ -1880,7 +1981,11 @@ impl<'o, 'a> Js<'o, 'a> {
     /// `p`; in TypeScript a type may stand before it.
     pub(crate) fn equals_after(&mut self, p: usize, q: usize) -> Option<usize> {
         let p = if self.ts { self.annotation_end(p) } else { p };
-        if p < q && self.t.is_punct(p, b'=') && self.is_assignment(p) { Some(p) } else { None }
+        if p < q && self.t.is_punct(p, b'=') && self.is_assignment(p) {
+            Some(p)
+        } else {
+            None
+        }
     }
 
     /// The names a `require` is bound to, at `p`: `x`, or `{ a, b: c }`.
@@ -1889,8 +1994,12 @@ impl<'o, 'a> Js<'o, 'a> {
             let mut name = String::from(module);
             name.push_str("#* as ");
             push_bytes(&mut name, self.t.text(p));
-            self.out
-                .add_ref(RefKind::Import, name.as_bytes(), self.t.start(p), self.t.end(p));
+            self.out.add_ref(
+                RefKind::Import,
+                name.as_bytes(),
+                self.t.start(p),
+                self.t.end(p),
+            );
             return;
         }
         if !self.t.is_open(p, b'{') {
@@ -1911,8 +2020,12 @@ impl<'o, 'a> Js<'o, 'a> {
                 let mut name = String::from(module);
                 name.push('#');
                 push_bytes(&mut name, self.t.text(e));
-                self.out
-                    .add_ref(RefKind::Import, name.as_bytes(), self.t.start(e), self.t.end(e));
+                self.out.add_ref(
+                    RefKind::Import,
+                    name.as_bytes(),
+                    self.t.start(e),
+                    self.t.end(e),
+                );
             } else if end > e + 2 && self.t.is_punct(e + 1, b':') && self.t.is_ident(e) {
                 // `key: alias`; the alias as written, a pattern too.
                 let stop = self.end_before(end);
@@ -1936,7 +2049,10 @@ impl<'o, 'a> Js<'o, 'a> {
         let mut names = i + 1;
         if self.ts {
             let mut bound = i + 1;
-            if self.t.is_word(bound, b"type") && self.t.is_ident(bound + 1) && self.t.is_punct(bound + 2, b'=') {
+            if self.t.is_word(bound, b"type")
+                && self.t.is_ident(bound + 1)
+                && self.t.is_punct(bound + 2, b'=')
+            {
                 bound += 1;
             }
             if self.t.is_ident(bound) && self.t.is_punct(bound + 1, b'=') {
@@ -1961,7 +2077,10 @@ impl<'o, 'a> Js<'o, 'a> {
                 return source;
             }
             let word = self.t.text(source);
-            if self.t.nl(source) && self.t.is_ident(source) && is_keyword(word) && word != b"default"
+            if self.t.nl(source)
+                && self.t.is_ident(source)
+                && is_keyword(word)
+                && word != b"default"
             {
                 return source;
             }
@@ -2000,21 +2119,31 @@ impl<'o, 'a> Js<'o, 'a> {
                     e = end + 1;
                 }
                 p = self.t.after_group(p);
-            } else if self.t.is_punct(p, b'*') && self.t.is_word(p + 1, b"as") && self.t.is_ident(p + 2)
+            } else if self.t.is_punct(p, b'*')
+                && self.t.is_word(p + 1, b"as")
+                && self.t.is_ident(p + 2)
             {
                 let mut name = module.clone();
                 name.push_str("#* as ");
                 push_bytes(&mut name, self.t.text(p + 2));
-                self.out
-                    .add_ref(RefKind::Import, name.as_bytes(), self.t.start(p), self.t.end(p + 2));
+                self.out.add_ref(
+                    RefKind::Import,
+                    name.as_bytes(),
+                    self.t.start(p),
+                    self.t.end(p + 2),
+                );
                 any = true;
                 p += 3;
             } else if self.t.is_ident(p) && !self.t.is_word(p, b"from") {
                 let mut name = module.clone();
                 name.push_str("#default as ");
                 push_bytes(&mut name, self.t.text(p));
-                self.out
-                    .add_ref(RefKind::Import, name.as_bytes(), self.t.start(p), self.t.end(p));
+                self.out.add_ref(
+                    RefKind::Import,
+                    name.as_bytes(),
+                    self.t.start(p),
+                    self.t.end(p),
+                );
                 any = true;
                 p += 1;
             } else {
@@ -2022,8 +2151,12 @@ impl<'o, 'a> Js<'o, 'a> {
             }
         }
         if !any {
-            self.out
-                .add_ref(RefKind::Import, module.as_bytes(), self.t.start(source), self.t.end(source));
+            self.out.add_ref(
+                RefKind::Import,
+                module.as_bytes(),
+                self.t.start(source),
+                self.t.end(source),
+            );
         }
         after
     }
@@ -2050,20 +2183,31 @@ impl<'o, 'a> Js<'o, 'a> {
             name.push_str(" as ");
             push_bytes(&mut name, self.t.text(e + 2));
         }
-        self.out
-            .add_ref(RefKind::Import, name.as_bytes(), self.t.start(whole), self.t.end(end - 1));
+        self.out.add_ref(
+            RefKind::Import,
+            name.as_bytes(),
+            self.t.start(whole),
+            self.t.end(end - 1),
+        );
         true
     }
 
     /// `export ..` from its keyword at `i`.
     pub(crate) fn export(&mut self, i: usize, first: usize) -> usize {
         let mut p = i + 1;
-        if self.ts && self.t.is_word(p, b"type") && (self.t.is_open(p + 1, b'{') || self.t.is_punct(p + 1, b'*')) {
+        if self.ts
+            && self.t.is_word(p, b"type")
+            && (self.t.is_open(p + 1, b'{') || self.t.is_punct(p + 1, b'*'))
+        {
             p += 1;
         }
         if self.t.is_open(p, b'{') || self.t.is_punct(p, b'*') {
             // `export { a, b as c } from "m"`, `export * from "m"`.
-            let list = if self.t.is_open(p, b'{') { Some(p) } else { None };
+            let list = if self.t.is_open(p, b'{') {
+                Some(p)
+            } else {
+                None
+            };
             let mut source = match list {
                 Some(open) => self.t.after_group(open),
                 None => p + 1,
@@ -2101,15 +2245,23 @@ impl<'o, 'a> Js<'o, 'a> {
             if !any {
                 let mut name = module;
                 name.push_str("#*");
-                self.out
-                    .add_ref(RefKind::Import, name.as_bytes(), self.t.start(source), self.t.end(source));
+                self.out.add_ref(
+                    RefKind::Import,
+                    name.as_bytes(),
+                    self.t.start(source),
+                    self.t.end(source),
+                );
             }
             return after;
         }
         if self.t.is_word(p, b"default") {
             p += 1;
         }
-        if self.ts && self.t.is_punct(p, b'=') && self.t.is_word(p + 1, b"class") && self.t.is_ident(p + 2) {
+        if self.ts
+            && self.t.is_punct(p, b'=')
+            && self.t.is_word(p + 1, b"class")
+            && self.t.is_ident(p + 2)
+        {
             // `export = class Name { .. }`.
             return self.class(p + 1, first, true);
         }
@@ -2200,7 +2352,12 @@ impl<'o, 'a> Js<'o, 'a> {
             p += 1;
         }
         let name = p;
-        if self.ts && in_class && self.t.is_open(name, b'[') && self.t.is_ident(name + 1) && self.t.is_punct(name + 2, b':') {
+        if self.ts
+            && in_class
+            && self.t.is_open(name, b'[')
+            && self.t.is_ident(name + 1)
+            && self.t.is_punct(name + 2, b':')
+        {
             // An index signature: `[key: string]: Value`.
             self.operator();
             let after = self.t.after_group(name);
@@ -2221,7 +2378,11 @@ impl<'o, 'a> Js<'o, 'a> {
                 if self.t.byte(name) != b'[' {
                     return self.no_member(i, in_class);
                 }
-                (self.t.start(name), self.t.group_end(name), self.t.after_group(name))
+                (
+                    self.t.start(name),
+                    self.t.group_end(name),
+                    self.t.after_group(name),
+                )
             }
             _ => return self.no_member(i, in_class),
         };
@@ -2234,7 +2395,11 @@ impl<'o, 'a> Js<'o, 'a> {
         if self.t.is_open(params, b'(') && params < limit {
             let after = self.t.after_group(params);
             let ret = self.returns_end(after);
-            let body = if ret < limit && self.t.is_open(ret, b'{') { Some(ret) } else { None };
+            let body = if ret < limit && self.t.is_open(ret, b'{') {
+                Some(ret)
+            } else {
+                None
+            };
             if body.is_none() && !in_class {
                 return i;
             }
@@ -2245,7 +2410,11 @@ impl<'o, 'a> Js<'o, 'a> {
             let doc = self.t.doc_for(self.out, whole);
             // In TypeScript the decorators of a method stand before it, not in it.
             let start = self.t.start(if self.ts { first } else { i });
-            let kind = if in_class && self.out.in_type() { SymKind::Method } else { SymKind::Function };
+            let kind = if in_class && self.out.in_type() {
+                SymKind::Method
+            } else {
+                SymKind::Function
+            };
             self.operator();
             let end = match body {
                 Some(body) => self.t.group_end(body),
@@ -2318,14 +2487,22 @@ impl<'o, 'a> Js<'o, 'a> {
             _ => end,
         };
         let id = self.add(Decl {
-            kind: if function { SymKind::Method } else { SymKind::Field },
+            kind: if function {
+                SymKind::Method
+            } else {
+                SymKind::Field
+            },
             name: text,
             start,
             end,
             sig_start: start,
             sig_end,
             doc,
-            scope: if function { Some(ScopeKind::Func) } else { None },
+            scope: if function {
+                Some(ScopeKind::Func)
+            } else {
+                None
+            },
         });
         if function && id.is_some() {
             self.end_scopes_at(q, 1);
@@ -2367,7 +2544,14 @@ impl<'o, 'a> Js<'o, 'a> {
         if in_class && self.ts {
             let typed = matches!(
                 word,
-                b"public" | b"private" | b"protected" | b"readonly" | b"abstract" | b"override" | b"declare" | b"accessor"
+                b"public"
+                    | b"private"
+                    | b"protected"
+                    | b"readonly"
+                    | b"abstract"
+                    | b"override"
+                    | b"declare"
+                    | b"accessor"
             );
             if typed {
                 return true;
@@ -2399,5 +2583,8 @@ impl<'o, 'a> Js<'o, 'a> {
 
 /// Words that start a declaration and so never end an operand.
 fn is_declarator(word: &[u8]) -> bool {
-    matches!(word, b"const" | b"let" | b"var" | b"function" | b"class" | b"async")
+    matches!(
+        word,
+        b"const" | b"let" | b"var" | b"function" | b"class" | b"async"
+    )
 }

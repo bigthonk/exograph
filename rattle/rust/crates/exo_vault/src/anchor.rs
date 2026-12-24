@@ -1153,7 +1153,8 @@ mod tests {
             "a/b/c/d%4",
             "a/b/c/%%%%",
         ];
-        let repo_sets: [&[&str]; 4] = [&[], &["a/b"], &["a", "a/b", "a/b/c", ""], &["é/ü", "%20/b"]];
+        let repo_sets: [&[&str]; 4] =
+            [&[], &["a/b"], &["a", "a/b", "a/b/c", ""], &["é/ü", "%20/b"]];
         for body in bodies {
             for tail in ["", ")", "@1234567", "x", "@", "#f", " more"] {
                 let text = format!("code://{body}{commit}{tail}");
@@ -1174,7 +1175,10 @@ mod tests {
         assert_eq!(parse("code://a/b/c/%2Fetc@4f2a9c0d", &[]), None);
         // An encoded slash is a slash once decoded, so it separates segments.
         let encoded = parse("code://a%2Fb%2Fc%2Fd@4f2a9c0d", &[]).unwrap();
-        assert_eq!((encoded.repo.as_str(), encoded.path.as_str()), ("a/b/c", "d"));
+        assert_eq!(
+            (encoded.repo.as_str(), encoded.path.as_str()),
+            ("a/b/c", "d")
+        );
         assert_eq!(format_anchor(&encoded), "code://a/b/c/d@4f2a9c0d");
     }
 
@@ -1202,7 +1206,10 @@ mod tests {
             }
             pos = at + 1;
         }
-        assert_eq!(found, 0, "`a/b` is a repository with no path, so no fragment");
+        assert_eq!(
+            found, 0,
+            "`a/b` is a repository with no path, so no fragment"
+        );
         let line = format!("{}@4f2a9c0d", "code://a/b/c/d#".repeat(2_000));
         let mut reader = LineAnchors::new(&line, &[]);
         let mut pos = 0;

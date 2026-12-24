@@ -284,15 +284,16 @@ pub(crate) mod tests {
         let lit = |s: &str| match_by_line(&Words::new(&[s], true), TEXT);
         assert_eq!(lit("{}\r\n\nstruct"), None);
         assert_eq!(lit("Quote;\n"), None);
-        assert_eq!(lit("{}\r"), None, "the \\r of a \\r\\n ending is not in the line");
+        assert_eq!(
+            lit("{}\r"),
+            None,
+            "the \\r of a \\r\\n ending is not in the line"
+        );
         assert_eq!(line_numbers(&match_by_line(&Always, "a\n\nb")), [1, 2, 3]);
         assert_eq!(match_by_line(&Always, ""), None);
         // A lone carriage return is content.
         assert_eq!(
-            line_numbers(&match_by_line(
-                &Words::new(&["a\rb"], true),
-                "a\rb\nab\r\n"
-            )),
+            line_numbers(&match_by_line(&Words::new(&["a\rb"], true), "a\rb\nab\r\n")),
             [1]
         );
         assert_eq!(
@@ -383,7 +384,10 @@ pub(crate) mod tests {
 
     impl Texts for Shelf {
         fn text(&mut self, doc: u64) -> Option<String> {
-            self.0.iter().find(|(id, _)| *id == doc).map(|(_, t)| t.clone())
+            self.0
+                .iter()
+                .find(|(id, _)| *id == doc)
+                .map(|(_, t)| t.clone())
         }
     }
 

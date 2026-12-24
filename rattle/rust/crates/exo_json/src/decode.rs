@@ -22,7 +22,11 @@ pub struct FieldError {
 impl fmt::Display for FieldError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.found {
-            Some(found) => write!(f, "field `{}`: expected {}, found {}", self.field, self.expected, found),
+            Some(found) => write!(
+                f,
+                "field `{}`: expected {}, found {}",
+                self.field, self.expected, found
+            ),
             None => write!(f, "missing field `{}`", self.field),
         }
     }
@@ -55,12 +59,21 @@ impl Map {
         }
         match pick(value) {
             Some(picked) => Ok(Some(picked)),
-            None => Err(FieldError { field: key.to_string(), expected, found: Some(value.type_name()) }),
+            None => Err(FieldError {
+                field: key.to_string(),
+                expected,
+                found: Some(value.type_name()),
+            }),
         }
     }
 
     /// Turns a missing field into an error. A `null` counts as found, with type `null`.
-    fn required<T>(&self, key: &str, expected: &'static str, read: Option<T>) -> Result<T, FieldError> {
+    fn required<T>(
+        &self,
+        key: &str,
+        expected: &'static str,
+        read: Option<T>,
+    ) -> Result<T, FieldError> {
         match read {
             Some(value) => Ok(value),
             None => Err(FieldError {
@@ -138,7 +151,11 @@ impl Map {
     pub fn req(&self, key: &str) -> Result<&Value, FieldError> {
         match self.get(key) {
             Some(value) => Ok(value),
-            None => Err(FieldError { field: key.to_string(), expected: "a value", found: None }),
+            None => Err(FieldError {
+                field: key.to_string(),
+                expected: "a value",
+                found: None,
+            }),
         }
     }
 }

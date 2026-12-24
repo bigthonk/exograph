@@ -52,7 +52,11 @@ fn system_git_reads_it() {
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .output();
     let Ok(out) = out else { return };
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "## No commits yet on master\n?? a.md\n"

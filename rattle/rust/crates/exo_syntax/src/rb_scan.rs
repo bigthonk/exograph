@@ -14,10 +14,10 @@
 //! arguments of a command call, interpolations), no recursion.
 
 use crate::model::{RefKind, SymKind};
-use crate::out::{Comment, Decl, DocRun, Handler, Out, ScopeKind, MAX_NAME_BYTES};
+use crate::out::{Comment, Decl, DocRun, Handler, MAX_NAME_BYTES, Out, ScopeKind};
 use crate::rb_lex::{
-    char_end, ends_command, global_end, heredoc, heredoc_ends, ident_end, is_blank, is_ident_start, is_keyword, is_space, no_lit,
-    number_end, operator_end, percent, symbol_end, Lit,
+    Lit, char_end, ends_command, global_end, heredoc, heredoc_ends, ident_end, is_blank,
+    is_ident_start, is_keyword, is_space, no_lit, number_end, operator_end, percent, symbol_end,
 };
 use crate::route::{http_method, is_client_call, is_grpc_method, normalize_route};
 use crate::text::{at, push_bytes, push_compact, string_literal, sub};
@@ -331,8 +331,15 @@ impl<'a, 'o> R<'a, 'o> {
                 self.ws = true;
                 continue;
             }
-            if c == b'\\' && (at(self.src, self.pos + 1) == b'\n' || (at(self.src, self.pos + 1) == b'\r' && at(self.src, self.pos + 2) == b'\n')) {
-                self.pos += if at(self.src, self.pos + 1) == b'\n' { 2 } else { 3 };
+            if c == b'\\'
+                && (at(self.src, self.pos + 1) == b'\n'
+                    || (at(self.src, self.pos + 1) == b'\r' && at(self.src, self.pos + 2) == b'\n'))
+            {
+                self.pos += if at(self.src, self.pos + 1) == b'\n' {
+                    2
+                } else {
+                    3
+                };
                 self.ws = true;
                 continue;
             }
@@ -377,7 +384,11 @@ impl<'a, 'o> R<'a, 'o> {
     fn top_header(&self) -> u8 {
         match self.frames.last() {
             Some(frame) => {
-                if frame.kind == K_KW { frame.header } else { H_NONE }
+                if frame.kind == K_KW {
+                    frame.header
+                } else {
+                    H_NONE
+                }
             }
             None => H_NONE,
         }
@@ -561,7 +572,11 @@ impl<'a, 'o> R<'a, 'o> {
         }
         let header_open = self.top_header() == H_OPEN;
         let bare = self.top_kind() == K_BARE;
-        if is_bracket(self.base_kind()) || (self.val && (!header_open || bare)) || self.dot != 0 || self.tern > 0 {
+        if is_bracket(self.base_kind())
+            || (self.val && (!header_open || bare))
+            || self.dot != 0
+            || self.tern > 0
+        {
             self.pos += 1;
             self.ws = true;
             return;
@@ -632,7 +647,11 @@ impl<'a, 'o> R<'a, 'o> {
             Some(frame) => (frame.sym, frame.start, frame.superclass),
             None => return,
         };
-        if superclass != NONE && !self.val && (self.ck == C_CONST || self.ck == C_SCOPE) && self.cs == superclass {
+        if superclass != NONE
+            && !self.val
+            && (self.ck == C_CONST || self.ck == C_SCOPE)
+            && self.cs == superclass
+        {
             let mut name = String::new();
             push_compact(&mut name, self.out.text(self.cs, self.last_end));
             self.add_ref(RefKind::Type, name.as_bytes(), self.cs, self.last_end);
@@ -891,13 +910,21 @@ impl<'a, 'o> R<'a, 'o> {
                 });
             }
         } else if special == S_TYPES {
-            if has_arg && !self.val && (self.ck == C_CONST || self.ck == C_SCOPE) && self.cs == arg_start {
+            if has_arg
+                && !self.val
+                && (self.ck == C_CONST || self.ck == C_SCOPE)
+                && self.cs == arg_start
+            {
                 let mut name = String::new();
                 push_compact(&mut name, self.out.text(self.cs, self.last_end));
                 self.add_ref(RefKind::Type, name.as_bytes(), self.cs, self.last_end);
             }
         } else if args == 0 {
-            let literal = if single && arg_kind == A_STR { string_literal(self.out.text(arg_start, arg_end)) } else { None };
+            let literal = if single && arg_kind == A_STR {
+                string_literal(self.out.text(arg_start, arg_end))
+            } else {
+                None
+            };
             self.first_arg(special, literal, arg_start, arg_end);
         }
         if let Some(f) = self.frames.last_mut() {
@@ -1217,7 +1244,11 @@ impl<'a, 'o> R<'a, 'o> {
                     if d != b'>' {
                         self.misplaced();
                     }
-                    self.pos = if d == b'=' && at(src, p + 2) == b'=' { p + 3 } else { p + 2 };
+                    self.pos = if d == b'=' && at(src, p + 2) == b'=' {
+                        p + 3
+                    } else {
+                        p + 2
+                    };
                     self.binary();
                 } else {
                     if !self.mlhs {
@@ -1429,7 +1460,10 @@ impl<'a, 'o> R<'a, 'o> {
         let p = self.pos;
         self.pop_cmds();
         let kind = self.top_kind();
-        let found = kind == K_PAREN || kind == K_ARGS || kind == K_PARAMS || self.close_lost(K_PAREN, K_ARGS, K_PARAMS);
+        let found = kind == K_PAREN
+            || kind == K_ARGS
+            || kind == K_PARAMS
+            || self.close_lost(K_PAREN, K_ARGS, K_PARAMS);
         self.pos = p + 1;
         if !found {
             return;
@@ -1449,7 +1483,10 @@ impl<'a, 'o> R<'a, 'o> {
         let p = self.pos;
         self.pop_cmds();
         let kind = self.top_kind();
-        let found = kind == K_HASH || kind == K_BLOCK || kind == K_INTERP || self.close_lost(K_HASH, K_BLOCK, K_INTERP);
+        let found = kind == K_HASH
+            || kind == K_BLOCK
+            || kind == K_INTERP
+            || self.close_lost(K_HASH, K_BLOCK, K_INTERP);
         self.pos = p + 1;
         if !found {
             return;
@@ -1581,7 +1618,11 @@ impl<'a, 'o> R<'a, 'o> {
         self.last_end = end as u32;
         self.pos = end;
         self.val = false;
-        let follow = if self.pat || self.lam { F_NONE } else { self.follow(end, self.cmd) };
+        let follow = if self.pat || self.lam {
+            F_NONE
+        } else {
+            self.follow(end, self.cmd)
+        };
         if follow == F_ARGS {
             self.next_special = S_NONE;
             self.open_args(K_CMD, end);
@@ -1836,7 +1877,8 @@ impl<'a, 'o> R<'a, 'o> {
         self.last_end = end as u32;
         self.pos = end;
         self.val = false;
-        if upper && !suffixed && !quiet && !self.mlhs && !self.out.in_func() && self.assigns_at(end) {
+        if upper && !suffixed && !quiet && !self.mlhs && !self.out.in_func() && self.assigns_at(end)
+        {
             let doc = self.doc_at(start);
             let sym = self.out.add_sym(Decl {
                 kind: SymKind::Const,
@@ -1858,7 +1900,11 @@ impl<'a, 'o> R<'a, 'o> {
                 });
             }
         }
-        let follow = if self.pat { F_NONE } else { self.follow(end, self.cmd) };
+        let follow = if self.pat {
+            F_NONE
+        } else {
+            self.follow(end, self.cmd)
+        };
         if follow == F_NONE && !suffixed {
             self.ck = if upper { C_CONST } else { C_IDENT };
             return;
@@ -1932,7 +1978,11 @@ impl<'a, 'o> R<'a, 'o> {
         self.last_end = end as u32;
         self.pos = end;
         self.val = false;
-        let follow = if self.pat { F_NONE } else { self.follow(end, self.cmd) };
+        let follow = if self.pat {
+            F_NONE
+        } else {
+            self.follow(end, self.cmd)
+        };
         if dot == 2 && constant && follow == F_NONE {
             // `A::B` names a constant.
             self.ck = C_SCOPE;
@@ -1978,7 +2028,11 @@ impl<'a, 'o> R<'a, 'o> {
     fn keyword(&mut self, start: usize, end: usize) {
         let word = sub(self.src, start, end);
         self.pos = end;
-        if matches!(word, b"then" | b"else" | b"elsif" | b"ensure" | b"when" | b"rescue") && self.val {
+        if matches!(
+            word,
+            b"then" | b"else" | b"elsif" | b"ensure" | b"when" | b"rescue"
+        ) && self.val
+        {
             // Outside of anything an `end` closes these are names to the grammar.
             let mut inside = false;
             for frame in &self.frames {
@@ -2112,7 +2166,9 @@ impl<'a, 'o> R<'a, 'o> {
                 self.val = true;
                 self.last_end = end as u32;
             }
-            b"return" | b"break" | b"next" | b"redo" | b"retry" | b"yield" => self.jump(start, end, word == b"yield"),
+            b"return" | b"break" | b"next" | b"redo" | b"retry" | b"yield" => {
+                self.jump(start, end, word == b"yield")
+            }
             b"super" => self.variable(start, end, C_OTHER),
             b"self" => self.variable(start, end, C_SELF),
             b"alias" => {
@@ -2288,7 +2344,8 @@ impl<'a, 'o> R<'a, 'o> {
                 // `end.freeze`, `end if x`: the statement is more than the definition.
                 let (p, _) = self.after_blanks(end);
                 let c = at(self.src, p);
-                let alone = p >= self.src.len() || matches!(c, b'\n' | b'#' | b';' | b')' | b'}' | b']' | b',');
+                let alone = p >= self.src.len()
+                    || matches!(c, b'\n' | b'#' | b';' | b')' | b'}' | b']' | b',');
                 if alone {
                     self.out.set_doc(sym, a, b);
                 }
@@ -2395,7 +2452,11 @@ impl<'a, 'o> R<'a, 'o> {
             let e = ident_end(src, p);
             parts.push((p, e));
             p = e;
-            if at(src, p) == b':' && at(src, p + 1) == b':' && p + 2 < src.len() && is_ident_start(src[p + 2]) {
+            if at(src, p) == b':'
+                && at(src, p + 1) == b':'
+                && p + 2 < src.len()
+                && is_ident_start(src[p + 2])
+            {
                 p += 2;
             } else {
                 break;
@@ -2411,19 +2472,30 @@ impl<'a, 'o> R<'a, 'o> {
         };
         let mut scopes = 0;
         for part in &parts {
-            if self.out.push_virtual_scope(ScopeKind::Module, sub(src, part.0, part.1)) {
+            if self
+                .out
+                .push_virtual_scope(ScopeKind::Module, sub(src, part.0, part.1))
+            {
                 scopes += 1;
             }
         }
         let sym = self.out.add_sym(Decl {
-            kind: if module { SymKind::Module } else { SymKind::Class },
+            kind: if module {
+                SymKind::Module
+            } else {
+                SymKind::Class
+            },
             name: sub(src, last.0, last.1),
             start: start as u32,
             end: name_end as u32,
             sig_start: start as u32,
             sig_end: name_end as u32,
             doc: None,
-            scope: Some(if module { ScopeKind::Module } else { ScopeKind::Type }),
+            scope: Some(if module {
+                ScopeKind::Module
+            } else {
+                ScopeKind::Type
+            }),
         });
         if sym.is_some() {
             scopes += 1;
@@ -2522,7 +2594,11 @@ impl<'a, 'o> R<'a, 'o> {
             self.last_end = end as u32;
             return;
         }
-        let kind = if singleton || self.out.in_type() || self.out.in_module() { SymKind::Method } else { SymKind::Function };
+        let kind = if singleton || self.out.in_type() || self.out.in_module() {
+            SymKind::Method
+        } else {
+            SymKind::Function
+        };
         let sym = self.out.add_sym(Decl {
             kind,
             name: sub(src, name_start, name_end),

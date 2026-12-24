@@ -1,5 +1,8 @@
 use super::{bad, ok};
-use crate::{DEFAULT_MAX_DEPTH, ErrorKind, Value, parse, parse_bytes, parse_bytes_with_depth, to_string, to_string_pretty};
+use crate::{
+    DEFAULT_MAX_DEPTH, ErrorKind, Value, parse, parse_bytes, parse_bytes_with_depth, to_string,
+    to_string_pretty,
+};
 
 fn nested_arrays(depth: usize) -> String {
     let mut text = "[".repeat(depth);
@@ -38,12 +41,23 @@ fn depth_counts_open_containers_not_siblings() {
 #[test]
 fn custom_depth_limits() {
     assert_eq!(parse_bytes_with_depth(b"1", 0), Ok(Value::from(1)));
-    assert_eq!(parse_bytes_with_depth(b"[]", 0).unwrap_err().kind, ErrorKind::DepthLimit);
-    assert_eq!(parse_bytes_with_depth(b"{}", 0).unwrap_err().kind, ErrorKind::DepthLimit);
+    assert_eq!(
+        parse_bytes_with_depth(b"[]", 0).unwrap_err().kind,
+        ErrorKind::DepthLimit
+    );
+    assert_eq!(
+        parse_bytes_with_depth(b"{}", 0).unwrap_err().kind,
+        ErrorKind::DepthLimit
+    );
     assert!(parse_bytes_with_depth(b"[[],{}]", 2).is_ok());
     assert_eq!(parse_bytes_with_depth(b"[[[]]]", 2).unwrap_err().offset, 2);
     assert!(parse_bytes_with_depth(nested_arrays(1000).as_bytes(), 1000).is_ok());
-    assert_eq!(parse_bytes_with_depth(nested_arrays(1001).as_bytes(), 1000).unwrap_err().kind, ErrorKind::DepthLimit);
+    assert_eq!(
+        parse_bytes_with_depth(nested_arrays(1001).as_bytes(), 1000)
+            .unwrap_err()
+            .kind,
+        ErrorKind::DepthLimit
+    );
 }
 
 #[test]
@@ -64,7 +78,10 @@ fn a_deep_value_parses_and_prints_without_the_call_stack() {
     let text = nested_arrays(depth);
     let value = parse_bytes_with_depth(text.as_bytes(), depth).unwrap();
     assert_eq!(to_string(&value), text);
-    assert_eq!(to_string_pretty(&value).len(), text.len() + pretty_overhead(depth));
+    assert_eq!(
+        to_string_pretty(&value).len(),
+        text.len() + pretty_overhead(depth)
+    );
     // Take the value apart from the outside in, so that dropping it doesn't recurse.
     let mut rest = value;
     while let Value::Array(mut items) = rest {
@@ -129,9 +146,19 @@ fn many_repeated_and_distinct_keys() {
 #[test]
 fn long_strings_and_many_escapes() {
     let plain = "x".repeat(1_000_000);
-    assert_eq!(ok(&format!("\"{plain}\"")).as_str().unwrap().len(), 1_000_000);
+    assert_eq!(
+        ok(&format!("\"{plain}\"")).as_str().unwrap().len(),
+        1_000_000
+    );
     let escapes = "\\u00e9".repeat(100_000);
-    assert_eq!(ok(&format!("\"{escapes}\"")).as_str().unwrap().chars().count(), 100_000);
+    assert_eq!(
+        ok(&format!("\"{escapes}\""))
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        100_000
+    );
     let unterminated = format!("\"{plain}");
     assert_eq!(bad(&unterminated).offset, 1_000_001);
 }
