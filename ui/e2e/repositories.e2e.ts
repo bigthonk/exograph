@@ -261,7 +261,10 @@ test.describe('exploring a repository on the Atlas', () => {
       await page.screenshot({ path: test.info().outputPath('code-offered.png') });
       const results = page.url();
 
-      await offer.focus();
+      // By keyboard: from the field to what is offered, and into it.
+      const onOffer = () => offer.evaluate((el) => el === document.activeElement);
+      for (let i = 0; i < 20 && !(await onOffer()); i++) await page.keyboard.press('Tab');
+      await expect(offer).toBeFocused();
       await page.keyboard.press('Enter');
       await expectDefinition(page);
       await expect(heading(page, KNOWN.symbol)).toBeFocused();
@@ -281,6 +284,12 @@ test.describe('exploring a repository on the Atlas', () => {
         window.scrollTo(0, 0);
       });
       await page.screenshot({ path: test.info().outputPath('code-offered-phone.png') });
+      await offer.click();
+      await expect(heading(page, KNOWN.symbol)).toBeFocused();
+      await expect(heading(page, KNOWN.symbol)).toBeInViewport();
+      await page.goBack();
+      await expect(offer).toBeVisible();
+      expect(page.url()).toBe(results);
     });
   });
 

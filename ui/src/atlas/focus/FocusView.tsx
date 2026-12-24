@@ -360,7 +360,14 @@ function Results({
           </EmptyState>
           {answer.moreMatches ? null : (
             <section aria-label="In the code" className="mx-auto -mt-4 max-w-md px-3 pb-8">
-              <FindCode place={null} offer={state.q} onOpen={openCode} />
+              <FindCode
+                place={null}
+                offer={start.code ?? state.q}
+                onAsk={(code) => {
+                  onPlace({ code });
+                }}
+                onOpen={openCode}
+              />
               {day === null ? null : (
                 <p className="px-3 pt-2 text-sm text-fg-muted">
                   Code is found as it is now. The date applies to the notes.

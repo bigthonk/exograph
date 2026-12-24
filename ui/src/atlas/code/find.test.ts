@@ -78,6 +78,15 @@ describe('finding code', () => {
     expect(call.mock.calls.some(([, args]) => 'path' in (args as object))).toBe(false);
   });
 
+  it.each(['///', '***', '//ab', '*/*a'])(
+    'lists no file by %s, which nearly every path has',
+    async (text) => {
+      const { api, call } = client();
+      await findCode(api, text, null, signal);
+      expect(call.mock.calls.some(([, args]) => 'path' in (args as object))).toBe(false);
+    },
+  );
+
   it('is empty, not a failure, for a name nothing has', async () => {
     const { api } = client();
     expect(await findCode(api, 'kelp_forest', null, signal)).toEqual({

@@ -64,14 +64,16 @@ async function findFiles(
   repo: string | null,
   options: { signal: AbortSignal },
 ): Promise<FindAnswer> {
-  // A shorter text is in nearly every path, and would have the server read every file.
-  if (text.length < 3) return { found: [], more: false };
+  const part = text.replace(/^\/+/, '');
+  // A shorter text is in nearly every path, and would have the server read every file. A
+  // `*` stands for any text, so it narrows nothing.
+  if (part.replaceAll('*', '').length < 3) return { found: [], more: false };
   // Any line of a file whose path holds the text; the groups are then those files.
   const args = {
     query: '.',
     mode: 'regex',
     scope: ['code'],
-    path: `**/*${text.replace(/^\/+/, '')}*`,
+    path: `**/*${part}*`,
   } satisfies ToolArgs['search'];
   let repos = repo === null ? [] : [repo];
   let more = false;

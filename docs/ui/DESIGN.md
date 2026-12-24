@@ -737,7 +737,8 @@ was on the screen as far as the map scrolls.
 The field searches notes only. When none match, the page says so and has
 Find code below, already looking for the same words in every repository.
 What it finds is listed and not opened, also when it is one definition, so
-Back from the code shows the list again. Code opened from there covers the
+Back from the code shows the list again, or that of what was last looked for
+in Find code there. Code opened from there covers the
 overview that the search began from.
 
 Back reads the results again and restores what was chosen, what was

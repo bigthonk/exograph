@@ -23,6 +23,9 @@ interface Ask {
   offered?: boolean;
 }
 
+/** The longest text the field takes. */
+const LONGEST = 200;
+
 type Outcome = { ask: Ask } & ({ answer: FindAnswer } | { error: ApiError });
 
 function describe(found: Found): string {
@@ -35,20 +38,24 @@ function describe(found: Found): string {
 export function FindCode({
   place,
   offer = null,
+  onAsk,
   onOpen,
 }: {
   /** The code shown now: its repository is the one searched. */
   place: CodePlace | null;
-  /** What the field starts with and looks for at once. */
+  /** What the field starts with and looks for at once, as far as the field holds it. */
   offer?: string | null;
+  /** The person looks for `text`. */
+  onAsk?: (text: string) => void;
   onOpen: (place: CodePlace) => void;
 }) {
   const api = useApi();
   const id = useId();
   const repo = place?.repo ?? null;
-  const [text, setText] = useState(offer ?? '');
+  const [text, setText] = useState(offer?.slice(0, LONGEST) ?? '');
+  // The offer is `text` until the person types.
   const [ask, setAsk] = useState<Ask | null>(
-    offer === null ? null : { text: offer, repo, n: 0, offered: true },
+    offer === null ? null : { text, repo, n: 0, offered: true },
   );
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const here = place === null ? null : placeKey(place);
@@ -91,7 +98,9 @@ export function FindCode({
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
     const wanted = text.trim();
-    if (wanted) setAsk((last) => ({ text: wanted, repo, n: (last?.n ?? 0) + 1 }));
+    if (!wanted) return;
+    onAsk?.(wanted);
+    setAsk((last) => ({ text: wanted, repo, n: (last?.n ?? 0) + 1 }));
   };
   const settled = outcome !== null && outcome.ask === ask ? outcome : null;
   const found = settled && 'answer' in settled ? settled.answer.found : [];
@@ -105,7 +114,7 @@ export function FindCode({
           id={id}
           type="search"
           value={text}
-          maxLength={200}
+          maxLength={LONGEST}
           autoComplete="off"
           spellCheck={false}
           placeholder="Symbol or path"

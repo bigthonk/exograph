@@ -639,6 +639,24 @@ describe('words that no note holds', () => {
     await user.type(within(code).getByRole('searchbox'), 'retry_budget{Enter}');
     expect(await screen.findByRole('heading', { level: 2, name: 'retry_budget' })).toHaveFocus();
     expect(address(router)).toContain('as_of=2026-10-20&repo=');
+    // Back shows what was found last, and does not open it again.
+    const there = address(router);
+    await act(() => router.navigate(-1));
+    expect(await screen.findByText('No notes match “zebra”.')).toBeVisible();
+    const again = await form();
+    expect(within(again).getByRole('searchbox')).toHaveValue('retry_budget');
+    expect(await within(again).findByRole('button', { name: /^retry_budget/ })).toBeVisible();
+    expect(address(router)).not.toBe(there);
+  });
+
+  it('are looked for as far as the field of Find code holds them', async () => {
+    const { memory } = open(`/atlas?q=${'z'.repeat(300)}`);
+    const held = 'z'.repeat(200);
+    const code = await form();
+    expect(await within(code).findByText(`No code found for “${held}”.`)).toBeVisible();
+    expect(within(code).getByRole('searchbox')).toHaveValue(held);
+    const asked = memory.calls.find((c) => c.tool === 'symbol');
+    expect(asked?.args['name']).toBe(held);
   });
 
   it('are said to be nowhere only once the code has answered, and a failure is said', async () => {
