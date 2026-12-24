@@ -198,18 +198,26 @@ test.describe('search on the map of one vault', () => {
       return [FOCUS.gateway.title, FOCUS.source.title].map((title) => names.includes(title));
     };
     await expect.poll(noteAndSource).toEqual([true, false]);
-    // Asked for again, and failed again: the map is as it was.
-    const failed = page.waitForEvent('requestfailed', (request) =>
-      request.url().includes('/api/graph'),
-    );
-    await page.getByRole('alert').getByRole('button', { name: 'Try again' }).click();
-    await failed;
+    // The failure is said. Asked for again, and failed again: the map is as it was.
+    const again = page.getByRole('alert').getByRole('button', { name: 'Try again' });
+    await expect(again).toBeVisible();
+    const asked = page.waitForRequest((request) => {
+      const { pathname, searchParams } = new URL(request.url());
+      return (
+        pathname === '/api/graph' &&
+        searchParams.get('vault') === 'org' &&
+        searchParams.get('as_of') === '2026-10-20'
+      );
+    });
+    await again.click();
+    const second = await asked;
+    await expect.poll(() => second.failure()).not.toBeNull();
     await page.evaluate(
       () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
     );
     await expect.poll(noteAndSource).toEqual([true, false]);
     await expect(page.getByRole('button', { name: 'Sources (0)' })).toBeVisible();
-    await expect(page.getByRole('alert').getByRole('button', { name: 'Try again' })).toBeVisible();
+    await expect(again).toBeVisible();
   });
 
   test('shows the same three notes from Atlas and from Search', async ({ page }) => {

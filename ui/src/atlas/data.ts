@@ -676,19 +676,23 @@ export class AtlasStore {
         // A page that says there is more but gives no cursor ends the listing.
         const done = !page.more || partial || page.cursor === undefined;
         if (done || !refresh) {
+          const sorted = [...folders.values()].sort((a, b) =>
+            a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+          );
+          // A refresh keeps its pages to itself, so another vault may have taken the room
+          // they counted on.
+          const fits = keepUpTo(sorted, Math.max(0, MEMORY_CAP - othersHeld()));
           const next: VaultState = {
             status: done ? 'ready' : 'loading',
-            folders: [...folders.values()].sort((a, b) =>
-              a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
-            ),
+            folders: fits.folders,
             folderIndex,
             sources,
             edges: [...edges],
-            loaded,
+            loaded: fits.count,
             total: vaultTotal,
             folder,
             asOf,
-            partial,
+            partial: partial || fits.dropped > 0,
             cut,
             error: null,
             // A quiet listing that had to start over says nothing: nobody asked for it.

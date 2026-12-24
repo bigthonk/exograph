@@ -395,11 +395,38 @@ describe('the atlas data', () => {
     const drawn = eng()?.folders;
     await store.setAsOf('2025-01-06');
     await until(() => eng()?.status === 'error' && !eng()?.refreshing);
+    const asked = source.queries.length;
     store.ensureVault('eng');
-    await until(() => source.inFlight() === 0 && !eng()?.refreshing);
-    expect(source.queries.at(-1)).toEqual({ vault: 'eng', folder, as_of: '2025-01-06' });
+    await until(() => source.queries.length > asked && !eng()?.refreshing);
+    expect(source.queries.slice(asked)).toEqual([{ vault: 'eng', folder, as_of: '2025-01-06' }]);
     expect(eng()?.folders).toBe(drawn);
     expect(eng()?.folder).toBe(folder);
+  });
+
+  it('stays within the cap when two vaults that failed part way are listed again at once', async () => {
+    const world = makeFixtureWorld(['a', 'b'], 3000);
+    let fail = true;
+    const source = recordingSource((q) => {
+      if (q.cursor && fail) throw new ApiError(0, 'network', 'Not reached.');
+      return answerFromWorld(world, q, { pageSize: 300 });
+    });
+    const store = new AtlasStore(source, ['a', 'b']);
+    const held: number[] = [];
+    store.subscribe(() => held.push(store.getSnapshot().held));
+    await store.load();
+    store.ensureVault('a', ['b']);
+    store.ensureVault('b', ['a']);
+    await settle(store);
+    expect(store.getSnapshot().held).toBe(600);
+    fail = false;
+    store.retry();
+    await until(() => [...store.getSnapshot().vaults.values()].every((v) => v.status === 'ready'));
+    const s = store.getSnapshot();
+    expect(Math.max(...held)).toBe(MEMORY_CAP);
+    expect(s.held).toBe(MEMORY_CAP);
+    expect([...s.vaults.values()].filter((v) => v.partial)).toHaveLength(1);
+    for (const v of s.vaults.values())
+      expect(v.folders.reduce((n, f) => n + f.notes.length, 0)).toBe(v.loaded);
   });
 
   it('starts a listing again from the first page when its cursor expires, and says so', async () => {
