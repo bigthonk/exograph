@@ -312,11 +312,13 @@ class CommandLine(Repository):
         self.assertEqual(self.run_in_repo("export", "HEAD", out)[0], 2)
         self.assertEqual(self.run_in_repo("export", "no-such-commit", self.root / "none")[0], 2)
         self.assertEqual(self.run_in_repo("check", self.repo)[0], 2)
-        odd = os.fsencode(self.repo / "site") + b"/\xff.txt"
-        with open(odd, "w"):
-            self.commit({})
+        # Not every file system takes a name that is not UTF-8, so it goes to the index only.
+        blob = self.git("rev-parse", "HEAD:site/style.css").encode()
+        subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=self.repo, check=True,
+                       input=b"100644 " + blob + b"\tsite/\xff.txt\0")
+        self.git("commit", "-q", "-m", "odd name")
         self.assertEqual(self.run_in_repo("export", "HEAD", self.root / "odd")[0], 2)
-        os.remove(odd)
+        self.git("read-tree", "HEAD^")
         self.commit({"index.html": SITE["index.html"].replace("exograph.ai", "bigthonk.github.io/exograph")})
         status, said = self.run_in_repo("export", "HEAD", self.root / "stale")
         self.assertEqual(status, 1)

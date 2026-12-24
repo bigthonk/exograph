@@ -45,7 +45,8 @@ is in the repository, the workflow also runs it on the export and on the live si
 
 Runs that may publish wait in line, and each builds the tip of `main` when its turn comes,
 whichever commit started it. An older run that starts late therefore publishes the newer
-commit.
+commit. GitHub's list of deployments names the commit that started the run, so go by
+`revision.txt` to see what is live.
 
 To repeat a run, choose "Re-run all jobs", or run the workflow by hand. When only the
 publishing job failed, "Re-run failed jobs" would publish the export of the earlier

@@ -140,7 +140,8 @@ jobs:
             echo "::error::Choose \"Re-run all jobs\", or start the workflow by hand: this export is from an earlier attempt."
             exit 1
           fi
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)" != workflow ]; then
+          build_type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)
+          if [ "$build_type" != workflow ]; then
             echo "::error::Nothing is published: the Pages source is no longer GitHub Actions."
             exit 1
           fi
