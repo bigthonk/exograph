@@ -268,7 +268,7 @@ describe('an incomplete reading', () => {
       if (tool === 'links') throw new ApiError(500, 'internal', 'broken');
     };
     refresh();
-    await screen.findByText(/Some connections are missing/, {}, PATIENT);
+    await screen.findByText(/^Some connections of/, {}, PATIENT);
     expect(document.body.textContent).not.toContain('Outage review');
   });
 
@@ -295,6 +295,57 @@ describe('an incomplete reading', () => {
     watch.disconnect();
     expect(flashed).toBe(false);
     expect(document.body.textContent).not.toContain('Outage review');
+  });
+
+  it('does not keep a match found closed by a try that was given up', async () => {
+    const { memory } = open(
+      '/atlas?q=retry+budget',
+      threeHits().map((n) => (n.title === 'Gateway limits' ? { ...n, vault: 'team/pay' } : n)),
+      ['org', 'team/pay'],
+    );
+    await section(/^Matching notes \(3\)/);
+    let found = false;
+    memory.before = (tool, args) => {
+      if (tool === 'read' && args['vault'] === 'team/pay') {
+        found = true;
+        throw new ApiError(404, 'not_found', 'no such note');
+      }
+      if (tool === 'search' && found)
+        throw new ApiError(503, 'refused', 'busy', undefined, undefined, 30);
+    };
+    refresh();
+    await screen.findByRole('alert', {}, PATIENT);
+    expect(screen.queryByTestId('focus-map')).toBeNull();
+    expect(document.body.textContent).not.toContain('Gateway limits');
+    expect(document.body.textContent).not.toMatch(/\d matching notes/);
+  });
+
+  it('names the match and never the neighbour that could not be read', async () => {
+    const { memory } = open('/atlas?q=retry+budget', closing(), ['org', 'team/pay']);
+    const named = () => /outage|payroll|\+ \d|\d more/i.test(document.body.textContent);
+    memory.before = (tool, args) => {
+      if (tool === 'read' && args['vault'] === 'team/pay')
+        throw new ApiError(500, 'internal', `cannot read ${String(args['note'])}`);
+    };
+    await screen.findByText(
+      'Some connections of Client retries, Gateway limits could not be read.',
+      {},
+      PATIENT,
+    );
+    expect(named()).toBe(false);
+    // Its vault closes, and the next search fails: the matches stay, and name it no more.
+    memory.closed.add('team/pay');
+    const searches = memory.count('search');
+    memory.before = (tool) => {
+      if (tool === 'search') throw new ApiError(500, 'internal', 'broken');
+    };
+    refresh();
+    await waitFor(() => {
+      expect(memory.count('search')).toBe(searches + 1);
+    }, PATIENT);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await section(/^Matching notes \(3\)/);
+    expect(named()).toBe(false);
   });
 
   it('does not keep it when more is asked for and the search fails', async () => {
@@ -453,12 +504,12 @@ describe('what is said', () => {
         throw new ApiError(500, 'internal', 'broken');
     };
     await user.type(await field(), 'retry budget{Enter}');
-    expect(await screen.findByText(/Some connections are missing: gateway-limits/)).toBeVisible();
+    expect(await screen.findByText(/Some connections of Gateway limits could not/)).toBeVisible();
     await section(/^Matching notes \(3\)/);
     memory.before = () => undefined;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => {
-      expect(screen.queryByText(/Some connections are missing/)).toBeNull();
+      expect(screen.queryByText(/^Some connections of/)).toBeNull();
     });
     await expectThree();
   });
@@ -781,7 +832,7 @@ describe('a memory that changes', () => {
     );
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     await expectThree();
-    expect(screen.queryByText(/Some connections are missing/)).toBeNull();
+    expect(screen.queryByText(/^Some connections of/)).toBeNull();
   });
 });
 

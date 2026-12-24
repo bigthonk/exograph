@@ -74,6 +74,22 @@ export function onlyVault(vaults: ReadonlyArray<{ id: string; notes: number }>):
   return held.length === 1 ? (held[0]?.id ?? null) : null;
 }
 
+/**
+ * The vaults drawn on `day`. One whose listing is of another day keeps its notes in their
+ * places until the listing of this one is in. Its sources and what its lines cite or
+ * point to were true of that other day, so they wait (a relation is weighed by its notes).
+ */
+export function loadedOn(
+  day: string | null,
+  vaults: ReadonlyArray<LoadedVault & { asOf: string | null }>,
+): LoadedVault[] {
+  return vaults.map(({ asOf, ...vault }) =>
+    asOf === day
+      ? vault
+      : { ...vault, sources: [], edges: vault.edges.filter((e) => e.kind === 'relation') },
+  );
+}
+
 /** Places the loaded vaults' notes on `world` and resolves every edge. */
 export function buildScene(world: WorldLayout, loaded: readonly LoadedVault[]): Scene {
   const vaults = new Map<string, VaultLayout>();

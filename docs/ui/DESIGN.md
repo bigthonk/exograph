@@ -703,11 +703,11 @@ if each end has a line valid that day. Titles are today's, and the view
 says so. A date that is none is refused before anything is asked.
 
 A new search calls off the one before it. When a neighbour's read fails
-the matches stay, with the names of the notes whose connections are
-missing and Try again. When a listing expires or a match is gone, the
-memory changed since the reading began: it starts again with nothing
-kept, twice at most, and says so. A match still listed though it is gone
-gives its place to the next.
+the matches stay, with the names of those whose connections are missing,
+never the neighbour's, and Try again. When a listing expires or a match
+is gone, the memory changed since the reading began: it starts again
+with nothing kept, twice at most, and says so. A match still listed
+though it is gone gives its place to the next.
 
 When the memory changes the results are read again in the background; a
 change that comes during a reading is followed by another. An answer
@@ -729,8 +729,9 @@ words, it opens afresh. Clear search restores the overview that search
 began from: its filters, folder, open rows, pan and zoom, on the day now
 shown.
 
-On the overview, the sources of a vault, and what its notes cite, wait
-for its listing on the day chosen.
+On the overview, the sources of a vault, and what its notes cite or
+point to, wait for its listing on the day chosen, on the map as in the
+list.
 
 **Level of detail at 1,000+ notes**
 

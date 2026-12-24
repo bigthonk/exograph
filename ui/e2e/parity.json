@@ -40,6 +40,11 @@
     },
     {
       "file": "atlas-search.e2e.ts",
+      "title": "search on the map of one vault › draws no citation of another day when a vault cannot be listed",
+      "areas": ["graph"]
+    },
+    {
+      "file": "atlas-search.e2e.ts",
       "title": "search on the map of one vault › shows the same three notes from Atlas and from Search",
       "areas": ["graph", "search", "accessibility"]
     },

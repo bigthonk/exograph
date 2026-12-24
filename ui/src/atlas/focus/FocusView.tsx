@@ -305,7 +305,7 @@ function Results({
       {answer?.failed ? (
         <div className="border-b border-line p-3">
           <p className="mb-2 text-sm text-fg">
-            {`Some connections are missing: ${answer.failed.titles.slice(0, 5).join(', ')}${
+            {`Some connections of ${answer.failed.titles.slice(0, 5).join(', ')}${
               answer.failed.titles.length > 5
                 ? ` and ${String(answer.failed.titles.length - 5)} more`
                 : ''

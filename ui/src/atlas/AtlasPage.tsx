@@ -57,6 +57,7 @@ import {
   folderSiblings,
   neighbourhood as neighbourhoodOf,
   NO_FILTERS,
+  loadedOn,
   onlyVault,
   passes,
   passesNote,
@@ -289,12 +290,21 @@ function LiveAtlas({
   );
   const loaded = useMemo<LoadedVault[]>(
     () =>
-      [...snapshot.vaults.entries()]
-        // A vault is drawn once its listing is in, so its notes take their places once
-        // and keep them (spec 8.1); the tree lists them as they come.
-        .filter(([, v]) => v.loaded > 0 && v.status !== 'loading')
-        .map(([id, v]) => ({ id, folders: v.folders, sources: v.sources, edges: v.edges })),
-    [snapshot.vaults],
+      loadedOn(
+        snapshot.asOf,
+        [...snapshot.vaults.entries()]
+          // A vault is drawn once its listing is in, so its notes take their places once
+          // and keep them (spec 8.1); the tree lists them as they come.
+          .filter(([, v]) => v.loaded > 0 && v.status !== 'loading')
+          .map(([id, v]) => ({
+            id,
+            folders: v.folders,
+            sources: v.sources,
+            edges: v.edges,
+            asOf: v.asOf,
+          })),
+      ),
+    [snapshot.vaults, snapshot.asOf],
   );
   const scene = useMemo(() => buildScene(world, loaded), [world, loaded]);
   const counts = useMemo(
@@ -643,24 +653,14 @@ function LiveAtlas({
 
   // The sources of the vault in focus, or of every vault loaded, and the one chosen. With a
   // note selected, `source` in the address belongs to the comparison (src/timeline).
-  // A vault still drawn as it was on the day before has the citations of that day: its
-  // sources, and what its notes cite, wait for the listing of this one.
-  const otherDay = useMemo(
-    () =>
-      new Set([...snapshot.vaults].filter(([, v]) => v.asOf !== snapshot.asOf).map(([id]) => id)),
-    [snapshot.vaults, snapshot.asOf],
-  );
   const sources = useMemo(
     () =>
       sourcesOf(
         scene,
-        (id) =>
-          (focusedVault === null || id === focusedVault) &&
-          !filters.hiddenVaults.has(id) &&
-          !otherDay.has(id),
-        (note) => !otherDay.has(note.note.vault) && passes(filters, note, focusedVault),
+        (id) => (focusedVault === null || id === focusedVault) && !filters.hiddenVaults.has(id),
+        (note) => passes(filters, note, focusedVault),
       ),
-    [scene, focusedVault, filters, otherDay],
+    [scene, focusedVault, filters],
   );
   const sourceKey =
     focusedVault !== null && loc.source !== null && loc.note === null
@@ -1087,7 +1087,9 @@ function LiveAtlas({
         ? `${focusedVault} · ${notesIn(counts.get(focusedVault) ?? 0)}`
         : `${vaultsHeld.toLocaleString()} ${vaultsHeld === 1 ? 'vault' : 'vaults'}`;
   // A note of any vault may cite a source of this one.
-  const sourceNotice = [...scene.vaults.keys()].some((id) => otherDay.has(id))
+  const sourceNotice = [...scene.vaults.keys()].some(
+    (id) => snapshot.vaults.get(id)?.asOf !== snapshot.asOf,
+  )
     ? 'The sources of the day chosen, and what cites them, are not all loaded.'
     : [...scene.vaults.keys()].some(
           (id) => (focusedVault === null || id === focusedVault) && !completeVaults.has(id),

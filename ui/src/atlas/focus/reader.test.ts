@@ -686,6 +686,64 @@ describe('what was read before the memory changed', () => {
     expect(memory.count('links')).toBe(3);
   });
 
+  it('is known lost though the try that found it out was given up', async () => {
+    const memory = new FakeMemory([...plain(2), pay('pay.md')]);
+    const before = await reading(memory)();
+    const signal = new AbortController().signal;
+    memory.before = (tool, args) => {
+      if (tool === 'read' && args['vault'] === 'team/pay')
+        throw new ApiError(404, 'not_found', 'no such note');
+      if (tool === 'search' && memory.count('search') > 2)
+        throw new ApiError(503, 'refused', 'busy', undefined, undefined, 30);
+    };
+    const reader = new FocusReader(memory as never, asked({}), null, before.taken);
+    await expect(reader.load(FIRST, signal)).rejects.toMatchObject({ status: 503 });
+    const reads = memory.count('read');
+    expect(await reader.lost(before, signal, () => undefined)).toBe(true);
+    // And nothing was asked of a server that wants time.
+    expect(memory.count('read')).toBe(reads);
+  });
+
+  it('is known lost though it was only a later page of its links that said so', async () => {
+    const memory = new FakeMemory(hub(230));
+    const before = await reading(memory)();
+    const signal = new AbortController().signal;
+    let found = false;
+    memory.before = (tool, args) => {
+      if (tool === 'links' && args['cursor']) {
+        found = true;
+        throw new ApiError(404, 'not_found', 'no such note');
+      }
+      if (tool === 'search' && found)
+        throw new ApiError(503, 'refused', 'busy', undefined, undefined, 30);
+    };
+    const reader = new FocusReader(memory as never, asked({}), null, before.taken);
+    const wanted = { hits: HITS_STEP, more: { [memory.key('Hub')]: 210 } };
+    await expect(reader.load(wanted, signal)).rejects.toMatchObject({ status: 503 });
+    expect(found).toBe(true);
+    expect(await reader.lost(before, signal, () => undefined)).toBe(true);
+  });
+
+  it('does not come back with a later page of the search', async () => {
+    // Fifty hits are a page: eleven notes of one line, and 41 lines of a note that is gone.
+    const memory = new FakeMemory([
+      ...plain(11),
+      {
+        path: 'z.md',
+        title: 'Gone',
+        lines: Array.from({ length: 41 }, () => ({ text: 'retry budget' })),
+      },
+    ]);
+    memory.before = (tool, args) => {
+      if (tool === 'read' && args['note'] === 'z.md')
+        throw new ApiError(404, 'not_found', 'no such note');
+    };
+    const answer = await reading(memory)();
+    expect(memory.calls.some((c) => c.tool === 'search' && c.args['cursor'])).toBe(true);
+    expect(titles(answer, 'match')).toHaveLength(11);
+    expect(answer.matched).toBe(11);
+  });
+
   it('is found out by looking for each note, which stops at a wait', async () => {
     const memory = new FakeMemory(threeHits());
     const signal = new AbortController().signal;
@@ -840,7 +898,7 @@ describe('a call that fails', () => {
     const load = reading(memory);
     const answer = await load();
     expect(titles(answer, 'match')).toHaveLength(3);
-    expect(answer.failed?.titles).toEqual(['gateway-limits']);
+    expect(answer.failed?.titles).toEqual(['Gateway limits']);
     memory.before = () => undefined;
     const again = await load();
     expect(again.failed).toBeNull();

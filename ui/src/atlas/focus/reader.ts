@@ -98,7 +98,7 @@ export interface FocusAnswer {
   partialMatch: boolean;
   /** What the server left out of the answer, in words. */
   notices: string[];
-  /** The notes whose connections or text could not be read, and why the first failed. */
+  /** The matches whose connections or text could not be read, and why. */
   failed: { titles: string[]; error: ApiError } | null;
   vaults: string[];
   /** Nothing is missing that the server did not give: no failed call, no part left out. */
@@ -218,6 +218,8 @@ function cites(edge: FocusEdge, key: string): boolean {
  */
 export class FocusReader {
   private reading: Reading;
+  /** Notes the server said are gone, in any try, and did not give since. */
+  private readonly closed = new Set<string>();
 
   constructor(
     api: Api,
@@ -227,7 +229,7 @@ export class FocusReader {
     /** What the answer on the map now has beside the matches. */
     shown: Taken = [],
   ) {
-    this.begin = (restarts) => new Reading(api, state, day, shown, restarts);
+    this.begin = (restarts) => new Reading(api, state, day, shown, restarts, this.closed);
     this.reading = this.begin(0);
   }
 
@@ -290,6 +292,8 @@ class Reading {
     private readonly shown: Taken,
     /** Times it was begun before, as the memory changed under it. */
     private readonly restarts: number,
+    /** What any try found gone: a try that is given up still counts against `lost`. */
+    private readonly closed: Set<string>,
   ) {}
 
   /** Reads on until `wanted` matching notes are known, or there are no more to find. */
@@ -323,6 +327,8 @@ class Reading {
     if (!isNoteLoc(hit.loc)) return;
     const { vault, note } = hit.loc;
     const key = noteKey(vault, note);
+    // Another line of it, on a later page: the index still lists what is gone.
+    if (this.gone.has(key)) return;
     const match = this.matches.get(key) ?? { key, vault, path: note, lines: [] };
     this.matches.set(key, match);
     const id = hit.loc.line_id;
@@ -373,7 +379,7 @@ class Reading {
   ): Promise<boolean> {
     let lost = false;
     await each(earlier.nodes, async ({ key, vault, path }) => {
-      if (this.gone.has(key)) lost = true;
+      if (this.closed.has(key)) lost = true;
       if (lost || this.refuses() || vault === null || path === null || this.reads.has(key)) return;
       try {
         await this.api.call('read', { vault, note: path, max_lines: 1 }, { signal });
@@ -394,23 +400,34 @@ class Reading {
     let failure: ApiError | null = null;
     const failed = new Set<string>();
     const { gone } = this;
-    /** A call for one note. A failure leaves that note out of the answer, and is said. */
-    const attempt = async (key: string, path: string, task: () => Promise<void>) => {
+    /**
+     * A call for one note. A failure leaves out what it was to give, and is said of the
+     * matches it was for: a neighbour that was not read may be none the person may see.
+     */
+    const attempt = async (key: string, matches: readonly string[], task: () => Promise<void>) => {
+      const fail = () => {
+        for (const match of matches) failed.add(match);
+      };
       stopIfAborted(signal);
       if (gone.has(key)) return false;
       if (this.waits) {
-        failed.add(path);
+        fail();
         return false;
       }
       try {
         await task();
         return true;
       } catch (cause) {
-        if (isAbort(cause) || signal.aborted || cause instanceof Moved) throw cause;
+        if (isAbort(cause) || signal.aborted) throw cause;
+        if (cause instanceof Moved) {
+          if (cause.error.code === 'not_found') this.closed.add(key);
+          throw cause;
+        }
         const error = asApiError(cause);
         if (error.unauthorized) throw error;
         // Deleted, or no longer readable.
         if (error.code === 'not_found') {
+          this.closed.add(key);
           // The search listed it, so the memory changed since, and the reading starts
           // again. Listed still after that, it is only an index behind: it is left out.
           if (this.matches.has(key) && this.restarts < RESTARTS) throw new Moved(error);
@@ -419,16 +436,27 @@ class Reading {
         } else {
           // Of several, the one that asks for the longest wait is held to.
           const wait = (e: ApiError) => (asksToWait(e) ? 1 + (e.retryAfter ?? 0) : 0);
-          if (!failure || wait(error) > wait(failure)) failure = error;
-          failed.add(path);
+          // The server's words may name the note that was asked for.
+          const said = matches.includes(key)
+            ? error
+            : new ApiError(
+                error.status,
+                error.code,
+                'A connected note could not be read.',
+                undefined,
+                undefined,
+                error.retryAfter,
+              );
+          if (!failure || wait(error) > wait(failure)) failure = said;
+          fail();
           if (asksToWait(error)) this.waits = true;
         }
         return false;
       }
     };
-    const read = (vault: string, note: string) => {
+    const read = (vault: string, note: string, matches: readonly string[]) => {
       const key = noteKey(vault, note);
-      return attempt(key, note, async () => {
+      return attempt(key, matches, async () => {
         if (this.reads.has(key)) return;
         const answer = await this.api.call(
           'read',
@@ -436,6 +464,7 @@ class Reading {
           { signal },
         );
         this.reads.set(key, answer);
+        this.closed.delete(key);
       });
     };
 
@@ -449,8 +478,8 @@ class Reading {
       if (next.length === 0) break;
       await each(next, async (match) => {
         asked.add(match.key);
-        await read(match.vault, match.path);
-        await attempt(match.key, match.path, () => this.readLinks(match, false, signal));
+        await read(match.vault, match.path, [match.key]);
+        await attempt(match.key, [match.key], () => this.readLinks(match, false, signal));
       });
     }
     const shownKeys = new Set(shown.map((m) => m.key));
@@ -534,7 +563,7 @@ class Reading {
         );
         const more = this.links.get(match.key)?.cursor !== undefined;
         if (takenFor(match.key).length >= extra || !more || page === MAX_PAGES * steps) break;
-        if (!(await attempt(match.key, match.path, () => this.readLinks(match, true, signal))))
+        if (!(await attempt(match.key, [match.key], () => this.readLinks(match, true, signal))))
           break;
         ({ between, candidates } = this.connections(shownKeys));
         // Every candidate is made anew, so what was found of each is found again; a note
@@ -581,7 +610,12 @@ class Reading {
       notices: this.notices(new Map(nodes.map((n) => [n.key, n.title]))),
       failed:
         error && failed.size > 0
-          ? { titles: [...failed].map((path) => fileName(path)).sort(), error }
+          ? {
+              titles: shown
+                .filter((m) => failed.has(m.key))
+                .map((m) => this.titleOf(m.key, m.path)),
+              error,
+            }
           : null,
       vaults: [...new Set(this.pages.flatMap((page) => page.vaults ?? []))],
       whole:
@@ -670,11 +704,11 @@ class Reading {
    */
   private async admit(
     c: Candidate,
-    read: (vault: string, note: string) => Promise<boolean>,
+    read: (vault: string, note: string, matches: readonly string[]) => Promise<boolean>,
   ): Promise<boolean> {
     let passes = true;
     if (c.vault !== null && c.path !== null) {
-      if (!(await read(c.vault, c.path))) return false;
+      if (!(await read(c.vault, c.path, [...c.matches]))) return false;
       const answer = this.reads.get(c.key);
       passes = answer !== undefined && notePasses(this.state, answer, this.day);
     }

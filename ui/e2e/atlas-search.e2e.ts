@@ -175,6 +175,27 @@ test.describe('search on the map of one vault', () => {
     await expect(source).toBeInViewport();
   });
 
+  test('draws no citation of another day when a vault cannot be listed', async ({ page }) => {
+    await recordCanvasText(page);
+    await page.setViewportSize(LAPTOP);
+    const note = encodeURIComponent(FOCUS.gateway.path);
+    await open(page, server, `/atlas?vault=org&note=${note}`);
+    const drawn = async () => (await drawnText(page)).map((d) => d.text);
+    await expect.poll(drawn).toContain(FOCUS.source.title);
+    // The note cites it from October 21 on. Of the day before, only the overview comes.
+    await page.route('**/api/graph?*', async (route) => {
+      const asked = new URL(route.request().url()).searchParams;
+      if (asked.has('as_of') && asked.has('vault')) await route.abort();
+      else await route.continue();
+    });
+    await page.getByLabel('Date to view').fill('2026-10-20');
+    await page.getByLabel('Date to view').blur();
+    await expect(page).toHaveURL(/as_of=2026-10-20/);
+    await expect(page.getByRole('button', { name: 'Sources (0)' })).toBeVisible();
+    await expect.poll(drawn).not.toContain(FOCUS.source.title);
+    expect(await drawn()).toContain(FOCUS.gateway.title);
+  });
+
   test('shows the same three notes from Atlas and from Search', async ({ page }) => {
     await page.setViewportSize(LAPTOP);
     await open(page, server, '/atlas');

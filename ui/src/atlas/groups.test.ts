@@ -6,7 +6,15 @@ import { fitBounds, worldToScreen, type Viewport } from './camera';
 import { answerFromWorld, makeFixtureWorld } from './fixture';
 import { layoutGroups } from './layout';
 import { planFrame, type FrameState, type Label } from './lod';
-import { NO_FILTERS, buildScene, hitGroup, onlyVault, sourcesOf, type Scene } from './model';
+import {
+  NO_FILTERS,
+  buildScene,
+  hitGroup,
+  loadedOn,
+  onlyVault,
+  sourcesOf,
+  type Scene,
+} from './model';
 
 const VAULTS = [
   { id: 'org', notes: 500 },
@@ -34,7 +42,7 @@ const state = (patch: Partial<FrameState> = {}): FrameState => ({
   ...patch,
 });
 
-function sceneOf(): Scene {
+function sceneOf(day: string | null = null, listed: string | null = day): Scene {
   const fixture = makeFixtureWorld(['org'], 300);
   const answer = answerFromWorld(fixture, { vault: 'org' }, { pageSize: 100_000 });
   const vault = answer.vaults[0];
@@ -45,9 +53,8 @@ function sceneOf(): Scene {
     folders.map((f) => ({ path: f.path, notes: f.notes.length })),
     fixture.reefs,
   );
-  return buildScene(world, [
-    { id: 'org', folders, sources: vault?.sources ?? [], edges: answer.edges },
-  ]);
+  const org = { id: 'org', folders, sources: vault?.sources ?? [], edges: answer.edges };
+  return buildScene(world, loadedOn(day, [{ ...org, asOf: listed }]));
 }
 
 const crossing = (labels: Label[]) =>
@@ -192,6 +199,31 @@ describe('the sources', () => {
         () => true,
       ),
     ).toEqual([]);
+  });
+
+  it('are neither in the panel nor on the map while the listing is of another day', () => {
+    const now = sceneOf();
+    const day = '2026-10-20';
+    const stale = sceneOf(day, null);
+    const cited = sourcesOf(now, inOrg, () => true)[0]?.citations[0]?.from;
+    if (!cited) throw new Error('no cited source');
+    const hover = (scene: Scene, asOf: string | null) =>
+      planFrame(
+        scene,
+        { x: cited.x, y: cited.y, zoom: 2 },
+        LAPTOP,
+        state({ hovered: cited.key, asOf }),
+      );
+    expect(hover(now, null).sources.length).toBeGreaterThan(0);
+    expect(hover(stale, day).sources).toEqual([]);
+    expect(hover(stale, day).edges.filter((e) => e.kind !== 'relation')).toEqual([]);
+    expect(sourcesOf(stale, inOrg, () => true)).toEqual([]);
+    // Its notes stay where they are, and its relations with them.
+    const places = (scene: Scene) => [...scene.notes.values()].map((n) => [n.key, n.x, n.y]);
+    expect(places(stale)).toEqual(places(now));
+    expect(stale.edges.length).toBe(now.edges.filter((e) => e.kind === 'relation').length);
+    // Listed for that day, all is there again.
+    expect(sourcesOf(sceneOf(day), inOrg, () => true).length).toBeGreaterThan(0);
   });
 
   it('are on the map only at the end of a citation: the chosen one, with its notes', () => {
