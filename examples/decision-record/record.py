@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.join(REPO, "eval"))
 import mcp  # noqa: E402
 sys.path.append(os.path.join(REPO, "examples", "current-answer"))   # last: it has a record.py too
 import question_words  # noqa: E402
+from current_answer import fold  # noqa: E402
 
 SESSION = 120    # seconds before a server that does not answer is killed
 START_WAIT = 10  # seconds a server that has just started may answer `not_indexed`
@@ -646,17 +647,17 @@ def entries_of(rec):
 
 def holding(found, query):
     """The records of a note whose lines in that note, together, hold every word asked
-    for: counted from 1. Words are what whitespace separates, as in the server's search
-    (3.1), and are compared whole, whatever their case and the punctuation around them,
+    for: counted from 1. Whitespace and control characters separate words (3.1).
+    Compare whole words without case, one character for one, ignoring sentence punctuation
     in the query too. Punctuation alone is no word, unless nothing else is asked.
 
     Lines of a record that are in another note are not looked at. The search finds a
     note by the words of that note, so a record found this way is found by `find` too."""
-    asked, here = {word.casefold() for word in question_words.words_of(query)}, (found["vault"], found["note"])
+    asked, here = {fold(word) for word in question_words.words_of(query)}, (found["vault"], found["note"])
 
     def held(rec):
         text = " ".join(e["words"] for e in entries_of(rec) if (e["vault"], e["note"]) == here)
-        return {form for word in question_words.written(text.casefold()) for form in (word, question_words.bare(word))}
+        return {form for word in question_words.written(fold(text)) for form in (word, question_words.bare(word))}
     return [n for n, rec in enumerate(found["records"], 1) if asked and asked <= held(rec)]
 
 

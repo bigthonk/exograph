@@ -30,13 +30,16 @@ export function markParts(
   } catch {
     return [{ text, hit: false }];
   }
-  // Each word by itself: `foo.bar` and `bar()` share a part of `foo.bar()`.
-  const found = patterns.flatMap((pattern) =>
-    Array.from(text.matchAll(pattern), (match) => ({
-      from: match.index,
-      to: match.index + match[0].length,
-    })),
-  );
+  const found: { from: number; to: number }[] = [];
+  for (const pattern of patterns) {
+    let match;
+    while ((match = pattern.exec(text))) {
+      const from = match.index;
+      found.push({ from, to: from + match[0].length });
+      // A word can overlap itself (`ana` in `banana`). Empty regex matches also need a step.
+      if (mode === 'words' || !match[0]) pattern.lastIndex = from + 1;
+    }
+  }
   found.sort((a, b) => a.from - b.from);
   const marks: { from: number; to: number }[] = [];
   for (const range of found) {

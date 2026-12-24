@@ -1253,6 +1253,21 @@ class Properties(unittest.TestCase):
         self.assertEqual(ca.current_answer(Asked(lines), "(apple, ferry?)", ON, waits=(), settle=0)["state"], "disputed")
         self.assertEqual(set(Asked.asked), {"apple ferry"})
 
+    def test_an_arabic_question_mark_is_left_out_of_the_search(self):
+        asked = set()
+
+        class Asked(Model):
+            def search(self, args):
+                if args.get("mode") == "regex":
+                    return super().search(args)
+                asked.add(args["query"])
+                # A fixed answer, independent of the client's punctuation rules.
+                return self.matching(re.compile("Kestrel"), args)
+
+        line = Line("fact", "Kestrel launches", "stated", "ai", "2026-12-01", None, [])
+        self.assertEqual(ca.current_answer(Asked([line]), "Kestrel؟", ON, waits=(), settle=0)["state"], "current")
+        self.assertEqual(asked, {"Kestrel"})
+
     def test_the_server_is_asked_in_the_words_of_the_query(self):
         """Its index does not know every pair of letters that its own comparison takes as one."""
         class Named(Model):

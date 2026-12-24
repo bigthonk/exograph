@@ -30,12 +30,30 @@ describe('search hit marks', () => {
     expect(marked('a\uFEFFb', '\uFEFF', 'notes')).toEqual(['\uFEFF']);
   });
 
+  it('marks the full span of words that overlap themselves and each other', () => {
+    expect(markParts('banana', 'ban ana', 'words', 'notes')).toEqual([
+      { text: 'banana', hit: true },
+    ]);
+    expect(markParts('banana', 'ana', 'words', 'code')).toEqual([
+      { text: 'b', hit: false },
+      { text: 'anana', hit: true },
+    ]);
+  });
+
   it('marks a literal substring and leaves a bad regex unmarked', () => {
     expect(markParts('Refund window', 'fund', 'literal', 'notes').some((part) => part.hit)).toBe(
       true,
     );
     expect(markParts('Refund window', '(', 'regex', 'notes')).toEqual([
       { text: 'Refund window', hit: false },
+    ]);
+  });
+
+  it('steps past an empty regex match and keeps the next nonempty match', () => {
+    expect(markParts('banana', '^|ana', 'regex', 'notes')).toEqual([
+      { text: 'b', hit: false },
+      { text: 'ana', hit: true },
+      { text: 'na', hit: false },
     ]);
   });
 });

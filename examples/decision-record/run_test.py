@@ -338,6 +338,11 @@ class Texts(unittest.TestCase):
         self.assertEqual(record.holding(note, "Juniper Thursday-Wednesday"), [])    # one word, as whitespace makes it
         self.assertEqual(record.holding(note, "Juniper Thurs"), [])
         self.assertEqual(record.holding(note, "  "), [])
+        note = found("Maße")
+        note["records"] += found("Masse")["records"]
+        for query, expected in (("Maße", [1]), ("Maße?", [1]), ("Masse", [2]), ("MAẞE", [1]), ("masse", [2])):
+            with self.subTest(query=query):
+                self.assertEqual(record.holding(note, query), expected)
 
     def test_a_question_is_asked_without_its_punctuation(self):
         """The original server looks for `Juniper?` as written, and finds nothing."""
