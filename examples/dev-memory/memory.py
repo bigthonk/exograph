@@ -111,9 +111,15 @@ class Session:
         if vault not in self.write_vaults:
             raise Stop("%s is not a vault this session can write to." % vault)
 
+    def repos(self):
+        body = self.must("status", verbosity="detailed")
+        if body.get("cut"):
+            raise Stop("The server could not list every repository.")
+        return body["repos"]
+
     def head(self):
         """The commit the project is indexed at."""
-        for repo in self.must("status", verbosity="detailed")["repos"]:
+        for repo in self.repos():
             if repo["repo"] == self.repo and repo.get("indexed"):
                 return repo["indexed"]
         raise Stop("%s is not indexed in this memory." % self.repo)

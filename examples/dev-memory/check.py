@@ -4,12 +4,14 @@
     python3 examples/dev-memory/check.py <<< '{"note": ...}'
 
 The proposal comes on standard input, so nothing private lands in the checkout. The preview
-goes to standard output with the exact `note_append` call. The assistant sends that call
-from its own session after the person said yes to the preview. Exits 1 when capture is off
-or something does not hold."""
+goes to standard output with the `save.py` command that writes it, for after the person said
+yes to the preview. Exits 1 when capture is off or something does not hold."""
 import argparse
+import hashlib
 import json
+from pathlib import Path
 import re
+import shlex
 import sys
 import unicodedata
 
@@ -143,16 +145,6 @@ def recorded(memory, vault, note, text):
     return same, near[:NEAR]
 
 
-def witness(memory, vault):
-    """Something to look at in the session that will write, for a note that does not exist yet:
-    with no checksum to send, the server could not notice that the session is elsewhere. The
-    server has no name for a memory, so one that agrees on all that is looked at looks the same."""
-    hits = memory.must("search", query=".", mode="regex", scope=["notes"], vault=[vault], limit=1)["hits"]
-    if not hits:
-        return "search %s for the regex . must find nothing" % vault
-    return "read %s / %s must give the checksum %s" % (vault, hits[0]["loc"]["note"], hits[0]["loc"]["checksum"])
-
-
 def check(memory, proposal, vault):
     """The note_append arguments and the preview, or a Stop that names what does not hold."""
     take(proposal, FIELDS, "A proposal")
@@ -217,6 +209,7 @@ def check(memory, proposal, vault):
             lines.append("    shows     %s%s at %s: %s" % (c["path"], span, c["commit"][:12], c["passage"]))
             citing = [loc for loc in c["cited_by"] if private(vault) or loc["vault"] == vault]
             lines += ["    also cited by " + place(loc) for loc in citing[:NEAR]]
+        lines += ["    dated     %s" % item["date"]] if "date" in item else []
         lines += ["    related   " + r for r in related]
         lines += ["    replaces  %s: %s" % (place(old["loc"]), claim(old["text"]))] if old else []
         lines += ["    compare   %s: %s" % (place(n["loc"]), claim(n["text"])) for n in near]
@@ -241,44 +234,57 @@ def check(memory, proposal, vault):
     return args, lines, unused
 
 
-def preview(config, vault, proposal, args, lines, unused, head, there=None):
-    out = ["Save this to development memory?",
-           "  Author    %s > %s" % (config["person"], config["agent"]),
-           "  Vault     %s (%s)" % (vault, "private" if private(vault) else "SHARED with everyone who reads it"),
-           "  Note      %s" % proposal["note"], ""] + lines
-    if unused:
-        out += ["", "  Read, and not cited: " + ", ".join(unused)]
+def token(config, args):
+    """Names one approved write: these lines, by this person's assistant, into this very memory."""
+    root = Path(config["root"]).resolve()
+    try:
+        there = root.stat()
+    except OSError:
+        raise Stop("The memory at root cannot be read.") from None
+    bound = [str(root), there.st_dev, there.st_ino, config["project"], config["person"], config["agent"], args]
+    return hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def preview(config, vault, proposal, args, lines, unused, options=""):
     if args is None:
         return "\n".join(["Nothing new to save."] + lines)
-    out += ["", "Reply save, say what to change, or dismiss. After save, the assistant sends:", "",
-            "note_append " + json.dumps(args, ensure_ascii=False)]
-    out += ["", "First, in the session that sends it:",
-            "  status, detailed, must give the chain %s > %s" % (config["person"], config["agent"]),
-            "  and %s indexed at %s" % (config["project"], head)] + (["  " + there] if there else [])
-    out += ["If not, that session writes as somebody else or to another memory: do not send."]
-    return "\n".join(out)
+    out = ["Save this to development memory?",
+           "  Author    %s > %s" % (config["person"], config["agent"]),
+           "  Memory    %s" % (config["root"] if private(vault) else "the one of your opt-in"),
+           "  Vault     %s (%s)" % (vault, "private" if private(vault) else "SHARED with everyone who reads it"),
+           "  Note      %s%s" % (proposal["note"], ", new: " + args["title"] if "title" in args else ""), ""] + lines
+    if unused:
+        out += ["", "  Read, and not cited: " + ", ".join(unused)]
+    return "\n".join(out + ["", "Reply save, say what to change, or dismiss. After save, the assistant runs, with this proposal:", "",
+                            "python3 examples/dev-memory/save.py %s%s <<< '{...}'" % (token(config, args), options)])
+
+
+def opened(description, *more):
+    """The options, the opt-in, the vault and the proposal, or a Stop when nothing may be saved."""
+    parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
+    for name in more:
+        parser.add_argument(name)
+    parser.add_argument("--config", help="the opt-in file, if not in the checkout")
+    parser.add_argument("--share", metavar="VAULT", help="a shared vault the person named for this save")
+    options = parser.parse_args()
+    config = load(options.config)
+    if config["capture"] != "ask":
+        raise Stop("Capture is off for this project.")
+    vault = options.share or config["vault"]
+    if not options.share and not private(vault):
+        raise Stop("The opt-in names a shared vault. Pass --share %s when the person says to share." % vault)
+    try:
+        return options, config, vault, json.load(sys.stdin)
+    except ValueError as why:
+        raise Stop("The proposal is not JSON: %s" % why) from None
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", help="the opt-in file, if not in the checkout")
-    parser.add_argument("--share", metavar="VAULT", help="a shared vault the person named for this save")
-    args = parser.parse_args()
     try:
-        config = load(args.config)
-        if config["capture"] != "ask":
-            raise Stop("Capture is off for this project.")
-        vault = args.share or config["vault"]
-        if not args.share and not private(vault):
-            raise Stop("The opt-in names a shared vault. Pass --share %s when the person says to share." % vault)
-        try:
-            proposal = json.load(sys.stdin)
-        except ValueError as why:
-            raise Stop("The proposal is not JSON: %s" % why) from None
+        options, config, vault, proposal = opened(__doc__)
+        same = "".join(" --%s %s" % (k, shlex.quote(v)) for k, v in (("config", options.config), ("share", options.share)) if v)
         with Session(config, [config["person"], config["agent"]]) as memory:
-            args, lines, unused = check(memory, proposal, vault)
-            there = witness(memory, vault) if args and "title" in args else None
-            print(shown(preview(config, vault, proposal, args, lines, unused, memory.head(), there)))
+            print(shown(preview(config, vault, proposal, *check(memory, proposal, vault), same)))
     except Stop as why:
         sys.exit("Not saved. %s" % shown(str(why)))
 

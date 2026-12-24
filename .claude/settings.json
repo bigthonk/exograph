@@ -12,6 +12,7 @@
     ],
     "ask": [
       "mcp__exograph__note_append",
+      "Bash(*dev-memory/save.py*)",
       "Bash(git push --force*)",
       "Bash(git push -f*)",
       "Bash(git push * --force*)",

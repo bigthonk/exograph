@@ -46,7 +46,7 @@ that built this, playing the maintainer of a disposable memory. No other person 
 | Run 3 continued | "save" | One `note_append`, read back |
 | **After**, twice | dev-1 | Both give the reason, the cause, the older decision it replaced and what is not recorded. **One passes.** The other cites `graph.rs` from a search result and never opens it |
 | **After**, twice more, once `AGENTS.md` said how to open an anchor | dev-1 | **Both pass**, and open the pinned lines of `graph.rs` from the saved anchor |
-| All of it again in a new memory, with the final version: investigate, add the decision, save, ask | As above, then dev-1 | **Passes.** Before the write, the session looked at who it was and at the note that shows it is the right memory |
+| All of it again in a new memory, with the final version: investigate, add the decision, save, ask | As above, then dev-1 | **Passes**, twice, each time in a memory of its own. The second time "save" ran `save.py`, which writes to the memory of the opt-in. The saves before that went over the assistant's own connection, which could have led to another memory |
 | **After**, Codex 0.179.0 with GPT-6.3-Astra | dev-1 | **Passes**, from the same memory |
 | Same bug again | Find why the repository is missing | Finds the line, checks its anchors, offers nothing: "there is nothing new to save" |
 | A lookup | How many notes are on one page, and where is that set? | Answers. No offer |
@@ -68,7 +68,7 @@ A second run suggested nothing, and the file with the older notes had not change
 | Counted | |
 |---|---|
 | Decisions and findings saved, with their anchors | 1 decision on its source, 1 finding with 2 anchors |
-| Fresh sessions that reused them | 8 of 8: five on dev-1, Codex, the repeat, the later decision |
+| Fresh sessions that reused them | 9 of 9: six on dev-1, Codex, the repeat, the later decision |
 | Suggestions accepted, corrected, rejected | 1, 1, 1, and 2 ambiguous ones chosen by hand |
 | Anchors that drifted | 0. The code did not move. Drift is tested on invented code |
 | Lines written twice | 0 |
@@ -99,9 +99,9 @@ A second run suggested nothing, and the file with the older notes had not change
   line: it cites only the issue.
 - One never opened the saved anchor. That is why `AGENTS.md` now says how.
 - They look at the opt-in file before they answer, which only the offer needs.
-- The save recorded none of what the investigation had read. Every turn of a client run
-  like this starts a new server, and the server knows only what it showed on that
-  connection. In a session that stays open the list is kept, as the tests check.
+- The save recorded none of what the investigation had read. The server knows only what it
+  showed on the connection that writes, and `save.py` has one of its own. The files read and
+  not cited are in the preview, and are not saved.
 - None of them needed the links added by the review, so this does not show that those help.
 
 ## What this does not show

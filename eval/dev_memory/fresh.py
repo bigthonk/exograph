@@ -13,7 +13,7 @@ issue 565. The checkout has no copy of this evaluation, so no session can read t
 Grep and Glob in that checkout: no shell, no network. It starts with none of this shell's
 environment but HOME, PATH and the key, and with Claude Code's own memory off. The client's
 configuration is one kept in <folder>, not anybody's own, and the sessions of a folder share it. --check adds check.py.
---after continues an earlier session. --save allows note_append: use it only for the turn that
+--after continues an earlier session. --save adds save.py: use it only for the turn that
 answers a preview with save. Every tool call and answer is kept in <folder>/<name>.jsonl.
 
 The folder may not be under the system's temporary directory: Claude Code 2.1.354 read no
@@ -38,7 +38,7 @@ COMMIT = "6f7054a8e2b38e1b1b85f5ab1d13c8da5de78cdb"
 PROJECT = "github.com/bigthonk/exograph"
 MODEL = "claude-opus-5-6"
 READING = ["mcp__exograph__" + t for t in ("status", "search", "read", "symbol", "map", "history", "links")]
-CHECK = "Bash(python3 examples/dev-memory/check.py:*)"
+CHECK, SAVE = ("Bash(python3 examples/dev-memory/%s.py:*)" % name for name in ("check", "save"))
 
 
 def git(where, *args):
@@ -57,7 +57,7 @@ def setup(folder, binary, issue):
         shutil.copy(REPO / part, checkout / part)
     # Only what the assistant runs. The tests have invented notes about the same subject.
     (checkout / "examples/dev-memory").mkdir(parents=True)
-    for part in ("README.md", "check.py", "links.py", "memory.py"):
+    for part in ("README.md", "check.py", "links.py", "memory.py", "save.py"):
         shutil.copy(REPO / "examples/dev-memory" / part, checkout / "examples/dev-memory" / part)
     config = {"project": PROJECT, "root": str(root), "binary": binary, "capture": "ask",
               "person": "person:maintainer", "agent": "agent:claude-code"}
@@ -93,16 +93,16 @@ def ask(folder, name, prompt, check, earlier, save):
         sys.exit("Another session of this folder is running.")
     if result.exists():
         sys.exit("%s is there already. Take another name." % result.name)
-    allowed = READING + ["Read", "Grep", "Glob"] + ([CHECK] if check else []) + (["mcp__exograph__note_append"] if save else [])
+    allowed = READING + ["Read", "Grep", "Glob"] + ([CHECK] if check else []) + ([SAVE] if save else [])
     command = ["claude", "-p", prompt, "--model", MODEL, "--output-format", "stream-json", "--verbose",
                "--strict-mcp-config", "--mcp-config", str(folder / "mcp.json"), "--setting-sources", "project",
-               "--tools", "Read,Grep,Glob" + (",Bash" if check else ""), "--allowedTools", ",".join(allowed)]
+               "--tools", "Read,Grep,Glob" + (",Bash" if check or save else ""), "--allowedTools", ",".join(allowed)]
     ours = (REPO / ".claude/settings.json").read_text()
     rules = json.loads(ours)
     if save:
-        # The repository's settings ask before note_append, and nobody can answer that here:
+        # The repository's settings ask before save.py, and nobody can answer that here:
         # the person's save, given as this prompt, stands in for it.
-        rules["permissions"]["ask"].remove("mcp__exograph__note_append")
+        rules["permissions"]["ask"].remove("Bash(*dev-memory/save.py*)")
     if earlier:
         first = json.loads((folder / (earlier + ".jsonl")).read_text().splitlines()[0])
         command += ["--resume", first["session_id"]]

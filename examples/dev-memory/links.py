@@ -91,20 +91,27 @@ def matches(memory, text, loose):
     return out
 
 
-def reviewed(note, repo):
-    """The (line id, target) pairs somebody already answered for. The name in the line that led
-    to a link is answered for as well, wherever the code for it is by now in that project."""
+def owner(rest, repos):
+    """(project, target) of an anchor without code:// and commit. As in the contract, the project
+    is the longest indexed one that prefixes it, or else the first three segments."""
+    known = [r for r in repos if rest.startswith(r + "/")]
+    project = max(known, key=len) if known else "/".join(rest.split("/")[:3])
+    return project, rest[len(project) + 1:]
+
+
+def reviewed(note, repos):
+    """What somebody already answered for, as (line id, project, target). The name in the line
+    that led to a link is answered for as well, wherever its code is by now in that project."""
     pairs = {}
     for line in note["lines"] if note else []:
         old = re.search(r"\[\[[^\]]+#\^([0-9a-f]{12})\]\]", line["text"])
         if line["category"] not in ("linked", "not_linked") or not old:
             continue
         said = line["text"]
-        targets = re.findall(r"code://(\S+)@[0-9a-f]{40,64}", said) + re.findall(r"<([^<>\s]+)>", said)
-        if any(t.startswith(repo + "/") for t in targets):
-            targets += re.findall(r" as of this review (for [^\s,]+)", said)
-        for target in targets:
-            pairs[old.group(1), target] = line
+        linked = [owner(t, repos) for t in re.findall(r"code://(\S+)@[0-9a-f]{40,64}", said)]
+        names = [(project, name) for project, _ in linked for name in re.findall(r" as of this review (for [^\s,]+)", said)]
+        for project, target in linked + [owner(t, repos) for t in re.findall(r"<([^<>\s]+)>", said)] + names:
+            pairs[old.group(1), project, target] = line
     return pairs
 
 
@@ -117,7 +124,7 @@ def suggestions(memory, vault):
     """What to ask about, what is ambiguous, and how many lines were left alone."""
     memory.writable(vault)
     head = memory.head()
-    done = reviewed(memory.note(vault, REVIEWS), memory.repo)
+    done = reviewed(memory.note(vault, REVIEWS), [r["repo"] for r in memory.repos()])
     hits, _ = memory.pages("search", "hits", query=r"^\s*- \[", mode="regex", scope=["notes"], vault=[vault], verbosity="detailed")
     # A note with an anchor leads to code already. A looser guess beside it is only a nuisance.
     led = {h["line"]["loc"]["note"] for h in hits if h.get("line") and h["line"]["anchors"]}
@@ -136,11 +143,11 @@ def suggestions(memory, vault):
         found = matches(memory, claim(line["text"]), line["loc"]["note"] not in led)
         left["naming no code"] += not found
         for reason, targets in found:
-            answers = {t: done.get((line["loc"]["line_id"], "%s/%s" % (memory.repo, t))) for t in targets}
+            answers = {t: done.get((line["loc"]["line_id"], memory.repo, t)) for t in targets}
             # A link settles the name. A rejection settles only the place it was about.
             linked = [a for a in answers.values() if a and a["category"] == "linked"]
             targets = [t for t in targets if not answers[t]]
-            if linked or not targets or (line["loc"]["line_id"], named(reason)) in done:
+            if linked or not targets or (line["loc"]["line_id"], memory.repo, named(reason)) in done:
                 left["already reviewed"] += 1
             elif len(targets) == 1 and MORE not in targets:
                 reason += " (other than what was rejected)" * any(answers.values())
@@ -196,10 +203,10 @@ def record(config, item, target, answer):
             if not now or not standing(now[0]):
                 raise Stop("The older line changed or was replaced since it was shown.")
             note = memory.note(vault, REVIEWS)
-            done, about = reviewed(note, project), ["%s/%s" % (project, t) for t in (target, proposed) if t]
-            for key in about + [named(item["reason"])]:
-                if (line["loc"]["line_id"], key) in done:
-                    return "Already answered at %s" % place(done[line["loc"]["line_id"], key]["loc"])
+            done = reviewed(note, [r["repo"] for r in memory.repos()])
+            for key in [t for t in (target, proposed) if t] + [named(item["reason"])]:
+                if (line["loc"]["line_id"], project, key) in done:
+                    return "Already answered at %s" % place(done[line["loc"]["line_id"], project, key]["loc"])
             ok, body = memory.call("note_append", vault=vault, note=REVIEWS, observations=[added],
                                    **({"expected_checksum": note["checksum"]} if note else {"title": "Code links"}))
             if ok:

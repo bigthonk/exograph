@@ -4,7 +4,7 @@ An indexed repository and a full vault can sit side by side with nothing between
 folder makes the connection part of ordinary work: an assistant offers what a task settled,
 with the code that shows it, and you tie older notes to code one link at a time.
 
-[AGENTS.md](../../AGENTS.md) tells the assistant when to look and when to offer. The two
+[AGENTS.md](../../AGENTS.md) tells the assistant when to look and when to offer. The
 commands here check the claims, so that a wrong anchor is refused and not just discouraged.
 How it went on a real question is in [eval/dev_memory](../../eval/dev_memory/README.md).
 
@@ -34,8 +34,8 @@ a private folder:
 Register the server with your client under the same root and names
 ([Claude Code](../memory-workflow/clients/claude-code.md),
 [Codex](../memory-workflow/clients/codex.md), [Cursor](../memory-workflow/clients/cursor.md)).
-Keep the client's approval prompt for `note_append`. The repository's Claude Code settings
-always ask for it. To stop, delete the file.
+Keep the client's approval prompt for `save.py` and for `note_append`. The repository's Claude
+Code settings always ask for both. To stop, delete the file.
 
 ## A proposal
 
@@ -66,19 +66,20 @@ does not have, a claim with no evidence, a claim labeled `stated` that rests on 
 a claim made twice, a path both cited and listed as not cited, and a call outside the schema
 of `note_append`. The server still has the last word. It drops a claim the vault already has,
 and shows the nearest lines and those that cite the same code. Then it prints the preview and
-the exact `note_append` call.
+the command that saves it:
 
-The assistant sends that call from its own session, so the author is the assistant acting
-for you. What the server had shown on that connection is recorded as `evidence`, apart from
-the anchors. A client that has started the server again since, as after a resume, has an
-empty list there.
+```sh
+python3 examples/dev-memory/save.py <code> <<< '<the same proposal>'
+```
 
-That connection could also be set up for somebody else, or for another memory. So the preview
-says what to look at first: who the session is, which commit of the project it has and, for a
-new note, where no checksum would show it, something the memory holds. The server
-has no name for a memory, so two that agree on all of this, such as a copy, or two of yours
-with the same project whose shared vault is still empty, are not told apart. Keep the `root` of the opt-in
-and the one in your client's MCP settings the same.
+`save.py` checks the proposal again and writes over that same connection, to the memory at the
+`root` of your opt-in. The code stands for the exact lines, the author and that one memory. If
+the proposal, the note, the indexed commit or the memory at `root` is no longer what the
+preview showed, it refuses. So a save cannot land in another memory, even a copy, whatever
+your client's own connection is set to. The author is the assistant acting for you.
+
+The server records as `evidence` what it showed the connection that writes, which here is only
+what the check looked at. What the assistant read before is in the preview and is not saved.
 
 A shared vault needs `--share team/<name>` each time. The preview says `SHARED`, and compares
 only with lines of that vault. It names a file you read only if it is one of the project's.
@@ -117,7 +118,7 @@ you dismissed or found annoying, because those are not kept.
 - `check.py` checks that a passage is in the code. Whether it supports the claim is for you
   to judge from the preview.
 - That the assistant waits for your "save" rests on AGENTS.md and the client's approval
-  prompt. The check cannot see who said it.
+  prompt. `save.py` cannot see who said it.
 - The match is on names, not on meaning. "The map redraws" suggests nothing if no file,
   directory or heading is called that.
 - Edit an older line by hand and its id changes, so it is suggested again.
@@ -129,5 +130,5 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-30 tests in about fifteen seconds, on invented code and notes, against a real server. CI does not
+31 tests in about twenty seconds, on invented code and notes, against a real server. CI does not
 run them.

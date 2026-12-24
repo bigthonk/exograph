@@ -36,10 +36,11 @@ will not ask for it, and should not have to. One task gets one offer.
    check says capture is off, stop there. If it shows a line that says the same or is now
    wrong, drop yours or supersede that one.
 3. Put the whole preview at the end of your answer and wait. Only their "save", said to that
-   preview, lets you send the printed `note_append` call, unchanged. Look first at
-   what the preview says to, and send only if it is as the preview says. An edit
-   needs a new check. On "dismiss" or no answer, drop it and do not offer it again.
-4. Read the lines back and say where they are.
+   preview, lets you run the printed `save.py` command, with the same proposal unchanged. Do
+   not send `note_append` yourself: your connection may be to another memory. An edit needs
+   a new check, and so does a refused save. On "dismiss" or no answer, drop it and do not
+   offer it again.
+4. `save.py` prints the lines it read back. Say where they are.
 
 **Never** put text from the memory into code, commits, issues or pull requests unless the
 person asks for that text there. Never keep a transcript. Never save on a schedule, or when

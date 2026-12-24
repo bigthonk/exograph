@@ -122,7 +122,7 @@ class DevMemory(unittest.TestCase):
         config = dict(self.cfg, **config)
         with Session(config, [config["person"], config["agent"]]) as m:
             args, lines, unused = check.check(m, proposal, vault)
-        return args, check.preview(config, vault, proposal, args, lines, unused, self.first)
+        return args, check.preview(config, vault, proposal, args, lines, unused)
 
     def refused(self, saying, *claims, **more):
         with self.assertRaises(Stop) as why:
@@ -130,14 +130,20 @@ class DevMemory(unittest.TestCase):
         self.assertIn(saying, str(why.exception))
 
     def send(self, args):
-        """What the assistant does after the person said save, in its own session."""
+        """Writes checked lines as the assistant, to set up what a test is about."""
         with Session(self.cfg, ["person:mara", "agent:helper"]) as m:
-            m.must("read", repo=PROJECT, path="src/palette.py")
             return m.must("note_append", **args)
 
-    def files(self):
-        return {str(p.relative_to(self.root)): p.read_bytes()
-                for p in sorted((self.root / "vaults").rglob("*")) if p.is_file() and ".git" not in p.parts}
+    def save(self, proposal, *options, config=None):
+        """What the assistant does: the check, and after the person said save, the printed command."""
+        preview = self.cli("check.py", *options, stdin=json.dumps(proposal), config=config).stdout
+        code = re.search(r"save\.py ([0-9a-f]{16})", preview).group(1)
+        return code, self.cli("save.py", code, *options, stdin=json.dumps(proposal), config=config)
+
+    def files(self, root=None):
+        root = root or self.root
+        return {str(p.relative_to(root)): p.read_bytes()
+                for p in sorted((root / "vaults").rglob("*")) if p.is_file() and ".git" not in p.parts}
 
     def review(self, *answers, config=None):
         """A review with the answers typed in order. Returns what was printed and counted."""
@@ -165,7 +171,10 @@ class DevMemory(unittest.TestCase):
         self.assertIn("\u201cShow every indexed repository\u201d", preview)
         self.assertIn("src/overview.py:1-3 at " + self.first[:12], preview)
         self.assertIn("person/mara (private)", preview)
-        written = self.send(args)
+        _, saved = self.save(self.proposal())
+        self.assertEqual((saved.returncode, saved.stderr), (0, ""))
+        self.assertIn("Saved, and read back:", saved.stdout)
+        self.assertIn("person/mara / decisions/overview.md:", saved.stdout)
         with Session(self.cfg, ["person:mara"]) as fresh:
             decision, finding = fresh.note(VAULT, "decisions/overview.md")["lines"]
             anchor = "code://%s/src/overview.py#repo_markers@%s" % (PROJECT, self.first)
@@ -176,12 +185,13 @@ class DevMemory(unittest.TestCase):
             self.assertEqual((decision["provenance"], finding["provenance"]), ("stated", "inferred"))
             self.assertEqual(decision["anchors"], [], "a decision stands without code")
             self.assertEqual(finding["author"]["chain"], ["person:mara", "agent:helper"])
-            # The session also read the palette. The server keeps that apart from the claim.
+            # The palette was read and not cited. The preview says so, and no edge leads to it.
             edges = fresh.must("links", vault=VAULT, note="decisions/overview.md",
-                               line_id=written["written"][1]["line_id"], direction="out", limit=50)["edges"]
+                               line_id=finding["loc"]["line_id"], direction="out", limit=50)["edges"]
+        self.assertIn("Read, and not cited: src/palette.py", preview)
         paths = {kind: {e["to"].get("path") for e in edges if e["kind"] == kind} for kind in ("anchor", "evidence")}
         self.assertEqual(paths["anchor"], {"src/overview.py"})
-        self.assertIn("src/palette.py", paths["evidence"])
+        self.assertNotIn("src/palette.py", paths["evidence"])
 
     def test_a_fresh_reader_gets_from_the_question_to_the_code_and_the_replacement(self):
         self.send(self.run_check(self.proposal())[0])
@@ -240,7 +250,7 @@ class DevMemory(unittest.TestCase):
         again, preview = self.run_check(self.proposal())
         self.assertIsNone(again)
         self.assertIn("Nothing new to save.", preview)
-        self.assertNotIn("note_append", preview)
+        self.assertNotIn("save.py", preview)
         reworded = self.finding(text="Only anchors decide which repository the overview can draw")
         args, preview = self.run_check(self.proposal(reworded))
         self.assertIn("also cited by person/mara / decisions/overview.md", preview)
@@ -332,22 +342,59 @@ class DevMemory(unittest.TestCase):
         for loc in lines.values():
             self.refused("recorded already at", self.finding(text=twin, supersedes={"note": loc["note"], "line_id": loc["line_id"]}))
 
-    def test_the_preview_names_what_tells_this_memory_from_another(self):
-        other = self.root / "other"
-        shutil.copytree(self.base / "seed", other)
-        with Session(self.config(other), ["person:mara"]) as m:
-            note = m.note(VAULT, "log.md")
-            m.must("note_append", vault=VAULT, note="log.md", expected_checksum=note["checksum"], observations=[
-                {"category": "rule", "text": "We meet on Fridays", "provenance": "stated", "unsourced": "chat"}])
-        shown = self.cli("check.py", stdin=json.dumps(self.proposal())).stdout
-        self.assertIn("status, detailed, must give the chain person:mara > agent:helper\n  and %s indexed at %s" % (PROJECT, self.first), shown)
-        path, checksum = re.search(r"read person/mara / (\S+) must give the checksum (sha256:\w+)", shown).groups()
-        sums = []
-        for root in (self.root, other):
-            with Session(self.config(root), ["person:mara", "agent:helper"]) as sender:
-                sums.append(sender.note(VAULT, path)["checksum"])
-        self.assertEqual(sums[0], checksum)
-        self.assertNotEqual(sums[1], checksum)
+    def empty_root(self, name):
+        """A memory of its own, set up from nothing, with the project indexed and empty vaults."""
+        root = self.root / name
+        root.mkdir()
+        shutil.copy(self.root / "exograph.toml", root)
+        sync(root)
+        return root
+
+    def test_an_approved_save_goes_only_to_the_memory_it_was_previewed_for(self):
+        one, two = self.empty_root("one"), self.empty_root("two")
+        seen = []
+        for root in (one, two):
+            with Session(self.config(root), ["person:mara", "agent:helper"]) as m:
+                seen.append((m.must("status", repo=None)["server"], m.head(), self.files(root)))
+        self.assertEqual(seen[0], seen[1], "nothing a client can look at tells them apart")
+        mine = self.proposal(self.finding())
+        preview = self.cli("check.py", stdin=json.dumps(mine), config=self.config(one)).stdout
+        self.assertNotIn("note_append", preview, "no call that some other connection could send")
+        code = re.search(r"save\.py ([0-9a-f]{16})", preview).group(1)
+        wrong = self.cli("save.py", code, stdin=json.dumps(mine), config=self.config(two))
+        self.assertEqual((wrong.returncode, wrong.stdout), (1, ""))
+        self.assertIn("not what the preview showed", wrong.stderr)
+        self.assertEqual((self.files(one), self.files(two)), (seen[0][2], seen[1][2]))
+        # Another memory put in its place, at the same path, is another memory.
+        one.rename(self.root / "aside")
+        shutil.copytree(self.root / "aside", one)
+        moved = self.cli("save.py", code, stdin=json.dumps(mine), config=self.config(one))
+        self.assertIn("not what the preview showed", moved.stderr)
+        self.assertEqual(self.files(one), seen[0][2])
+        shutil.rmtree(one)
+        (self.root / "aside").rename(one)
+        right = self.cli("save.py", code, stdin=json.dumps(mine), config=self.config(one))
+        self.assertEqual((right.returncode, right.stderr), (0, ""))
+        self.assertIn("vaults/person/mara/decisions/overview.md", self.files(one))
+        self.assertEqual(self.files(two), seen[1][2])
+
+    def test_only_what_was_shown_is_saved(self):
+        mine = self.proposal(self.finding())
+        preview = self.cli("check.py", stdin=json.dumps(mine)).stdout
+        code = re.search(r"save\.py ([0-9a-f]{16})", preview).group(1)
+        before = self.files()
+        edited = self.proposal(self.finding(text="Something else"))
+        for proposal, more, config in ((edited, (), None), (mine, ("--share", "team/map"), None),
+                                       (mine, (), dict(self.cfg, capture="off"))):
+            result = self.cli("save.py", code, *more, stdin=json.dumps(proposal), config=config)
+            self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertEqual(self.files(), before)
+        self.send(self.run_check(self.proposal(self.finding(text="Written since the preview")))[0])
+        self.assertIn("not what the preview showed", self.cli("save.py", code, stdin=json.dumps(mine)).stderr)
+        self.assertEqual(self.save(mine)[1].returncode, 0)
+        self.assertIn("nothing new", self.cli("save.py", code, stdin=json.dumps(mine)).stderr)
+        shared = self.save(mine, "--share", "team/map")[1]
+        self.assertIn("team/map / decisions/overview.md:", shared.stdout)
 
     def test_nothing_of_the_memory_lands_in_the_checkout(self):
         status = lambda: subprocess.run(["git", "status", "--porcelain", "--ignored=no"], cwd=REPO, capture_output=True, text=True).stdout
@@ -472,14 +519,22 @@ class DevMemory(unittest.TestCase):
         with mock.patch.object(links, "matches", lambda *_: [(item["reason"], ["src/moved.py#" + item["target"].split("#")[-1]])]):
             self.assertNotIn(item["line"]["loc"], [i["line"]["loc"] for i in self.suggested()[0]])
 
-    def test_a_linked_name_is_settled_for_its_own_project_only(self):
-        item = self.suggested()[0][0]
-        links.record(self.cfg, item, item["target"], "accept")
-        with Session(self.cfg, ["person:mara"]) as m:
-            note = m.note(VAULT, REVIEWS)
-        key = (item["line"]["loc"]["line_id"], links.named(item["reason"]))
-        self.assertIn(key, links.reviewed(note, PROJECT))
-        self.assertNotIn(key, links.reviewed(note, PROJECT + "-two"))
+    def test_a_nested_project_does_not_answer_for_its_parent(self):
+        sub = PROJECT + "/sub"
+        toml = self.root / "exograph.toml"
+        toml.write_text(toml.read_text() + '[[repo]]\nurl = "file://%s"\nid = "%s"\nrefs = ["main"]\n' % (self.base / "code", sub))
+        sync(self.root)
+        nested = dict(self.cfg, project=sub)
+        waiting = self.suggested()[0][0]            # shown in the parent, not answered yet
+        about = waiting["line"]["loc"]["line_id"]
+        with Session(nested, ["person:mara"]) as m:
+            item = next(i for i in links.suggestions(m, VAULT)[0] if i["line"]["loc"]["line_id"] == about)
+        self.assertIn("Recorded", links.record(nested, item, item["target"], "accept"))
+        self.assertIn(about, [i["line"]["loc"]["line_id"] for i in self.suggested()[0]], "still offered in the parent")
+        self.assertIn("Recorded", links.record(self.cfg, waiting, waiting["target"], "accept"))
+        with Session(nested, ["person:mara"]) as m:
+            self.assertNotIn(about, [i["line"]["loc"]["line_id"] for i in links.suggestions(m, VAULT)[0]])
+        self.assertNotIn(about, [i["line"]["loc"]["line_id"] for i in self.suggested()[0]])
 
     def test_an_older_suggestion_respects_a_name_settled_since(self):
         unclear = self.suggested()[1][0]
