@@ -726,16 +726,17 @@ caption {
     gap: 0 18px;
   }
 
-  .top nav {
+  /* A navigation of five or more links takes a row of its own. */
+  .top nav:has(:nth-child(5)) {
     width: 100%;
     justify-content: space-between;
   }
 }
 
-/* Three links to a row in even columns: five or six fill two rows, with none left alone. */
+/* Then three to a row in even columns: five or six fill two rows, with none left alone. */
 @media (max-width: 640px) {
-  .top:has(nav) { padding-block: 12px 4px; gap: 4px; }
-  .top nav {
+  .top:has(nav :nth-child(5)) { padding-block: 12px 4px; gap: 4px; }
+  .top nav:has(:nth-child(5)) {
     display: grid;
     grid-template-columns: repeat(3, auto);
   }

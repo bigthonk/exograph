@@ -116,6 +116,18 @@ test('the navigation keeps whole links in shared rows at every width', async t =
   }
 });
 
+test('a header with two links keeps them beside the name on a phone', async t => {
+  const page = await open(t, '', phone);
+  const links = page.locator('.top nav a');
+  await links.evaluateAll(all => all.slice(2).forEach(a => a.remove()));
+  const middles = await page.locator('.top a').evaluateAll(all => all.map(a => {
+    const { top, bottom } = a.getBoundingClientRect();
+    return (top + bottom) / 2;
+  }));
+  assert.equal(middles.length, 3);
+  assert.ok(Math.max(...middles) - Math.min(...middles) < 3, `the header wraps: ${middles}`);
+});
+
 test('nothing reaches past the sides of the screen', async t => {
   // The other two pages share the style sheet.
   for (const path of ['', 'scenarios/index.html', 'demo/index.html']) {
