@@ -164,6 +164,17 @@
     "kind": "its adapter gives no category",
     "owner": "its adapter gives no roster"
    }
+  },
+  "openmemory": {
+   "track": "memory tool",
+   "unsupported": {
+    "read-set": "no record of what a writer had read",
+    "code": "no repository or history was given to it",
+    "code-cross-repo": "no repository or history was given to it",
+    "fact-code": "no repository or history was given to it",
+    "history": "no repository or history was given to it",
+    "history-past-state": "no repository or history was given to it"
+   }
   }
  },
  "candidates": [
@@ -238,16 +249,18 @@
   {
    "name": "OpenMemory, by Mem0",
    "group": "Memory tool",
-   "decision": "eligible",
-   "status": "untested",
+   "decision": "included",
+   "status": "adapter ready, not scored",
    "version": "the `openmemory/` folder of the Mem0 repository at `540d23d` (2026-07-29), the last commit before it was removed",
    "licence": "Apache-2.0",
-   "access": "No accounts: the address names the user, so an adapter would enforce access",
-   "reset": "A new store; not tried",
+   "access": "None of its own: the address names the user. Each asker gets a server whose store holds only what it may read, so a refusal shows the set-up and not OpenMemory's rule",
+   "reset": "`seed_openmemory.py --reset`; each question gets a throwaway copy of its store",
    "tasks": "As Mem0",
-   "cost": "As Mem0",
-   "why": "Discontinued, and a server over Mem0's own library, so it counts with Mem0 as one backend and not as an independent system. With current versions of its dependencies it no longer runs, so it would have to be pinned to old ones",
+   "cost": "12 to 14 USD for the questions. Set-up is free as it is set up here; with its defaults at least three paid OpenAI requests for each memory",
+   "why": "Discontinued, and a server over Mem0's own library, so it counts with Mem0 as one backend and not as an independent system. It runs only with old versions of its dependencies, which the adapter pins (`mem0ai` 1.0.11)",
    "sources": [
+    "eval/compare/system_openmemory.py",
+    "docs/landscape/tools/openmemory-eligibility.md",
     "https://github.com/mem0ai/mem0/commit/ea2ee0758635a9230bd60855c3fe339170f6cd18"
    ]
   },

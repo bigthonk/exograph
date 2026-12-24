@@ -10,6 +10,7 @@ import run  # noqa: E402
 # CI runs this file by name; the checks of issue #570 come with it.
 from expansion_test import *  # noqa: E402,F401,F403
 from test_system_mem0 import Mem0Test  # noqa: E402,F401
+from test_system_openmemory import Adapter, Prerequisites, RealServer, Scoring, Seeding  # noqa: E402,F401
 from test_system_zep import ZepTest  # noqa: E402,F401
 import systems  # noqa: E402
 import retirement  # noqa: E402

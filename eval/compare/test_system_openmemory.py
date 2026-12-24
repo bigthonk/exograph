@@ -190,7 +190,7 @@ class ScriptedAgent:
     def __init__(self):
         self.tools, self.seen = [], {}
 
-    def post(self, body, key):
+    def post(self, body, key, lost):
         first = body["messages"][0]["content"]
         self.tools.append([t["name"] for t in body["tools"]])
         if len(body["messages"]) == 1:

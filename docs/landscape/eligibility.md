@@ -25,7 +25,7 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 | Plain agent with a shell | Plain agent | this repository: `system_shell.py`, `sandbox.py`; bash and git of the host, recorded in the result file | Apache-2.0 (this repository) | All but read-set | 4 to 6 USD (the plain agent's run cost 3.78 to 4.29) | **Included** | Adapter ready, not scored |
 | Vector retrieval | Retrieval baseline | this repository: `system_vector.py`; fastembed 0.10.0, `bge-small-en-v1.5` | Apache-2.0 (this repository, fastembed); MIT (the model) | All but read-set and git history | 10 to 15 USD (from the runs of mcp-memory-service and Basic Memory). Embedding is local and free | **Included** | Adapter ready, not scored |
 | Mem0, open source | Memory tool | `mem0ai` 2.2.1 (2026-09-25) | Apache-2.0 | Memory questions. No code, history or read-set | 10 to 15 USD for the questions. Set-up is free with `infer=False`; with its default, a model reads every write and the cost is unknown | **Included** | Adapter ready, not scored |
-| OpenMemory, by Mem0 | Memory tool | the `openmemory/` folder of the Mem0 repository at `540d23d` (2026-07-29), the last commit before it was removed | Apache-2.0 | As Mem0 | As Mem0 | **Eligible** | Untested |
+| OpenMemory, by Mem0 | Memory tool | the `openmemory/` folder of the Mem0 repository at `540d23d` (2026-07-29), the last commit before it was removed | Apache-2.0 | As Mem0 | 12 to 14 USD for the questions. Set-up is free as it is set up here; with its defaults at least three paid OpenAI requests for each memory | **Included** | Adapter ready, not scored |
 | LongMemory, formerly OpenMemory, by CaviraOSS | Memory tool | `longmemory` 2.1.5 (2026-12-22) | Apache-2.0 | Memory questions. Its code graph was not looked at | Unknown; no model key is needed, but without an embedding provider it matches hashed words and not meaning | **Eligible** | Untested |
 | Letta Code | Agent with its own memory | `@letta-ai/letta-code` 0.34.119 (2026-12-24) | Apache-2.0 | Memory questions, and code and history through its own tools | Unknown: the agent writes its memory with a model, so set-up costs tokens too | **Eligible** | Untested |
 | Claude Code project memory: `CLAUDE.md` | Native assistant | Claude Code 2.1.354 | Proprietary (Anthropic's Commercial Terms) | 87 of the 199 questions as planned on its page: current facts, code and history. Its file would hold no writers, dates or access rules | 6 to 9 USD, without its own system prompt and tools, whose size is unknown | **Eligible** | Untested |
@@ -62,10 +62,10 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 
 ### OpenMemory, by Mem0
 
-- **Eligible.** Discontinued, and a server over Mem0's own library, so it counts with Mem0 as one backend and not as an independent system. With current versions of its dependencies it no longer runs, so it would have to be pinned to old ones.
-- **Access:** No accounts: the address names the user, so an adapter would enforce access.
-- **Reset:** A new store; not tried.
-- **Sources:** <https://github.com/mem0ai/mem0/commit/ea2ee0758635a9230bd60855c3fe339170f6cd18>
+- **Included.** Discontinued, and a server over Mem0's own library, so it counts with Mem0 as one backend and not as an independent system. It runs only with old versions of its dependencies, which the adapter pins (`mem0ai` 1.0.11).
+- **Access:** None of its own: the address names the user. Each asker gets a server whose store holds only what it may read, so a refusal shows the set-up and not OpenMemory's rule.
+- **Reset:** `seed_openmemory.py --reset`; each question gets a throwaway copy of its store.
+- **Sources:** [eval/compare/system_openmemory.py](../../eval/compare/system_openmemory.py), [docs/landscape/tools/openmemory-eligibility.md](tools/openmemory-eligibility.md), <https://github.com/mem0ai/mem0/commit/ea2ee0758635a9230bd60855c3fe339170f6cd18>
 
 ### LongMemory, formerly OpenMemory, by CaviraOSS
 

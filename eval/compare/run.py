@@ -36,6 +36,8 @@ its key or the API, or for Ctrl-C, exits with 1. Rows are only put together, by 
 prompt, tools, versions, questions, the code of this folder and the inputs run.py can see
 (org.json, settings.json, all of the workspace, and what an adapter names) are the same;
 otherwise the run is refused before it asks anything.
+A system that does not start costs nothing: its questions are recorded as `harness_error`,
+unless its file holds answers, which such rows never join or replace.
 
 Besides the rows, a result file holds what the run was: the model and effort, the system
 prompt, the tools as the first question's agent was given them, and what the adapter says
@@ -159,12 +161,13 @@ def started(results, names):
 
 
 def describe(name, system, questions, seen, repos=agent.REPOS):
-    """What produced the rows of one file, besides the rows."""
-    native = hasattr(system, "answer")
+    """What produced the rows of one file, besides the rows. `system` is None for one that
+    does not start: such a file is like no other but one of the same kind."""
+    native = hasattr(system or SYSTEMS[name], "answer")
     about = system.about() if hasattr(system, "about") else {}
     return {"system": name, "model": agent.MODEL, "effort": agent.EFFORT, "limits": agent.limits(), "code": code(), "asked": report.fingerprint(questions),
-            "loop": "its own" if native else "agent.py", "prompt": system.PROMPT if native else agent.SYSTEM.replace("{repos}", repos),
-            "tools": [] if native else system.tools(), "versions": about.get("versions", {}), "inputs": dict(seen, **about.get("inputs", {})), "setup": about.get("setup", {})}
+            "loop": "its own" if native else "agent.py", "prompt": getattr(system, "PROMPT", None) if native else agent.SYSTEM.replace("{repos}", repos),
+            "tools": None if system is None else [] if native else system.tools(), "versions": about.get("versions", {}), "inputs": dict(seen, **about.get("inputs", {})), "setup": about.get("setup", {})}
 
 
 @contextlib.contextmanager
@@ -276,19 +279,25 @@ def go(a, run_dir, names, price):
 
     if any(not hasattr(SYSTEMS[n], "answer") for n in names):
         agent._key()  # a missing key is found before the first question, not in each of them
-    seen, jobs = inputs(cfg["run_dir"], cfg["workspace"]), []
+    seen, jobs, broken = inputs(cfg["run_dir"], cfg["workspace"]), [], {}
     for name in names:
         path, partial = paths[name], paths[name] + ".partial"
-        old = None
-        if a.resume or (subset and os.path.exists(path)):  # a run over a subset replaces only the rows it ran
+        old = first = None
+        # Described as the first asker of the set is given it, whichever questions this run asks.
+        try:
+            first = SYSTEMS[name](every[0]["as"], dict(cfg, acting_for=every[0].get("for"), acts=every[0].get("acts")))
+            about = describe(name, first, every, seen, repos)
+        except Exception as e:  # its questions are recorded as failures of the harness, and no model is asked
+            broken[name], about = e, describe(name, None, every, seen, repos)
+            print("%s does not start: %s" % (name, agent.failure(e)), flush=True)
+        finally:
+            if first is not None:
+                first.close()
+        about["questions"] = recorded_path(qfile, run_dir)
+        # A run over a subset replaces only the rows it ran. A system that does not start replaces no answers.
+        if a.resume or ((subset or name in broken) and os.path.exists(path)):
             with open(partial if a.resume else path) as f:
                 old = json.load(f)
-        # Described as the first asker of the set is given it, whichever questions this run asks.
-        first = SYSTEMS[name](every[0]["as"], dict(cfg, acting_for=every[0].get("for"), acts=every[0].get("acts")))
-        try:
-            about = dict(describe(name, first, every, seen, repos), questions=recorded_path(qfile, run_dir))
-        finally:
-            first.close()
         if old:
             other = [k for k in SAME if old.get(k) != about[k]]
             if other:
@@ -308,6 +317,8 @@ def go(a, run_dir, names, price):
             who = q["as"] + (" (an AI agent acting for the user \"%s\")" % q["for"] if q.get("for") else "")
             try:
                 try:
+                    if name in broken:
+                        raise broken[name]
                     system = SYSTEMS[name](q["as"], dict(cfg, acting_for=q.get("for"), acts=q.get("acts")))
                     r = system.answer(who, q["q"], budget) if hasattr(system, "answer") else agent.run(system, who, q["q"], budget, repos=repos)
                     agent.interrupts.hold()  # agent.run has it held already

@@ -778,7 +778,13 @@ class Runs(Fixture):
             text = f.read()
         with open(rows, "w") as f:
             f.write(text.replace("Thursday", "Saturday"))
-        self.assertRaisesRegex(RuntimeError, "not the one that was seeded", self.go, ["mem0", "--resume"], [])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(agent, "_post", mock.Mock(side_effect=AssertionError("asked"))) as post, \
+                mock.patch.object(sys, "argv", ["run.py", self.run_dir, "mem0", "--resume"]):
+            self.assertRaisesRegex(SystemExit, "another configuration", run.main)
+        self.assertIn("mem0 does not start: harness_error: The Mem0 store is not the one that was seeded", out.getvalue())
+        post.assert_not_called()
+        self.assertEqual(len(self.result("mem0", ".json.partial")["rows"]), 1)
         # A store seeded from other text is one that was seeded, and still another configuration.
         summary = os.path.join(self.run_dir, "mem0", "seed-summary.json")
         with open(summary) as f:
@@ -968,6 +974,22 @@ class Runs(Fixture):
                     self.assertRaises(type(error), agent.run, self.open("vector"), "amara", "q", send=mock.Mock(return_value=use("search", {"query": "x"})))
             row = agent.run(self.open("vector"), "amara", "q", send=mock.Mock(side_effect=self.ALL[:2]))
         self.assertEqual((row["turns"], row["lost_requests"], agent.interrupts.held), (2, 0, False))
+
+    def test_a_system_that_does_not_start_is_recorded_and_replaces_no_answer(self):
+        start = mock.patch.dict(SYSTEMS, vector=mock.Mock(spec=[], side_effect=RuntimeError("no server at " + os.path.expanduser("~/x"))))
+        with start:
+            self.assertIn("vector does not start: harness_error: no server at ~/x", self.go(["vector"], []))
+            self.assertEqual(SYSTEMS["vector"].call_count, 1)  # nor is it tried again halfway, under a description it does not have
+            self.go(["vector", "q2"], [])  # again, one question of it
+        rows = self.result()["rows"]
+        self.assertEqual([(r["stop"], r["exact"], r["given"], r["input_tokens"]) for r in rows], [("harness_error: no server at ~/x", 0, None, 0)] * 3)
+        self.assertRaisesRegex(SystemExit, "another configuration", self.go, ["vector", "q2"], [])  # it starts now: not into this file
+        self.go(["vector"], self.ALL)
+        whole = self.result()
+        with start:
+            for args in (["vector", "q2"], ["vector"]):
+                self.assertRaisesRegex(SystemExit, "another configuration", self.go, args, [])
+        self.assertEqual(self.result(), whole)
 
     def test_a_limit_needs_a_price(self):
         with mock.patch.object(agent, "MODEL", "a-model-without-a-price"), self.assertRaises(SystemExit):
