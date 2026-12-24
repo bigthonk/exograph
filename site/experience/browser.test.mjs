@@ -148,12 +148,46 @@ test('every step says who, and each source opens and comes back to its step', as
   for (const id of steps.slice(0, -1)) {
     for (const [n, path] of sources[id].entries()) {
       await page.goto(`${story}#${id}`);
-      await page.locator(`#${id} .sources a`).nth(n).press('Enter');
+      const source = page.locator(`#${id} .sources a`).nth(n);
+      // This test answers for the page, so the browser keeps no style sheet (see serve), and
+      // Chromium then comes back to the place or, now and then, to the step the address
+      // names. Nowhere else will do, and the test that keeps the sheets takes the place only.
+      await page.locator('#' + id).evaluate(step => step.scrollIntoView());
+      const landing = await top(source);
+      await source.scrollIntoViewIfNeeded();
+      const before = await top(source);
+      await source.press('Enter');
       await page.waitForURL(url => url.href === github + path);
       await page.goBack();
       assert.equal(page.url(), `${story}#${id}`);
+      const after = await top(source);
+      assert.ok([before, landing].some(y => Math.abs(after - y) < 2),
+        `${path}: was at ${before}, or ${landing} with its step at the top, now at ${after}`);
     }
   }
+});
+
+// So a source is a plain link whatever its address, and the stand-in's address does for
+// GitHub's in the test after this one. The file is read as text and parsed where nothing in it runs:
+// a script could take itself out of the page before a look at the page finds it.
+test('the page as written has no script, and its policy allows none', async t => {
+  const page = await visit(t, 'about:blank');
+  const html = readFileSync(new URL('index.html', import.meta.url), 'utf8');
+  const { policies, active } = await page.evaluate(html => {
+    const written = new DOMParser().parseFromString(html, 'text/html');
+    return {
+      policies: [...written.querySelectorAll('meta[http-equiv]')].map(el =>
+        [el.parentElement.localName, el.httpEquiv, el.content]),
+      // What is in a template is not among the elements, and a template can be a shadow root.
+      active: [...written.querySelectorAll('*')]
+        .filter(el => el.matches('script, iframe, object, embed, template') ||
+          el.getAttributeNames().some(name => name.startsWith('on')))
+        .map(el => el.outerHTML),
+    };
+  }, html);
+  assert.deepEqual(policies, [['head', 'Content-Security-Policy',
+    "default-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"]]);
+  assert.deepEqual(active, []);
 });
 
 test('Back from a source comes to where the reader was', async t => {
@@ -171,15 +205,6 @@ test('Back from a source comes to where the reader was', async t => {
   });
   t.after(() => assert.deepEqual(elsewhere, []));
   await page.goto(story);
-  // The page has no script, may run none and may open no connection. So a source is a plain
-  // link whatever its address, and this stand-in's address does for GitHub's.
-  assert.equal(
-    await page.locator('head > meta[http-equiv="Content-Security-Policy"]').getAttribute('content'),
-    "default-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'",
-  );
-  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('*')]
-    .filter(el => el.matches('script, iframe, object, embed') || el.getAttributeNames().some(name => name.startsWith('on')))
-    .map(el => el.outerHTML)), []);
   await page.locator('summary').click();
   for (const id of steps.slice(0, -1)) {
     for (const [n, path] of sources[id].entries()) {
