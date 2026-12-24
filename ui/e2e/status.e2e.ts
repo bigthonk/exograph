@@ -53,7 +53,7 @@ test('Status says how many entries were left out of the index, and why, at every
       ).toBeVisible();
       await expect(reasons).toHaveText([
         '1 note is larger than 8 MiB, the most the server reads.',
-        /^1 file or folder of notes or of the write log could not be read or indexed, .* A folder counts once, whatever it holds\.$/,
+        /^1 entry could not be indexed\. Exograph skips symbolic links, even broken ones\. Copy linked notes or folders into the vault instead\. .*unreadable notes, folders or write log files.* A folder counts once, whatever it holds\.$/,
       ]);
       for (const reason of await reasons.all()) await expect(reason).toBeVisible();
       // Every label fits on one line of its column.

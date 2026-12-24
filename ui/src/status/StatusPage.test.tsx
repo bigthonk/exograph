@@ -194,8 +194,8 @@ const reasons = (card: HTMLElement) =>
     .map((item) => item.textContent);
 
 const LEAD = 'Search and the Atlas do not show what is left out:';
-const NAMES =
-  'of notes or of the write log could not be read or indexed, for example because of a backslash in the name. A folder counts once, whatever it holds.';
+const SKIPPED =
+  'could not be indexed. Exograph skips symbolic links, even broken ones. Copy linked notes or folders into the vault instead. Also check for unreadable notes, folders or write log files and for names with a backslash or invalid UTF-8. A folder counts once, whatever it holds.';
 
 describe('the Notes card of the Status page', () => {
   it('keeps its other numbers, and says nothing of reasons when nothing is left out', async () => {
@@ -229,16 +229,13 @@ describe('the Notes card of the Status page', () => {
       what: 'one entry the server could not read',
       skipped: { oversize: 0, unreadable: 1 },
       sum: 1,
-      said: [`1 file or folder ${NAMES}`],
+      said: [`1 entry ${SKIPPED}`],
     },
     {
       what: 'both, as the issue has them',
       skipped: { oversize: 1, unreadable: 2 },
       sum: 3,
-      said: [
-        '1 note is larger than 8 MiB, the most the server reads.',
-        `2 files or folders ${NAMES}`,
-      ],
+      said: ['1 note is larger than 8 MiB, the most the server reads.', `2 entries ${SKIPPED}`],
     },
     {
       what: 'thousands of each',
@@ -246,7 +243,7 @@ describe('the Notes card of the Status page', () => {
       sum: 4600,
       said: [
         `${(1200).toLocaleString()} notes are larger than 8 MiB, the most the server reads.`,
-        `${(3400).toLocaleString()} files or folders ${NAMES}`,
+        `${(3400).toLocaleString()} entries ${SKIPPED}`,
       ],
     },
   ])('says how many entries are left out, and why: $what', async ({ skipped, sum, said }) => {
