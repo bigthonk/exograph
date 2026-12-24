@@ -103,6 +103,27 @@ export function FocusMap({
     }
   }, [layout, start]);
 
+  // Another answer lays the cards out anew. The chosen one, else the first in view, stays
+  // where it was on the screen, as far as the map scrolls.
+  const drawn = useRef<{ answer: FocusAnswer; layout: FocusLayout; scale: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || !layout) return;
+    const was = drawn.current;
+    drawn.current = { answer, layout, scale };
+    if (!was || was.answer === answer) return;
+    const inView = was.layout.cards.find(
+      (c) =>
+        (c.y + was.layout.card.height) * was.scale > el.scrollTop && layout.byKey.has(c.node.key),
+    );
+    const key = selected !== null && was.layout.byKey.has(selected) ? selected : inView?.node.key;
+    const from = key === undefined ? undefined : was.layout.byKey.get(key);
+    const to = key === undefined ? undefined : layout.byKey.get(key);
+    if (!from || !to) return;
+    el.scrollLeft += to.x * scale - from.x * was.scale;
+    el.scrollTop += to.y * scale - from.y * was.scale;
+  }, [answer, layout, scale, selected]);
+
   useImperativeHandle(ref, () => {
     const to = (next: number | null) => {
       onPlace({ zoom: next });

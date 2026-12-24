@@ -34,6 +34,16 @@ export function connectionsOf(answer: FocusAnswer, key: string): Connection[] {
   });
 }
 
+/** "Source of A, B, connected to C": what a connected node is to the matches beside it. */
+export function roleOf(node: FocusNode, connections: readonly Connection[]): string {
+  const names = (of: readonly Connection[]) => of.map((c) => c.other.title).join(', ');
+  const cited = connections.filter((c) => c.edge.kind === 'citation' && !c.outward);
+  const others = connections.filter((c) => !cited.includes(c));
+  if (node.kind !== 'source' || others.length === 0)
+    return `${KIND_WORD[node.kind]} of ${names(connections)}`;
+  return `${KIND_WORD.source} of ${names(cited)}, connected to ${names(others)}`;
+}
+
 /** A connection to the chosen node, on the card at its other end: "cites it" under its title. */
 export function cardWords({ edge, outward }: Connection): string {
   if (!outward) return `${edge.name} it`;

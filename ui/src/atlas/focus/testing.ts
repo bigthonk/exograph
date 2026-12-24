@@ -52,6 +52,8 @@ export class FakeMemory {
   deaf = false;
   /** Vaults the caller may no longer read. */
   readonly closed = new Set<string>();
+  /** Titles the search has no index of yet, though they can be read. */
+  readonly unindexed = new Set<string>();
   /** The most lines a read holds. */
   longest = Infinity;
   /** Added to every search answer. */
@@ -165,6 +167,7 @@ export class FakeMemory {
     const words = args.query.toLowerCase().split(/\s+/);
     const hits = this.notes.flatMap((note) =>
       note.lines.flatMap((line, i) => {
+        if (this.unindexed.has(note.title)) return [];
         if (!words.every((w) => line.text.toLowerCase().includes(w))) return [];
         const parsed = this.line(note, i);
         if (args.as_of && !(parsed.valid && holdsOn(parsed, args.as_of))) return [];

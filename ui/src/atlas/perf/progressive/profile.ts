@@ -192,6 +192,7 @@ export function runProfile(
       loaded: notes,
       total: counts.get(input.vault) ?? notes,
       folder: null,
+      asOf: null,
       partial: false,
       cut: false,
       error: null,

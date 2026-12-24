@@ -12,7 +12,7 @@ import {
   type Wanted,
 } from './reader';
 import { FakeMemory, anchorOf, threeHits, type FakeNote } from './testing';
-import { connectionsOf, countLine, restWord } from './words';
+import { connectionsOf, countLine, restWord, roleOf } from './words';
 
 const FIRST: Wanted = { hits: HITS_STEP, more: {} };
 const asked = (over: Partial<SearchState> = {}): SearchState => ({
@@ -546,6 +546,151 @@ describe('evidence that does not hold', () => {
   });
 });
 
+describe('a memory that changes while it is read', () => {
+  /** A note with more links than one page of them, and a match in a vault of its own. */
+  const hub = (neighbours: number): FakeNote[] => [
+    { path: 'hub.md', title: 'Hub', lines: [{ text: 'retry budget' }] },
+    { vault: 'team/pay', path: 'pay.md', title: 'Pay', lines: [{ text: 'retry budget' }] },
+    ...Array.from({ length: neighbours }, (_, i): FakeNote => ({
+      path: `n/${String(i).padStart(4, '0')}.md`,
+      title: `N${i}`,
+      lines: [{ text: 'x' }],
+      relations: [['uses', 'Hub']],
+    })),
+  ];
+  const more = (memory: FakeMemory) => ({ hits: HITS_STEP, more: { [memory.key('Hub')]: 210 } });
+
+  it('is read again whole when a page of links expired: a vault may be closed since', async () => {
+    const memory = new FakeMemory(hub(230));
+    memory.before = (tool, args) => {
+      if (tool !== 'links' || !args['cursor'] || memory.closed.size > 0) return;
+      memory.closed.add('team/pay');
+      throw new ApiError(410, 'cursor_expired', 'moved');
+    };
+    const answer = await reading(memory)(more(memory));
+    expect(titles(answer, 'match')).toEqual(['Hub']);
+    expect(titles(answer, 'context').length).toBeGreaterThan(200);
+    expect(JSON.stringify(answer)).not.toContain('pay');
+  });
+
+  it('loses a match that is closed between two pages of its links', async () => {
+    const memory = new FakeMemory(hub(230));
+    const wanted = more(memory);
+    memory.before = (tool, args) => {
+      if (tool !== 'links' || !args['cursor']) return;
+      memory.closed.add('org');
+      throw new ApiError(404, 'not_found', 'no such note');
+    };
+    const answer = await reading(memory)(wanted);
+    expect(answer.nodes.map((n) => n.title)).toEqual(['Pay']);
+  });
+
+  it('gives up after a few times, and never holds what was read before', async () => {
+    const memory = new FakeMemory(hub(230));
+    memory.before = (tool, args) => {
+      if (tool === 'links' && args['cursor']) throw new ApiError(404, 'not_found', 'no such note');
+    };
+    await expect(reading(memory)(more(memory))).rejects.toMatchObject({ code: 'not_found' });
+    expect(memory.count('search')).toBe(3);
+  });
+
+  it('is read to the last of many connections, when asked for', async () => {
+    const memory = new FakeMemory(hub(1201));
+    const answer = await reading(memory)({
+      hits: HITS_STEP,
+      more: { [memory.key('Hub')]: 1200 },
+    });
+    expect(titles(answer, 'context')).toHaveLength(1201);
+    expect(answer.rest).toEqual({});
+  });
+});
+
+describe('what a note is to the matches', () => {
+  it('is weighed by the edges that hold, so shared evidence comes before the rest', async () => {
+    // Twelve notes seem to cite all four matches, and on this day each cites one.
+    const four = ['A', 'B', 'C', 'D'];
+    const answer = await reading(
+      new FakeMemory([
+        ...four.map((title, i): FakeNote => ({
+          path: `${title}.md`,
+          title,
+          lines: [{ text: 'retry budget', from: '2026-01-01', cites: i < 2 ? ['Shared'] : [] }],
+        })),
+        { path: 'sources/shared.md', title: 'Shared', lines: [] },
+        ...Array.from({ length: 12 }, (_, i): FakeNote => {
+          const now = four[i % 4] ?? '';
+          return {
+            path: `c/${String(i).padStart(2, '0')}.md`,
+            title: `C${i}`,
+            lines: [
+              { text: 'x', from: '2026-01-01', cites: [now] },
+              { text: 'x', from: '2026-06-01', cites: four.filter((t) => t !== now) },
+            ],
+          };
+        }),
+      ]),
+      {},
+      '2026-03-01',
+    )();
+    expect(titles(answer, 'source')).toEqual(['Shared']);
+    expect(titles(answer, 'context')).toHaveLength(11);
+  });
+
+  it('does not let its evidence for one bring in a relation the filters hide', async () => {
+    const answer = await reading(
+      new FakeMemory([
+        { path: 'a.md', title: 'A', lines: [{ text: 'retry budget', cites: ['B'] }] },
+        {
+          path: 'c.md',
+          title: 'C',
+          lines: [{ text: 'retry budget' }],
+          relations: [['uses', 'B']],
+        },
+        { path: 'b.md', title: 'B', lines: [{ text: 'x', provenance: 'inferred' }] },
+      ]),
+      { prov: ['stated'] },
+    )();
+    expect(titles(answer, 'source')).toEqual(['B']);
+    expect(answer.edges.map((e) => e.kind)).toEqual(['citation']);
+  });
+
+  it('is said of each match as it is', async () => {
+    const memory = new FakeMemory([
+      { path: 'a.md', title: 'A', lines: [{ text: 'retry budget', cites: ['B'] }] },
+      { path: 'c.md', title: 'C', lines: [{ text: 'retry budget' }], relations: [['uses', 'B']] },
+      { path: 'b.md', title: 'B', lines: [{ text: 'x' }] },
+    ]);
+    const answer = await reading(memory)();
+    const b = answer.nodes.find((n) => n.title === 'B');
+    if (!b) throw new Error('no B');
+    expect(roleOf(b, connectionsOf(answer, b.key))).toBe('Source of A, connected to C');
+  });
+
+  it('is not named when it is left out, however long it is', async () => {
+    const memory = new FakeMemory([
+      {
+        path: 'a.md',
+        title: 'A',
+        lines: [{ text: 'retry budget', from: '2026-01-01' }],
+        relations: [['uses', 'Future restructuring']],
+      },
+      {
+        path: 'f.md',
+        title: 'Future restructuring',
+        lines: [
+          { text: 'x', from: '2026-06-01' },
+          { text: 'x', from: '2026-06-01' },
+        ],
+      },
+    ]);
+    memory.longest = 1;
+    const answer = await reading(memory, {}, '2026-03-01')();
+    expect(answer.nodes.map((n) => n.title)).toEqual(['A']);
+    expect(answer.notices.join()).toContain('Some connected notes are longer');
+    expect(JSON.stringify(answer)).not.toMatch(/future|f\.md/i);
+  });
+});
+
 describe('a call that fails', () => {
   it('leaves the matches shown, says whose connections are missing, and is asked again', async () => {
     const memory = new FakeMemory(threeHits());
@@ -573,6 +718,19 @@ describe('a call that fails', () => {
     expect(answer.failed?.error.retryAfter).toBe(5);
     // Those already on their way, and none after.
     expect(memory.calls.length).toBeLessThanOrEqual(1 + IN_FLIGHT);
+  });
+
+  it('is held to the longest wait of several', async () => {
+    const memory = new FakeMemory(threeHits());
+    let asked = 0;
+    memory.before = async (tool) => {
+      if (tool !== 'read') return;
+      const [status, wait] = asked++ === 0 ? [429, 1] : [503, 60];
+      await new Promise((resolve) => setTimeout(resolve, wait === 1 ? 0 : 5));
+      throw new ApiError(status, 'refused', 'later', undefined, undefined, wait);
+    };
+    const answer = await reading(memory)();
+    expect(answer.failed?.error.retryAfter).toBe(60);
   });
 
   it('is the whole answer when it is the search', async () => {

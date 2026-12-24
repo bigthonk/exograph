@@ -4,7 +4,7 @@
 // note returns to it; Clear goes back to the overview the search took the place of.
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 
 import { useApi } from '../../app/session-context';
 import { Button } from '../../components/Button';
@@ -23,11 +23,11 @@ import { HOME, atlasSearch, readAtlasLocation, type AtlasLocation } from '../url
 import { useFillHeight } from '../useFillHeight';
 import { FocusList } from './FocusList';
 import { FocusMap, type FocusMapHandle } from './FocusMap';
-import { START, memoryOf, type Place } from './memory';
+import { memoryOf, overviewIn, runOf, type Place } from './memory';
 import type { FocusNode } from './reader';
 import { addressOf } from './request';
 import { SearchBar } from './SearchBar';
-import { requestKey, useFocusedSearch } from './useFocusedSearch';
+import { useFocusedSearch } from './useFocusedSearch';
 import { countLine } from './words';
 
 /** The filters of the overview that a search cannot carry, as its entry remembers them. */
@@ -60,28 +60,53 @@ export function FocusView({
   const [scale, setScale] = useState(1);
   const { ref: frame, height } = useFillHeight(false);
 
+  const run = runOf(location);
+  // What is chosen in the results: another entry of the same search.
   const go = useCallback(
-    (patch: Partial<AtlasLocation>, how: 'push' | 'replace' = 'push') => {
+    (patch: Partial<AtlasLocation>) => {
       const search = atlasSearch({
         ...readAtlasLocation(new URLSearchParams(location.search)),
         ...patch,
       });
       if (search === location.search) return;
-      void navigate(
-        { pathname: '/atlas', search },
-        { replace: how === 'replace', state: location.state as unknown },
-      );
+      const kept = location.state as Record<string, unknown> | null;
+      void navigate({ pathname: '/atlas', search }, { state: { ...kept, run } });
     },
-    [navigate, location.search, location.state],
+    [navigate, location.search, location.state, run],
   );
+  const left = namesIn(location.state, 'filtersLeft');
+  const unsearched = namesIn(location.state, 'unsearched');
+  const overviewEntry = overviewIn(location.state);
+  // Another search, or the same made again: it opens as a search does.
+  const ask = (patch: Partial<AtlasLocation>, sameFolder: boolean) => {
+    const search = atlasSearch({
+      ...loc,
+      vault: null,
+      note: null,
+      source: null,
+      code: null,
+      ...patch,
+    });
+    void navigate(
+      { pathname: '/atlas', search },
+      {
+        replace: search === location.search,
+        state: {
+          filtersLeft: left,
+          unsearched: sameFolder ? unsearched : [],
+          ...(overviewEntry === null ? {} : { overview: overviewEntry }),
+        },
+      },
+    );
+  };
   const clear = () => {
     // The overview as it was, on the day now shown, if it is one.
-    const was = memoryOf(api).overview?.search ?? '';
+    const was = memoryOf(api).overviewOf(overviewEntry)?.search ?? '';
     const back = readAtlasLocation(new URLSearchParams(was));
-    void navigate({
-      pathname: '/atlas',
-      search: atlasSearch({ ...back, asOf: badDate ? null : loc.asOf }),
-    });
+    void navigate(
+      { pathname: '/atlas', search: atlasSearch({ ...back, asOf: badDate ? null : loc.asOf }) },
+      { state: { overview: overviewEntry } },
+    );
   };
 
   // The overview is read again too, so Clear does not put back an old one.
@@ -108,8 +133,6 @@ export function FocusView({
     },
   });
 
-  const left = namesIn(location.state, 'filtersLeft');
-  const unsearched = namesIn(location.state, 'unsearched');
   return (
     <Page
       title="Atlas"
@@ -133,11 +156,8 @@ export function FocusView({
           state={state}
           field={field}
           onSearch={(next) => {
-            go({
-              ...HOME,
-              ...addressOf(next),
-              asOf: next.as_of || null,
-            });
+            const sameFolder = next.path === state.path && next.vault.join() === state.vault.join();
+            ask({ ...HOME, ...addressOf(next), asOf: next.as_of || null }, sameFolder);
           }}
           onClear={clear}
         />
@@ -145,7 +165,7 @@ export function FocusView({
           asOf={loc.asOf}
           day={day}
           onChange={(asOf) => {
-            go({ asOf });
+            ask({ asOf }, true);
           }}
         />
         {unsearched.length > 0 ? (
@@ -169,7 +189,8 @@ export function FocusView({
         ) : (
           <Results
             // A new search starts at its top, and an old one's answer has no place in it.
-            key={requestKey(state, day)}
+            key={run}
+            run={run}
             loc={loc}
             state={state}
             day={day}
@@ -192,6 +213,7 @@ function selectionOf(loc: AtlasLocation): string | null {
 }
 
 function Results({
+  run,
   loc,
   state,
   day,
@@ -201,28 +223,27 @@ function Results({
   go,
   clear,
 }: {
+  run: string;
   loc: AtlasLocation;
   state: SearchState;
   day: string | null;
   overview: Overview | null;
   map: React.RefObject<FocusMapHandle | null>;
   onScale: (scale: number) => void;
-  go: (patch: Partial<AtlasLocation>, how?: 'push' | 'replace') => void;
+  go: (patch: Partial<AtlasLocation>) => void;
   clear: () => void;
 }) {
   const api = useApi();
   // Back from a note, or from another search: the results are where they were left.
-  const request = requestKey(state, day);
-  const [back] = useState(useNavigationType() === NavigationType.Pop);
-  const [returning] = useState(() => back && memoryOf(api).focusOf(request) !== null);
-  const [start] = useState(() => (back ? memoryOf(api).placeOf(request) : START));
-  const search = useFocusedSearch(state, day, back);
+  const [returning] = useState(() => memoryOf(api).focusOf(run) !== null);
+  const [start] = useState(() => memoryOf(api).placeOf(run));
+  const search = useFocusedSearch(state, day, run);
   const { answer, error } = search;
   const onPlace = useCallback(
     (place: Partial<Place>) => {
-      memoryOf(api).keepPlace(request, place);
+      memoryOf(api).keepPlace(run, place);
     },
-    [api, request],
+    [api, run],
   );
 
   const wanted = selectionOf(loc);

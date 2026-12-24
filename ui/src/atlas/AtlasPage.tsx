@@ -39,7 +39,7 @@ import {
   type VaultState,
 } from './data';
 import { FocusView } from './focus/FocusView';
-import { memoryOf } from './focus/memory';
+import { memoryOf, overviewIn } from './focus/memory';
 import { addressOf, facetsOf, requestOf } from './focus/request';
 import { SearchBar } from './focus/SearchBar';
 import { asOfDay } from './day';
@@ -191,10 +191,10 @@ function LiveAtlas({
   const memory = useMemo(() => memoryOf(api), [api]);
   // The overview a search took the place of, when this is the one it goes back to.
   const [kept] = useState(() => {
-    const was = resumed ? memory.overview : null;
-    return was?.search === atlasSearch({ ...loc, asOf: null })
-      ? { ...was, camera: memory.camera }
-      : null;
+    if (!resumed) return null;
+    // Back to its own entry, or here from Clear.
+    const was = memory.overviewOf(location.key) ?? memory.overviewOf(overviewIn(location.state));
+    return was?.search === atlasSearch({ ...loc, asOf: null }) ? was : null;
   });
   const locRef = useRef(loc);
   // Before the screen shows it: a key pressed right then starts from what is shown.
@@ -489,13 +489,13 @@ function LiveAtlas({
 
   // Kept as it changes, for a search to give back.
   useEffect(() => {
-    memory.keepOverview({
+    memory.keepOverview(location.key, {
       search: atlasSearch({ ...loc, asOf: null }),
       filters: chosen.filters,
       vault: chosen.vault,
       expanded,
     });
-  }, [memory, loc, chosen, expanded]);
+  }, [memory, location.key, loc, chosen, expanded]);
   const onCamera = useCallback(
     (next: Camera) => {
       memory.keepCamera(next);
@@ -504,7 +504,7 @@ function LiveAtlas({
   );
   // An overview opened afresh is fitted: where the last one was is over.
   useLayoutEffect(() => {
-    if (kept === null) memory.keepCamera(null);
+    memory.openOverview(kept?.camera ?? null);
   }, [memory, kept]);
   // Back in place of the results, the field they were cleared from keeps the focus.
   const field = useRef<HTMLInputElement>(null);
@@ -526,7 +526,7 @@ function LiveAtlas({
         pathname: '/atlas',
         search: atlasSearch({ ...HOME, ...addressOf(next), asOf: next.as_of || loc.asOf }),
       },
-      { state: { filtersLeft: facets.left, unsearched } },
+      { state: { filtersLeft: facets.left, unsearched, overview: location.key } },
     );
   };
 
@@ -643,14 +643,24 @@ function LiveAtlas({
 
   // The sources of the vault in focus, or of every vault loaded, and the one chosen. With a
   // note selected, `source` in the address belongs to the comparison (src/timeline).
+  // A vault still drawn as it was on the day before has the citations of that day: its
+  // sources wait for the listing of this one.
+  const otherDay = useMemo(
+    () =>
+      new Set([...snapshot.vaults].filter(([, v]) => v.asOf !== snapshot.asOf).map(([id]) => id)),
+    [snapshot.vaults, snapshot.asOf],
+  );
   const sources = useMemo(
     () =>
       sourcesOf(
         scene,
-        (id) => (focusedVault === null || id === focusedVault) && !filters.hiddenVaults.has(id),
+        (id) =>
+          (focusedVault === null || id === focusedVault) &&
+          !filters.hiddenVaults.has(id) &&
+          !otherDay.has(id),
         (note) => passes(filters, note, focusedVault),
       ),
-    [scene, focusedVault, filters],
+    [scene, focusedVault, filters, otherDay],
   );
   const sourceKey =
     focusedVault !== null && loc.source !== null && loc.note === null
@@ -1077,12 +1087,16 @@ function LiveAtlas({
         ? `${focusedVault} · ${notesIn(counts.get(focusedVault) ?? 0)}`
         : `${vaultsHeld.toLocaleString()} ${vaultsHeld === 1 ? 'vault' : 'vaults'}`;
   const sourceNotice = [...scene.vaults.keys()].some(
-    (id) => (focusedVault === null || id === focusedVault) && !completeVaults.has(id),
+    (id) => (focusedVault === null || id === focusedVault) && otherDay.has(id),
   )
-    ? 'Not every note is loaded, so more notes may cite these sources.'
-    : filterCount > 0
-      ? 'Only the notes your filters show are counted.'
-      : null;
+    ? 'The sources of the day chosen are not all loaded.'
+    : [...scene.vaults.keys()].some(
+          (id) => (focusedVault === null || id === focusedVault) && !completeVaults.has(id),
+        )
+      ? 'Not every note is loaded, so more notes may cite these sources.'
+      : filterCount > 0
+        ? 'Only the notes your filters show are counted.'
+        : null;
 
   const sidePanel = (
     <div

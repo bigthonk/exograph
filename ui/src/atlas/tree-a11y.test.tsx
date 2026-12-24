@@ -90,6 +90,7 @@ function sampleState(): VaultState {
     loaded: note ? 1 : 0,
     total: note ? 1 : 0,
     folder: null,
+    asOf: null,
     partial: false,
     cut: false,
     error: null,

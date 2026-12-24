@@ -53,17 +53,17 @@ read. The composers are hidden. Live follows the chain rule in section
 
 ## 2. Views and routes
 
-| Route | View | Milestone |
-|---|---|---|
-| `/` | Redirects to `/atlas` | M1 |
-| `/atlas` | Brain Atlas, with the time-travel scrubber | M2 |
-| `/search` | Faceted search | M2 |
-| `/inspect` | Line-level provenance inspector | M2 |
-| `/activity` | Agent Activity | M3, live in M4 |
-| `/review` | Review Inbox | M3 |
-| `/status` | Identity, vaults, index freshness | M1 |
-| `/setup` | Connect one assistant and check its saved note | Activation (#376) |
-| `/briefing` | Daily briefing of one project (section 8.9) | Experience (#415); the shell registers it |
+| Route       | View                                           | Milestone                                 |
+| ----------- | ---------------------------------------------- | ----------------------------------------- |
+| `/`         | Redirects to `/atlas`                          | M1                                        |
+| `/atlas`    | Brain Atlas, with the time-travel scrubber     | M2                                        |
+| `/search`   | Faceted search                                 | M2                                        |
+| `/inspect`  | Line-level provenance inspector                | M2                                        |
+| `/activity` | Agent Activity                                 | M3, live in M4                            |
+| `/review`   | Review Inbox                                   | M3                                        |
+| `/status`   | Identity, vaults, index freshness              | M1                                        |
+| `/setup`    | Connect one assistant and check its saved note | Activation (#376)                         |
+| `/briefing` | Daily briefing of one project (section 8.9)    | Experience (#415); the shell registers it |
 
 Query strings are part of the view and are restored by Back:
 
@@ -121,20 +121,20 @@ Two families, both with system fallbacks so the first paint does not wait on
 a font file. If a webfont is shipped, it is subset, `font-display: swap`, and
 served from the same origin.
 
-| Token | Stack |
-|---|---|
+| Token         | Stack                                                                               |
+| ------------- | ----------------------------------------------------------------------------------- |
 | `--font-sans` | `ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif` |
-| `--font-mono` | `ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace` |
+| `--font-mono` | `ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace`            |
 
-| Token | Size | Line height | Weight | Use |
-|---|---|---|---|---|
-| `--text-xs` | 12px | 16px | 500 | badges, table headers, keyboard hints |
-| `--text-sm` | 13px | 18px | 400 | secondary copy, facet chips |
-| `--text-md` | 14px | 20px | 400 | body, list rows, inputs |
-| `--text-lg` | 16px | 24px | 500 | note titles, dialog titles |
-| `--text-xl` | 20px | 28px | 600 | view titles |
-| `--text-2xl` | 24px | 32px | 600 | empty-state titles, status figures |
-| `--text-mono` | 12.5px | 18px | 400 | line text, anchors, checksums, ids |
+| Token         | Size   | Line height | Weight | Use                                   |
+| ------------- | ------ | ----------- | ------ | ------------------------------------- |
+| `--text-xs`   | 12px   | 16px        | 500    | badges, table headers, keyboard hints |
+| `--text-sm`   | 13px   | 18px        | 400    | secondary copy, facet chips           |
+| `--text-md`   | 14px   | 20px        | 400    | body, list rows, inputs               |
+| `--text-lg`   | 16px   | 24px        | 500    | note titles, dialog titles            |
+| `--text-xl`   | 20px   | 28px        | 600    | view titles                           |
+| `--text-2xl`  | 24px   | 32px        | 600    | empty-state titles, status figures    |
+| `--text-mono` | 12.5px | 18px        | 400    | line text, anchors, checksums, ids    |
 
 Observation lines are set in `--font-mono` at `--text-mono`. Everything else
 is `--font-sans`. Tabular figures (`font-variant-numeric: tabular-nums`) are
@@ -148,48 +148,48 @@ a larger name, never for the only copy of a fact.
 The spacing scale is 4px. Use only these steps: 4, 8, 12, 16, 20, 24, 32,
 40, 48, 64.
 
-| Token | Value | Use |
-|---|---|---|
-| `--space-1` | 4px | icon-to-label, chip padding block |
-| `--space-2` | 8px | compact gaps, list row padding block |
-| `--space-3` | 12px | control padding inline |
-| `--space-4` | 16px | card padding, stack gap |
-| `--space-5` | 20px | |
-| `--space-6` | 24px | view padding |
-| `--space-8` | 32px | section gap |
-| `--space-10` | 40px | |
-| `--space-12` | 48px | empty-state padding |
-| `--space-16` | 64px | |
+| Token        | Value | Use                                  |
+| ------------ | ----- | ------------------------------------ |
+| `--space-1`  | 4px   | icon-to-label, chip padding block    |
+| `--space-2`  | 8px   | compact gaps, list row padding block |
+| `--space-3`  | 12px  | control padding inline               |
+| `--space-4`  | 16px  | card padding, stack gap              |
+| `--space-5`  | 20px  |                                      |
+| `--space-6`  | 24px  | view padding                         |
+| `--space-8`  | 32px  | section gap                          |
+| `--space-10` | 40px  |                                      |
+| `--space-12` | 48px  | empty-state padding                  |
+| `--space-16` | 64px  |                                      |
 
-| Token | Value | Use |
-|---|---|---|
-| `--radius-sm` | 4px | chips, kbd, inline code |
-| `--radius-md` | 8px | buttons, inputs, list rows |
-| `--radius-lg` | 12px | cards, inspector panels |
-| `--radius-xl` | 16px | command palette, dialogs |
-| `--radius-full` | 999px | avatars, live pills |
+| Token           | Value | Use                        |
+| --------------- | ----- | -------------------------- |
+| `--radius-sm`   | 4px   | chips, kbd, inline code    |
+| `--radius-md`   | 8px   | buttons, inputs, list rows |
+| `--radius-lg`   | 12px  | cards, inspector panels    |
+| `--radius-xl`   | 16px  | command palette, dialogs   |
+| `--radius-full` | 999px | avatars, live pills        |
 
-| Token | Light | Dark |
-|---|---|---|
-| `--shadow-sm` | `0 1px 2px rgb(16 18 27 / 0.06)` | `0 1px 2px rgb(0 0 0 / 0.40)` |
-| `--shadow-md` | `0 4px 16px -4px rgb(16 18 27 / 0.12), 0 2px 4px rgb(16 18 27 / 0.04)` | `0 4px 16px -4px rgb(0 0 0 / 0.60), 0 2px 4px rgb(0 0 0 / 0.30)` |
+| Token         | Light                                                                     | Dark                                                                |
+| ------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `--shadow-sm` | `0 1px 2px rgb(16 18 27 / 0.06)`                                          | `0 1px 2px rgb(0 0 0 / 0.40)`                                       |
+| `--shadow-md` | `0 4px 16px -4px rgb(16 18 27 / 0.12), 0 2px 4px rgb(16 18 27 / 0.04)`    | `0 4px 16px -4px rgb(0 0 0 / 0.60), 0 2px 4px rgb(0 0 0 / 0.30)`    |
 | `--shadow-lg` | `0 24px 64px -16px rgb(16 18 27 / 0.28), 0 4px 12px rgb(16 18 27 / 0.08)` | `0 24px 64px -16px rgb(0 0 0 / 0.80), 0 4px 12px rgb(0 0 0 / 0.40)` |
-| `--overlay` | `rgb(15 17 23 / 0.36)` | `rgb(0 0 0 / 0.60)` |
+| `--overlay`   | `rgb(15 17 23 / 0.36)`                                                    | `rgb(0 0 0 / 0.60)`                                                 |
 
 Elevation is shadow plus a 1px `--line` border. A card never relies on
 shadow alone.
 
 ### 3.3 Motion
 
-| Token | Value | Use |
-|---|---|---|
-| `--duration-fast` | 120ms | hover, focus, chip toggle |
-| `--duration-base` | 200ms | palette, drawer, panel |
-| `--duration-slow` | 320ms | atlas camera fly-to |
-| `--duration-live` | 480ms | one neural-firing pulse |
-| `--ease-out` | `cubic-bezier(0.16, 1, 0.3, 1)` | enter |
-| `--ease-in` | `cubic-bezier(0.4, 0, 1, 1)` | exit |
-| `--ease-in-out` | `cubic-bezier(0.4, 0, 0.2, 1)` | camera, scrubber |
+| Token             | Value                           | Use                       |
+| ----------------- | ------------------------------- | ------------------------- |
+| `--duration-fast` | 120ms                           | hover, focus, chip toggle |
+| `--duration-base` | 200ms                           | palette, drawer, panel    |
+| `--duration-slow` | 320ms                           | atlas camera fly-to       |
+| `--duration-live` | 480ms                           | one neural-firing pulse   |
+| `--ease-out`      | `cubic-bezier(0.16, 1, 0.3, 1)` | enter                     |
+| `--ease-in`       | `cubic-bezier(0.4, 0, 1, 1)`    | exit                      |
+| `--ease-in-out`   | `cubic-bezier(0.4, 0, 0.2, 1)`  | camera, scrubber          |
 
 Under `prefers-reduced-motion: reduce`, every duration token is `0ms`,
 camera moves jump, live firing becomes a static highlight that lasts 2s,
@@ -197,105 +197,105 @@ and skeleton pulses become a static `--surface-3` fill. See section 10.
 
 ### 3.4 Colour: light
 
-| Token | Hex | Role |
-|---|---|---|
-| `--bg` | `#f4f6f8` | app background |
-| `--surface` | `#ffffff` | cards, sidebar, inspector |
-| `--surface-2` | `#eef1f5` | inputs, hover, table stripe |
-| `--surface-3` | `#e4e8ee` | skeleton, pressed |
-| `--line` | `#d5dae3` | decorative dividers |
-| `--line-control` | `#767f8d` | input and control borders |
-| `--mark-bg` | `#f3e2b3` | search-hit highlight |
-| `--mark-fg` | `#12141a` | text on a search-hit highlight |
-| `--fg` | `#12141a` | primary text |
-| `--fg-muted` | `#3f4754` | secondary text |
-| `--fg-subtle` | `#545c6a` | tertiary text, placeholders |
-| `--accent` | `#4338ca` | primary action, current view |
-| `--accent-hover` | `#3730a3` | primary action hover |
-| `--accent-fg` | `#ffffff` | text on accent |
-| `--accent-soft` | `#eef0ff` | selected row, current nav |
-| `--accent-soft-fg` | `#312e81` | text on accent-soft |
-| `--focus` | `#4338ca` | focus ring |
-| `--danger` | `#b4233a` | errors, drift `gone` |
-| `--danger-soft` | `#fff1f3` | error background |
-| `--warning` | `#8a4f00` | defects, drift `changed` |
-| `--warning-soft` | `#fff6e8` | warning background |
-| `--success` | `#0c6a45` | stated, drift `none` |
-| `--success-soft` | `#e8f7ef` | success background |
-| `--prov-stated` | `#0c6a45` | `#stated` |
-| `--prov-inferred` | `#8a4f00` | `#inferred` |
-| `--prov-hunch` | `#86198f` | `#hunch` |
-| `--author-human` | `#0b5f96` | human author |
-| `--author-ai` | `#5b21b6` | AI author |
-| `--drift-none` | `#0c6a45` | anchor unchanged |
-| `--drift-changed` | `#8a4f00` | anchor changed |
-| `--drift-gone` | `#b4233a` | anchor gone |
-| `--drift-unresolved` | `#545c6a` | repository or commit missing |
-| `--sea` | `#d7e3e8` | atlas water |
-| `--land` | `#f7f1e4` | vault island fill |
-| `--coast` | `#3d5c68` | island outline |
-| `--vault-org` | `#3d5163` | org island ink |
-| `--vault-team` | `#0f5f56` | team island ink |
-| `--vault-person` | `#6b3d8f` | person island ink |
-| `--vault-agent` | `#1e4f86` | agent island ink |
-| `--edge-relation` | `#3d5163` | typed relation |
-| `--edge-citation` | `#6b5428` | `src:` citation |
-| `--edge-anchor` | `#0c6a45` | `code://` anchor |
-| `--edge-evidence` | `#5b21b6` | read-set evidence |
-| `--edge-supersedes` | `#8a4f00` | supersedes pointer |
-| `--firing` | `#0b6e7a` | live call highlight |
-| `--hit` | `#8a4f00` | search hit |
+| Token                | Hex       | Role                           |
+| -------------------- | --------- | ------------------------------ |
+| `--bg`               | `#f4f6f8` | app background                 |
+| `--surface`          | `#ffffff` | cards, sidebar, inspector      |
+| `--surface-2`        | `#eef1f5` | inputs, hover, table stripe    |
+| `--surface-3`        | `#e4e8ee` | skeleton, pressed              |
+| `--line`             | `#d5dae3` | decorative dividers            |
+| `--line-control`     | `#767f8d` | input and control borders      |
+| `--mark-bg`          | `#f3e2b3` | search-hit highlight           |
+| `--mark-fg`          | `#12141a` | text on a search-hit highlight |
+| `--fg`               | `#12141a` | primary text                   |
+| `--fg-muted`         | `#3f4754` | secondary text                 |
+| `--fg-subtle`        | `#545c6a` | tertiary text, placeholders    |
+| `--accent`           | `#4338ca` | primary action, current view   |
+| `--accent-hover`     | `#3730a3` | primary action hover           |
+| `--accent-fg`        | `#ffffff` | text on accent                 |
+| `--accent-soft`      | `#eef0ff` | selected row, current nav      |
+| `--accent-soft-fg`   | `#312e81` | text on accent-soft            |
+| `--focus`            | `#4338ca` | focus ring                     |
+| `--danger`           | `#b4233a` | errors, drift `gone`           |
+| `--danger-soft`      | `#fff1f3` | error background               |
+| `--warning`          | `#8a4f00` | defects, drift `changed`       |
+| `--warning-soft`     | `#fff6e8` | warning background             |
+| `--success`          | `#0c6a45` | stated, drift `none`           |
+| `--success-soft`     | `#e8f7ef` | success background             |
+| `--prov-stated`      | `#0c6a45` | `#stated`                      |
+| `--prov-inferred`    | `#8a4f00` | `#inferred`                    |
+| `--prov-hunch`       | `#86198f` | `#hunch`                       |
+| `--author-human`     | `#0b5f96` | human author                   |
+| `--author-ai`        | `#5b21b6` | AI author                      |
+| `--drift-none`       | `#0c6a45` | anchor unchanged               |
+| `--drift-changed`    | `#8a4f00` | anchor changed                 |
+| `--drift-gone`       | `#b4233a` | anchor gone                    |
+| `--drift-unresolved` | `#545c6a` | repository or commit missing   |
+| `--sea`              | `#d7e3e8` | atlas water                    |
+| `--land`             | `#f7f1e4` | vault island fill              |
+| `--coast`            | `#3d5c68` | island outline                 |
+| `--vault-org`        | `#3d5163` | org island ink                 |
+| `--vault-team`       | `#0f5f56` | team island ink                |
+| `--vault-person`     | `#6b3d8f` | person island ink              |
+| `--vault-agent`      | `#1e4f86` | agent island ink               |
+| `--edge-relation`    | `#3d5163` | typed relation                 |
+| `--edge-citation`    | `#6b5428` | `src:` citation                |
+| `--edge-anchor`      | `#0c6a45` | `code://` anchor               |
+| `--edge-evidence`    | `#5b21b6` | read-set evidence              |
+| `--edge-supersedes`  | `#8a4f00` | supersedes pointer             |
+| `--firing`           | `#0b6e7a` | live call highlight            |
+| `--hit`              | `#8a4f00` | search hit                     |
 
 ### 3.5 Colour: dark
 
-| Token | Hex | Role |
-|---|---|---|
-| `--bg` | `#0b0d11` | app background |
-| `--surface` | `#12151b` | cards, sidebar, inspector |
-| `--surface-2` | `#181c24` | inputs, hover, table stripe |
-| `--surface-3` | `#21262f` | skeleton, pressed |
-| `--line` | `#2a303a` | decorative dividers |
-| `--line-control` | `#7a8494` | input and control borders |
-| `--mark-bg` | `#4a3d18` | search-hit highlight |
-| `--mark-fg` | `#eef0f4` | text on a search-hit highlight |
-| `--fg` | `#eef0f4` | primary text |
-| `--fg-muted` | `#c2c8d4` | secondary text |
-| `--fg-subtle` | `#9aa3b2` | tertiary text, placeholders |
-| `--accent` | `#a5a7ff` | primary action, current view |
-| `--accent-hover` | `#c0c1ff` | primary action hover |
-| `--accent-fg` | `#0b0c1a` | text on accent |
-| `--accent-soft` | `#1c1e3a` | selected row, current nav |
-| `--accent-soft-fg` | `#d4d5ff` | text on accent-soft |
-| `--focus` | `#a5a7ff` | focus ring |
-| `--danger` | `#ff7a96` | errors, drift `gone` |
-| `--danger-soft` | `#2c141b` | error background |
-| `--warning` | `#f0b45a` | defects, drift `changed` |
-| `--warning-soft` | `#2a210f` | warning background |
-| `--success` | `#4ad295` | stated, drift `none` |
-| `--success-soft` | `#0e2219` | success background |
-| `--prov-stated` | `#4ad295` | `#stated` |
-| `--prov-inferred` | `#f0b45a` | `#inferred` |
-| `--prov-hunch` | `#e879f9` | `#hunch` |
-| `--author-human` | `#6ec0f5` | human author |
-| `--author-ai` | `#c0a4ff` | AI author |
-| `--drift-none` | `#4ad295` | anchor unchanged |
-| `--drift-changed` | `#f0b45a` | anchor changed |
-| `--drift-gone` | `#ff7a96` | anchor gone |
-| `--drift-unresolved` | `#9aa3b2` | repository or commit missing |
-| `--sea` | `#0e1418` | atlas water |
-| `--land` | `#1a1814` | vault island fill |
-| `--coast` | `#8aa4ae` | island outline |
-| `--vault-org` | `#9bb0c2` | org island ink |
-| `--vault-team` | `#5dcdc0` | team island ink |
-| `--vault-person` | `#d0a6ea` | person island ink |
-| `--vault-agent` | `#8ebcf0` | agent island ink |
-| `--edge-relation` | `#9bb0c2` | typed relation |
-| `--edge-citation` | `#d4bc86` | `src:` citation |
-| `--edge-anchor` | `#4ad295` | `code://` anchor |
-| `--edge-evidence` | `#c0a4ff` | read-set evidence |
-| `--edge-supersedes` | `#f0b45a` | supersedes pointer |
-| `--firing` | `#4fd0dc` | live call highlight |
-| `--hit` | `#f0b45a` | search hit |
+| Token                | Hex       | Role                           |
+| -------------------- | --------- | ------------------------------ |
+| `--bg`               | `#0b0d11` | app background                 |
+| `--surface`          | `#12151b` | cards, sidebar, inspector      |
+| `--surface-2`        | `#181c24` | inputs, hover, table stripe    |
+| `--surface-3`        | `#21262f` | skeleton, pressed              |
+| `--line`             | `#2a303a` | decorative dividers            |
+| `--line-control`     | `#7a8494` | input and control borders      |
+| `--mark-bg`          | `#4a3d18` | search-hit highlight           |
+| `--mark-fg`          | `#eef0f4` | text on a search-hit highlight |
+| `--fg`               | `#eef0f4` | primary text                   |
+| `--fg-muted`         | `#c2c8d4` | secondary text                 |
+| `--fg-subtle`        | `#9aa3b2` | tertiary text, placeholders    |
+| `--accent`           | `#a5a7ff` | primary action, current view   |
+| `--accent-hover`     | `#c0c1ff` | primary action hover           |
+| `--accent-fg`        | `#0b0c1a` | text on accent                 |
+| `--accent-soft`      | `#1c1e3a` | selected row, current nav      |
+| `--accent-soft-fg`   | `#d4d5ff` | text on accent-soft            |
+| `--focus`            | `#a5a7ff` | focus ring                     |
+| `--danger`           | `#ff7a96` | errors, drift `gone`           |
+| `--danger-soft`      | `#2c141b` | error background               |
+| `--warning`          | `#f0b45a` | defects, drift `changed`       |
+| `--warning-soft`     | `#2a210f` | warning background             |
+| `--success`          | `#4ad295` | stated, drift `none`           |
+| `--success-soft`     | `#0e2219` | success background             |
+| `--prov-stated`      | `#4ad295` | `#stated`                      |
+| `--prov-inferred`    | `#f0b45a` | `#inferred`                    |
+| `--prov-hunch`       | `#e879f9` | `#hunch`                       |
+| `--author-human`     | `#6ec0f5` | human author                   |
+| `--author-ai`        | `#c0a4ff` | AI author                      |
+| `--drift-none`       | `#4ad295` | anchor unchanged               |
+| `--drift-changed`    | `#f0b45a` | anchor changed                 |
+| `--drift-gone`       | `#ff7a96` | anchor gone                    |
+| `--drift-unresolved` | `#9aa3b2` | repository or commit missing   |
+| `--sea`              | `#0e1418` | atlas water                    |
+| `--land`             | `#1a1814` | vault island fill              |
+| `--coast`            | `#8aa4ae` | island outline                 |
+| `--vault-org`        | `#9bb0c2` | org island ink                 |
+| `--vault-team`       | `#5dcdc0` | team island ink                |
+| `--vault-person`     | `#d0a6ea` | person island ink              |
+| `--vault-agent`      | `#8ebcf0` | agent island ink               |
+| `--edge-relation`    | `#9bb0c2` | typed relation                 |
+| `--edge-citation`    | `#d4bc86` | `src:` citation                |
+| `--edge-anchor`      | `#4ad295` | `code://` anchor               |
+| `--edge-evidence`    | `#c0a4ff` | read-set evidence              |
+| `--edge-supersedes`  | `#f0b45a` | supersedes pointer             |
+| `--firing`           | `#4fd0dc` | live call highlight            |
+| `--hit`              | `#f0b45a` | search hit                     |
 
 `--line` is decorative and is not required to meet 3:1. Every control whose
 boundary is the only cue uses `--line-control`.
@@ -308,64 +308,64 @@ Text needs 4.5:1. Graphical marks, focus rings and control borders need
 
 Light text on the four chrome surfaces:
 
-| Token | bg | surface | surface-2 | surface-3 |
-|---|---:|---:|---:|---:|
-| `fg` `#12141a` | 16.99 | 18.41 | 16.25 | 14.97 |
-| `fg-muted` `#3f4754` | 8.65 | 9.37 | 8.27 | 7.62 |
-| `fg-subtle` `#545c6a` | 6.22 | 6.74 | 5.95 | 5.48 |
-| `accent` `#4338ca` | 7.30 | 7.90 | 6.98 | 6.43 |
-| `accent-soft-fg` `#312e81` | 10.54 | 11.42 | 10.08 | 9.29 |
-| `danger` `#b4233a` | 5.98 | 6.48 | 5.72 | 5.27 |
-| `warning` `#8a4f00` | 6.06 | 6.56 | 5.79 | 5.34 |
-| `success` `#0c6a45` | 6.13 | 6.64 | 5.86 | 5.40 |
-| `prov-stated` `#0c6a45` | 6.13 | 6.64 | 5.86 | 5.40 |
-| `prov-inferred` `#8a4f00` | 6.06 | 6.56 | 5.79 | 5.34 |
-| `prov-hunch` `#86198f` | 7.60 | 8.24 | 7.27 | 6.70 |
-| `author-human` `#0b5f96` | 6.27 | 6.79 | 6.00 | 5.52 |
-| `author-ai` `#5b21b6` | 8.29 | 8.98 | 7.93 | 7.30 |
+| Token                      |    bg | surface | surface-2 | surface-3 |
+| -------------------------- | ----: | ------: | --------: | --------: |
+| `fg` `#12141a`             | 16.99 |   18.41 |     16.25 |     14.97 |
+| `fg-muted` `#3f4754`       |  8.65 |    9.37 |      8.27 |      7.62 |
+| `fg-subtle` `#545c6a`      |  6.22 |    6.74 |      5.95 |      5.48 |
+| `accent` `#4338ca`         |  7.30 |    7.90 |      6.98 |      6.43 |
+| `accent-soft-fg` `#312e81` | 10.54 |   11.42 |     10.08 |      9.29 |
+| `danger` `#b4233a`         |  5.98 |    6.48 |      5.72 |      5.27 |
+| `warning` `#8a4f00`        |  6.06 |    6.56 |      5.79 |      5.34 |
+| `success` `#0c6a45`        |  6.13 |    6.64 |      5.86 |      5.40 |
+| `prov-stated` `#0c6a45`    |  6.13 |    6.64 |      5.86 |      5.40 |
+| `prov-inferred` `#8a4f00`  |  6.06 |    6.56 |      5.79 |      5.34 |
+| `prov-hunch` `#86198f`     |  7.60 |    8.24 |      7.27 |      6.70 |
+| `author-human` `#0b5f96`   |  6.27 |    6.79 |      6.00 |      5.52 |
+| `author-ai` `#5b21b6`      |  8.29 |    8.98 |      7.93 |      7.30 |
 
 Dark text on the four chrome surfaces:
 
-| Token | bg | surface | surface-2 | surface-3 |
-|---|---:|---:|---:|---:|
-| `fg` `#eef0f4` | 17.04 | 16.02 | 14.96 | 13.31 |
-| `fg-muted` `#c2c8d4` | 11.58 | 10.89 | 10.16 | 9.04 |
-| `fg-subtle` `#9aa3b2` | 7.64 | 7.19 | 6.71 | 5.97 |
-| `accent` `#a5a7ff` | 8.86 | 8.33 | 7.78 | 6.92 |
-| `accent-soft-fg` `#d4d5ff` | 13.67 | 12.85 | 12.00 | 10.67 |
-| `danger` `#ff7a96` | 7.85 | 7.38 | 6.89 | 6.13 |
-| `warning` `#f0b45a` | 10.54 | 9.91 | 9.25 | 8.23 |
-| `success` `#4ad295` | 10.13 | 9.53 | 8.89 | 7.91 |
-| `prov-stated` `#4ad295` | 10.13 | 9.53 | 8.89 | 7.91 |
-| `prov-inferred` `#f0b45a` | 10.54 | 9.91 | 9.25 | 8.23 |
-| `prov-hunch` `#e879f9` | 7.90 | 7.43 | 6.94 | 6.17 |
-| `author-human` `#6ec0f5` | 9.74 | 9.16 | 8.55 | 7.61 |
-| `author-ai` `#c0a4ff` | 9.26 | 8.70 | 8.12 | 7.23 |
+| Token                      |    bg | surface | surface-2 | surface-3 |
+| -------------------------- | ----: | ------: | --------: | --------: |
+| `fg` `#eef0f4`             | 17.04 |   16.02 |     14.96 |     13.31 |
+| `fg-muted` `#c2c8d4`       | 11.58 |   10.89 |     10.16 |      9.04 |
+| `fg-subtle` `#9aa3b2`      |  7.64 |    7.19 |      6.71 |      5.97 |
+| `accent` `#a5a7ff`         |  8.86 |    8.33 |      7.78 |      6.92 |
+| `accent-soft-fg` `#d4d5ff` | 13.67 |   12.85 |     12.00 |     10.67 |
+| `danger` `#ff7a96`         |  7.85 |    7.38 |      6.89 |      6.13 |
+| `warning` `#f0b45a`        | 10.54 |    9.91 |      9.25 |      8.23 |
+| `success` `#4ad295`        | 10.13 |    9.53 |      8.89 |      7.91 |
+| `prov-stated` `#4ad295`    | 10.13 |    9.53 |      8.89 |      7.91 |
+| `prov-inferred` `#f0b45a`  | 10.54 |    9.91 |      9.25 |      8.23 |
+| `prov-hunch` `#e879f9`     |  7.90 |    7.43 |      6.94 |      6.17 |
+| `author-human` `#6ec0f5`   |  9.74 |    9.16 |      8.55 |      7.61 |
+| `author-ai` `#c0a4ff`      |  9.26 |    8.70 |      8.12 |      7.23 |
 
 Paired fills:
 
-| Pair | Light | Dark |
-|---|---:|---:|
-| `accent-fg` on `accent` | 7.90 | 8.85 |
+| Pair                              | Light |  Dark |
+| --------------------------------- | ----: | ----: |
+| `accent-fg` on `accent`           |  7.90 |  8.85 |
 | `accent-soft-fg` on `accent-soft` | 10.09 | 11.39 |
-| `danger` on `danger-soft` | 5.90 | 6.93 |
-| `warning` on `warning-soft` | 6.13 | 8.60 |
-| `success` on `success-soft` | 6.00 | 8.68 |
-| `fg` on `land` | 16.36 | 15.54 |
-| `fg-muted` on `land` | 8.33 | 10.56 |
-| `fg-subtle` on `land` | 5.99 | 6.97 |
-| `mark-fg` on `mark-bg` | 14.32 | 9.33 |
-| `accent-fg` on `accent-hover` | 9.93 | 11.38 |
-| `fg-muted` on `accent-soft` | 8.28 | 9.65 |
-| `fg-subtle` on `accent-soft` | 5.95 | 6.37 |
-| `vault-org` on `land` | 7.30 | 7.92 |
-| `vault-team` on `land` | 6.68 | 9.25 |
-| `vault-person` on `land` | 6.94 | 8.72 |
-| `vault-agent` on `land` | 7.41 | 8.95 |
-| `vault-org` on `sea` | 6.28 | 8.29 |
-| `vault-team` on `sea` | 5.75 | 9.68 |
-| `vault-person` on `sea` | 5.97 | 9.12 |
-| `vault-agent` on `sea` | 6.37 | 9.37 |
+| `danger` on `danger-soft`         |  5.90 |  6.93 |
+| `warning` on `warning-soft`       |  6.13 |  8.60 |
+| `success` on `success-soft`       |  6.00 |  8.68 |
+| `fg` on `land`                    | 16.36 | 15.54 |
+| `fg-muted` on `land`              |  8.33 | 10.56 |
+| `fg-subtle` on `land`             |  5.99 |  6.97 |
+| `mark-fg` on `mark-bg`            | 14.32 |  9.33 |
+| `accent-fg` on `accent-hover`     |  9.93 | 11.38 |
+| `fg-muted` on `accent-soft`       |  8.28 |  9.65 |
+| `fg-subtle` on `accent-soft`      |  5.95 |  6.37 |
+| `vault-org` on `land`             |  7.30 |  7.92 |
+| `vault-team` on `land`            |  6.68 |  9.25 |
+| `vault-person` on `land`          |  6.94 |  8.72 |
+| `vault-agent` on `land`           |  7.41 |  8.95 |
+| `vault-org` on `sea`              |  6.28 |  8.29 |
+| `vault-team` on `sea`             |  5.75 |  9.68 |
+| `vault-person` on `sea`           |  5.97 |  9.12 |
+| `vault-agent` on `sea`            |  6.37 |  9.37 |
 
 Vault names are text, so they are held to 4.5:1. Disabled controls keep
 `--fg-subtle` on `--surface-2` (5.95 light, 6.71 dark) and do not fade
@@ -373,32 +373,32 @@ the text.
 
 Non-text, 3:1 minimum:
 
-| Pair | Light | Dark |
-|---|---:|---:|
-| `focus` on `surface` | 7.90 | 8.33 |
-| `focus` on `bg` | 7.30 | 8.86 |
-| `focus` on `land` | 7.02 | 8.08 |
-| `focus` on `sea` | 6.04 | 8.46 |
-| `prov-stated` on `land` | 5.90 | 9.24 |
-| `prov-inferred` on `land` | 5.83 | 9.61 |
-| `prov-hunch` on `land` | 7.32 | 7.20 |
-| `author-human` on `land` | 6.03 | 8.88 |
-| `author-ai` on `land` | 7.98 | 8.44 |
-| `line-control` on `surface` | 4.05 | 4.84 |
-| `line-control` on `bg` | 3.73 | 5.14 |
-| `line-control` on `surface-2` | 3.57 | 4.52 |
-| `line-control` on `surface-3` | 3.29 | 4.02 |
-| `coast` on `sea` | 5.48 | 7.07 |
-| `coast` on `land` | 6.37 | 6.75 |
-| `edge-relation` on `land` | 7.30 | 7.92 |
-| `edge-citation` on `land` | 6.38 | 9.57 |
-| `edge-anchor` on `land` | 5.90 | 9.24 |
-| `edge-anchor` on `sea` | 5.07 | 9.67 |
-| `edge-evidence` on `land` | 7.98 | 8.44 |
-| `edge-supersedes` on `land` | 5.83 | 9.61 |
-| `firing` on `land` | 5.29 | 9.61 |
-| `firing` on `sea` | 4.55 | 10.06 |
-| `hit` on `land` | 5.83 | 9.61 |
+| Pair                          | Light |  Dark |
+| ----------------------------- | ----: | ----: |
+| `focus` on `surface`          |  7.90 |  8.33 |
+| `focus` on `bg`               |  7.30 |  8.86 |
+| `focus` on `land`             |  7.02 |  8.08 |
+| `focus` on `sea`              |  6.04 |  8.46 |
+| `prov-stated` on `land`       |  5.90 |  9.24 |
+| `prov-inferred` on `land`     |  5.83 |  9.61 |
+| `prov-hunch` on `land`        |  7.32 |  7.20 |
+| `author-human` on `land`      |  6.03 |  8.88 |
+| `author-ai` on `land`         |  7.98 |  8.44 |
+| `line-control` on `surface`   |  4.05 |  4.84 |
+| `line-control` on `bg`        |  3.73 |  5.14 |
+| `line-control` on `surface-2` |  3.57 |  4.52 |
+| `line-control` on `surface-3` |  3.29 |  4.02 |
+| `coast` on `sea`              |  5.48 |  7.07 |
+| `coast` on `land`             |  6.37 |  6.75 |
+| `edge-relation` on `land`     |  7.30 |  7.92 |
+| `edge-citation` on `land`     |  6.38 |  9.57 |
+| `edge-anchor` on `land`       |  5.90 |  9.24 |
+| `edge-anchor` on `sea`        |  5.07 |  9.67 |
+| `edge-evidence` on `land`     |  7.98 |  8.44 |
+| `edge-supersedes` on `land`   |  5.83 |  9.61 |
+| `firing` on `land`            |  5.29 |  9.61 |
+| `firing` on `sea`             |  4.55 | 10.06 |
+| `hit` on `land`               |  5.83 |  9.61 |
 
 Colour is never the only carrier of provenance, author kind or drift. Each
 has a glyph or a word as well (section 11).
@@ -515,39 +515,39 @@ switch, "Character key shortcuts", default on, stored as
 toolbar to have focus; over the results of a search, the list of results or
 the toolbar. `Cmd+K` and `Escape` always work.
 
-| Key | Action |
-|---|---|
-| `Cmd+K` | Open or close the command palette |
-| `/` | Open the palette with the query empty, Search view focused on its field when already on Search |
-| `?` | Open the keyboard map dialog, when focus is not in a text field |
-| `g` then `a` | Atlas |
-| `g` then `s` | Search |
-| `g` then `i` | Inspector |
-| `g` then `y` | Activity |
-| `g` then `r` | Review |
-| `g` then `t` | Status |
-| `g` then `c` | Setup |
-| `Escape` | Close the topmost overlay; else clear selection; else leave neighbourhood focus |
-| `Cmd+Enter` | Submit the open composer (append, correct, supersede) |
-| Atlas: drag, or Shift+arrows | Pan |
-| Atlas: arrows, Home, End | Move in the vault tree |
-| Atlas: `+` `-` or wheel | Zoom toward the pointer, or toward the centre |
-| Atlas: `0` | Fit the whole map |
-| Atlas: `f` | Focus the selected note's neighbourhood |
-| Atlas: `[` `]` | Previous or next note in the current folder |
-| Atlas: `Enter` | Open the selected note in the Inspector |
-| Atlas: `l` | Toggle live firing |
-| Atlas: `t` | Toggle the trace drawer |
-| Scrubber: Left Right | Step one tick |
-| Scrubber: `Home` `End` | Oldest tick, or now |
-| Search: Up Down | Move the hit cursor |
-| Search: `Enter` | Open the hit in the Inspector |
-| Inspector: `j` `k` | Next or previous line |
-| Inspector: `c` or `s` | Open the replacement composer for the selected line |
-| Inspector: `e` | Endorse the selected line |
-| Inspector: `n` | New observation on this note |
-| Review: `j` `k` | Next or previous item |
-| Review: `Enter` | Open the item in the Inspector |
+| Key                          | Action                                                                                         |
+| ---------------------------- | ---------------------------------------------------------------------------------------------- |
+| `Cmd+K`                      | Open or close the command palette                                                              |
+| `/`                          | Open the palette with the query empty, Search view focused on its field when already on Search |
+| `?`                          | Open the keyboard map dialog, when focus is not in a text field                                |
+| `g` then `a`                 | Atlas                                                                                          |
+| `g` then `s`                 | Search                                                                                         |
+| `g` then `i`                 | Inspector                                                                                      |
+| `g` then `y`                 | Activity                                                                                       |
+| `g` then `r`                 | Review                                                                                         |
+| `g` then `t`                 | Status                                                                                         |
+| `g` then `c`                 | Setup                                                                                          |
+| `Escape`                     | Close the topmost overlay; else clear selection; else leave neighbourhood focus                |
+| `Cmd+Enter`                  | Submit the open composer (append, correct, supersede)                                          |
+| Atlas: drag, or Shift+arrows | Pan                                                                                            |
+| Atlas: arrows, Home, End     | Move in the vault tree                                                                         |
+| Atlas: `+` `-` or wheel      | Zoom toward the pointer, or toward the centre                                                  |
+| Atlas: `0`                   | Fit the whole map                                                                              |
+| Atlas: `f`                   | Focus the selected note's neighbourhood                                                        |
+| Atlas: `[` `]`               | Previous or next note in the current folder                                                    |
+| Atlas: `Enter`               | Open the selected note in the Inspector                                                        |
+| Atlas: `l`                   | Toggle live firing                                                                             |
+| Atlas: `t`                   | Toggle the trace drawer                                                                        |
+| Scrubber: Left Right         | Step one tick                                                                                  |
+| Scrubber: `Home` `End`       | Oldest tick, or now                                                                            |
+| Search: Up Down              | Move the hit cursor                                                                            |
+| Search: `Enter`              | Open the hit in the Inspector                                                                  |
+| Inspector: `j` `k`           | Next or previous line                                                                          |
+| Inspector: `c` or `s`        | Open the replacement composer for the selected line                                            |
+| Inspector: `e`               | Endorse the selected line                                                                      |
+| Inspector: `n`               | New observation on this note                                                                   |
+| Review: `j` `k`              | Next or previous item                                                                          |
+| Review: `Enter`              | Open the item in the Inspector                                                                 |
 
 `g` starts a 800ms chord. A second key that is not in the table cancels it.
 `?` follows the character-key rule. The keyboard map is also opened from
@@ -609,13 +609,13 @@ The atlas is the home view. It draws the caller's readable memory as a map:
 
 Edges, drawn only when both ends are readable:
 
-| Kind | Stroke | Glyph at the note |
-|---|---|---|
-| relation (`depends_on`, `owned_by`, …) | `--edge-relation`, 1.25px solid | the `snake_case` type on hover and on selection |
-| `src:` citation | `--edge-citation`, 1.25px dashed | quotation mark |
-| `code://` anchor | `--edge-anchor`, 1.5px solid, square end | angle brackets; a drift mark if drift is not `none` |
-| evidence (read-set) | `--edge-evidence`, 1px dotted | shown when a line is selected |
-| supersedes | `--edge-supersedes`, 1.5px solid, arrow end | arrow toward the replacement |
+| Kind                                   | Stroke                                      | Glyph at the note                                   |
+| -------------------------------------- | ------------------------------------------- | --------------------------------------------------- |
+| relation (`depends_on`, `owned_by`, …) | `--edge-relation`, 1.25px solid             | the `snake_case` type on hover and on selection     |
+| `src:` citation                        | `--edge-citation`, 1.25px dashed            | quotation mark                                      |
+| `code://` anchor                       | `--edge-anchor`, 1.5px solid, square end    | angle brackets; a drift mark if drift is not `none` |
+| evidence (read-set)                    | `--edge-evidence`, 1px dotted               | shown when a line is selected                       |
+| supersedes                             | `--edge-supersedes`, 1.5px solid, arrow end | arrow toward the replacement                        |
 
 Citation glyph: a small quotation mark on the note disc, `--edge-citation`.
 Code glyph: angle brackets on the note disc, `--edge-anchor`. Both have
@@ -704,26 +704,36 @@ says so. A date that is none is refused before anything is asked.
 
 A new search calls off the one before it. When a neighbour's read fails
 the matches stay, with the names of the notes whose connections are
-missing and Try again. A match deleted since the search gives its place
-to the next. While the memory changes the results are read again
-in the background, and stay if that fails, whole or in part. Showing
-more reads it all again too, so the map is of one moment and holds
-nothing the person may no longer read; what was shown keeps its place.
+missing and Try again. When the memory changes between two calls of one
+reading, the reading starts again, which is said; a match still listed
+though it is gone gives its place to the next.
 
-Back from a note restores the results: what was chosen, what was opened
-further, and the map's pan and zoom. Clear search restores the overview
-the search began from: its filters, folder, open rows, pan and zoom, on
-the day now shown. The last eight searches are kept for Back; a search
-asked anew opens afresh.
+While the memory changes the results are read again in the background.
+If that fails, whole or in part, or the server could search only a part,
+the whole answer before it stays, but only while every note it names can
+still be read. Showing more reads it all again too, so the map is of one
+moment and holds nothing the person may no longer read. What was shown
+beside the matches is shown still, and the chosen card, else the first
+in view, stays where it was on the screen as far as the map scrolls.
+
+Back restores the results as they were left: what was chosen, what was
+opened further, and the map's pan and zoom, for the last eight searches.
+Each search made is one of its own: made again, even with the same
+words, it opens afresh. Clear search restores the overview that search
+began from: its filters, folder, open rows, pan and zoom, on the day now
+shown.
+
+On the overview, the sources of a vault wait for its listing on the day
+chosen.
 
 **Level of detail at 1,000+ notes**
 
-| Zoom | Drawn |
-|---|---|
-| Fit, below 0.35 | Islands, vault names, note-count badges. No discs, no edges. |
-| 0.35 to 0.70 | Folder regions and note discs. Titles only for the selected note and for folders with fewer than 8 notes. Edges only for the selection and its neighbourhood. |
-| 0.70 to 1.20 | Note titles for discs that have room. Relation and anchor edges for the focused vault. |
-| Above 1.20 | Line marks inside the focused note. Citation and code glyphs on every visible note. |
+| Zoom            | Drawn                                                                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fit, below 0.35 | Islands, vault names, note-count badges. No discs, no edges.                                                                                                  |
+| 0.35 to 0.70    | Folder regions and note discs. Titles only for the selected note and for folders with fewer than 8 notes. Edges only for the selection and its neighbourhood. |
+| 0.70 to 1.20    | Note titles for discs that have room. Relation and anchor edges for the focused vault.                                                                        |
+| Above 1.20      | Line marks inside the focused note. Citation and code glyphs on every visible note.                                                                           |
 
 At 1,000 notes the fit view names every island that has clear sea beside
 it. If two vault names would overlap, the later one in vault-id order is
@@ -846,33 +856,33 @@ arrival when `q` is empty.
 
 Facets, all optional, all reflected in the URL:
 
-| Facet | Maps to |
-|---|---|
-| Query | `search.query` |
-| Mode | `words` (default), `literal`, `regex` |
-| Scope | `notes`, `code`, `commits`, `diffs`. Default notes and code |
-| Provenance | client filter on `line.provenance` after a notes search; also shown as chips |
-| Author | `search.author` (`id`, `kind`, `agent`, `model`, `principal`) |
-| Vault | `search.vault` |
-| Category | `search.kind`, sent only when scope is notes alone |
-| Date | `since`, `until`, `as_of` |
-| Drift | client filter: keep hits whose `line.anchors` contain drift other than `none` |
-| Defect | client filter: keep lines with `provenance: null` or with no sources, no anchors and no unsourced marker |
+| Facet      | Maps to                                                                                                  |
+| ---------- | -------------------------------------------------------------------------------------------------------- |
+| Query      | `search.query`                                                                                           |
+| Mode       | `words` (default), `literal`, `regex`                                                                    |
+| Scope      | `notes`, `code`, `commits`, `diffs`. Default notes and code                                              |
+| Provenance | client filter on `line.provenance` after a notes search; also shown as chips                             |
+| Author     | `search.author` (`id`, `kind`, `agent`, `model`, `principal`)                                            |
+| Vault      | `search.vault`                                                                                           |
+| Category   | `search.kind`, sent only when scope is notes alone                                                       |
+| Date       | `since`, `until`, `as_of`                                                                                |
+| Drift      | client filter: keep hits whose `line.anchors` contain drift other than `none`                            |
+| Defect     | client filter: keep lines with `provenance: null` or with no sources, no anchors and no unsourced marker |
 
 Facet tokens, in the palette and in the search field:
 
-| Token | Meaning |
-|---|---|
-| `prov:stated` `prov:inferred` `prov:hunch` | provenance |
-| `by:<author id>` | `author.id` when the value is 8 hex digits |
-| `by:agent:<name>` | `author.agent` |
-| `for:<name>` | `author.principal`, the person an agent acted for. This is not `author.person`, which matches a commit author |
-| `vault:<id>` | `search.vault` |
-| `path:<glob>` | `search.path` |
-| `model:<provider/model>` | `author.model` |
-| `cat:<category>` | notes category |
-| `is:human` `is:ai` | author kind |
-| `is:superseded` `is:anchored` `is:drifted` `is:defect` | client filters |
+| Token                                                  | Meaning                                                                                                       |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `prov:stated` `prov:inferred` `prov:hunch`             | provenance                                                                                                    |
+| `by:<author id>`                                       | `author.id` when the value is 8 hex digits                                                                    |
+| `by:agent:<name>`                                      | `author.agent`                                                                                                |
+| `for:<name>`                                           | `author.principal`, the person an agent acted for. This is not `author.person`, which matches a commit author |
+| `vault:<id>`                                           | `search.vault`                                                                                                |
+| `path:<glob>`                                          | `search.path`                                                                                                 |
+| `model:<provider/model>`                               | `author.model`                                                                                                |
+| `cat:<category>`                                       | notes category                                                                                                |
+| `is:human` `is:ai`                                     | author kind                                                                                                   |
+| `is:superseded` `is:anchored` `is:drifted` `is:defect` | client filters                                                                                                |
 
 The server's `search` has no provenance, drift or defect argument. The page
 asks for notes at `detailed` and filters those in the client, and says so
@@ -965,7 +975,7 @@ not an account of why a line was written.
 5. **Cited by.** Lines that point at this one, including endorsements and
    contradictions, from `links` with `direction: "in"`.
 6. **Served to the session.** Evidence edges from `links` `kind:
-   ["evidence"]`, without what the line cites; another part or version of a
+["evidence"]`, without what the line cites; another part or version of a
    cited file is listed and marked so. It says that the server sent
    these to the writer's session before the line was written, and that nothing
    records whether they were read or used. Only notes the viewer may read are
@@ -1232,14 +1242,14 @@ watch, `event: denied` with the error body. Counts are recounted over what
 the viewer reads, and search ranks renumbered, so nothing betrays a cut.
 Live pulses are capped at 3 per second in any one region of the atlas.
 
-| Tool | Atlas |
-|---|---|
-| `search` | Hit notes pulse `--firing` for `--duration-live` |
-| `read` | The note or code reef glows |
-| `links` | Traversed edges animate from the subject to each target |
-| `map`, `symbol`, `history` | The reef or note involved glows |
-| `note_append` | The new line grows in its note; trails run back to evidence nodes from `links` `kind: ["evidence"]` called as the viewer |
-| refused | A short mark at the caller, with the server's message in the drawer, only when the viewer may see that call |
+| Tool                       | Atlas                                                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `search`                   | Hit notes pulse `--firing` for `--duration-live`                                                                         |
+| `read`                     | The note or code reef glows                                                                                              |
+| `links`                    | Traversed edges animate from the subject to each target                                                                  |
+| `map`, `symbol`, `history` | The reef or note involved glows                                                                                          |
+| `note_append`              | The new line grows in its note; trails run back to evidence nodes from `links` `kind: ["evidence"]` called as the viewer |
+| refused                    | A short mark at the caller, with the server's message in the drawer, only when the viewer may see that call              |
 
 The Live Trace Drawer docks at the bottom, collapsed by default. Collapsed,
 it is a 40px handle with the latest visible call in one line: tool,
@@ -1304,13 +1314,13 @@ reading is the person's: the button is busy while it is on its way, a
 failure of it is said in the same place, and after a `Retry-After` the
 button waits that long. When it lands the focus goes to Resume.
 
-| View | Read again |
-|---|---|
-| Atlas, and the welcome page of an empty memory | The overview, then each vault drawn; the selected note's lines and links. The first note ends the welcome page. |
-| Inspector | The note, as far as it was read: a note the person stopped stays stopped. A line that was replaced says so, and the new line is listed. Nothing is read under an open composer or a Resume draft that is unfolded or edited; one reading follows when they close, if one was left out. The paged lists of a line's links are not read again. |
-| Search | The search shown, as many pages as were read. The field is not touched, and the selected hit stays selected when a new hit ranks above it or its file changed. |
-| Activity, Review | As many rows as are shown, a page at least and 200 at most; a new row joins at the top and the rows it pushes down stay. Review's counts and its sidebar badge. The inbox reads nothing under an open composer, and once when it closes if a reading was left out. |
-| Status | The counts. |
+| View                                           | Read again                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Atlas, and the welcome page of an empty memory | The overview, then each vault drawn; the selected note's lines and links. The first note ends the welcome page.                                                                                                                                                                                                                              |
+| Inspector                                      | The note, as far as it was read: a note the person stopped stays stopped. A line that was replaced says so, and the new line is listed. Nothing is read under an open composer or a Resume draft that is unfolded or edited; one reading follows when they close, if one was left out. The paged lists of a line's links are not read again. |
+| Search                                         | The search shown, as many pages as were read. The field is not touched, and the selected hit stays selected when a new hit ranks above it or its file changed.                                                                                                                                                                               |
+| Activity, Review                               | As many rows as are shown, a page at least and 200 at most; a new row joins at the top and the rows it pushes down stay. Review's counts and its sidebar badge. The inbox reads nothing under an open composer, and once when it closes if a reading was left out.                                                                           |
+| Status                                         | The counts.                                                                                                                                                                                                                                                                                                                                  |
 
 The Briefing is not read again by itself: a reading of a project is many
 calls and settles the day of the last visit. Its Read again control stays.
@@ -1385,14 +1395,14 @@ Four groups, each a list of lines:
 labelled "Written down" and "Applies", and a change says in a sentence which of
 them falls in the window:
 
-| Written down | Applies | The item says |
-|---|---|---|
-| in the window | from before it | Added late: it applied all along |
-| in the window | from a day in it | New |
-| in the window | from a later day | Starts later |
-| in the window | no date | Written down |
-| before it, or unknown | from a day in it | Now in effect |
-| any of the above, or until a day in it | ended by today, with no replacement | Ended |
+| Written down                           | Applies                                                                 | The item says                      |
+| -------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------- |
+| in the window                          | from before it                                                          | Added late: it applied all along   |
+| in the window                          | from a day in it                                                        | New                                |
+| in the window                          | from a later day                                                        | Starts later                       |
+| in the window                          | no date                                                                 | Written down                       |
+| before it, or unknown                  | from a day in it                                                        | Now in effect                      |
+| any of the above, or until a day in it | ended by today, with no replacement                                     | Ended                              |
 | any of the above, or until a day in it | ended by today, replaced by a line that is not among the changes listed | Replaced, with a link to that line |
 
 Write time decides first. A line with no stamp whose effective range does not
@@ -1448,24 +1458,24 @@ when motion is allowed). Empty is a heading, one sentence, and at most one
 action. Error is `role="alert"`, the server's message, the error code, and
 Try again when a retry can help.
 
-| View | Empty | Loading | Error |
-|---|---|---|---|
-| Saved view | Missing items get a dismissible notice. | "Opening saved view…" | Back to Atlas, plus Try again when a retry can help. |
-| Atlas | "No notes you can read yet." Action: New note, if the caller can write. | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. |
-| After a write | n/a | "Superseded (indexing…)" on the original line, re-read for up to 15s. | Pending mark stays, with Retry. |
-| Search | No query: "Search notes, code and history." Query with no hits: "No hits for <q>." plus the vaults searched. | "Searching" in the results region. Previous hits stay until the new answer arrives. | Alert above the results. |
-| Inspector | No note: "Pick a note to inspect." Action: Open Search. Unknown note: "That note is not in a vault you can read." No line selected: the lineage sentence in 8.3. | "Loading the note". | Alert in the note column. |
-| Composer | n/a | Append button shows "Appending" and is disabled. | Alert in the composer; draft kept. |
-| Code reader | "This span has no citing notes." | "Reading the span". | Alert in the pane. |
-| Activity | "No agent writes yet." | "Loading activity". | Alert above the list. |
-| Review | "Nothing to review." | "Loading the inbox". | Alert above the queue. |
-| Status | n/a | Skeleton cards. | Alert above the cards; Refresh remains. |
-| Setup | “No test note yet” for `not_found`. | “Reading the test note” below the check button. | `not_indexed` asks the person to check again after indexing. Other errors use the shared alert with retry. |
-| Live | "No calls yet. Live firing starts when an agent uses this memory." | "Connecting to live activity". | "Live connection lost", with Retry. |
-| Trace | "No steps in this session." | Same as Live. | Same as Live. |
-| Sign-in | n/a | "Opening the inspector". | Rejected token, or unreachable, with Try again. |
-| Atlas filters | "No notes match these filters." Action: Clear filters. | n/a | n/a |
-| Search on the map | "No notes match “<q>”." plus the vaults searched. Action: Clear search. With pages still to read: "No matches for “<q>” so far." and Look further. | "Searching the memory…" | Alert under the count, with Try again. If only some connections failed, the results stay and the alert names the notes. |
+| View              | Empty                                                                                                                                                            | Loading                                                                             | Error                                                                                                                   |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Saved view        | Missing items get a dismissible notice.                                                                                                                          | "Opening saved view…"                                                               | Back to Atlas, plus Try again when a retry can help.                                                                    |
+| Atlas             | "No notes you can read yet." Action: New note, if the caller can write.                                                                                          | "Loading the atlas" over the canvas, until `/api/graph` returns.                    | Banner above the canvas; the last good map stays if there is one.                                                       |
+| After a write     | n/a                                                                                                                                                              | "Superseded (indexing…)" on the original line, re-read for up to 15s.               | Pending mark stays, with Retry.                                                                                         |
+| Search            | No query: "Search notes, code and history." Query with no hits: "No hits for <q>." plus the vaults searched.                                                     | "Searching" in the results region. Previous hits stay until the new answer arrives. | Alert above the results.                                                                                                |
+| Inspector         | No note: "Pick a note to inspect." Action: Open Search. Unknown note: "That note is not in a vault you can read." No line selected: the lineage sentence in 8.3. | "Loading the note".                                                                 | Alert in the note column.                                                                                               |
+| Composer          | n/a                                                                                                                                                              | Append button shows "Appending" and is disabled.                                    | Alert in the composer; draft kept.                                                                                      |
+| Code reader       | "This span has no citing notes."                                                                                                                                 | "Reading the span".                                                                 | Alert in the pane.                                                                                                      |
+| Activity          | "No agent writes yet."                                                                                                                                           | "Loading activity".                                                                 | Alert above the list.                                                                                                   |
+| Review            | "Nothing to review."                                                                                                                                             | "Loading the inbox".                                                                | Alert above the queue.                                                                                                  |
+| Status            | n/a                                                                                                                                                              | Skeleton cards.                                                                     | Alert above the cards; Refresh remains.                                                                                 |
+| Setup             | “No test note yet” for `not_found`.                                                                                                                              | “Reading the test note” below the check button.                                     | `not_indexed` asks the person to check again after indexing. Other errors use the shared alert with retry.              |
+| Live              | "No calls yet. Live firing starts when an agent uses this memory."                                                                                               | "Connecting to live activity".                                                      | "Live connection lost", with Retry.                                                                                     |
+| Trace             | "No steps in this session."                                                                                                                                      | Same as Live.                                                                       | Same as Live.                                                                                                           |
+| Sign-in           | n/a                                                                                                                                                              | "Opening the inspector".                                                            | Rejected token, or unreachable, with Try again.                                                                         |
+| Atlas filters     | "No notes match these filters." Action: Clear filters.                                                                                                           | n/a                                                                                 | n/a                                                                                                                     |
+| Search on the map | "No notes match “<q>”." plus the vaults searched. Action: Clear search. With pages still to read: "No matches for “<q>” so far." and Look further.               | "Searching the memory…"                                                             | Alert under the count, with Try again. If only some connections failed, the results stay and the alert names the notes. |
 
 `not_indexed` says the index cannot answer yet and offers Retry.
 `cursor_expired` restarts the listing from the first page and says so.
@@ -1549,18 +1559,18 @@ Nothing in the product depends on motion to be understood.
 Measured on a loopback server, a production build, and a vault of 1,000
 notes and 4,000 lines, in a current desktop browser.
 
-| Budget | Limit |
-|---|---|
-| First load, shell interactive | 1.5s from navigation to the atlas chrome painted and the palette chord working |
-| First load, atlas fit view of 1,000 notes | 3.0s from navigation to the fit view drawn |
-| JavaScript, shell, compressed | 180 KiB |
-| JavaScript, atlas chunk, compressed | 120 KiB |
-| Palette open | 50ms from chord to focused input |
-| Local interaction (select, facet toggle, drawer) | 100ms to the next paint |
-| Search, after the response arrives | 200ms to the results painted |
-| Atlas pan and zoom, 1,000 notes | 60 frames a second; p95 frame at most 16.7ms |
-| Live event | 500ms from the tool call finishing to the atlas and the drawer showing it |
-| Scrubber step | 300ms to the redrawn atlas, after the `as_of` answers arrive |
+| Budget                                           | Limit                                                                          |
+| ------------------------------------------------ | ------------------------------------------------------------------------------ |
+| First load, shell interactive                    | 1.5s from navigation to the atlas chrome painted and the palette chord working |
+| First load, atlas fit view of 1,000 notes        | 3.0s from navigation to the fit view drawn                                     |
+| JavaScript, shell, compressed                    | 180 KiB                                                                        |
+| JavaScript, atlas chunk, compressed              | 120 KiB                                                                        |
+| Palette open                                     | 50ms from chord to focused input                                               |
+| Local interaction (select, facet toggle, drawer) | 100ms to the next paint                                                        |
+| Search, after the response arrives               | 200ms to the results painted                                                   |
+| Atlas pan and zoom, 1,000 notes                  | 60 frames a second; p95 frame at most 16.7ms                                   |
+| Live event                                       | 500ms from the tool call finishing to the atlas and the drawer showing it      |
+| Scrubber step                                    | 300ms to the redrawn atlas, after the `as_of` answers arrive                   |
 
 The shell lazy-loads each view. The atlas draws the fit view from vault
 counts and loads a vault's notes when that vault is focused or zoomed,
@@ -1902,27 +1912,27 @@ Searched:
   `Referrer-Policy: no-referrer`.
 - `/api/events` is read with `fetch`, not `EventSource`.
 - Content security policy: `default-src 'self'; script-src 'self';
-  style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors
-  'none'; base-uri 'none'`.
+style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors
+'none'; base-uri 'none'`.
 - `GET /api/session` returns the API version, server name and version,
   mode, caller actor, chain and identity trust, the vaults the caller
   reads and writes, and the tools served under `/api/<tool>`.
 
 ## 15. Issue 34 acceptance, as the UI meets it
 
-| Criterion | Where this spec meets it |
-|---|---|
-| Single binary serves the UI | Sections 1 and 14: same origin, embedded assets, loopback `exograph ui`, token after `#token=`. |
-| Every UI write is `note_append` with human provenance, `#stated` | Sections 1 and 8.4: the page and the server both require a person chain and `#stated`. |
-| Human edit: stated observations, Correct and Supersede | Section 8.4: one replacement write, draft stripped of stamp tokens, `[[Title#^line_id]]`. |
-| `/api/*` and `/api/events` match MCP vault rules | Sections 1, 8.1, 8.6 and 14: unreadable vaults are absent; events follow the chain rule and recheck reach. |
-| Live stdio and HTTP calls under 500ms | Sections 8.6 and 12. |
-| Trace drawer and replay | Section 8.6: drawer fields match the event schema; replay redraws recorded events. |
-| Time-travel `as_of` | Section 8.1: scrubber, valid time, writes off while not Now. |
-| Agent Activity and Review Inbox | Section 8.5 and the routes in section 16. |
-| Disposable index loses no vault data | The page stores theme, motion and shortcut preferences, explicit local bookmarks, and the briefing's references (section 8.9), none of them vault data. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
-| Keyboard, focus, contrast, reduced motion, empty/loading/error | Sections 3.6, 6, 7, 9, 10 and 11. |
-| Atlas at 1,000+ notes, Cmd+K, provenance inspector | Sections 5, 8.1, 8.2 and 8.3. |
+| Criterion                                                        | Where this spec meets it                                                                                                                                                                                                                                                                      |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Single binary serves the UI                                      | Sections 1 and 14: same origin, embedded assets, loopback `exograph ui`, token after `#token=`.                                                                                                                                                                                               |
+| Every UI write is `note_append` with human provenance, `#stated` | Sections 1 and 8.4: the page and the server both require a person chain and `#stated`.                                                                                                                                                                                                        |
+| Human edit: stated observations, Correct and Supersede           | Section 8.4: one replacement write, draft stripped of stamp tokens, `[[Title#^line_id]]`.                                                                                                                                                                                                     |
+| `/api/*` and `/api/events` match MCP vault rules                 | Sections 1, 8.1, 8.6 and 14: unreadable vaults are absent; events follow the chain rule and recheck reach.                                                                                                                                                                                    |
+| Live stdio and HTTP calls under 500ms                            | Sections 8.6 and 12.                                                                                                                                                                                                                                                                          |
+| Trace drawer and replay                                          | Section 8.6: drawer fields match the event schema; replay redraws recorded events.                                                                                                                                                                                                            |
+| Time-travel `as_of`                                              | Section 8.1: scrubber, valid time, writes off while not Now.                                                                                                                                                                                                                                  |
+| Agent Activity and Review Inbox                                  | Section 8.5 and the routes in section 16.                                                                                                                                                                                                                                                     |
+| Disposable index loses no vault data                             | The page stores theme, motion and shortcut preferences, explicit local bookmarks, and the briefing's references (section 8.9), none of them vault data. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
+| Keyboard, focus, contrast, reduced motion, empty/loading/error   | Sections 3.6, 6, 7, 9, 10 and 11.                                                                                                                                                                                                                                                             |
+| Atlas at 1,000+ notes, Cmd+K, provenance inspector               | Sections 5, 8.1, 8.2 and 8.3.                                                                                                                                                                                                                                                                 |
 
 ## 16. Routes the views need
 
@@ -1932,21 +1942,21 @@ carry `cut: true`. Errors use the contract error body. `POST /api/<tool>`
 returns the tool's result JSON, not the MCP envelope. A tool error maps
 to the HTTP status of that error code.
 
-| Route | Used by | Answer |
-|---|---|---|
-| `GET /api/session` | frame, sign-in | caller, mode, readable and writable vaults |
-| `POST /api/session/new` | composer | `{ "session": "<id>" }` |
-| `DELETE /api/session/<id>` | composer cancel | empty success |
-| `POST /api/<tool>` | every view | the MCP tool result |
-| `GET /api/graph` | Atlas, Briefing | readable vaults, folders, notes, sources, reefs, edges, ticks |
-| `GET /api/activity` | Activity | AI writes from the catalog `write` table, newest first |
-| `GET /api/review` | Review, Briefing | defects, drifted lines, unreviewed inferences |
-| `POST /api/review/draft` | Review | a correction draft for one line |
-| `POST /api/review/accept` | Review | accept one inbox item |
-| `POST /api/review/correct` | Review | correct or supersede one inbox item |
-| `POST /api/review/dismiss` | Review | dismiss one inbox item |
-| `GET /api/events` | Live, Trace | server-sent events, filtered as in 8.6 |
-| `GET /api/trace` | Trace | the same events, newest first, paged back by cursor (`before`, `limit`); its `newest` is where a stream picks up |
+| Route                      | Used by          | Answer                                                                                                           |
+| -------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `GET /api/session`         | frame, sign-in   | caller, mode, readable and writable vaults                                                                       |
+| `POST /api/session/new`    | composer         | `{ "session": "<id>" }`                                                                                          |
+| `DELETE /api/session/<id>` | composer cancel  | empty success                                                                                                    |
+| `POST /api/<tool>`         | every view       | the MCP tool result                                                                                              |
+| `GET /api/graph`           | Atlas, Briefing  | readable vaults, folders, notes, sources, reefs, edges, ticks                                                    |
+| `GET /api/activity`        | Activity         | AI writes from the catalog `write` table, newest first                                                           |
+| `GET /api/review`          | Review, Briefing | defects, drifted lines, unreviewed inferences                                                                    |
+| `POST /api/review/draft`   | Review           | a correction draft for one line                                                                                  |
+| `POST /api/review/accept`  | Review           | accept one inbox item                                                                                            |
+| `POST /api/review/correct` | Review           | correct or supersede one inbox item                                                                              |
+| `POST /api/review/dismiss` | Review           | dismiss one inbox item                                                                                           |
+| `GET /api/events`          | Live, Trace      | server-sent events, filtered as in 8.6                                                                           |
+| `GET /api/trace`           | Trace            | the same events, newest first, paged back by cursor (`before`, `limit`); its `newest` is where a stream picks up |
 
 `GET` routes take their query object as query parameters.
 
@@ -1955,46 +1965,134 @@ type Session = {
   api: 1;
   server: { name: "exograph"; version: string };
   mode: "local" | "hosted";
-  caller: { actor: string; chain: string[]; identity_trust: "local" | "credential" };
+  caller: {
+    actor: string;
+    chain: string[];
+    identity_trust: "local" | "credential";
+  };
   vaults: { read: string[]; write: string[] };
   tools: string[];
 };
 
-type GraphQuery = { as_of?: string; vault?: string; folder?: string; cursor?: string };
-type GraphNote = { vault: string; path: string; title: string; lines: number;
-                   valid_lines: number; cites: boolean; anchored: boolean;
-                   prov: { stated: number; inferred: number; hunch: number; none: number };
-                   kinds: { human: number; ai: number };
-                   categories: string[]; drifted: number; superseded: number };
-type Graph = { vaults: { id: string; notes: number; folders?: { path: string; notes: GraphNote[] }[];
-                         sources?: { path: string; title: string }[] }[];
-               reefs: { repo: string }[];
-               edges: { kind: "relation" | "citation" | "anchor"; name?: string;
-                        from: { vault: string; note: string }; to: { vault?: string; note?: string; repo?: string } }[];
-               ticks: string[]; resolved?: { input: string; date: string };
-               more: boolean; cursor?: string; cut?: true };
+type GraphQuery = {
+  as_of?: string;
+  vault?: string;
+  folder?: string;
+  cursor?: string;
+};
+type GraphNote = {
+  vault: string;
+  path: string;
+  title: string;
+  lines: number;
+  valid_lines: number;
+  cites: boolean;
+  anchored: boolean;
+  prov: { stated: number; inferred: number; hunch: number; none: number };
+  kinds: { human: number; ai: number };
+  categories: string[];
+  drifted: number;
+  superseded: number;
+};
+type Graph = {
+  vaults: {
+    id: string;
+    notes: number;
+    folders?: { path: string; notes: GraphNote[] }[];
+    sources?: { path: string; title: string }[];
+  }[];
+  reefs: { repo: string }[];
+  edges: {
+    kind: "relation" | "citation" | "anchor";
+    name?: string;
+    from: { vault: string; note: string };
+    to: { vault?: string; note?: string; repo?: string };
+  }[];
+  ticks: string[];
+  resolved?: { input: string; date: string };
+  more: boolean;
+  cursor?: string;
+  cut?: true;
+};
 
-type ActivityQuery = { cursor?: string; limit?: number; agent?: string; vault?: string;
-                       provenance?: "stated" | "inferred" | "hunch"; since?: string; until?: string };
-type Activity = { writes: { t: string; write_id: string; author: Author; vault: string; note: string;
-                            lines: { line_id: string; category: string; provenance: string | null; text: string }[] }[];
-                  more: boolean; cursor?: string; cut?: true };
+type ActivityQuery = {
+  cursor?: string;
+  limit?: number;
+  agent?: string;
+  vault?: string;
+  provenance?: "stated" | "inferred" | "hunch";
+  since?: string;
+  until?: string;
+};
+type Activity = {
+  writes: {
+    t: string;
+    write_id: string;
+    author: Author;
+    vault: string;
+    note: string;
+    lines: {
+      line_id: string;
+      category: string;
+      provenance: string | null;
+      text: string;
+    }[];
+  }[];
+  more: boolean;
+  cursor?: string;
+  cut?: true;
+};
 
-type ReviewQuery = { kind?: "defect" | "drift" | "inference"; cursor?: string; limit?: number };
-type Review = { total: number; items: { kind: "defect" | "drift" | "inference"; vault: string; note: string;
-                                        line_id: string; reason: string; text: string;
-                                        provenance: "stated" | "inferred" | "hunch" | null }[];
-                more: boolean; cursor?: string; cut?: true };
+type ReviewQuery = {
+  kind?: "defect" | "drift" | "inference";
+  cursor?: string;
+  limit?: number;
+};
+type Review = {
+  total: number;
+  items: {
+    kind: "defect" | "drift" | "inference";
+    vault: string;
+    note: string;
+    line_id: string;
+    reason: string;
+    text: string;
+    provenance: "stated" | "inferred" | "hunch" | null;
+  }[];
+  more: boolean;
+  cursor?: string;
+  cut?: true;
+};
 
-type Place = { kind: "note" | "code" | "commit" | "repo"; vault?: string; note?: string;
-               line_id?: string; rank?: number; repo?: string; path?: string; symbol?: string;
-               commit?: string };
-type Event = { seq: number; t: string; session: string; tool: string; ok: boolean; ms: number;
-               transport: "stdio" | "http"; via?: "ui"; chain?: string[]; client?: string;
-               error?: { code: string; message?: string }; args_summary?: string;
-               counts?: { hits?: number; edges?: number; lines?: number };
-               subject?: Place; touched?: Place[];
-               write?: { vault: string; note: string; line_ids: string[] } };
+type Place = {
+  kind: "note" | "code" | "commit" | "repo";
+  vault?: string;
+  note?: string;
+  line_id?: string;
+  rank?: number;
+  repo?: string;
+  path?: string;
+  symbol?: string;
+  commit?: string;
+};
+type Event = {
+  seq: number;
+  t: string;
+  session: string;
+  tool: string;
+  ok: boolean;
+  ms: number;
+  transport: "stdio" | "http";
+  via?: "ui";
+  chain?: string[];
+  client?: string;
+  error?: { code: string; message?: string };
+  args_summary?: string;
+  counts?: { hits?: number; edges?: number; lines?: number };
+  subject?: Place;
+  touched?: Place[];
+  write?: { vault: string; note: string; line_ids: string[] };
+};
 ```
 
 `Author` is the contract author object. `POST /api/session/new` takes an

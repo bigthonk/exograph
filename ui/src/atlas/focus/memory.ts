@@ -1,6 +1,8 @@
 // What the atlas remembers while the person is elsewhere, for as long as this session's
-// client lives: the overview as it was when a search took its place, so Clear puts it
-// back, and the results as they were when a note was opened, so Back does.
+// client lives: each overview as it was left, so Clear and Back put back the one a search
+// began from, and the results as they were when a note was opened or another search made.
+// Both are kept by history entry and not by what they show: the same search made twice is
+// two searches.
 
 import type { ApiClient } from '../../api/client';
 import type { Camera } from '../camera';
@@ -17,14 +19,13 @@ export interface OverviewMemory {
 }
 
 export interface FocusMemory {
-  /** The search and day it answers. */
-  request: string;
   answer: FocusAnswer;
   wanted: Wanted;
 }
 
-/** Searches kept for Back, the latest ones. */
-const KEPT = 8;
+/** Searches and overviews kept, the latest ones. */
+const SEARCHES = 8;
+const OVERVIEWS = 50;
 
 /** Where the map and the list of the results were. */
 export interface Place {
@@ -36,48 +37,83 @@ export interface Place {
 }
 
 /** Where a search opens. */
-export const START: Place = { zoom: null, left: 0, top: 0, list: 0 };
+const START: Place = { zoom: null, left: 0, top: 0, list: 0 };
+
+/**
+ * The search a history entry belongs to: the entry that began it, which every entry made
+ * by choosing something in its results carries on.
+ */
+export function runOf(location: { key: string; state: unknown }): string {
+  return textIn(location.state, 'run') ?? location.key;
+}
+
+/** The entry of the overview that a search began from, and that Clear goes back to. */
+export function overviewIn(state: unknown): string | null {
+  return textIn(state, 'overview');
+}
+
+function textIn(state: unknown, what: string): string | null {
+  const value = (state as Record<string, unknown> | null)?.[what];
+  return typeof value === 'string' ? value : null;
+}
+
+/** Puts `value` last, and lets the oldest go. */
+function keepLatest<T>(map: Map<string, T>, key: string, value: T, most: number) {
+  map.delete(key);
+  map.set(key, value);
+  for (const oldest of map.keys()) {
+    if (map.size <= most) break;
+    map.delete(oldest);
+  }
+}
 
 export class AtlasMemory {
-  overview: OverviewMemory | null = null;
-  /** Null until someone or something moved it: the overview is then fitted afresh. */
-  camera: Camera | null = null;
-  /** By search and day, the latest last. */
+  private readonly overviews = new Map<string, OverviewMemory & { camera: Camera | null }>();
+  /** Of the overview on screen; null until something moved it: it is then fitted. */
+  private camera: Camera | null = null;
+  private entry: string | null = null;
   private readonly searches = new Map<string, { focus: FocusMemory; place: Place }>();
 
-  keepOverview(overview: OverviewMemory) {
-    this.overview = overview;
-  }
-
-  keepCamera(camera: Camera | null) {
+  /** An overview comes on screen, at `camera`. */
+  openOverview(camera: Camera | null) {
     this.camera = camera;
+    this.entry = null;
   }
 
-  keepFocus(focus: FocusMemory) {
-    const place = this.placeOf(focus.request);
-    this.searches.delete(focus.request);
-    this.searches.set(focus.request, { focus, place });
-    for (const oldest of this.searches.keys()) {
-      if (this.searches.size <= KEPT) break;
-      this.searches.delete(oldest);
-    }
+  keepOverview(entry: string, overview: OverviewMemory) {
+    this.entry = entry;
+    keepLatest(this.overviews, entry, { ...overview, camera: this.camera }, OVERVIEWS);
   }
 
-  focusOf(request: string): FocusMemory | null {
-    return this.searches.get(request)?.focus ?? null;
+  keepCamera(camera: Camera) {
+    this.camera = camera;
+    const kept = this.entry === null ? undefined : this.overviews.get(this.entry);
+    if (kept) kept.camera = camera;
   }
 
-  /** Asked anew, and not gone back to: it opens as a search does. */
-  forget(request: string) {
-    this.searches.delete(request);
+  overviewOf(entry: string | null): (OverviewMemory & { camera: Camera | null }) | null {
+    return (entry === null ? undefined : this.overviews.get(entry)) ?? null;
   }
 
-  placeOf(request: string): Place {
-    return this.searches.get(request)?.place ?? START;
+  keepFocus(run: string, focus: FocusMemory) {
+    keepLatest(this.searches, run, { focus, place: this.placeOf(run) }, SEARCHES);
   }
 
-  keepPlace(request: string, place: Partial<Place>) {
-    const kept = this.searches.get(request);
+  /** What it held may no longer be shown. */
+  dropFocus(run: string) {
+    this.searches.delete(run);
+  }
+
+  focusOf(run: string): FocusMemory | null {
+    return this.searches.get(run)?.focus ?? null;
+  }
+
+  placeOf(run: string): Place {
+    return this.searches.get(run)?.place ?? START;
+  }
+
+  keepPlace(run: string, place: Partial<Place>) {
+    const kept = this.searches.get(run);
     if (kept) kept.place = { ...kept.place, ...place };
   }
 }

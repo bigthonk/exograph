@@ -143,7 +143,6 @@ test.describe('search on the map of one vault', () => {
       expect(y, text).toBeGreaterThan(0);
       expect(y, text).toBeLessThan(canvas?.height ?? 0);
       for (const other of names.slice(i + 1)) {
-        if (other.text === text) continue;
         const apart =
           Math.abs(other.x - x) >= (other.width + width) / 2 || Math.abs(other.y - y) >= 12;
         expect(apart, `${text} and ${other.text}`).toBe(true);

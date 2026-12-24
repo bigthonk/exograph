@@ -22,7 +22,7 @@ import type { SearchState } from '../../search/grammar';
 import { markParts } from '../../search/highlight';
 import type { Place } from './memory';
 import type { FocusAnswer, FocusNode, MatchLine, NodeKind } from './reader';
-import { KIND_WORD, connectionsOf, restWord } from './words';
+import { connectionsOf, restWord, roleOf } from './words';
 
 const LINKS = 'text-md font-medium text-accent underline underline-offset-2';
 
@@ -207,7 +207,7 @@ function Row({
                   : 'No connections'
                 : node.kind === 'match'
                   ? summary(cites, code, connections.length - cites - code)
-                  : `${KIND_WORD[node.kind]} of ${connections.map((c) => c.other.title).join(', ')}`}
+                  : roleOf(node, connections)}
             </span>
           </span>
         </span>
