@@ -10,7 +10,7 @@ import type { ApiClient } from '../api/client';
 import type { GetQuery, GetResult, Session } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
-import { SESSION, fakeClient } from '../test/fixtures';
+import { SESSION, STATUS, fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { answerFromWorld, makeFixtureWorld, type FixtureWorld } from './fixture';
 import type { Graph, GraphQuery } from './types';
@@ -36,7 +36,7 @@ export function graphClient(
 ): GraphClient {
   const session = options.session ?? SESSION;
   const world = options.world ?? makeFixtureWorld(session.vaults.read, 60);
-  const base = fakeClient(options.tools ?? {}, session);
+  const base = fakeClient({ status: STATUS, ...options.tools }, session);
   const graphCalls: GraphQuery[] = [];
   return {
     ...base,

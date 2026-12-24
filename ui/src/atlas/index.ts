@@ -11,7 +11,8 @@ export type { AtlasFiring, AtlasPulse, FiringPlace, PulseKind } from './firing';
 export const atlas: Feature = {
   id: 'atlas',
   title: 'Atlas',
-  summary: 'Vaults as islands, notes and the code they cite, and every typed edge between them.',
+  summary:
+    'Vaults as islands, the notes and typed edges in them, and the code of every indexed repository.',
   path: '/atlas',
   chord: 'a',
   icon: AtlasIcon,
@@ -22,7 +23,7 @@ export const atlas: Feature = {
       id: 'atlas.open',
       title: 'Atlas',
       group: 'Go to',
-      keywords: ['graph', 'map', 'brain'],
+      keywords: ['graph', 'map', 'brain', 'repositories', 'code'],
       icon: AtlasIcon,
       run: ({ navigate }) => {
         navigate('/atlas');
@@ -39,6 +40,8 @@ export const atlas: Feature = {
     { keys: ['[', ']'], action: 'Atlas: previous or next note in the folder' },
     { keys: ['Enter'], action: 'Atlas: open the selected note in the Inspector' },
     { keys: ['Esc'], action: 'Atlas: clear the selection, then leave the neighbourhood' },
+    { keys: ['↑', '↓', '←', '→'], action: 'Atlas code: move among the tiles' },
+    { keys: ['Esc'], action: 'Atlas code: go up a level, then back to the map' },
     // Until M4's routes are served, Live is hidden (spec 8.6), and so are its keys.
     ...(liveBackendServed()
       ? [

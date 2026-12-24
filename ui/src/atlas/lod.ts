@@ -3,7 +3,7 @@
 // 1,000 notes.
 
 import { visibleBounds, worldToScreen, type Camera, type Viewport } from './camera';
-import type { FolderRegion, Island, PlacedNote } from './layout';
+import type { FolderRegion, Island, PlacedNote, Reef } from './layout';
 import {
   edgeValidOn,
   neighbourhood,
@@ -34,6 +34,8 @@ export function lodFor(zoom: number): Lod {
 export interface FrameState {
   selected: string | null;
   hovered: string | null;
+  /** The repository under the pointer, or with the list's focus: named before the others. */
+  repo?: string | null;
   /** The vault of the selection, of the tree's focus, or the one under the view's centre. */
   focusedVault: string | null;
   /** Neighbourhood focus: everything else is dimmed. */
@@ -64,6 +66,8 @@ export interface IslandPlan {
 export interface FramePlan {
   lod: Lod;
   islands: IslandPlan[];
+  /** The repositories in view; one whose name would cover another name is drawn without it. */
+  reefs: Array<{ reef: Reef; label: Label | null }>;
   folders: Array<{ region: FolderRegion; label: Label | null }>;
   discs: PlacedNote[];
   edges: SceneEdge[];
@@ -79,6 +83,8 @@ export interface FramePlan {
 
 /** Rough text widths, so the plan does not need a canvas to measure. */
 const CHAR = { vault: 8.4, folder: 7.6, title: 6.9 };
+/** The least radius a repository is drawn at, in screen pixels. */
+export const REEF_MIN = 9;
 const MAX_TITLES = 320;
 
 function overlaps(a: Label, b: Label): boolean {
@@ -158,10 +164,36 @@ export function planFrame(
     else planned.label = null;
   }
 
+  // The repositories' names, after the vaults': the one pointed at or focused first.
+  const reefs: FramePlan['reefs'] = [];
+  for (const reef of scene.world.reefs) {
+    if (!inView(reef.x, reef.y, reef.r)) continue;
+    reefs.push({ reef, label: null });
+  }
+  const pointedAt = (r: { reef: Reef }) => (r.reef.repo === state.repo ? 0 : 1);
+  for (const planned of [...reefs].sort((a, b) => pointedAt(a) - pointedAt(b))) {
+    const { reef } = planned;
+    const at = worldToScreen(camera, viewport, reef.x, reef.y);
+    const width = reef.repo.length * CHAR.title + 8;
+    const away = Math.max(reef.r * camera.zoom, REEF_MIN) + 12;
+    // Under its mark, or over it where another name is in the way.
+    const [below, above] = [away, -away].map((dy): Label => ({
+      text: reef.repo,
+      x: keptInside(at.x, width, viewport.width),
+      y: at.y + dy,
+      width,
+      height: 16,
+    }));
+    const place = [below, above].find((label) => label && free(label, taken));
+    planned.label = place ?? (pointedAt(planned) === 0 ? (below ?? null) : null);
+    if (planned.label) taken.push(planned.label);
+  }
+
   const visible = (n: PlacedNote) => passes(state.filters, n, state.focusedVault);
   const plan: FramePlan = {
     lod,
     islands,
+    reefs,
     folders: [],
     discs: [],
     edges: [],

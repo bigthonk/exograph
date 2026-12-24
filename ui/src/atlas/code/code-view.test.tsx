@@ -1,0 +1,440 @@
+// The code of a repository on the Atlas, from its name in the list to a symbol, with no
+// note anywhere (issue 565), and what it says when there is less to show.
+
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { ApiError } from '../../api/client';
+import { publishMemoryChange } from '../../live/changes';
+import { graphClient, quietCanvas, renderApp } from '../test-helpers';
+import type { Graph } from '../types';
+import { MAX_REEFS } from './repositories';
+import { anchor, codeServer, REPO, type CodeServer } from './test-server';
+import { TILES } from './Tiles';
+
+const NO_NOTES: Graph = {
+  vaults: [{ id: 'eng', notes: 0 }],
+  reefs: [],
+  edges: [],
+  ticks: [],
+  more: false,
+};
+
+const DISCOUNT = 'src/pricing/rules/discount.rs';
+const q = (params: Record<string, string>) => `/atlas?${new URLSearchParams(params).toString()}`;
+
+beforeEach(quietCanvas);
+
+function open(path = '/atlas', server: CodeServer = codeServer(), notes: Graph | null = NO_NOTES) {
+  const client = graphClient(notes ? { answer: () => notes } : {});
+  const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+  client.call = (tool, args) => {
+    calls.push({ tool, args });
+    return Promise.resolve().then(() => server.answer(tool, args));
+  };
+  return { router: renderApp(client, path), calls, server, user: userEvent.setup() };
+}
+
+const repositories = () => screen.findByRole('list', { name: /^Repositories/ });
+const tiles = (name: string | RegExp) => screen.findByRole('list', { name });
+const panelNamedBy = (id: string) =>
+  waitFor(() => {
+    const panel = screen
+      .queryAllByRole('complementary')
+      .find((aside) => aside.getAttribute('aria-labelledby') === id);
+    if (!panel) throw new Error(`no panel named by ${id}`);
+    return panel;
+  });
+const details = () => panelNamedBy('atlas-code-details');
+const heading = (name: string) => screen.findByRole('heading', { level: 2, name });
+
+describe('a repository no note points at', () => {
+  it('is found by name and explored to a symbol and its definition', async () => {
+    const { router, user } = open();
+    await user.click(within(await repositories()).getByRole('button', { name: REPO }));
+    expect(await heading(REPO)).toHaveFocus();
+    await user.click(within(await tiles(`In ${REPO}`)).getByRole('button', { name: /^src/ }));
+    await user.click(within(await tiles('In src')).getByRole('button', { name: /^pricing/ }));
+    await user.click(within(await tiles('In src/pricing')).getByRole('button', { name: /^rules/ }));
+    await user.click(
+      within(await tiles('In src/pricing/rules')).getByRole('button', { name: /^discount\.rs/ }),
+    );
+    const symbols = await tiles(`Symbols in ${DISCOUNT}`);
+    await user.click(within(symbols).getByRole('button', { name: /^bulk_discount/ }));
+
+    const panel = await details();
+    expect(within(panel).getByRole('heading', { level: 3 })).toHaveTextContent('bulk_discount');
+    expect(await within(panel).findByText(/lines 7–9/)).toHaveTextContent(DISCOUNT);
+    expect(await within(panel).findByRole('rowheader', { name: '7' })).toBeVisible();
+    expect(within(panel).getByText('No linked notes yet.')).toBeVisible();
+    // The structure of the code, apart from the notes.
+    const references = within(panel).getByRole('region', { name: 'References in the code' });
+    expect(await within(references).findByRole('button', { name: 'place_order' })).toBeVisible();
+    // The canvas still shows the file the symbol is in.
+    expect(within(symbols).getAllByRole('button')).toHaveLength(3);
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+      repo: REPO,
+      path: DISCOUNT,
+      symbol: 'bulk_discount',
+      at: '7',
+    });
+  });
+
+  it('shows a file with no symbols by its text', async () => {
+    open(q({ repo: REPO, path: 'README.md' }));
+    expect(await screen.findByText('No symbols in this file')).toBeVisible();
+    expect(await within(await details()).findByText('# Tidepool')).toBeVisible();
+  });
+
+  it('goes from a reference to the code that makes it', async () => {
+    const { user } = open(q({ repo: REPO, path: DISCOUNT, symbol: 'bulk_discount' }));
+    await user.click(await screen.findByRole('button', { name: 'place_order' }));
+    expect(await heading('place_order')).toHaveFocus();
+    expect(await tiles('Symbols in src/api/orders.rs')).toBeVisible();
+  });
+
+  it('keeps the Welcome page away, and leaves the map in reach beside the empty vaults', async () => {
+    open();
+    expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+    expect(await repositories()).toBeVisible();
+    expect(screen.getByTestId('atlas-canvas')).toBeVisible();
+  });
+});
+
+describe('finding code from the Atlas', () => {
+  const find = async (user: ReturnType<typeof userEvent.setup>, text: string) => {
+    const form = await screen.findByRole('search', { name: 'Find code' });
+    await user.type(within(form).getByRole('searchbox'), `${text}{Enter}`);
+    return form;
+  };
+
+  it('opens the one definition of a name in its file, among many notes', async () => {
+    const { user, calls } = open('/atlas', codeServer(), null);
+    const form = await find(user, 'bulk_discount');
+    expect(await heading('bulk_discount')).toHaveFocus();
+    expect(await tiles(`Symbols in ${DISCOUNT}`)).toBeVisible();
+    const found = within(form).getByRole('list', { name: 'Code found' });
+    expect(within(found).getAllByRole('button')).toHaveLength(2);
+    const searches = calls.filter((c) => c.tool === 'search');
+    expect(searches.length).toBeGreaterThan(0);
+    for (const { args } of searches) expect(args['scope']).toEqual(['code']);
+  });
+
+  it('lists the files a path names, to choose from', async () => {
+    const { user } = open();
+    const form = await find(user, 'api/ord');
+    await user.click(await within(form).findByRole('button', { name: /^orders\.rs/ }));
+    expect(await tiles('Symbols in src/api/orders.rs')).toBeVisible();
+  });
+
+  it('says when there is none, and when the server failed', async () => {
+    const server = codeServer();
+    const { user } = open('/atlas', server);
+    const form = await find(user, 'kelp_forest');
+    expect(await within(form).findByText('No code found for “kelp_forest”.')).toBeVisible();
+    server.instead = (tool) =>
+      tool === 'search' ? new ApiError(500, 'internal', 'The index is damaged') : undefined;
+    await user.type(within(form).getByRole('searchbox'), '{Enter}');
+    expect(await within(form).findByRole('alert')).toHaveTextContent('The index is damaged');
+  });
+
+  it('does not open a definition over what was chosen meanwhile', async () => {
+    const server = codeServer();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.instead = (tool, args) =>
+      tool === 'search' && !args['group_by']
+        ? held.then(() => ({ hits: [], more: false }))
+        : undefined;
+    const { user } = open('/atlas', server);
+    const form = await find(user, 'bulk_discount');
+    await user.click(within(await repositories()).getByRole('button', { name: REPO }));
+    await heading(REPO);
+    release();
+    expect(await within(form).findByRole('list', { name: 'Code found' })).toBeVisible();
+    expect(await heading(REPO)).toBeVisible();
+  });
+});
+
+describe('the way back', () => {
+  it('goes up a level with Escape, to the tile it came from, then to the map', async () => {
+    const { user, router } = open(q({ repo: REPO, path: 'src/api' }));
+    await user.click(
+      within(await tiles('In src/api')).getByRole('button', { name: /^orders\.rs/ }),
+    );
+    await tiles('Symbols in src/api/orders.rs');
+    await user.keyboard('{Escape}');
+    const file = within(await tiles('In src/api')).getByRole('button', { name: /^orders\.rs/ });
+    await waitFor(() => expect(file).toHaveFocus());
+    await user.keyboard('{Escape}');
+    const api = within(await tiles('In src')).getByRole('button', { name: /^api/ });
+    await waitFor(() => expect(api).toHaveFocus());
+    await user.keyboard('{Escape}{Escape}');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(screen.queryByRole('navigation', { name: 'Code path' })).toBeNull();
+    // The canvas was there all along, with its camera.
+    expect(screen.getByTestId('atlas-canvas')).toBeVisible();
+  });
+
+  it('is Back too, one step for each choice', async () => {
+    const { user, router } = open();
+    await user.click(within(await repositories()).getByRole('button', { name: REPO }));
+    await user.click(within(await tiles(`In ${REPO}`)).getByRole('button', { name: /^src/ }));
+    await tiles('In src');
+    await act(() => router.navigate(-1));
+    expect(await heading(REPO)).toBeVisible();
+    await act(() => router.navigate(-1));
+    await waitFor(() => {
+      expect(screen.queryByRole('navigation', { name: 'Code path' })).toBeNull();
+    });
+  });
+
+  it('shows the note that was selected on the map again', async () => {
+    const { user } = open('/atlas', codeServer(), null);
+    const tree = await screen.findByRole('tree');
+    await user.click(await within(tree).findByText('eng'));
+    const note = (await within(tree).findAllByRole('treeitem')).find((row) =>
+      row.dataset['row']?.startsWith('f:'),
+    );
+    if (!note) throw new Error('no folder');
+    await user.click(within(note).getAllByText(/./)[0] as HTMLElement);
+    const leaf = await waitFor(() => {
+      const row = tree.querySelector<HTMLElement>('[data-row^="n:"] > div');
+      if (!row) throw new Error('no note');
+      return row;
+    });
+    await user.click(leaf);
+    const panel = await panelNamedBy('atlas-note-title');
+    const title = within(panel).getByRole('heading', { level: 2 }).textContent;
+    await user.click(within(await repositories()).getByRole('button', { name: REPO }));
+    await heading(REPO);
+    expect(screen.queryByRole('heading', { level: 2, name: title })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Atlas map' }));
+    expect(await screen.findByRole('heading', { level: 2, name: title })).toBeVisible();
+  });
+
+  it('moves between the tiles with the arrow keys, from one tab stop', async () => {
+    const { user } = open(q({ repo: REPO }));
+    const list = await tiles(`In ${REPO}`);
+    const [first, second] = within(list).getAllByRole('button');
+    expect(
+      within(list)
+        .getAllByRole('button')
+        .filter((b) => b.tabIndex === 0),
+    ).toEqual([first]);
+    first?.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(second).toHaveFocus();
+    expect(second).toHaveAttribute('tabindex', '0');
+    await user.keyboard('{Home}');
+    expect(first).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(await heading('src')).toHaveFocus();
+  });
+
+  it('leaves the code open when the keyboard only passes the vault tree', async () => {
+    const { user } = open(q({ repo: REPO }), codeServer(), null);
+    await tiles(`In ${REPO}`);
+    const row = await screen.findByRole('treeitem', { name: /^eng, / });
+    act(() => row.focus());
+    expect(screen.getByRole('navigation', { name: 'Code path' })).toBeVisible();
+    await user.click(within(row).getByText('eng'));
+    await waitFor(() => {
+      expect(screen.queryByRole('navigation', { name: 'Code path' })).toBeNull();
+    });
+  });
+});
+
+describe('notes linked to the code', () => {
+  it('are beside it and marked on its tiles, and leave it as it was when they go', async () => {
+    const server = codeServer();
+    server.links = [
+      anchor('pricing.md', DISCOUNT, 'bulk_discount'),
+      anchor('elsewhere.md', 'src/api/orders.rs'),
+    ];
+    open(q({ repo: REPO, path: DISCOUNT, symbol: 'bulk_discount' }), server);
+    const linked = await within(await details()).findByRole('region', { name: 'Linked notes' });
+    expect(await within(linked).findByRole('link', { name: 'pricing' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/inspect?vault=eng&note=pricing.md&line='),
+    );
+    expect(linked).toHaveTextContent('What pricing.md says');
+    expect(linked).not.toHaveTextContent('code://');
+    expect(linked).not.toHaveTextContent('elsewhere');
+    const list = await tiles(`Symbols in ${DISCOUNT}`);
+    const tile = within(list).getByRole('button', { name: /^bulk_discount/ });
+    expect(tile).toHaveTextContent('1 linked note');
+    expect(within(list).getByRole('button', { name: /^Discount struct/ })).not.toHaveTextContent(
+      'linked',
+    );
+    // One repository, however many notes point at it.
+    expect(within(await repositories()).getAllByRole('button')).toHaveLength(1);
+
+    server.links = [];
+    act(() => {
+      publishMemoryChange('write');
+    });
+    expect(await within(linked).findByText('No linked notes yet.')).toBeVisible();
+    expect(tile).toBeVisible();
+    expect(tile).not.toHaveTextContent('linked');
+    expect(within(await details()).getByRole('rowheader', { name: '7' })).toBeVisible();
+  });
+
+  it('are counted at every level above', async () => {
+    const server = codeServer();
+    server.links = [
+      anchor('one.md', DISCOUNT, 'bulk_discount'),
+      anchor('one.md', DISCOUNT, 'Discount'),
+      anchor('three.md', 'src/api/orders.rs'),
+    ];
+    open(q({ repo: REPO }), server);
+    const src = within(await tiles(`In ${REPO}`)).getByRole('button', { name: /^src/ });
+    await waitFor(() => expect(src).toHaveTextContent('2 linked notes'));
+  });
+
+  it('do not take the code with them when they cannot be read', async () => {
+    const server = codeServer();
+    server.instead = (tool, args) =>
+      tool === 'links' && args['repo'] ? new ApiError(500, 'internal', 'No links') : undefined;
+    open(q({ repo: REPO, path: DISCOUNT }), server);
+    expect(await tiles(`Symbols in ${DISCOUNT}`)).toBeVisible();
+    const linked = await within(await details()).findByRole('region', { name: 'Linked notes' });
+    expect(await within(linked).findByRole('alert')).toHaveTextContent('No links');
+    expect(within(linked).queryByText('No linked notes yet.')).toBeNull();
+  });
+});
+
+describe('when there is no code to show', () => {
+  it('says an empty index has no repository', async () => {
+    const server = codeServer();
+    server.status = () => ({
+      ...codeServer().status(),
+      totals: { repos: 0, behind: 0, max_lag_seconds: 0 },
+      repos: [],
+    });
+    open('/atlas?as_of=2026-12-01', server);
+    expect(await screen.findByText(/No repository is configured/)).toBeVisible();
+  });
+
+  it('says the list could not be loaded, and loads it on Try again', async () => {
+    const server = codeServer();
+    server.instead = (tool, args) =>
+      tool === 'status' && args['verbosity']
+        ? new ApiError(500, 'internal', 'The catalog is damaged')
+        : undefined;
+    const { user } = open('/atlas', server);
+    const section = await screen.findByRole('region', { name: /^Repositories/ });
+    expect(await within(section).findByRole('alert')).toHaveTextContent('The catalog is damaged');
+    expect(screen.queryByText(/No repository is configured/)).toBeNull();
+    server.instead = () => undefined;
+    await user.click(within(section).getByRole('button', { name: 'Try again' }));
+    expect(await within(section).findByRole('button', { name: REPO })).toBeVisible();
+  });
+
+  it('says a repository is not indexed yet, and shows it once it is', async () => {
+    const server = codeServer();
+    server.waiting = ['larkspur/new'];
+    const { user } = open('/atlas', server);
+    const entry = within(await repositories()).getByRole('button', { name: /^larkspur\/new/ });
+    expect(entry).toHaveTextContent('not indexed yet');
+    await user.click(entry);
+    expect(await screen.findByText('Not indexed yet')).toBeVisible();
+    const children = [{ node: 'larkspur/new/a.rs', kind: 'file', files: 1, bytes: 1 }];
+    server.instead = (tool) =>
+      tool === 'map' ? { node: 'larkspur/new', children, notes: [], truncated: false } : undefined;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await tiles('In larkspur/new')).toBeVisible();
+  });
+
+  it.each([
+    ['a repository that is not configured', { repo: 'larkspur/secret' }],
+    ['a path that is not there', { repo: REPO, path: 'src/secret' }],
+    ['a file that is not there', { repo: REPO, path: 'src/secret.rs', symbol: 'run' }],
+  ])('says the same of %s', async (_, place) => {
+    const { user, router } = open(q(place));
+    expect(await screen.findByText('Not in the code index')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Back to the map' }));
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('keeps the file when the symbol named is gone from it', async () => {
+    open(q({ repo: REPO, path: DISCOUNT, symbol: 'old_name', at: '7' }));
+    expect(
+      await within(await details()).findByText(/no symbol of this name in this file/),
+    ).toBeVisible();
+    expect(within(await tiles(`Symbols in ${DISCOUNT}`)).getAllByRole('button')).toHaveLength(3);
+  });
+
+  it('tells a failure from a place that is not there', async () => {
+    const server = codeServer();
+    server.instead = (tool) =>
+      tool === 'map' ? new ApiError(500, 'internal', 'The index is damaged') : undefined;
+    const { user } = open(q({ repo: REPO }), server);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The index is damaged');
+    server.instead = () => undefined;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await tiles(`In ${REPO}`)).toBeVisible();
+  });
+
+  it('says the code does not follow the date of the map', async () => {
+    open(q({ repo: REPO, as_of: '2026-12-01' }));
+    expect(await screen.findByText(/Code and its links are shown as they are now/)).toBeVisible();
+  });
+});
+
+describe('a large index', () => {
+  it('draws a long level a part at a time, and lists symbols by the page', async () => {
+    const server = codeServer();
+    server.files = Object.fromEntries(
+      Array.from({ length: 150 }, (_, i) => [
+        `gen/f${String(i).padStart(3, '0')}.rs`,
+        { text: 'x\n', symbols: [] },
+      ]),
+    );
+    server.files['many.rs'] = {
+      text: 'x\n',
+      symbols: Array.from({ length: 130 }, (_, i) => ({
+        name: `s${String(i)}`,
+        kind: 'function',
+        lines: [i + 1, i + 1] as [number, number],
+      })),
+    };
+    const { user, calls, router } = open(q({ repo: REPO, path: 'gen' }), server);
+    const count = (list: HTMLElement) => within(list).getAllByRole('button').length;
+    const list = await tiles('In gen');
+    expect(count(list)).toBe(TILES);
+    await user.click(screen.getByRole('button', { name: `Show ${String(TILES)} more of 150` }));
+    expect(count(list)).toBe(2 * TILES);
+    await waitFor(() => {
+      expect(within(list).getAllByRole('button')[TILES]).toHaveFocus();
+    });
+
+    await act(() => router.navigate(q({ repo: REPO, path: 'many.rs' })));
+    const symbols = await tiles('Symbols in many.rs');
+    expect(count(symbols)).toBe(TILES);
+    const outlines = () => calls.filter((c) => c.args['op'] === 'outline');
+    // Strict Mode asks twice; either way, one page.
+    expect(outlines().every((c) => c.args['cursor'] === undefined)).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Show 40 more of 100' }));
+    await user.click(await screen.findByRole('button', { name: 'Load more symbols' }));
+    await waitFor(() => expect(count(symbols)).toBe(TILES * 2));
+  });
+
+  it('lists some repositories at first, and finds the others by name', async () => {
+    const server = codeServer();
+    server.waiting = Array.from({ length: 199 }, (_, i) => `acme/r${String(i).padStart(3, '0')}`);
+    const { user } = open('/atlas', server);
+    const list = await repositories();
+    expect(within(list).getAllByRole('button')).toHaveLength(6);
+    expect(screen.getByText(`The map draws ${String(MAX_REEFS)} of them; all are listed here.`));
+    await user.type(screen.getByRole('searchbox', { name: 'Filter repositories by name' }), 'tide');
+    expect(
+      within(list)
+        .getAllByRole('button')
+        .map((b) => b.title),
+    ).toEqual([REPO]);
+  });
+});
