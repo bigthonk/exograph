@@ -14,7 +14,6 @@ what it replaced.
 [Compare 11 systems](#does-it-work) ·
 [See the limits](#limits) (pre-alpha: 0.1.0, macOS and Linux)
 
-This project is unrelated to exograph.dev.
 
 ## The handoff
 
@@ -162,8 +161,9 @@ Exograph is pre-alpha. Before you rely on it:
 - **Not built yet:** embeddings, pull requests and issues, symbol history across renames,
   roles inside a vault, erasing a line from history, and Windows support.
 - **Source builds have more than 0.1.0.** The [web UI for your own
-  memory](docs/GUIDE.md#browse-your-memory-source-build), `exograph ui`, is not in the
-  release yet.
+  memory](docs/GUIDE.md#browse-your-memory-source-build), `exograph ui`, is not in that
+  release. Later ones are built from the rewrite in [rattle/rust/](docs/RATTLE.md), with
+  the UI inside.
 - **Audited twice, not yet clean.** The findings still open are listed in
   [docs/audits/2026-12-p0-fixes.md](docs/audits/2026-12-p0-fixes.md) and
   [2026-12-p1-fixes.md](docs/audits/2026-12-p1-fixes.md). AI coding assistants wrote the
