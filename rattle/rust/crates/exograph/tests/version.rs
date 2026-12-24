@@ -6,7 +6,13 @@ use std::process::Command;
 
 #[test]
 fn the_program_reports_its_own_version() {
-    let ran = Command::new(env!("CARGO_BIN_EXE_exograph")).arg("--version").output().unwrap();
+    let ran = Command::new(env!("CARGO_BIN_EXE_exograph"))
+        .arg("--version")
+        .output()
+        .unwrap();
     assert!(ran.status.success());
-    assert_eq!(String::from_utf8_lossy(&ran.stdout), concat!("exograph ", env!("CARGO_PKG_VERSION"), "\n"));
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        concat!("exograph ", env!("CARGO_PKG_VERSION"), "\n")
+    );
 }

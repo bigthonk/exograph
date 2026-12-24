@@ -51,10 +51,13 @@ pub fn obs_line_json(line: &ObsLine, engine: &mut DriftEngine<'_>) -> Value {
     let mut out = ObjectBuilder::new()
         .field("loc", out::note_loc(&line.loc))
         .field("category", line.category.as_str())
-        .field("provenance", match &line.provenance {
-            Some(p) => Value::from(p.as_str()),
-            None => Value::Null,
-        })
+        .field(
+            "provenance",
+            match &line.provenance {
+                Some(p) => Value::from(p.as_str()),
+                None => Value::Null,
+            },
+        )
         .field("author", author_json(&line.author));
     if let Some(written) = &line.written {
         out = out.field("written", written.as_str());

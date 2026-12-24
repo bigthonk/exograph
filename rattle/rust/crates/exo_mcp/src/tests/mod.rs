@@ -78,7 +78,12 @@ impl CallGate {
 }
 
 pub fn stub() -> Stub {
-    Stub { catalog: Catalog::contract().unwrap(), calls: 0, failing: None, gate: CallGate::default() }
+    Stub {
+        catalog: Catalog::contract().unwrap(),
+        calls: 0,
+        failing: None,
+        gate: CallGate::default(),
+    }
 }
 
 impl Tools for Stub {
@@ -86,7 +91,13 @@ impl Tools for Stub {
         &self.catalog
     }
 
-    fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
+    fn call(
+        &mut self,
+        name: &str,
+        args: &Map,
+        caller: Option<&Caller>,
+        context: &CallContext<'_>,
+    ) -> ToolResult {
         self.calls = self.calls.saturating_add(1);
         self.gate.pass(name);
         if self.failing.as_deref() == Some(name) {
@@ -142,8 +153,20 @@ pub fn tool_error(answer: &str) -> (String, String) {
     let value = j(answer);
     let result = value.get("result").unwrap();
     assert_eq!(result.get("isError"), Some(&Value::Bool(true)), "{answer}");
-    let error = result.get("structuredContent").unwrap().get("error").unwrap();
-    let field = error.get("field").and_then(Value::as_str).unwrap_or("").to_string();
-    let message = error.get("message").and_then(Value::as_str).unwrap_or("").to_string();
+    let error = result
+        .get("structuredContent")
+        .unwrap()
+        .get("error")
+        .unwrap();
+    let field = error
+        .get("field")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     (field, message)
 }

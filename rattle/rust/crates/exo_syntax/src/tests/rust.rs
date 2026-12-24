@@ -1,6 +1,6 @@
 //! Rust: the reference's fixture test, signatures, docs, and the lexer's hard cases.
 
-use super::{doc, refs, rust, sym, syms, SAMPLE_RS};
+use super::{SAMPLE_RS, doc, refs, rust, sym, syms};
 
 /// Rust: modules, impl blocks, generics, a trait with a default method, enum variants,
 /// a macro, route attributes.
@@ -128,7 +128,10 @@ fn the_comment_block_above_a_declaration_is_its_doc() {
         ("limits", Some("/// Limits that apply to every quote.")),
         // An attribute may stand between the comment and the declaration.
         ("PricingClient", Some("/// A client for price lookups.")),
-        ("PricingClient.new", Some("/// A client with nothing cached.")),
+        (
+            "PricingClient.new",
+            Some("/// A client with nothing cached."),
+        ),
         // The crate's inner doc comment describes the file, not the first item.
         ("rates", None),
         ("Cents", None),
@@ -164,7 +167,12 @@ fn four() { let _ = \"fn in_str() {} \\\" fn still() {}\"; }
     assert!(!x.partial);
     assert_eq!(
         syms(&x),
-        ["function one 2-2", "function two 3-3", "function three 4-4", "function four 6-6"]
+        [
+            "function one 2-2",
+            "function two 3-3",
+            "function three 4-4",
+            "function four 6-6"
+        ]
     );
     // `str` and `char` are not references, and nothing in a literal is.
     assert!(refs(&x).is_empty());

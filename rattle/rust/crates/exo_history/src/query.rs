@@ -209,7 +209,10 @@ pub enum WhenBound {
 fn head_of<S: Source>(view: &View<'_, S>) -> Result<Oid> {
     match view.index.head() {
         Some(head) => Ok(head),
-        None => Err(Error::NotIndexed(format!("{} has no indexed commit", view.repo_id))),
+        None => Err(Error::NotIndexed(format!(
+            "{} has no indexed commit",
+            view.repo_id
+        ))),
     }
 }
 
@@ -244,7 +247,11 @@ fn commit_time<S: Source>(view: &mut View<'_, S>, oid: &Oid) -> Result<i64> {
 /// then as a commit id or any other ref. `not_found` when nothing matches, and when no
 /// commit on the chain qualifies for a date; `not_indexed` when the commit exists and
 /// the index does not hold it.
-pub fn resolve_when<S: Source>(view: &mut View<'_, S>, input: &str, bound: WhenBound) -> Result<Resolved> {
+pub fn resolve_when<S: Source>(
+    view: &mut View<'_, S>,
+    input: &str,
+    bound: WhenBound,
+) -> Result<Resolved> {
     let trimmed = input.trim();
     if let Some(date) = WhenDate::parse(trimmed) {
         // Committer times do not have to rise along a chain. "Nearest the head" is by
@@ -381,7 +388,11 @@ enum Order {
     /// These commits, in this order.
     Listed { seqs: Vec<u32>, at: usize },
     /// [`Lookup::by_time`], keeping the allowed commits (a flag per commit number).
-    ByTime { at: usize, allowed: Option<Vec<bool>>, merges: bool },
+    ByTime {
+        at: usize,
+        allowed: Option<Vec<bool>>,
+        merges: bool,
+    },
 }
 
 /// The commits of a range in contract order (CONTRACT 3.2), one at a time: head first
@@ -421,7 +432,10 @@ impl Walk {
         };
         if let Some(since) = &range.since {
             if !view.source.has_commit(since) {
-                return Err(Error::NotFound(format!("no commit {since} in {}", view.repo_id)));
+                return Err(Error::NotFound(format!(
+                    "no commit {since} in {}",
+                    view.repo_id
+                )));
             }
         }
         // Where the visit begins: after a commit, or at one. `None` is the first commit.
@@ -453,7 +467,11 @@ impl Walk {
                 Some(wanted)
             };
             return Ok(Walk {
-                order: Order::ByTime { at: 0, allowed, merges: range.merges },
+                order: Order::ByTime {
+                    at: 0,
+                    allowed,
+                    merges: range.merges,
+                },
                 pending: begin,
                 begin: begin_oid,
                 found: begin.is_none(),
@@ -520,7 +538,12 @@ impl Walk {
                 }
             }
         };
-        Ok(Walk { order: Order::Chain { next, stop }, pending: None, begin: None, found: true })
+        Ok(Walk {
+            order: Order::Chain { next, stop },
+            pending: None,
+            begin: None,
+            found: true,
+        })
     }
 
     /// The next commit of the range, by number.
@@ -539,7 +562,11 @@ impl Walk {
                     *at += 1;
                     seq
                 }
-                Order::ByTime { at, allowed, merges } => {
+                Order::ByTime {
+                    at,
+                    allowed,
+                    merges,
+                } => {
                     let seq = *lookup.by_time.get(*at)?;
                     *at += 1;
                     if !*merges && index.parents_of(seq).len() > 1 {
@@ -575,7 +602,11 @@ impl Walk {
     pub fn finish(&self, repo_id: &str) -> Result<()> {
         match &self.begin {
             Some(mark) => {
-                if self.found { Ok(()) } else { Err(expired(mark, repo_id)) }
+                if self.found {
+                    Ok(())
+                } else {
+                    Err(expired(mark, repo_id))
+                }
             }
             None => Ok(()),
         }
@@ -583,12 +614,18 @@ impl Walk {
 }
 
 fn expired(mark: &Oid, repo_id: &str) -> Error {
-    Error::CursorExpired(format!("commit {mark} is no longer in this range of {repo_id}"))
+    Error::CursorExpired(format!(
+        "commit {mark} is no longer in this range of {repo_id}"
+    ))
 }
 
 /// The chain position (plus one) that `since` excludes up to and including; 0 when it
 /// excludes nothing.
-fn since_stop<S: Source>(view: &mut View<'_, S>, until_ord: usize, since: Option<&Oid>) -> Result<usize> {
+fn since_stop<S: Source>(
+    view: &mut View<'_, S>,
+    until_ord: usize,
+    since: Option<&Oid>,
+) -> Result<usize> {
     let since = match since {
         Some(since) => since,
         None => return Ok(0),
@@ -669,7 +706,10 @@ pub struct PathSpec {
 
 impl PathSpec {
     pub fn new(pattern: &str) -> PathSpec {
-        PathSpec { glob: PathGlob::new(pattern), prefix: path_glob_prefix(pattern) }
+        PathSpec {
+            glob: PathGlob::new(pattern),
+            prefix: path_glob_prefix(pattern),
+        }
     }
 
     pub fn matches(&self, path: &str) -> bool {
@@ -679,7 +719,11 @@ impl PathSpec {
 
 /// The `change` rows of a commit that `spec` matches (all of them without a spec), in
 /// path order.
-pub fn changes_matching<'a>(index: &'a Index, seq: u32, spec: Option<&PathSpec>) -> Vec<&'a ChangeRow> {
+pub fn changes_matching<'a>(
+    index: &'a Index,
+    seq: u32,
+    spec: Option<&PathSpec>,
+) -> Vec<&'a ChangeRow> {
     let rows = index.changes_of(seq);
     let mut out = Vec::new();
     let spec = match spec {
@@ -765,8 +809,18 @@ fn flag(set: &Option<Vec<bool>>, seq: u32) -> bool {
     }
 }
 
-fn row_matches_tool(index: &Index, in_notes: bool, row: &ContribRow, agent: Option<&str>, model: Option<&str>) -> bool {
-    let strings = if in_notes { &index.notes.strings } else { &index.strings };
+fn row_matches_tool(
+    index: &Index,
+    in_notes: bool,
+    row: &ContribRow,
+    agent: Option<&str>,
+    model: Option<&str>,
+) -> bool {
+    let strings = if in_notes {
+        &index.notes.strings
+    } else {
+        &index.strings
+    };
     let agent_ok = match agent {
         Some(wanted) => match row.tool {
             Some(tool) => tool_matches(wanted, strings.get(tool)),
@@ -880,13 +934,21 @@ impl Filter {
             None => None,
         };
         let wants_tool = agent.is_some() || model.is_some();
-        let mut tool_commits = if wants_tool { Some(vec![false; n]) } else { None };
+        let mut tool_commits = if wants_tool {
+            Some(vec![false; n])
+        } else {
+            None
+        };
         let mut kinds: Vec<Option<AuthorKind>> = Vec::new();
         // The rows are only read when something asks about attribution.
         if with_signals || wants_tool || kind.is_some() {
             kinds = vec![None; n];
             for in_notes in [false, true] {
-                let rows = if in_notes { &index.notes.contribs } else { &index.contribs };
+                let rows = if in_notes {
+                    &index.notes.contribs
+                } else {
+                    &index.contribs
+                };
                 for row in rows {
                     let seq = row.commit as usize;
                     if let Some(slot) = kinds.get_mut(seq) {
@@ -963,7 +1025,11 @@ impl Filter {
     /// A merge is in scope, as in `git log -- <path>`, only when the path differs from
     /// every parent: a merge that took the path as one parent had it is left out, and
     /// so is every merge without a path filter.
-    pub fn accepts_scope_any_parent<S: Source>(&self, view: &mut View<'_, S>, seq: u32) -> Result<bool> {
+    pub fn accepts_scope_any_parent<S: Source>(
+        &self,
+        view: &mut View<'_, S>,
+        seq: u32,
+    ) -> Result<bool> {
         let index = view.index;
         let parents = index.parents_of(seq);
         if parents.len() < 2 {
@@ -1010,9 +1076,10 @@ impl Filter {
     /// The commit's author after mailmap.
     pub fn person(&self, index: &Index, seq: u32) -> (String, String) {
         match index.commits.get(seq as usize) {
-            Some(row) => {
-                self.mailmap.resolve(index.strings.get(row.author_name), index.strings.get(row.author_email))
-            }
+            Some(row) => self.mailmap.resolve(
+                index.strings.get(row.author_name),
+                index.strings.get(row.author_email),
+            ),
             None => (String::new(), String::new()),
         }
     }
@@ -1125,13 +1192,21 @@ pub fn to_commit<S: Source>(view: &mut View<'_, S>, seq: u32, detailed: bool) ->
     touched.sort();
     let mut symbols = Vec::with_capacity(touched.len());
     for (path, qname, _, touch) in touched {
-        symbols.push(SymbolTouch { path: String::from(path), symbol: String::from(qname), touch });
+        symbols.push(SymbolTouch {
+            path: String::from(path),
+            symbol: String::from(qname),
+            touch,
+        });
     }
     // The index always looks for symbols, so an empty list means none was touched.
     commit.symbols = Some(symbols);
     let mut contrib = Vec::new();
     push_contribs(&mut contrib, &index.strings, index.trailers_of(seq));
-    push_contribs(&mut contrib, &index.notes.strings, index.note_contribs_of(seq));
+    push_contribs(
+        &mut contrib,
+        &index.notes.strings,
+        index.note_contribs_of(seq),
+    );
     commit.contrib = Some(contrib);
     Ok(commit)
 }
@@ -1185,9 +1260,18 @@ pub fn commit<S: Source>(view: &mut View<'_, S>, oid: &Oid, detailed: bool) -> R
 /// `invalid_argument` when `query.author` names `id` or `principal`; `not_indexed` when
 /// `until` is a commit the index does not hold; `cursor_expired` when `after` is not
 /// among the commits of the range any more.
-pub fn log<S: Source>(view: &mut View<'_, S>, query: &HistoryQuery, after: Option<&Oid>) -> Result<Vec<Commit>> {
-    let filter =
-        Filter::build(view, query.path.as_deref(), query.symbol.as_deref(), query.author.as_ref(), false)?;
+pub fn log<S: Source>(
+    view: &mut View<'_, S>,
+    query: &HistoryQuery,
+    after: Option<&Oid>,
+) -> Result<Vec<Commit>> {
+    let filter = Filter::build(
+        view,
+        query.path.as_deref(),
+        query.symbol.as_deref(),
+        query.author.as_ref(),
+        false,
+    )?;
     let mut out = Vec::new();
     if query.limit == 0 {
         return Ok(out);
@@ -1216,8 +1300,13 @@ pub fn log<S: Source>(view: &mut View<'_, S>, query: &HistoryQuery, after: Optio
 /// those carry any attribution signal (`HistoryResult.signals`).
 pub fn signals<S: Source>(view: &mut View<'_, S>, query: &HistoryQuery) -> Result<Signals> {
     // The author filter is validated like the call it belongs to; the counts ignore it.
-    let filter =
-        Filter::build(view, query.path.as_deref(), query.symbol.as_deref(), query.author.as_ref(), true)?;
+    let filter = Filter::build(
+        view,
+        query.path.as_deref(),
+        query.symbol.as_deref(),
+        query.author.as_ref(),
+        true,
+    )?;
     let mut signals = Signals::default();
     let mut walk = Walk::new(view, &Range::of_log(query))?;
     while let Some(seq) = walk.next(view.index, view.lookup) {
@@ -1246,7 +1335,11 @@ fn add_author(authors: &mut Vec<String>, author: &str) {
     }
 }
 
-fn tally_at<'a>(groups: &'a mut Vec<ActivityTally>, ids: &mut HashMap<String, usize>, key: &str) -> &'a mut ActivityTally {
+fn tally_at<'a>(
+    groups: &'a mut Vec<ActivityTally>,
+    ids: &mut HashMap<String, usize>,
+    key: &str,
+) -> &'a mut ActivityTally {
     let at = match ids.get(key) {
         Some(at) => *at,
         None => {
@@ -1290,8 +1383,13 @@ pub fn activity_tallies<S: Source>(
             ));
         }
     };
-    let filter =
-        Filter::build(view, query.path.as_deref(), query.symbol.as_deref(), query.author.as_ref(), true)?;
+    let filter = Filter::build(
+        view,
+        query.path.as_deref(),
+        query.symbol.as_deref(),
+        query.author.as_ref(),
+        true,
+    )?;
     let index = view.index;
     let mut groups: Vec<ActivityTally> = Vec::new();
     let mut ids: HashMap<String, usize> = HashMap::new();
@@ -1345,7 +1443,11 @@ pub fn activity_tallies<S: Source>(
     }
     walk.finish(view.repo_id)?;
     groups.sort_by(|a, b| a.key.cmp(&b.key));
-    let signals = if filter.by_author || group_by == "kind" { Some(signals) } else { None };
+    let signals = if filter.by_author || group_by == "kind" {
+        Some(signals)
+    } else {
+        None
+    };
     Ok((groups, signals))
 }
 
@@ -1400,11 +1502,17 @@ pub fn churn<S: Source>(view: &mut View<'_, S>, path: Option<&str>) -> Result<Ch
             }
         }
         commits += 1;
-        let (_, email) =
-            mailmap.resolve(index.strings.get(row.author_name), index.strings.get(row.author_email));
+        let (_, email) = mailmap.resolve(
+            index.strings.get(row.author_name),
+            index.strings.get(row.author_email),
+        );
         add_author(&mut authors, &email.to_lowercase());
     }
-    Ok(Churn { days: CHURN_DAYS, commits, authors: authors.len() as u64 })
+    Ok(Churn {
+        days: CHURN_DAYS,
+        commits,
+        authors: authors.len() as u64,
+    })
 }
 
 /// The rule lines of the repository's `CODEOWNERS` file at the indexed head, in file
@@ -1424,7 +1532,10 @@ pub fn author_keys<S: Source>(view: &mut View<'_, S>, commits: &[Oid]) -> Result
         let (name, email) = match view.index.commit_seq(oid) {
             Some(seq) => {
                 let row = &view.index.commits[seq as usize];
-                mailmap.resolve(view.index.strings.get(row.author_name), view.index.strings.get(row.author_email))
+                mailmap.resolve(
+                    view.index.strings.get(row.author_name),
+                    view.index.strings.get(row.author_email),
+                )
             }
             None => {
                 let info = view.source.commit(oid)?;

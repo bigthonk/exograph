@@ -9,7 +9,13 @@ use crate::events::Encoding;
 type Decoded = Result<String, TomlError>;
 
 /// An error at `start..end` of the raw text.
-fn fail(base: usize, description: &str, expected: &[Expected], start: usize, end: usize) -> TomlError {
+fn fail(
+    base: usize,
+    description: &str,
+    expected: &[Expected],
+    start: usize,
+    end: usize,
+) -> TomlError {
     TomlError::parse(
         description,
         Some(expected),
@@ -163,7 +169,13 @@ fn hex_value(b: u8) -> Option<u32> {
 }
 
 /// The character of `digits` hexadecimal digits at `at`, and the offset after them.
-fn hex_escape(raw: &str, base: usize, at: usize, end: usize, digits: usize) -> Result<(char, usize), TomlError> {
+fn hex_escape(
+    raw: &str,
+    base: usize,
+    at: usize,
+    end: usize,
+    digits: usize,
+) -> Result<(char, usize), TomlError> {
     let bytes = raw.as_bytes();
     let mut value: u32 = 0;
     let mut i = at;
@@ -337,8 +349,8 @@ pub fn decode_ml_basic_string(raw: &str, base: usize) -> Decoded {
         let b = bytes[i];
         if b == b'\\' {
             let after = i + 1;
-            let line_end =
-                after < end && (is_ws(bytes[after]) || bytes[after] == b'\r' || bytes[after] == b'\n');
+            let line_end = after < end
+                && (is_ws(bytes[after]) || bytes[after] == b'\r' || bytes[after] == b'\n');
             if line_end {
                 i = escaped_newline(raw, base, after, end)?;
             } else {
@@ -394,7 +406,13 @@ fn is_unquoted_char(b: u8) -> bool {
 pub fn decode_unquoted_key(raw: &str, base: usize) -> Decoded {
     let bytes = raw.as_bytes();
     if bytes.is_empty() {
-        return Err(fail(base, "unquoted keys cannot be empty", &KEY_CHARS, 0, 0));
+        return Err(fail(
+            base,
+            "unquoted keys cannot be empty",
+            &KEY_CHARS,
+            0,
+            0,
+        ));
     }
     let mut i = 0;
     while i < bytes.len() {
@@ -453,7 +471,10 @@ mod tests {
 
     #[test]
     fn literal_strings() {
-        assert_eq!(message(decode_literal_string("'a\\b\"c'", 0)), "ok \"a\\\\b\\\"c\"");
+        assert_eq!(
+            message(decode_literal_string("'a\\b\"c'", 0)),
+            "ok \"a\\\\b\\\"c\""
+        );
         assert_eq!(message(decode_literal_string("''", 0)), "ok \"\"");
         assert_eq!(
             message(decode_literal_string("'a", 10)),
@@ -479,7 +500,10 @@ mod tests {
             message(decode_ml_literal_string("'''\na'b\r\nc'''", 0)),
             "ok \"a'b\\r\\nc\""
         );
-        assert_eq!(message(decode_ml_literal_string("''''a'''''", 0)), "ok \"'a''\"");
+        assert_eq!(
+            message(decode_ml_literal_string("''''a'''''", 0)),
+            "ok \"'a''\""
+        );
         assert_eq!(
             message(decode_ml_literal_string("'''a\rb'''", 0)),
             "carriage return must be followed by newline, expected newline @5..5"
@@ -501,7 +525,10 @@ mod tests {
     #[test]
     fn basic_strings() {
         assert_eq!(
-            message(decode_basic_string("\"a\\tb\\\\\\\"\\u00e9\\U0001F600\\x41\\e\"", 0)),
+            message(decode_basic_string(
+                "\"a\\tb\\\\\\\"\\u00e9\\U0001F600\\x41\\e\"",
+                0
+            )),
             "ok \"a\\tb\\\\\\\"é😀A\\u{1b}\""
         );
         assert_eq!(
@@ -534,10 +561,16 @@ mod tests {
     #[test]
     fn multi_line_basic_strings() {
         assert_eq!(
-            message(decode_ml_basic_string("\"\"\"\na \"b\"\n\\\n   c\\  \n\n d\"\"\"", 0)),
+            message(decode_ml_basic_string(
+                "\"\"\"\na \"b\"\n\\\n   c\\  \n\n d\"\"\"",
+                0
+            )),
             "ok \"a \\\"b\\\"\\ncd\""
         );
-        assert_eq!(message(decode_ml_basic_string("\"\"\"a\r\nb\"\"\"", 0)), "ok \"a\\r\\nb\"");
+        assert_eq!(
+            message(decode_ml_basic_string("\"\"\"a\r\nb\"\"\"", 0)),
+            "ok \"a\\r\\nb\""
+        );
         assert_eq!(
             message(decode_ml_basic_string("\"\"\"a\\ b\"\"\"", 0)),
             "invalid multi-line basic string, expected newline @6..6"
@@ -558,7 +591,10 @@ mod tests {
 
     #[test]
     fn keys() {
-        assert_eq!(message(decode_key("a-b_9", Encoding::Bare, 0)), "ok \"a-b_9\"");
+        assert_eq!(
+            message(decode_key("a-b_9", Encoding::Bare, 0)),
+            "ok \"a-b_9\""
+        );
         assert_eq!(
             message(decode_key("", Encoding::Bare, 7)),
             "unquoted keys cannot be empty, expected letters, numbers, `-`, `_` @7..7"
@@ -567,8 +603,14 @@ mod tests {
             message(decode_key("a+*b!", Encoding::Bare, 0)),
             "invalid unquoted key, expected letters, numbers, `-`, `_` @1..3"
         );
-        assert_eq!(message(decode_key("'a b'", Encoding::LiteralString, 0)), "ok \"a b\"");
-        assert_eq!(message(decode_key("\"\"", Encoding::BasicString, 0)), "ok \"\"");
+        assert_eq!(
+            message(decode_key("'a b'", Encoding::LiteralString, 0)),
+            "ok \"a b\""
+        );
+        assert_eq!(
+            message(decode_key("\"\"", Encoding::BasicString, 0)),
+            "ok \"\""
+        );
         assert_eq!(
             message(decode_key("'''a'''", Encoding::MlLiteralString, 2)),
             "keys cannot be multi-line literal strings, expected basic string, literal string @2..9"

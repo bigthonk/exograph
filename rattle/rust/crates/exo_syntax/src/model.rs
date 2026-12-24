@@ -207,12 +207,10 @@ impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Error::UnknownLanguage => f.write_str("unknown language"),
-            Error::Unsupported(lang) => {
-                match f.write_str("no scanner for ") {
-                    Ok(()) => f.write_str(lang),
-                    Err(error) => Err(error),
-                }
-            }
+            Error::Unsupported(lang) => match f.write_str("no scanner for ") {
+                Ok(()) => f.write_str(lang),
+                Err(error) => Err(error),
+            },
             Error::NotUtf8 => f.write_str("content is not UTF-8"),
             Error::TooLarge => f.write_str("content is too large"),
             Error::NestsTooDeep => f.write_str("content nests too deep"),

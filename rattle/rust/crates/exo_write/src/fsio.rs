@@ -902,21 +902,35 @@ pub const GIT_SKELETON_FILES: [(&str, &str); 4] = [
 ];
 
 /// The directories [`GitSkeleton`] makes under `.git`, parents first.
-pub const GIT_SKELETON_DIRS: [&str; 7] =
-    ["", "info", "objects", "objects/info", "objects/pack", "refs/heads", "refs/tags"];
+pub const GIT_SKELETON_DIRS: [&str; 7] = [
+    "",
+    "info",
+    "objects",
+    "objects/info",
+    "objects/pack",
+    "refs/heads",
+    "refs/tags",
+];
 
 impl VaultInit for GitSkeleton {
     fn init_working_tree(&mut self, dir: &Path) -> Result<()> {
         let git = dir.join(".git");
         for sub in GIT_SKELETON_DIRS {
-            let path = if sub.is_empty() { git.clone() } else { git.join(sub) };
+            let path = if sub.is_empty() {
+                git.clone()
+            } else {
+                git.join(sub)
+            };
             if let Err(e) = std::fs::create_dir_all(&path) {
                 return Err(Error::io(format!("create {}", path.display()), e));
             }
         }
         for (name, text) in GIT_SKELETON_FILES {
             let path = git.join(name);
-            let made = std::fs::OpenOptions::new().write(true).create_new(true).open(&path);
+            let made = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path);
             match made {
                 Ok(mut file) => {
                     if let Err(e) = std::io::Write::write_all(&mut file, text.as_bytes()) {

@@ -32,7 +32,9 @@ use crate::cursor::{CursorScope, HeadKey, Position};
 use crate::err::{self, Result, invalid, not_found, not_indexed};
 use crate::out;
 use crate::store::{RepoView, find_head};
-use crate::support::{Bound, ResolvedSet, WHEN_REF, WHEN_SINCE, WHEN_UNTIL, WhenArg, expand_repos, page, resolved_ref};
+use crate::support::{
+    Bound, ResolvedSet, WHEN_REF, WHEN_SINCE, WHEN_UNTIL, WhenArg, expand_repos, page, resolved_ref,
+};
 
 /// How often a call starts over when an indexed head moves while it runs.
 const ATTEMPTS: usize = 3;
@@ -47,7 +49,9 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
             return Ok(result);
         }
     }
-    Err(not_indexed("the index kept changing while the call ran; make the call again"))
+    Err(not_indexed(
+        "the index kept changing while the call ran; make the call again",
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -130,7 +134,9 @@ fn author_filter(call: &Call<'_>) -> Result<Option<AuthorFilter>> {
             None => {
                 return Err(invalid(
                     "author",
-                    &format!("unknown variant `{text}`, expected one of `human`, `ai`, `mixed`, `unknown`"),
+                    &format!(
+                        "unknown variant `{text}`, expected one of `human`, `ai`, `mixed`, `unknown`"
+                    ),
                 ));
             }
         },
@@ -161,7 +167,10 @@ impl Request {
             Some("pickaxe") => Op::Pickaxe,
             Some("activity") => Op::Activity,
             other => {
-                return Err(invalid("op", &format!("{other:?} is not one of log, blame, pickaxe, activity")));
+                return Err(invalid(
+                    "op",
+                    &format!("{other:?} is not one of log, blame, pickaxe, activity"),
+                ));
             }
         };
         let scans_paths = (op == Op::Log || op == Op::Pickaxe) && call.was_given("path");
@@ -197,7 +206,11 @@ impl Request {
             let regex = call.str("mode") == Some("regex");
             let pattern = Pattern {
                 query: query.to_string(),
-                mode: if regex { SearchMode::Regex } else { SearchMode::Literal },
+                mode: if regex {
+                    SearchMode::Regex
+                } else {
+                    SearchMode::Literal
+                },
                 case_sensitive: true,
             };
             // Compiled for both modes: the length rule and its message are shared.
@@ -205,7 +218,11 @@ impl Request {
                 Ok(matcher) => matcher,
                 Err(e) => return Err(err::search(&e)),
             };
-            if regex { Some(Lines::Regex(matcher)) } else { Some(Lines::Literal(Needles::new(&[query], false))) }
+            if regex {
+                Some(Lines::Regex(matcher))
+            } else {
+                Some(Lines::Literal(Needles::new(&[query], false)))
+            }
         } else {
             None
         };
@@ -247,7 +264,8 @@ impl Request {
     }
 
     fn wants_signals(&self) -> bool {
-        self.author.is_some() || (self.op == Op::Activity && self.group_by.as_deref() == Some("kind"))
+        self.author.is_some()
+            || (self.op == Op::Activity && self.group_by.as_deref() == Some("kind"))
     }
 }
 
@@ -359,7 +377,11 @@ fn plan(ctx: &mut Ctx<'_>, request: &Request) -> Result<(Vec<Plan>, ResolvedSet)
             named.push(repo.as_str());
         }
         let rest = count.saturating_sub(named.len());
-        let rest = if rest == 0 { String::new() } else { format!(" and {rest} more") };
+        let rest = if rest == 0 {
+            String::new()
+        } else {
+            format!(" and {rest} more")
+        };
         return Err(not_indexed(&format!(
             "{count} of the {selected} selected repositories are not indexed yet: {}{rest}; status lists them, and repo can name the ones that are",
             named.join(", ")
@@ -367,7 +389,9 @@ fn plan(ctx: &mut Ctx<'_>, request: &Request) -> Result<(Vec<Plan>, ResolvedSet)
     }
     if let Some(wanted) = &request.ref_name {
         if indexed > 0 && plans.is_empty() {
-            return Err(not_found(&format!("no selected repository tracks ref {wanted}")));
+            return Err(not_found(&format!(
+                "no selected repository tracks ref {wanted}"
+            )));
         }
     }
     since.check()?;
@@ -405,7 +429,13 @@ fn index_head(view: &mut RepoView, head: usize, plan: &Plan) -> Result<usize> {
         return Ok(head);
     }
     for other in 0..view.heads.len() {
-        if other != head && view.history_parts(other)?.index.commit_seq(&until).is_some() {
+        if other != head
+            && view
+                .history_parts(other)?
+                .index
+                .commit_seq(&until)
+                .is_some()
+        {
             return Ok(other);
         }
     }
@@ -425,9 +455,18 @@ fn attempt(ctx: &mut Ctx<'_>, call: &Call<'_>, request: &Request) -> Result<Opti
     };
 
     let (member, paged) = match request.op {
-        Op::Log | Op::Pickaxe => ("commits", commits(ctx, request, &plans, &scope, position.as_ref())?),
-        Op::Blame => ("blame", blame(ctx, request, &plans, &scope, position.as_ref())?),
-        Op::Activity => ("groups", activity(ctx, request, &plans, &scope, position.as_ref())?),
+        Op::Log | Op::Pickaxe => (
+            "commits",
+            commits(ctx, request, &plans, &scope, position.as_ref())?,
+        ),
+        Op::Blame => (
+            "blame",
+            blame(ctx, request, &plans, &scope, position.as_ref())?,
+        ),
+        Op::Activity => (
+            "groups",
+            activity(ctx, request, &plans, &scope, position.as_ref())?,
+        ),
     };
     let paged = match paged {
         Some(paged) => paged,
@@ -453,7 +492,10 @@ fn attempt(ctx: &mut Ctx<'_>, call: &Call<'_>, request: &Request) -> Result<Opti
 // ---------------------------------------------------------------------------
 
 fn signals_json(signals: &Signals) -> Value {
-    ObjectBuilder::new().field("commits", signals.commits).field("with_signal", signals.with_signal).build()
+    ObjectBuilder::new()
+        .field("commits", signals.commits)
+        .field("with_signal", signals.with_signal)
+        .build()
 }
 
 /// A commit as an answer holds it: the members after `subject` only when set.
@@ -463,7 +505,13 @@ fn commit_json(repo: &str, commit: &Commit) -> Value {
         .field("time", format_rfc3339(commit.time))
         .field("subject", commit.subject.as_str());
     if let Some((name, email)) = &commit.author {
-        out = out.field("author", ObjectBuilder::new().field("name", name.as_str()).field("email", email.as_str()).build());
+        out = out.field(
+            "author",
+            ObjectBuilder::new()
+                .field("name", name.as_str())
+                .field("email", email.as_str())
+                .build(),
+        );
     }
     if let Some(parents) = &commit.parents {
         let mut list = Vec::with_capacity(parents.len());
@@ -478,7 +526,9 @@ fn commit_json(repo: &str, commit: &Commit) -> Value {
     if let Some(files) = &commit.files {
         let mut list = Vec::with_capacity(files.len());
         for file in files {
-            let mut one = ObjectBuilder::new().field("path", file.path.as_str()).field("status", file.status.letter());
+            let mut one = ObjectBuilder::new()
+                .field("path", file.path.as_str())
+                .field("status", file.status.letter());
             if let Some(added) = file.added {
                 one = one.field("added", added);
             }
@@ -515,7 +565,11 @@ fn commit_json(repo: &str, commit: &Commit) -> Value {
             if let Some(model) = &contrib.model {
                 one = one.field("model", model.as_str());
             }
-            list.push(one.field("signal", contrib.signal).field("tier", u64::from(contrib.tier)).build());
+            list.push(
+                one.field("signal", contrib.signal)
+                    .field("tier", u64::from(contrib.tier))
+                    .build(),
+            );
         }
         out = out.field("contrib", Value::Array(list));
     }
@@ -591,7 +645,12 @@ fn state_count(value: &Value) -> Result<u64> {
 
 impl Place {
     fn start() -> Place {
-        Place { index: 0, resume: Resume::Start, signals: None, served: 0 }
+        Place {
+            index: 0,
+            resume: Resume::Start,
+            signals: None,
+            served: 0,
+        }
     }
 
     fn read(plans: &[Plan], position: &Position) -> Result<Place> {
@@ -634,11 +693,19 @@ impl Place {
                     Some(value) => state_count(value)?,
                     None => return Err(unreadable_cursor()),
                 };
-                Some(Signals { commits, with_signal })
+                Some(Signals {
+                    commits,
+                    with_signal,
+                })
             }
             Some(_) => return Err(unreadable_cursor()),
         };
-        Ok(Place { index, resume, signals, served: position.offset })
+        Ok(Place {
+            index,
+            resume,
+            signals,
+            served: position.offset,
+        })
     }
 
     fn write(&self, plans: &[Plan], scope: &CursorScope) -> String {
@@ -655,10 +722,16 @@ impl Place {
         if let Some(signals) = &self.signals {
             state = state.field(
                 "g",
-                Value::Array(vec![Value::from(signals.commits), Value::from(signals.with_signal)]),
+                Value::Array(vec![
+                    Value::from(signals.commits),
+                    Value::from(signals.with_signal),
+                ]),
             );
         }
-        scope.encode(&Position { offset: self.served, state: Some(state.build()) })
+        scope.encode(&Position {
+            offset: self.served,
+            state: Some(state.build()),
+        })
     }
 }
 
@@ -669,7 +742,14 @@ struct Batch {
     cut_at: Option<Oid>,
 }
 
-fn fetch(view: &mut RepoView, head: usize, plan: &Plan, request: &Request, resume: Resume, limit: usize) -> Result<Batch> {
+fn fetch(
+    view: &mut RepoView,
+    head: usize,
+    plan: &Plan,
+    request: &Request,
+    resume: Resume,
+    limit: usize,
+) -> Result<Batch> {
     let query = request.query(plan, limit);
     let head = index_head(view, head, plan)?;
     let parts = view.history_parts(head)?;
@@ -688,7 +768,11 @@ fn fetch(view: &mut RepoView, head: usize, plan: &Plan, request: &Request, resum
             Resume::From(_) => return Err(unreadable_cursor()),
         };
         return match exo_history::query::log(&mut hv, &query, after.as_ref()) {
-            Ok(items) => Ok(Batch { items, cut: false, cut_at: None }),
+            Ok(items) => Ok(Batch {
+                items,
+                cut: false,
+                cut_at: None,
+            }),
             Err(e) => Err(err::history(&e)),
         };
     }
@@ -705,13 +789,20 @@ fn fetch(view: &mut RepoView, head: usize, plan: &Plan, request: &Request, resum
         Ok(scan) => scan,
         Err(e) => return Err(err::history(&e)),
     };
-    Ok(Batch { items: scan.items, cut: scan.truncated, cut_at: scan.resume })
+    Ok(Batch {
+        items: scan.items,
+        cut: scan.truncated,
+        cut_at: scan.resume,
+    })
 }
 
 /// `signals` of a `log` or `pickaxe`: summed over the repositories. `None` when a head
 /// moved.
 fn commit_signals(ctx: &mut Ctx<'_>, request: &Request, plans: &[Plan]) -> Result<Option<Signals>> {
-    let mut total = Signals { commits: 0, with_signal: 0 };
+    let mut total = Signals {
+        commits: 0,
+        with_signal: 0,
+    };
     for plan in plans {
         if plan.nothing {
             continue;
@@ -790,7 +881,14 @@ fn commits(
         // One more than the page still needs: whether anything follows is then known
         // without a second question.
         let need = request.limit.saturating_sub(out.len());
-        let mut batch = fetch(view, head, plan, request, place.resume, need.saturating_add(1))?;
+        let mut batch = fetch(
+            view,
+            head,
+            plan,
+            request,
+            place.resume,
+            need.saturating_add(1),
+        )?;
         if batch.items.len() > need {
             batch.items.truncate(need);
             if let Some(last) = batch.items.last() {
@@ -863,8 +961,17 @@ fn commits(
         None => return Err(unreadable_cursor()),
     };
     let signals = place.signals;
-    let cursor = if more { Some(place.write(plans, scope)) } else { None };
-    Ok(Some(Paged { items: out, more, cursor, signals }))
+    let cursor = if more {
+        Some(place.write(plans, scope))
+    } else {
+        None
+    };
+    Ok(Some(Paged {
+        items: out,
+        more,
+        cursor,
+        signals,
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -955,12 +1062,24 @@ fn blame(
         }
         out.push(one.build());
     }
-    let cursor = if more { Some(offset_cursor(scope, offset, out.len())) } else { None };
-    Ok(Some(Paged { items: out, more, cursor, signals: None }))
+    let cursor = if more {
+        Some(offset_cursor(scope, offset, out.len()))
+    } else {
+        None
+    };
+    Ok(Some(Paged {
+        items: out,
+        more,
+        cursor,
+        signals: None,
+    }))
 }
 
 fn one_repo() -> ToolError {
-    invalid("repo", "op blame reads one file: give exactly one repository id, without '*'")
+    invalid(
+        "repo",
+        "op blame reads one file: give exactly one repository id, without '*'",
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -985,7 +1104,10 @@ fn activity(
 ) -> Result<Option<Paged>> {
     let by_path = request.group_by.as_deref() == Some("path");
     let mut merged: BTreeMap<String, Merged> = BTreeMap::new();
-    let mut signals = Signals { commits: 0, with_signal: 0 };
+    let mut signals = Signals {
+        commits: 0,
+        with_signal: 0,
+    };
     for plan in plans {
         if plan.nothing {
             continue;
@@ -1015,7 +1137,11 @@ fn activity(
         }
         for tally in tallies {
             // A path means nothing without its repository.
-            let key = if by_path { format!("{}/{}", plan.repo, tally.key) } else { tally.key };
+            let key = if by_path {
+                format!("{}/{}", plan.repo, tally.key)
+            } else {
+                tally.key
+            };
             let group = merged.entry(key).or_default();
             group.commits = group.commits.saturating_add(tally.commits);
             group.added = group.added.saturating_add(tally.added);
@@ -1046,9 +1172,22 @@ fn activity(
                 .build(),
         );
     }
-    let cursor = if more { Some(offset_cursor(scope, offset, out.len())) } else { None };
-    let signals = if request.wants_signals() { Some(signals) } else { None };
-    Ok(Some(Paged { items: out, more, cursor, signals }))
+    let cursor = if more {
+        Some(offset_cursor(scope, offset, out.len()))
+    } else {
+        None
+    };
+    let signals = if request.wants_signals() {
+        Some(signals)
+    } else {
+        None
+    };
+    Ok(Some(Paged {
+        items: out,
+        more,
+        cursor,
+        signals,
+    }))
 }
 
 #[cfg(test)]
@@ -1084,7 +1223,11 @@ mod tests {
 
     fn request(text: &str) -> Result<Request> {
         let args = map(text);
-        Request::read(&Call { tool: "history", args: &args, given: &args })
+        Request::read(&Call {
+            tool: "history",
+            args: &args,
+            given: &args,
+        })
     }
 
     #[test]
@@ -1093,8 +1236,19 @@ mod tests {
         let scope = CursorScope::new("history", &map(r#"{"op":"log"}"#), &[]);
         let c = oid("4ad93fc553d17484346a7de9236846e4933aeb83");
         for resume in [Resume::Start, Resume::After(c), Resume::From(c)] {
-            for signals in [None, Some(Signals { commits: 9, with_signal: 2 })] {
-                let place = Place { index: 1, resume, signals, served: 40 };
+            for signals in [
+                None,
+                Some(Signals {
+                    commits: 9,
+                    with_signal: 2,
+                }),
+            ] {
+                let place = Place {
+                    index: 1,
+                    resume,
+                    signals,
+                    served: 40,
+                };
                 let cursor = place.write(&plans, &scope);
                 let position = scope.decode(&cursor).unwrap();
                 assert_eq!(Place::read(&plans, &position).unwrap(), place);
@@ -1124,22 +1278,55 @@ mod tests {
             let state = exo_json::parse(text).unwrap();
             let state = if state.is_null() { None } else { Some(state) };
             let e = Place::read(&plans, &Position { offset: 0, state }).unwrap_err();
-            assert_eq!(e.message, "cursor: is not a cursor this server issued", "{text}");
+            assert_eq!(
+                e.message, "cursor: is not a cursor this server issued",
+                "{text}"
+            );
         }
-        let good = exo_json::parse(&format!(r#"{{"r":"r/b","k":"after","c":"{c}","g":[3,1]}}"#)).unwrap();
-        let place = Place::read(&plans, &Position { offset: 7, state: Some(good) }).unwrap();
+        let good =
+            exo_json::parse(&format!(r#"{{"r":"r/b","k":"after","c":"{c}","g":[3,1]}}"#)).unwrap();
+        let place = Place::read(
+            &plans,
+            &Position {
+                offset: 7,
+                state: Some(good),
+            },
+        )
+        .unwrap();
         assert_eq!(place.index, 1);
         assert_eq!(place.served, 7);
-        assert_eq!(place.signals, Some(Signals { commits: 3, with_signal: 1 }));
+        assert_eq!(
+            place.signals,
+            Some(Signals {
+                commits: 3,
+                with_signal: 1
+            })
+        );
     }
 
     #[test]
     fn first_parent_defaults_by_op_and_path() {
         assert!(request(r#"{"op":"log"}"#).unwrap().first_parent);
-        assert!(!request(r#"{"op":"log","path":"src/**"}"#).unwrap().first_parent);
-        assert!(!request(r#"{"op":"pickaxe","query":"x","path":"a"}"#).unwrap().first_parent);
-        assert!(request(r#"{"op":"activity","group_by":"repo","path":"a"}"#).unwrap().first_parent);
-        assert!(request(r#"{"op":"log","path":"a","first_parent":true}"#).unwrap().first_parent);
+        assert!(
+            !request(r#"{"op":"log","path":"src/**"}"#)
+                .unwrap()
+                .first_parent
+        );
+        assert!(
+            !request(r#"{"op":"pickaxe","query":"x","path":"a"}"#)
+                .unwrap()
+                .first_parent
+        );
+        assert!(
+            request(r#"{"op":"activity","group_by":"repo","path":"a"}"#)
+                .unwrap()
+                .first_parent
+        );
+        assert!(
+            request(r#"{"op":"log","path":"a","first_parent":true}"#)
+                .unwrap()
+                .first_parent
+        );
     }
 
     #[test]
@@ -1149,7 +1336,10 @@ mod tests {
             (r#"{"op":"blame","author":{"person":"a"}}"#, "author"),
             (r#"{"op":"blame","first_parent":false}"#, "first_parent"),
             (r#"{"op":"log","author":{"id":"abc"}}"#, "author.id"),
-            (r#"{"op":"log","author":{"principal":"abc"}}"#, "author.principal"),
+            (
+                r#"{"op":"log","author":{"principal":"abc"}}"#,
+                "author.principal",
+            ),
             (r#"{"op":"pickaxe"}"#, "query"),
             (r#"{"op":"pickaxe","query":"(","mode":"regex"}"#, "query"),
             (r#"{"op":"activity"}"#, "group_by"),
@@ -1165,9 +1355,21 @@ mod tests {
         let long = format!(r#"{{"op":"pickaxe","query":"{}"}}"#, "a".repeat(5000));
         assert_eq!(request(&long).unwrap_err().field(), Some("query"));
         assert!(request(r#"{"op":"log"}"#).unwrap().pattern.is_none());
-        assert!(request(r#"{"op":"log","author":{"kind":"ai"}}"#).unwrap().wants_signals());
-        assert!(request(r#"{"op":"activity","group_by":"kind"}"#).unwrap().wants_signals());
-        assert!(!request(r#"{"op":"activity","group_by":"month"}"#).unwrap().wants_signals());
+        assert!(
+            request(r#"{"op":"log","author":{"kind":"ai"}}"#)
+                .unwrap()
+                .wants_signals()
+        );
+        assert!(
+            request(r#"{"op":"activity","group_by":"kind"}"#)
+                .unwrap()
+                .wants_signals()
+        );
+        assert!(
+            !request(r#"{"op":"activity","group_by":"month"}"#)
+                .unwrap()
+                .wants_signals()
+        );
     }
 
     #[test]
@@ -1179,7 +1381,10 @@ mod tests {
         assert!(!p.matches(0, "fn  Main"));
         assert!(!p.matches(1, "fn main"));
         assert!(!p.whole_text_first());
-        let l = request(r#"{"op":"pickaxe","query":"fn +main"}"#).unwrap().pattern.unwrap();
+        let l = request(r#"{"op":"pickaxe","query":"fn +main"}"#)
+            .unwrap()
+            .pattern
+            .unwrap();
         assert!(l.matches(0, "a fn +main b"));
         assert!(!l.matches(0, "fn  main"));
         assert!(l.whole_text_first());

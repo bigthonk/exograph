@@ -139,7 +139,6 @@ pub fn path_glob_match(pattern: &str, path: &str) -> bool {
     PathGlob::new(pattern).matches(path)
 }
 
-
 /// The directory prefix of a `PathGlob` that holds no wildcard, without a trailing slash:
 /// `src/net` for `src/net/*/mod.rs`, and the empty string for `**/*.rs`. Every path the
 /// glob matches is this prefix or lies under it, so an index can narrow by it first.

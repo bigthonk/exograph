@@ -40,7 +40,7 @@ def identity(actor, owner):
 
 
 def write(binary, root, replay, correction):
-    """Writes the root and its events, and gives each line's id in the replay by line id."""
+    """Writes the root and its events, and gives each line's id in the replay by its id, vault and note in a receipt."""
     source = os.path.join(root, "vaults", replay["vault"], replay["source"]["note"])
     os.makedirs(os.path.dirname(source))
     with open(source, "w", encoding="utf-8") as f:
@@ -61,7 +61,8 @@ def write(binary, root, replay, correction):
                               check=True, stdout=subprocess.PIPE, encoding="utf-8")
         body = json.loads(done.stdout)
         checksum, ids[event["id"]] = body["checksum"], body["written"][0]["line_id"]
-    return {line_id: name for name, line_id in ids.items()}
+    vault, note = replay["vault"], replay["note"]
+    return {("%s:%s#^%s" % (vault, note, line_id), vault, note): name for name, line_id in ids.items()}
 
 
 def ask(binary, replay, correction):
@@ -69,9 +70,9 @@ def ask(binary, replay, correction):
         names = write(binary, root, replay, correction)
         subprocess.run([binary, "sync", "--root", root, "--no-fetch"], check=True, stdout=subprocess.DEVNULL)
         with Session(binary, root, identity(replay["reader"], replay["owner"])) as session:
-            answer = current_answer(session, "launch", datetime.date.today().isoformat())
-    lists = {name: [names[x["id"].split("#^")[1]] for x in answer[name]]
-             for name in ("current", "previous", "unconfirmed")}
+            answer = current_answer(session, "launch", datetime.date.today().isoformat(), settle=0)
+    lists = {name: [names[x["id"], x["vault"], x["note"]] for x in answer[name]]
+             for name in ("current", "previous", "upcoming", "unconfirmed", "undated")}
     return {"state": answer["state"], **lists}
 
 
@@ -84,7 +85,7 @@ def main():
     for key, correction in (("handoff", True), ("without_correction", False)):
         want = replay["expected"][key]
         want = {"state": "current", "current": [want["current"]], "previous": want["history"],
-                "unconfirmed": want["unconfirmed"]}
+                "upcoming": [], "unconfirmed": want["unconfirmed"], "undated": []}
         got = ask(binary, replay, correction)
         if got != want:
             sys.exit("launch_replay: %s: got %s, expected %s" % (key, got, want))

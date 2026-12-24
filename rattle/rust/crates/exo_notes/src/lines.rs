@@ -441,7 +441,11 @@ pub fn observations(
     offset: usize,
     limit: usize,
 ) -> Result<LinePage> {
-    let limit = if limit > MAX_LISTED { MAX_LISTED } else { limit };
+    let limit = if limit > MAX_LISTED {
+        MAX_LISTED
+    } else {
+        limit
+    };
     let glob = match path {
         Some(p) => Some(PathGlob::new(p)),
         None => None,

@@ -54,12 +54,20 @@ pub struct Identity {
 fn split_angle(text: &str) -> Option<(&str, &str, &str)> {
     let open = text.find('<')?;
     let close = open + text.get(open..)?.find('>')?;
-    Some((text.get(..open)?, text.get(open + 1..close)?, text.get(close + 1..)?))
+    Some((
+        text.get(..open)?,
+        text.get(open + 1..close)?,
+        text.get(close + 1..)?,
+    ))
 }
 
 fn some(text: &str) -> Option<String> {
     let text = text.trim();
-    if text.is_empty() { None } else { Some(String::from(text)) }
+    if text.is_empty() {
+        None
+    } else {
+        Some(String::from(text))
+    }
 }
 
 fn find_entry(entries: &[Entry], email: &str) -> Result<usize, usize> {
@@ -115,11 +123,23 @@ impl Mailmap {
             let email1 = email1.trim();
             let (target, commit_name, commit_email) = match split_angle(rest) {
                 // Forms 2, 3 and 4.
-                Some((name2, email2, _)) => {
-                    (Target { name: name1, email: some(email1) }, some(name2), email2.trim())
-                }
+                Some((name2, email2, _)) => (
+                    Target {
+                        name: name1,
+                        email: some(email1),
+                    },
+                    some(name2),
+                    email2.trim(),
+                ),
                 // Form 1.
-                None => (Target { name: name1, email: None }, None, email1),
+                None => (
+                    Target {
+                        name: name1,
+                        email: None,
+                    },
+                    None,
+                    email1,
+                ),
             };
             if commit_email.is_empty() || (target.name.is_none() && target.email.is_none()) {
                 continue;
@@ -128,7 +148,13 @@ impl Mailmap {
             let at = match find_entry(&map.entries, &key) {
                 Ok(at) => at,
                 Err(at) => {
-                    map.entries.insert(at, Entry { email: key, ..Entry::default() });
+                    map.entries.insert(
+                        at,
+                        Entry {
+                            email: key,
+                            ..Entry::default()
+                        },
+                    );
                     at
                 }
             };
@@ -251,9 +277,15 @@ mod tests {
              Proper Five <five.new@example.test> Commit Five <shared@example.test>\n",
         );
         // 1: the name changes, the email stays.
-        assert_eq!(map.resolve("whatever", "one@example.test"), pair("Proper One", "one@example.test"));
+        assert_eq!(
+            map.resolve("whatever", "one@example.test"),
+            pair("Proper One", "one@example.test")
+        );
         // 2: the email changes, the name stays.
-        assert_eq!(map.resolve("Two", "two.old@example.test"), pair("Two", "two.new@example.test"));
+        assert_eq!(
+            map.resolve("Two", "two.old@example.test"),
+            pair("Two", "two.new@example.test")
+        );
         // 3: both change, whatever the commit name was.
         assert_eq!(
             map.resolve("x", "THREE.OLD@example.test"),
@@ -273,7 +305,10 @@ mod tests {
             pair("Someone Else", "shared@example.test")
         );
         // Not in the file at all.
-        assert_eq!(map.resolve("Ada", "ada@example.test"), pair("Ada", "ada@example.test"));
+        assert_eq!(
+            map.resolve("Ada", "ada@example.test"),
+            pair("Ada", "ada@example.test")
+        );
         assert_eq!(Mailmap::parse(""), Mailmap::default());
         assert!(Mailmap::parse("").is_empty());
     }
@@ -297,10 +332,26 @@ mod tests {
         assert_eq!(
             rows,
             [
-                ("one@example.test".to_string(), "Proper One".to_string(), "One@Example.test".to_string()),
-                ("six.old@example.test".into(), "Proper Six".into(), "six.new@example.test".into()),
-                ("three.old@example.test".into(), "Proper Three".into(), "three.new@example.test".into()),
-                ("two.old@example.test".into(), String::new(), "two.new@example.test".into()),
+                (
+                    "one@example.test".to_string(),
+                    "Proper One".to_string(),
+                    "One@Example.test".to_string()
+                ),
+                (
+                    "six.old@example.test".into(),
+                    "Proper Six".into(),
+                    "six.new@example.test".into()
+                ),
+                (
+                    "three.old@example.test".into(),
+                    "Proper Three".into(),
+                    "three.new@example.test".into()
+                ),
+                (
+                    "two.old@example.test".into(),
+                    String::new(),
+                    "two.new@example.test".into()
+                ),
             ],
             "the email two people share has no row"
         );
@@ -313,7 +364,10 @@ mod tests {
              <canonical@example.test> <a@example.test>\n\
              Second Name <a@example.test>\n",
         );
-        assert_eq!(map.resolve("x", "a@example.test"), pair("Second Name", "canonical@example.test"));
+        assert_eq!(
+            map.resolve("x", "a@example.test"),
+            pair("Second Name", "canonical@example.test")
+        );
     }
 
     #[test]
@@ -323,12 +377,24 @@ mod tests {
              Good <good@example.test>\r\n   # indented comment\n",
         );
         assert_eq!(map.identities().len(), 1);
-        assert_eq!(map.resolve("g", "good@example.test").0, "Good", "a CRLF line still parses");
+        assert_eq!(
+            map.resolve("g", "good@example.test").0,
+            "Good",
+            "a CRLF line still parses"
+        );
     }
 
     #[test]
     fn hostile_mailmap_text_does_not_panic() {
-        for text in ["<", ">", "<<>>", "a <b> c <d> e <f>", "\u{e9}<\u{e9}>\u{e9}<\u{e9}>", "<a><b", "<<a>"] {
+        for text in [
+            "<",
+            ">",
+            "<<>>",
+            "a <b> c <d> e <f>",
+            "\u{e9}<\u{e9}>\u{e9}<\u{e9}>",
+            "<a><b",
+            "<<a>",
+        ] {
             let map = Mailmap::parse(text);
             let _ = map.identities();
             let _ = map.resolve("\u{130}", "\u{130}");

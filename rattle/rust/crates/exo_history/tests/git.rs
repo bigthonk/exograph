@@ -22,7 +22,9 @@ use exo_history::ingest::{build, extend};
 use exo_history::lookup::Lookup;
 use exo_history::model::{DEFAULT_MAX_TEXT_BYTES, Index};
 use exo_history::pickaxe::{Needles, ScanFrom, pickaxe};
-use exo_history::query::{AuthorFilter, HistoryQuery, View, WhenBound, activity, author_keys, log, owners, resolve_when};
+use exo_history::query::{
+    AuthorFilter, HistoryQuery, View, WhenBound, activity, author_keys, log, owners, resolve_when,
+};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -31,7 +33,8 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new(tag: &str) -> TempDir {
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("exo_history-it-{}-{tag}-{n}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("exo_history-it-{}-{tag}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         TempDir(dir)
@@ -45,7 +48,11 @@ impl Drop for TempDir {
 }
 
 fn have_git() -> bool {
-    Command::new("git").arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
+    Command::new("git")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 /// A working tree that git builds, with a clock and a current author.
@@ -73,7 +80,11 @@ impl Work {
     }
 
     fn git(&self, args: &[&str]) -> String {
-        git_at(self.path(), args, Some((&self.name, &self.email, self.clock)))
+        git_at(
+            self.path(),
+            args,
+            Some((&self.name, &self.email, self.clock)),
+        )
     }
 
     fn who(&mut self, name: &str, email: &str) {
@@ -116,7 +127,11 @@ fn git_at(dir: &Path, args: &[&str], who: Option<(&str, &str, i64)>) -> String {
             .env("GIT_COMMITTER_DATE", format!("{clock} -0700"));
     }
     let out = cmd.args(args).output().expect("git runs");
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -146,7 +161,8 @@ fn shop() -> Shop {
     w.commit("Initial import\n\nThe first files of the shop.");
     w.git(&["tag", "v0.1"]);
     w.write("src/price.rs", RUST_2);
-    let c2 = w.commit("Round half up; add average\n\nCo-authored-by: Claude <noreply@anthropic.com>");
+    let c2 =
+        w.commit("Round half up; add average\n\nCo-authored-by: Claude <noreply@anthropic.com>");
     w.git(&["checkout", "--quiet", "-b", "net", "HEAD~1"]);
     w.who("Bob", "bob@old.test");
     w.write("src/net.rs", NET_1);
@@ -156,10 +172,20 @@ fn shop() -> Shop {
     w.commit("Retry fetches\n\nAssisted-by: Cursor");
     w.git(&["checkout", "--quiet", "main"]);
     w.who("Ada Lovelace", "ada@example.test");
-    w.write("lib.py", "LIMIT = 10\n\n\ndef checkout(cart):\n    return len(cart)\n");
+    w.write(
+        "lib.py",
+        "LIMIT = 10\n\n\ndef checkout(cart):\n    return len(cart)\n",
+    );
     w.commit("A python file");
     w.clock += 600;
-    w.git(&["merge", "--quiet", "--no-ff", "net", "-m", "Merge branch 'net'"]);
+    w.git(&[
+        "merge",
+        "--quiet",
+        "--no-ff",
+        "net",
+        "-m",
+        "Merge branch 'net'",
+    ]);
     let merge = w.head();
     w.write("README.md", "# Shop\n\nA shop, by Ada.\n");
     w.commit("Ada's readme");
@@ -185,22 +211,39 @@ fn shop() -> Shop {
     w.write("logo.bin", "\u{0}\u{1}binary");
     w.git(&["rm", "--quiet", "notes.txt"]);
     w.commit("Mailmap, owners, a logo; drop the notes");
-    w.write("src/net.rs", &NET_2.replace("String::from(url)", "String::from(url).to_uppercase()"));
+    w.write(
+        "src/net.rs",
+        &NET_2.replace("String::from(url)", "String::from(url).to_uppercase()"),
+    );
     w.commit("Shout");
     w.clock += 600;
     w.git(&["notes", "--ref=ai", "add", "-m", NOTE, &c2.to_hex()]);
-    Shop { work: w, c2, b1, merge }
+    Shop {
+        work: w,
+        c2,
+        b1,
+        merge,
+    }
 }
 
 fn built(repo: &mut Repo, head: &Oid) -> (Index, Lookup) {
     let mut source = RepoSource::new(repo);
-    let (index, _) = build(&mut source, &mut SyntaxExtractor, head, DEFAULT_MAX_TEXT_BYTES).unwrap();
+    let (index, _) = build(
+        &mut source,
+        &mut SyntaxExtractor,
+        head,
+        DEFAULT_MAX_TEXT_BYTES,
+    )
+    .unwrap();
     let lookup = Lookup::new(&index);
     (index, lookup)
 }
 
 fn hexes(text: &str) -> Vec<Oid> {
-    text.lines().filter(|l| !l.trim().is_empty()).map(|l| Oid::from_hex(l.trim()).unwrap()).collect()
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| Oid::from_hex(l.trim()).unwrap())
+        .collect()
 }
 
 type Change = (String, String, Option<(u64, u64)>);
@@ -208,10 +251,27 @@ type Change = (String, String, Option<(u64, u64)>);
 /// `git diff --numstat` and `--name-status` of a commit against its first parent.
 fn git_changes(dir: &Path, parent: Option<&Oid>, commit: &Oid) -> Vec<Change> {
     const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-    let old = parent.map(|p| p.to_hex()).unwrap_or_else(|| EMPTY_TREE.to_string());
+    let old = parent
+        .map(|p| p.to_hex())
+        .unwrap_or_else(|| EMPTY_TREE.to_string());
     let new = commit.to_hex();
-    let numstat = git_at(dir, &["diff", "--no-renames", "--histogram", "--numstat", &old, &new], None);
-    let status = git_at(dir, &["diff", "--no-renames", "--name-status", &old, &new], None);
+    let numstat = git_at(
+        dir,
+        &[
+            "diff",
+            "--no-renames",
+            "--histogram",
+            "--numstat",
+            &old,
+            &new,
+        ],
+        None,
+    );
+    let status = git_at(
+        dir,
+        &["diff", "--no-renames", "--name-status", &old, &new],
+        None,
+    );
     let mut letters: HashMap<String, String> = HashMap::new();
     for line in status.lines() {
         let (letter, path) = line.split_once('\t').unwrap();
@@ -244,9 +304,15 @@ fn the_index_of_a_repository_git_built_agrees_with_git() {
     // The chain, and everything the head reaches.
     let mut chain = hexes(&git_at(dir, &["rev-list", "--first-parent", "HEAD"], None));
     chain.reverse();
-    let mine: Vec<Oid> = index.chain.iter().map(|s| index.commits[*s as usize].oid).collect();
+    let mine: Vec<Oid> = index
+        .chain
+        .iter()
+        .map(|s| index.commits[*s as usize].oid)
+        .collect();
     assert_eq!(mine, chain);
-    let all: HashSet<Oid> = hexes(&git_at(dir, &["rev-list", "HEAD"], None)).into_iter().collect();
+    let all: HashSet<Oid> = hexes(&git_at(dir, &["rev-list", "HEAD"], None))
+        .into_iter()
+        .collect();
     let indexed: HashSet<Oid> = index.commits.iter().map(|c| c.oid).collect();
     assert_eq!(indexed, all);
     assert_eq!(index.commits.len(), 11);
@@ -256,7 +322,16 @@ fn the_index_of_a_repository_git_built_agrees_with_git() {
     for seq in 0..index.commits.len() as u32 {
         let row = &index.commits[seq as usize];
         let hex = row.oid.to_hex();
-        let shown = git_at(dir, &["show", "-s", "--format=%P%n%an%n%ae%n%at%n%cn%n%ce%n%ct%n%s", &hex], None);
+        let shown = git_at(
+            dir,
+            &[
+                "show",
+                "-s",
+                "--format=%P%n%an%n%ae%n%at%n%cn%n%ce%n%ct%n%s",
+                &hex,
+            ],
+            None,
+        );
         let fields: Vec<&str> = shown.lines().collect();
         assert_eq!(hexes(&fields[0].replace(' ', "\n")), index.parents_of(seq));
         assert_eq!(fields[1], index.strings.get(row.author_name));
@@ -265,13 +340,26 @@ fn the_index_of_a_repository_git_built_agrees_with_git() {
         assert_eq!(fields[4], index.strings.get(row.committer_name));
         assert_eq!(fields[5], index.strings.get(row.committer_email));
         assert_eq!(fields[6], row.commit_time.to_string());
-        assert_eq!(fields.get(7).copied().unwrap_or(""), index.strings.get(row.subject));
+        assert_eq!(
+            fields.get(7).copied().unwrap_or(""),
+            index.strings.get(row.subject)
+        );
         let mine: Vec<Change> = index
             .changes_of(seq)
             .iter()
-            .map(|c| (index.strings.get(c.path).to_string(), c.status.letter().to_string(), c.lines))
+            .map(|c| {
+                (
+                    index.strings.get(c.path).to_string(),
+                    c.status.letter().to_string(),
+                    c.lines,
+                )
+            })
             .collect();
-        assert_eq!(mine, git_changes(dir, index.parents_of(seq).first(), &row.oid), "{hex}");
+        assert_eq!(
+            mine,
+            git_changes(dir, index.parents_of(seq).first(), &row.oid),
+            "{hex}"
+        );
         changes += mine.len();
     }
     assert_eq!(changes, index.changes.len());
@@ -283,26 +371,51 @@ fn the_index_of_a_repository_git_built_agrees_with_git() {
         .iter()
         .map(|t| {
             let key = &index.symkeys[t.key as usize];
-            (index.strings.get(key.qname), index.strings.get(key.kind), t.touch.letter())
+            (
+                index.strings.get(key.qname),
+                index.strings.get(key.kind),
+                t.touch.letter(),
+            )
         })
         .collect();
-    assert!(touched.contains(&("Price.round", "method", "M")), "{touched:?}");
-    assert!(touched.contains(&("average", "function", "A")), "{touched:?}");
+    assert!(
+        touched.contains(&("Price.round", "method", "M")),
+        "{touched:?}"
+    );
+    assert!(
+        touched.contains(&("average", "function", "A")),
+        "{touched:?}"
+    );
     assert!(!touched.iter().any(|t| t.0 == "total"), "{touched:?}");
 
     // Trailers and the note.
     let signals: Vec<(u32, u32, &str, u8)> = index
         .contribs
         .iter()
-        .map(|c| (c.commit, c.ord, exo_history::contrib::signal_from_code(c.signal).unwrap(), c.tier))
+        .map(|c| {
+            (
+                c.commit,
+                c.ord,
+                exo_history::contrib::signal_from_code(c.signal).unwrap(),
+                c.tier,
+            )
+        })
         .collect();
     assert_eq!(signals.len(), 2);
     assert_eq!(signals[0], (c2, 0, "co-authored-by", 3));
     assert_eq!(signals[1].2, "assisted-by");
     assert!(index.notes.head.is_some());
     assert_eq!(index.notes.contribs.len(), 1);
-    assert_eq!((index.notes.contribs[0].commit, index.notes.contribs[0].ord), (c2, 1));
-    let attrs: Vec<(u32, u32)> = index.notes.attrs.iter().map(|a| (a.start_line, a.end_line)).collect();
+    assert_eq!(
+        (index.notes.contribs[0].commit, index.notes.contribs[0].ord),
+        (c2, 1)
+    );
+    let attrs: Vec<(u32, u32)> = index
+        .notes
+        .attrs
+        .iter()
+        .map(|a| (a.start_line, a.end_line))
+        .collect();
     assert_eq!(attrs, [(1, 3), (7, 7)]);
 
     // The bytes, and growing the index one chain commit at a time.
@@ -312,8 +425,21 @@ fn the_index_of_a_repository_git_built_agrees_with_git() {
     let mut grown: Option<Index> = None;
     for oid in &chain {
         let next = match grown.take() {
-            Some(old) => extend(old, &mut source, &mut SyntaxExtractor, oid).unwrap().0,
-            None => build(&mut source, &mut SyntaxExtractor, oid, DEFAULT_MAX_TEXT_BYTES).unwrap().0,
+            Some(old) => {
+                extend(old, &mut source, &mut SyntaxExtractor, oid)
+                    .unwrap()
+                    .0
+            }
+            None => {
+                build(
+                    &mut source,
+                    &mut SyntaxExtractor,
+                    oid,
+                    DEFAULT_MAX_TEXT_BYTES,
+                )
+                .unwrap()
+                .0
+            }
         };
         grown = Some(next);
     }
@@ -332,31 +458,65 @@ fn the_queries_agree_with_git() {
     let head = shop.work.head();
     let (index, lookup) = built(&mut repo, &head);
     let mut source = RepoSource::new(&mut repo);
-    let mut view =
-        View { index: &index, lookup: &lookup, source: &mut source, repo_id: "example.test/shop", ref_name: "refs/heads/main" };
-    let ids = |commits: Vec<exo_history::query::Commit>| -> Vec<Oid> { commits.iter().map(|c| c.oid).collect() };
-    let base = HistoryQuery { limit: 200, ..HistoryQuery::default() };
+    let mut view = View {
+        index: &index,
+        lookup: &lookup,
+        source: &mut source,
+        repo_id: "example.test/shop",
+        ref_name: "refs/heads/main",
+    };
+    let ids = |commits: Vec<exo_history::query::Commit>| -> Vec<Oid> {
+        commits.iter().map(|c| c.oid).collect()
+    };
+    let base = HistoryQuery {
+        limit: 200,
+        ..HistoryQuery::default()
+    };
 
-    for path in ["README.md", "src/net.rs", "src", "notes.txt", "lib.py", "src/price.rs", ".mailmap"] {
+    for path in [
+        "README.md",
+        "src/net.rs",
+        "src",
+        "notes.txt",
+        "lib.py",
+        "src/price.rs",
+        ".mailmap",
+    ] {
         // Along the first-parent chain: git compares each commit with its first parent.
         let mut q = base.clone();
         q.path = Some(path.to_string());
         q.first_parent = true;
-        let expected = hexes(&git_at(dir, &["log", "--first-parent", "--format=%H", "--", path], None));
-        assert_eq!(ids(log(&mut view, &q, None).unwrap()), expected, "first-parent {path}");
+        let expected = hexes(&git_at(
+            dir,
+            &["log", "--first-parent", "--format=%H", "--", path],
+            None,
+        ));
+        assert_eq!(
+            ids(log(&mut view, &q, None).unwrap()),
+            expected,
+            "first-parent {path}"
+        );
         // Everything reachable: the commits that made the change, and a merge only where
         // the path differs from every parent.
         q.first_parent = false;
         // `--full-history` lists a merge that differs from any parent; the contract keeps
         // it only when it differs from all of them, as git's default walk does.
         let mut expected = Vec::new();
-        for oid in hexes(&git_at(dir, &["log", "--full-history", "--format=%H", "--", path], None)) {
+        for oid in hexes(&git_at(
+            dir,
+            &["log", "--full-history", "--format=%H", "--", path],
+            None,
+        )) {
             let parents = git_at(dir, &["show", "-s", "--format=%P", &oid.to_hex()], None);
             let parents: Vec<&str> = parents.split_whitespace().collect();
             let mut keep = true;
             if parents.len() > 1 {
                 for parent in &parents {
-                    let changed = git_at(dir, &["diff", "--name-only", parent, &oid.to_hex(), "--", path], None);
+                    let changed = git_at(
+                        dir,
+                        &["diff", "--name-only", parent, &oid.to_hex(), "--", path],
+                        None,
+                    );
                     if changed.trim().is_empty() {
                         keep = false;
                     }
@@ -366,12 +526,23 @@ fn the_queries_agree_with_git() {
                 expected.push(oid);
             }
         }
-        assert_eq!(ids(log(&mut view, &q, None).unwrap()), expected, "all parents {path}");
+        assert_eq!(
+            ids(log(&mut view, &q, None).unwrap()),
+            expected,
+            "all parents {path}"
+        );
     }
     // The merge of `docs` is listed for the readme it rewrote, and no merge otherwise.
     let mut q = base.clone();
     q.path = Some(String::from("README.md"));
-    assert_eq!(log(&mut view, &q, None).unwrap().iter().filter(|c| c.subject.starts_with("Merge")).count(), 1);
+    assert_eq!(
+        log(&mut view, &q, None)
+            .unwrap()
+            .iter()
+            .filter(|c| c.subject.starts_with("Merge"))
+            .count(),
+        1
+    );
     q.path = None;
     let expected = hexes(&git_at(dir, &["log", "--no-merges", "--format=%H"], None));
     assert_eq!(ids(log(&mut view, &q, None).unwrap()), expected);
@@ -379,27 +550,50 @@ fn the_queries_agree_with_git() {
     // Ranges.
     let mut q = base.clone();
     q.first_parent = true;
-    q.since = Some(resolve_when(&mut view, "v0.1", WhenBound::Lower).unwrap().commit);
+    q.since = Some(
+        resolve_when(&mut view, "v0.1", WhenBound::Lower)
+            .unwrap()
+            .commit,
+    );
     q.until = Some(shop.merge);
     let range = format!("v0.1..{}", shop.merge);
-    let expected = hexes(&git_at(dir, &["log", "--first-parent", "--format=%H", &range], None));
+    let expected = hexes(&git_at(
+        dir,
+        &["log", "--first-parent", "--format=%H", &range],
+        None,
+    ));
     assert_eq!(ids(log(&mut view, &q, None).unwrap()), expected);
     q.first_parent = false;
     q.since = Some(shop.b1);
     let range = format!("{}..{}", shop.b1, shop.merge);
-    let expected = hexes(&git_at(dir, &["log", "--no-merges", "--format=%H", &range], None));
+    let expected = hexes(&git_at(
+        dir,
+        &["log", "--no-merges", "--format=%H", &range],
+        None,
+    ));
     assert_eq!(ids(log(&mut view, &q, None).unwrap()), expected);
 
     // Authors after the mailmap, as git prints them.
     let every: Vec<Oid> = index.commits.iter().map(|c| c.oid).collect();
     let keys = author_keys(&mut view, &every).unwrap();
     for (oid, key) in every.iter().zip(&keys) {
-        let shown = git_at(dir, &["show", "-s", "--format=%aN <%aE>", &oid.to_hex()], None);
+        let shown = git_at(
+            dir,
+            &["show", "-s", "--format=%aN <%aE>", &oid.to_hex()],
+            None,
+        );
         assert_eq!(shown.trim(), key);
     }
     let mut q = base.clone();
-    q.author = Some(AuthorFilter { person: Some(String::from("bob builder")), ..AuthorFilter::default() });
-    let expected = hexes(&git_at(dir, &["log", "--no-merges", "--format=%H", "--author=Bob Builder"], None));
+    q.author = Some(AuthorFilter {
+        person: Some(String::from("bob builder")),
+        ..AuthorFilter::default()
+    });
+    let expected = hexes(&git_at(
+        dir,
+        &["log", "--no-merges", "--format=%H", "--author=Bob Builder"],
+        None,
+    ));
     assert_eq!(ids(log(&mut view, &q, None).unwrap()), expected);
     assert_eq!(expected.len(), 2);
 
@@ -420,7 +614,13 @@ fn the_queries_agree_with_git() {
     assert_eq!(mine, expected);
 
     // Blame, line by line.
-    for (path, revision) in [("src/net.rs", "HEAD"), ("src/price.rs", "HEAD"), ("README.md", "HEAD"), ("notes.txt", "HEAD~2"), ("README.md", "v0.1")] {
+    for (path, revision) in [
+        ("src/net.rs", "HEAD"),
+        ("src/price.rs", "HEAD"),
+        ("README.md", "HEAD"),
+        ("notes.txt", "HEAD~2"),
+        ("README.md", "v0.1"),
+    ] {
         let rev = Oid::from_hex(git_at(dir, &["rev-parse", revision], None).trim()).unwrap();
         let mut q = base.clone();
         q.path = Some(path.to_string());
@@ -433,25 +633,64 @@ fn the_queries_agree_with_git() {
                 mine.push(span.commit.oid);
             }
         }
-        let shown = git_at(dir, &["blame", "-l", "-s", "--root", "--histogram", revision, "--", path], None);
-        let expected: Vec<Oid> = shown.lines().map(|l| Oid::from_hex(&l[..40]).unwrap()).collect();
+        let shown = git_at(
+            dir,
+            &[
+                "blame",
+                "-l",
+                "-s",
+                "--root",
+                "--histogram",
+                revision,
+                "--",
+                path,
+            ],
+            None,
+        );
+        let expected: Vec<Oid> = shown
+            .lines()
+            .map(|l| Oid::from_hex(&l[..40]).unwrap())
+            .collect();
         assert_eq!(mine, expected, "{path} at {revision}");
     }
 
     // Pickaxe against `git log -G` on the first-parent chain.
-    for needle in ["retry", "to_uppercase", "by Carol", "average", "four", "nowhere"] {
+    for needle in [
+        "retry",
+        "to_uppercase",
+        "by Carol",
+        "average",
+        "four",
+        "nowhere",
+    ] {
         let mut q = base.clone();
         q.first_parent = true;
-        let scan = pickaxe(&mut view, &q, &Needles::new(&[needle], false), ScanFrom::Start).unwrap();
+        let scan = pickaxe(
+            &mut view,
+            &q,
+            &Needles::new(&[needle], false),
+            ScanFrom::Start,
+        )
+        .unwrap();
         let pattern = format!("-G{needle}");
-        let expected = hexes(&git_at(dir, &["log", "--first-parent", "-m", "--format=%H", &pattern], None));
+        let expected = hexes(&git_at(
+            dir,
+            &["log", "--first-parent", "-m", "--format=%H", &pattern],
+            None,
+        ));
         assert_eq!(ids(scan.items), expected, "{needle}");
     }
 
     // Owners: the last matching rule wins.
     let rules = owners(&mut view).unwrap();
-    assert_eq!(exo_history::owners::owners_of(&rules, "src/net.rs"), ["@bob", "@ada"]);
-    assert_eq!(exo_history::owners::owners_of(&rules, "src/price.rs"), ["@ada"]);
+    assert_eq!(
+        exo_history::owners::owners_of(&rules, "src/net.rs"),
+        ["@bob", "@ada"]
+    );
+    assert_eq!(
+        exo_history::owners::owners_of(&rules, "src/price.rs"),
+        ["@ada"]
+    );
     assert!(exo_history::owners::owners_of(&rules, "lib.py").is_empty());
 }
 
@@ -473,9 +712,17 @@ fn the_repository_this_crate_lives_in() {
         None => return,
     };
     let (index, lookup) = built(&mut repo, &head);
-    let mut chain = hexes(&git_at(&root, &["rev-list", "--first-parent", "HEAD"], None));
+    let mut chain = hexes(&git_at(
+        &root,
+        &["rev-list", "--first-parent", "HEAD"],
+        None,
+    ));
     chain.reverse();
-    let mine: Vec<Oid> = index.chain.iter().map(|s| index.commits[*s as usize].oid).collect();
+    let mine: Vec<Oid> = index
+        .chain
+        .iter()
+        .map(|s| index.commits[*s as usize].oid)
+        .collect();
     assert_eq!(mine, chain);
     let all = hexes(&git_at(&root, &["rev-list", "HEAD"], None));
     assert_eq!(index.commits.len(), all.len());
@@ -486,9 +733,15 @@ fn the_repository_this_crate_lives_in() {
         let mine: Vec<(String, String)> = index
             .changes_of(seq)
             .iter()
-            .map(|c| (index.strings.get(c.path).to_string(), c.status.letter().to_string()))
+            .map(|c| {
+                (
+                    index.strings.get(c.path).to_string(),
+                    c.status.letter().to_string(),
+                )
+            })
             .collect();
-        let expected: Vec<(String, String)> = git_changes_names(&root, index.parents_of(seq).first(), &oid);
+        let expected: Vec<(String, String)> =
+            git_changes_names(&root, index.parents_of(seq).first(), &oid);
         assert_eq!(mine, expected, "{oid}");
     }
     let bytes = encode(&index).unwrap();
@@ -499,26 +752,60 @@ fn the_repository_this_crate_lives_in() {
     let mut source = RepoSource::new(&mut repo);
     if chain.len() > 1 {
         let before = chain[chain.len() - 2];
-        let (older, _) = build(&mut source, &mut SyntaxExtractor, &before, DEFAULT_MAX_TEXT_BYTES).unwrap();
+        let (older, _) = build(
+            &mut source,
+            &mut SyntaxExtractor,
+            &before,
+            DEFAULT_MAX_TEXT_BYTES,
+        )
+        .unwrap();
         let (grown, stats) = extend(older, &mut source, &mut SyntaxExtractor, &head).unwrap();
         assert!(!stats.rewritten);
         assert!(encode(&grown).unwrap() == bytes);
     }
-    let mut view =
-        View { index: &index, lookup: &lookup, source: &mut source, repo_id: "this", ref_name: "refs/heads/this" };
-    let mut q = HistoryQuery { limit: 100_000, first_parent: true, ..HistoryQuery::default() };
+    let mut view = View {
+        index: &index,
+        lookup: &lookup,
+        source: &mut source,
+        repo_id: "this",
+        ref_name: "refs/heads/this",
+    };
+    let mut q = HistoryQuery {
+        limit: 100_000,
+        first_parent: true,
+        ..HistoryQuery::default()
+    };
     q.path = Some(String::from("README.md"));
-    let expected = hexes(&git_at(&root, &["log", "--first-parent", "--format=%H", "--", "README.md"], None));
-    let found: Vec<Oid> = log(&mut view, &q, None).unwrap().iter().map(|c| c.oid).collect();
+    let expected = hexes(&git_at(
+        &root,
+        &["log", "--first-parent", "--format=%H", "--", "README.md"],
+        None,
+    ));
+    let found: Vec<Oid> = log(&mut view, &q, None)
+        .unwrap()
+        .iter()
+        .map(|c| c.oid)
+        .collect();
     assert_eq!(found, expected);
 }
 
 fn git_changes_names(dir: &Path, parent: Option<&Oid>, commit: &Oid) -> Vec<(String, String)> {
     const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-    let old = parent.map(|p| p.to_hex()).unwrap_or_else(|| EMPTY_TREE.to_string());
+    let old = parent
+        .map(|p| p.to_hex())
+        .unwrap_or_else(|| EMPTY_TREE.to_string());
     let status = git_at(
         dir,
-        &["-c", "core.quotePath=false", "diff", "--no-renames", "--ignore-submodules=all", "--name-status", &old, &commit.to_hex()],
+        &[
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--no-renames",
+            "--ignore-submodules=all",
+            "--name-status",
+            &old,
+            &commit.to_hex(),
+        ],
         None,
     );
     let mut out = Vec::new();

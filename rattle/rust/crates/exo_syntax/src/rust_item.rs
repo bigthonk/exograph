@@ -14,7 +14,7 @@
 use crate::model::{RefKind, SymKind};
 use crate::out::{Decl, ScopeKind};
 use crate::rust_lex::Kind;
-use crate::rust_scan::{is_keyword, Arm, Rs};
+use crate::rust_scan::{Arm, Rs, is_keyword};
 use crate::text::push_bytes;
 
 impl<'o, 'a> Rs<'o, 'a> {
@@ -22,7 +22,8 @@ impl<'o, 'a> Rs<'o, 'a> {
     /// what stands here is not a declaration.
     pub fn item(&mut self, i: usize) -> Option<usize> {
         let mut i = i;
-        if self.is_word(i, b"safe") && (self.is_word(i + 1, b"fn") || self.is_word(i + 1, b"static"))
+        if self.is_word(i, b"safe")
+            && (self.is_word(i + 1, b"fn") || self.is_word(i + 1, b"static"))
         {
             // `safe fn` in an `extern` block: the reference's grammar does not know
             // the word, and its declaration starts after it.
@@ -44,7 +45,11 @@ impl<'o, 'a> Rs<'o, 'a> {
             let word = self.text(p);
             let next_is_name = self.is_ident(p + 1) && !is_keyword(self.text(p + 1));
             if word == b"fn" {
-                return if next_is_name { self.function(i, p) } else { None };
+                return if next_is_name {
+                    self.function(i, p)
+                } else {
+                    None
+                };
             }
             if word == b"struct" || word == b"enum" || word == b"union" {
                 if !next_is_name {
@@ -56,13 +61,25 @@ impl<'o, 'a> Rs<'o, 'a> {
                 return self.data(i, p, word == b"enum");
             }
             if word == b"trait" {
-                return if next_is_name { self.trait_item(i, p) } else { None };
+                return if next_is_name {
+                    self.trait_item(i, p)
+                } else {
+                    None
+                };
             }
             if word == b"mod" {
-                return if next_is_name { self.module(i, p) } else { None };
+                return if next_is_name {
+                    self.module(i, p)
+                } else {
+                    None
+                };
             }
             if word == b"type" {
-                return if next_is_name { self.type_alias(i, p) } else { None };
+                return if next_is_name {
+                    self.type_alias(i, p)
+                } else {
+                    None
+                };
             }
             if word == b"impl" {
                 return self.impl_block(p);
@@ -71,7 +88,11 @@ impl<'o, 'a> Rs<'o, 'a> {
                 return Some(self.use_declaration(p));
             }
             if word == b"static" {
-                let name = if self.is_word(p + 1, b"mut") { p + 2 } else { p + 1 };
+                let name = if self.is_word(p + 1, b"mut") {
+                    p + 2
+                } else {
+                    p + 1
+                };
                 if self.is_ident(name) && !is_keyword(self.text(name)) {
                     return Some(self.constant(i, name, SymKind::Var));
                 }
@@ -230,7 +251,11 @@ impl<'o, 'a> Rs<'o, 'a> {
 
     /// `struct`, `union` or `enum`: the symbol, then its fields or variants.
     fn data(&mut self, i: usize, keyword: usize, is_enum: bool) -> Option<usize> {
-        let kind = if is_enum { SymKind::Enum } else { SymKind::Struct };
+        let kind = if is_enum {
+            SymKind::Enum
+        } else {
+            SymKind::Struct
+        };
         let doc = self.doc_for(i);
         let refs_from = self.out.refs.len();
         let name = self.text(keyword + 1);
@@ -597,7 +622,9 @@ impl<'o, 'a> Rs<'o, 'a> {
             return self.broken(p);
         }
         let pushed = match self.impl_type_name(type_start, type_end) {
-            Some(name) => self.out.push_virtual_scope(ScopeKind::Type, self.text(name)),
+            Some(name) => self
+                .out
+                .push_virtual_scope(ScopeKind::Type, self.text(name)),
             None => false,
         };
         self.push_frame(p, Arm::No, pushed);
@@ -746,7 +773,9 @@ impl<'o, 'a> Rs<'o, 'a> {
             if self.is_punct(p, b',') {
                 p += 1;
                 path_start = p;
-            } else if self.kind(p) == Some(Kind::Close) && self.byte(p) == b'}' && !prefixes.is_empty()
+            } else if self.kind(p) == Some(Kind::Close)
+                && self.byte(p) == b'}'
+                && !prefixes.is_empty()
             {
                 prefixes.pop();
                 p += 1;

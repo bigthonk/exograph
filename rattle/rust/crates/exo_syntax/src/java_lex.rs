@@ -3,7 +3,7 @@
 //! Every token of punctuation is one byte long (`>>` is two tokens, which is what the
 //! type reader wants). A text block `"""..."""` is one string token.
 
-use crate::brace::{block_comment, line_comment, pair_brackets, Kind, Lexed};
+use crate::brace::{Kind, Lexed, block_comment, line_comment, pair_brackets};
 use crate::text::{at, is_name_byte, is_name_start};
 
 pub(crate) fn lex(src: &[u8]) -> Lexed {
@@ -216,6 +216,14 @@ pub(crate) fn is_keyword(word: &[u8]) -> bool {
 pub(crate) fn is_primitive(word: &[u8]) -> bool {
     matches!(
         word,
-        b"boolean" | b"byte" | b"char" | b"double" | b"float" | b"int" | b"long" | b"short" | b"void"
+        b"boolean"
+            | b"byte"
+            | b"char"
+            | b"double"
+            | b"float"
+            | b"int"
+            | b"long"
+            | b"short"
+            | b"void"
     )
 }

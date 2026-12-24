@@ -196,7 +196,11 @@ impl Contents {
     }
 
     /// Both contents of a change. What they name stays valid until the next call.
-    pub fn sides<S: Source>(&mut self, source: &mut S, change: &Change) -> Result<(Content, Content)> {
+    pub fn sides<S: Source>(
+        &mut self,
+        source: &mut S,
+        change: &Change,
+    ) -> Result<(Content, Content)> {
         self.make_room();
         let old = self.get(source, change.old.as_ref())?;
         let new = self.get(source, change.new.as_ref())?;
@@ -260,7 +264,10 @@ impl Contents {
     ) -> Result<Delta> {
         // A change of the mode alone: same content, no lines, no symbols.
         if change.old.is_some() && change.old == change.new {
-            return Ok(Delta { lines: Some((0, 0)), touches: Vec::new() });
+            return Ok(Delta {
+                lines: Some((0, 0)),
+                touches: Vec::new(),
+            });
         }
         let (old, new) = self.sides(source, change)?;
         let hunks = match (self.text(old), self.text(new)) {
@@ -278,11 +285,18 @@ impl Contents {
                     Some(oid) => self.symbols_of(extract, &change.path, oid, new),
                     None => None,
                 };
-                symbol_touches(self.symbol_list(old_syms), self.symbol_list(new_syms), &hunks)
+                symbol_touches(
+                    self.symbol_list(old_syms),
+                    self.symbol_list(new_syms),
+                    &hunks,
+                )
             }
             None => Vec::new(),
         };
-        Ok(Delta { lines: Some((added, deleted)), touches })
+        Ok(Delta {
+            lines: Some((added, deleted)),
+            touches,
+        })
     }
 }
 
@@ -308,7 +322,10 @@ fn by_key(syms: &[SymbolSpan]) -> Vec<(&str, &str, Vec<(u32, u32)>)> {
     }
     order.sort_by(|a, b| {
         let (x, y) = (&syms[*a], &syms[*b]);
-        x.qname.cmp(&y.qname).then(x.kind.cmp(&y.kind)).then(a.cmp(b))
+        x.qname
+            .cmp(&y.qname)
+            .then(x.kind.cmp(&y.kind))
+            .then(a.cmp(b))
     });
     let mut out: Vec<(&str, &str, Vec<(u32, u32)>)> = Vec::new();
     for i in order {
@@ -357,7 +374,11 @@ pub fn symbol_touches(
         };
         match order {
             core::cmp::Ordering::Less => {
-                out.push((String::from(old[i].0), String::from(old[i].1), Touch::Deleted));
+                out.push((
+                    String::from(old[i].0),
+                    String::from(old[i].1),
+                    Touch::Deleted,
+                ));
                 i += 1;
             }
             core::cmp::Ordering::Greater => {
@@ -366,7 +387,11 @@ pub fn symbol_touches(
             }
             core::cmp::Ordering::Equal => {
                 if exo_diff::hunks_touch(hunks, &old[i].2, &new[j].2) {
-                    out.push((String::from(old[i].0), String::from(old[i].1), Touch::Modified));
+                    out.push((
+                        String::from(old[i].0),
+                        String::from(old[i].1),
+                        Touch::Modified,
+                    ));
                 }
                 i += 1;
                 j += 1;
@@ -381,15 +406,32 @@ mod tests {
     use super::*;
 
     fn span(qname: &str, kind: &str, start: u32, end: u32) -> SymbolSpan {
-        SymbolSpan { qname: qname.into(), kind: kind.into(), start_line: start, end_line: end }
+        SymbolSpan {
+            qname: qname.into(),
+            kind: kind.into(),
+            start_line: start,
+            end_line: end,
+        }
     }
 
     fn hunk(old_start: u32, old_lines: u32, new_start: u32, new_lines: u32) -> LineHunk {
-        LineHunk { old_start, old_lines, new_start, new_lines }
+        LineHunk {
+            old_start,
+            old_lines,
+            new_start,
+            new_lines,
+        }
     }
 
-    fn touches(old: &[SymbolSpan], new: &[SymbolSpan], hunks: &[LineHunk]) -> Vec<(String, String, &'static str)> {
-        symbol_touches(old, new, hunks).into_iter().map(|(q, k, t)| (q, k, t.letter())).collect()
+    fn touches(
+        old: &[SymbolSpan],
+        new: &[SymbolSpan],
+        hunks: &[LineHunk],
+    ) -> Vec<(String, String, &'static str)> {
+        symbol_touches(old, new, hunks)
+            .into_iter()
+            .map(|(q, k, t)| (q, k, t.letter()))
+            .collect()
     }
 
     fn t(q: &str, k: &str, touch: &'static str) -> (String, String, &'static str) {
@@ -414,7 +456,11 @@ mod tests {
         let hunks = [hunk(10, 0, 10, 4), hunk(11, 1, 16, 1), hunk(13, 4, 18, 0)];
         assert_eq!(
             touches(&old, &new, &hunks),
-            [t("Client.discounted", "method", "A"), t("gone", "function", "D"), t("round", "function", "M")],
+            [
+                t("Client.discounted", "method", "A"),
+                t("gone", "function", "D"),
+                t("round", "function", "M")
+            ],
             "untouched symbols have no row, even when they moved"
         );
     }
@@ -440,10 +486,16 @@ mod tests {
         assert_eq!(touches(&old, &new, &[hunk(4, 0, 4, 2)]), []);
         // A line inserted inside `b`.
         let new = [span("a", "function", 1, 3), span("b", "function", 5, 8)];
-        assert_eq!(touches(&old, &new, &[hunk(6, 0, 6, 1)]), [t("b", "function", "M")]);
+        assert_eq!(
+            touches(&old, &new, &[hunk(6, 0, 6, 1)]),
+            [t("b", "function", "M")]
+        );
         // A line deleted inside `a`.
         let new = [span("a", "function", 1, 2), span("b", "function", 4, 6)];
-        assert_eq!(touches(&old, &new, &[hunk(2, 1, 2, 0)]), [t("a", "function", "M")]);
+        assert_eq!(
+            touches(&old, &new, &[hunk(2, 1, 2, 0)]),
+            [t("a", "function", "M")]
+        );
     }
 
     #[test]
@@ -461,16 +513,28 @@ mod tests {
         let old = [span("f", "function", 1, 2), span("f", "function", 4, 5)];
         let new = [span("f", "function", 1, 2)];
         // One overload is removed: the symbol still exists, and it was touched.
-        assert_eq!(touches(&old, &new, &[hunk(3, 3, 3, 0)]), [t("f", "function", "M")]);
+        assert_eq!(
+            touches(&old, &new, &[hunk(3, 3, 3, 0)]),
+            [t("f", "function", "M")]
+        );
         assert_eq!(touches(&old, &old, &[]), []);
         assert_eq!(touches(&[], &[], &[hunk(1, 1, 1, 1)]), []);
     }
 
     #[test]
     fn whole_file_hunks() {
-        assert_eq!(line_hunks(ChangeStatus::Added, b"", b"a\nb\n"), [hunk(1, 0, 1, 2)]);
-        assert_eq!(line_hunks(ChangeStatus::Deleted, b"a\nb\nc", b""), [hunk(1, 3, 1, 0)]);
-        assert_eq!(line_hunks(ChangeStatus::TypeChanged, b"target", b"a\nb\n"), [hunk(1, 1, 1, 2)]);
+        assert_eq!(
+            line_hunks(ChangeStatus::Added, b"", b"a\nb\n"),
+            [hunk(1, 0, 1, 2)]
+        );
+        assert_eq!(
+            line_hunks(ChangeStatus::Deleted, b"a\nb\nc", b""),
+            [hunk(1, 3, 1, 0)]
+        );
+        assert_eq!(
+            line_hunks(ChangeStatus::TypeChanged, b"target", b"a\nb\n"),
+            [hunk(1, 1, 1, 2)]
+        );
         assert_eq!(line_hunks(ChangeStatus::Added, b"", b""), []);
         assert_eq!(
             line_hunks(ChangeStatus::Modified, b"a\nb\nc\n", b"a\nB\nc\nd\n"),
@@ -483,8 +547,10 @@ mod tests {
     fn the_syntax_extractor_reads_what_exo_syntax_supports() {
         let mut extract = SyntaxExtractor;
         let rust = extract.symbols("src/a.rs", b"struct A;\nfn f() {\n}\n");
-        let names: Vec<(&str, &str, u32, u32)> =
-            rust.iter().map(|s| (s.qname.as_str(), s.kind.as_str(), s.start_line, s.end_line)).collect();
+        let names: Vec<(&str, &str, u32, u32)> = rust
+            .iter()
+            .map(|s| (s.qname.as_str(), s.kind.as_str(), s.start_line, s.end_line))
+            .collect();
         assert_eq!(names, [("A", "struct", 1, 1), ("f", "function", 2, 3)]);
         assert_eq!(extract.symbols("a.py", b"def f():\n    pass\n").len(), 1);
         assert!(extract.symbols("a.unknown", b"fn f() {}\n").is_empty());

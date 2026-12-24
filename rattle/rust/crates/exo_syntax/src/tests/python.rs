@@ -1,6 +1,6 @@
 //! Python: the reference's fixture test, signatures, docs, and the lexer's hard cases.
 
-use super::{doc, python, refs, sym, syms, SAMPLE_PY};
+use super::{SAMPLE_PY, doc, python, refs, sym, syms};
 
 /// Python: decorators, a docstring, nested classes and functions, every import form.
 #[test]
@@ -85,8 +85,14 @@ fn signatures_are_the_declaration_without_its_body() {
 fn a_docstring_is_the_doc() {
     let x = python(SAMPLE_PY);
     // A docstring wins over the comment above the decorators.
-    assert_eq!(doc(SAMPLE_PY, &x, "quote"), Some("\"\"\"Return one quote.\"\"\""));
-    assert_eq!(doc(SAMPLE_PY, &x, "Catalog"), Some("\"\"\"Every price we know.\"\"\""));
+    assert_eq!(
+        doc(SAMPLE_PY, &x, "quote"),
+        Some("\"\"\"Return one quote.\"\"\"")
+    );
+    assert_eq!(
+        doc(SAMPLE_PY, &x, "Catalog"),
+        Some("\"\"\"Every price we know.\"\"\"")
+    );
     assert_eq!(doc(SAMPLE_PY, &x, "health"), None);
     // Without a docstring the comment above is the doc.
     let source = "# About f.\n# More.\ndef f():\n    return 1\n\n# stray\n\ndef g(): pass\nx = 1  # about x\ndef h(): pass\n";
@@ -121,7 +127,10 @@ fn strings_hide_what_is_in_them() {
     assert!(!x.partial);
     assert_eq!(syms(&x), ["function a 1-9", "function b 10-10"]);
     assert_eq!(refs(&x), ["call call @8 in a"]);
-    assert_eq!(doc(source, &x, "a"), Some("\"\"\"doc\ndef in_doc(): pass\n\"\"\""));
+    assert_eq!(
+        doc(source, &x, "a"),
+        Some("\"\"\"doc\ndef in_doc(): pass\n\"\"\"")
+    );
 }
 
 #[test]
@@ -137,7 +146,10 @@ fn decorators_and_async_definitions() {
             "method C.p 9-10 < C",
         ]
     );
-    assert_eq!(sym(&x, "f").signature.as_deref(), Some("async def f(x: T) -> U"));
+    assert_eq!(
+        sym(&x, "f").signature.as_deref(),
+        Some("async def f(x: T) -> U")
+    );
     assert_eq!(
         refs(&x),
         [
