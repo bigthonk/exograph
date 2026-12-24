@@ -3,6 +3,7 @@
 // authorization nor encryption (a guessed label can still be checked).
 import { ApiError, type ApiClient } from '../api/client';
 import type { Session } from '../api/generated';
+import { NO_CODE } from '../atlas/code/place';
 import { asOfDay } from '../atlas/day';
 import { topFolder, type Filters, type KindKey, type ProvKey } from '../atlas/model';
 import type { AtlasLocation } from '../atlas/url';
@@ -264,6 +265,8 @@ async function resolveOnce(
       source: null,
       asOf,
       live: p.get('live') === '1',
+      // A saved view is of the map.
+      ...NO_CODE,
     },
     pins: [...new Set(p.getAll('pin'))].flatMap((key) => findNote(key) ?? []),
     centre: findNote(centreKey) ?? null,
