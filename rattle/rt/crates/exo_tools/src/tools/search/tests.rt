@@ -97,6 +97,7 @@ fn query_bases() -> Vec<String> {
         // Words that are one without it: fewer than in the query as written.
         r#""query":"ledger ledger? zebra ?""#,
         r#""query":"ledger ledger?""#,
+        r#""query":"ledger?","mode":"literal""#,
     ];
     let scopes = [
         "",

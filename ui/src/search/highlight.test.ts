@@ -25,6 +25,7 @@ describe('search hit marks', () => {
     ]);
     expect(marked('call f(); then f()', 'f();', 'code')).toEqual(['f();']);
     expect(marked('f() and f', 'f? f()', 'notes')).toEqual(['f()', 'f']);
+    expect(marked('call foo.bar()', 'foo.bar? bar()', 'notes')).toEqual(['foo.bar()']);
     // The server takes U+FEFF for no white space.
     expect(marked('a\uFEFFb', '\uFEFF', 'notes')).toEqual(['\uFEFF']);
   });

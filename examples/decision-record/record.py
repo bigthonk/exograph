@@ -652,12 +652,12 @@ def holding(found, query):
 
     Lines of a record that are in another note are not looked at. The search finds a
     note by the words of that note, so a record found this way is found by `find` too."""
-    def words(text):
+    asked, here = {word.casefold() for word in question_words.words_of(query)}, (found["vault"], found["note"])
+
+    def held(rec):
+        text = " ".join(e["words"] for e in entries_of(rec) if (e["vault"], e["note"]) == here)
         return {form for word in question_words.written(text.casefold()) for form in (word, question_words.bare(word))}
-    asked, here = [word.casefold() for word in question_words.words_of(query)], (found["vault"], found["note"])
-    return [n for n, rec in enumerate(found["records"], 1)
-            if asked and all(word in words(" ".join(e["words"] for e in entries_of(rec) if (e["vault"], e["note"]) == here))
-                             for word in asked)]
+    return [n for n, rec in enumerate(found["records"], 1) if asked and asked <= held(rec)]
 
 
 # ---- a record without what changes from day to day

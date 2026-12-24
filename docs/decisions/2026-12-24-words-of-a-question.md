@@ -19,8 +19,9 @@ found nothing either, and the advice to try fewer words does not help with one w
    sentence puts around them.** Off the end of a word go `. , ; : ? ! …`, the dashes `–`
    and `—`, the Chinese and Japanese `。，、；：？！`, the Arabic `؟`, `،` and `؛`, and a closing
    bracket that nothing in the word opens. Off its start go `¿`, `¡` and an opening
-   bracket that nothing in the word closes. Quotation marks and backticks go off both
-   ends, and so does a pair of brackets around the whole word.
+   bracket that nothing in the word closes. Backticks and the
+   quotation marks `" ' “ ” „ ‘ ’ ‚ « » ‹ ›` go off both ends, and so does a pair of
+   brackets around the whole word. Brackets are `( )`, `[ ]`, `{ }`, `（ ）` and `「 」`.
 2. **What belongs to a name stays:** the dot of `.env`, the brackets of `f()`, `a[0]` and
    `f(`, whatever is inside a word, as in `kestrel.io` and `Sam's`, and every other sign,
    as in `C++`, `@sam` and `--force`.

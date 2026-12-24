@@ -728,9 +728,9 @@ fn the_punctuation_of_a_question_hides_no_note() {
         assert_eq!(error.code, "invalid_argument");
     }
     // As written in the other modes.
-    for mode in ["literal", "regex"] {
+    for (mode, query) in [("literal", "launch?"), ("regex", "launch\\?")] {
         let more = format!(r#","mode":"{mode}"{notes}"#);
-        assert_eq!(found("launch\\?", &more).0, Vec::<u64>::new(), "{mode}");
+        assert_eq!(found(query, &more).0, Vec::<u64>::new(), "{mode}");
     }
     let groups = ask(
         &root,
