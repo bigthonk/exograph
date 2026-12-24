@@ -1,0 +1,135 @@
+// Puts the Search view back where it was left, and keeps where it is (memory.ts). The
+// frame's `main` is what scrolls.
+
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+
+import { useApi } from '../app/session-context';
+import { memoryOf, type HitMark, type Place } from './memory';
+
+/** A history entry come to with something to put back. */
+export interface Arrival {
+  /** Where the search was left; null for an address that has the code reader open. */
+  place: Place | null;
+}
+
+interface View {
+  /** The history entry shown. */
+  entry: string;
+  arrival: Arrival | null;
+  /** The results are there, with the selection of `arrival`. */
+  landed: boolean;
+  /** What of the view is to be kept; null while its results are not there. */
+  shown: { pages: number; selected: HitMark } | null;
+  /** The id of the selected result. */
+  row: string;
+  /** Whether the code reader is open, and its pane. */
+  reading: boolean;
+  pane: RefObject<HTMLElement | null>;
+}
+
+/** What the person does with the view: from then on it is not moved under them. */
+const INPUT = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
+
+/** Where `element` begins in what `main` scrolls. */
+function startOf(element: HTMLElement, main: HTMLElement): number {
+  return element.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+}
+
+export function usePlace(view: View): {
+  /** The code reader shows all it will. */
+  readerLoaded: () => void;
+  /** The results are asked for again after a failure. */
+  retried: () => void;
+} {
+  const api = useApi();
+  const { entry, arrival, landed, shown, row, reading } = view;
+  // What is still to be put back.
+  const pending = useRef<Arrival | null>(null);
+
+  const keep = () => {
+    const main = document.getElementById('main');
+    const pane = view.pane.current;
+    // A reader without its pane is one being closed: the focus it gives back is no choice.
+    if (!main || !shown || pending.current || (reading && !pane)) return;
+    const result = document.getElementById(row);
+    const active = document.activeElement;
+    const focus = pane?.contains(active)
+      ? 'reader'
+      : result?.closest('ul')?.contains(active)
+        ? 'result'
+        : null;
+    const from = focus === 'reader' ? pane : result;
+    memoryOf(api).keep(entry, {
+      ...shown,
+      focus,
+      scroll: main.scrollTop,
+      from: from ? startOf(from, main) : 0,
+    });
+  };
+
+  const putBack = () => {
+    const main = document.getElementById('main');
+    if (!main || !landed || !pending.current) return;
+    const { place } = pending.current;
+    const pane = view.pane.current;
+    const result = document.getElementById(row);
+    if (place) {
+      // Measured from the same thing as when it was left: what is above it may have changed.
+      const from = place.focus === 'reader' ? pane : result;
+      if (place.focus) from?.focus({ preventScroll: true });
+      main.scrollTop = place.scroll + (from ? startOf(from, main) - place.from : 0);
+    } else {
+      pane?.focus({ preventScroll: true });
+      pane?.scrollIntoView({ block: 'start' });
+    }
+    // The reader may still be too short to be scrolled as far as it was.
+    if (pane?.getAttribute('aria-busy') !== 'true') pending.current = null;
+  };
+
+  const latest = useRef({ keep, putBack });
+  useLayoutEffect(() => {
+    latest.current = { keep, putBack };
+  });
+  const settle = useCallback(() => {
+    latest.current.putBack();
+    latest.current.keep();
+  }, []);
+
+  useLayoutEffect(() => {
+    pending.current = arrival;
+  }, [arrival]);
+  useLayoutEffect(settle, [settle, entry, arrival, landed, shown, reading]);
+
+  // Not with the passive effects: these end before the page goes, and the focus with it.
+  useLayoutEffect(() => {
+    const main = document.getElementById('main');
+    if (!main) return;
+    const onChange = () => {
+      latest.current.keep();
+    };
+    main.addEventListener('scroll', onChange, { passive: true });
+    main.addEventListener('focusin', onChange);
+    return () => {
+      main.removeEventListener('scroll', onChange);
+      main.removeEventListener('focusin', onChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!arrival) return;
+    const leave = () => {
+      pending.current = null;
+    };
+    for (const type of INPUT) {
+      window.addEventListener(type, leave, { capture: true, passive: true });
+    }
+    return () => {
+      for (const type of INPUT) window.removeEventListener(type, leave, { capture: true });
+    };
+  }, [arrival]);
+
+  const retried = () => {
+    if (!landed) pending.current = arrival;
+  };
+  return { readerLoaded: settle, retried };
+}

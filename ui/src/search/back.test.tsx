@@ -1,0 +1,508 @@
+// Back to a search left for another view, or for another search: design spec 8.2.
+
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { RouterProvider, createMemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ApiError } from '../api/client';
+import type { Hit, ReadArgs, SearchArgs, SearchResult } from '../api/generated';
+import { ROUTES } from '../app/router';
+import { SessionProvider } from '../app/session';
+import { fakeClient } from '../test/fixtures';
+import '../test/views';
+import { ThemeProvider } from '../theme/theme';
+
+/** jsdom does not lay out: each result is this high, and the reader comes after them. */
+const ROW = 100;
+const HEAD = 300;
+
+const note = (n: number): Hit => ({
+  loc: { vault: 'eng', note: `note-${String(n)}.md`, checksum: `sha256:${'a'.repeat(64)}` },
+  scope: 'notes',
+  score: 1,
+  text: [`Window ${String(n)}`],
+});
+const code = (n: number): Hit => ({
+  loc: { repo: 'payments', path: `src/part-${String(n)}.rs`, commit: '3c9d0e1f2a', lines: [1, 1] },
+  scope: 'code',
+  score: 1,
+  text: [`fn window_${String(n)}`],
+});
+const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i);
+
+type Answer = SearchResult | Error | Promise<SearchResult>;
+
+type Search = (query: string, cursor: string | undefined) => Answer;
+
+/** Answers a search by its query and cursor, and any read with a citing note. */
+function searching(first: Search) {
+  const client = fakeClient();
+  let search = first;
+  let read = Promise.resolve();
+  const answer = (tool: string, args: unknown): Promise<unknown> => {
+    if (tool === 'search') {
+      const { query, cursor } = args as SearchArgs;
+      const said = search(query, cursor);
+      return said instanceof Error ? Promise.reject(said) : Promise.resolve(said);
+    }
+    if (tool === 'read' && 'repo' in (args as ReadArgs)) {
+      const { repo, path, as_of, lines } = args as ReadArgs & { repo: string };
+      return read.then(() => ({
+        loc: { repo, path, commit: as_of, lines },
+        text: 'fn window\n',
+        truncated: false,
+        cited_by: [{ vault: 'eng', note: 'cites.md', checksum: `sha256:${'b'.repeat(64)}` }],
+      }));
+    }
+    return Promise.reject(new Error(`no answer for ${tool}`));
+  };
+  client.call = (tool, args) => {
+    client.calls.push({ tool, args });
+    return answer(tool, args) as never;
+  };
+  return Object.assign(client, {
+    /** What is found from now on. */
+    finds: (next: Search) => {
+      search = next;
+    },
+    /** Holds each read until the function it returns is called. */
+    holdReads: () => {
+      let release: () => void = () => undefined;
+      read = new Promise((resolve) => {
+        release = resolve;
+      });
+      return release;
+    },
+  });
+}
+
+const page = (hits: Hit[], cursor?: string): SearchResult => ({
+  hits,
+  vaults: ['eng'],
+  more: cursor !== undefined,
+  ...(cursor === undefined ? {} : { cursor }),
+});
+/** Thirty hits, in two pages. */
+const twoPages =
+  (of: (n: number) => Hit) =>
+  (_: string, cursor: string | undefined): SearchResult =>
+    cursor ? page(range(20, 30).map(of)) : page(range(0, 20).map(of), 'c1');
+
+type Client = ReturnType<typeof searching>;
+
+function renderApp(client: Client, path: string) {
+  const router = createMemoryRouter(ROUTES, { initialEntries: [path] });
+  render(
+    <ThemeProvider>
+      <SessionProvider client={client}>
+        <RouterProvider router={router} />
+      </SessionProvider>
+    </ThemeProvider>,
+  );
+  return router;
+}
+
+const main = () => screen.getByRole('main');
+const rows = () =>
+  within(screen.getByRole('list', { name: 'Search results' })).getAllByRole('link');
+const row = (n: number) => {
+  const found = rows()[n];
+  if (!found) throw new Error(`no result ${String(n)}`);
+  return found;
+};
+const chosen = () => rows().findIndex((link) => link.getAttribute('aria-current') === 'true');
+const reader = () => screen.getByRole('complementary', { name: 'Code reader' });
+const searches = (client: Client) => client.calls.filter((c) => c.tool === 'search').length;
+const scrollTo = (top: number) => {
+  main().scrollTop = top;
+  fireEvent.scroll(main());
+};
+/** The page has shown what was read. */
+const hits = async (count: number) => {
+  await waitFor(() => {
+    expect(rows()).toHaveLength(count);
+  });
+};
+const back = (router: ReturnType<typeof renderApp>) => act(() => router.navigate(-1));
+
+beforeEach(() => {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const list = document.querySelector('[aria-label="Search results"]');
+    const scroll = document.getElementById('main')?.scrollTop ?? 0;
+    const item = this.closest('li');
+    let top = 0;
+    if (this.id === 'code-reader') top = HEAD + (list?.children.length ?? 0) * ROW - scroll;
+    else if (item && list?.contains(item)) {
+      top = HEAD + [...list.children].indexOf(item) * ROW - scroll;
+    }
+    return new DOMRect(0, top, 100, ROW);
+  });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('Back to a search', () => {
+  /** Opens result 25 of thirty at 2100 pixels down, and goes Back from it. */
+  async function leftAt25(client: Client) {
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=window');
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await hits(30);
+    scrollTo(2100);
+    await user.click(row(25));
+    expect(router.state.location.pathname).toBe('/inspect');
+    return { user, router };
+  }
+
+  it('reads as many pages again, and puts back the selection, the scroll and the focus', async () => {
+    const client = searching(twoPages(note));
+    const { user, router } = await leftAt25(client);
+    const asked = searches(client);
+    await back(router);
+    await hits(30);
+    expect(searches(client)).toBe(asked + 2);
+    expect(chosen()).toBe(25);
+    expect(row(25)).toHaveFocus();
+    expect(main().scrollTop).toBe(2100);
+    // Left again without a step in between, it is still there.
+    await user.keyboard('{Enter}');
+    expect(router.state.location.search).toContain('note-25.md');
+    await back(router);
+    await hits(30);
+    expect(chosen()).toBe(25);
+    expect(main().scrollTop).toBe(2100);
+  });
+
+  it('keeps the result where it was on the screen when others came above it', async () => {
+    const client = searching(twoPages(note));
+    const { router } = await leftAt25(client);
+    client.finds((_, cursor) =>
+      cursor
+        ? page(range(20, 30).map(note))
+        : page([note(100), note(101), ...range(0, 20).map(note)], 'c1'),
+    );
+    await back(router);
+    await hits(32);
+    expect(chosen()).toBe(27);
+    expect(row(27)).toHaveFocus();
+    expect(main().scrollTop).toBe(2100 + 2 * ROW);
+  });
+
+  it('selects what is now in the place of a result that is gone', async () => {
+    const client = searching(twoPages(note));
+    const { router } = await leftAt25(client);
+    client.finds((_, cursor) =>
+      cursor
+        ? page([...range(20, 25), ...range(26, 30)].map(note))
+        : page(range(0, 20).map(note), 'c1'),
+    );
+    await back(router);
+    await hits(29);
+    expect(chosen()).toBe(25);
+    expect(row(25)).toHaveTextContent('Window 26');
+    expect(main().scrollTop).toBe(2100);
+  });
+
+  it('says so when nothing is found any more', async () => {
+    const client = searching(twoPages(note));
+    const { router } = await leftAt25(client);
+    client.finds(() => page([]));
+    await back(router);
+    expect(await screen.findByText('No hits for window.')).toBeInTheDocument();
+  });
+
+  it('returns there after a failure, once the search is asked again', async () => {
+    const client = searching(twoPages(note));
+    const { user, router } = await leftAt25(client);
+    client.finds(() => new ApiError(503, 'not_indexed', 'Starting.'));
+    await back(router);
+    const alert = await screen.findByRole('alert');
+    client.finds(twoPages(note));
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await hits(30);
+    expect(chosen()).toBe(25);
+    expect(row(25)).toHaveFocus();
+    expect(main().scrollTop).toBe(2100);
+  });
+
+  it('shows the pages it has when a later one fails, and the rest when asked again', async () => {
+    const client = searching(twoPages(note));
+    const { user, router } = await leftAt25(client);
+    client.finds((_, cursor) =>
+      cursor ? new ApiError(503, 'not_indexed', 'Starting.') : page(range(0, 20).map(note), 'c1'),
+    );
+    await back(router);
+    const alert = await screen.findByRole('alert');
+    expect(rows()).toHaveLength(20);
+    client.finds(twoPages(note));
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await hits(30);
+    expect(chosen()).toBe(25);
+    expect(main().scrollTop).toBe(2100);
+  });
+
+  it('starts over once, as far as it was, when the listing changes while it is read', async () => {
+    const client = searching(twoPages(note));
+    const { router } = await leftAt25(client);
+    let expired = false;
+    client.finds((query, cursor) => {
+      if (cursor && !expired) {
+        expired = true;
+        return new ApiError(410, 'cursor_expired', 'the cursor expired');
+      }
+      return twoPages(note)(query, cursor);
+    });
+    await back(router);
+    await hits(30);
+    expect(chosen()).toBe(25);
+    expect(main().scrollTop).toBe(2100);
+  });
+
+  it('does not move a person who went on before the results were there', async () => {
+    const client = searching(twoPages(note));
+    const { user, router } = await leftAt25(client);
+    let answer: (result: SearchResult) => void = () => undefined;
+    client.finds((query, cursor) =>
+      cursor
+        ? twoPages(note)(query, cursor)
+        : new Promise((resolve) => {
+            answer = resolve;
+          }),
+    );
+    await back(router);
+    await screen.findByText('Searching');
+    const field = screen.getByPlaceholderText('Search notes, code and history');
+    await user.click(field);
+    scrollTo(0);
+    answer(twoPages(note)('window', undefined));
+    await hits(30);
+    expect(field).toHaveFocus();
+    expect(main().scrollTop).toBe(0);
+    // What was selected is, all the same.
+    expect(chosen()).toBe(25);
+  });
+
+  it('leaves the focus on the heading when it was not in the results', async () => {
+    const client = searching(twoPages(note));
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=window');
+    await screen.findByRole('list', { name: 'Search results' });
+    screen.getByPlaceholderText('Search notes, code and history').focus();
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    scrollTo(150);
+    await act(() => router.navigate('/status'));
+    await back(router);
+    await hits(20);
+    expect(chosen()).toBe(2);
+    expect(main().scrollTop).toBe(150);
+    expect(screen.getByRole('heading', { level: 1, name: 'Search' })).toHaveFocus();
+  });
+
+  it('goes to the result that Enter opened from the field', async () => {
+    const client = searching(twoPages(note));
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=window');
+    await hits(20);
+    screen.getByPlaceholderText('Search notes, code and history').focus();
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(router.state.location.search).toContain('note-1.md');
+    await back(router);
+    await hits(20);
+    expect(row(1)).toHaveFocus();
+  });
+
+  it('reads one page of another search that is typed after it', async () => {
+    const client = searching(twoPages(note));
+    const { user, router } = await leftAt25(client);
+    await back(router);
+    await hits(30);
+    const asked = searches(client);
+    const field = screen.getByPlaceholderText('Search notes, code and history');
+    fireEvent.change(field, { target: { value: 'windows' } });
+    await hits(20);
+    expect(searches(client)).toBe(asked + 1);
+    await user.click(row(3));
+    await back(router);
+    await hits(20);
+    expect(chosen()).toBe(3);
+  });
+
+  it('tells two searches apart that follow each other, back and forth', async () => {
+    const client = searching((query, cursor) =>
+      query === 'window' ? twoPages(note)(query, cursor) : page(range(50, 55).map(note)),
+    );
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=window');
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await hits(30);
+    screen.getByPlaceholderText('Search notes, code and history').focus();
+    await user.keyboard('{ArrowUp}');
+    expect(chosen()).toBe(29);
+    scrollTo(2500);
+    await act(() => router.navigate('/search?q=door'));
+    await hits(5);
+    expect(chosen()).toBe(0);
+    await user.keyboard('{ArrowDown}');
+    scrollTo(40);
+    await back(router);
+    await hits(30);
+    expect(chosen()).toBe(29);
+    expect(main().scrollTop).toBe(2500);
+    await act(() => router.navigate(1));
+    await hits(5);
+    expect(chosen()).toBe(1);
+    expect(main().scrollTop).toBe(40);
+  });
+
+  it('opens the same search afresh when it is made again', async () => {
+    const client = searching(twoPages(note));
+    const { router } = await leftAt25(client);
+    await act(() => router.navigate('/search?q=window'));
+    await hits(20);
+    expect(chosen()).toBe(0);
+  });
+});
+
+describe('the code reader and the address', () => {
+  /** Opens code result 22 of thirty, and scrolls to the notes that cite it. */
+  async function reading(client: Client) {
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=window&scope=code');
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await hits(30);
+    const asked = searches(client);
+    await user.click(row(22));
+    expect(reader()).toHaveFocus();
+    const citing = await within(reader()).findByRole('link', { name: /cites\.md/ });
+    // Opening a result searches nothing again, and keeps what More brought.
+    expect(searches(client)).toBe(asked);
+    expect(rows()).toHaveLength(30);
+    scrollTo(3500);
+    return { user, router, citing };
+  }
+
+  it.each(['a citing note', 'the Atlas'])(
+    'Back from %s opens the reader again where it was',
+    async (to) => {
+      const { user, router, citing } = await reading(searching(twoPages(code)));
+      const link =
+        to === 'the Atlas'
+          ? within(reader()).getByRole('link', { name: 'Show on the Atlas' })
+          : citing;
+      await user.click(link);
+      expect(router.state.location.pathname).not.toBe('/search');
+      await back(router);
+      await hits(30);
+      expect(within(reader()).getByRole('heading', { level: 2 })).toHaveTextContent('part-22.rs');
+      await within(reader()).findByRole('link', { name: /cites\.md/ });
+      expect(chosen()).toBe(22);
+      expect(reader()).toHaveFocus();
+      expect(main().scrollTop).toBe(3500);
+      // Close leads to the result it is of.
+      await user.click(within(reader()).getByRole('button', { name: 'Close' }));
+      expect(row(22)).toHaveFocus();
+      expect(router.state.location.search).toBe('?q=window&scope=code');
+    },
+  );
+
+  it.each([
+    ['', 3500],
+    [', not under a person who scrolls', 3300],
+  ])('scrolls all the way once the code is there%s', async (person, top) => {
+    const client = searching(twoPages(code));
+    const { user, router, citing } = await reading(client);
+    await user.click(citing);
+    const release = client.holdReads();
+    await back(router);
+    await hits(30);
+    expect(reader()).toHaveAttribute('aria-busy', 'true');
+    if (person) fireEvent.wheel(main());
+    // As far as the pane is long, in a browser.
+    scrollTo(3300);
+    release();
+    await within(reader()).findByRole('link', { name: /cites\.md/ });
+    expect(main().scrollTop).toBe(top);
+  });
+
+  it('keeps the place when it is left again before the code is there', async () => {
+    const client = searching(twoPages(code));
+    const { user, router, citing } = await reading(client);
+    await user.click(citing);
+    const release = client.holdReads();
+    await back(router);
+    await hits(30);
+    scrollTo(3300);
+    await act(() => router.navigate(1));
+    release();
+    await back(router);
+    await hits(30);
+    await within(reader()).findByRole('link', { name: /cites\.md/ });
+    expect(main().scrollTop).toBe(3500);
+  });
+
+  it('is gone back to from another search as well', async () => {
+    const client = searching(twoPages(code));
+    const { router } = await reading(client);
+    await act(() => router.navigate('/search?q=door'));
+    await hits(20);
+    expect(screen.queryByRole('complementary', { name: 'Code reader' })).toBeNull();
+    scrollTo(10);
+    await back(router);
+    await hits(30);
+    await within(reader()).findByRole('link', { name: /cites\.md/ });
+    expect(reader()).toHaveFocus();
+    expect(main().scrollTop).toBe(3500);
+  });
+
+  it('opens from a link, at the reader, with its result selected', async () => {
+    const client = searching(twoPages(code));
+    const into = vi.spyOn(Element.prototype, 'scrollIntoView');
+    renderApp(
+      client,
+      '/search?q=window&scope=code&repo=payments&file=src%2Fpart-3.rs&commit=3c9d0e1f2a&lines=1-1',
+    );
+    await hits(20);
+    await waitFor(() => {
+      expect(reader()).toHaveFocus();
+    });
+    expect(within(reader()).getByRole('heading', { level: 2 })).toHaveTextContent('src/part-3.rs');
+    expect(into.mock.contexts).toContain(reader());
+    expect(chosen()).toBe(3);
+    expect(searches(client)).toBe(1);
+  });
+
+  it('stays open while the query is typed on, and closes with a facet', async () => {
+    const client = searching(twoPages(code));
+    const { user, router } = await reading(client);
+    const field = screen.getByPlaceholderText('Search notes, code and history');
+    await user.type(field, 's');
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('q=windows');
+    });
+    expect(router.state.location.search).toContain('file=src%2Fpart-22.rs');
+    expect(reader()).toBeInTheDocument();
+    // Another search: its first page.
+    await hits(20);
+    await user.click(screen.getByRole('button', { name: 'diffs' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('complementary', { name: 'Code reader' })).toBeNull();
+    });
+    expect(router.state.location.search).not.toContain('file=');
+  });
+
+  it('makes no history entry of its own, so Back leaves the search', async () => {
+    const client = searching(twoPages(code));
+    const user = userEvent.setup();
+    const router = renderApp(client, '/status');
+    await screen.findByRole('heading', { level: 1, name: /Status/ });
+    await act(() => router.navigate('/search?q=window&scope=code'));
+    await hits(20);
+    await user.click(row(1));
+    await user.click(row(2));
+    expect(router.state.location.search).toContain('part-2.rs');
+    await back(router);
+    expect(router.state.location.pathname).toBe('/status');
+  });
+});

@@ -10,10 +10,10 @@ import {
   useSearchParams,
 } from 'react-router';
 
-import type { Hit, Scope } from '../api/generated';
+import type { CodeLoc, CommitLoc, Hit, Scope } from '../api/generated';
 import { useNamesAmongAll, type RepositoryNames } from '../atlas/code/names';
 import { atlasHref } from '../atlas/focus/request';
-import { useReadySession } from '../app/session-context';
+import { useApi, useReadySession } from '../app/session-context';
 import { rememberNote } from '../command/recent';
 import { Button } from '../components/Button';
 import { AtlasIcon, SearchIcon } from '../components/icons';
@@ -39,33 +39,48 @@ import {
   type SearchState,
 } from './grammar';
 import { isNoteLoc, isReadableHit } from './loc';
+import { findMark, markOf, memoryOf } from './memory';
+import { indexOfOpened, locKey, readOpened, withOpened } from './opened';
 import { useFacetedSearch } from './useFacetedSearch';
+import { usePlace, type Arrival } from './usePlace';
 
 const DEBOUNCE_MS = 120;
 
-/** The history state of the page's own write of what is typed to the address. */
-const OWN_WRITE = 'search: written as typed';
+/** The history state of the page's own write to the address: of what is typed and opened. */
+const OWN_WRITE = 'search: written by the page';
 
 export default function SearchPage() {
+  const api = useApi();
   const session = useReadySession();
   const [params, setParams] = useSearchParams();
-  const state = useMemo(() => parseSearchParams(params), [params]);
+  const address = params.toString();
+  // What is searched, apart from what is open in the reader: opening it searches nothing.
+  const searched = serializeSearchParams(parseSearchParams(params)).toString();
+  const state = useMemo(() => parseSearchParams(new URLSearchParams(searched)), [searched]);
+  const opened = useMemo(() => readOpened(new URLSearchParams(address)), [address]);
   const [draft, setDraft] = useState(() => formatTypedQuery(state));
   const [cursor, setCursor] = useState(0);
-  const [reader, setReader] = useState<{ hit: Hit; fromField: boolean } | null>(null);
-  const address = params.toString();
+  // Each time the person opened a result here; null for a reader that came with the address.
+  const [opening, setOpening] = useState<{ fromField: boolean } | null>(null);
   const { key, state: entry } = useLocation() as { key: string; state: unknown };
   const navigation = useNavigationType();
-  const [seen, setSeen] = useState({ key, address });
+  const [seen, setSeen] = useState({ key, address, searched });
+  const arrive = (): Arrival | null => {
+    const place = memoryOf(api).placeOf(key);
+    return place || opened ? { place } : null;
+  };
+  const [arrival, setArrival] = useState(arrive);
+  const [landed, setLanded] = useState(arrival === null);
   const field = useRef<HTMLInputElement>(null);
+  const pane = useRef<HTMLElement>(null);
   const listId = useId();
   const searching = hasSearch(state) && state.q.trim().length > 0;
-  const search = useFacetedSearch(searching ? state : null);
+  const search = useFacetedSearch(searching ? state : null, arrival?.place?.pages ?? 1);
   const hits = search.hits;
   const names = useNamesAmongAll(
     useMemo(
-      () => repositoriesIn(hits, search.result, reader?.hit ?? null),
-      [hits, search.result, reader],
+      () => repositoriesIn(hits, search.result, opened?.loc ?? null),
+      [hits, search.result, opened],
     ),
     search.error !== undefined,
   );
@@ -79,8 +94,9 @@ export default function SearchPage() {
   if (seenHits.hits !== hits || seenHits.refreshes !== search.refreshes) {
     setSeenHits({ hits, refreshes: search.refreshes });
     if (seenHits.refreshes !== search.refreshes) {
-      const at = sameHit(seenHits.hits, Math.min(cursor, seenHits.hits.length - 1), hits);
-      if (at >= 0 && at !== cursor) setCursor(at);
+      const was = markOf(seenHits.hits, Math.min(cursor, seenHits.hits.length - 1));
+      const at = was ? findMark(was, hits) : cursor;
+      if (at !== cursor) setCursor(at);
     }
   }
 
@@ -88,18 +104,48 @@ export default function SearchPage() {
   // page's own write in between may never have been. An entry left and reached again
   // before a render is the one still shown, and keeps what was typed and selected there.
   if (key !== seen.key) {
-    setSeen({ key, address });
-    // The page's own debounced write must not rewrite the field under the caret. It is
-    // known by the navigation itself, a replacement: Back to the entry it wrote is not one.
-    if (navigation !== NavigationType.Replace || entry !== OWN_WRITE) {
-      setDraft(formatTypedQuery(state));
-      // Back leads to another entry of the history, even one with the same address.
-      if (address !== seen.address || navigation === NavigationType.Pop) {
-        setCursor(0);
-        setReader(null);
+    setSeen({ key, address, searched });
+    // The page's own write must not rewrite the field under the caret. It is known by the
+    // navigation itself, a replacement: Back to the entry it wrote is not one.
+    const own = navigation === NavigationType.Replace && entry === OWN_WRITE;
+    if (!own) setDraft(formatTypedQuery(state));
+    if (own) {
+      // Another search was typed: there is nothing of the one before to go back to.
+      if (searched !== seen.searched) {
+        setArrival(null);
+        setLanded(true);
       }
+    } else if (address !== seen.address || navigation === NavigationType.Pop) {
+      // Back leads to another entry of the history, even one with the same address.
+      const next = arrive();
+      setArrival(next);
+      setLanded(next === null);
+      setCursor(0);
+      setOpening(null);
     }
+  } else if (!landed && !search.loading && !search.error) {
+    setLanded(true);
+    const at = arrival?.place
+      ? findMark(arrival.place.selected, hits)
+      : opened
+        ? indexOfOpened(opened, hits)
+        : 0;
+    if (at > 0) setCursor(at);
   }
+
+  const shown = useMemo(() => {
+    const mark = search.loading ? null : markOf(hits, selected);
+    return mark && { pages: search.pages, selected: mark };
+  }, [hits, search.loading, search.pages, selected]);
+  const { readerLoaded, retried } = usePlace({
+    entry: key,
+    arrival,
+    landed,
+    shown,
+    row: `${listId}-${String(selected)}`,
+    reading: opened !== null,
+    pane,
+  });
 
   useEffect(() => {
     if (state.q) return;
@@ -115,28 +161,44 @@ export default function SearchPage() {
   useEffect(() => {
     const handle = window.setTimeout(() => {
       const next = parseTypedQuery(draft, draftBase(state));
-      const serialized = serializeSearchParams(next).toString();
-      if (serialized !== params.toString()) {
+      const serialized = withOpened(serializeSearchParams(next).toString(), opened);
+      if (serialized !== address) {
         setParams(serialized, { replace: true, state: OWN_WRITE });
       }
     }, DEBOUNCE_MS);
     return () => {
       window.clearTimeout(handle);
     };
-  }, [draft, params, setParams, state]);
+  }, [address, draft, opened, setParams, state]);
+
+  const openCode = useCallback(
+    (hit: Hit, index: number, fromField: boolean) => {
+      if (!isReadableHit(hit)) return;
+      setCursor(index);
+      setOpening({ fromField });
+      const next = withOpened(searched, { loc: hit.loc, scope: hit.scope });
+      if (next !== address) setParams(next, { replace: true, state: OWN_WRITE });
+    },
+    [address, searched, setParams],
+  );
 
   // Move on each opening, even of the same hit, but never steal focus when a read finishes.
+  // A reader that came with the address is gone to with the results (usePlace).
   const focusReader = useCallback(
-    (pane: HTMLElement | null) => {
-      if (!pane || !reader) return;
-      pane.focus({ preventScroll: true });
-      pane.scrollIntoView({ block: 'start' });
+    (element: HTMLElement | null) => {
+      if (!element) return;
+      pane.current = element;
+      if (opening) {
+        element.focus({ preventScroll: true });
+        element.scrollIntoView({ block: 'start' });
+      }
       return () => {
+        pane.current = null;
         // Back can remove the reader without going through Close.
-        if (pane.contains(document.activeElement)) field.current?.focus();
+        if (element.contains(document.activeElement)) field.current?.focus();
       };
     },
-    [reader],
+    [opening],
   );
 
   useEffect(() => {
@@ -149,8 +211,7 @@ export default function SearchPage() {
       if (!inField && !inList) return;
       if (hits.length === 0) return;
       const draftSynced =
-        serializeSearchParams(parseTypedQuery(draft, draftBase(state))).toString() ===
-        params.toString();
+        serializeSearchParams(parseTypedQuery(draft, draftBase(state))).toString() === searched;
       if (search.loading || !draftSynced) return;
       if (event.key === 'ArrowDown') {
         event.preventDefault();
@@ -166,7 +227,8 @@ export default function SearchPage() {
         const focusedIndex = focused?.id.startsWith(`${listId}-`)
           ? Number(focused.id.slice(listId.length + 1))
           : selected;
-        const hit = hits[Number.isFinite(focusedIndex) ? focusedIndex : selected];
+        const index = Number.isFinite(focusedIndex) ? focusedIndex : selected;
+        const hit = hits[index];
         if (!hit) return;
         if (isNoteLoc(hit.loc) && (inField || focused !== null)) {
           event.preventDefault();
@@ -174,7 +236,7 @@ export default function SearchPage() {
           link?.click();
         } else if (isReadableHit(hit)) {
           event.preventDefault();
-          setReader({ hit, fromField: inField });
+          openCode(hit, index, inField);
         }
       }
     };
@@ -182,10 +244,12 @@ export default function SearchPage() {
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [draft, hits, listId, params, search.loading, selected, state]);
+  }, [draft, hits, listId, openCode, search.loading, searched, selected, state]);
 
   const write = (next: SearchState) => {
-    setParams(serializeSearchParams(next), { replace: true });
+    const written = serializeSearchParams(next).toString();
+    // Another search closes the reader.
+    setParams(withOpened(written, written === searched ? opened : null), { replace: true });
   };
 
   const vaultsSearched = search.result?.vaults ?? session.vaults.read;
@@ -242,7 +306,13 @@ export default function SearchPage() {
 
       {search.error ? (
         <div className="mt-4">
-          <ServerError error={search.error} onRetry={search.reload} />
+          <ServerError
+            error={search.error}
+            onRetry={() => {
+              retried();
+              search.reload();
+            }}
+          />
           {search.error.code === 'not_indexed' ? (
             <p className="mt-2 text-md text-fg-muted">The index cannot answer yet.</p>
           ) : null}
@@ -303,16 +373,16 @@ export default function SearchPage() {
                 active={index === selected}
                 id={`${listId}-${String(index)}`}
                 names={names}
-                onOpenCode={(opened) => {
-                  setReader({ hit: opened, fromField: false });
+                onOpenCode={(code) => {
+                  openCode(code, index, false);
                 }}
-                onOpenNote={(opened) => {
-                  if (!isNoteLoc(opened.loc)) return;
+                onOpenNote={({ loc }) => {
+                  if (!isNoteLoc(loc)) return;
+                  setCursor(index);
                   rememberNote({
-                    vault: opened.loc.vault,
-                    note: opened.loc.note,
-                    title:
-                      opened.loc.note.split('/').pop()?.replace(/\.md$/i, '') ?? opened.loc.note,
+                    vault: loc.vault,
+                    note: loc.note,
+                    title: loc.note.split('/').pop()?.replace(/\.md$/i, '') ?? loc.note,
                   });
                 }}
               />
@@ -335,60 +405,24 @@ export default function SearchPage() {
         </div>
       ) : null}
 
-      {reader ? (
+      {opened ? (
         <CodeReader
-          key={JSON.stringify(reader.hit.loc)}
+          key={locKey(opened.loc)}
           ref={focusReader}
-          hit={reader.hit}
+          loc={opened.loc}
           names={names}
+          onLoaded={readerLoaded}
           onClose={() => {
-            setReader(null);
             // A refresh may have reused the original link for a different line.
-            const loc = JSON.stringify(reader.hit.loc);
-            const index = reader.fromField
-              ? -1
-              : hits.findIndex(
-                  (hit) => hit.scope === reader.hit.scope && JSON.stringify(hit.loc) === loc,
-                );
+            const index = opening?.fromField ? -1 : indexOfOpened(opened, hits);
             const link = index < 0 ? null : document.getElementById(`${listId}-${String(index)}`);
             (link ?? field.current)?.focus();
+            setParams(searched, { replace: true, state: OWN_WRITE });
           }}
         />
       ) : null}
     </Page>
   );
-}
-
-/**
- * What a hit is a hit of, the same before and after its note or file changed: a line by
- * its id, code by its file and symbol or lines, a commit by its id.
- */
-function hitPlace(hit: Hit): string {
-  const loc = hit.loc;
-  if (isNoteLoc(loc)) {
-    return JSON.stringify(['note', loc.vault, loc.note, loc.line_id ?? loc.lines ?? null]);
-  }
-  if ('path' in loc) {
-    return JSON.stringify(['code', loc.repo, loc.path, loc.symbol ?? loc.lines ?? null]);
-  }
-  return JSON.stringify(['commit', loc.repo, loc.commit]);
-}
-
-/**
- * Where the hit at `index` of `before` is in `after`, or -1 if it is gone. Several hits
- * can share a place (two in one symbol): the one whose location is unchanged, or else
- * the one that comes as far down among the hits of that place.
- */
-function sameHit(before: readonly Hit[], index: number, after: readonly Hit[]): number {
-  const was = before[index];
-  if (!was) return -1;
-  const place = hitPlace(was);
-  const there = after.flatMap((hit, at) => (hitPlace(hit) === place ? [at] : []));
-  const exact = JSON.stringify(was.loc);
-  const unchanged = there.filter((at) => JSON.stringify(after[at]?.loc) === exact);
-  if (unchanged.length === 1) return unchanged[0] ?? -1;
-  const nth = before.slice(0, index).filter((hit) => hitPlace(hit) === place).length;
-  return there[Math.min(nth, there.length - 1)] ?? -1;
 }
 
 function hitKey(hit: Hit, index: number): string {
@@ -697,11 +731,14 @@ type Answered =
   | undefined;
 
 /** The repositories the page names: those of the hits, the banners and the code reader. */
-function repositoriesIn(hits: readonly Hit[], result: Answered, reader: Hit | null): string[] {
+function repositoriesIn(
+  hits: readonly Hit[],
+  result: Answered,
+  reader: CodeLoc | CommitLoc | null,
+): string[] {
   return [
-    ...(reader ? [...hits, reader] : hits).flatMap((hit) =>
-      isReadableHit(hit) ? hit.loc.repo : [],
-    ),
+    ...hits.flatMap((hit) => (isReadableHit(hit) ? hit.loc.repo : [])),
+    ...(reader ? [reader.repo] : []),
     ...(result?.unindexed?.repos ?? []),
     ...(result?.partial ?? []).flatMap((part) => part.repo ?? []),
     ...(result?.resolved ?? []).map((resolved) => resolved.repo),

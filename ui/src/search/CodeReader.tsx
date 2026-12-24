@@ -1,6 +1,6 @@
 // The code reader pane of the Search view (design spec 8.2 and 13.15).
 
-import { Fragment, type Ref } from 'react';
+import { Fragment, useLayoutEffect, type Ref } from 'react';
 import { Link } from 'react-router';
 
 import type { Hit, Lines, ReadArgs, ReadResult } from '../api/generated';
@@ -15,16 +15,18 @@ import { isCodeLoc, isCommitLoc } from './loc';
 
 export function CodeReader({
   ref,
-  hit,
+  loc,
   names,
+  onLoaded,
   onClose,
 }: {
   ref: Ref<HTMLElement>;
-  hit: Hit;
+  loc: Hit['loc'];
   names: RepositoryNames;
+  /** Called when what is shown is all there will be, or what failed is said. */
+  onLoaded: () => void;
   onClose: () => void;
 }) {
-  const loc = hit.loc;
   const match = isCodeLoc(loc) ? loc.lines : undefined;
   // What is at the match comes first: its outline has the definitions the match is in. The
   // lines around it are a read of their own, so that the notes listed cite those lines.
@@ -47,6 +49,9 @@ export function CodeReader({
   const loading = !shown && !failed;
   const lines = shown ? (linesOf(shown) ?? match) : undefined;
   const cited = shown?.cited_by ?? [];
+  useLayoutEffect(() => {
+    if (!loading) onLoaded();
+  }, [loading, onLoaded]);
 
   return (
     // The answer can grow well beyond its loading indicator. Leave room to scroll to its
@@ -56,6 +61,7 @@ export function CodeReader({
       tabIndex={-1}
       id="code-reader"
       aria-label="Code reader"
+      aria-busy={loading}
       className={`mt-6 scroll-mt-4 rounded-lg border border-line bg-surface p-4 shadow-sm ${loading ? 'min-h-dvh' : ''}`}
     >
       <div className="mb-3 flex items-start justify-between gap-3">

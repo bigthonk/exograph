@@ -92,7 +92,10 @@ export function HitRow({
         to={href}
         className={className}
         aria-current={active ? 'true' : undefined}
-        onClick={() => {
+        onClick={(event) => {
+          // Back returns to the result the focus was on. Not every browser puts it on a link
+          // that is clicked, and Enter in the field opens this one from there.
+          event.currentTarget.focus({ preventScroll: true });
           onOpenNote(hit);
         }}
       >

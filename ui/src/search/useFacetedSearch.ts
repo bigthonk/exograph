@@ -35,6 +35,8 @@ export interface FacetedSearch {
   /** How many refreshes have come back: the hits may be others since the last one. */
   refreshes: number;
   more: () => void;
+  /** How many of the server's pages the hits are from. */
+  pages: number;
 }
 
 interface Acc {
@@ -139,15 +141,36 @@ async function fetchPages(
   return next;
 }
 
+/**
+ * Reads from the first page on, until `pages` have been read or there are no more.
+ * `onRead` hears of what there is after each batch, for when the next one fails.
+ */
+async function fetchAsFar(
+  api: ReturnType<typeof useApi>,
+  state: SearchState,
+  pages: number,
+  signal: AbortSignal,
+  onRead?: (acc: Acc) => void,
+): Promise<Acc> {
+  let acc = await fetchPages(api, state, EMPTY_ACC, signal);
+  onRead?.(acc);
+  while (acc.cursor && acc.pages < pages && !signal.aborted) {
+    acc = await fetchPages(api, state, acc, signal);
+    onRead?.(acc);
+  }
+  return acc;
+}
+
 function asApiError(cause: unknown): ApiError {
   return cause instanceof ApiError ? cause : new ApiError(0, 'network', String(cause));
 }
 
-export function useFacetedSearch(state: SearchState | null): FacetedSearch {
+/** `pages` is how many to read at first: more than one for a search gone back to. */
+export function useFacetedSearch(state: SearchState | null, pages: number): FacetedSearch {
   const api = useApi();
   const [generation, setGeneration] = useState(0);
   const [restarted, setRestarted] = useState(false);
-  const request = state === null ? null : JSON.stringify({ state, generation });
+  const request = state === null ? null : JSON.stringify({ state, generation, pages });
   const stateKey = state === null ? null : JSON.stringify(state);
   const [seenState, setSeenState] = useState(stateKey);
   const [settled, setSettled] = useState<Settled | null>(null);
@@ -177,7 +200,10 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
     refreshAbort.current = null;
     if (request === null || state === null) return;
     const controller = new AbortController();
-    void fetchPages(api, state, EMPTY_ACC, controller.signal).then(
+    let read = EMPTY_ACC;
+    void fetchAsFar(api, state, pages, controller.signal, (acc) => {
+      read = acc;
+    }).then(
       (acc) => {
         if (controller.signal.aborted) return;
         setSettled({ key: request, acc, error: undefined });
@@ -188,7 +214,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
         const apiError = asApiError(cause);
         if (apiError.code === 'cursor_expired') {
           if (restartedRef.current) {
-            setSettled({ key: request, acc: EMPTY_ACC, error: apiError });
+            setSettled({ key: request, acc: read, error: apiError });
             return;
           }
           restartedRef.current = true;
@@ -196,13 +222,13 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
           setGeneration((g) => g + 1);
           return;
         }
-        setSettled({ key: request, acc: EMPTY_ACC, error: apiError });
+        setSettled({ key: request, acc: read, error: apiError });
       },
     );
     return () => {
       controller.abort();
     };
-  }, [api, request, state]);
+  }, [api, pages, request, state]);
 
   const reload = useCallback(() => {
     restartedRef.current = false;
@@ -264,13 +290,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
       if (refreshAbort.current === controller) refreshAbort.current = null;
     };
     const started = request;
-    void (async () => {
-      let acc = await fetchPages(api, state, EMPTY_ACC, controller.signal);
-      while (acc.cursor && acc.pages < shown.pages && !controller.signal.aborted) {
-        acc = await fetchPages(api, state, acc, controller.signal);
-      }
-      return acc;
-    })().then(
+    void fetchAsFar(api, state, shown.pages, controller.signal).then(
       (acc) => {
         over();
         if (controller.signal.aborted || requestRef.current !== started) return;
@@ -304,6 +324,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
       refresh,
       refreshes,
       more,
+      pages: 0,
     };
   }
   const current = settled?.key === request ? settled : null;
@@ -318,5 +339,6 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
     refresh,
     refreshes,
     more,
+    pages: current ? current.acc.pages : 0,
   };
 }
