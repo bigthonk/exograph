@@ -1811,14 +1811,15 @@ class Properties(unittest.TestCase):
             self.assertEqual(reader.full, full)
 
     def test_a_pointer_that_a_check_of_pointers_shows_is_checked_too(self):
-        """The endorsement is of the equal line in o.md. To see that it is read with its whole note,
-        for its odd character, and there is a replacement too, by a name that is not resolved."""
+        """The endorsement is of the equal line in o.md. To see that it is read, and then the first row of
+        o.md for the two names that it has for it. In that row there is a replacement, by a name that is not resolved."""
         nine = Line("fact", "apple ferry", "stated", "ai", "2026-12-01", None, [])
         twin = Line("fact", "apple ferry", "stated", "ai", "2026-12-01", None, [], note="o.md")
-        lead = Line("endorsed", "apple \ufffd", "stated", "ai", "2026-12-02", None, [twin], note="m.md")
+        lead = Line("endorsed", "apple", "stated", "ai", "2026-12-02", None, [twin], note="m.md")
+        lead = pointing(lead, "o.md", twin)
         prose = Line("fact", "ferry", "hunch", "ai", "2026-12-30", None, [], note="m.md")
         for target, state in (("new", "unknown"), ("nowhere", "current")):
-            noon = pointing(Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [], note="m.md"), target, nine)
+            noon = pointing(Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [], note="o.md"), target, nine)
 
             class Three(Model):
                 titles = {"n.md": "new", "m.md": "m", "o.md": "o"}
@@ -1828,8 +1829,10 @@ class Properties(unittest.TestCase):
 
                 def observation(self, at, line):
                     pointer = {"type": "supersedes", "target": target, "line_id": nine.id, "resolved": False}
-                    return {**super().observation(at, line), **({"pointers": [pointer]} if line is noon else {})}
-            answer = ca.current_answer(Three([nine, twin, lead, prose, noon]), "apple ferry", ON, project="n.md", waits=(), settle=0)
+                    both = [{"type": "endorses", "target": name, "line_id": twin.id, "resolved": True} for name in ("o", "o.md")]
+                    shown = [pointer] if line is noon else both if line is lead else None
+                    return {**super().observation(at, line), **({"pointers": shown} if shown else {})}
+            answer = ca.current_answer(Three([nine, noon, twin, lead, prose]), "apple ferry", ON, project="n.md", waits=(), settle=0)
             self.assertEqual(answer["state"], state)
 
     def test_all_that_is_read_counts_except_the_text_of_a_source(self):
@@ -2489,58 +2492,72 @@ class Properties(unittest.TestCase):
         self.assertEqual(ca.current_answer(Counted([nine]), "s" * 682, ON, waits=(), settle=0)["state"], "current")
         self.assertLess(len(asked), 40)
 
-    def test_nothing_is_answered_by_a_name_that_is_not_utf8(self):
-        """The server gives U+FFFD for such bytes, and finds a note by what it gives. Each row has such a name at
-        one place where names reach the client, and without the name another answer would be right."""
-        odd = "Rad\ufffd"
-
+    def test_nothing_is_answered_from_text_that_is_not_utf8(self):
+        """The server gives U+FFFD for such bytes, and finds a note by what it gives. Each row has the character at one
+        place where it reaches the client: typed, and for bytes in a note, which then has another checksum. (A file
+        whose own name has such bytes is not indexed.) With a letter instead of it the same row has another answer."""
         def line(category, words, provenance="stated", kind="ai", day=1, note="n.md", at=(), end=None):
             made = Line(category, words, provenance, kind, "2026-12-0%d" % day, end, [], note=note)
             for name, target in at:
                 made = pointing(made, name, target)
             return made
 
-        def rows():
-            nine, guess = line("fact", "apple nine"), line("fact", "apple nine", "inferred")
+        def rows(x):
+            odd, nine, guess = "Rad" + x, line("fact", "apple nine"), line("fact", "apple nine", "inferred")
             there, titled = [line("fact", "pear", note=note) for note in (odd + ".md", "e.md")]
-            title, north = {"n.md": "North", "e.md": odd}, {"n.md": "North", odd + ".md": "Path"}
-            yield "a hit", north, [line("fact", "apple nine", note=odd + ".md")], {}
-            yield "a hit in a note with such a title", title, [line("fact", "apple nine", note="e.md")], {}
-            yield "a word in such a title", title, [guess, line("endorsed", "check", kind="human", day=2, note="e.md", at=[("n", guess)])], {"query": "check rad"}
-            yield "a title after many rows", title, [line("fact", "apple nine", note="e.md")], {"late": 120}
-            yield "a title after more rows than one read shows", title, [line("fact", "apple nine", note="e.md")], {"late": 450}
+            title, north, alone = {"n.md": "North", "e.md": odd}, {"n.md": "North", odd + ".md": "Path"}, {"n.md": "North"}
+            seal = line("endorsed", "check", kind="human", day=2, note="e.md", at=[("n", guess)])
+            yield "a path", north, [line("fact", "apple nine", note=odd + ".md")], {}
+            for how in ({}, {"late": 120}, {"late": 450}, {"fence": True}):   # a title that a read shows, or only the whole note
+                yield "the title of the note, %s" % how, title, [line("fact", "apple nine", note="e.md")], how
+                yield "a word in a title, %s" % how, title, [guess, seal], {"query": "check rad", **how}
+                # The title has another spelling of the word, so all is searched for in every one, also within `pitstop`.
+                for note in ("e.md", "n.md"):
+                    yield "a spelling in a title, %s" % how, {"n.md": "North", "e.md": "\u017ftop" + x}, [
+                        line("fact", "pitstop nine", note=note)], {"query": "stop", **how}
+            yield "a spelling after it", {"n.md": "North", "e.md": x + "\u017ftop"}, [line("fact", "pitstop nine")], {"query": "stop"}
+            yield "a word in a title after long rows", title, [guess, seal], {"query": "check rad", "late": 90, "long": 3200}
+            yield "a title too long for an answer", {"n.md": odd + "x" * (1 << 18)}, [nine], {}
+            for escape in ("\\uFFFD", "\\ufffd", "\\U0000FFFD"):
+                yield "an escape in a title", title, [guess, seal], {"query": "check rad", "yaml": escape if x == "\ufffd" else "\\x41"}
             yield "a project by its title", title, [nine, titled], {"project": odd}
             yield "a project by its path", north, [nine, there], {"project": odd + ".md"}
-            yield "a project that is not there", {"n.md": "North"}, [nine], {"project": odd}
+            yield "a project that is not there", alone, [nine], {"project": odd}
             for category in ("supersedes", "contradiction"):
                 yield "a link from the answer, by a path", north, [there, line(category, "apple nine", day=2, at=[(odd, there)])], {}
                 yield "a link from the answer, by a title", title, [titled, line(category, "apple nine", day=2, at=[(odd, titled)])], {}
                 yield "a link to the answer", north, [nine, line(category, "pear", day=2, note=odd + ".md", at=[("n", nine)])], {}
-                yield "a pointer that is not resolved", {"n.md": "North"}, [nine, line(category, "apple ten", day=2, end="2026-12-05", at=[(odd, titled)])], {}
+                yield "a pointer that is not resolved", alone, [nine, line(category, "apple ten", day=2, end="2026-12-05", at=[(odd, titled)])], {}
                 # Alice confirms the inference in e.md, and the replacement takes that away by the title.
-                seal = line("endorsed" if category == "supersedes" else "contradiction", "check", kind="human", day=2, note="e.md", at=[("n", guess)])
-                yield "a pointer from an answer to what confirms another", title, [guess, seal, line(category, "apple ten", day=3, at=[(odd, seal)])], {}
-            for name in (odd, "n#\ufffd"):   # the server takes it whole before it leaves out what follows the `#`
+                other = line("endorsed" if category == "supersedes" else "contradiction", "check", kind="human", day=2, note="e.md", at=[("n", guess)])
+                yield "a pointer from an answer to what confirms another", title, [guess, other, line(category, "apple ten", day=3, at=[(odd, other)])], {}
+            for name in (odd, "n#" + x):   # the server takes it whole before it leaves out what follows the `#`
                 yield "an endorsement by a title", {"n.md": "North", "e.md": name}, [line("fact", "apple nine", "inferred", note="e.md"),
                        line("endorsed", "check", kind="human", day=2, at=[(name, line("fact", "apple nine", "inferred", note="e.md"))])], {}
             for name in (odd, "sources/%s.md" % odd):
                 cited = with_text(line("fact", "apple nine"), nine.text.replace(" #stated", " src:[[%s]] #stated" % name))
-                yield "a citation", {"n.md": "North"}, [cited], {"more": {"sources": [{"target": name, "resolved": False}]}}
-            # The server does not read the stamp, and gives the author of the note, who is a human.
-            seal = line("endorsed", "check", kind="human", day=2, at=[("n", guess)])
-            yield "an author", {"n.md": "North"}, [guess, with_text(seal, seal.text.replace("(by:human", "(by:sc\ufffdut"))], {}
+                yield "a citation", alone, [cited], {"more": {"sources": [{"target": name, "resolved": False}]}}
+            # The title of e.md is asked for, and a read for it shows the line beside the endorsement.
+            beside = with_text(line("fact", "pear", note="e.md"), nine.text.replace("apple nine", "pear src:[[%s]]" % odd))
+            yield "a citation in a line beside", {"n.md": "North", "e.md": "Review"}, [guess, seal, beside], {"query": "check review"}
+            # A stamp that the server cannot read is none. The line is then by the author of the note, who is a human, and
+            # has no day of writing. With a letter it is by an agent, who confirms nothing.
+            stamp = line("endorsed", "check", kind="human" if x == "\ufffd" else "ai", day=2, at=[("n", guess)])
+            yield "an author", alone, [guess, with_text(stamp, re.sub(r"\(by:\w+", "(by:sc%sut" % x, stamp.text))], {
+                "human": True, "unwritten": x == "\ufffd"}
             for rel in ("contradicts", "supersedes"):   # no name of a note, so the server has no link
-                yield "a plain line", {"n.md": "North"}, [nine], {"rows": ["- %s [[Nor\ufffdth#^%s]]" % (rel, nine.id)]}
-            confirmed = [guess, line("endorsed", "check", kind="human", day=2, note="e.md", at=[("n", guess)])]
-            yield "a word in a title after more rows than one read shows", title, confirmed, {"query": "check rad", "late": 450}
-            yield "a word in a title after long rows", title, confirmed, {"query": "check rad", "late": 90, "long": 3200}
-            yield "a word in a title after a code fence", title, confirmed, {"query": "check rad", "fence": True}
-        seen = set()
-        for where, titles, lines, asked in rows():
+                yield "a plain line", alone, [nine], {"rows": ["- %s [[Nor%sth#^%s]]" % (rel, x, nine.id)]}
+            yield "the text of the line", alone, [line("fact", "apple nine " + x)], {}
+            yield "what stands after a bar", alone, [nine], {"rows": ["- contradicts [[Other#^0123456789ab|old %s wording]]" % x]}
+
+        def answered(titles, lines, asked, damaged):
+            """The answer, or None if no note has the character in its text and `damaged` is asked for."""
             class Named(Linked):
                 def head(self, note):
                     above = ["x" * asked.get("long", 1)] * asked.get("late", 0) + ["```", "```"] * asked.get("fence", False)
-                    return above * (note == "e.md") + super().head(note)
+                    if note == "e.md" and "yaml" in asked:
+                        return ["---", 'title: "Rad%s"' % asked["yaml"], "---"]
+                    return ["---", "author: alice", "---"] * asked.get("human", False) + above * (note == "e.md") + super().head(note)
 
                 def rows(self, note):
                     return super().rows(note) + [row + self.ending for row in asked.get("rows", [])] * (note == "n.md")
@@ -2550,37 +2567,40 @@ class Properties(unittest.TestCase):
                     return body if len(body["text"]) < 1 << 18 else {**body, "text": body["text"][:1 << 18], "cut": True}
 
                 def observation(self, at, line):
-                    return {**super().observation(at, line), **asked.get("more", {})}
-            for damaged in (False, True):   # typed so, or bytes that the text does not show, in each note with it
-                model = Named(lines, titles)
-                for note in titles:
-                    if damaged and "\ufffd" in "".join(model.rows(note)):
-                        model.checksums[note] = "sha256:" + "0" * 64
-                answer = ca.current_answer(model, asked.get("query", "apple"), ON, project=asked.get("project"), waits=(), settle=0)
-                with self.subTest(where=where, damaged=damaged):
-                    want = "unknown", "damaged_name"
-                    if where == "a title after more rows than one read shows":   # which no word is in, and nothing depends on
-                        want = ("unknown", "incomplete") if damaged else ("current", None)
-                    elif damaged and "query" in asked and ("late" in asked or "fence" in asked):
-                        want = answer["state"], answer["reason"]   # the whole note is read first, and its checksum is not that of the text
-                        self.assertIn(want, [("unknown", "incomplete"), ("unknown", "damaged_name")])
-                    self.assertEqual((answer["state"], answer["reason"]), want)
-                    seen.add(where)
-        self.assertEqual(len(seen), 20)
+                    seen = {**super().observation(at, line), **asked.get("more", {})}
+                    if asked.get("unwritten") and line.category == "endorsed":
+                        del seen["written"]
+                    return seen
+            model = Named(lines, titles)
+            broken = [note for note in titles if "\ufffd" in "".join(model.rows(note))]
+            if damaged and not broken:
+                return None
+            model.checksums.update({note: "sha256:" + "0" * 64 for note in broken if damaged})
+            answer = ca.current_answer(model, asked.get("query", "apple"), ON, project=asked.get("project"), waits=(), settle=0)
+            return answer["state"], answer["reason"], answer["leads"]
+        table = list(zip(rows("\ufffd"), rows("o"), strict=True))
+        self.assertEqual(len(table), 46)
+        bytes_too = 0
+        for (where, titles, lines, asked), sound in table:
+            with self.subTest(where=where):
+                self.assertEqual(answered(titles, lines, asked, False), ("unknown", "damaged_text", []))
+                bytes_too += (found := answered(titles, lines, asked, True)) is not None
+                self.assertIn(found, [None, ("unknown", "damaged_text", [])])
+                self.assertNotEqual(answered(*sound[1:], False)[1], "damaged_text")
+        self.assertEqual(bytes_too, 38)
 
-    def test_a_name_that_is_not_utf8_in_an_answer_cut_short(self):
-        """Or asked for, when what comes back is cut short: a list of many notes with one title."""
+    def test_text_that_is_not_utf8_in_an_answer_cut_short(self):
+        """Or in the name asked for, when what comes back is cut short: a list of many notes with one title."""
         loc = {"vault": "org", "note": "n.md", "checksum": "sha256:" + "0" * 64}
         for name, note in (("Rad\ufffd", "n.md"), ("Rad", "Rad\ufffd.md")):
             client = type("Cut", (), {"call": lambda self, tool, args: (False, {"error": {
                 "code": "ambiguous", "message": "", "candidates": [{**loc, "note": note}], "cut": True}})})()
             answer = ca.current_answer(client, "apple", ON, project=name, vault="org", waits=(), settle=0)
-            self.assertEqual((answer["reason"], answer["leads"]), ("damaged_name", []))
+            self.assertEqual((answer["reason"], answer["leads"]), ("damaged_text", []))
 
-    def test_a_name_that_is_not_utf8_and_not_used_changes_nothing(self):
-        """Of a note that is in the vault and in no answer, or in the text of a line."""
-        nine = Line("fact", "apple nine \ufffd [[Rad\ufffd]]", "stated", "ai", "2026-12-01", None, [])
-        fig = Line("fact", "fig", "stated", "ai", "2026-12-01", None, [], note="e.md")
+    def test_text_that_is_not_utf8_in_a_note_that_no_answer_shows_changes_nothing(self):
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        fig = Line("fact", "fig \ufffd", "stated", "ai", "2026-12-01", None, [], note="e.md")
         answer = ca.current_answer(Linked([nine, fig], {"n.md": "North", "e.md": "Rad\ufffd"}), "apple", ON, waits=(), settle=0)
         self.assertEqual([x["id"] for x in answer["current"]], [nine.key])
 
@@ -2612,13 +2632,13 @@ class Properties(unittest.TestCase):
     def test_an_endorsement_that_is_not_utf8_confirms_nothing(self):
         guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
         fine = Line("endorsed", "fig \ufffd", "stated", "human", "2026-12-02", None, [guess], note="m.md")
-        self.assertEqual(ask([guess, fine])["state"], "current")   # the character itself is one like another
+        self.assertEqual(ask([guess, fine])["reason"], "damaged_text")
 
         class Broken(Model):
             def __init__(self, lines):
                 super().__init__(lines)
                 self.checksums["m.md"] = "sha256:" + "0" * 64   # of bytes that the text does not show
-        self.assertEqual(ca.current_answer(Broken([guess, fine]), "apple", ON, waits=(), settle=0)["reason"], "incomplete")
+        self.assertEqual(ca.current_answer(Broken([guess, fine]), "apple", ON, waits=(), settle=0)["reason"], "damaged_text")
 
     def test_a_note_whose_title_is_not_settled_can_be_the_one_a_pointer_names(self):
         for text, want in (("# New\n", False), ("```\n# New\n", True)):

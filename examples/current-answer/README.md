@@ -28,7 +28,7 @@ line would hold, not a sentence.
 | `current` | One line that was stated, or endorsed by a human, holds on that day. |
 | `disputed` | More than one line holds and the record does not say which goes. For example, one contradicts another, both match and neither replaces the other, two lines replace the same one, one endorsement is of two lines, or only one side of a dispute was replaced. All are shown, and the client picks none. |
 | `previous` | Nothing holds on that day, but something did. A change withdrawn before its first day is listed as `withdrawn`. |
-| `unknown` | The record does not settle it. `reason` says why: nothing matches, no line that was stated or endorsed by a human holds, a line that counts was replaced only by one that is neither, a line starts later, such a line holds but does not match and is tied to a match by too little (such as an objection, an inference, a planned change or an endorsement that is over), a line has no date, several projects share the name, a name has bytes that are not UTF-8, or not everything could be read and checked. |
+| `unknown` | The record does not settle it. `reason` says why: nothing matches, no line that was stated or endorsed by a human holds, a line that counts was replaced only by one that is neither, a line starts later, such a line holds but does not match and is tied to a match by too little (such as an objection, an inference, a planned change or an endorsement that is over), a line has no date, several projects share the name, what was read has bytes that are not UTF-8, or not everything could be read and checked. |
 
 An endorsement is no answer, so these states do not speak of it. One that confirms a
 line is named with that line.
@@ -73,7 +73,7 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    search, the read and the links, and the dated search against the dates read. Then do it all a
    second time: another writer can change a note between two calls, so an answer is given only if
    both times agree. If not, ask again, then stop with an error. This covers one change while the
-   question is asked, not every series of them (see Limits). Only a name that is not UTF-8 ends the
+   question is asked, not every series of them (see Limits). Only text with U+FFFD (`�`) ends the
    question at once, with `unknown`.
 7. Leave 7 seconds between the two times. The original server looks for edited files again after 5
    at most, once it has finished what it is doing, and until then it knows the old words, titles
@@ -194,14 +194,15 @@ that line carries its own later `@effective` end date.
 - A line whose own dates end before they start, or on the same day, never held. If it bears on
   the answer, that is `unknown`. So is a line replaced on its first day if the client cannot
   tell whether it gives that end itself (see above).
-- The author of a line is who the server says. For a line without a stamp, or with one that the
-  server does not read as such, that is the author of the note.
-- **Names that are not UTF-8.** The server gives U+FFFD (`�`) for such bytes, and finds notes by a
-  name with it. So if the client reads a title, path, pointer, citation, or author in a stamp with
-  that character, the answer is `unknown`, also if somebody typed the character itself, and even if
-  a finer answer was possible. So it is if a word of yours is in a title that the client cannot tell
-  from the text, and the note has that character anywhere. Elsewhere the text of a line can hold it,
-  if the bytes of its note are UTF-8.
+- The author of a line is who the server says. For a line without a stamp that the
+  server can read, that is the author of the note.
+- **Text that is not UTF-8.** The server gives U+FFFD (`�`) for such bytes, and finds notes by names
+  with it. So if anything that the client reads for a question has that character, the answer is
+  `unknown`: a title, path, pointer or citation, the author in a stamp, and also the words of a line
+  or any other text in a note that it reads. It is so too if somebody typed the character, or wrote
+  it as `\uFFFD`, and even if a finer answer was possible. If a word of yours has another spelling
+  somewhere, all notes are searched for that, and one with the character beside it counts as read.
+  A word that is itself broken by such bytes is not found.
 - A line whose words are edited by hand gets a new id, so older lines that point at it no
   longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.

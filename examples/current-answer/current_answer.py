@@ -55,7 +55,7 @@ REASONS = {
     "not_yet": "but for endorsements, no line that was found holds on that day, and at least one starts later",
     "same_name": "several notes have this name; choose one with --vault or its path",
     "no_such_project": "no readable note has this name",
-    "damaged_name": "a title, path or other name has U+FFFD, which can stand for bytes that are not UTF-8",
+    "damaged_text": "what was read or named has U+FFFD, which can stand for bytes that are not UTF-8",
     "incomplete": "not everything could be read and checked; a narrower question may do",
 }
 
@@ -70,16 +70,8 @@ class Moved(Exception):
         self.why = why
 
 
-class DamagedName(Exception):
-    """A name that has U+FFFD. The server gives that for bytes that are not UTF-8, and finds notes by it."""
-
-
-def sound(name):
-    """The name. Nothing is answered by one with U+FFFD: all that the server gives (Reader.ask()) and each
-    title that is made of its text (title_in()) goes through here."""
-    if "\ufffd" in name:
-        raise DamagedName(name)
-    return name
+class DamagedText(Exception):
+    """The server gave U+FFFD. It does so for bytes that are not UTF-8, and finds notes by such names."""
 
 
 class ToolError(Exception):
@@ -136,27 +128,15 @@ def title_in(text, whole, name):
         found = re.match(r"""title: (?:"([^"\\]+)"|'((?:[^'\\]|'')+)'(?!')|([^\s"'#&*!|>\[{~-](?:(?! #).)*)$)""", value)
         if len(keys) > 1 or not found or value.lower() == "title: null" or rows[keys[0]].strip() == "title:":
             return None
-        return sound(next(g for g in found.groups() if g).replace("''", "'" if found[2] else "''").strip()) or None
+        return next(g for g in found.groups() if g).replace("''", "'" if found[2] else "''").strip() or None
     for row in rows[end + 1:]:
         if row.strip()[:1] in ("#", "`", "~") and odd(row) or re.match(r"\s*(?:```|~~~)", row):
             return None
         found = re.match(r"\s{0,3}#{1,6}[ \t]+(.*?)[ \t]*$", row)
         heading = found and re.sub(r"(?:^| )#+$", "", found[1]).rstrip(" \t")   # hashes may close it
         if heading:
-            return sound(heading)
+            return heading
     return name if whole else None
-
-
-def names_in(value, text=False):
-    """Each name in an answer: paths, what pointers and citations name, authors. Its free `text` has some
-    too, in the stamp of a line and in a line that replaces or contradicts another without being an observation."""
-    if isinstance(value, dict):
-        return [name for key, x in value.items() for name in names_in(x, key in ("text", "message", "unsourced"))]
-    if isinstance(value, list):
-        return [name for x in value for name in names_in(x, text)]
-    if not isinstance(value, str):
-        return []
-    return re.findall(r"(?m)\(by:[^()]*|^%s(?:supersedes|contradicts) \[\[.*" % MARKER, value) if text else [value]
 
 
 def said(obs):
@@ -241,7 +221,7 @@ def other_spellings(words):
             found["".join(letters)] = True
     out = []
     for one in found:
-        if out and len(("%s|%s" % (out[-1], one)).encode()) <= MAX_QUERY:
+        if out and len(("%s|%s" % (out[-1], one)).encode()) <= MAX_QUERY - 20:   # find() asks for more with it
             out[-1] += "|" + one
         else:
             out.append(one)
@@ -458,8 +438,9 @@ class Reader:
         held anything, so until its note is read whole in smaller parts no answer is sure."""
         ok, body = self.client.call(tool, args)
         self.asked[len(self.asked)] = tool
-        for name in [args.get("note", ""), *names_in(body)]:
-            sound(name)
+        # In a title that is quoted in the frontmatter the character can also be written as an escape.
+        if re.search(r"\ufffd|\\(?:u|U0000)(?i:fffd)", json.dumps([args.get("note"), body], ensure_ascii=False)):
+            raise DamagedText(tool)
         for loc in locations(body):
             self.same(loc)
         if cut_short(body):
@@ -601,7 +582,10 @@ class Reader:
             self.full = True
             return [], []
         probes = other_spellings(words)
-        if len(probes) > MAX_PROBES or any(hits(one, regex) for one in probes):
+        found = next((one for one in probes[:MAX_PROBES] if hits(one, regex)), None)
+        if found and any(hits(one, regex) for one in ("(?s)(?:%s).*\ufffd" % found, "(?s)\ufffd.*(?:%s)" % found)):
+            raise DamagedText("search")   # maybe in a title, which no hit shows
+        if found or len(probes) > MAX_PROBES:
             query, where = every, regex
         return hits(query, where), hits(query, where, on)
 
@@ -632,8 +616,6 @@ class Reader:
             raise Moved(key)
         line = Line(found[0], quote, edges)
         self.full |= line.about_by_text   # nobody can be said to have stated that
-        if "\ufffd" in quote:   # which can stand for bytes that are not UTF-8
-            self.whole(loc)
         if whole and not line.edges_agree:
             raise Moved(key)
         # it must be as another reader found it, and a copy of it can have other space at its ends
@@ -670,8 +652,6 @@ class Reader:
                 break
             if not body["truncated"]:
                 if "sha256:" + hashlib.sha256(text.encode()).hexdigest() != loc["checksum"]:
-                    if "\ufffd" in text:   # stands for bytes that are not UTF-8, so the text cannot be checked
-                        break
                     raise Moved(note_of(loc))
                 rows = {at: row.removesuffix("\r") for at, row in enumerate(text.split("\n"), 1)}
                 self.notes[note_of(loc)] = rows, found
@@ -949,8 +929,8 @@ class Reader:
             self.words_in_titles[key] = any(
                 note_of(h["loc"]) == key[0] and "line_id" not in h["loc"] and "matched" not in h for h in hits)
             if self.words_in_titles[key]:
-                if self.written_title(loc) is None:   # then it can be any part of the text
-                    sound("".join((self.whole(loc) or [{}])[0].values()))
+                if self.written_title(loc) is None:   # then any part of the text can be it, and ask() has to see it
+                    self.whole(loc)
             else:   # the index can miss a part of a word
                 title = self.written_title(loc)
                 self.full |= title is None or all(fold(w) in fold(title) for w in words_of(word))
@@ -1351,8 +1331,8 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
             if _answer(client, query, on, project, vault) == answer:
                 return answer
             raise Moved("the answer")
-        except DamagedName:   # a second time would not make an answer of it
-            return unknown("damaged_name", on)
+        except DamagedText:   # a second time would not make an answer of it
+            return unknown("damaged_text", on)
         except Moved as moved:
             if wait is None:
                 raise moved.why or moved

@@ -231,8 +231,8 @@ class Trust(unittest.TestCase):
 
     case = CASES["changed-wording"]
 
-    def assert_incomplete(self, answer):
-        self.assertEqual((answer["state"], answer["reason"]), ("unknown", "incomplete"))
+    def assert_incomplete(self, answer, reason="incomplete"):
+        self.assertEqual((answer["state"], answer["reason"]), ("unknown", reason))
         for name in LISTS:
             self.assertEqual(answer[name], [])
 
@@ -412,7 +412,7 @@ class Trust(unittest.TestCase):
         def change(tool, args, body):   # the server shows such bytes as U+FFFD
             if tool == "read" and "max_lines" in args:
                 body["text"] = body["text"].replace("title:", "title\ufffd", 1)
-        self.assert_incomplete(ask(self.case, Changed(change)))
+        self.assert_incomplete(ask(self.case, Changed(change)), "damaged_text")
 
     def test_another_note_seen_to_have_changed_is_refused(self):
         def change(tool, args, body):   # a change to it replaces a line that is no part of the answer
