@@ -200,10 +200,11 @@ that line carries its own later `@effective` end date.
 - **Text that is not UTF-8.** The server gives U+FFFD (`�`) for such bytes, and finds notes by names
   with it. So if anything that the client reads for a question has that character, the answer is
   `unknown`: a path, pointer or citation, the author in a stamp, and also the words of a line or any
-  other text. So it is if a search for your words finds something in a note with such a title. No
-  hit shows the title that matched, so the client asks for all titles that have it. That search also
-  shows other lines with the character, and these alone change nothing. If it is not given all that
-  it asks for, as with more than 1,000 such titles and lines, the answer is `unknown` too. All this
+  other text. So it is if a search finds something in a note with such a title, be it for your words
+  or for a title that the client has to check, and even if the note is then left out. No hit shows
+  the title that matched, so the client asks for all titles that have it. That search also shows
+  other lines with the character, and these alone change nothing. If it is not given all that it
+  asks for, as with more than 1,000 such titles and lines, the answer is `unknown` too. All this
   holds also if somebody typed the character, and even if a finer answer was possible. A word that
   is itself broken by such bytes is not found.
 - A line whose words are edited by hand gets a new id, so older lines that point at it no

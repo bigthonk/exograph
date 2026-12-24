@@ -122,7 +122,7 @@ class Answers(unittest.TestCase):
         self.assertRaises(ca.Moved, ask, case, Changed(less), waits=())
         self.assertGreater(len(cited), len({x[:2] for x in cited}))
 
-    def test_only_a_person_can_endorse(self):
+    def test_only_a_human_can_endorse(self):
         endorsed = ask(CASES["endorsed-inference"])["current"][0]
         self.assertEqual(endorsed["provenance"], "inferred")
         self.assertEqual(endorsed["endorsed_by"], [

@@ -34,7 +34,7 @@ class Line:
 
     def __init__(self, category, words, provenance, kind, start, end, targets, dated=True, stale=False, note="n.md"):
         self.note = note
-        self.category, self.provenance, self.kind, self.dated = category, provenance, kind, dated or bool(end)
+        self.category, self.provenance, self.kind, self.dated = category, provenance, kind, dated or stale or bool(end)
         self.start, self.end, self.targets, self.words = start, end, targets, words
         span = "@effective[%s,%s) " % (start, end) if end else ""
         if stale:
@@ -2505,7 +2505,8 @@ class Properties(unittest.TestCase):
         last = ca.MAX_PAGES
         for at, pages, odd, reason in ((1, 3, {}, "damaged_text"), (2, 3, {}, "damaged_text"), (3, 3, {}, "damaged_text"), (last, last, {}, "damaged_text"),
                                        (1, last + 1, {}, "incomplete"), (last + 1, last + 1, {}, "incomplete"), (1, 1, {"cut": True}, "incomplete"),
-                                       (1, 2, {"partial": True}, "incomplete"), (2, 2, {"unindexed": 1}, "incomplete"), (1, 1, None, "")):
+                                       (2, 2, {"cut": True}, "incomplete"), (2, 3, {"partial": [{"vault": "org", "note": "big.md"}]}, "incomplete"),
+                                       (2, 2, {"unindexed": {"notes": True}}, "incomplete"), (1, 1, None, "")):
             class Listed(Linked):
                 def call(self, tool, args):
                     if args.get("query") != "\ufffd":
@@ -2515,7 +2516,7 @@ class Properties(unittest.TestCase):
                     page = int(args.get("cursor", "page 1").split()[1])
                     body = super().call(tool, {k: v for k, v in args.items() if k != "cursor"})[1]
                     other = {"loc": {"vault": "org", "note": "other%d.md" % page, "checksum": "sha256:" + "0" * 64}}
-                    return True, {**body, **odd, "hits": [other] + body["hits"] * (page == at), "more": page < pages,
+                    return True, {**body, **(odd if page == at else {}), "hits": [other] + body["hits"] * (page == at), "more": page < pages,
                                   **({"cursor": "page %d" % (page + 1)} if page < pages else {})}
             for title, project in (("apple\ufffd", None), ("apple", None), ("apple", "e.md")):
                 def answer():
@@ -2530,20 +2531,34 @@ class Properties(unittest.TestCase):
     def test_no_search_uses_a_note_with_a_damaged_title(self):
         """Also one that finds other notes than the project asked for, as a path is a pattern."""
         guess = Line("fact", "apple nine", "inferred", "ai", "2026-12-01", None, [], note="a*.md")
-        seal = Line("endorsed", "pineapple", "stated", "human", "2026-12-02", None, [guess], note="ab.md")
+        seal = pointing(Line("endorsed", "pineapple", "stated", "human", "2026-12-02", None, [], note="ab.md"), "a*", guess)
 
-        class Pattern(Model):
+        class Pattern(Linked):
+            cut = {}
+
             def search(self, args):
-                return super().search({k: v for k, v in args.items() if k != "path"})
+                body = super().search({k: v for k, v in args.items() if k != "path"})
+                return body if args["query"] == "\ufffd" else {**body, **self.cut}
         for title, reason in (("apple\ufffd", "damaged_text"), ("apple", None)):
-            Pattern.titles = {"a*.md": "North", "ab.md": title}
-            self.assertEqual(ca.current_answer(Pattern([guess, seal]), "apple", ON, project="a*.md", waits=(), settle=0)["reason"], reason)
-            for call in (lambda x: x.search("apple", {}), lambda x: x.in_title({**x.client.loc(seal)}, "apple")):
-                reader = ca.Reader(Pattern([guess, seal]))
+            titles = {"a*.md": "North", "ab.md": title}
+            for cut in ({}, {"cut": True}):   # what is left of an answer cut short still names the note
+                model = Pattern([guess, seal], titles)
+                model.cut = cut
+                self.assertEqual(ca.current_answer(model, "apple", ON, project="a*.md", waits=(), settle=0)["reason"],
+                                 reason or ("incomplete" if cut else None))
+            for call in (lambda x: x.search("apple", {}), lambda x: x.in_title(x.client.loc(seal), "apple")):
+                reader = ca.Reader(Pattern([guess, seal], titles))
                 if reason:
                     self.assertRaises(ca.DamagedText, call, reader)
                 else:
                     self.assertTrue(call(reader))
+
+    def test_the_model_dates_a_line_by_its_span(self):
+        """Also if no date stands behind it (contract 4.2)."""
+        for end, stale in (("2026-12-05", False), (None, True), ("2026-12-05", True), (None, False)):
+            line = Line("fact", "apple", "stated", "ai", "2026-12-01", end, [], dated=False, stale=stale)
+            want = {"from": "2026-12-01", **({"to": end} if end else {})} if end or stale else None
+            self.assertEqual(Model([line]).valid(line, 1), want, line.text)
 
     def test_a_damaged_row_of_a_source_is_not_its_title(self):
         """A hit in the text of a source has no line id, and one for a title has no line."""

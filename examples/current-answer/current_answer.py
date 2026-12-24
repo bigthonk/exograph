@@ -538,6 +538,9 @@ class Reader:
             items += [] if cut_short(body) else body.get(field) or []
             if tool == "search":
                 self.vaults = body.get("vaults")
+                found = {note_of(loc) for hit in body.get("hits") or [] for loc in locations(hit.get("loc"))}
+                if self.strict and found and found & self.damaged_titles(args.get("vault")):
+                    raise DamagedText(args["query"])
             if cut_short(body) or body.get("partial") or body.get("unindexed"):
                 return items, False
             if not body["more"]:
@@ -554,8 +557,6 @@ class Reader:
             args["as_of"] = on
         hits, whole = self.pages("search", args, "hits")
         self.full |= not whole
-        if self.strict and hits and self.damaged_titles(where.get("vault")) & {note_of(hit["loc"]) for hit in hits}:
-            raise DamagedText(query)
         for hit in hits:
             if "line_id" in hit["loc"]:
                 key, line = key_of(hit["loc"]), hit["line"]
@@ -942,7 +943,7 @@ class Reader:
         if key not in self.words_in_titles:
             hits = self.search(word, {"vault": [loc["vault"]], "path": within(loc)})
             self.words_in_titles[key] = any(
-                note_of(h["loc"]) == key[0] and "line_id" not in h["loc"] and "matched" not in h for h in hits)
+                note_of(h["loc"]) == key[0] and "lines" not in h["loc"] and "matched" not in h for h in hits)
             if not self.words_in_titles[key]:   # the index can miss a part of a word
                 title = self.written_title(loc)
                 self.full |= title is None or all(fold(w) in fold(title) for w in words_of(word))
