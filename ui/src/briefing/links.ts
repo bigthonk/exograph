@@ -1,6 +1,7 @@
 // The ways on from an item of the briefing. Each address carries the vault, the note and
 // the line, so the view it opens shows that line without a search.
 
+import { NO_CODE } from '../atlas/code/place';
 import { atlasSearch } from '../atlas/url';
 import { inspectHref } from '../provenance';
 import type { Item } from './digest';
@@ -18,6 +19,7 @@ export function atlasHref(item: Pick<Item, 'vault' | 'note' | 'line'>): string {
     source: null,
     asOf: null,
     live: false,
+    ...NO_CODE,
   })}`;
 }
 

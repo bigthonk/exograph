@@ -14,6 +14,7 @@ import type {
 } from '../../api/generated';
 import { holdsOn } from '../../provenance';
 import { noteKey } from '../layout';
+import { STATUS } from '../../test/fixtures';
 
 export interface FakeLine {
   text: string;
@@ -223,6 +224,8 @@ export class FakeMemory {
         ...(more ? { cursor: String(start + limit) } : {}),
       };
     }
+    // The page lists the repositories beside the map.
+    if (tool === 'status') return STATUS;
     throw new Error(`no answer for ${tool}`);
   }
 
