@@ -505,6 +505,11 @@
     },
     {
       "file": "why-panel.e2e.ts",
+      "title": "the Why panel › an edit before the panel follows the keys is of the line they marked",
+      "areas": ["keyboard", "editing"]
+    },
+    {
+      "file": "why-panel.e2e.ts",
       "title": "the Why panel › passes axe beside the note and in the drawer, light, and Tab reaches every part",
       "areas": ["accessibility", "keyboard"]
     },
