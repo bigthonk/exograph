@@ -44,6 +44,7 @@ import { readStored, writeStored } from '../theme/storage';
 import { useTheme } from '../theme/theme-context';
 import type { ThemePreference } from '../theme/theme-context';
 import { FEATURES } from './features';
+import { offerLocalToken } from './local-tab';
 import { useReadySession, useSession } from './session-context';
 import { useViewHref } from './useViewHref';
 
@@ -341,6 +342,16 @@ function useStoredSwitch(key: string): [boolean, (on: boolean) => void] {
 }
 
 export function Shell() {
+  const { mode } = useReadySession();
+  useEffect(() => {
+    if (mode !== 'local') return;
+    document.addEventListener('click', offerLocalToken);
+    document.addEventListener('auxclick', offerLocalToken);
+    return () => {
+      document.removeEventListener('click', offerLocalToken);
+      document.removeEventListener('auxclick', offerLocalToken);
+    };
+  }, [mode]);
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const { setPreference } = useTheme();

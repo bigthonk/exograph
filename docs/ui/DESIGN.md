@@ -43,8 +43,19 @@ the address bar with `history.replaceState`. The local token is 32 random
 bytes, valid for the life of the process, compared in constant time, and
 subject to the same `401` and `429` rules as a hosted credential. "One
 time" means the link is printed once; reloads of the same tab keep
-working from session storage. Hosted mode asks for the credential token.
-The token is sent only as `Authorization: Bearer`. It is never written to
+working from session storage.
+
+In local mode, Ctrl-click, Command-click and middle-click on a navigation
+link, such as a note result or a sidebar view, let the new tab request the
+local token once. A random fragment names a same-origin `BroadcastChannel`
+for up to ten seconds. The first tab to ask gets the token on its own
+reply channel. The new tab strips the fragment before rendering.
+The browser opens the link normally, without copying session storage from
+other origins. If the exchange fails or the browser opens a tab from its
+context menu, the person can paste the printed link. Hosted mode asks for
+the credential token in each new tab.
+
+The token goes to the server only as `Authorization: Bearer`. It is never written to
 `localStorage`, a cookie, or a query string.
 
 A hosted credential whose chain is not a single person may sign in and
@@ -1468,9 +1479,9 @@ and "Failing since" with the time in the reader's zone. "Not checked
 yet" is only a ref with a `null` lag and no `sync_error`.
 
 Sign-in: the product mark, one heading, one paragraph, a token field, and
-Sign in. Local mode tells the person to open the link `exograph ui`
-printed. Hosted mode asks for the credential token. A rejected token says
-so and keeps the field.
+Sign in. The field accepts the whole link `exograph ui` printed for this
+origin or a credential token. Signing in keeps the requested page. If
+the server rejects the token, the form shows an error and an empty field.
 
 Starting: the mark and "Opening the inspector".
 
@@ -1918,7 +1929,8 @@ Searched:
 +--------------------------------------+
 | Exograph                             |
 | Sign in to the inspector             |
-| Open the link exograph ui printed,   |
+| Each tab has its own sign-in. Paste  |
+| the whole link exograph ui printed,  |
 | or paste your credential token.      |
 | Token  [                          ]  |
 |                        [ Sign in ]   |

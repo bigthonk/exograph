@@ -1,6 +1,7 @@
 // Issue 34: "Single binary (`exograph ui`) launches and serves the full UI with zero
 // external runtime dependencies." Design spec sections 1, 12 and 14.
 
+import { issue, startHosted } from './support/exograph.ts';
 import { expect, open, test } from './support/test.ts';
 
 test.describe('the single binary', () => {
@@ -54,11 +55,129 @@ test.describe('the single binary', () => {
     page,
     world,
   }) => {
-    await page.goto(`${world.alice.origin}/atlas`);
+    const requested = `${world.alice.origin}/atlas?vault=org`;
+    await page.goto(requested);
     await expect(page.getByRole('textbox')).toBeVisible();
     await expect(page.getByRole('tree')).toHaveCount(0);
     const refused = await page.request.get(`${world.alice.origin}/api/session`);
     expect(refused.status()).toBe(401);
+    await expect(page.getByText(/Each tab has its own sign-in/)).toBeVisible();
+    await page.getByLabel('Token').fill(world.alice.link());
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('tree', { name: 'Vaults you can read' })).toBeVisible();
+    await expect(page).toHaveURL(requested);
+  });
+
+  test('links open signed in only on the local server', async ({ page, world, mode }) => {
+    await open(page, world.alice, '/search?q=Kestrelquill');
+    // Observe the destination before the app can remove a token from its address.
+    type NewTab = typeof window & { initial: { href: string; hasOpener: boolean } };
+    await page.context().addInitScript(() => {
+      (window as NewTab).initial = { href: location.href, hasOpener: window.opener !== null };
+    });
+    const hit = page.getByRole('link', { name: /Vendor shortlist|vendor-shortlist/ }).first();
+    const status = page
+      .getByRole('navigation', { name: 'Views' })
+      .getByRole('link', { name: 'Status' });
+    for (const [link, heading] of [
+      [hit, 'Inspector'],
+      [status, 'Status'],
+    ] as const) {
+      const href = await link.evaluate((a: HTMLAnchorElement) => a.href);
+      expect(href).not.toContain(world.alice.token);
+      for (const middle of [false, true]) {
+        const count = page.context().pages().length;
+        const opened = page.context().waitForEvent('page');
+        await link.click(middle ? { button: 'middle' } : { modifiers: ['ControlOrMeta'] });
+        const tab = await opened;
+        await expect(
+          tab.getByRole('heading', {
+            level: 1,
+            name: mode === 'local' ? heading : 'Sign in to the inspector',
+            exact: true,
+          }),
+        ).toBeVisible();
+        await expect(tab).toHaveURL(href);
+        const initial = await tab.evaluate(() => (window as NewTab).initial);
+        expect(initial.hasOpener).toBe(false);
+        expect(initial.href).not.toContain(world.alice.token);
+        if (mode === 'local') {
+          expect(initial.href.slice(0, href.length)).toBe(href);
+          expect(initial.href.slice(href.length)).toMatch(/^#exograph-tab=[a-f0-9-]{36}$/);
+        } else {
+          expect(initial.href).toBe(href);
+        }
+        expect(page.context().pages()).toHaveLength(count + 1);
+        await tab.close();
+        if (mode === 'local' && heading === 'Status' && middle) {
+          // Even the temporary address cannot sign another tab in a second time.
+          const replay = await page.context().newPage();
+          await replay.goto(initial.href);
+          await expect(
+            replay.getByRole('heading', { name: 'Sign in to the inspector' }),
+          ).toBeVisible();
+          await expect(replay).toHaveURL(href);
+          // A printed link can arrive while the tab waits for a missing sender.
+          await replay.goto(initial.href);
+          await replay.reload();
+          await expect(replay.getByText('Opening the inspector')).toBeVisible();
+          await replay.evaluate((token) => {
+            location.hash = `token=${token}`;
+          }, world.alice.token);
+          await expect(replay.getByRole('heading', { level: 1, name: 'Status' })).toBeVisible();
+          await expect(replay).toHaveURL(href);
+          await replay.close();
+        }
+      }
+    }
+    await expect(page.getByRole('heading', { level: 1, name: 'Search' })).toBeVisible();
+
+    if (mode === 'local') {
+      // A tab can have visited another origin before opening the local inspector.
+      // Its hosted credential must not follow the local link into another tab.
+      const hosted = await startHosted(world.root);
+      try {
+        await page.goto(`${hosted.origin}/status#token=${issue(world.root, 'person:alice')}`);
+        await expect(page.getByRole('heading', { level: 1, name: 'Status' })).toBeVisible();
+        await open(page, world.alice, '/search');
+        const opened = page.context().waitForEvent('page');
+        await status.click({ button: 'middle' });
+        const tab = await opened;
+        await expect(tab.getByRole('heading', { level: 1, name: 'Status' })).toBeVisible();
+        await tab.goto(`${hosted.origin}/status`);
+        await expect(tab.getByRole('heading', { name: 'Sign in to the inspector' })).toBeVisible();
+        await tab.close();
+      } finally {
+        await hosted.stop();
+      }
+
+      // First disable the channel in a new tab alone. Then try both ways in
+      // which the browser can refuse the source tab access to the API.
+      for (const blocked of ['destination', 'missing', 'denied']) {
+        function disableChannel(denied: boolean) {
+          function BlockedChannel() {
+            throw new DOMException('Channel blocked', 'SecurityError');
+          }
+          Object.defineProperty(window, 'BroadcastChannel', {
+            value: denied ? BlockedChannel : undefined,
+            configurable: true,
+          });
+        }
+        if (blocked === 'destination') await page.context().addInitScript(disableChannel, true);
+        else await page.evaluate(disableChannel, blocked === 'denied');
+        const opened = page.context().waitForEvent('page');
+        await status.click({ modifiers: ['ControlOrMeta'] });
+        const tab = await opened;
+        await tab.getByLabel('Token').fill(world.alice.link());
+        const initial = await tab.evaluate(() => (window as NewTab).initial);
+        expect(initial.href.includes('#exograph-tab=')).toBe(blocked === 'destination');
+        await expect(tab).toHaveURL(`${world.alice.origin}/status`);
+        await tab.getByRole('button', { name: 'Sign in' }).click();
+        await expect(tab.getByRole('heading', { level: 1, name: 'Status' })).toBeVisible();
+        await expect(tab).toHaveURL(`${world.alice.origin}/status`);
+        await tab.close();
+      }
+    }
   });
 
   test('first load: the shell answers the palette chord within 1.5s, the 1,200-note fit view within 3s', async ({

@@ -3,6 +3,7 @@
 
 import { useId, useState, type ReactNode } from 'react';
 
+import { tokenFromInput } from '../api/token';
 import { Button } from '../components/Button';
 import { AlertIcon, LogoMark } from '../components/icons';
 
@@ -23,7 +24,9 @@ export function SignIn({
   rejected: boolean;
   onSignIn: (token: string) => void;
 }) {
-  const [token, setToken] = useState('');
+  const [input, setInput] = useState('');
+  const [invalidLink, setInvalidLink] = useState(false);
+  const showError = invalidLink || rejected;
   const id = useId();
   const alertId = useId();
   return (
@@ -31,26 +34,33 @@ export function SignIn({
       <Mark />
       <h1 className="text-xl text-fg">Sign in to the inspector</h1>
       <p className="mt-2 text-md text-fg-muted">
-        Open the link <code className="text-mono text-fg">exograph ui</code> printed, or paste your
-        credential token.
+        Each tab has its own sign-in. Paste the whole link{' '}
+        <code className="text-mono text-fg">exograph ui</code> printed, or paste your credential
+        token.
       </p>
-      {rejected ? (
+      {showError ? (
         <p
           id={alertId}
           role="alert"
           className="mt-4 flex items-start gap-2 rounded-md border border-warning bg-warning-soft p-3 text-md text-fg"
         >
           <AlertIcon className="mt-1 shrink-0 text-warning" size={16} />
-          <span>
-            That token was not accepted. A link from an earlier run of{' '}
-            <code className="text-mono">exograph ui</code> stops working when that run ends.
-          </span>
+          {invalidLink ? (
+            <span>Paste the sign-in link for this server or your credential token.</span>
+          ) : (
+            <span>
+              That token was not accepted. A link from an earlier run of{' '}
+              <code className="text-mono">exograph ui</code> stops working when that run ends.
+            </span>
+          )}
         </p>
       ) : null}
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (token.trim()) onSignIn(token.trim());
+          const token = tokenFromInput(input);
+          if (token) onSignIn(token);
+          else setInvalidLink(true);
         }}
         className="mt-6 flex flex-col gap-3"
       >
@@ -62,16 +72,17 @@ export function SignIn({
           type="password"
           autoComplete="off"
           spellCheck={false}
-          value={token}
-          aria-invalid={rejected || undefined}
-          aria-describedby={rejected ? alertId : undefined}
+          value={input}
+          aria-invalid={showError || undefined}
+          aria-describedby={showError ? alertId : undefined}
           onChange={(event) => {
-            setToken(event.target.value);
+            setInput(event.target.value);
+            setInvalidLink(false);
           }}
           className="h-9 w-full rounded-md border border-line-control bg-surface px-3 font-mono text-mono text-fg"
         />
         <div className="flex justify-end">
-          <Button type="submit" variant="primary" disabled={!token.trim()}>
+          <Button type="submit" variant="primary" disabled={!input.trim()}>
             Sign in
           </Button>
         </div>
