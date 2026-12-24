@@ -31,6 +31,7 @@ import { ZOOM_STEP, type Camera } from './camera';
 import { CodeView } from './code/CodeView';
 import { FindCode } from './code/FindCode';
 import { NO_CODE, parentOf, placeOf, type CodePlace } from './code/place';
+import { repositoryNames, RepositoryNamesContext } from './code/names';
 import { reefsOf, useRepositories } from './code/repositories';
 import { REPOSITORIES_ID, RepositoryList } from './code/RepositoryList';
 import {
@@ -336,6 +337,10 @@ function LiveAtlas({
   const repositories = useRepositories(codeReady);
   const reefs = useMemo(
     () => reefsOf(overview?.reefs ?? [], repositories.list),
+    [overview, repositories.list],
+  );
+  const names = useMemo(
+    () => repositoryNames([...(overview?.reefs ?? []), ...repositories.list.map((r) => r.id)]),
     [overview, repositories.list],
   );
   // With one vault that holds notes, its folders take the island's place, once its
@@ -1397,7 +1402,7 @@ function LiveAtlas({
     </div>
   );
 
-  return (
+  const page = (
     <Page
       title="Atlas"
       wide
@@ -1593,6 +1598,7 @@ function LiveAtlas({
                   counts={counts}
                   onSelectNote={select}
                   onOpenRepo={openRepository}
+                  repoName={names.of}
                   onFocusVault={(id) => {
                     setFocusId(vaultRowId(id));
                     update({ vault: id, note: null, line: null });
@@ -1792,4 +1798,5 @@ function LiveAtlas({
       </div>
     </Page>
   );
+  return <RepositoryNamesContext value={names}>{page}</RepositoryNamesContext>;
 }

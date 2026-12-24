@@ -7,9 +7,16 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { Link, LinksArgs, NoteLoc, ReadResult, ToolName } from '../api/generated';
+import type {
+  Link,
+  LinksArgs,
+  NoteLoc,
+  ReadResult,
+  StatusResult,
+  ToolName,
+} from '../api/generated';
 import { CHECKSUM, COMMIT, LINES, NOTE_TEXT } from '../provenance/testing';
-import { SESSION } from '../test/fixtures';
+import { SESSION, STATUS } from '../test/fixtures';
 import { MEMORY_CAP } from './data';
 import { answerFromWorld, makeFixtureWorld } from './fixture';
 import { graphClient, quietCanvas, renderApp, type GraphClient } from './test-helpers';
@@ -116,7 +123,7 @@ function links(args: LinksArgs): { more: boolean; edges: Link[] } {
 /** `client` with `read` and `links` answered by their arguments. */
 function withTools(
   client: GraphClient,
-  answers: { read?: ReadResult; links?: typeof links } = {},
+  answers: { read?: ReadResult; links?: typeof links; status?: StatusResult } = {},
 ): GraphClient & { toolCalls: Array<[ToolName, unknown]> } {
   const toolCalls: Array<[ToolName, unknown]> = [];
   return {
@@ -126,6 +133,7 @@ function withTools(
       toolCalls.push([tool, args]);
       if (tool === 'read') return Promise.resolve(answers.read ?? READ);
       if (tool === 'links') return Promise.resolve((answers.links ?? links)(args as LinksArgs));
+      if (tool === 'status' && answers.status) return Promise.resolve(answers.status);
       return Promise.reject(new Error(`no answer for ${tool}`));
     }) as GraphClient['call'],
   };
@@ -535,6 +543,47 @@ describe('a selected note beside the atlas', () => {
     expect(search()['note']).toBe(first.path);
     await user.keyboard('{Escape}');
     expect(search()['note']).toBeUndefined();
+  });
+
+  it('names a repository on this disk by its folder, in what was read and what is anchored', async () => {
+    const local = 'localhost/home/ada/work/payments';
+    const other = 'localhost/home/ada/archive/payments';
+    const anchor = `code://${local}/src/refund.rs#check@${COMMIT}`;
+    const client = withTools(graphClient({ world }), {
+      status: {
+        ...STATUS,
+        repos: [local, other].map((repo) => ({ repo, ref: 'main', lag_seconds: 0 })),
+      },
+      read: {
+        ...READ,
+        lines: (READ.lines ?? []).map((l) => ({
+          ...l,
+          anchors: [{ anchor, line: 8, drift: 'none', basis: 'symbol' }],
+        })),
+      },
+      links: (args) => ({
+        more: false,
+        edges: args.kind?.includes('evidence')
+          ? [
+              {
+                kind: 'evidence',
+                from: at(first.path, 8, args.line_id ?? ''),
+                to: { repo: local, path: 'src/refund.rs', commit: COMMIT },
+                depth: 1,
+              },
+            ]
+          : [],
+      }),
+    });
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`);
+    const short = COMMIT.slice(0, 12);
+    const read = await screen.findByText(`work/payments · src/refund.rs @ ${short}`);
+    expect(read).toHaveAttribute('title', local);
+    const focus = within(await screen.findByRole('region', { name: 'Decision focus' }));
+    const [link] = await focus.findAllByRole('link', {
+      name: `work/payments/src/refund.rs#check@${short}`,
+    });
+    expect(link).toHaveAttribute('title', anchor);
   });
 
   it('opens on the line the address names, and Back returns to the note alone', async () => {

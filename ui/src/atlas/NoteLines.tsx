@@ -3,7 +3,7 @@
 // edges, labelled "Had read", spec 8.1 and 8.3); and the note's `[supersedes]` steps
 // both ways. Selecting a line puts it in the address (`line=`), so Back restores it.
 
-import { useId, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, type KeyboardEvent } from 'react';
 
 import type { ApiError } from '../api/client';
 import { useRetryAfter } from '../api/useRetryAfter';
@@ -17,6 +17,7 @@ import {
   ProvenanceChip,
   replacedCount,
 } from '../provenance';
+import { useRepositoryNames } from './code/names';
 import { decisionText } from './decisionText';
 import type { EvidenceItem, Replacement } from './links';
 
@@ -247,6 +248,9 @@ export function HadRead({
   onRetry: () => void;
 }) {
   const head = useId();
+  const names = useRepositoryNames(
+    useMemo(() => items.flatMap((item) => (item.kind === 'note' ? [] : item.repo)), [items]),
+  );
   return (
     <section aria-labelledby={head} aria-busy={loading || undefined}>
       <h3 id={head} className="mb-2 flex items-center gap-2 text-xs text-fg-subtle uppercase">
@@ -299,10 +303,10 @@ export function HadRead({
                 className="flex items-start gap-2 px-2 py-1 text-sm text-fg"
               >
                 <CodeGlyph className="mt-1 shrink-0 text-edge-anchor" />
-                <span className="min-w-0 font-mono text-mono break-all">
+                <span title={item.repo} className="min-w-0 font-mono text-mono break-all">
                   {item.kind === 'code'
-                    ? `${item.repo} · ${item.path}${item.lines ? `:${String(item.lines[0])}-${String(item.lines[1])}` : ''} @ ${shortCommit(item.commit)}`
-                    : `${item.repo} @ ${shortCommit(item.commit)}`}
+                    ? `${names.of(item.repo)} · ${item.path}${item.lines ? `:${String(item.lines[0])}-${String(item.lines[1])}` : ''} @ ${shortCommit(item.commit)}`
+                    : `${names.of(item.repo)} @ ${shortCommit(item.commit)}`}
                 </span>
               </li>
             ),

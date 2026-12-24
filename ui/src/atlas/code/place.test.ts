@@ -57,8 +57,8 @@ describe('a place in the code', () => {
       at('src'),
       at(null),
     ]);
-    expect(crumbsOf(symbol).map((c) => c.text)).toEqual([
-      'larkspur/tidepool',
+    expect(crumbsOf(symbol, 'the shop').map((c) => c.text)).toEqual([
+      'the shop',
       'src',
       'pricing',
       'discount.rs',

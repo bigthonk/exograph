@@ -318,6 +318,11 @@
     },
     {
       "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › is called by its folder when it has no remote, with its whole path on request",
+      "areas": ["graph", "search", "accessibility"]
+    },
+    {
+      "file": "repositories.e2e.ts",
       "title": "exploring a repository on the Atlas › shows a person only the linked notes of vaults they read, and counts no other",
       "areas": ["access", "graph"]
     },
