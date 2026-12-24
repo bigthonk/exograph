@@ -37,7 +37,10 @@ prompt, tools, versions, questions, the code of this folder and the inputs run.p
 (org.json, settings.json, all of the workspace, and what an adapter names) are the same;
 otherwise the run is refused before it asks anything.
 A system that does not start costs nothing: its questions are recorded as `harness_error`,
-unless its file holds answers, which such rows never join or replace.
+unless its file holds answers, which are then left as they are. No `harness_error` takes the
+place of a saved answer: the answer stays, what the attempt used goes to `unfinished`, and
+the run exits with 1. When the answer is of another configuration, so that it cannot stand
+beside the new rows, <system>.json stays as it was and the question is left for --resume.
 
 Besides the rows, a result file holds what the run was: the model and effort, the system
 prompt, the tools as the first question's agent was given them, and what the adapter says
@@ -106,6 +109,13 @@ def failed(e):
     """The row of a question the harness could not finish: kept, and scored as a miss."""
     return {"text": "", "stop": agent.failure(e), "turns": 0, "tool_calls": 0, "input_tokens": 0, "cached_tokens": 0,
             "cache_write_tokens": 0, "output_tokens": 0, "calls": [], "seconds": 0}
+
+
+def answered(result):
+    """The rows of a result file that a failure of the harness may not replace, by question:
+    the answers, and failures that cost something."""
+    return {x["id"]: x for x in result["rows"]
+            if not (x.get("stop") or "").startswith("harness_error") or x.get("input_tokens") or x.get("lost_usd")}
 
 
 def write(path, result):
@@ -279,7 +289,7 @@ def go(a, run_dir, names, price):
 
     if any(not hasattr(SYSTEMS[n], "answer") for n in names):
         agent._key()  # a missing key is found before the first question, not in each of them
-    seen, jobs, broken = inputs(cfg["run_dir"], cfg["workspace"]), [], {}
+    seen, jobs, broken, kept = inputs(cfg["run_dir"], cfg["workspace"]), [], {}, {}
     for name in names:
         path, partial = paths[name], paths[name] + ".partial"
         old = first = None
@@ -304,14 +314,25 @@ def go(a, run_dir, names, price):
                 sys.exit("%s: the rows of %s come from another configuration (%s); run the whole set, or use another run directory" % (
                     name, partial if a.resume else path, ", ".join(other)))
             about.update({k: old[k] for k in ("setup", "when", "unfinished") if k in old})
+        # The answers that are there: `same` may stand beside the rows of this run, `others` may not.
+        same, others, spent = answered(old) if old else {}, set(), []
+        if os.path.exists(path):
+            with open(path) as f:
+                saved = json.load(f)
+            if all(saved.get(k) == about[k] for k in SAME):
+                same, spent = dict(answered(saved), **same), saved.get("unfinished", [])
+            else:
+                others = set(answered(saved)) - set(same)
+        kept[name] = same, others, spent  # and what unfinished attempts had used
         jobs.append((name, about, old["rows"] if old else [], [q for q in every if q["id"] in old["left"]] if a.resume else questions))
     if jobs:  # so that --resume knows what was asked for, also of a system not reached
         start(os.path.join(run_dir, "results"), {name: dict(about, left=[q["id"] for q in todo], rows=before) for name, about, before, todo in jobs})
 
-    budget, halted = agent.Budget(price, a.max_usd), False
+    budget, halted, spoiled = agent.Budget(price, a.max_usd), False, False
     for name, about, before, todo in jobs:
         path, partial = paths[name], paths[name] + ".partial"
-        rows, merged = [], before
+        rows, stored, merged, again = [], {}, before, []
+        same, others, spent = kept[name]
         for at, q in enumerate(todo):
             system = None
             who = q["as"] + (" (an AI agent acting for the user \"%s\")" % q["for"] if q.get("for") else "")
@@ -327,7 +348,7 @@ def go(a, run_dir, names, price):
                     halted = True
                     if getattr(e, "out", None) and (e.out["turns"] or e.out["lost_requests"]):
                         about.setdefault("unfinished", []).append(dict(e.out, id=q["id"]))
-                    write(partial, dict(about, left=[x["id"] for x in todo[at:]], rows=merged))
+                    write(partial, dict(about, left=again + [x["id"] for x in todo[at:]], rows=merged))
                     print("%s: stopped at %s: %s; go on with --resume" % (name, q["id"], str(e) or "interrupted"), flush=True)
                     break
                 except Exception as e:
@@ -337,17 +358,30 @@ def go(a, run_dir, names, price):
                 exact, overlap = score.score(q, given)
                 rows.append(dict(r, id=q["id"], **{"class": q["class"], "as": q["as"], "for": q.get("for"), "want": q["answer"],
                                                    "given": given, "exact": exact, "overlap": round(overlap, 3)}))
-                done = set(x["id"] for x in rows)
+                stored[q["id"]] = rows[-1]
+                stays = (r["stop"] or "").startswith("harness_error") and (q["id"] in same or q["id"] in others)
+                if stays:
+                    spoiled = True
+                    unfinished = about.setdefault("unfinished", [])
+                    unfinished.extend([x for x in spent if x["id"] == q["id"] and x not in unfinished])
+                    unfinished.append(dict(r, id=q["id"]))
+                    if q["id"] in same:
+                        stored[q["id"]] = same[q["id"]]
+                    else:
+                        del stored[q["id"]]
+                        again.append(q["id"])
                 order = [q["id"] for q in every]
-                merged = sorted([x for x in before if x["id"] not in done] + rows, key=lambda x: order.index(x["id"]))
+                merged = sorted([x for x in before if x["id"] not in stored] + list(stored.values()), key=lambda x: order.index(x["id"]))
                 about["when"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-                write(partial, dict(about, left=[x["id"] for x in todo[at + 1:]], rows=merged))
+                write(partial, dict(about, left=again + [x["id"] for x in todo[at + 1:]], rows=merged))
             finally:  # after the answer is saved
                 if system is not None:
                     system.close()
             print("%-9s %-4s %-18s exact=%d overlap=%.2f calls=%-2d in=%-7d out=%-5d %5.1fs  %s" % (
                 name, q["id"], q["class"], exact, overlap, r["tool_calls"], r["input_tokens"], r["output_tokens"], r["seconds"],
                 json.dumps(given)[:90]), flush=True)
+            if stays:
+                print("%s: %s failed (%s); its saved answer stays" % (name, q["id"], r["stop"]), flush=True)
             try:
                 agent.interrupts.release()
             except KeyboardInterrupt:
@@ -358,6 +392,10 @@ def go(a, run_dir, names, price):
             print("\n%s, this run:\n%s" % (name, table(rows)), flush=True)
         if halted:
             break
+        if again:
+            print("%s: %s is as it was, since its answer to %s is of another configuration and there is no new one; go on with --resume" % (
+                name, path, ", ".join(again)), flush=True)
+            continue
         write(path, dict(about, rows=merged))
         os.remove(partial)
         rows = merged
@@ -368,7 +406,7 @@ def go(a, run_dir, names, price):
             sum(x["seconds"] for x in rows)), flush=True)
         if subset or a.resume:
             print("%s, every row in %s:\n%s\n" % (name, path, table(rows)), flush=True)
-    return 1 if halted else 0
+    return 1 if halted or spoiled else 0
 
 
 if __name__ == "__main__":

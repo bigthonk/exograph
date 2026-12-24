@@ -991,6 +991,114 @@ class Runs(Fixture):
                 self.assertRaisesRegex(SystemExit, "another configuration", self.go, args, [])
         self.assertEqual(self.result(), whole)
 
+    def rerun(self, args, todo, failing, replies):
+        """run.py over the questions `todo`, with a system that starts for the check but not
+        for the questions `failing`; none of those may reach a model."""
+        real, loop, starts, asked = SYSTEMS["vector"], agent.run, iter([None] + todo), []
+
+        class Vector(real):
+            def __init__(self, user, cfg):
+                if next(starts) in failing:
+                    raise RuntimeError("no server")
+                super().__init__(user, cfg)
+
+        def watched(system, who, question, *more, **named):
+            asked.append(question)
+            return loop(system, who, question, *more, **named)
+        with mock.patch.dict(SYSTEMS, vector=Vector), mock.patch.object(agent, "run", watched):
+            out = self.go(args, replies)
+        self.assertEqual(asked, [q["q"] for q in QUESTIONS if q["id"] in todo and q["id"] not in failing])
+        return out
+
+    def test_a_failure_never_replaces_a_saved_answer(self):
+        self.go(["vector"], self.ALL)
+        first = self.result()
+        cost = lambda r: [(x["id"], x["given"], x["exact"], x["input_tokens"], x["output_tokens"]) for x in r["rows"]]
+        attempt = lambda r: [(x["id"], x["stop"], x["input_tokens"]) for x in r.get("unfinished", [])]
+        # A subset.
+        out = self.rerun(["vector", "q2"], ["q2"], ["q2"], [])
+        self.assertIn("vector: q2 failed (harness_error: no server); its saved answer stays", out)
+        self.assertEqual((self.code, self.result()["rows"]), (1, first["rows"]))
+        self.assertEqual(attempt(self.result()), [("q2", "harness_error: no server", 0)])
+        # The full set again: the others are replaced, the failed one keeps its answer and what it cost.
+        # An earlier attempt at a question that is answered anew goes with its old answer.
+        run.write(os.path.join(self.run_dir, "results", "vector.json"), dict(first, unfinished=[dict(first["rows"][0], id="q1")]))
+        self.rerun(["vector"], ["q1", "q2", "q3"], ["q2"], [say(["other"]), say(["pflag/flag.go"])])
+        got = self.result()
+        self.assertEqual((self.code, got["rows"][0]["given"], got["rows"][1]), (1, ["other"], first["rows"][1]))
+        self.assertEqual(attempt(got), [("q2", "harness_error: no server", 0)])
+        self.assertFalse(os.path.exists(os.path.join(self.run_dir, "results", "vector.json.partial")))
+        # A question without a saved answer is recorded as before.
+        shutil.rmtree(os.path.join(self.run_dir, "results"))
+        self.rerun(["vector"], ["q1", "q2", "q3"], ["q2"], [say(["2027-06-02"]), say(["pflag/flag.go"])])
+        self.assertEqual((self.code, self.result()["rows"][1]["stop"], cost(self.result())[1][1:]), (0, "harness_error: no server", (None, 0, 0, 0)))
+        self.rerun(["vector", "q2"], ["q2"], ["q2"], [])  # and a failure that cost nothing gives way to the next
+        self.assertEqual((self.code, len(self.result()["rows"]), self.result().get("unfinished")), (0, 3, None))
+
+    def test_a_failure_during_resume_never_replaces_a_saved_answer(self):
+        self.go(["vector"], self.ALL)
+        first = self.result()
+        # Of a stopped subset, whose partial file holds the answer.
+        self.go(["vector", "q2", "q3", "--max-usd", "0.01"], [])
+        self.assertEqual(self.result(end=".json.partial")["left"], ["q2", "q3"])
+        self.rerun(["vector", "--resume"], ["q2", "q3"], ["q2", "q3"], [])
+        self.assertEqual((self.code, self.result()["rows"]), (1, first["rows"]))
+        # The same when the partial file is all there is.
+        self.go(["vector", "q2", "--max-usd", "0.01"], [])
+        os.remove(os.path.join(self.run_dir, "results", "vector.json"))
+        self.rerun(["vector", "--resume"], ["q2"], ["q2"], [])
+        self.assertEqual((self.code, self.result()["rows"]), (1, first["rows"]))
+        # Of a stopped full run, whose answers are in the file before it only.
+        self.go(["vector", *self.ONE], [say(["B1"])])
+        self.assertEqual([x["id"] for x in self.result(end=".json.partial")["rows"]], ["q1"])
+        self.rerun(["vector", "--resume"], ["q2", "q3"], ["q2"], [say(["B3"])])
+        got = self.result()
+        self.assertEqual((self.code, [x["given"] for x in got["rows"]], got["rows"][1]), (1, [["B1"], ["NOT_AVAILABLE"], ["B3"]], first["rows"][1]))
+
+    def test_a_failure_leaves_the_file_of_another_configuration_as_it_was(self):
+        self.go(["vector"], self.ALL)
+        path = os.path.join(self.run_dir, "results", "vector.json")
+        run.write(path, dict(self.result(), effort="another"))
+        first = self.result()
+        out = self.rerun(["vector"], ["q1", "q2", "q3"], ["q2"], [say(["B1"]), say(["B3"])])
+        self.assertIn("is as it was", out)
+        self.assertEqual((self.code, self.result()), (1, first))
+        partial = self.result(end=".json.partial")
+        self.assertEqual((partial["left"], [x["given"] for x in partial["rows"]]), (["q2"], [["B1"], ["B3"]]))
+        self.rerun(["vector", "--resume"], ["q2"], ["q2"], [])  # and again
+        self.assertEqual((self.code, self.result(), self.result(end=".json.partial")["left"]), (1, first, ["q2"]))
+        self.go(["vector", "--resume"], [say(["B2"])])
+        self.assertEqual((self.code, [x["given"] for x in self.result()["rows"]]), (0, [["B1"], ["B2"], ["B3"]]))
+
+    def test_a_run_that_stops_after_a_failure_still_has_that_question_left(self):
+        self.go(["vector"], self.ALL)
+        run.write(os.path.join(self.run_dir, "results", "vector.json"), dict(self.result(), effort="another"))
+        self.rerun(["vector", "--max-usd", "0.01"], ["q1", "q2"], ["q1"], [])  # the limit is met at q2
+        self.assertEqual(self.result(end=".json.partial")["left"], ["q1", "q2", "q3"])
+
+    def test_a_question_that_breaks_after_it_was_paid_keeps_both_costs(self):
+        self.go(["vector"], self.ALL)
+        first = self.result()
+        broken = reply("tool_use", {"type": "tool_use", "name": "search", "input": {"query": "x"}})  # no id
+        for args, replies in ((["vector", "q2"], [broken]), (["vector"], [say(["2027-06-02"]), broken, say(["pflag/flag.go"])])):
+            run.write(os.path.join(self.run_dir, "results", "vector.json"), first)
+            self.go(args, replies)
+            got = self.result()
+            self.assertEqual((self.code, got["rows"][1]), (1, first["rows"][1]))
+            self.assertEqual([(x["id"], x["input_tokens"]) for x in got["unfinished"]], [("q2", 1100)])
+        # What earlier attempts had used stays with the answer too, once each, however it is run again.
+        for args, replies in ((["vector", "q2"], []), (["vector"], [say(["2027-06-02"]), say(["pflag/flag.go"])])):
+            self.rerun(args, ["q2"] if len(args) > 1 else ["q1", "q2", "q3"], ["q2"], replies)
+            got = self.result()
+            self.assertEqual((self.code, got["rows"][1]), (1, first["rows"][1]))
+            self.assertEqual([x["input_tokens"] for x in got["unfinished"] if x["id"] == "q2"], [1100] + [0] * (len(got["unfinished"]) - 1))
+        # A failure that was paid for is not dropped for one that was not.
+        shutil.rmtree(os.path.join(self.run_dir, "results"))
+        self.go(["vector", "q2"], [broken])
+        paid = self.result()["rows"]
+        self.rerun(["vector", "q2"], ["q2"], ["q2"], [])
+        self.assertEqual((self.code, paid[0]["input_tokens"], self.result()["rows"]), (1, 1100, paid))
+
     def test_a_limit_needs_a_price(self):
         with mock.patch.object(agent, "MODEL", "a-model-without-a-price"), self.assertRaises(SystemExit):
             self.go(["vector", "--max-usd", "1"], [])
