@@ -97,7 +97,7 @@ async function instructions(site, mode) {
       });
     }
     await expect('a button after each command that copies it as printed', async () => {
-      const commands = await section.locator('pre').count();
+      const commands = await section.locator('pre:visible').count();
       const buttons = await section.getByRole('button', { name: /^copy/i }).all();
       if (buttons.length !== commands) return `${buttons.length} buttons for ${commands} commands`;
       for (const button of buttons) {

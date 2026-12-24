@@ -16,7 +16,7 @@ const parts = ['crawl', 'redirects', 'sections', 'pages', 'journeys', 'others'];
 export async function run({ base, online = false, extra, options = {}, only = parts }) {
   let tools;
   try {
-    tools = await launch();
+    tools = await launch(base);
   } catch (error) {
     throw new Unable(
       `Chromium did not start. In ui/, run npm ci, then npx playwright install ` +

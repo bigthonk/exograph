@@ -271,6 +271,32 @@ const defects = {
     [['demo/index.html', '</head>', '<style>#before { outline: none }</style></head>']],
     [['keyboard', '/demo/', /^no visible focus on "Before correction"$/]],
   ],
+  'a transparent outline, in a section that is always light': [
+    'pages',
+    [
+      [
+        'demo/index.html',
+        '</head>',
+        `<style>
+main { background: #f2f2f2; color: #101010 }
+main :focus-visible { outline-color: #101010 }
+main #before:focus-visible { outline-color: transparent }
+</style></head>`,
+      ],
+    ],
+    [['keyboard', '/demo/', /^no visible focus on "Before correction"$/]],
+  ],
+  'an outline that is there with or without the focus': [
+    'pages',
+    [
+      [
+        'demo/index.html',
+        '</head>',
+        '<style>#before { outline: 3px solid var(--ink) }</style></head>',
+      ],
+    ],
+    [['keyboard', '/demo/', /^no visible focus on "Before correction"$/]],
+  ],
   'a focus nobody can see in light mode': [
     'pages',
     [
@@ -683,6 +709,7 @@ test('no link or redirect reaches a server on the reader’s own machine or netw
   assert.equal(hits, 0);
   for (const url of [
     'http://localhost:8080/',
+    'http://localhost./',
     'http://vault.localhost/',
     'http://10.0.0.7/',
     'http://[::1]/',
@@ -697,8 +724,14 @@ test('no link or redirect reaches a server on the reader’s own machine or netw
   assert.equal(isPrivate('https://github.com/'), false);
 });
 
-test('a page that a redirect takes to another site is told', async (t) => {
-  const elsewhere = await server(t, (request, response) => response.end());
+test('a redirect of the site to another host is told, and goes nowhere', async (t) => {
+  let hits = 0;
+  const other = await server(t, (request, response) => {
+    hits += 1;
+    response.end();
+  });
+  // The same machine by another name.
+  const elsewhere = other.replace('127.0.0.1', 'localhost');
   const site = await server(t, (request, response) => {
     if (request.url === '/away') return response.writeHead(302, { location: elsewhere }).end();
     response.writeHead(200, { 'content-type': 'text/html' }).end('<img src="/away" alt="">');
@@ -706,6 +739,7 @@ test('a page that a redirect takes to another site is told', async (t) => {
   const report = await run({ base: site, options: { pause: 0 }, only: ['crawl'] });
   const told = failuresOf(report).filter((f) => f.check === 'request');
   assert.deepEqual([...new Set(told.map((f) => f.observed))], [`a redirect to ${elsewhere}`]);
+  assert.equal(hits, 0);
 });
 
 test('a checkout reached through a link is checked all the same', async (t) => {

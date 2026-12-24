@@ -29,9 +29,11 @@ const read = () => {
     // The script that a printed command would download and run. It is looked up, never run.
     // Other printed addresses are examples, such as a server the reader has yet to start.
     commands: all('pre').flatMap((node) =>
-      [...node.textContent.matchAll(/\bcurl\s[^\n|]*?(https?:\/\/[^\s"'|]+)[^\n|]*\|\s*sh\b/g)].map(
-        ([, url]) => url,
-      ),
+      [
+        ...node.textContent.matchAll(
+          /\bcurl\s[^\n|]*?(https?:\/\/[^\s"'|]+)[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b/g,
+        ),
+      ].map(([, url]) => url),
     ),
     canonical: all('link[rel~=canonical]').map((node) => node.href),
     address: meta('og:url'),
@@ -328,7 +330,7 @@ const markStops = () => {
     return [...canvas.getImageData(0, 0, 1, 1).data];
   };
   const luminance = (colour) => {
-    const [r, g, b] = rgba(colour).map((part) => {
+    const [r, g, b] = colour.map((part) => {
       const share = part / 255;
       return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
     });
@@ -344,15 +346,25 @@ const markStops = () => {
     while (behind && rgba(getComputedStyle(behind).backgroundColor)[3] < 128) {
       behind = behind.parentElement;
     }
-    const under = behind ? getComputedStyle(behind).backgroundColor : 'Canvas';
-    const [low, high] = [luminance(under), luminance(outlineColor)].sort((a, b) => a - b);
+    const under = rgba(behind ? getComputedStyle(behind).backgroundColor : 'Canvas');
+    // A transparent outline is as good as none: take the colour it leaves on the page.
+    const line = rgba(outlineColor);
+    const drawn = under.map((part, i) => part + ((line[i] - part) * line[3]) / 255);
+    const [low, high] = [luminance(under), luminance(drawn)].sort((a, b) => a - b);
     return (high + 0.05) / (low + 0.05) >= 3;
   };
   const style = (node) => {
     const s = getComputedStyle(node);
     // A skip link shows its focus by coming in from above the page.
     const away = node.getBoundingClientRect().bottom + scrollY <= 0;
-    return [away, s.boxShadow, s.backgroundColor, s.borderColor, s.textDecorationLine].join();
+    return [
+      away,
+      outlined(node),
+      s.boxShadow,
+      s.backgroundColor,
+      s.borderColor,
+      s.textDecorationLine,
+    ].join();
   };
   const selector = 'a[href], area[href], button, input, select, textarea, summary, [tabindex]';
   const stops = [...document.querySelectorAll(selector)].filter(
@@ -375,8 +387,7 @@ const markStops = () => {
       const index = stops.indexOf(node);
       if (index < 0) return {};
       this.left.delete(node);
-      if (!outlined(node) && style(node) === before[index])
-        return { problem: `no visible focus on "${name(node)}"` };
+      if (style(node) === before[index]) return { problem: `no visible focus on "${name(node)}"` };
       const { top, bottom, left, right } = node.getBoundingClientRect();
       if (bottom <= 0 || top >= innerHeight || right <= 0 || left >= innerWidth) {
         return { problem: `the focus is outside the window on "${name(node)}"` };

@@ -12,12 +12,17 @@ export const modes = [
   { name: 'desktop, dark', options: { ...desktop, colorScheme: 'dark' }, keyboard: true },
 ];
 
-/** Playwright and axe as ui/ pins them, so that the repository has one copy to update. */
-export async function launch() {
+/**
+ * Playwright and axe as ui/ pins them, so that the repository has one copy to update.
+ * The browser finds no host but that of `base`, wherever a redirect of the site leads.
+ */
+export async function launch(base) {
   const require = createRequire(new URL('../../ui/package.json', import.meta.url));
   const { chromium } = require('@playwright/test');
   const { default: Axe } = require('@axe-core/playwright');
-  return { browser: await chromium.launch(), Axe };
+  const rules = `MAP * ~NOTFOUND, EXCLUDE ${new URL(base).hostname}`;
+  const browser = await chromium.launch({ args: [`--host-resolver-rules=${rules}`] });
+  return { browser, Axe };
 }
 
 const firstLine = (error) => String(error.message ?? error).split('\n')[0];
@@ -70,7 +75,8 @@ export async function visit(site, mode, check, url, use) {
     return socket.close();
   });
   page.on('request', (request) => {
-    // The stops above do not see where a redirect of the site leads.
+    // The stops above do not see where a redirect of the site leads. The browser finds no
+    // other host (see launch), so it remains to tell.
     if (!request.redirectedFrom() || new URL(request.url()).origin === origin) return;
     fail('request', allowed, `a redirect to ${request.url()}`);
   });
@@ -81,6 +87,7 @@ export async function visit(site, mode, check, url, use) {
   });
   page.on('requestfailed', (request) => {
     // Leaving a page cuts off what it was still loading. A stopped request is told above.
+    if (new URL(request.url()).origin !== origin) return;
     const reason = request.failure()?.errorText;
     if (reason === 'net::ERR_ABORTED' || reason === 'net::ERR_BLOCKED_BY_CLIENT') return;
     fail('request', 'every file of the page', `${reason} for ${request.url()}`);

@@ -57,15 +57,16 @@ Check the export before it is published, then the live site once the new version
   too. On a live site `http` must lead to `https`. On `https://exograph.ai/` the `www`
   name and the former address must lead there as well.
 
-It only reads. A page's request to another host, or one that would write, is stopped and
-reported. Links to an address on the reader's own machine or network are not read, so the
+It only reads. A page's request to another site, or one that would write, is stopped and
+reported, and the browser finds no host but the one under test. Links to an address on the reader's own machine or network are not read, so the
 check does not go near an Exograph there. Printed commands are never run. For a
 `curl … | sh` the check only asks whether the script is there.
 
 Links to other sites are read without a browser. `UNVERIFIED` marks one that nobody could
 judge: it asked for a login, limited the rate, failed on its side or did not answer after
-three tries, or its section was not found on a site other than GitHub. That is not a
-failure. A missing page, an unknown host or a heading missing from a file on GitHub is.
+three tries, it is on the reader's own network, or its section was not found. That is not
+a failure. A missing page, an unknown host, or a heading missing from a Markdown file on
+GitHub is.
 
 ## Known defects
 

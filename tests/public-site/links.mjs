@@ -8,10 +8,10 @@ const former = 'https://bigthonk.github.io/exograph/';
 
 /** Whether a host can only be the reader's own machine or network, by its name. */
 export function isPrivate(url) {
-  const { hostname } = new URL(url);
+  const hostname = new URL(url).hostname.replace(/\.$/, '');
   // An address written in numbers is not one the public site has a reason to name.
   if (/^[\d.]+$/.test(hostname) || hostname.startsWith('[')) return true;
-  return !hostname.includes('.') || /\.(localhost|local|internal|lan)\.?$/.test(hostname);
+  return !hostname.includes('.') || /\.(localhost|local|internal|lan)$/.test(hostname);
 }
 
 /** Follows redirects by hand, so that none can lead to a server on this machine. */
@@ -59,7 +59,7 @@ export async function look(url, options) {
 }
 
 // Only these say that the destination itself is wrong. A timeout or a reset says nothing.
-const gone = /^(it redirects .*|ENOTFOUND|ECONNREFUSED|ERR_TLS_.*|.*CERT.*|.*SIGNATURE.*)$/;
+const gone = /^(it redirects to .*|ENOTFOUND|ECONNREFUSED|ERR_TLS_.*|.*CERT.*|.*SIGNATURE.*)$/;
 const refused = new Set([401, 403, 407, 429, 451, 999]);
 const login = /\/(login|log-in|signin|sign-in|sign_in|sessions\/new)(\/|$)/i;
 
