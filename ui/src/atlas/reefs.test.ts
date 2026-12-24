@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fitBounds, worldToScreen, type Camera } from './camera';
 import { AtlasEngine, type EngineInputs } from './engine';
+import { layoutGroups } from './layout';
 import { planFrame, type FrameState, type Label } from './lod';
 import { NO_FILTERS, buildScene, buildWorld, hitReef } from './model';
 import { quietCanvas } from './test-helpers';
@@ -64,6 +65,53 @@ describe('the places of the repositories', () => {
       expect(a.y - a.r).toBeGreaterThanOrEqual(world.bounds.minY);
       expect(a.y + a.r).toBeLessThanOrEqual(world.bounds.maxY);
     }
+  });
+
+  // One vault that holds notes is drawn as its folders (issue 564).
+  const folders = (...notes: number[]) =>
+    notes.map((n, i) => ({ path: `folder-${String(i)}`, notes: n }));
+  const grouped = (count: number, sizes: number[], tall = false) =>
+    layoutGroups([{ id: 'org', notes: 1 }], 'org', folders(...sizes), names(count), tall);
+  it.each([
+    [1, [3], false],
+    [8, [40, 157, 12, 90], false],
+    [48, [2000, 2000, 2000], false],
+    [48, [2000, 5, 1, 900], false],
+    [2, [40, 157, 12, 90], true],
+    [48, [40, 157, 12, 90], true],
+    [48, [2000, 2000, 2000], true],
+  ])('are apart and clear of the groups of one vault: %i, %j, tall %s', (count, sizes, tall) => {
+    const world = grouped(count, sizes, tall);
+    expect(world.reefs).toHaveLength(count);
+    for (const [i, a] of world.reefs.entries()) {
+      for (const b of world.reefs.slice(i + 1)) {
+        expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r);
+      }
+      for (const group of world.groups ?? []) {
+        expect(Math.hypot(a.x - group.cx, a.y - group.cy)).toBeGreaterThan(a.r + group.r);
+      }
+      expect(a.x - a.r).toBeGreaterThanOrEqual(world.bounds.minX);
+      expect(a.x + a.r).toBeLessThanOrEqual(world.bounds.maxX);
+      expect(a.y - a.r).toBeGreaterThanOrEqual(world.bounds.minY);
+      expect(a.y + a.r).toBeLessThanOrEqual(world.bounds.maxY);
+    }
+  });
+
+  it.each([1, 2, 12, 48])('have names that cover no name or count of a group: %i', (count) => {
+    // A phone, where the names have least room, from the fit view inwards.
+    const phone = { width: 356, height: 316 };
+    const scene = buildScene(grouped(count, [40, 157, 12, 90, 30], true), []);
+    const fit = fitBounds(scene.world.bounds, phone);
+    let names = 0;
+    for (const zoom of [1, 1.3, 1.7, 2.2]) {
+      const drawn = planFrame(scene, { ...fit, zoom: fit.zoom * zoom }, phone, state());
+      const labels = drawn.reefs.flatMap((r) => (r.label ? [r.label] : []));
+      const texts = drawn.groups.flatMap((g) => [g.name, g.count]).filter((l) => l !== null);
+      expect(texts.length).toBeGreaterThan(0);
+      for (const a of labels) for (const b of texts) expect(overlap(a, b)).toBe(false);
+      names += labels.length;
+    }
+    expect(names).toBeGreaterThan(0);
   });
 
   it('are there when no vault is', () => {
@@ -158,6 +206,28 @@ describe('a press on the map', () => {
     const at = worldToScreen(fitBounds(world.bounds, viewport), viewport, island.cx, island.cy);
     press(at.x, at.y);
     expect(onOpenRepo).not.toHaveBeenCalled();
+  });
+
+  it('tells a repository from a group, where one vault is drawn as its folders', () => {
+    const folders = [
+      { path: 'a', notes: 40 },
+      { path: 'b', notes: 9 },
+    ];
+    const grouped = layoutGroups([{ id: 'org', notes: 49 }], 'org', folders, names(2));
+    const onFocusFolder = vi.fn();
+    engine.update({ ...inputs, scene: buildScene(grouped, []), onFocusFolder });
+    const [reef] = grouped.reefs;
+    const [group] = grouped.groups ?? [];
+    if (!reef || !group) throw new Error('nothing to press');
+    const camera = fitBounds(grouped.bounds, viewport);
+    const mark = worldToScreen(camera, viewport, reef.x, reef.y);
+    press(mark.x, mark.y);
+    expect(onOpenRepo.mock.calls).toEqual([[reef.repo]]);
+    expect(onFocusFolder).not.toHaveBeenCalled();
+    const land = worldToScreen(camera, viewport, group.cx, group.cy);
+    press(land.x, land.y);
+    expect(onFocusFolder.mock.calls).toEqual([['org', group.path]]);
+    expect(onOpenRepo).toHaveBeenCalledTimes(1);
   });
 
   it('is taken by the nearest mark, within a reach that suits a finger', () => {

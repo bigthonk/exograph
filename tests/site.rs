@@ -356,10 +356,10 @@ fn every_link_leads_somewhere() {
             }
         }
     }
-    assert!(demo > 0, "the page does not link to the demo");
+    assert_eq!(demo, 0, "the standalone demo is unlisted on the homepage");
     assert!(
         root().join("site/demo/index.html").is_file(),
-        "the page links to demo/, and site/demo/index.html is missing"
+        "site/demo/index.html is missing"
     );
 }
 

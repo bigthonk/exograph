@@ -1,13 +1,16 @@
 [package]
 name = "exo_code"
-version = "0.0.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [dependencies]
-exo_git = { path = "../exo_git" }
-exo_graph = { path = "../exo_graph" }
-exo_syntax = { path = "../exo_syntax" }
+exo_git.workspace = true
+exo_graph.workspace = true
+exo_syntax.workspace = true
 
 [lints]
 workspace = true

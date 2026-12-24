@@ -3,8 +3,9 @@
 // 1,000 notes.
 
 import { visibleBounds, worldToScreen, type Camera, type Viewport } from './camera';
-import type { FolderRegion, Island, PlacedNote, Reef } from './layout';
+import type { FolderRegion, Group, Island, PlacedNote, Reef, ShelfCell } from './layout';
 import {
+  activeFilterCount,
   edgeValidOn,
   neighbourhood,
   passes,
@@ -42,8 +43,13 @@ export interface FrameState {
   neighbourhood: ReadonlySet<string> | null;
   filters: Filters;
   asOf: string | null;
-  /** The selection's supersedes and evidence edges, from `links`, drawn from zoom 0.35. */
+  /**
+   * The selection's supersedes and evidence edges, from `links`, or the citations of the
+   * chosen source: drawn from zoom 0.35.
+   */
   extraEdges?: readonly SceneEdge[];
+  /** The group whose notes are shown at any zoom: the folder in view. */
+  openGroup?: string | null;
 }
 
 export interface Label {
@@ -63,11 +69,27 @@ export interface IslandPlan {
   muted: boolean;
 }
 
+export interface GroupPlan {
+  group: Group;
+  /** Its name, cut to its own width; null when even that has no room. */
+  name: Label | null;
+  /** "110 notes", or "12 of 110 notes" while filters hide some. */
+  count: Label | null;
+  /** Its notes are drawn, so its name moves to its top edge. */
+  open: boolean;
+  /** Hidden by the folder filter: drawn faint. */
+  muted: boolean;
+}
+
 export interface FramePlan {
   lod: Lod;
   islands: IslandPlan[];
   /** The repositories in view; one whose name would cover another name is drawn without it. */
   reefs: Array<{ reef: Reef; label: Label | null }>;
+  /** The one vault's folders, drawn instead of islands. */
+  groups: GroupPlan[];
+  /** The sources at the end of a drawn edge. No other source is on the map. */
+  sources: Array<{ cell: ShelfCell; label: Label | null }>;
   folders: Array<{ region: FolderRegion; label: Label | null }>;
   discs: PlacedNote[];
   edges: SceneEdge[];
@@ -114,13 +136,111 @@ export function keptInside(anchor: number, width: number, viewportWidth: number)
   return Math.min(Math.max(inside, anchor - half), anchor + half);
 }
 
+/** The notes at an end of what is selected: a note, a neighbourhood or a source. */
+function partOfSelection(scene: Scene, state: FrameState): Set<string> {
+  const part = new Set(state.neighbourhood);
+  if (state.selected) part.add(state.selected);
+  const edges = state.selected ? (scene.edgesByNote.get(state.selected) ?? []) : [];
+  for (const e of [...edges, ...(state.extraEdges ?? [])]) {
+    part.add(e.from.key);
+    if (e.toNote) part.add(e.toNote.key);
+  }
+  return part;
+}
+
+/** `text` cut to `width`, or null when not even a few letters of it fit. */
+function cutTo(text: string, width: number, char: number): string | null {
+  const room = Math.floor((width - 8) / char);
+  if (text.length <= room) return text;
+  return room >= 5 ? `${text.slice(0, room - 1)}…` : null;
+}
+
+/** A text of a group and the room its own land gives it. */
+interface Slot {
+  text: string;
+  x: number;
+  y: number;
+  char: number;
+  height: number;
+  room: number;
+}
+
+/**
+ * The names and counts of the groups in view: in the middle of each, or on its top edge
+ * while its notes show. Each is first cut to its own group's width, where no other
+ * group's text belongs; then those cut are written whole wherever nothing is in the way.
+ */
+function planGroups(
+  groups: ReadonlyArray<{ group: Group; region: FolderRegion | undefined }>,
+  camera: Camera,
+  viewport: Viewport,
+  state: FrameState,
+  part: ReadonlySet<string>,
+): GroupPlan[] {
+  const slots: Array<{ plan: GroupPlan; of: 'name' | 'count'; slot: Slot }> = [];
+  const plans = groups.map(({ group, region }): GroupPlan => {
+    const open =
+      lodFor(camera.zoom) >= 2 ||
+      group.path === state.openGroup ||
+      (region?.notes.some((n) => part.has(n.key)) ?? false);
+    const muted = state.filters.folder !== null && state.filters.folder !== group.path;
+    const plan: GroupPlan = { group, open, muted, name: null, count: null };
+    const total = `${group.count.toLocaleString()} ${group.count === 1 ? 'note' : 'notes'}`;
+    // Only a folder held whole can say how many of its notes the filters show.
+    const shown =
+      activeFilterCount(state.filters) > 0 && region?.notes.length === group.count
+        ? region.notes.filter((n) => passes(state.filters, n, state.focusedVault)).length
+        : group.count;
+    const counted = shown === group.count ? total : `${shown.toLocaleString()} of ${total}`;
+    const middle = worldToScreen(camera, viewport, group.cx, group.cy);
+    const r = group.r * camera.zoom;
+    const y = open ? middle.y - r : middle.y - 9;
+    const at = { x: middle.x, room: r * 2 };
+    slots.push(
+      { plan, of: 'name', slot: { ...at, text: group.name, y, char: CHAR.vault, height: 20 } },
+      {
+        plan,
+        of: 'count',
+        slot: { ...at, text: counted, y: y + 18, char: CHAR.title, height: 16 },
+      },
+    );
+    return plan;
+  });
+  const place = ({ plan, of, slot }: (typeof slots)[number], text: string | null) => {
+    if (text === null) return;
+    const width = text.length * slot.char + 8;
+    const label: Label = {
+      text,
+      x: keptInside(slot.x, width, viewport.width),
+      y: slot.y,
+      width,
+      height: slot.height,
+    };
+    const others = plans
+      .filter((p) => p !== plan)
+      .flatMap((p) => [p.name, p.count])
+      .filter((l) => l !== null);
+    if (free(label, others)) plan[of] = label;
+  };
+  const names = slots.filter((s) => s.of === 'name');
+  const counts = slots.filter((s) => s.of === 'count');
+  for (const s of [...names, ...counts]) place(s, cutTo(s.slot.text, s.slot.room, s.slot.char));
+  for (const s of [...names, ...counts])
+    if (s.slot.room >= 28 && s.plan[s.of]?.text !== s.slot.text) place(s, s.slot.text);
+  // A count under no name would be a count of nothing.
+  for (const plan of plans) if (plan.name === null) plan.count = null;
+  return plans;
+}
+
 export function planFrame(
   scene: Scene,
   camera: Camera,
   viewport: Viewport,
   state: FrameState,
 ): FramePlan {
-  const lod = lodFor(camera.zoom);
+  const groups = scene.world.groups;
+  // Groups take the place of the islands-only view.
+  const lod = groups ? (Math.max(1, lodFor(camera.zoom)) as Lod) : lodFor(camera.zoom);
   const view = visibleBounds(camera, viewport);
   const pad = 40 / camera.zoom;
   const inView = (x: number, y: number, r: number) =>
@@ -141,6 +261,7 @@ export function planFrame(
   for (const island of scene.world.islands) {
     if (!inView(island.cx, island.cy, island.r)) continue;
     visibleVaults.push(island.id);
+    if (groups) continue;
     const atTop = lod > 0;
     const anchor = worldToScreen(
       camera,
@@ -164,7 +285,24 @@ export function planFrame(
     else planned.label = null;
   }
 
-  // The repositories' names, after the vaults': the one pointed at or focused first.
+  const part = groups ? partOfSelection(scene, state) : null;
+  const groupPlans = planGroups(
+    (groups ?? [])
+      .filter((group) => inView(group.cx, group.cy, group.r))
+      .map((group) => ({
+        group,
+        region: scene.vaults.get(group.vault)?.folders.find((f) => f.group === group),
+      })),
+    camera,
+    viewport,
+    state,
+    part ?? new Set(),
+  );
+  for (const { name, count } of groupPlans)
+    for (const label of [name, count]) if (label) taken.push(label);
+
+  // The repositories' names, after the vaults' and the groups': the one pointed at or
+  // focused first.
   const reefs: FramePlan['reefs'] = [];
   for (const reef of scene.world.reefs) {
     if (!inView(reef.x, reef.y, reef.r)) continue;
@@ -190,10 +328,17 @@ export function planFrame(
   }
 
   const visible = (n: PlacedNote) => passes(state.filters, n, state.focusedVault);
+  // On an island every note the filters show has its disc. On a group, only where a disc
+  // can say something: with room for titles, in the group in view, or at an end of what is
+  // selected. Elsewhere the group's name and count stand for its notes.
+  const discDrawn = (n: PlacedNote) =>
+    part === null || lodFor(camera.zoom) >= 2 || n.folder === state.openGroup || part.has(n.key);
   const plan: FramePlan = {
     lod,
     islands,
     reefs,
+    groups: groupPlans,
+    sources: [],
     folders: [],
     discs: [],
     edges: [],
@@ -212,7 +357,7 @@ export function planFrame(
     for (const region of layout.folders) {
       if (!inView(region.cx, region.cy, region.r)) continue;
       let label: Label | null = null;
-      if (region.path) {
+      if (region.path && !region.group) {
         const at = worldToScreen(camera, viewport, region.labelX, region.labelY);
         const candidate: Label = {
           text: region.path.toUpperCase(),
@@ -228,7 +373,8 @@ export function planFrame(
       }
       plan.folders.push({ region, label });
       for (const note of region.notes) {
-        if (inView(note.x, note.y, note.r) && visible(note)) plan.discs.push(note);
+        if (inView(note.x, note.y, note.r) && visible(note) && discDrawn(note))
+          plan.discs.push(note);
       }
     }
   }
@@ -258,7 +404,9 @@ export function planFrame(
   }
   const hood =
     state.neighbourhood ?? (lod >= 1 && selected ? neighbourhood(scene, selected.key) : null);
-  if (hood) {
+  // A chosen source shows its citations alone.
+  const sourceChosen = !selected && (state.extraEdges?.length ?? 0) > 0;
+  if (hood && !sourceChosen) {
     for (const key of hood) {
       for (const e of scene.edgesByNote.get(key) ?? []) {
         if (
@@ -277,7 +425,7 @@ export function planFrame(
   for (const e of state.extraEdges ?? []) {
     if (visible(e.from) && (e.toNote ? visible(e.toNote) : true)) edges.add(e);
   }
-  if (lod >= 2 && state.focusedVault) {
+  if (lod >= 2 && state.focusedVault && !sourceChosen) {
     for (const e of scene.edges) {
       if (
         e.from.note.vault === state.focusedVault &&
@@ -289,7 +437,8 @@ export function planFrame(
       }
     }
   }
-  plan.edges = [...edges];
+  // An edge never ends in the middle of a group whose discs are not drawn.
+  plan.edges = [...edges].filter((e) => discDrawn(e.from) && (!e.toNote || discDrawn(e.toNote)));
 
   // Titles: the selection always; at 0.35 small folders; from 0.7 every disc with room,
   // which means clear of other names and of other discs.
@@ -352,6 +501,25 @@ export function planFrame(
   };
   if (selected && shown.has(selected.key)) addTitle(selected, true);
   if (hovered && hovered !== selected && shown.has(hovered.key)) addTitle(hovered, true);
+  // The sources with an edge, and the notes citing the chosen one.
+  for (const cell of new Set(plan.edges.flatMap((e) => (e.toShelf ? [e.toShelf] : [])))) {
+    const at = worldToScreen(camera, viewport, cell.x + cell.w / 2, cell.y + cell.h);
+    const text = cutTo(cell.title, 220, CHAR.title) ?? cell.title;
+    const label = {
+      text,
+      x: at.x,
+      y: at.y + 12,
+      width: text.length * CHAR.title + 8,
+      height: 16,
+    };
+    const clear = free(label, titleTaken);
+    if (clear) titleTaken.push(label);
+    plan.sources.push({ cell, label: clear ? label : null });
+  }
+  if (!selected) {
+    for (const e of state.extraEdges ?? [])
+      if (shown.has(e.from.key) && plan.titles.length < MAX_TITLES) addTitle(e.from, false, true);
+  }
   // At title zoom, name the selected note's neighbours before their links.
   if (lod >= 2 && selected) {
     for (const edge of plan.edges) {
@@ -422,7 +590,7 @@ export function planFrame(
   }
   if (lod === 1) {
     for (const { region } of plan.folders) {
-      if (region.notes.length < 8) {
+      if (region.notes.length < 8 || (region.group && region.path === state.openGroup)) {
         for (const note of region.notes)
           if (shown.has(note.key) && note !== selected) addTitle(note, false);
       }

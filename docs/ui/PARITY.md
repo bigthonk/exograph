@@ -66,9 +66,10 @@ without a full commit id:
 EXOGRAPH_REVISION=$(git rev-parse HEAD) packaging/build-ui.sh --release
 ```
 
-The UI builder uses `GITHUB_SHA` when `EXOGRAPH_REVISION` is unset or empty, so
-GitHub release builds carry the stamp. With neither set, a local build still
-works but cannot be checked by this runner. To build directly with Cargo:
+The UI builder uses `GITHUB_SHA` when `EXOGRAPH_REVISION` is unset or empty. With
+neither set, a local build still works but cannot be checked by this runner. The archives
+of `packaging/build.sh`, which releases are made of, always carry the stamp: with neither
+set, it takes the commit checked out. To build directly with Cargo:
 
 ```sh
 (cd ui && npm ci && npm run build)   # the files the feature `ui` puts into the program

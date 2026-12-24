@@ -90,7 +90,10 @@ def main():
     if os.path.exists(extra):
         cfg.update(json.load(open(extra)))
     qfile = os.path.abspath(a.questions) if a.questions else os.path.join(run_dir, "questions.json")
-    every = json.load(open(qfile))["questions"]
+    with open(qfile) as source:
+        dataset = json.load(source)
+    every = dataset["questions"]
+    repos = ", ".join(dataset.get("heads", {})) or agent.REPOS
     questions = [q for q in every if not a.ids or q["id"] in a.ids]
     if a.classes:
         keep = set(a.classes.split(","))
@@ -105,15 +108,18 @@ def main():
     for name in names:
         rows = []
         for q in questions:
-            system = SYSTEMS[name](q["as"], dict(cfg, acting_for=q.get("for"), acts=q.get("acts")))
+            system = None
             who = q["as"] + (" (an AI agent acting for the user \"%s\")" % q["for"] if q.get("for") else "")
             try:
-                r = agent.run(system, who, q["q"])
+                system = SYSTEMS[name](q["as"], dict(cfg, acting_for=q.get("for"), acts=q.get("acts")))
+                r = agent.run(system, who, q["q"], repos=repos)
             except Exception as e:
                 r = {"text": "", "stop": "harness_error: %s" % e, "turns": 0, "tool_calls": 0,
-                     "input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "calls": [], "seconds": 0}
+                     "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0,
+                     "output_tokens": 0, "calls": [], "seconds": 0}
             finally:
-                system.close()
+                if system is not None:
+                    system.close()
             given = score.parse(r["text"])
             exact, overlap = score.score(q, given)
             rows.append(dict(r, id=q["id"], **{"class": q["class"], "as": q["as"], "for": q.get("for"), "want": q["answer"],
@@ -127,8 +133,9 @@ def main():
             order = [q["id"] for q in every]
             old = [x for x in json.load(open(path))["rows"] if x["id"] not in ran and x["id"] in order]
             rows = sorted(old + rows, key=lambda x: order.index(x["id"]))
-        json.dump({"system": name, "model": agent.MODEL, "effort": agent.EFFORT, "questions": recorded_path(qfile, run_dir),
-                   "when": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "rows": rows}, open(path, "w"), indent=1)
+        with open(path, "w") as output:
+            json.dump({"system": name, "model": agent.MODEL, "effort": agent.EFFORT, "questions": recorded_path(qfile, run_dir),
+                       "when": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "rows": rows}, output, indent=1)
         n = len(rows)
         print("%s: exact %d/%d, mean overlap %.2f, tool calls %d, input tokens %d (cached %d), output tokens %d, seconds %.0f\n" % (
             name, sum(x["exact"] for x in rows), n, sum(x["overlap"] for x in rows) / n, sum(x["tool_calls"] for x in rows),

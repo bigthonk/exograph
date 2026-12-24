@@ -1,17 +1,20 @@
 [package]
 name = "exo_tls"
-version = "0.0.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [dependencies]
-exo_chacha = { path = "../exo_chacha" }
-exo_ecdsa = { path = "../exo_ecdsa" }
-exo_hash = { path = "../exo_hash" }
-exo_hkdf = { path = "../exo_hkdf" }
-exo_trust = { path = "../exo_trust" }
-exo_x25519 = { path = "../exo_x25519" }
-exo_x509 = { path = "../exo_x509" }
+exo_chacha.workspace = true
+exo_ecdsa.workspace = true
+exo_hash.workspace = true
+exo_hkdf.workspace = true
+exo_trust.workspace = true
+exo_x25519.workspace = true
+exo_x509.workspace = true
 
 [lints]
 workspace = true

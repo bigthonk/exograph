@@ -76,19 +76,21 @@ export function AtlasFilters(props: AtlasFiltersProps) {
   };
   return (
     <section aria-label="Atlas filters" className="flex flex-col gap-4 p-3">
-      <Group legend="Vault">
-        {props.vaults.map((id) => (
-          <Check
-            key={id}
-            checked={!filters.hiddenVaults.has(id)}
-            onChange={() => {
-              set({ hiddenVaults: toggled(filters.hiddenVaults, id) });
-            }}
-          >
-            <span className="truncate">{id}</span>
-          </Check>
-        ))}
-      </Group>
+      {props.vaults.length > 0 ? (
+        <Group legend="Vault">
+          {props.vaults.map((id) => (
+            <Check
+              key={id}
+              checked={!filters.hiddenVaults.has(id)}
+              onChange={() => {
+                set({ hiddenVaults: toggled(filters.hiddenVaults, id) });
+              }}
+            >
+              <span className="truncate">{id}</span>
+            </Check>
+          ))}
+        </Group>
+      ) : null}
       {props.focusedVault && props.folders.length > 0 ? (
         <div className="flex flex-col gap-1 px-2">
           <label htmlFor="atlas-folder" className="text-xs text-fg-subtle uppercase">

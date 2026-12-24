@@ -168,6 +168,9 @@ test.describe('exploring a repository on the Atlas', () => {
       await expectDefinition(page);
       for (const [name, target] of steps.reverse()) {
         await page.keyboard.press('Escape');
+        // The symbol's tile had the focus already: wait until its details are gone as well,
+        // so the next Escape is not pressed on the level this one left.
+        await expect(heading(page, KNOWN.symbol)).toHaveCount(0);
         await expect(level(page, name).getByRole('button', { name: target })).toBeFocused();
       }
       await page.keyboard.press('Escape');
