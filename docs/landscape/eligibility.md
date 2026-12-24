@@ -26,12 +26,12 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 | Vector retrieval | Retrieval baseline | this repository: `system_vector.py`; fastembed 0.10.0, `bge-small-en-v1.5` | Apache-2.0 (this repository, fastembed); MIT (the model) | All but read-set and git history | 10 to 15 USD (from the runs of mcp-memory-service and Basic Memory). Embedding is local and free | **Included** | Adapter ready, not scored |
 | Mem0, open source | Memory tool | `mem0ai` 2.2.1 (2026-09-25) | Apache-2.0 | Memory questions. No code, history or read-set | 10 to 15 USD for the questions. Set-up is free with `infer=False`; with its default, a model reads every write and the cost is unknown | **Included** | Adapter ready, not scored |
 | OpenMemory, by Mem0 | Memory tool | the `openmemory/` folder of the Mem0 repository at `540d23d` (2026-07-29), the last commit before it was removed | Apache-2.0 | As Mem0 | 12 to 14 USD for the questions. Set-up is free as it is set up here; with its defaults at least three paid OpenAI requests for each memory | **Included** | Adapter ready, not scored |
+| Letta V1 server 0.16.8 (retired), archival memory | Memory tool | 0.16.8 (2026-05-14), the last release; its archival memory only | Apache-2.0 | Memory questions. No code, history or read-set | 4 to 21 USD for the questions (from the runs of four memory tools). Set-up is free with a local embedding model | **Included** | Adapter ready, not scored |
 | LongMemory, formerly OpenMemory, by CaviraOSS | Memory tool | `longmemory` 2.1.5 (2026-12-22) | Apache-2.0 | Memory questions. Its code graph was not looked at | Unknown; no model key is needed, but without an embedding provider it matches hashed words and not meaning | **Eligible** | Untested |
 | Letta Code | Agent with its own memory | `@letta-ai/letta-code` 0.34.119 (2026-12-24) | Apache-2.0 | Memory questions, and code and history through its own tools | Unknown: the agent writes its memory with a model, so set-up costs tokens too | **Eligible** | Untested |
 | Claude Code project memory: `CLAUDE.md` | Native assistant | Claude Code 2.1.354 | Proprietary (Anthropic's Commercial Terms) | 87 of the 199 questions as planned on its page: current facts, code and history. Its file would hold no writers, dates or access rules | 6 to 9 USD, without its own system prompt and tools, whose size is unknown | **Eligible** | Untested |
 | Codex project instructions: `AGENTS.md` | Native assistant | Codex 0.179.0 | Apache-2.0 (the client) | 87 of the 199 questions as planned on its page: current facts, code and history. Its file would hold no writers, dates or access rules | 12 to 17 USD, without its own system prompt and tools, whose size is unknown | **Eligible** | Untested |
 | Mem0 Platform | Memory tool | hosted, no version to pin | Commercial service | As Mem0 | Unknown | **Excluded** | Untested |
-| Letta server, V1 | Agent with its own memory | 0.16.8 (2026-05-14) | Apache-2.0 | Memory questions | Not applicable | **Excluded** | Untested |
 | Zep | Memory tool | hosted (REST API v4), no version to pin | Commercial service; the public repository (Apache-2.0) holds examples | Memory questions but kind, owner and read-set. No code or history | A free plan with 10,000 credits a month, then from 125 USD a month. The 529 writes would take about 529 credits; the scoring model comes on top | **Excluded** | Untested (an adapter is there, checked offline only) |
 | Claude Code auto memory | Native assistant | Claude Code 2.1.354 | Proprietary (Anthropic's Commercial Terms) | 87 of the 199 questions as planned on its page: current facts, code and history. Its file would hold no writers, dates or access rules | As with `CLAUDE.md`, and about 2.40 USD and unknown background work to have it write the memory | **Excluded** | Untested |
 | Claude.ai Projects | Native assistant | hosted, no version to pin | Proprietary (consumer terms) | 16 current facts in principle; no code or history | No charge on a free plan; usage unknown | **Excluded** | Untested |
@@ -67,6 +67,13 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 - **Reset:** `seed_openmemory.py --reset`; each question gets a throwaway copy of its store.
 - **Sources:** [eval/compare/system_openmemory.py](../../eval/compare/system_openmemory.py), [docs/landscape/tools/openmemory-eligibility.md](tools/openmemory-eligibility.md), <https://github.com/mem0ai/mem0/commit/ea2ee0758635a9230bd60855c3fe339170f6cd18>
 
+### Letta V1 server 0.16.8 (retired), archival memory
+
+- **Included.** Retired: its README calls it "the retired Letta V1 API server" and sends active projects to Letta Code. Its archival memory can still be searched directly by the same agent as every other tool, without calling Letta's language model, so a result is one of a retired product and has to say so. Its search does use an embedding model, which can run locally.
+- **Access:** None of its own between people: one password opens the server. The adapter gives each set of vaults an agent and archive of its own, so a refusal shows the set-up and not a rule of Letta's.
+- **Reset:** `seed_letta.py --reset` deletes the agents and archives of the run and no others. Nothing is written while questions are asked.
+- **Sources:** [eval/compare/system_letta.py](../../eval/compare/system_letta.py), [docs/landscape/tools/letta-eligibility.md](tools/letta-eligibility.md), <https://github.com/letta-ai/letta/blob/8816d3a8516893bfdc0fa14bfb1235226012e295/README.md>
+
 ### LongMemory, formerly OpenMemory, by CaviraOSS
 
 - **Eligible.** Another project than Mem0's OpenMemory, with the same former name. Rewritten and renamed weeks ago, with three releases in December, so its adapter waits for a version that stands still.
@@ -101,13 +108,6 @@ for the 199 questions of set 2 with `claude-opus-5-5` at low effort, at the list
 - **Access:** Account and API key.
 - **Reset:** Through its API; not tried.
 - **Sources:** <https://docs.mem0.ai/platform/overview>
-
-### Letta server, V1
-
-- **Excluded.** Retired. Its README calls it "the retired Letta V1 API server" and sends active projects to Letta Code.
-- **Access:** Not looked at.
-- **Reset:** Not applicable.
-- **Sources:** <https://github.com/letta-ai/letta/blob/8816d3a8516893bfdc0fa14bfb1235226012e295/README.md>
 
 ### Zep
 

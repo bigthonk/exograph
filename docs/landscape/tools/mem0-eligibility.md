@@ -37,7 +37,7 @@ and [BM25](https://huggingface.co/Qdrant/bm25/tree/22b8d2af71a76161e18dd432d2cee
 ```sh
 run=$(mktemp -d)
 cp eval/compare/sets/set2-org.json "$run/org.json"
-cp eval/compare/sets/set2-questions.json "$run/questions.json"
+cp eval/compare/results/2026-12-06/questions.json "$run/questions.json"  # the wording of the published full set-2 comparisons
 python3 -m venv "$run/venv"
 py="$run/venv/bin/python"
 "$py" -m pip install mem0ai==2.2.1 qdrant-client==1.21.0 fastembed==0.10.0 \

@@ -390,7 +390,9 @@ and waits for the owner's approval. What is there, and checked with no model:
   Needs fastembed in a virtual environment outside the repository.
 - `system_mem0.py`, `seed_mem0.py`: Mem0's open-source library with its local store
   (`docs/landscape/tools/mem0-eligibility.md`). `system_zep.py` is not part of the step
-  below: Zep's terms ask for its consent first.
+  below: Zep's terms ask for its consent first. Nor are `system_openmemory.py` and
+  `system_letta.py`, which each need a set-up of their own, given on their pages in
+  `docs/landscape/tools/`.
 - `measures.py <results dir>`: what `report.py` leaves out: answers refused and answers
   that disclose a withheld fact, exact answers over the classes a system can answer at
   all, time per question, and an estimate of the cost from `prices.json`. Known limit: the
@@ -403,7 +405,7 @@ and waits for the owner's approval. What is there, and checked with no model:
 python3 eval/compare/corpus.py <corpus>
 mkdir <run dir>
 cp eval/compare/sets/set2-org.json <run dir>/org.json
-cp eval/compare/results/2026-12-06/questions.json <run dir>/questions.json  # the wording every published run was asked
+cp eval/compare/results/2026-12-06/questions.json <run dir>/questions.json  # the wording of the published full set-2 comparisons
 python3 eval/compare/seed2.py <run dir> <corpus>
 python3 -m venv <venv>  # and in it the packages that docs/landscape/tools/mem0-eligibility.md pins, fastembed among them
 <venv>/bin/python eval/compare/seed_vector.py <run dir>

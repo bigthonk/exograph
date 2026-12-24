@@ -175,6 +175,17 @@
     "history": "no repository or history was given to it",
     "history-past-state": "no repository or history was given to it"
    }
+  },
+  "letta": {
+   "track": "memory tool",
+   "unsupported": {
+    "read-set": "no record of what a writer had read",
+    "code": "no repository or history was given to it",
+    "code-cross-repo": "no repository or history was given to it",
+    "fact-code": "no repository or history was given to it",
+    "history": "no repository or history was given to it",
+    "history-past-state": "no repository or history was given to it"
+   }
   }
  },
  "candidates": [
@@ -298,18 +309,20 @@
    ]
   },
   {
-   "name": "Letta server, V1",
-   "group": "Agent with its own memory",
-   "decision": "excluded",
-   "status": "untested",
-   "version": "0.16.8 (2026-05-14)",
+   "name": "Letta V1 server 0.16.8 (retired), archival memory",
+   "group": "Memory tool",
+   "decision": "included",
+   "status": "adapter ready, not scored",
+   "version": "0.16.8 (2026-05-14), the last release; its archival memory only",
    "licence": "Apache-2.0",
-   "access": "Not looked at",
-   "reset": "Not applicable",
-   "tasks": "Memory questions",
-   "cost": "Not applicable",
-   "why": "Retired. Its README calls it \"the retired Letta V1 API server\" and sends active projects to Letta Code",
+   "access": "None of its own between people: one password opens the server. The adapter gives each set of vaults an agent and archive of its own, so a refusal shows the set-up and not a rule of Letta's",
+   "reset": "`seed_letta.py --reset` deletes the agents and archives of the run and no others. Nothing is written while questions are asked",
+   "tasks": "Memory questions. No code, history or read-set",
+   "cost": "4 to 21 USD for the questions (from the runs of four memory tools). Set-up is free with a local embedding model",
+   "why": "Retired: its README calls it \"the retired Letta V1 API server\" and sends active projects to Letta Code. Its archival memory can still be searched directly by the same agent as every other tool, without calling Letta's language model, so a result is one of a retired product and has to say so. Its search does use an embedding model, which can run locally",
    "sources": [
+    "eval/compare/system_letta.py",
+    "docs/landscape/tools/letta-eligibility.md",
     "https://github.com/letta-ai/letta/blob/8816d3a8516893bfdc0fa14bfb1235226012e295/README.md"
    ]
   },
