@@ -323,7 +323,7 @@ export function NoteInspector({
   };
 
   // ---- writes ----
-  const gate = writeGate(session, note?.vault ?? vault, asOf);
+  const gate = writeGate(session, note?.vault ?? vault, asOf, note?.path);
   const reasonId = useId();
   const [announcement, setAnnouncement] = useState('');
   // A write handed over is announced once the note is read, by its title.

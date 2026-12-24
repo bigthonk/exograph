@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { LINES } from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
-import { REASON_AS_OF, REASON_READ_ONLY, isSinglePerson, writeGate } from './gate';
+import { REASON_AS_OF, REASON_READ_ONLY, REASON_SOURCE, isSinglePerson, writeGate } from './gate';
 import { dayOf, isAsOf, noteTicks, tickIndex } from './ticks';
 
 const person = {
@@ -65,6 +65,25 @@ describe('when the inspector offers a write (spec 1, 8.3, 17)', () => {
         undefined,
       ),
     ).toEqual({ open: false, hidden: true });
+  });
+});
+
+describe('a source', () => {
+  const closed = (reason: string) => ({ open: false, hidden: false, reason });
+
+  it('is never written to, on any day, and an ordinary note is', () => {
+    const source = 'sources/mynotes/garden.md';
+    expect(writeGate(person, 'eng', undefined, source)).toEqual(closed(REASON_SOURCE));
+    expect(writeGate(person, 'eng', '2026-01-01', source)).toEqual(closed(REASON_SOURCE));
+    for (const note of ['garden.md', 'notes/sources/garden.md', 'sources.md']) {
+      expect(writeGate(person, 'eng', undefined, note)).toEqual({ open: true });
+    }
+  });
+
+  it('is not said to be the reason in a vault with nowhere else to write', () => {
+    expect(writeGate(person, 'shared', undefined, 'sources/a.md')).toEqual(
+      closed(REASON_READ_ONLY),
+    );
   });
 });
 

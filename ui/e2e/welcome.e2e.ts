@@ -206,6 +206,12 @@ for (const [device, viewport] of [
       await expect(match).toBeInViewport({ ratio: 1 });
       await expect(text).toContainText('Day 1: watered the beds.');
       await expect(main.getByText('No lines here')).toHaveCount(0);
+      // The server refuses a write to a source, so the page does not offer one.
+      const write = main.getByRole('button', { name: /^New observation/ });
+      await expect(write).toHaveAttribute('aria-disabled', 'true');
+      await expect(write).toHaveAccessibleDescription(/^Sources are read-only here\./);
+      await page.keyboard.press('n');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
       await expectAccessible(page, 'the text of a source');
       await page.screenshot({ path: test.info().outputPath('source-text.png') });
 
@@ -213,6 +219,7 @@ for (const [device, viewport] of [
       await page.goto(server.link('/search?q=plumbing'));
       await main.getByRole('link', { name: /plumbing/ }).click();
       await expect(text).toContainText(plain);
+      await expect(write).not.toHaveAttribute('aria-disabled');
       await expect(match).toHaveCount(0);
     } finally {
       await server?.stop();

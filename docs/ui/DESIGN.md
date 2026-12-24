@@ -1129,7 +1129,9 @@ The replacement action is labelled Supersede when the line is `#inferred`
 or `#hunch`, and Correct otherwise, including when the line has no
 provenance tag. When the vault is read-only, those controls stay visible,
 `aria-disabled`, with the reason "You can read this vault and cannot
-write to it." Section 8.4 specifies the writes.
+write to it." On a source in a vault the person can write, New observation is
+off in the same way, on any day: "Sources are read-only here. Write in a note
+outside sources/ and cite this one there." Section 8.4 specifies the writes.
 
 If `read` returns `truncated`, the inspector loads the next span with
 `lines` set from `next` until the note is complete or the person stops.
