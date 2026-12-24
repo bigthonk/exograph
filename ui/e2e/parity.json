@@ -364,6 +364,11 @@
       "areas": ["assets", "performance"]
     },
     {
+      "file": "status.e2e.ts",
+      "title": "Status says how many entries were left out of the index, and why, at every width",
+      "areas": ["search", "accessibility"]
+    },
+    {
       "file": "welcome.e2e.ts",
       "title": "a clean install opens the welcome screen through the usual sign-in link",
       "areas": ["sign-in", "keyboard"]
