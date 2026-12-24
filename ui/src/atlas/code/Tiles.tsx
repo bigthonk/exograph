@@ -2,6 +2,7 @@
 // that fill the room there is (design spec 8.1). A long level is drawn a part at a time.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 
 import { Button } from '../../components/Button';
 import { CodeGlyph } from '../../provenance';
@@ -149,10 +150,11 @@ export function Tiles({
           onClick={() => {
             // The focus goes on to the first tile this adds.
             const next = limit;
-            setLimit(limit + TILES);
-            requestAnimationFrame(() => {
-              box.current?.querySelectorAll<HTMLElement>('[data-roving]')[next]?.focus();
+            // Now, not in a later frame: that would take it from a field clicked meanwhile.
+            flushSync(() => {
+              setLimit(limit + TILES);
             });
+            box.current?.querySelectorAll<HTMLElement>('[data-roving]')[next]?.focus();
           }}
         >
           Show {Math.min(TILES, tiles.length - limit)} more of {tiles.length}

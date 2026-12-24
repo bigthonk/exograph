@@ -3,7 +3,7 @@
 
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../api/client';
 import { publishMemoryChange } from '../../live/changes';
@@ -637,6 +637,60 @@ describe('when there is no code to show', () => {
   it('says the code does not follow the date of the map', async () => {
     open(q({ repo: REPO, as_of: '2026-12-01' }));
     expect(await screen.findByText(/Code and its links are shown as they are now/)).toBeVisible();
+  });
+});
+
+// A button that moves the focus on does so at once. Done a frame later, it would take the
+// focus from what a quick person clicked meanwhile, and their typing with it.
+describe('the focus a button moves on', () => {
+  /** Clicks `button`, then the field to find code, and only then paints a frame. */
+  async function quick(user: ReturnType<typeof userEvent.setup>, button: HTMLElement) {
+    const frames: FrameRequestCallback[] = [];
+    const frame = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((run) => frames.push(run));
+    await user.click(button);
+    const moved = document.activeElement;
+    const form = screen.getByRole('search', { name: 'Find code' });
+    const field = within(form).getByRole('searchbox');
+    await user.click(field);
+    frame.mockRestore();
+    act(() => {
+      for (const run of frames) run(performance.now());
+    });
+    expect(field).toHaveFocus();
+    return moved;
+  }
+
+  it('goes to the first repository more of the list shows', async () => {
+    const server = codeServer('a/a');
+    server.waiting = ['b/b', 'c/c', 'd/d', 'e/e', 'f/f', 'g/g'];
+    const { user } = open('/atlas', server);
+    const more = await screen.findByRole('button', { name: /^Show 1 more/ });
+    const moved = await quick(user, more);
+    expect(moved).toBe(within(await repositories()).getByRole('button', { name: /^g\/g/ }));
+  });
+
+  it('goes to the first tile more of a level shows', async () => {
+    const server = codeServer();
+    server.files = Object.fromEntries(
+      Array.from({ length: 70 }, (_, i) => [
+        `gen/f${String(i).padStart(3, '0')}.rs`,
+        { text: 'x\n', symbols: [] },
+      ]),
+    );
+    const { user } = open(q({ repo: REPO, path: 'gen' }), server);
+    const list = await tiles('In gen');
+    const more = screen.getByRole('button', { name: `Show ${String(70 - TILES)} more of 70` });
+    const moved = await quick(user, more);
+    expect(moved).toBe(within(list).getAllByRole('button')[TILES]);
+  });
+
+  it('goes to the repositories once their panel is open', async () => {
+    const { user } = open();
+    await repositories();
+    const moved = await quick(user, screen.getByRole('button', { name: 'Repositories' }));
+    expect(moved).toBe(screen.getByRole('heading', { name: /^Repositories/ }));
   });
 });
 
