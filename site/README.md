@@ -49,6 +49,8 @@ the page without a network or a browser. The tests verify that
 - **The address.** Keep the canonical link, social previews and structured data in
   `index.html` in sync with `BASE` in `rattle/rust/crates/exograph/tests/site.rs`
   and `tests/site.rs`. If the site moves, update the links in the guides too.
+- **How it looks.** [`design/README.md`](design/README.md) has the sizes, spaces, colours and
+  patterns that the pages share, and how to use one in a page's own CSS.
 - **The social card.** `social/card.svg` is the source. After an edit, render it with
   Chrome (its text uses Inter when installed, else the system's font):
   `chrome --headless --hide-scrollbars --window-size=1200,630 --screenshot=site/social/card.png "file://$PWD/site/social/card.svg"`

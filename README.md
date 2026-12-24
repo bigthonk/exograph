@@ -13,6 +13,7 @@ decisions to their authors, supporting evidence and the code they concern. You
 can run it locally or [host it yourself](docs/GUIDE.md#self-hosted-quickstart) in preview.
 
 **[exograph.ai](https://exograph.ai/)** · [Decision stories](https://exograph.ai/scenarios/) ·
+[Building Exograph with Exograph](https://exograph.ai/experience/) ·
 [Try a handoff (simulated replay)](https://exograph.ai/demo/)
 
 **[Install](#install)** · [The mission](docs/WHY.md) · [Why Rust and Rattle](#why-rust-and-rattle) ·
