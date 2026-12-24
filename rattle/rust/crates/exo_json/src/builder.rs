@@ -42,7 +42,11 @@ impl ObjectBuilder {
 
     /// Adds a field if `condition` holds.
     pub fn field_if<V: Into<Value>>(self, condition: bool, key: &str, value: V) -> ObjectBuilder {
-        if condition { self.field(key, value) } else { self }
+        if condition {
+            self.field(key, value)
+        } else {
+            self
+        }
     }
 
     pub fn build(self) -> Value {

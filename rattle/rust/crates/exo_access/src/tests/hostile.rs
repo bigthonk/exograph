@@ -315,7 +315,10 @@ fn a_file_that_is_not_exactly_a_credential_is_not_one() {
         swap("person:alice > agent:alice-assistant", ""),
         swap("person:alice > agent:alice-assistant", "alice"),
         swap("person:alice > agent:alice-assistant", "team:platform"),
-        swap("person:alice > agent:alice-assistant", "person:alice > person:bob"),
+        swap(
+            "person:alice > agent:alice-assistant",
+            "person:alice > person:bob",
+        ),
         swap(
             "person:alice > agent:alice-assistant",
             "person:alice > agent:a > agent:a",
@@ -324,8 +327,14 @@ fn a_file_that_is_not_exactly_a_credential_is_not_one() {
             "person:alice > agent:alice-assistant",
             "person:a > agent:b > agent:c > agent:d > agent:e > agent:f > agent:g > agent:h > agent:i",
         ),
-        swap("person:alice > agent:alice-assistant", "person:alice\\u0000"),
-        swap("\"person:alice > agent:alice-assistant\"", "[\"person:alice\"]"),
+        swap(
+            "person:alice > agent:alice-assistant",
+            "person:alice\\u0000",
+        ),
+        swap(
+            "\"person:alice > agent:alice-assistant\"",
+            "[\"person:alice\"]",
+        ),
         swap("\"person:alice > agent:alice-assistant\"", "null"),
         // Times.
         swap("2026-11-30T22:14:05Z", "2026-11-30"),
@@ -382,7 +391,9 @@ fn cut_and_changed_files_never_panic() {
     let bytes = body.as_bytes();
     let mut read = 0;
     for at in 0..bytes.len() {
-        for change in [0u8, b'"', b'\\', b'{', b'}', b',', b':', b' ', b'0', b'u', 0x7f] {
+        for change in [
+            0u8, b'"', b'\\', b'{', b'}', b',', b':', b' ', b'0', b'u', 0x7f,
+        ] {
             let mut changed = bytes.to_vec();
             if changed[at] == change {
                 continue;
@@ -542,7 +553,12 @@ fn a_config_that_breaks_a_rule_is_refused_with_the_references_words() {
         "config: [agents.bot]: ceiling holds \"vault\"; the vault kinds are org, team, person and agent"
     );
     assert_eq!(
-        err(|b| b.agent("bot", Some("person:alice"), &[], Some(&["team", "org", "team"]))),
+        err(|b| b.agent(
+            "bot",
+            Some("person:alice"),
+            &[],
+            Some(&["team", "org", "team"])
+        )),
         "config: [agents.bot]: ceiling lists \"team\" twice"
     );
     assert_eq!(
@@ -600,7 +616,15 @@ fn an_organisation_lists_what_it_was_given() {
     let names: Vec<&str> = org.agents().iter().map(|a| a.name()).collect();
     assert_eq!(
         names,
-        ["alice-assistant", "heir", "juno", "narrow", "ops-bot", "orphan", "review-bot"]
+        [
+            "alice-assistant",
+            "heir",
+            "juno",
+            "narrow",
+            "ops-bot",
+            "orphan",
+            "review-bot"
+        ]
     );
     assert_eq!(org.team_names(), ["ops", "platform"]);
     assert_eq!(org.person("alice").unwrap().teams(), ["platform"]);
@@ -620,9 +644,14 @@ fn an_organisation_lists_what_it_was_given() {
     // An empty ceiling leaves an agent nothing when it acts for someone.
     let mut b = OrgBuilder::new();
     b.person("alice", &[]).unwrap();
-    b.agent("mute", Some("person:alice"), &[], Some(&[])).unwrap();
+    b.agent("mute", Some("person:alice"), &[], Some(&[]))
+        .unwrap();
     let org = b.finish().unwrap();
     let r = crate::reach(&org, &chain("person:alice > agent:mute")).unwrap();
     assert!(r.is_empty() && r.write().is_empty());
-    assert!(!crate::may_read(&org, &chain("person:alice > agent:mute"), &VaultId::org()));
+    assert!(!crate::may_read(
+        &org,
+        &chain("person:alice > agent:mute"),
+        &VaultId::org()
+    ));
 }

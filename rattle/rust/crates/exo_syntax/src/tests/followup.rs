@@ -2,10 +2,10 @@
 //! reference's grammar reads in its own way, the `partial` flag, and the `go.mod` and
 //! `package.json` readers. Every expected row here was taken from the reference binary.
 
-use super::manifest::{check, rows, Row};
-use super::odd::{damage, Rng};
-use super::{lines, python, ref_rows, refs, rust, sym, sym_rows, syms, PARTIAL_RS};
-use crate::{manifest, MAX_DEPS_PER_FILE};
+use super::manifest::{Row, check, rows};
+use super::odd::{Rng, damage};
+use super::{PARTIAL_RS, lines, python, ref_rows, refs, rust, sym, sym_rows, syms};
+use crate::{MAX_DEPS_PER_FILE, manifest};
 
 // ---------------------------------------------------------------------------
 // Rust
@@ -87,7 +87,11 @@ fn a_safe_function_of_an_extern_block_starts_at_fn() {
     assert!(x.partial);
     assert_eq!(
         syms(&x),
-        ["function get_random_u64 3-3", "function other 4-4", "function raw 5-5"]
+        [
+            "function get_random_u64 3-3",
+            "function other 4-4",
+            "function raw 5-5"
+        ]
     );
     let f = sym(&x, "get_random_u64");
     assert_eq!(
@@ -114,7 +118,10 @@ fn an_attribute_on_a_later_tuple_element_is_partial() {
         "fn f(s: &S, i: usize) -> (u8, u8) {\n    (\n        #[expect(clippy::unwrap_used)]\n        s.keys.get(i).unwrap(),\n        #[expect(clippy::unwrap_used)]\n        s.values.get(i).unwrap(),\n    )\n}\n",
     );
     assert!(x.partial);
-    let calls: Vec<String> = refs(&x).into_iter().filter(|r| r.starts_with("call")).collect();
+    let calls: Vec<String> = refs(&x)
+        .into_iter()
+        .filter(|r| r.starts_with("call"))
+        .collect();
     assert_eq!(
         calls,
         [
@@ -341,12 +348,37 @@ fn go_mod_manifest() {
         "module example.com/shop\n\ngo 1.21\n\nrequire (\n\tgithub.com/x/y v1.2.3\n\tgithub.com/z/w v0.0.1 // indirect\n)\n\nrequire golang.org/x/sync v0.7.0 // indirect\n\nreplace github.com/x/y => ../y\n",
         &[
             ("go", "provides", "example.com/shop", None, None, 1),
-            ("go", "requires", "github.com/x/y", Some("v1.2.3"), Some("runtime"), 6),
-            ("go", "requires", "github.com/z/w", Some("v0.0.1"), Some("runtime"), 7),
-            ("go", "requires", "golang.org/x/sync", Some("v0.7.0"), Some("runtime"), 10),
+            (
+                "go",
+                "requires",
+                "github.com/x/y",
+                Some("v1.2.3"),
+                Some("runtime"),
+                6,
+            ),
+            (
+                "go",
+                "requires",
+                "github.com/z/w",
+                Some("v0.0.1"),
+                Some("runtime"),
+                7,
+            ),
+            (
+                "go",
+                "requires",
+                "golang.org/x/sync",
+                Some("v0.7.0"),
+                Some("runtime"),
+                10,
+            ),
         ],
     );
-    check("services/api/go.mod", "module \"quoted/name\"\n", &[("go", "provides", "quoted/name", None, None, 1)]);
+    check(
+        "services/api/go.mod",
+        "module \"quoted/name\"\n",
+        &[("go", "provides", "quoted/name", None, None, 1)],
+    );
     check("go.mod", "", &[]);
 }
 
@@ -362,7 +394,18 @@ fn go_mod_overlong_fields_are_dropped_and_rows_are_capped() {
     let long = "m".repeat(201);
     let fits = "r".repeat(200);
     let text = format!("module {long}\nrequire {fits} {long}\nrequire {fits} v1\n");
-    check("go.mod", &text, &[("go", "requires", fits.as_str(), Some("v1"), Some("runtime"), 3)]);
+    check(
+        "go.mod",
+        &text,
+        &[(
+            "go",
+            "requires",
+            fits.as_str(),
+            Some("v1"),
+            Some("runtime"),
+            3,
+        )],
+    );
     let mut big = String::from("module a\nrequire (\n");
     for n in 0..MAX_DEPS_PER_FILE + 50 {
         big.push_str(&format!("\tm{n} v1\n"));
@@ -371,7 +414,10 @@ fn go_mod_overlong_fields_are_dropped_and_rows_are_capped() {
     let deps = rows("go.mod", &big);
     assert_eq!(deps.len(), MAX_DEPS_PER_FILE);
     assert_eq!(deps[0].role, "provides");
-    assert_eq!(deps[MAX_DEPS_PER_FILE - 1].line, Some(MAX_DEPS_PER_FILE as u32 + 1));
+    assert_eq!(
+        deps[MAX_DEPS_PER_FILE - 1].line,
+        Some(MAX_DEPS_PER_FILE as u32 + 1)
+    );
     // Not text: no rows.
     assert_eq!(manifest("go.mod", b"module a\xff\n"), Ok(Vec::new()));
 }
@@ -387,11 +433,46 @@ fn package_json_manifest() {
         "{\n  \"name\": \"@shop/web\",\n  \"version\": \"2.1.0\",\n  \"scripts\": { \"build\": \"tsc\" },\n  \"dependencies\": {\n    \"react\": \"^18.2.0\",\n    \"left-pad\": \"1.3.0\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"~5.4\"\n  },\n  \"peerDependencies\": {\n    \"react-dom\": \">=18\"\n  },\n  \"optionalDependencies\": {\n    \"fsevents\": \"*\"\n  }\n}\n",
         &[
             ("npm", "provides", "@shop/web", Some("2.1.0"), None, 2),
-            ("npm", "requires", "react", Some("^18.2.0"), Some("runtime"), 6),
-            ("npm", "requires", "left-pad", Some("1.3.0"), Some("runtime"), 7),
-            ("npm", "requires", "typescript", Some("~5.4"), Some("dev"), 10),
-            ("npm", "requires", "react-dom", Some(">=18"), Some("runtime"), 13),
-            ("npm", "requires", "fsevents", Some("*"), Some("optional"), 16),
+            (
+                "npm",
+                "requires",
+                "react",
+                Some("^18.2.0"),
+                Some("runtime"),
+                6,
+            ),
+            (
+                "npm",
+                "requires",
+                "left-pad",
+                Some("1.3.0"),
+                Some("runtime"),
+                7,
+            ),
+            (
+                "npm",
+                "requires",
+                "typescript",
+                Some("~5.4"),
+                Some("dev"),
+                10,
+            ),
+            (
+                "npm",
+                "requires",
+                "react-dom",
+                Some(">=18"),
+                Some("runtime"),
+                13,
+            ),
+            (
+                "npm",
+                "requires",
+                "fsevents",
+                Some("*"),
+                Some("optional"),
+                16,
+            ),
         ],
     );
     // On one line the rows of a section come in the order of the package names.
@@ -419,7 +500,11 @@ fn package_json_texts_give_the_rows_the_reference_gives() {
 #[test]
 fn package_json_limits_are_the_reference_s() {
     let nested = |depth: usize| {
-        format!("{{\"name\":\"a\",\"x\":{}{}}}", "[".repeat(depth), "]".repeat(depth))
+        format!(
+            "{{\"name\":\"a\",\"x\":{}{}}}",
+            "[".repeat(depth),
+            "]".repeat(depth)
+        )
     };
     let one: [Row<'_>; 1] = [("npm", "provides", "a", None, None, 1)];
     check("package.json", &nested(125), &one);
@@ -431,8 +516,16 @@ fn package_json_limits_are_the_reference_s() {
     let number = |n: &str| format!("{{\"name\":\"a\",\"x\":{n}}}");
     check("package.json", &number(&"9".repeat(300)), &one);
     check("package.json", &number(&"9".repeat(400)), &[]);
-    check("package.json", &number(&format!("0.{}1", "0".repeat(400))), &one);
-    check("package.json", &number(&format!("{}.5", "9".repeat(309))), &[]);
+    check(
+        "package.json",
+        &number(&format!("0.{}1", "0".repeat(400))),
+        &one,
+    );
+    check(
+        "package.json",
+        &number(&format!("{}.5", "9".repeat(309))),
+        &[],
+    );
     check("package.json", &number("1.7976931348623157e308"), &one);
     check("package.json", &number("1.7976931348623159e308"), &[]);
     check("package.json", &number("0.000001e314"), &one);
@@ -446,7 +539,10 @@ fn package_json_limits_are_the_reference_s() {
         &format!("{{\"name\":\"{fits}\",\"version\":\"{long}\"}}"),
         &[],
     );
-    assert_eq!(manifest("package.json", b"{\"name\":\"a\xff\"}"), Ok(Vec::new()));
+    assert_eq!(
+        manifest("package.json", b"{\"name\":\"a\xff\"}"),
+        Ok(Vec::new())
+    );
 }
 
 /// A manifest of a great many dependencies is read in one pass: the lines are found
@@ -465,7 +561,10 @@ fn package_json_of_many_dependencies_is_read_quickly_and_capped() {
     assert_eq!(deps[0].package, "big");
     assert_eq!(deps[1].package, "p0");
     assert_eq!(deps[1].line, Some(4));
-    assert_eq!(deps[MAX_DEPS_PER_FILE - 1].line, Some(MAX_DEPS_PER_FILE as u32 + 2));
+    assert_eq!(
+        deps[MAX_DEPS_PER_FILE - 1].line,
+        Some(MAX_DEPS_PER_FILE as u32 + 2)
+    );
     let mut n = 0;
     while n < deps.len() {
         assert_eq!(deps[n].local_id as usize, n);
@@ -478,10 +577,22 @@ fn package_json_of_many_dependencies_is_read_quickly_and_capped() {
 #[test]
 fn damaged_go_mod_and_package_json_never_panic() {
     let seeds: [(&str, &str); 4] = [
-        ("go.mod", "module example.com/a\n\ngo 1.21\n\nrequire (\n\tgithub.com/x/y v1.2.3\n\tgithub.com/z/w v0.0.1 // indirect\n)\nrequire golang.org/x/sync v0.7.0\n"),
-        ("package.json", "{\n  \"name\": \"a\",\n  \"version\": \"1.0.0\",\n  \"dependencies\": {\n    \"x\": \"^1\",\n    \"y\": \"2\"\n  },\n  \"devDependencies\": {\"z\": \"3\", \"n\": 1e5, \"u\": \"\\u00e9\\ud83d\\ude00\"},\n  \"k\": [1, -2.5e-3, true, false, null, {\"name\": \"inner\"}]\n}\n"),
-        ("package.json", "{\"name\":\"a\",\"dependencies\":{\"a\\/b\":\"1\",\"dependencies\":\"2\"},\"dependencies\":{\"c\":\"3\"}}"),
-        ("go.mod", "module \"q\"\r\nrequire (\r\n\ta v1\r\n)\r\nrequire b v2 // x\r\n"),
+        (
+            "go.mod",
+            "module example.com/a\n\ngo 1.21\n\nrequire (\n\tgithub.com/x/y v1.2.3\n\tgithub.com/z/w v0.0.1 // indirect\n)\nrequire golang.org/x/sync v0.7.0\n",
+        ),
+        (
+            "package.json",
+            "{\n  \"name\": \"a\",\n  \"version\": \"1.0.0\",\n  \"dependencies\": {\n    \"x\": \"^1\",\n    \"y\": \"2\"\n  },\n  \"devDependencies\": {\"z\": \"3\", \"n\": 1e5, \"u\": \"\\u00e9\\ud83d\\ude00\"},\n  \"k\": [1, -2.5e-3, true, false, null, {\"name\": \"inner\"}]\n}\n",
+        ),
+        (
+            "package.json",
+            "{\"name\":\"a\",\"dependencies\":{\"a\\/b\":\"1\",\"dependencies\":\"2\"},\"dependencies\":{\"c\":\"3\"}}",
+        ),
+        (
+            "go.mod",
+            "module \"q\"\r\nrequire (\r\n\ta v1\r\n)\r\nrequire b v2 // x\r\n",
+        ),
     ];
     let mut rng = Rng(0x5eed_9001_7f4a_7c15);
     for (path, seed) in seeds {
@@ -503,7 +614,10 @@ fn damaged_go_mod_and_package_json_never_panic() {
                     assert!(!version.is_empty() && version.len() <= crate::MAX_FIELD_BYTES);
                 }
                 let line = d.line.unwrap_or(0);
-                assert!(line >= last_line && line >= 1, "{path}: line order in {text:?}");
+                assert!(
+                    line >= last_line && line >= 1,
+                    "{path}: line order in {text:?}"
+                );
                 last_line = line;
                 n += 1;
             }
@@ -515,18 +629,9 @@ fn damaged_go_mod_and_package_json_never_panic() {
 
 /// Texts and the rows the reference gives for them, taken from the reference binary.
 const JSON_CASES: [(&str, &[Row<'_>]); 76] = [
-    (
-        "\u{feff}{\"name\":\"a\",\"version\":\"1\"}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\",\"version\":\"1\",}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\", // c\n\"version\":\"1\"}",
-        &[],
-    ),
+    ("\u{feff}{\"name\":\"a\",\"version\":\"1\"}", &[]),
+    ("{\"name\":\"a\",\"version\":\"1\",}", &[]),
+    ("{\"name\":\"a\", // c\n\"version\":\"1\"}", &[]),
     (
         "{\"name\":\"a\",\"name\":\"b\",\"version\":\"1\",\"version\":\"2\"}",
         &[("npm", "provides", "b", Some("2"), None, 1)],
@@ -557,12 +662,16 @@ const JSON_CASES: [(&str, &[Row<'_>]); 76] = [
     ),
     (
         "{\"dependencies\":{\"a\":1,\n\"b\":{\"version\":\"2\"},\n\"c\":null,\"d\":[\"x\"],\"e\":\"\",\" f \":\" 1 \",\"\":\"9\"}}",
-        &[("npm", "requires", "a", None, Some("runtime"), 1), ("npm", "requires", "b", None, Some("runtime"), 2), ("npm", "requires", "f", Some("1"), Some("runtime"), 3), ("npm", "requires", "c", None, Some("runtime"), 3), ("npm", "requires", "d", None, Some("runtime"), 3), ("npm", "requires", "e", None, Some("runtime"), 3)],
+        &[
+            ("npm", "requires", "a", None, Some("runtime"), 1),
+            ("npm", "requires", "b", None, Some("runtime"), 2),
+            ("npm", "requires", "f", Some("1"), Some("runtime"), 3),
+            ("npm", "requires", "c", None, Some("runtime"), 3),
+            ("npm", "requires", "d", None, Some("runtime"), 3),
+            ("npm", "requires", "e", None, Some("runtime"), 3),
+        ],
     ),
-    (
-        "{\"name\":\"a\",\"x\":1e309}",
-        &[],
-    ),
+    ("{\"name\":\"a\",\"x\":1e309}", &[]),
     (
         "{\"name\":\"a\",\"x\":1e308}",
         &[("npm", "provides", "a", None, None, 1)],
@@ -571,10 +680,7 @@ const JSON_CASES: [(&str, &[Row<'_>]); 76] = [
         "{\"name\":\"a\",\"x\":1.7976931348623157e308}",
         &[("npm", "provides", "a", None, None, 1)],
     ),
-    (
-        "{\"name\":\"a\",\"x\":1.7976931348623159e308}",
-        &[],
-    ),
+    ("{\"name\":\"a\",\"x\":1.7976931348623159e308}", &[]),
     (
         "{\"name\":\"a\",\"x\":123456789012345678901234567890}",
         &[("npm", "provides", "a", None, None, 1)],
@@ -583,66 +689,24 @@ const JSON_CASES: [(&str, &[Row<'_>]); 76] = [
         "{\"name\":\"a\",\"x\":-0}",
         &[("npm", "provides", "a", None, None, 1)],
     ),
-    (
-        "{\"name\":\"a\",\"x\":01}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\",\"x\":1.}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\",\"x\":.5}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\",\"x\":1e}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\",\"x\":+1}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\",\"x\":\"\\ud800\"}",
-        &[],
-    ),
+    ("{\"name\":\"a\",\"x\":01}", &[]),
+    ("{\"name\":\"a\",\"x\":1.}", &[]),
+    ("{\"name\":\"a\",\"x\":.5}", &[]),
+    ("{\"name\":\"a\",\"x\":1e}", &[]),
+    ("{\"name\":\"a\",\"x\":+1}", &[]),
+    ("{\"name\":\"a\",\"x\":\"\\ud800\"}", &[]),
     (
         "{\"name\":\"a\",\"x\":\"\\ud83d\\ude00\"}",
         &[("npm", "provides", "a", None, None, 1)],
     ),
-    (
-        "{\"name\":\"a\",\"x\":\"\\udc00\"}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\",\"x\":\"\\ud800\\u0041\"}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\u{1}\"}",
-        &[],
-    ),
-    (
-        "[\"name\"]",
-        &[],
-    ),
-    (
-        "",
-        &[],
-    ),
-    (
-        "  \n ",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\"} x",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\"}{}",
-        &[],
-    ),
+    ("{\"name\":\"a\",\"x\":\"\\udc00\"}", &[]),
+    ("{\"name\":\"a\",\"x\":\"\\ud800\\u0041\"}", &[]),
+    ("{\"name\":\"a\u{1}\"}", &[]),
+    ("[\"name\"]", &[]),
+    ("", &[]),
+    ("  \n ", &[]),
+    ("{\"name\":\"a\"} x", &[]),
+    ("{\"name\":\"a\"}{}", &[]),
     (
         "{\"name\":\" pad \",\"version\":\"  \"}",
         &[("npm", "provides", "pad", None, None, 1)],
@@ -651,50 +715,51 @@ const JSON_CASES: [(&str, &[Row<'_>]); 76] = [
         "{\"name\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\"}",
         &[],
     ),
-    (
-        "{\"name\":\"\"}",
-        &[],
-    ),
+    ("{\"name\":\"\"}", &[]),
     (
         "{\"dependencies\":{\"a/b\":\"1\",\"\u{e9}\":\"2\"},\n\"devDependencies\":{\n\"a/b\":\"3\"}}",
-        &[("npm", "requires", "a/b", Some("1"), Some("runtime"), 1), ("npm", "requires", "\u{e9}", Some("2"), Some("runtime"), 1), ("npm", "requires", "a/b", Some("3"), Some("dev"), 3)],
+        &[
+            ("npm", "requires", "a/b", Some("1"), Some("runtime"), 1),
+            ("npm", "requires", "\u{e9}", Some("2"), Some("runtime"), 1),
+            ("npm", "requires", "a/b", Some("3"), Some("dev"), 3),
+        ],
     ),
     (
         "{\"dependencies\":{\"a\\/b\":\"1\",\n\"\\u00e9\":\"2\",\n\"q\\\"r\":\"3\",\n\"t\\tu\":\"4\"}}",
-        &[("npm", "requires", "a/b", Some("1"), Some("runtime"), 1), ("npm", "requires", "\u{e9}", Some("2"), Some("runtime"), 1), ("npm", "requires", "q\"r", Some("3"), Some("runtime"), 3), ("npm", "requires", "t\tu", Some("4"), Some("runtime"), 4)],
+        &[
+            ("npm", "requires", "a/b", Some("1"), Some("runtime"), 1),
+            ("npm", "requires", "\u{e9}", Some("2"), Some("runtime"), 1),
+            ("npm", "requires", "q\"r", Some("3"), Some("runtime"), 3),
+            ("npm", "requires", "t\tu", Some("4"), Some("runtime"), 4),
+        ],
     ),
     (
         "{\"dependencies\":{\"dependencies\":\"1\"}}",
-        &[("npm", "requires", "dependencies", Some("1"), Some("runtime"), 1)],
+        &[(
+            "npm",
+            "requires",
+            "dependencies",
+            Some("1"),
+            Some("runtime"),
+            1,
+        )],
     ),
     (
         "{\"name\":\"a\\u0000b\"}",
         &[("npm", "provides", "a\0b", None, None, 1)],
     ),
-    (
-        "{\"name\":\"a\",\u{c}\"version\":\"1\"}",
-        &[],
-    ),
+    ("{\"name\":\"a\",\u{c}\"version\":\"1\"}", &[]),
     (
         "{\r\n\"name\":\"a\",\r\n\"dependencies\":{\r\n\"x\":\"1\"\r\n}\r\n}\r\n",
-        &[("npm", "provides", "a", None, None, 2), ("npm", "requires", "x", Some("1"), Some("runtime"), 4)],
+        &[
+            ("npm", "provides", "a", None, None, 2),
+            ("npm", "requires", "x", Some("1"), Some("runtime"), 4),
+        ],
     ),
-    (
-        "{\"name\":\"a\",\"x\":True}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\",\"x\":nul}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\tb\"}",
-        &[],
-    ),
+    ("{\"name\":\"a\",\"x\":True}", &[]),
+    ("{\"name\":\"a\",\"x\":nul}", &[]),
+    ("{\"name\":\"a", &[]),
+    ("{\"name\":\"a\tb\"}", &[]),
     (
         "{\"name\":\"a\u{7f}b\"}",
         &[("npm", "provides", "a\u{7f}b", None, None, 1)],
@@ -707,14 +772,8 @@ const JSON_CASES: [(&str, &[Row<'_>]); 76] = [
         "{\"name\":\"a\",\"x\":[1E5,1e+5,0.0e-0,-1.5]}",
         &[("npm", "provides", "a", None, None, 1)],
     ),
-    (
-        "{\"name\":\"a\",\"x\":-}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\",\"x\":1e99999999999}",
-        &[],
-    ),
+    ("{\"name\":\"a\",\"x\":-}", &[]),
+    ("{\"name\":\"a\",\"x\":1e99999999999}", &[]),
     (
         "{\"name\":\"a\",\"x\":0e99999999999}",
         &[("npm", "provides", "a", None, None, 1)],
@@ -727,10 +786,7 @@ const JSON_CASES: [(&str, &[Row<'_>]); 76] = [
         "{\"name\":\"a\",\"x\":0.000001e314}",
         &[("npm", "provides", "a", None, None, 1)],
     ),
-    (
-        "{\"name\":\"a\",\"x\":0.000001e315}",
-        &[],
-    ),
+    ("{\"name\":\"a\",\"x\":0.000001e315}", &[]),
     (
         "{\"name\":\"a\",\"x\":18446744073709551616}",
         &[("npm", "provides", "a", None, None, 1)],
@@ -739,29 +795,20 @@ const JSON_CASES: [(&str, &[Row<'_>]); 76] = [
         "{\"name\":\"a\",\"x\":-9223372036854775809}",
         &[("npm", "provides", "a", None, None, 1)],
     ),
-    (
-        "{\"name\":\"a\",\"x\":truefalse}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\" \"version\":\"1\"}",
-        &[],
-    ),
-    (
-        "{\"name\" \"a\"}",
-        &[],
-    ),
-    (
-        "{name:\"a\"}",
-        &[],
-    ),
-    (
-        "{'name':'a'}",
-        &[],
-    ),
+    ("{\"name\":\"a\",\"x\":truefalse}", &[]),
+    ("{\"name\":\"a\" \"version\":\"1\"}", &[]),
+    ("{\"name\" \"a\"}", &[]),
+    ("{name:\"a\"}", &[]),
+    ("{'name':'a'}", &[]),
     (
         "{\"name\":\"a\",\"peerDependencies\":{\"p\":\"1\"},\"optionalDependencies\":{\"o\":\"1\"},\"devDependencies\":{\"d\":\"1\"},\"dependencies\":{\"r\":\"1\"}}",
-        &[("npm", "provides", "a", None, None, 1), ("npm", "requires", "r", Some("1"), Some("runtime"), 1), ("npm", "requires", "d", Some("1"), Some("dev"), 1), ("npm", "requires", "p", Some("1"), Some("runtime"), 1), ("npm", "requires", "o", Some("1"), Some("optional"), 1)],
+        &[
+            ("npm", "provides", "a", None, None, 1),
+            ("npm", "requires", "r", Some("1"), Some("runtime"), 1),
+            ("npm", "requires", "d", Some("1"), Some("dev"), 1),
+            ("npm", "requires", "p", Some("1"), Some("runtime"), 1),
+            ("npm", "requires", "o", Some("1"), Some("optional"), 1),
+        ],
     ),
     (
         "{\"dependencies\":[],\"devDependencies\":\"x\",\"peerDependencies\":null}",
@@ -773,28 +820,29 @@ const JSON_CASES: [(&str, &[Row<'_>]); 76] = [
     ),
     (
         "{\"dependencies\":{\"a\":\"1\"\n,\"b\"\n:\n\"2\"}}",
-        &[("npm", "requires", "a", Some("1"), Some("runtime"), 1), ("npm", "requires", "b", Some("2"), Some("runtime"), 2)],
+        &[
+            ("npm", "requires", "a", Some("1"), Some("runtime"), 1),
+            ("npm", "requires", "b", Some("2"), Some("runtime"), 2),
+        ],
     ),
     (
         "{\"dependencies\":{\"version\":\"1\",\"name\":\"2\"},\"name\":\"top\",\"version\":\"9\"}",
-        &[("npm", "provides", "top", Some("9"), None, 1), ("npm", "requires", "name", Some("2"), Some("runtime"), 1), ("npm", "requires", "version", Some("1"), Some("runtime"), 1)],
+        &[
+            ("npm", "provides", "top", Some("9"), None, 1),
+            ("npm", "requires", "name", Some("2"), Some("runtime"), 1),
+            ("npm", "requires", "version", Some("1"), Some("runtime"), 1),
+        ],
     ),
     (
         "{\"a\":{\"b\":{\"name\":\"deep\"}},\"dependencies\":{\"name\":\"1\"},\"name\":\"top\"}",
-        &[("npm", "provides", "top", None, None, 1), ("npm", "requires", "name", Some("1"), Some("runtime"), 1)],
+        &[
+            ("npm", "provides", "top", None, None, 1),
+            ("npm", "requires", "name", Some("1"), Some("runtime"), 1),
+        ],
     ),
-    (
-        "{\"name\":\"a\",\"x\":\"\\x41\"}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\",\"x\":\"\\u12\"}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\",\"x\":\"\\\"}",
-        &[],
-    ),
+    ("{\"name\":\"a\",\"x\":\"\\x41\"}", &[]),
+    ("{\"name\":\"a\",\"x\":\"\\u12\"}", &[]),
+    ("{\"name\":\"a\",\"x\":\"\\\"}", &[]),
     (
         "{\"name\":\"\u{2003}a\u{2003}\"}",
         &[("npm", "provides", "a", None, None, 1)],
@@ -807,29 +855,56 @@ const JSON_CASES: [(&str, &[Row<'_>]); 76] = [
         " \t\r\n{\"name\":\"a\"}\n\n",
         &[("npm", "provides", "a", None, None, 2)],
     ),
-    (
-        "{\"name\":\"a\"}\u{0}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\",\"x\":\"\\ud800\\ud800\"}",
-        &[],
-    ),
-    (
-        "{\"name\":\"a\",\"x\":\"\\uD83D\\uDE00\\uDE00\"}",
-        &[],
-    ),
+    ("{\"name\":\"a\"}\u{0}", &[]),
+    ("{\"name\":\"a\",\"x\":\"\\ud800\\ud800\"}", &[]),
+    ("{\"name\":\"a\",\"x\":\"\\uD83D\\uDE00\\uDE00\"}", &[]),
 ];
 
 /// Texts and the rows the reference gives for them, taken from the reference binary.
 const GO_CASES: [(&str, &[Row<'_>]); 31] = [
     (
         "module example.com/a\n\ngo 1.21\n\nrequire (\n\tgithub.com/x/y v1.2.3\n\tgithub.com/z/w v0.0.1 // indirect\n)\n",
-        &[("go", "provides", "example.com/a", None, None, 1), ("go", "requires", "github.com/x/y", Some("v1.2.3"), Some("runtime"), 6), ("go", "requires", "github.com/z/w", Some("v0.0.1"), Some("runtime"), 7)],
+        &[
+            ("go", "provides", "example.com/a", None, None, 1),
+            (
+                "go",
+                "requires",
+                "github.com/x/y",
+                Some("v1.2.3"),
+                Some("runtime"),
+                6,
+            ),
+            (
+                "go",
+                "requires",
+                "github.com/z/w",
+                Some("v0.0.1"),
+                Some("runtime"),
+                7,
+            ),
+        ],
     ),
     (
         "module \"example.com/q\"\nrequire github.com/a/b v1.0.0\nrequire github.com/c/d v2.0.0 // indirect\n",
-        &[("go", "provides", "example.com/q", None, None, 1), ("go", "requires", "github.com/a/b", Some("v1.0.0"), Some("runtime"), 2), ("go", "requires", "github.com/c/d", Some("v2.0.0"), Some("runtime"), 3)],
+        &[
+            ("go", "provides", "example.com/q", None, None, 1),
+            (
+                "go",
+                "requires",
+                "github.com/a/b",
+                Some("v1.0.0"),
+                Some("runtime"),
+                2,
+            ),
+            (
+                "go",
+                "requires",
+                "github.com/c/d",
+                Some("v2.0.0"),
+                Some("runtime"),
+                3,
+            ),
+        ],
     ),
     (
         "module example.com/a // comment\nrequire(\n\tgithub.com/x/y v1.2.3\n)\n",
@@ -837,7 +912,25 @@ const GO_CASES: [(&str, &[Row<'_>]); 31] = [
     ),
     (
         "module example.com/a\nrequire ( // c\n\tgithub.com/x/y v1.2.3\n\tonlyone\n\n\t// c\n) // end\nrequire github.com/k/l v3\n",
-        &[("go", "provides", "example.com/a", None, None, 1), ("go", "requires", "github.com/x/y", Some("v1.2.3"), Some("runtime"), 3), ("go", "requires", "github.com/k/l", Some("v3"), Some("runtime"), 8)],
+        &[
+            ("go", "provides", "example.com/a", None, None, 1),
+            (
+                "go",
+                "requires",
+                "github.com/x/y",
+                Some("v1.2.3"),
+                Some("runtime"),
+                3,
+            ),
+            (
+                "go",
+                "requires",
+                "github.com/k/l",
+                Some("v3"),
+                Some("runtime"),
+                8,
+            ),
+        ],
     ),
     (
         "module (\n  example.com/a\n)\n",
@@ -845,11 +938,39 @@ const GO_CASES: [(&str, &[Row<'_>]); 31] = [
     ),
     (
         "module example.com/a\r\nrequire (\r\n\tgithub.com/x/y v1.2.3\r\n)\r\n",
-        &[("go", "provides", "example.com/a", None, None, 1), ("go", "requires", "github.com/x/y", Some("v1.2.3"), Some("runtime"), 3)],
+        &[
+            ("go", "provides", "example.com/a", None, None, 1),
+            (
+                "go",
+                "requires",
+                "github.com/x/y",
+                Some("v1.2.3"),
+                Some("runtime"),
+                3,
+            ),
+        ],
     ),
     (
         "module example.com/a\nrequire\u{a0}github.com/x/y\u{a0}v1\nrequire\u{3000}github.com/x/z\u{3000}v2\n",
-        &[("go", "provides", "example.com/a", None, None, 1), ("go", "requires", "github.com/x/y", Some("v1"), Some("runtime"), 2), ("go", "requires", "github.com/x/z", Some("v2"), Some("runtime"), 3)],
+        &[
+            ("go", "provides", "example.com/a", None, None, 1),
+            (
+                "go",
+                "requires",
+                "github.com/x/y",
+                Some("v1"),
+                Some("runtime"),
+                2,
+            ),
+            (
+                "go",
+                "requires",
+                "github.com/x/z",
+                Some("v2"),
+                Some("runtime"),
+                3,
+            ),
+        ],
     ),
     (
         "module example.com/a\nrequire github.com/a//b v1\nrequire http://x v2\n",
@@ -857,7 +978,17 @@ const GO_CASES: [(&str, &[Row<'_>]); 31] = [
     ),
     (
         "module example.com/a\nrequire ( github.com/x/y v1\n github.com/q/r v2\n)\n",
-        &[("go", "provides", "example.com/a", None, None, 1), ("go", "requires", "github.com/q/r", Some("v2"), Some("runtime"), 3)],
+        &[
+            ("go", "provides", "example.com/a", None, None, 1),
+            (
+                "go",
+                "requires",
+                "github.com/q/r",
+                Some("v2"),
+                Some("runtime"),
+                3,
+            ),
+        ],
     ),
     (
         "module example.com/a\nreplace (\n\tgithub.com/x/y => ../y\n\tgithub.com/x/z v1 => github.com/q/z v2\n)\nexclude github.com/e/e v1\nretract v1.0.0\ntoolchain go1.22\n",
@@ -869,27 +1000,72 @@ const GO_CASES: [(&str, &[Row<'_>]); 31] = [
     ),
     (
         "module \"a b\"\nmodule \"\"x\"\"\nmodule \"\"\n",
-        &[("go", "provides", "a", None, None, 1), ("go", "provides", "x", None, None, 2)],
+        &[
+            ("go", "provides", "a", None, None, 1),
+            ("go", "provides", "x", None, None, 2),
+        ],
     ),
-    (
-        "",
-        &[],
-    ),
+    ("", &[]),
     (
         "\u{feff}module example.com/a\nrequire github.com/x/y v1\n",
-        &[("go", "requires", "github.com/x/y", Some("v1"), Some("runtime"), 2)],
+        &[(
+            "go",
+            "requires",
+            "github.com/x/y",
+            Some("v1"),
+            Some("runtime"),
+            2,
+        )],
     ),
     (
         "module example.com/a\nrequire (\n\tgithub.com/x/y v1.2.3\n",
-        &[("go", "provides", "example.com/a", None, None, 1), ("go", "requires", "github.com/x/y", Some("v1.2.3"), Some("runtime"), 3)],
+        &[
+            ("go", "provides", "example.com/a", None, None, 1),
+            (
+                "go",
+                "requires",
+                "github.com/x/y",
+                Some("v1.2.3"),
+                Some("runtime"),
+                3,
+            ),
+        ],
     ),
     (
         "module example.com/a\nrequire (\n\tgithub.com/x/y v1\n)x\n\tgithub.com/x/z v2\n ) \n\tgithub.com/x/w v3\n",
-        &[("go", "provides", "example.com/a", None, None, 1), ("go", "requires", "github.com/x/y", Some("v1"), Some("runtime"), 3)],
+        &[
+            ("go", "provides", "example.com/a", None, None, 1),
+            (
+                "go",
+                "requires",
+                "github.com/x/y",
+                Some("v1"),
+                Some("runtime"),
+                3,
+            ),
+        ],
     ),
     (
         "module example.com/a\nrequire\t(\n\tgithub.com/x/y v1\n\t)\nrequire github.com/after v9\n",
-        &[("go", "provides", "example.com/a", None, None, 1), ("go", "requires", "github.com/x/y", Some("v1"), Some("runtime"), 3), ("go", "requires", "github.com/after", Some("v9"), Some("runtime"), 5)],
+        &[
+            ("go", "provides", "example.com/a", None, None, 1),
+            (
+                "go",
+                "requires",
+                "github.com/x/y",
+                Some("v1"),
+                Some("runtime"),
+                3,
+            ),
+            (
+                "go",
+                "requires",
+                "github.com/after",
+                Some("v9"),
+                Some("runtime"),
+                5,
+            ),
+        ],
     ),
     (
         "module example.com/a\rrequire github.com/x/y v1\r",
@@ -897,7 +1073,17 @@ const GO_CASES: [(&str, &[Row<'_>]); 31] = [
     ),
     (
         "module example.com/a\u{c}require x v1\nrequire\u{b}github.com/x/y\u{c}v1\n",
-        &[("go", "provides", "example.com/a", None, None, 1), ("go", "requires", "github.com/x/y", Some("v1"), Some("runtime"), 2)],
+        &[
+            ("go", "provides", "example.com/a", None, None, 1),
+            (
+                "go",
+                "requires",
+                "github.com/x/y",
+                Some("v1"),
+                Some("runtime"),
+                2,
+            ),
+        ],
     ),
     (
         "module example.com/a",
@@ -909,15 +1095,33 @@ const GO_CASES: [(&str, &[Row<'_>]); 31] = [
     ),
     (
         "  module   example.com/a   \n\t require   github.com/x/y    v1.2.3   extra words\n",
-        &[("go", "provides", "example.com/a", None, None, 1), ("go", "requires", "github.com/x/y", Some("v1.2.3"), Some("runtime"), 2)],
+        &[
+            ("go", "provides", "example.com/a", None, None, 1),
+            (
+                "go",
+                "requires",
+                "github.com/x/y",
+                Some("v1.2.3"),
+                Some("runtime"),
+                2,
+            ),
+        ],
     ),
     (
         "// module commented\n/module x\nmodule x/ /y\nmodule y // z // w\n",
-        &[("go", "provides", "x/", None, None, 3), ("go", "provides", "y", None, None, 4)],
+        &[
+            ("go", "provides", "x/", None, None, 3),
+            ("go", "provides", "y", None, None, 4),
+        ],
     ),
     (
         "module a\nmodule b\nrequire (\n) \nrequire (\nmodule c\nrequire d v1\n)\n",
-        &[("go", "provides", "a", None, None, 1), ("go", "provides", "b", None, None, 2), ("go", "requires", "module", Some("c"), Some("runtime"), 6), ("go", "requires", "require", Some("d"), Some("runtime"), 7)],
+        &[
+            ("go", "provides", "a", None, None, 1),
+            ("go", "provides", "b", None, None, 2),
+            ("go", "requires", "module", Some("c"), Some("runtime"), 6),
+            ("go", "requires", "require", Some("d"), Some("runtime"), 7),
+        ],
     ),
     (
         "Module a\nREQUIRE b v1\nrequire( b v1 )\nrequire (b v1)\n",
@@ -925,27 +1129,54 @@ const GO_CASES: [(&str, &[Row<'_>]); 31] = [
     ),
     (
         "module a\nrequire b v1; require c v2\nrequire \"d\" \"v3\"\n",
-        &[("go", "provides", "a", None, None, 1), ("go", "requires", "b", Some("v1;"), Some("runtime"), 2), ("go", "requires", "\"d\"", Some("\"v3\""), Some("runtime"), 3)],
+        &[
+            ("go", "provides", "a", None, None, 1),
+            ("go", "requires", "b", Some("v1;"), Some("runtime"), 2),
+            (
+                "go",
+                "requires",
+                "\"d\"",
+                Some("\"v3\""),
+                Some("runtime"),
+                3,
+            ),
+        ],
     ),
     (
         "\n\n\nmodule a\n\n\nrequire b v1\n",
-        &[("go", "provides", "a", None, None, 4), ("go", "requires", "b", Some("v1"), Some("runtime"), 7)],
+        &[
+            ("go", "provides", "a", None, None, 4),
+            ("go", "requires", "b", Some("v1"), Some("runtime"), 7),
+        ],
     ),
     (
         "module\ta\nrequire b\tv1\n",
-        &[("go", "provides", "a", None, None, 1), ("go", "requires", "b", Some("v1"), Some("runtime"), 2)],
+        &[
+            ("go", "provides", "a", None, None, 1),
+            ("go", "requires", "b", Some("v1"), Some("runtime"), 2),
+        ],
     ),
     (
         "module a\nrequire (\n\tb v1 // indirect\n\t//c v2\n\td/ /e v3\n)\n",
-        &[("go", "provides", "a", None, None, 1), ("go", "requires", "b", Some("v1"), Some("runtime"), 3), ("go", "requires", "d/", Some("/e"), Some("runtime"), 5)],
+        &[
+            ("go", "provides", "a", None, None, 1),
+            ("go", "requires", "b", Some("v1"), Some("runtime"), 3),
+            ("go", "requires", "d/", Some("/e"), Some("runtime"), 5),
+        ],
     ),
     (
         "module a/\nrequire b / v1\nrequire c /\n",
-        &[("go", "provides", "a/", None, None, 1), ("go", "requires", "b", Some("/"), Some("runtime"), 2), ("go", "requires", "c", Some("/"), Some("runtime"), 3)],
+        &[
+            ("go", "provides", "a/", None, None, 1),
+            ("go", "requires", "b", Some("/"), Some("runtime"), 2),
+            ("go", "requires", "c", Some("/"), Some("runtime"), 3),
+        ],
     ),
     (
         "module a\nrequire b v1 /\n/ require c v2\n",
-        &[("go", "provides", "a", None, None, 1), ("go", "requires", "b", Some("v1"), Some("runtime"), 2)],
+        &[
+            ("go", "provides", "a", None, None, 1),
+            ("go", "requires", "b", Some("v1"), Some("runtime"), 2),
+        ],
     ),
 ];
-

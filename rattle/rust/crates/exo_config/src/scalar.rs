@@ -35,7 +35,13 @@ impl<'a> Raw<'a> {
         self.text.as_bytes().get(i).copied()
     }
 
-    fn fail(&self, description: &str, expected: Option<&[Expected]>, start: usize, end: usize) -> TomlError {
+    fn fail(
+        &self,
+        description: &str,
+        expected: Option<&[Expected]>,
+        start: usize,
+        end: usize,
+    ) -> TomlError {
         TomlError::parse(
             description,
             expected,
@@ -211,7 +217,12 @@ impl<'a> Raw<'a> {
     }
 
     /// Digits and `_` from `at`. Returns where they end.
-    fn ensure_dec_uint(&self, at: usize, zero_prefix: bool, description: &str) -> Result<usize, TomlError> {
+    fn ensure_dec_uint(
+        &self,
+        at: usize,
+        zero_prefix: bool,
+        description: &str,
+    ) -> Result<usize, TomlError> {
         let bytes = self.bytes();
         let mut i = at;
         let mut digits: usize = 0;
@@ -385,20 +396,47 @@ mod tests {
         assert_eq!(show("0"), "int 0 r10");
         assert_eq!(show("-17"), "int -17 r10");
         assert_eq!(show("+1_000"), "int +1000 r10");
-        assert_eq!(show("0x_"), "`_` may only go between digits, expected nothing @2..3");
+        assert_eq!(
+            show("0x_"),
+            "`_` may only go between digits, expected nothing @2..3"
+        );
         assert_eq!(show("0xDEAD_beef"), "int DEADbeef r16");
         assert_eq!(show("0o17"), "int 17 r8");
         assert_eq!(show("0b101"), "int 101 r2");
         assert_eq!(show("0x"), "int  r16");
-        assert_eq!(show("01"), "unexpected leading zero, expected nothing @0..1");
-        assert_eq!(show("-01"), "unexpected leading zero, expected nothing @1..2");
-        assert_eq!(show("1__0"), "`_` may only go between digits, expected nothing @1..2");
-        assert_eq!(show("1_"), "`_` may only go between digits, expected nothing @1..2");
-        assert_eq!(show("_1"), "`_` may only go between digits, expected nothing @0..1");
-        assert_eq!(show("--1"), "redundant numeric sign, expected nothing @1..2");
-        assert_eq!(show("+0x1"), "integers with a radix cannot be signed, expected nothing @0..1");
+        assert_eq!(
+            show("01"),
+            "unexpected leading zero, expected nothing @0..1"
+        );
+        assert_eq!(
+            show("-01"),
+            "unexpected leading zero, expected nothing @1..2"
+        );
+        assert_eq!(
+            show("1__0"),
+            "`_` may only go between digits, expected nothing @1..2"
+        );
+        assert_eq!(
+            show("1_"),
+            "`_` may only go between digits, expected nothing @1..2"
+        );
+        assert_eq!(
+            show("_1"),
+            "`_` may only go between digits, expected nothing @0..1"
+        );
+        assert_eq!(
+            show("--1"),
+            "redundant numeric sign, expected nothing @1..2"
+        );
+        assert_eq!(
+            show("+0x1"),
+            "integers with a radix cannot be signed, expected nothing @0..1"
+        );
         assert_eq!(show("0X1"), "radix must be lowercase, expected `0x` @0..2");
-        assert_eq!(show("0d1"), "redundant integer number prefix, expected nothing @0..2");
+        assert_eq!(
+            show("0d1"),
+            "redundant integer number prefix, expected nothing @0..2"
+        );
         assert_eq!(show("0o8"), "invalid octal number @2..2");
         assert_eq!(show("0x-1"), "unexpected sign, expected nothing @2..3");
         assert_eq!(show("1_a"), "int 1a r10");
@@ -415,23 +453,47 @@ mod tests {
         assert_eq!(show(".5"), "invalid mantissa, expected digits @0..0");
         assert_eq!(show("1e"), "invalid exponent, expected digits @2..2");
         assert_eq!(show("1.5x"), "invalid float, expected nothing @3..4");
-        assert_eq!(show("00.5"), "unexpected leading zero, expected nothing @0..1");
+        assert_eq!(
+            show("00.5"),
+            "unexpected leading zero, expected nothing @0..1"
+        );
         assert_eq!(show("+infinity"), "invalid float, expected `inf` @1..9");
         assert_eq!(show("true"), "bool true");
         assert_eq!(show("True"), "invalid boolean, expected `true` @0..4");
         assert_eq!(show("falsy"), "invalid boolean, expected `false` @0..5");
         assert_eq!(show("1979-05-27"), "datetime 1979-05-27");
-        assert_eq!(show("1979-05-27 07:32:00Z"), "datetime 1979-05-27T07:32:00Z");
-        assert_eq!(show("1979-05-7"), "invalid date, expected a two-digit day (DD) @0..9");
+        assert_eq!(
+            show("1979-05-27 07:32:00Z"),
+            "datetime 1979-05-27T07:32:00Z"
+        );
+        assert_eq!(
+            show("1979-05-7"),
+            "invalid date, expected a two-digit day (DD) @0..9"
+        );
     }
 
     #[test]
     fn not_a_value() {
-        assert_eq!(show(""), "string values must be quoted, expected literal string @0..0");
-        assert_eq!(show("hello"), "string values must be quoted, expected literal string @0..5");
-        assert_eq!(show("1 2"), "string values must be quoted, expected literal string @0..3");
+        assert_eq!(
+            show(""),
+            "string values must be quoted, expected literal string @0..0"
+        );
+        assert_eq!(
+            show("hello"),
+            "string values must be quoted, expected literal string @0..5"
+        );
+        assert_eq!(
+            show("1 2"),
+            "string values must be quoted, expected literal string @0..3"
+        );
         assert_eq!(show("x'"), "missing opening quote, expected `'` @0..0");
-        assert_eq!(show("x\"\"\""), "missing opening quote, expected `\"\"\"` @0..0");
-        assert_eq!(show("+"), "string values must be quoted, expected literal string @0..1");
+        assert_eq!(
+            show("x\"\"\""),
+            "missing opening quote, expected `\"\"\"` @0..0"
+        );
+        assert_eq!(
+            show("+"),
+            "string values must be quoted, expected literal string @0..1"
+        );
     }
 }

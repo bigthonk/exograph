@@ -9,7 +9,9 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::Path;
 
-use exo_access::{Caller, DirStore, Error, OsRandom, caller_from_agent_flag, caller_from_flags, credential};
+use exo_access::{
+    Caller, DirStore, Error, OsRandom, caller_from_agent_flag, caller_from_flags, credential,
+};
 use exo_access::{Credential, format_rfc3339};
 use exo_json::{Map, ObjectBuilder, Value};
 use exo_mcp::jsonrpc::RequestId;
@@ -18,7 +20,7 @@ use exo_mcp::{CallContext, ToolError};
 use crate::args::{Command, USAGE, Who, parse_args, utf8_args};
 use crate::clients::Runner;
 use crate::init::{InitEnv, InitOptions, OpenRoot, init, open_root};
-use crate::serve::{Shutdown, StderrLog, contract_catalog, now_unix, HttpServer, serve_stdio};
+use crate::serve::{HttpServer, Shutdown, StderrLog, contract_catalog, now_unix, serve_stdio};
 use crate::status::VERSION;
 use crate::tools::{SessionTools, ToolSource, tool_error};
 
@@ -92,7 +94,11 @@ fn print_json<O: Write>(out: &mut O, value: &Value) -> Result<(), Failure> {
 /// and the server does not start. `--agent <name>` is `--as agent:<name>`.
 pub fn caller_of(who: &Who, root: &OpenRoot) -> Result<Option<Caller>, Error> {
     if let Some(as_) = &who.as_ {
-        let for_ = if who.for_.is_empty() { None } else { Some(who.for_.join(" > ")) };
+        let for_ = if who.for_.is_empty() {
+            None
+        } else {
+            Some(who.for_.join(" > "))
+        };
         return match caller_from_flags(&root.config.org, as_, for_.as_deref()) {
             Ok(caller) => Ok(Some(caller)),
             Err(e) => Err(Error::refused(format!("cannot start as {as_}: {e}"))),
@@ -141,7 +147,13 @@ pub const SYNC_NOT_BUILT: &str = "`exograph sync` is not built into this exograp
 
 /// `exograph call`: one tool, through the same validation and the same tools as a
 /// server session.
-fn call<S: ToolSource>(root: &OpenRoot, caller: Option<Caller>, tool: &str, args: Value, source: &S) -> Result<Value, Failure> {
+fn call<S: ToolSource>(
+    root: &OpenRoot,
+    caller: Option<Caller>,
+    tool: &str,
+    args: Value,
+    source: &S,
+) -> Result<Value, Failure> {
     let catalog = contract_catalog()?;
     let known = catalog.find(tool).is_some();
     let set = source.open(&root.dir, &root.config);
@@ -151,14 +163,22 @@ fn call<S: ToolSource>(root: &OpenRoot, caller: Option<Caller>, tool: &str, args
         Value::Object(given) => given,
         _ => {
             if known {
-                return Err(Failure::Command(ToolError::invalid("arguments", "tool arguments must be a JSON object")));
+                return Err(Failure::Command(ToolError::invalid(
+                    "arguments",
+                    "tool arguments must be a JSON object",
+                )));
             }
             // The unknown name is answered first, as the reference answers it.
             &empty
         }
     };
     let id = RequestId::Number(0);
-    let context = CallContext { given, client: None, protocol_version: None, request_id: &id };
+    let context = CallContext {
+        given,
+        client: None,
+        protocol_version: None,
+        request_id: &id,
+    };
     match exo_mcp::session::run_tool(&mut tools, tool, given, caller.as_ref(), &context) {
         Ok(answer) => Ok(answer),
         Err(e) => Err(Failure::Command(e)),
@@ -174,7 +194,11 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
 ) -> Result<u8, Failure> {
     let mut platform = platform;
     match command {
-        Command::Demo { same_client, without_correction, json } => {
+        Command::Demo {
+            same_client,
+            without_correction,
+            json,
+        } => {
             let replay = crate::demo::replay(&platform.tools, same_client, without_correction)?;
             if json {
                 print_json(out, &replay)?;
@@ -183,9 +207,23 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             }
             Ok(EXIT_OK)
         }
-        Command::Init { root, name, org, repos, clients, no_clients } => {
+        Command::Init {
+            root,
+            name,
+            org,
+            repos,
+            clients,
+            no_clients,
+        } => {
             let env = InitEnv::from_process()?;
-            let options = InitOptions { root, name, org, repos, clients, no_clients };
+            let options = InitOptions {
+                root,
+                name,
+                org,
+                repos,
+                clients,
+                no_clients,
+            };
             let report = init(&options, &env, &mut platform.runner)?;
             print_out(out, &report.text)?;
             Ok(if report.failed { EXIT_FAILED } else { EXIT_OK })
@@ -213,24 +251,53 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             )?;
             Ok(EXIT_OK)
         }
-        Command::Ui { root, as_, port, open } => {
+        Command::Ui {
+            root,
+            as_,
+            port,
+            open,
+        } => {
             let root = open_root(&root)?;
             let identity = match as_ {
                 Some(name) => name,
-                None => format!("person:{}", crate::init::select_person(&root, None, || {
-                    exo_config::init::login_name().as_deref().and_then(exo_config::init::name_from_login)
-                }, "--as person:<name>")?),
+                None => format!(
+                    "person:{}",
+                    crate::init::select_person(
+                        &root,
+                        None,
+                        || {
+                            exo_config::init::login_name()
+                                .as_deref()
+                                .and_then(exo_config::init::name_from_login)
+                        },
+                        "--as person:<name>"
+                    )?
+                ),
             };
             let caller = caller_from_flags(&root.config.org, &identity, None)
                 .map_err(|e| Error::refused(format!("cannot start as {identity}: {e}")))?;
             crate::api::local::serve(root, caller, port, open, platform)?;
             Ok(EXIT_OK)
         }
-        Command::ServeHttp { root, addr, allow_remote, allowed_hosts, ui } => {
+        Command::ServeHttp {
+            root,
+            addr,
+            allow_remote,
+            allowed_hosts,
+            ui,
+        } => {
             let root = open_root(&root)?;
             let mut shutdown = platform.shutdown;
             shutdown.listen()?;
-            let server = HttpServer::bind(&root.dir, &root.config, &addr, allow_remote, &allowed_hosts, platform.tools, StderrLog)?;
+            let server = HttpServer::bind(
+                &root.dir,
+                &root.config,
+                &addr,
+                allow_remote,
+                &allowed_hosts,
+                platform.tools,
+                StderrLog,
+            )?;
             server.run_with_ui(shutdown, ui);
             Ok(EXIT_OK)
         }
@@ -243,7 +310,13 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
                     let seconds = credential::parse_duration(&text)?;
                     match now.checked_add(seconds) {
                         Some(at) => Some(at),
-                        None => return Err(Error::invalid("expires", format!("{text:?} is too far away")).into()),
+                        None => {
+                            return Err(Error::invalid(
+                                "expires",
+                                format!("{text:?} is too far away"),
+                            )
+                            .into());
+                        }
                     }
                 }
             };
@@ -253,13 +326,23 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             };
             let mut store = DirStore::new(&root.dir);
             let mut random = OsRandom;
-            let issued = credential::issue(&mut store, &mut random, &root.config.org, caller.chain, expires, now)?;
+            let issued = credential::issue(
+                &mut store,
+                &mut random,
+                &root.config.org,
+                caller.chain,
+                expires,
+                now,
+            )?;
             let mut shown = credential_json(&issued.credential, "live");
             if let Some(map) = shown.as_object_mut() {
                 map.insert("token", Value::String(issued.token.clone()));
             }
             print_json(out, &shown)?;
-            print_err(err, "exograph: the token is shown once; the root keeps only its SHA-256\n");
+            print_err(
+                err,
+                "exograph: the token is shown once; the root keeps only its SHA-256\n",
+            );
             Ok(EXIT_OK)
         }
         Command::CredentialRevoke { root, id } => {
@@ -286,11 +369,16 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
         }
         Command::Sync { root, fetch, repo } => {
             let root = open_root(&root)?;
-            let done = match platform.tools.sync(&root.dir, &root.config, fetch, repo.as_deref()) {
+            let done = match platform
+                .tools
+                .sync(&root.dir, &root.config, fetch, repo.as_deref())
+            {
                 Some(Ok(done)) => done,
                 Some(Err(e)) => return Err(Failure::Command(e)),
                 None => {
-                    return Err(Failure::Command(ToolError::refused(SYNC_NOT_BUILT).with("not_built", Value::Bool(true))));
+                    return Err(Failure::Command(
+                        ToolError::refused(SYNC_NOT_BUILT).with("not_built", Value::Bool(true)),
+                    ));
                 }
             };
             for note in &done.notes {
@@ -343,10 +431,24 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             print_json(out, &crate::repo::list_json(&root.config))?;
             Ok(EXIT_OK)
         }
-        Command::Call { root, who, tool, args } => {
+        Command::Call {
+            root,
+            who,
+            tool,
+            args,
+        } => {
             let args = match exo_json::parse(&args) {
                 Ok(args) => args,
-                Err(e) => return Err(Error::invalid("arguments", format!("not valid JSON: {}", crate::clients::json_error_text(&args, &e))).into()),
+                Err(e) => {
+                    return Err(Error::invalid(
+                        "arguments",
+                        format!(
+                            "not valid JSON: {}",
+                            crate::clients::json_error_text(&args, &e)
+                        ),
+                    )
+                    .into());
+                }
             };
             let root = open_root(&root)?;
             let caller = caller_of(&who, &root)?;
@@ -399,7 +501,9 @@ pub fn run_main<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Wri
 }
 
 /// [`run_main`] over the process's own arguments and streams.
-pub fn run_process_with<S: ToolSource, R: Runner, D: Shutdown>(platform: Platform<S, R, D>) -> std::process::ExitCode {
+pub fn run_process_with<S: ToolSource, R: Runner, D: Shutdown>(
+    platform: Platform<S, R, D>,
+) -> std::process::ExitCode {
     let mut args: Vec<OsString> = Vec::new();
     let mut first = true;
     for arg in std::env::args_os() {
@@ -412,14 +516,25 @@ pub fn run_process_with<S: ToolSource, R: Runner, D: Shutdown>(platform: Platfor
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
     let mut err = std::io::stderr();
-    let code = run_main(args, exo_config::init::default_root(), platform, stdin, &mut out, &mut err);
+    let code = run_main(
+        args,
+        exo_config::init::default_root(),
+        platform,
+        stdin,
+        &mut out,
+        &mut err,
+    );
     std::process::ExitCode::from(code)
 }
 
 /// The `exograph` program with `tools` behind it, and nothing that starts another
 /// program or waits for a signal. This is all a `main` has to call.
 pub fn run_process<S: ToolSource>(tools: S) -> std::process::ExitCode {
-    run_process_with(Platform { tools, runner: crate::clients::NoRunner, shutdown: crate::serve::NoSignals })
+    run_process_with(Platform {
+        tools,
+        runner: crate::clients::NoRunner,
+        shutdown: crate::serve::NoSignals,
+    })
 }
 
 /// Whether `dir` holds an `exograph.toml`.

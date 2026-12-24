@@ -20,14 +20,16 @@ use exo_json::{ObjectBuilder, Value};
 
 use crate::error::ToolError;
 use crate::http_checks::{self as checks, Answer};
-use crate::jsonrpc::{self, DecodeError, INVALID_REQUEST, Incoming, Outgoing, PARSE_ERROR, Request, RequestId};
+use crate::jsonrpc::{
+    self, DecodeError, INVALID_REQUEST, Incoming, Outgoing, PARSE_ERROR, Request, RequestId,
+};
 use crate::limits::{
     Attempts, CALLS_GRACE, EXCHANGE_BODY_LIMIT, FAILED_ATTEMPT_WINDOW, Lines, MAX_BODY,
     MAX_EXCHANGES_PER_WINDOW, MAX_FAILED_ATTEMPTS, MAX_FAILED_PER_SOURCE, MAX_LIVE_EXCHANGED,
-    MAX_WAITING_CALLS, REFUSAL_FLOOR, SESSION_IDLE, NoRoom, SessionCaps, no_room, whole_seconds,
+    MAX_WAITING_CALLS, NoRoom, REFUSAL_FLOOR, SESSION_IDLE, SessionCaps, no_room, whole_seconds,
 };
-use crate::serde_text;
 use crate::schema::Catalog;
+use crate::serde_text;
 use crate::session::{self, Begun, ServerInfo, Session, ToolCall, Tools};
 
 pub const MCP_PATH: &str = "/mcp";
@@ -183,7 +185,11 @@ impl Signal {
 
     /// Whether a request of the session is not answered, or a call still runs.
     fn is_busy(&self) -> bool {
-        self.running || self.asked.iter().any(|asked| lock(&asked.part).ended.is_none())
+        self.running
+            || self
+                .asked
+                .iter()
+                .any(|asked| lock(&asked.part).ended.is_none())
     }
 }
 
@@ -312,11 +318,17 @@ struct Running<T: Tools + Send + 'static> {
 
 impl<T: Tools + Send + 'static> Running<T> {
     fn run(&mut self) {
-        let Turn { call, caller, asked, .. } = &self.turn;
-        self.answer = lock(&self.live.tools).with_http_admission(&call.name, &asked.cancelled, |tools| {
-            let client = call.announce(&mut lock(&self.live.state));
-            call.run(client.as_ref(), Some(caller), tools)
-        });
+        let Turn {
+            call,
+            caller,
+            asked,
+            ..
+        } = &self.turn;
+        self.answer =
+            lock(&self.live.tools).with_http_admission(&call.name, &asked.cancelled, |tools| {
+                let client = call.announce(&mut lock(&self.live.state));
+                call.run(client.as_ref(), Some(caller), tools)
+            });
     }
 }
 
@@ -324,7 +336,10 @@ impl<T: Tools + Send + 'static> Drop for Running<T> {
     fn drop(&mut self) {
         let answer = match self.answer.take() {
             Some(answer) => answer,
-            None => self.turn.call.answer(Err(ToolError::internal("the call did not finish"))),
+            None => self
+                .turn
+                .call
+                .answer(Err(ToolError::internal("the call did not finish"))),
         };
         next_turn(&self.live, self.turn.asked.number, &answer);
     }
@@ -350,9 +365,15 @@ fn next_turn<T: Tools + Send + 'static>(live: &Arc<Live<T>>, number: u64, answer
 
 /// Runs the call whose turn it is on a thread of its own.
 fn start<T: Tools + Send + 'static>(live: &Arc<Live<T>>, turn: Turn) {
-    let mut running = Running { live: live.clone(), turn, answer: None };
+    let mut running = Running {
+        live: live.clone(),
+        turn,
+        answer: None,
+    };
     // A thread that cannot be started drops the closure, and `running` with it.
-    let _ = std::thread::Builder::new().name("exograph-call".to_string()).spawn(move || running.run());
+    let _ = std::thread::Builder::new()
+        .name("exograph-call".to_string())
+        .spawn(move || running.run());
 }
 
 struct Entry<T> {
@@ -438,7 +459,10 @@ impl InFlight {
         if is_call {
             passing.calls = passing.calls.saturating_add(1);
         }
-        Some(InFlight { gate: gate.clone(), is_call })
+        Some(InFlight {
+            gate: gate.clone(),
+            is_call,
+        })
     }
 }
 
@@ -460,9 +484,18 @@ enum Kind<T> {
     Fixed(Vec<Event>),
     /// The priming event, then the answer of a request when there is one: with `answer`
     /// false, only the wait for it.
-    Answer { priming: Option<Event>, answer: bool, asked: Arc<Asked>, reader: u64, live: Arc<Live<T>> },
+    Answer {
+        priming: Option<Event>,
+        answer: bool,
+        asked: Arc<Asked>,
+        reader: u64,
+        live: Arc<Live<T>>,
+    },
     /// The standing `GET` stream: a priming event, then nothing until the session ends.
-    Standing { priming: Option<Event>, live: Arc<Live<T>> },
+    Standing {
+        priming: Option<Event>,
+        live: Arc<Live<T>>,
+    },
 }
 
 /// The event stream of one response.
@@ -474,16 +507,31 @@ pub struct Stream<T: Tools> {
 }
 
 pub(crate) fn priming(id: &str) -> Event {
-    Event { comment: None, event: None, data: Some(String::new()), id: Some(id.to_string()), retry: Some(RETRY_MS) }
+    Event {
+        comment: None,
+        event: None,
+        data: Some(String::new()),
+        id: Some(id.to_string()),
+        retry: Some(RETRY_MS),
+    }
 }
 
 fn answer_event(text: &str, number: u64) -> Event {
-    Event { comment: None, event: None, data: Some(text.to_string()), id: Some(format!("1/{number}")), retry: None }
+    Event {
+        comment: None,
+        event: None,
+        data: Some(text.to_string()),
+        id: Some(format!("1/{number}")),
+        retry: None,
+    }
 }
 
 fn fixed<T: Tools>(mut events: Vec<Event>) -> Stream<T> {
     events.reverse();
-    Stream { kind: Kind::Fixed(events), _in_flight: None }
+    Stream {
+        kind: Kind::Fixed(events),
+        _in_flight: None,
+    }
 }
 
 /// Puts a request to its session: a tool call into the queue, or straight to its turn;
@@ -499,10 +547,11 @@ fn ask<T: Tools + Send + 'static>(
     let id = request.id.clone();
     let begun = {
         let mut state = lock(&live.state);
-        let (next, call, answer) = match session::begin(state.clone(), Incoming::Request(request), &live.catalog) {
-            Begun::Done(step) => (step.state, None, step.out.into_iter().next()),
-            Begun::Call(next, call) => (next, Some(call), None),
-        };
+        let (next, call, answer) =
+            match session::begin(state.clone(), Incoming::Request(request), &live.catalog) {
+                Begun::Done(step) => (step.state, None, step.out.into_iter().next()),
+                Begun::Call(next, call) => (next, Some(call), None),
+            };
         *state = next;
         (call, answer)
     };
@@ -517,8 +566,14 @@ fn ask<T: Tools + Send + 'static>(
         let number = signal.streams;
         signal.streams = signal.streams.saturating_add(1);
         let asked = Arc::new(Asked {
-            number, id, cancelled: AtomicBool::new(false),
-            part: Mutex::new(Part { reader: 0, ended: None, in_flight: Some(in_flight.clone()) }),
+            number,
+            id,
+            cancelled: AtomicBool::new(false),
+            part: Mutex::new(Part {
+                reader: 0,
+                ended: None,
+                in_flight: Some(in_flight.clone()),
+            }),
         });
         signal.asked.push(asked.clone());
         match call {
@@ -526,7 +581,12 @@ fn ask<T: Tools + Send + 'static>(
                 answer = Some(call.answer(Err(session_busy())));
             }
             Some(call) => {
-                let turn = Turn { asked: asked.clone(), call, caller, _in_flight: in_flight.clone() };
+                let turn = Turn {
+                    asked: asked.clone(),
+                    call,
+                    caller,
+                    _in_flight: in_flight.clone(),
+                };
                 if signal.running {
                     signal.waiting.push_back(turn);
                 } else {
@@ -546,8 +606,17 @@ fn ask<T: Tools + Send + 'static>(
         start(live, turn);
     }
     let priming = Some(priming(&format!("0/{}", asked.number)));
-    let kind = Kind::Answer { priming, answer: true, asked, reader: 0, live: live.clone() };
-    Some(Stream { kind, _in_flight: Some(in_flight) })
+    let kind = Kind::Answer {
+        priming,
+        answer: true,
+        asked,
+        reader: 0,
+        live: live.clone(),
+    };
+    Some(Stream {
+        kind,
+        _in_flight: Some(in_flight),
+    })
 }
 
 /// The answer to a call of a session that has [`MAX_WAITING_CALLS`] waiting already.
@@ -562,7 +631,11 @@ fn session_busy() -> ToolError {
 fn resumed<T: Tools>(live: &Arc<Live<T>>, index: usize, number: u64) -> Option<Stream<T>> {
     let (asked, reader, in_flight) = {
         let signal = lock(&live.signal);
-        let asked = signal.asked.iter().find(|asked| asked.number == number)?.clone();
+        let asked = signal
+            .asked
+            .iter()
+            .find(|asked| asked.number == number)?
+            .clone();
         let mut part = lock(&asked.part);
         match &part.ended {
             Some(ended) if ended.at.elapsed() >= REPLAY_FOR => return None,
@@ -574,14 +647,30 @@ fn resumed<T: Tools>(live: &Arc<Live<T>>, index: usize, number: u64) -> Option<S
         (asked, reader, in_flight)
     };
     live.changed.notify_all();
-    let first = if index == 0 { Some(priming(&format!("0/{number}"))) } else { None };
-    let kind = Kind::Answer { priming: first, answer: index <= 1, asked, reader, live: live.clone() };
-    Some(Stream { kind, _in_flight: in_flight })
+    let first = if index == 0 {
+        Some(priming(&format!("0/{number}")))
+    } else {
+        None
+    };
+    let kind = Kind::Answer {
+        priming: first,
+        answer: index <= 1,
+        asked,
+        reader,
+        live: live.clone(),
+    };
+    Some(Stream {
+        kind,
+        _in_flight: in_flight,
+    })
 }
 
 /// The standing `GET` stream. It is no request in flight: a stop ends it.
 fn standing<T: Tools>(priming: Option<Event>, live: Arc<Live<T>>) -> Stream<T> {
-    Stream { kind: Kind::Standing { priming, live }, _in_flight: None }
+    Stream {
+        kind: Kind::Standing { priming, live },
+        _in_flight: None,
+    }
 }
 
 impl<T: Tools> EventStream for Stream<T> {
@@ -591,7 +680,13 @@ impl<T: Tools> EventStream for Stream<T> {
                 Some(event) => Next::Event(event),
                 None => Next::End,
             },
-            Kind::Answer { priming, answer, asked, reader, live } => {
+            Kind::Answer {
+                priming,
+                answer,
+                asked,
+                reader,
+                live,
+            } => {
                 if let Some(event) = priming.take() {
                     return Next::Event(event);
                 }
@@ -691,7 +786,11 @@ fn error_json<S>(status: u16, error: &ToolError) -> Response<S> {
 
 fn answer<S>(answer: Answer) -> Response<S> {
     match answer {
-        Answer::Plain { status, body, allow } => {
+        Answer::Plain {
+            status,
+            body,
+            allow,
+        } => {
             let response = plain(status, &body);
             match allow {
                 Some(methods) => response.header("allow", methods),
@@ -761,7 +860,11 @@ pub fn exchange_agent(body: &[u8]) -> Result<String, String> {
                 return Ok(agent);
             }
             let after = jsonrpc::skip_space(body, next.saturating_add(1));
-            let what = if body.get(after) == Some(&b']') { "trailing comma" } else { "trailing characters" };
+            let what = if body.get(after) == Some(&b']') {
+                "trailing comma"
+            } else {
+                "trailing characters"
+            };
             Err(serde_text::located(body, what, after.saturating_add(1)))
         }
         _ => Err(unexpected(body, at, "struct Exchange")),
@@ -787,7 +890,11 @@ fn unexpected(body: &[u8], at: usize, expected: &str) -> String {
         Ok(Value::Array(_)) => ("sequence".to_string(), at),
         Ok(Value::Object(_)) | Err(_) => ("map".to_string(), at),
     };
-    serde_text::located(body, &format!("invalid type: {found}, expected {expected}"), upto)
+    serde_text::located(
+        body,
+        &format!("invalid type: {found}, expected {expected}"),
+        upto,
+    )
 }
 
 /// The string at `at`, or serde's refusal of what is there instead.
@@ -806,7 +913,11 @@ fn exchange_object(body: &[u8], open: usize) -> Result<String, String> {
         if body.get(at) == Some(&b'}') {
             return match agent {
                 Some(agent) => Ok(agent),
-                None => Err(serde_text::located(body, "missing field `agent`", at.saturating_add(1))),
+                None => Err(serde_text::located(
+                    body,
+                    "missing field `agent`",
+                    at.saturating_add(1),
+                )),
             };
         }
         let key_end = jsonrpc::skip_string(body, at).unwrap_or(body.len());
@@ -822,7 +933,11 @@ fn exchange_object(body: &[u8], open: usize) -> Result<String, String> {
             ));
         }
         if agent.is_some() {
-            return Err(serde_text::located(body, "duplicate field `agent`", key_end));
+            return Err(serde_text::located(
+                body,
+                "duplicate field `agent`",
+                key_end,
+            ));
         }
         let colon = jsonrpc::skip_space(body, key_end);
         let value = jsonrpc::skip_space(body, colon.saturating_add(1));
@@ -832,7 +947,11 @@ fn exchange_object(body: &[u8], open: usize) -> Result<String, String> {
         if body.get(at) == Some(&b',') {
             at = jsonrpc::skip_space(body, at.saturating_add(1));
         } else if body.get(at) != Some(&b'}') {
-            return Err(serde_text::located(body, "expected `,` or `}`", at.saturating_add(1)));
+            return Err(serde_text::located(
+                body,
+                "expected `,` or `}`",
+                at.saturating_add(1),
+            ));
         }
     }
 }
@@ -963,7 +1082,10 @@ impl<H: Host> Hosted<H> {
     }
 
     fn sleep_to_floor(&self, started: Instant) {
-        let left = self.settings.refusal_floor.saturating_sub(started.elapsed());
+        let left = self
+            .settings
+            .refusal_floor
+            .saturating_sub(started.elapsed());
         if !left.is_zero() {
             std::thread::sleep(left);
         }
@@ -1001,10 +1123,13 @@ impl<H: Host> Hosted<H> {
                 let seconds = whole_seconds(wait.saturating_sub(started.elapsed()));
                 later(
                     seconds,
-                    &format!("too many failed attempts with this credential; try again in {seconds} seconds"),
+                    &format!(
+                        "too many failed attempts with this credential; try again in {seconds} seconds"
+                    ),
                 )
             }
-            None => error_json(401, &ToolError::refused("unauthorized")).header("www-authenticate", "Bearer"),
+            None => error_json(401, &ToolError::refused("unauthorized"))
+                .header("www-authenticate", "Bearer"),
         }
     }
 
@@ -1048,7 +1173,11 @@ impl<H: Host> Hosted<H> {
 
     /// Common authentication and failed-attempt budget of the hosted transports.
     /// The caller still has to check Host and the Origin policy of its route.
-    pub fn authenticate<S>(&self, head: &Head, peer: SocketAddr) -> Result<(Credential, String, Org, i64), Response<S>> {
+    pub fn authenticate<S>(
+        &self,
+        head: &Head,
+        peer: SocketAddr,
+    ) -> Result<(Credential, String, Org, i64), Response<S>> {
         if self.stopping.load(Ordering::SeqCst) {
             return Err(Response::text(503, STOPPING));
         }
@@ -1073,13 +1202,19 @@ impl<H: Host> Hosted<H> {
             None => None,
         };
         let Some((credential, top)) = checked else {
-            let source = if token.is_some() { Some(source.as_str()) } else { None };
+            let source = if token.is_some() {
+                Some(source.as_str())
+            } else {
+                None
+            };
             return Err(self.refuse(source, presented.as_deref(), locked, started));
         };
         let org = match self.host.org() {
             Ok(org) => org,
             Err(why) => {
-                self.host.log(&format!("cannot read exograph.toml, refusing requests: {why}"));
+                self.host.log(&format!(
+                    "cannot read exograph.toml, refusing requests: {why}"
+                ));
                 return Err(error_json(
                     503,
                     &ToolError::internal("the server's config cannot be read"),
@@ -1126,7 +1261,10 @@ impl<H: Host> Hosted<H> {
 
     fn room_refusal<S>(&self, sessions: &[Entry<H::Tools>], line: &str) -> Option<Response<S>> {
         let refusal = self.full(sessions, line)?;
-        Some(error_json(refusal.status(), &ToolError::refused(&refusal.message())))
+        Some(error_json(
+            refusal.status(),
+            &ToolError::refused(&refusal.message()),
+        ))
     }
 
     fn admit_mcp(&self, head: &Head, ticket: Ticket) -> Admission<Ticket, Stream<H::Tools>> {
@@ -1160,7 +1298,10 @@ impl<H: Host> Hosted<H> {
                         "Unsupported Media Type: Content-Type must be application/json",
                     ));
                 }
-                Admission::Accept { ticket, max_body: self.settings.max_body }
+                Admission::Accept {
+                    ticket,
+                    max_body: self.settings.max_body,
+                }
             }
             "GET" => Admission::Reject(match self.get(head, live) {
                 Ok(response) => response,
@@ -1178,7 +1319,10 @@ impl<H: Host> Hosted<H> {
     fn get(&self, head: &Head, live: Option<Arc<Live<H::Tools>>>) -> Result<Answered<H>, Answer> {
         let (_, accepts_events) = checks::accepts(head);
         if !accepts_events {
-            return Err(Answer::plain(406, "Not Acceptable: Client must accept text/event-stream"));
+            return Err(Answer::plain(
+                406,
+                "Not Acceptable: Client must accept text/event-stream",
+            ));
         }
         if !checks::is_legacy_request(None, head)? {
             return Err(checks::post_only());
@@ -1195,10 +1339,12 @@ impl<H: Host> Hosted<H> {
             // A request's stream: what it sent from event `index` on, as rmcp replays it
             // (which includes the event the client names), if it is still kept, and the
             // answer when it comes for one that is not answered yet.
-            Some((index, Some(number))) => Ok(Response::events(match resumed(&live, index, number) {
-                Some(stream) => stream,
-                None => fixed(Vec::new()),
-            })),
+            Some((index, Some(number))) => {
+                Ok(Response::events(match resumed(&live, index, number) {
+                    Some(stream) => stream,
+                    None => fixed(Vec::new()),
+                }))
+            }
             None => Ok(Response::events(fixed(Vec::new()))),
         }
     }
@@ -1246,7 +1392,11 @@ impl<H: Host> Hosted<H> {
             Err(DecodeError::ShapeThenMore) => {
                 return Err(Answer::Rpc {
                     status: 400,
-                    message: Outgoing::error(None, PARSE_ERROR, "Parse error: unrecognized JSON-RPC message"),
+                    message: Outgoing::error(
+                        None,
+                        PARSE_ERROR,
+                        "Parse error: unrecognized JSON-RPC message",
+                    ),
                 });
             }
             Err(DecodeError::Shape { id, .. }) => {
@@ -1339,7 +1489,12 @@ impl<H: Host> Hosted<H> {
         }
         let id = uuid_v4(bytes);
         let mut tools = self.host.open();
-        let step = session::handle(Session::new(self.settings.server.clone()), message, Some(caller), &mut tools);
+        let step = session::handle(
+            Session::new(self.settings.server.clone()),
+            message,
+            Some(caller),
+            &mut tools,
+        );
         let Some(first) = step.out.first() else {
             return plain(500, "Internal Server Error: create stream");
         };
@@ -1374,7 +1529,13 @@ impl<H: Host> Hosted<H> {
 
     /// Serves one request that stands alone (protocol 2026-07-28, or
     /// `server/discover`): no session is made or kept.
-    fn direct(&self, request: Request, head: &Head, caller: &Caller, in_flight: InFlight) -> Answered<H> {
+    fn direct(
+        &self,
+        request: Request,
+        head: &Head,
+        caller: &Caller,
+        in_flight: InFlight,
+    ) -> Answered<H> {
         let malformed = !session::missing_meta(&request.meta).is_empty();
         let version = match checks::version_header(head) {
             Some(version) => version,
@@ -1415,7 +1576,10 @@ impl<H: Host> Hosted<H> {
             Err(why) => {
                 return error_json(
                     400,
-                    &ToolError::invalid("body", &format!("expected {{\"agent\": \"<name>\"}}: {why}")),
+                    &ToolError::invalid(
+                        "body",
+                        &format!("expected {{\"agent\": \"<name>\"}}: {why}"),
+                    ),
                 );
             }
         };
@@ -1432,7 +1596,14 @@ impl<H: Host> Hosted<H> {
         }
         let mut store = self.host.store();
         let mut random = self.host.random();
-        let made = credential::exchange(&mut store, &mut random, &ticket.org, &ticket.credential, &agent, now);
+        let made = credential::exchange(
+            &mut store,
+            &mut random,
+            &ticket.org,
+            &ticket.credential,
+            &agent,
+            now,
+        );
         let expires = match &made {
             Ok(issued) => issued.credential.expires,
             Err(_) => None,
@@ -1466,11 +1637,13 @@ impl<H: Host> Hosted<H> {
                     "invalid_argument" => 400,
                     "refused" => 403,
                     _ => {
-                        self.host.log(&format!("could not exchange credential {parent}: {error}"));
+                        self.host
+                            .log(&format!("could not exchange credential {parent}: {error}"));
                         500
                     }
                 };
-                let mut shown = ToolError::new(error.code(), &self.host.public_text(&error.to_string()));
+                let mut shown =
+                    ToolError::new(error.code(), &self.host.public_text(&error.to_string()));
                 if let exo_access::Error::InvalidArgument { field, .. } = &error {
                     shown = shown.with("field", Value::from(field.as_str()));
                 }
@@ -1497,7 +1670,16 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
         }
         let path = head.path();
         if path == MCP_PATH {
-            return self.admit_mcp(head, Ticket { route: Route::Mcp, credential, top, org, now });
+            return self.admit_mcp(
+                head,
+                Ticket {
+                    route: Route::Mcp,
+                    credential,
+                    top,
+                    org,
+                    now,
+                },
+            );
         }
         if path != EXCHANGE_PATH {
             return Admission::Reject(Response::text(404, "not found\n"));
@@ -1525,7 +1707,13 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
             ));
         }
         Admission::Accept {
-            ticket: Ticket { route: Route::Exchange, credential, top, org, now },
+            ticket: Ticket {
+                route: Route::Exchange,
+                credential,
+                top,
+                org,
+                now,
+            },
             max_body: EXCHANGE_BODY_LIMIT,
         }
     }
@@ -1542,10 +1730,14 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
 
     fn too_large(&self, ticket: Ticket, _head: &Head, max_body: usize) -> Answered<H> {
         match ticket.route {
-            Route::Mcp => plain(413, &format!("Payload Too Large: request body exceeds {max_body} bytes")),
-            Route::Exchange => {
-                error_json(400, &ToolError::invalid("body", "the body could not be read, or is too large"))
-            }
+            Route::Mcp => plain(
+                413,
+                &format!("Payload Too Large: request body exceeds {max_body} bytes"),
+            ),
+            Route::Exchange => error_json(
+                400,
+                &ToolError::invalid("body", "the body could not be read, or is too large"),
+            ),
         }
     }
 }

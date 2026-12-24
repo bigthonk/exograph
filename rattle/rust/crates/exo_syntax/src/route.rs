@@ -270,7 +270,16 @@ pub(crate) fn is_router_name(receiver: &[u8]) -> bool {
     if last.is_empty() || is_client_word(last) {
         return false;
     }
-    for word in ["app", "router", "server", "route", "routes", "mux", "blueprint", "bp"] {
+    for word in [
+        "app",
+        "router",
+        "server",
+        "route",
+        "routes",
+        "mux",
+        "blueprint",
+        "bp",
+    ] {
         let w = word.as_bytes();
         if last.len() >= w.len() && eq_ignore_case(sub(last, last.len() - w.len(), last.len()), w) {
             return true;

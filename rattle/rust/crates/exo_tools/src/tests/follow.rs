@@ -2057,7 +2057,10 @@ fn a_sync_that_fails_while_the_server_stops_records_nothing() {
     let recorded = || remote::read(&root.dir, TINY).error.map(|e| e.1);
 
     let stopping = Arc::new(Background::default());
-    assert!(!stopping.stop(std::time::Duration::ZERO), "no thread has ended");
+    assert!(
+        !stopping.stop(std::time::Duration::ZERO),
+        "no thread has ended"
+    );
     let mut fetcher = sync::Fetcher::new();
     fetcher.background = Some(stopping);
     let done = sync::sync_one(&root.dir, &config, &lease, &repo, Some(&mut fetcher));

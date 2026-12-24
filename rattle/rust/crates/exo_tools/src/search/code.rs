@@ -49,36 +49,64 @@ fn git_error(error: &exo_git::Error) -> exo_mcp::ToolError {
 /// The index of a commit that is the head of no tracked ref, made on top of the index
 /// of `head`: most contents of two commits of one repository are the same, and a
 /// content is a function of its id, so only what `head` lacks is read from git.
-fn commit_index(root_dir: &Path, view: &mut RepoView, head: usize, commit: Oid) -> Result<CodeIndex<MemSource>> {
+fn commit_index(
+    root_dir: &Path,
+    view: &mut RepoView,
+    head: usize,
+    commit: Oid,
+) -> Result<CodeIndex<MemSource>> {
     let (previous, known, present) = {
         let (index, _) = view.code_parts(head)?;
         let known = match index.text.merged() {
             Ok(bytes) => bytes,
-            Err(e) => return Err(err::internal(&format!("the text index could not be read: {e:?}"))),
+            Err(e) => {
+                return Err(err::internal(&format!(
+                    "the text index could not be read: {e:?}"
+                )));
+            }
         };
         (index.inputs.clone(), known, index.text.docs().to_vec())
     };
     let dir = store::repo_dir(root_dir, &view.repo_id);
-    let mut cache = ReadOnlyCache { inner: exo_code::CacheDir::new(&store::facts_dir(&dir)) };
-    let options = Options { max_text_bytes: view.max_text_bytes };
-    let indexed = match exo_code::index_commit(&mut view.git.repo, &commit, previous, &mut cache, &options) {
-        Ok(indexed) => indexed,
-        Err(exo_code::Error::Git(e)) => return Err(git_error(&e)),
+    let mut cache = ReadOnlyCache {
+        inner: exo_code::CacheDir::new(&store::facts_dir(&dir)),
     };
+    let options = Options {
+        max_text_bytes: view.max_text_bytes,
+    };
+    let indexed =
+        match exo_code::index_commit(&mut view.git.repo, &commit, previous, &mut cache, &options) {
+            Ok(indexed) => indexed,
+            Err(exo_code::Error::Git(e)) => return Err(git_error(&e)),
+        };
     let inputs = indexed.indexed.inputs;
     let (batch, _) = exo_search::text_batch(&present, &inputs, &mut view.git);
     let mut files = vec![known];
     if !batch.is_empty() {
         match batch.encode() {
             Ok(bytes) => files.push(bytes),
-            Err(e) => return Err(err::internal(&format!("the text of {commit} could not be indexed: {e:?}"))),
+            Err(e) => {
+                return Err(err::internal(&format!(
+                    "the text of {commit} could not be indexed: {e:?}"
+                )));
+            }
         }
     }
     let text = match TrigramIndex::from_files(&files) {
         Ok(text) => text,
-        Err(e) => return Err(err::internal(&format!("the text of {commit} could not be indexed: {e:?}"))),
+        Err(e) => {
+            return Err(err::internal(&format!(
+                "the text of {commit} could not be indexed: {e:?}"
+            )));
+        }
     };
-    Ok(CodeIndex { repo: view.repo_id.clone(), commit, inputs, graph: None, text })
+    Ok(CodeIndex {
+        repo: view.repo_id.clone(),
+        commit,
+        inputs,
+        graph: None,
+        text,
+    })
 }
 
 /// Every verified match of the call's pattern in `view` at `as_of`, or at the head.
@@ -132,8 +160,21 @@ pub(crate) fn collect(
             }
         }
     };
-    let Found { search, blobs, commit, stats } = found;
-    Ok((Run { at, blobs, commit, stats }, search))
+    let Found {
+        search,
+        blobs,
+        commit,
+        stats,
+    } = found;
+    Ok((
+        Run {
+            at,
+            blobs,
+            commit,
+            stats,
+        },
+        search,
+    ))
 }
 
 /// The hits of `page`, which is in the order of the answer, of one search.
@@ -144,8 +185,18 @@ pub(crate) fn hits(
     page: &[Ranked],
     detailed: bool,
 ) -> Result<Vec<exo_search::Hit>> {
-    let Run { at, blobs, commit, stats } = run;
-    let found = Found { search, blobs, commit, stats };
+    let Run {
+        at,
+        blobs,
+        commit,
+        stats,
+    } = run;
+    let found = Found {
+        search,
+        blobs,
+        commit,
+        stats,
+    };
     let built = match at {
         At::Head(head, searched) => {
             // The index the search read must still be the one that is open.
@@ -171,8 +222,17 @@ pub(crate) fn hits(
 
 /// One hit as the answer holds it, with `score` its place in the merged list.
 pub(crate) fn hit_json(hit: &exo_search::Hit, score: f64, detailed: bool) -> Value {
-    let loc = crate::out::code_loc(&hit.repo, &hit.path, &hit.commit, Some([hit.line, hit.line]), hit.symbol.as_deref());
-    let mut out = ObjectBuilder::new().field("loc", loc).field("scope", "code").field("score", score);
+    let loc = crate::out::code_loc(
+        &hit.repo,
+        &hit.path,
+        &hit.commit,
+        Some([hit.line, hit.line]),
+        hit.symbol.as_deref(),
+    );
+    let mut out = ObjectBuilder::new()
+        .field("loc", loc)
+        .field("scope", "code")
+        .field("score", score);
     if let Some(refs) = hit.refs {
         out = out.field("refs", refs);
     }

@@ -31,11 +31,19 @@ pub struct SearchError {
 
 impl SearchError {
     pub fn invalid(field: &'static str, message: String) -> SearchError {
-        SearchError { code: "invalid_argument", field: Some(field), message: format!("{field}: {message}") }
+        SearchError {
+            code: "invalid_argument",
+            field: Some(field),
+            message: format!("{field}: {message}"),
+        }
     }
 
     pub fn internal(message: String) -> SearchError {
-        SearchError { code: "internal", field: None, message }
+        SearchError {
+            code: "internal",
+            field: None,
+            message,
+        }
     }
 }
 
@@ -74,7 +82,11 @@ fn saturating_u32(n: usize) -> u32 {
 
 /// The flags the reference passes to the engine.
 pub fn engine_config(case_sensitive: bool) -> Config {
-    Config { case_insensitive: !case_sensitive, multi_line: true, ..Config::default() }
+    Config {
+        case_insensitive: !case_sensitive,
+        multi_line: true,
+        ..Config::default()
+    }
 }
 
 /// The characters of a lowered pattern that is nothing but a run of characters.
@@ -327,7 +339,10 @@ impl Matcher {
 
     /// [`Matcher::new`]; with `literal_fast_path` false every expression goes through
     /// the regex VM, as in the reference.
-    pub fn with_options(pattern: &Pattern, literal_fast_path: bool) -> Result<Matcher, SearchError> {
+    pub fn with_options(
+        pattern: &Pattern,
+        literal_fast_path: bool,
+    ) -> Result<Matcher, SearchError> {
         let expressions: Vec<Expr> = match pattern.expressions() {
             Ok(expressions) => expressions,
             Err(error) => return Err(SearchError::invalid("query", error.message())),
@@ -339,7 +354,11 @@ impl Matcher {
         let mode_safe = pattern.mode != SearchMode::Regex && !query_breaks;
         let mut terms: Vec<Term> = Vec::with_capacity(expressions.len());
         for expression in &expressions {
-            let source = if expression.literal { escape(&expression.text) } else { expression.text.clone() };
+            let source = if expression.literal {
+                escape(&expression.text)
+            } else {
+                expression.text.clone()
+            };
             let regex = match Regex::with_config(&source, &config) {
                 Ok(regex) => regex,
                 Err(error) => {
@@ -353,7 +372,9 @@ impl Matcher {
             if literal_fast_path {
                 if expression.literal {
                     needle = Some(Needle::new(&expression.text, pattern.case_sensitive));
-                } else if let Some(literal) = regex_literal(&expression.text, pattern.case_sensitive) {
+                } else if let Some(literal) =
+                    regex_literal(&expression.text, pattern.case_sensitive)
+                {
                     needle = Some(Needle::new(&literal, pattern.case_sensitive));
                 }
             }
@@ -367,7 +388,12 @@ impl Matcher {
                     required.push(Needle::new(&literal, pattern.case_sensitive));
                 }
             }
-            terms.push(Term { regex, needle, required, line_safe });
+            terms.push(Term {
+                regex,
+                needle,
+                required,
+                line_safe,
+            });
         }
         Ok(Matcher { terms })
     }
@@ -448,7 +474,13 @@ impl Matcher {
     }
 
     /// The definition, applied directly: the expression on every line.
-    fn line_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>) {
+    fn line_pass(
+        term: &Term,
+        scratch: &mut Scratch,
+        text: &str,
+        bit: u32,
+        found: &mut Vec<(u32, u32)>,
+    ) {
         let bytes = text.as_bytes();
         let mut start = 0;
         let mut number: usize = 0;
@@ -466,7 +498,13 @@ impl Matcher {
     /// The same lines as [`Matcher::line_pass`], giving the VM only the lines that
     /// hold one of the literals every match holds. No such literal holds a line end,
     /// so each is found inside one line.
-    fn required_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>) {
+    fn required_pass(
+        term: &Term,
+        scratch: &mut Scratch,
+        text: &str,
+        bit: u32,
+        found: &mut Vec<(u32, u32)>,
+    ) {
         let bytes = text.as_bytes();
         // Where the lines to try start.
         let mut starts: Vec<usize> = Vec::new();
@@ -512,7 +550,13 @@ impl Matcher {
 
     /// The same lines for an expression that cannot match a line end: one pass over
     /// the text, jumping from each match to the start of the next line.
-    fn whole_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>) {
+    fn whole_pass(
+        term: &Term,
+        scratch: &mut Scratch,
+        text: &str,
+        bit: u32,
+        found: &mut Vec<(u32, u32)>,
+    ) {
         let bytes = text.as_bytes();
         // `counted` bytes of the text lie before the current position, holding `line`
         // line feeds.

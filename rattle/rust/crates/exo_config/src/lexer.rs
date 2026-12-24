@@ -256,7 +256,10 @@ mod tests {
         assert_eq!(kinds("\"a\\\\\"c")[0], (BasicString, "\"a\\\\\""));
         assert_eq!(kinds("\"a\nb")[0], (BasicString, "\"a"));
         assert_eq!(kinds("\"a\\")[0], (BasicString, "\"a\\"));
-        assert_eq!(kinds("'''a\n'b'''''x")[0], (MlLiteralString, "'''a\n'b'''''"));
+        assert_eq!(
+            kinds("'''a\n'b'''''x")[0],
+            (MlLiteralString, "'''a\n'b'''''")
+        );
         assert_eq!(kinds("'''a")[0], (MlLiteralString, "'''a"));
         assert_eq!(
             kinds("\"\"\"a\\\"\"\"b\"\"\"\"x")[0],

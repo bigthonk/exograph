@@ -59,7 +59,8 @@ pub fn read_set(gate: &Gate<'_>, vault: &str, write_id: &str) -> Result<ReadSet>
             match note.write(obs) {
                 Some(w) => {
                     if w.id() == write.id() {
-                        out.lines.push(note.line_loc(obs.line, Some(gate.str(obs.line_id))));
+                        out.lines
+                            .push(note.line_loc(obs.line, Some(gate.str(obs.line_id))));
                     }
                 }
                 None => continue,
@@ -91,7 +92,11 @@ pub fn read_set(gate: &Gate<'_>, vault: &str, write_id: &str) -> Result<ReadSet>
 /// Every `code://` anchor of the notes of `vault` (every vault the caller may read
 /// when `None`) whose path matches `path`, with the line it is on, in (vault, path,
 /// line, position) order. Whether an anchor drifted is for whoever has the repository.
-pub fn anchors(gate: &Gate<'_>, vault: Option<&str>, path: Option<&str>) -> Vec<(NoteLoc, AnchorAt)> {
+pub fn anchors(
+    gate: &Gate<'_>,
+    vault: Option<&str>,
+    path: Option<&str>,
+) -> Vec<(NoteLoc, AnchorAt)> {
     let glob = match path {
         Some(p) => Some(PathGlob::new(p)),
         None => None,

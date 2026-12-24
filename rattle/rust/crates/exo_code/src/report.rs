@@ -153,7 +153,9 @@ pub fn summary(inputs: &Inputs) -> Summary {
     }
 
     for file in &inputs.files {
-        let Some(at) = inputs.blob_index(&file.oid) else { continue };
+        let Some(at) = inputs.blob_index(&file.oid) else {
+            continue;
+        };
         let (Some(meta), Some(facts)) = (inputs.metas.get(at), inputs.facts.get(at)) else {
             continue;
         };

@@ -15,7 +15,10 @@ fn scalars() {
 #[test]
 fn whitespace_around_and_inside() {
     assert_eq!(ok(" \t\r\n[ 1 ,\n2 ] \n"), Value::from(vec![1, 2]));
-    assert_eq!(ok("{ \"a\" : [ ] , \"b\" : { } }").to_string(), r#"{"a":[],"b":{}}"#);
+    assert_eq!(
+        ok("{ \"a\" : [ ] , \"b\" : { } }").to_string(),
+        r#"{"a":[],"b":{}}"#
+    );
     // Only the four JSON whitespace bytes count.
     refuses("\u{a0}1", ErrorKind::UnexpectedByte, 0);
     refuses("\u{c}1", ErrorKind::UnexpectedByte, 0);
@@ -67,7 +70,10 @@ fn integers_out_of_range_become_floats() {
     let below = ok("-9223372036854775809").as_number().unwrap();
     assert!(below.is_f64() && !below.is_i64());
     assert_eq!(below.as_f64(), -9223372036854775808.0);
-    assert_eq!(ok("123456789012345678901234567890").as_f64(), Some(1.2345678901234568e29));
+    assert_eq!(
+        ok("123456789012345678901234567890").as_f64(),
+        Some(1.2345678901234568e29)
+    );
 }
 
 #[test]
@@ -100,7 +106,10 @@ fn floats_round_to_nearest() {
     assert_eq!(ok("0.30000000000000004").as_f64(), Some(0.1 + 0.2));
     assert_eq!(ok("1.7976931348623157e308").as_f64(), Some(f64::MAX));
     assert_eq!(ok("5e-324").as_f64(), Some(f64::from_bits(1)));
-    assert_eq!(ok("2.2250738585072014e-308").as_f64(), Some(f64::MIN_POSITIVE));
+    assert_eq!(
+        ok("2.2250738585072014e-308").as_f64(),
+        Some(f64::MIN_POSITIVE)
+    );
     // A tie between two floats goes to the even one. serde_json gives ...994.0 here.
     assert_eq!(ok("9007199254740993.0").as_f64(), Some(9007199254740992.0));
     // Too small to hold: zero, with its sign.
@@ -112,7 +121,11 @@ fn floats_round_to_nearest() {
 fn floats_too_large_are_refused() {
     refuses("1e309", ErrorKind::NumberOutOfRange, 0);
     refuses("-1e400", ErrorKind::NumberOutOfRange, 0);
-    refuses("[1, 1.7976931348623159e308]", ErrorKind::NumberOutOfRange, 4);
+    refuses(
+        "[1, 1.7976931348623159e308]",
+        ErrorKind::NumberOutOfRange,
+        4,
+    );
     refuses("1e99999999999999999999", ErrorKind::NumberOutOfRange, 0);
     assert_eq!(ok("0e99999999999999999999").as_f64(), Some(0.0));
     assert_eq!(ok("1e-99999999999999999999").as_f64(), Some(0.0));
@@ -146,13 +159,28 @@ fn number_grammar() {
 
 #[test]
 fn string_escapes() {
-    assert_eq!(ok(r#""\"\\\/\b\f\n\r\t""#).as_str(), Some("\"\\/\u{8}\u{c}\n\r\t"));
-    assert_eq!(ok(r#""\u0041\u00e9\u20AC\u0000""#).as_str(), Some("A\u{e9}\u{20ac}\u{0}"));
+    assert_eq!(
+        ok(r#""\"\\\/\b\f\n\r\t""#).as_str(),
+        Some("\"\\/\u{8}\u{c}\n\r\t")
+    );
+    assert_eq!(
+        ok(r#""\u0041\u00e9\u20AC\u0000""#).as_str(),
+        Some("A\u{e9}\u{20ac}\u{0}")
+    );
     assert_eq!(ok(r#""\ud83d\ude00""#).as_str(), Some("\u{1F600}"));
-    assert_eq!(ok(r#""\uD800\uDC00\uDBFF\uDFFF""#).as_str(), Some("\u{10000}\u{10FFFF}"));
-    assert_eq!(ok(r#""a\u00e9b\ud83d\ude00c""#).as_str(), Some("a\u{e9}b\u{1F600}c"));
+    assert_eq!(
+        ok(r#""\uD800\uDC00\uDBFF\uDFFF""#).as_str(),
+        Some("\u{10000}\u{10FFFF}")
+    );
+    assert_eq!(
+        ok(r#""a\u00e9b\ud83d\ude00c""#).as_str(),
+        Some("a\u{e9}b\u{1F600}c")
+    );
     // Raw text passes through, including DEL and the line separators.
-    assert_eq!(ok("\"\u{7f}\u{2028}\u{e9}\u{1F600}\"").as_str(), Some("\u{7f}\u{2028}\u{e9}\u{1F600}"));
+    assert_eq!(
+        ok("\"\u{7f}\u{2028}\u{e9}\u{1F600}\"").as_str(),
+        Some("\u{7f}\u{2028}\u{e9}\u{1F600}")
+    );
 }
 
 #[test]
@@ -187,7 +215,11 @@ fn control_characters_must_be_escaped() {
     refuses("\"\u{1f}\"", ErrorKind::ControlCharacter, 1);
     for byte in 0u8..0x20 {
         let text = [b'"', byte, b'"'];
-        assert_eq!(bad_bytes(&text).kind, ErrorKind::ControlCharacter, "byte {byte}");
+        assert_eq!(
+            bad_bytes(&text).kind,
+            ErrorKind::ControlCharacter,
+            "byte {byte}"
+        );
     }
 }
 
@@ -205,11 +237,21 @@ fn invalid_utf8_is_refused() {
         (b"{\"\xfe\":1}", 2),
     ];
     for (bytes, offset) in cases {
-        assert_eq!(bad_bytes(bytes), Error { kind: ErrorKind::InvalidUtf8, offset }, "{bytes:?}");
+        assert_eq!(
+            bad_bytes(bytes),
+            Error {
+                kind: ErrorKind::InvalidUtf8,
+                offset
+            },
+            "{bytes:?}"
+        );
     }
     assert_eq!(bad_bytes(b"\xff").kind, ErrorKind::UnexpectedByte);
     assert_eq!(bad_bytes(b"1\xff").kind, ErrorKind::TrailingData);
-    assert_eq!(parse_bytes("\"\u{e9}\"".as_bytes()), Ok(Value::from("\u{e9}")));
+    assert_eq!(
+        parse_bytes("\"\u{e9}\"".as_bytes()),
+        Ok(Value::from("\u{e9}"))
+    );
 }
 
 #[test]
@@ -288,10 +330,22 @@ fn error_display_and_position() {
 
 #[test]
 fn a_json_rpc_request() {
-    let value = ok(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{"note":"a.md","max_lines":40}}}"#);
+    let value = ok(
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{"note":"a.md","max_lines":40}}}"#,
+    );
     assert_eq!(value["jsonrpc"], Value::from("2.0"));
     assert_eq!(value["id"].as_i64(), Some(1));
-    assert_eq!(value.pointer("/params/arguments/max_lines").and_then(Value::as_u64), Some(40));
+    assert_eq!(
+        value
+            .pointer("/params/arguments/max_lines")
+            .and_then(Value::as_u64),
+        Some(40)
+    );
     assert_eq!(value["params"]["arguments"]["missing"], Value::Null);
-    assert_eq!(Number::from(40u64), value["params"]["arguments"]["max_lines"].as_number().unwrap());
+    assert_eq!(
+        Number::from(40u64),
+        value["params"]["arguments"]["max_lines"]
+            .as_number()
+            .unwrap()
+    );
 }

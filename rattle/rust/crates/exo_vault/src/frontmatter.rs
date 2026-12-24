@@ -569,8 +569,8 @@ fn flow_list(rest: &str, continuation: &[&str]) -> Value {
 
 /// Characters a plain scalar may not start with.
 const NOT_PLAIN_FIRST: [char; 20] = [
-    '"', '\'', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '%', '@', '`', '-', '?', ':',
-    ',', '~',
+    '"', '\'', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '%', '@', '`', '-', '?', ':', ',',
+    '~',
 ];
 
 fn has_control(value: &str) -> bool {
@@ -975,7 +975,10 @@ title: "caf\u00e9 \x41 \U0001F600 tab\there"
         assert_eq!(f.values.get("k"), Some(&Value::Scalar("é\né".into())));
         let f = fm("---\nk: \"v\\\\\n  w\"\n---");
         assert_eq!(f.values.get("k"), Some(&Value::Scalar("v\\ w".into())));
-        assert_eq!(fm("---\nk: |x\n---").values.get("k"), Some(&Value::Scalar("|x".into())));
+        assert_eq!(
+            fm("---\nk: |x\n---").values.get("k"),
+            Some(&Value::Scalar("|x".into()))
+        );
     }
 
     #[test]
@@ -995,13 +998,23 @@ title: "caf\u00e9 \x41 \U0001F600 tab\there"
 
     #[test]
     fn scalars_that_must_be_quoted() {
-        for value in ["", " ", "\u{1}", "a\nb", "1e5", "inf", "NaN", "-1", "~", "No", "OFF", "é: x", ",", "\u{85}"] {
+        for value in [
+            "", " ", "\u{1}", "a\nb", "1e5", "inf", "NaN", "-1", "~", "No", "OFF", "é: x", ",",
+            "\u{85}",
+        ] {
             let written = write_scalar(value);
-            assert!(written.starts_with('"') && written.ends_with('"'), "{value:?}");
+            assert!(
+                written.starts_with('"') && written.ends_with('"'),
+                "{value:?}"
+            );
         }
         assert_eq!(write_scalar("\u{1}\u{85}"), "\"\\u0001\\u0085\"");
         assert_eq!(write_scalar("\"a\\"), "\"\\\"a\\\\\"");
-        assert_eq!(write_scalar("a\"b\\c"), "a\"b\\c", "plain: no quote at the start");
+        assert_eq!(
+            write_scalar("a\"b\\c"),
+            "a\"b\\c",
+            "plain: no quote at the start"
+        );
         for value in ["a\nb", "\u{1}x", "tab\tin", "\r", "q\"q", "é: x", "\u{85}"] {
             let text = format!("---\ntitle: {}\n---", write_scalar(value));
             assert_eq!(

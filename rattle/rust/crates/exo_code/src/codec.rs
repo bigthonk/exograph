@@ -301,7 +301,11 @@ fn put_deps(out: &mut Vec<u8>, deps: &[DepFact]) {
 /// bytes are kept, which holds a SHA-256 in hex).
 pub fn encode_record(key: &str, record: &Record) -> Vec<u8> {
     let mut payload: Vec<u8> = Vec::new();
-    let key = if key.len() <= MAX_KEY_BYTES && key.is_ascii() { key } else { "" };
+    let key = if key.len() <= MAX_KEY_BYTES && key.is_ascii() {
+        key
+    } else {
+        ""
+    };
     put_str(&mut payload, key);
     let meta = &record.meta;
     put_varint(&mut payload, meta.size);
@@ -402,11 +406,19 @@ impl<'a> Reader<'a> {
     }
 
     fn opt_text(&mut self) -> Result<Option<String>, CacheError> {
-        if self.flag()? { Ok(Some(self.text()?)) } else { Ok(None) }
+        if self.flag()? {
+            Ok(Some(self.text()?))
+        } else {
+            Ok(None)
+        }
     }
 
     fn opt_u32(&mut self) -> Result<Option<u32>, CacheError> {
-        if self.flag()? { Ok(Some(self.u32()?)) } else { Ok(None) }
+        if self.flag()? {
+            Ok(Some(self.u32()?))
+        } else {
+            Ok(None)
+        }
     }
 
     fn link(&mut self) -> Result<Option<u32>, CacheError> {
@@ -555,7 +567,15 @@ impl<'a> Reader<'a> {
             let line = self.u32()?;
             let start_byte = self.u32()?;
             let end_byte = self.u32()?;
-            refs.push(RefFact { local_id, kind, name, enclosing, line, start_byte, end_byte });
+            refs.push(RefFact {
+                local_id,
+                kind,
+                name,
+                enclosing,
+                line,
+                start_byte,
+                end_byte,
+            });
             i += 1;
         }
         if !dense && refs_dense(&refs) {
@@ -577,7 +597,15 @@ impl<'a> Reader<'a> {
             let version = self.opt_text()?;
             let scope = self.opt_text()?;
             let line = self.opt_u32()?;
-            deps.push(DepFact { local_id, ecosystem, role, package, version, scope, line });
+            deps.push(DepFact {
+                local_id,
+                ecosystem,
+                role,
+                package,
+                version,
+                scope,
+                line,
+            });
             i += 1;
         }
         if !dense && deps_dense(&deps) {
@@ -600,7 +628,16 @@ impl<'a> Reader<'a> {
             let source = self.text()?;
             let sym = self.link()?;
             let line = self.opt_u32()?;
-            apis.push(ApiFact { local_id, kind, role, name, method, source, sym, line });
+            apis.push(ApiFact {
+                local_id,
+                kind,
+                role,
+                name,
+                method,
+                source,
+                sym,
+                line,
+            });
             i += 1;
         }
         if !dense && apis_dense(&apis) {
@@ -657,7 +694,10 @@ pub fn decode_record(bytes: &[u8]) -> Result<(String, Record), CacheError> {
     if le_u64(bytes, 24) != Some(fnv1a(payload)) {
         return Err(CacheError::Checksum);
     }
-    let mut reader = Reader { bytes: payload, at: 0 };
+    let mut reader = Reader {
+        bytes: payload,
+        at: 0,
+    };
     let key = reader.text()?;
     if key.len() > MAX_KEY_BYTES || !key.is_ascii() {
         return Err(CacheError::Value);
@@ -681,6 +721,25 @@ pub fn decode_record(bytes: &[u8]) -> Result<(String, Record), CacheError> {
     if reader.at != payload.len() {
         return Err(CacheError::Truncated);
     }
-    let meta = BlobMeta { size, lines, class, shebang, lang, manifest, parse, manifest_read, reading };
-    Ok((key, Record { meta, syms, refs, deps, apis }))
+    let meta = BlobMeta {
+        size,
+        lines,
+        class,
+        shebang,
+        lang,
+        manifest,
+        parse,
+        manifest_read,
+        reading,
+    };
+    Ok((
+        key,
+        Record {
+            meta,
+            syms,
+            refs,
+            deps,
+            apis,
+        },
+    ))
 }

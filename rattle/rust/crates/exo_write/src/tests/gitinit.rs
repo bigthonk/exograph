@@ -9,8 +9,17 @@ fn the_skeleton_is_what_git_init_writes() {
     let dir = TempDir::new();
     GitSkeleton.init_working_tree(dir.path()).unwrap();
     let git = dir.path().join(".git");
-    assert_eq!(std::fs::read_to_string(git.join("HEAD")).unwrap(), "ref: refs/heads/master\n");
-    for sub in ["objects/info", "objects/pack", "refs/heads", "refs/tags", "info"] {
+    assert_eq!(
+        std::fs::read_to_string(git.join("HEAD")).unwrap(),
+        "ref: refs/heads/master\n"
+    );
+    for sub in [
+        "objects/info",
+        "objects/pack",
+        "refs/heads",
+        "refs/tags",
+        "info",
+    ] {
         assert!(git.join(sub).is_dir(), "{sub}");
     }
 }
@@ -23,6 +32,9 @@ fn only_what_is_missing_is_added() {
     std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
     GitSkeleton.init_working_tree(dir.path()).unwrap();
     GitSkeleton.init_working_tree(dir.path()).unwrap();
-    assert_eq!(std::fs::read_to_string(git.join("HEAD")).unwrap(), "ref: refs/heads/main\n");
+    assert_eq!(
+        std::fs::read_to_string(git.join("HEAD")).unwrap(),
+        "ref: refs/heads/main\n"
+    );
     assert!(git.join("config").is_file() && git.join("refs/tags").is_dir());
 }

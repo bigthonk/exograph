@@ -47,16 +47,29 @@ impl Lookup {
         }
         keys_by_qname.sort_by(|a, b| {
             let (x, y) = (&index.symkeys[*a as usize], &index.symkeys[*b as usize]);
-            index.strings.get(x.qname).cmp(index.strings.get(y.qname)).then(a.cmp(b))
+            index
+                .strings
+                .get(x.qname)
+                .cmp(index.strings.get(y.qname))
+                .then(a.cmp(b))
         });
-        Lookup { chain_ord, by_time, touches_by_key, keys_by_qname }
+        Lookup {
+            chain_ord,
+            by_time,
+            touches_by_key,
+            keys_by_qname,
+        }
     }
 
     /// The chain position of a commit.
     pub fn ord_of(&self, seq: u32) -> Option<u32> {
         match self.chain_ord.get(seq as usize) {
             Some(ord) => {
-                if *ord == u32::MAX { None } else { Some(*ord) }
+                if *ord == u32::MAX {
+                    None
+                } else {
+                    Some(*ord)
+                }
             }
             None => None,
         }

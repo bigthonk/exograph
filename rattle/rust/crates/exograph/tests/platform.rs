@@ -11,7 +11,11 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 const EXOGRAPH: &str = env!("CARGO_BIN_EXE_exograph");
-const OPENER: &str = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+const OPENER: &str = if cfg!(target_os = "macos") {
+    "open"
+} else {
+    "xdg-open"
+};
 
 /// The longest any one step may take on a slow machine.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -24,12 +28,15 @@ struct Sandbox {
 
 impl Sandbox {
     fn new(name: &str) -> Sandbox {
-        let dir = std::env::temp_dir().join(format!("exograph-platform-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("exograph-platform-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for sub in ["home", "bin"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        Sandbox { dir: std::fs::canonicalize(&dir).unwrap() }
+        Sandbox {
+            dir: std::fs::canonicalize(&dir).unwrap(),
+        }
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -42,9 +49,17 @@ impl Sandbox {
     fn install(&self, name: &str, then: &str) {
         let file = self.path("bin").join(name);
         let args = self.path(&format!("{name}.args"));
-        let script = format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n{then}\n", args.display());
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n{then}\n",
+            args.display()
+        );
         let wrote = Command::new("/bin/sh")
-            .args(["-c", "printf '%s' \"$1\" > \"$2\" && chmod 755 \"$2\"", "sh", &script])
+            .args([
+                "-c",
+                "printf '%s' \"$1\" > \"$2\" && chmod 755 \"$2\"",
+                "sh",
+                &script,
+            ])
             .arg(&file)
             .status()
             .unwrap();
@@ -63,7 +78,10 @@ impl Sandbox {
             .env_clear()
             .env("HOME", self.path("home"))
             .env("USER", "dan")
-            .env("PATH", format!("{}:/usr/bin:/bin", self.path("bin").display()));
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", self.path("bin").display()),
+            );
         command
     }
 
@@ -99,17 +117,35 @@ fn init_registers_claude_code_and_codex_with_their_own_commands() {
     let ran = sandbox.run(&["init", "--root", "r"]);
     let report = text(&ran.stdout);
     assert_eq!(ran.status.code(), Some(0), "{report}{}", text(&ran.stderr));
-    assert_eq!(client_line(&report, "Claude Code"), "registered (user scope)");
-    assert_eq!(client_line(&report, "Codex"), "registered (~/.codex/config.toml)");
+    assert_eq!(
+        client_line(&report, "Claude Code"),
+        "registered (user scope)"
+    );
+    assert_eq!(
+        client_line(&report, "Codex"),
+        "registered (~/.codex/config.toml)"
+    );
     assert_eq!(client_line(&report, "Cursor"), "not installed");
 
     let launch = |agent: &str| {
-        format!("{EXOGRAPH}\nserve\n--root\n{}\n--as\nagent:{agent}\n--for\nperson:dan\n", sandbox.path("r").display())
+        format!(
+            "{EXOGRAPH}\nserve\n--root\n{}\n--as\nagent:{agent}\n--for\nperson:dan\n",
+            sandbox.path("r").display()
+        )
     };
     let claude = std::fs::read_to_string(sandbox.path("claude.args")).unwrap();
-    assert_eq!(claude, format!("mcp\nadd\n--scope\nuser\nexograph\n--\n{}", launch("claude-code")));
+    assert_eq!(
+        claude,
+        format!(
+            "mcp\nadd\n--scope\nuser\nexograph\n--\n{}",
+            launch("claude-code")
+        )
+    );
     let codex = std::fs::read_to_string(sandbox.path("codex.args")).unwrap();
-    assert_eq!(codex, format!("mcp\nadd\nexograph\n--\n{}", launch("codex")));
+    assert_eq!(
+        codex,
+        format!("mcp\nadd\nexograph\n--\n{}", launch("codex"))
+    );
 }
 
 /// What Codex 0.179.0 does, with its entry in `~/entry.json`: `get` prints it or says
@@ -128,24 +164,59 @@ fn init_leaves_another_server_and_knows_its_own() {
     let old = "{\"enabled\": true, \"transport\": {\"command\": \"/old\", \"args\": [\"serve\"], \"env\": {\"A\": \"secret\"}}}\n";
     std::fs::write(sandbox.path("home/entry.json"), old).unwrap();
     // Claude Code's own `mcp add` refuses a name that is taken.
-    sandbox.install("claude", "echo 'MCP server exograph already exists in user config' >&2; exit 1");
-    std::fs::write(sandbox.path("home/.claude.json"), "{\"mcpServers\": {\"exograph\": {\"command\": \"/old\", \"args\": [\"serve\"]}}}").unwrap();
+    sandbox.install(
+        "claude",
+        "echo 'MCP server exograph already exists in user config' >&2; exit 1",
+    );
+    std::fs::write(
+        sandbox.path("home/.claude.json"),
+        "{\"mcpServers\": {\"exograph\": {\"command\": \"/old\", \"args\": [\"serve\"]}}}",
+    )
+    .unwrap();
 
     // A root with a repository, which only the first `init` can be given.
-    let ran = sandbox.run(&["init", "--root", "r", "--repo", "https://example.com/a/b.git"]);
+    let ran = sandbox.run(&[
+        "init",
+        "--root",
+        "r",
+        "--repo",
+        "https://example.com/a/b.git",
+    ]);
     let report = text(&ran.stdout);
     assert_eq!(ran.status.code(), Some(0), "{report}{}", text(&ran.stderr));
     let other = |label: &str, at: &str, remove: &str| {
-        format!("  {label:<15} already has a server named exograph, left as it is ({at})\n      It runs: /old serve\n      To replace it, run `{remove}`, then run `exograph init` again with the same --root and --name, without --repo or --org.\n")
+        format!(
+            "  {label:<15} already has a server named exograph, left as it is ({at})\n      It runs: /old serve\n      To replace it, run `{remove}`, then run `exograph init` again with the same --root and --name, without --repo or --org.\n"
+        )
     };
-    assert!(report.contains(&other("Claude Code", "user scope", "claude mcp remove --scope user exograph")), "{report}");
-    assert!(report.contains(&other("Codex", "~/.codex/config.toml", "codex mcp remove exograph")), "{report}");
+    assert!(
+        report.contains(&other(
+            "Claude Code",
+            "user scope",
+            "claude mcp remove --scope user exograph"
+        )),
+        "{report}"
+    );
+    assert!(
+        report.contains(&other(
+            "Codex",
+            "~/.codex/config.toml",
+            "codex mcp remove exograph"
+        )),
+        "{report}"
+    );
     assert!(!report.contains("secret"), "{report}");
-    assert_eq!(std::fs::read_to_string(sandbox.path("home/entry.json")).unwrap(), old);
+    assert_eq!(
+        std::fs::read_to_string(sandbox.path("home/entry.json")).unwrap(),
+        old
+    );
 
     // Taken out as the report says, then registered, then known.
     std::fs::remove_file(sandbox.path("home/entry.json")).unwrap();
-    for said in ["registered (~/.codex/config.toml)", "already registered (~/.codex/config.toml)"] {
+    for said in [
+        "registered (~/.codex/config.toml)",
+        "already registered (~/.codex/config.toml)",
+    ] {
         let ran = sandbox.run(&["init", "--root", "r", "--client", "codex"]);
         let report = text(&ran.stdout);
         assert_eq!(ran.status.code(), Some(0), "{report}{}", text(&ran.stderr));
@@ -162,9 +233,25 @@ fn init_registers_a_path_that_is_not_utf8() {
     sandbox.install("claude", "echo Added");
     let exe = sandbox.dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
     // Another process copies it, as in `install`.
-    assert!(Command::new("/bin/cp").arg(EXOGRAPH).arg(&exe).status().unwrap().success());
-    let ran = sandbox.command_of(&exe, &["init", "--root", "r"]).output().unwrap();
-    assert_eq!(ran.status.code(), Some(0), "{}{}", text(&ran.stdout), text(&ran.stderr));
+    assert!(
+        Command::new("/bin/cp")
+            .arg(EXOGRAPH)
+            .arg(&exe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let ran = sandbox
+        .command_of(&exe, &["init", "--root", "r"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        ran.status.code(),
+        Some(0),
+        "{}{}",
+        text(&ran.stdout),
+        text(&ran.stderr)
+    );
     let args = std::fs::read(sandbox.path("claude.args")).unwrap();
     let line = args.split(|b| *b == b'\n').nth(6).unwrap();
     assert_eq!(line, exe.as_os_str().as_bytes());
@@ -178,10 +265,16 @@ fn init_says_why_a_client_could_not_be_registered() {
     let ran = sandbox.run(&["init", "--root", "r"]);
     let report = text(&ran.stdout);
     assert_eq!(ran.status.code(), Some(1), "{report}{}", text(&ran.stderr));
-    assert_eq!(client_line(&report, "Claude Code"), "not registered: `claude mcp add` failed: no such scope");
+    assert_eq!(
+        client_line(&report, "Claude Code"),
+        "not registered: `claude mcp add` failed: no such scope"
+    );
     assert_eq!(
         client_line(&report, "Codex"),
-        format!("not registered: could not run {}: Permission denied (os error 13)", sandbox.path("bin/codex").display())
+        format!(
+            "not registered: could not run {}: Permission denied (os error 13)",
+            sandbox.path("bin/codex").display()
+        )
     );
     let by_hand = format!(
         "      To add it by hand, have it run: {EXOGRAPH} serve --root {} --as agent:codex --for person:dan",
@@ -193,7 +286,10 @@ fn init_says_why_a_client_could_not_be_registered() {
 /// The value of `"key": "..."` in JSON the program printed.
 fn member(json: &str, key: &str) -> String {
     let start = format!("\"{key}\": \"");
-    let at = json.find(&start).unwrap_or_else(|| panic!("no {key} in {json}")) + start.len();
+    let at = json
+        .find(&start)
+        .unwrap_or_else(|| panic!("no {key} in {json}"))
+        + start.len();
     json[at..].split('"').next().unwrap().to_string()
 }
 
@@ -243,22 +339,38 @@ impl Server {
         init(sandbox);
         // The login is dan. Only an explicit --as should select alice.
         let config = sandbox.path("r/exograph.toml");
-        let mut file = std::fs::OpenOptions::new().append(true).open(config).unwrap();
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(config)
+            .unwrap();
         writeln!(file, "\n[people.alice]").unwrap();
         drop(file);
-        let mut command = sandbox.command(&["ui", "--root", "r", "--as", "person:alice", "--port=0"]);
+        let mut command =
+            sandbox.command(&["ui", "--root", "r", "--as", "person:alice", "--port=0"]);
         if open {
             command.arg("--open");
         }
         // Only a test opener may run. A missing one exercises the printed fallback.
-        command.env("PATH", sandbox.path("bin")).env("TMPDIR", &sandbox.dir);
+        command
+            .env("PATH", sandbox.path("bin"))
+            .env("TMPDIR", &sandbox.dir);
         let mut server = Self::spawn(command);
         let marker = "open this link to use the UI: http://";
         let line = server.wait_for(marker);
         // Keep the tab token out of later diagnostic messages.
         server.said.retain(|line| !line.contains(marker));
-        let (addr, token) = line.split_once(marker).unwrap().1.split_once("/#token=").unwrap();
-        assert!(addr.parse::<std::net::SocketAddr>().unwrap().ip().is_loopback());
+        let (addr, token) = line
+            .split_once(marker)
+            .unwrap()
+            .1
+            .split_once("/#token=")
+            .unwrap();
+        assert!(
+            addr.parse::<std::net::SocketAddr>()
+                .unwrap()
+                .ip()
+                .is_loopback()
+        );
         assert!(token.starts_with("exgui_") && token.len() == 70);
         server.addr = addr.to_string();
         server.token = token.to_string();
@@ -279,7 +391,13 @@ impl Server {
                 let _ = tell.send(line);
             }
         });
-        Server { child, addr: String::new(), token: String::new(), lines, said: Vec::new() }
+        Server {
+            child,
+            addr: String::new(),
+            token: String::new(),
+            lines,
+            said: Vec::new(),
+        }
     }
 
     fn session(&self) -> String {
@@ -300,7 +418,10 @@ impl Server {
         }
         let deadline = Instant::now() + PATIENCE;
         loop {
-            match self.lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            match self
+                .lines
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
                 Ok(line) => {
                     self.said.push(line.clone());
                     if line.contains(part) {
@@ -313,7 +434,10 @@ impl Server {
     }
 
     fn signal(&self, name: &str) {
-        let sent = Command::new("kill").args(["-s", name, &self.child.id().to_string()]).status().unwrap();
+        let sent = Command::new("kill")
+            .args(["-s", name, &self.child.id().to_string()])
+            .status()
+            .unwrap();
         assert!(sent.success());
     }
 
@@ -336,10 +460,7 @@ impl Server {
     }
 
     fn open_session(&self) -> String {
-        let answer = read_all(self.send(
-            None,
-            INITIALIZE,
-        ));
+        let answer = read_all(self.send(None, INITIALIZE));
         for line in answer.lines() {
             if let Some((name, value)) = line.split_once(':')
                 && name.eq_ignore_ascii_case("mcp-session-id")
@@ -357,7 +478,11 @@ impl Server {
             if let Some(status) = self.child.try_wait().unwrap() {
                 break status;
             }
-            assert!(Instant::now() < deadline, "the server did not stop: {:?}", self.said);
+            assert!(
+                Instant::now() < deadline,
+                "the server did not stop: {:?}",
+                self.said
+            );
             std::thread::sleep(Duration::from_millis(20));
         };
         while let Ok(line) = self.lines.recv_timeout(PATIENCE) {
@@ -387,7 +512,12 @@ fn append(id: u32, note: &str) -> String {
 }
 
 fn write_lock(root: &Path) -> std::fs::File {
-    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(root.join(".lock")).unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".lock"))
+        .unwrap();
     lock.lock().unwrap();
     lock
 }
@@ -415,7 +545,11 @@ fn hosted_ui_is_opt_in_alongside_mcp_and_stops_on_signals() {
 
 fn has_redirect(sandbox: &Sandbox) -> bool {
     std::fs::read_dir(&sandbox.dir).unwrap().any(|entry| {
-        entry.unwrap().file_name().to_string_lossy().starts_with("exograph-ui-")
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("exograph-ui-")
     })
 }
 
@@ -449,7 +583,10 @@ fn local_ui_keeps_the_printed_link_usable_if_the_browser_cannot_start() {
         server.signal("TERM");
         let (code, said) = server.ended();
         assert_eq!(code, Some(0));
-        assert!(said.iter().any(|line| line == "exograph: SIGTERM: stopping"));
+        assert!(
+            said.iter()
+                .any(|line| line == "exograph: SIGTERM: stopping")
+        );
     }
 }
 
@@ -465,9 +602,18 @@ fn local_ui_serves_while_the_opener_runs_and_removes_its_page_at_shutdown() {
         ));
         let server = Server::local(&sandbox, true);
         let pid = sandbox.path("opener.pid");
-        assert!(eventually(|| std::fs::read_to_string(&pid).is_ok_and(|s| s.ends_with('\n'))));
+        assert!(eventually(
+            || std::fs::read_to_string(&pid).is_ok_and(|s| s.ends_with('\n'))
+        ));
         let pid = std::fs::read_to_string(pid).unwrap();
-        let alive = || Command::new("kill").args(["-0", pid.trim()]).output().unwrap().status.success();
+        let alive = || {
+            Command::new("kill")
+                .args(["-0", pid.trim()])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
         let line = std::fs::read_to_string(sandbox.path(&format!("{OPENER}.args"))).unwrap();
         assert_eq!(line.lines().count(), 1);
         assert!(!line.contains(&server.token));
@@ -497,7 +643,10 @@ fn a_signal_stops_an_idle_http_server_with_exit_code_0() {
         server.signal(name);
         let (code, said) = server.ended();
         assert_eq!(code, Some(0), "SIG{name}: {said:?}");
-        assert!(said.contains(&format!("exograph: SIG{name}: stopping")), "{said:?}");
+        assert!(
+            said.contains(&format!("exograph: SIG{name}: stopping")),
+            "{said:?}"
+        );
     }
 }
 
@@ -520,16 +669,30 @@ fn a_signal_waits_for_the_call_in_flight() {
     server.wait_for("exograph: waiting up to 35 seconds for 1 running tool call(s) to finish");
     server.signal("INT");
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(server.child.try_wait().unwrap(), None, "the server left a call behind");
+    assert_eq!(
+        server.child.try_wait().unwrap(),
+        None,
+        "the server left a call behind"
+    );
 
     drop(held);
     let answer = read_all(call);
     assert!(answer.contains("\"isError\":false"), "{answer}");
     let (code, said) = server.ended();
     assert_eq!(code, Some(0), "{said:?}");
-    assert_eq!(said.iter().filter(|line| line.ends_with(": stopping")).count(), 1, "{said:?}");
+    assert_eq!(
+        said.iter()
+            .filter(|line| line.ends_with(": stopping"))
+            .count(),
+        1,
+        "{said:?}"
+    );
     let vault = sandbox.path("r/vaults/person/dan");
-    assert!(std::fs::read_to_string(vault.join("last.md")).unwrap().contains("Written at a stop"));
+    assert!(
+        std::fs::read_to_string(vault.join("last.md"))
+            .unwrap()
+            .contains("Written at a stop")
+    );
 }
 
 /// A stopping server still answers a new connection, with `503`, where the reference has
@@ -554,7 +717,13 @@ fn a_stopping_server_refuses_new_requests() {
 
 /// `serve` over stdio on the root `r`, past its `initialize`, and what it says on
 /// standard error after the line that it serves.
-fn serve_stdio(sandbox: &Sandbox) -> (Child, BufReader<std::process::ChildStdout>, BufReader<std::process::ChildStderr>) {
+fn serve_stdio(
+    sandbox: &Sandbox,
+) -> (
+    Child,
+    BufReader<std::process::ChildStdout>,
+    BufReader<std::process::ChildStderr>,
+) {
     let mut child = sandbox
         .command(&["serve", "--root", "r", "--as", "person:dan"])
         .stdin(Stdio::piped())
@@ -582,7 +751,13 @@ fn a_signal_stops_an_idle_stdio_server_with_exit_code_0() {
         let (mut child, _out, mut err) = serve_stdio(&sandbox);
         // `wait` would close the server's standard input, which must stay open.
         let input = child.stdin.take();
-        assert!(Command::new("kill").args(["-s", name, &child.id().to_string()]).status().unwrap().success());
+        assert!(
+            Command::new("kill")
+                .args(["-s", name, &child.id().to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
         assert_eq!(child.wait().unwrap().code(), Some(0), "SIG{name}");
         drop(input);
         let mut said = String::new();
@@ -596,7 +771,9 @@ fn wait_for_lock_waiter(child: &Child) {
     let files = PathBuf::from(format!("/proc/{}/fd", child.id()));
     if files.exists() {
         let waits = || {
-            let mut open = std::fs::read_dir(&files).unwrap().filter_map(|file| std::fs::read_link(file.ok()?.path()).ok());
+            let mut open = std::fs::read_dir(&files)
+                .unwrap()
+                .filter_map(|file| std::fs::read_link(file.ok()?.path()).ok());
             open.any(|file| file.ends_with("r/.lock"))
         };
         assert!(eventually(waits), "the write never began");
@@ -623,9 +800,20 @@ fn a_signal_refuses_the_call_a_stdio_server_has_read_and_not_begun() {
     let (mut child, mut out, mut err) = serve_stdio(&sandbox);
     let lock = write_lock(&sandbox.path("r"));
     let both = format!("{}\n{}\n", append(2, "first.md"), append(3, "second.md"));
-    child.stdin.as_ref().unwrap().write_all(both.as_bytes()).unwrap();
+    child
+        .stdin
+        .as_ref()
+        .unwrap()
+        .write_all(both.as_bytes())
+        .unwrap();
     wait_for_lock_waiter(&child);
-    assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
+    assert!(
+        Command::new("kill")
+            .args(["-s", "TERM", &child.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
     wait_for_stop(&mut err);
     drop(lock);
     let input = child.stdin.take();
@@ -633,8 +821,16 @@ fn a_signal_refuses_the_call_a_stdio_server_has_read_and_not_begun() {
     out.read_to_string(&mut answers).unwrap();
     assert_eq!(child.wait().unwrap().code(), Some(0));
     drop(input);
-    let second = answers.lines().find(|line| line.contains(r#""id":3,"#)).unwrap_or_else(|| panic!("{answers}"));
-    assert!(second.contains(r#""code":"refused","message":"the call was cancelled before it ran; nothing was done""#), "{second}");
+    let second = answers
+        .lines()
+        .find(|line| line.contains(r#""id":3,"#))
+        .unwrap_or_else(|| panic!("{answers}"));
+    assert!(
+        second.contains(
+            r#""code":"refused","message":"the call was cancelled before it ran; nothing was done""#
+        ),
+        "{second}"
+    );
     assert!(sandbox.path("r/vaults/person/dan/first.md").exists());
     assert!(!sandbox.path("r/vaults/person/dan/second.md").exists());
 }
@@ -649,7 +845,13 @@ fn a_signal_stops_a_stdio_server_whose_client_is_gone() {
     writeln!(child.stdin.as_ref().unwrap(), "{}", append(2, "first.md")).unwrap();
     wait_for_lock_waiter(&child);
     drop(out);
-    assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
+    assert!(
+        Command::new("kill")
+            .args(["-s", "TERM", &child.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
     wait_for_stop(&mut err);
     drop(lock);
     let input = child.stdin.take();
@@ -669,7 +871,13 @@ fn a_signal_waits_for_the_write_of_a_stdio_server() {
     // One sent behind it does not run any more.
     writeln!(child.stdin.as_ref().unwrap(), "{}", append(3, "later.md")).unwrap();
     std::thread::sleep(Duration::from_millis(200));
-    assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
+    assert!(
+        Command::new("kill")
+            .args(["-s", "TERM", &child.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
     wait_for_stop(&mut err);
     assert!(child.try_wait().unwrap().is_none());
     drop(lock);
@@ -687,7 +895,12 @@ fn init(sandbox: &Sandbox) {
 
 /// git in the vault of `person:dan`, as a person at a terminal runs it.
 fn git(sandbox: &Sandbox, args: &[&str]) -> String {
-    let ran = Command::new("git").arg("-C").arg(sandbox.path("r/vaults/person/dan")).args(args).output().unwrap();
+    let ran = Command::new("git")
+        .arg("-C")
+        .arg(sandbox.path("r/vaults/person/dan"))
+        .args(args)
+        .output()
+        .unwrap();
     assert!(ran.status.success(), "git {args:?}: {}", text(&ran.stderr));
     text(&ran.stdout)
 }
@@ -697,7 +910,10 @@ fn logged_ids(sandbox: &Sandbox) -> Vec<String> {
     let mut ids = Vec::new();
     for month in std::fs::read_dir(sandbox.path("r/vaults/person/dan/.exograph/writes")).unwrap() {
         for file in std::fs::read_dir(month.unwrap().path()).unwrap() {
-            for line in std::fs::read_to_string(file.unwrap().path()).unwrap().lines() {
+            for line in std::fs::read_to_string(file.unwrap().path())
+                .unwrap()
+                .lines()
+            {
                 if let Some(at) = line.find("\"id\":\"") {
                     ids.push(line[at + 6..].split('"').next().unwrap().to_string());
                 }
@@ -739,9 +955,26 @@ fn hosted_writes_are_committed_to_the_vault_with_their_ids() {
     let sandbox = Sandbox::new("commits");
     init(&sandbox);
     // A write made locally, before the server starts, is committed at its first tick.
-    let local = sandbox.run(&["call", "--root", "r", "--as", "person:dan", "note_append", LOCAL_WRITE]);
-    assert!(local.status.success(), "{}{}", text(&local.stdout), text(&local.stderr));
-    assert_eq!(git(&sandbox, &["rev-list", "--all"]), "", "local mode commits nothing");
+    let local = sandbox.run(&[
+        "call",
+        "--root",
+        "r",
+        "--as",
+        "person:dan",
+        "note_append",
+        LOCAL_WRITE,
+    ]);
+    assert!(
+        local.status.success(),
+        "{}{}",
+        text(&local.stdout),
+        text(&local.stderr)
+    );
+    assert_eq!(
+        git(&sandbox, &["rev-list", "--all"]),
+        "",
+        "local mode commits nothing"
+    );
 
     let mut server = Server::start_committing(&sandbox, 1);
     server.wait_for("exograph: committed 1 write to vault person/dan");
@@ -752,11 +985,21 @@ fn hosted_writes_are_committed_to_the_vault_with_their_ids() {
     }
     let all = logged_ids(&sandbox);
     assert_eq!(all.len(), 3);
-    assert!(eventually(|| committed_ids(&sandbox) == all), "{:?}", committed_ids(&sandbox));
+    assert!(
+        eventually(|| committed_ids(&sandbox) == all),
+        "{:?}",
+        committed_ids(&sandbox)
+    );
     assert_eq!(git(&sandbox, &["status", "--porcelain"]), "");
-    assert_eq!(git(&sandbox, &["log", "-1", "--format=%an <%ae>"]).trim(), "exograph <exograph@localhost>");
+    assert_eq!(
+        git(&sandbox, &["log", "-1", "--format=%an <%ae>"]).trim(),
+        "exograph <exograph@localhost>"
+    );
     let tracked = git(&sandbox, &["ls-files"]);
-    assert!(tracked.contains("hosted.md\n") && tracked.contains(".exograph/authors/"), "{tracked}");
+    assert!(
+        tracked.contains("hosted.md\n") && tracked.contains(".exograph/authors/"),
+        "{tracked}"
+    );
 }
 
 /// A write to a shared vault leaves a read line in the log of a private vault whose note
@@ -766,9 +1009,26 @@ fn a_write_also_commits_the_vaults_it_leaves_read_lines_in() {
     let sandbox = Sandbox::new("commits-read-lines");
     init(&sandbox);
     let config = std::fs::read_to_string(sandbox.path("r/exograph.toml")).unwrap();
-    std::fs::write(sandbox.path("r/exograph.toml"), format!("{config}\n[people.blake]\n")).unwrap();
-    let local = sandbox.run(&["call", "--root", "r", "--as", "person:dan", "note_append", LOCAL_WRITE]);
-    assert!(local.status.success(), "{}{}", text(&local.stdout), text(&local.stderr));
+    std::fs::write(
+        sandbox.path("r/exograph.toml"),
+        format!("{config}\n[people.blake]\n"),
+    )
+    .unwrap();
+    let local = sandbox.run(&[
+        "call",
+        "--root",
+        "r",
+        "--as",
+        "person:dan",
+        "note_append",
+        LOCAL_WRITE,
+    ]);
+    assert!(
+        local.status.success(),
+        "{}{}",
+        text(&local.stdout),
+        text(&local.stderr)
+    );
 
     let mut server = Server::start_committing(&sandbox, 1);
     server.wait_for("exograph: committed 1 write to vault person/dan");
@@ -782,9 +1042,14 @@ fn a_write_also_commits_the_vaults_it_leaves_read_lines_in() {
     let answer = read_all(server.send(Some(&session), &shared));
     assert!(answer.contains("\"isError\":false"), "{answer}");
     server.wait_for("exograph: committed 1 write to vault org");
-    assert!(eventually(|| committed() != before), "no read line was committed");
+    assert!(
+        eventually(|| committed() != before),
+        "no read line was committed"
+    );
     assert!(committed().contains(".exograph/writes/"), "{}", committed());
-    assert!(eventually(|| git(&sandbox, &["status", "--porcelain"]).is_empty()));
+    assert!(eventually(
+        || git(&sandbox, &["status", "--porcelain"]).is_empty()
+    ));
 }
 
 #[test]
@@ -800,7 +1065,11 @@ fn a_signal_stops_the_hosted_server_after_one_last_commit() {
         let (code, said) = server.ended();
         assert_eq!(code, Some(0), "SIG{name}: {said:?}");
         // The process has exited: whatever it committed is there now.
-        assert_eq!(committed_ids(&sandbox), logged_ids(&sandbox), "SIG{name}: {said:?}");
+        assert_eq!(
+            committed_ids(&sandbox),
+            logged_ids(&sandbox),
+            "SIG{name}: {said:?}"
+        );
         assert_eq!(git(&sandbox, &["status", "--porcelain"]), "", "SIG{name}");
     }
 }
@@ -823,12 +1092,19 @@ fn a_write_waiting_its_turn_at_a_signal_is_made_and_committed_before_the_exit() 
     server.signal("TERM");
     server.wait_for("exograph: waiting up to 35 seconds for 2 running tool call(s) to finish");
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(server.child.try_wait().unwrap(), None, "the server left its writes behind");
+    assert_eq!(
+        server.child.try_wait().unwrap(),
+        None,
+        "the server left its writes behind"
+    );
     drop(held);
     let (code, said) = server.ended();
     assert_eq!(code, Some(0), "{said:?}");
     for note in ["first.md", "second.md"] {
-        assert!(sandbox.path("r/vaults/person/dan").join(note).exists(), "{note}: {said:?}");
+        assert!(
+            sandbox.path("r/vaults/person/dan").join(note).exists(),
+            "{note}: {said:?}"
+        );
     }
     assert_eq!(logged_ids(&sandbox).len(), 2);
     assert_eq!(committed_ids(&sandbox), logged_ids(&sandbox));
@@ -855,8 +1131,13 @@ fn commits_that_fail_are_counted_in_status_until_one_succeeds() {
     let answer = read_all(server.send(Some(&session), status));
     assert!(answer.contains("\"failed_commits\":"), "{answer}");
     std::fs::remove_file(vault.join(".git/index.lock")).unwrap();
-    assert!(eventually(|| committed_ids(&sandbox) == logged_ids(&sandbox)));
-    assert!(eventually(|| !read_all(server.send(Some(&session), status)).contains("failed_commits")));
+    assert!(eventually(
+        || committed_ids(&sandbox) == logged_ids(&sandbox)
+    ));
+    assert!(eventually(|| !read_all(
+        server.send(Some(&session), status)
+    )
+    .contains("failed_commits")));
 }
 
 /// A lock that a git left before the server started is removed at the start.
@@ -864,7 +1145,15 @@ fn commits_that_fail_are_counted_in_status_until_one_succeeds() {
 fn a_git_lock_older_than_the_server_is_removed() {
     let sandbox = Sandbox::new("stale");
     init(&sandbox);
-    let local = sandbox.run(&["call", "--root", "r", "--as", "person:dan", "note_append", LOCAL_WRITE]);
+    let local = sandbox.run(&[
+        "call",
+        "--root",
+        "r",
+        "--as",
+        "person:dan",
+        "note_append",
+        LOCAL_WRITE,
+    ]);
     assert!(local.status.success(), "{}", text(&local.stderr));
     let lock = sandbox.path("r/vaults/person/dan/.git/index.lock");
     std::fs::write(&lock, "").unwrap();
@@ -894,7 +1183,10 @@ fn a_session_queues_its_calls_and_answers_while_one_runs() {
         assert_ne!(started.read_line(&mut line).unwrap(), 0);
     }
     let ping = read_all(post(r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#));
-    assert!(ping.contains(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#), "{ping}");
+    assert!(
+        ping.contains(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#),
+        "{ping}"
+    );
 
     let mut waiting = Vec::new();
     for n in 0..32 {
@@ -906,8 +1198,13 @@ fn a_session_queues_its_calls_and_answers_while_one_runs() {
         waiting.push(stream);
     }
     let over = read_all(post(&append(50, "over.md")));
-    assert!(over.contains("this session already has 32 tool calls waiting behind the one running"), "{over}");
-    let cancelled = read_all(post(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":10}}"#));
+    assert!(
+        over.contains("this session already has 32 tool calls waiting behind the one running"),
+        "{over}"
+    );
+    let cancelled = read_all(post(
+        r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":10}}"#,
+    ));
     assert!(cancelled.starts_with("HTTP/1.1 202 "), "{cancelled}");
     let mut none = String::new();
     waiting.remove(0).read_to_string(&mut none).unwrap();

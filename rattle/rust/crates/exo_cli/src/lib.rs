@@ -47,12 +47,18 @@ pub mod status;
 pub mod tools;
 
 pub use args::{Command, USAGE, Who, parse_args, utf8_args};
-pub use clients::{BrowserOpener, Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server};
+pub use clients::{
+    BrowserOpener, Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server,
+};
 pub use fit::{ANSWER_MAX_BYTES, fit_answer};
 pub use follow::{CONFIG_SETTLE, Follow, Looked, RepoChanges};
 pub use init::{InitEnv, InitOptions, InitReport, OpenRoot, init, open_root};
-pub use run::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Failure, Platform, run_main, run_process, run_process_with};
-pub use serve::{HttpServer, HttpStopper, Log, NoSignals, Shutdown, StderrLog, serve_http, serve_stdio};
+pub use run::{
+    EXIT_FAILED, EXIT_OK, EXIT_USAGE, Failure, Platform, run_main, run_process, run_process_with,
+};
+pub use serve::{
+    HttpServer, HttpStopper, Log, NoSignals, Shutdown, StderrLog, serve_http, serve_stdio,
+};
 pub use status::VERSION;
 pub use tools::{
     NoTools, RemoteRefs, SessionInfo, SessionTools, SyncDone, ToolSet, ToolSource, not_built,

@@ -58,7 +58,11 @@ pub struct Issued {
 impl fmt::Debug for Issued {
     /// Without the token, so that it does not reach a log by way of `{:?}`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Issued {{ credential: {:?}, token: .. }}", self.credential)
+        write!(
+            f,
+            "Issued {{ credential: {:?}, token: .. }}",
+            self.credential
+        )
     }
 }
 
@@ -332,7 +336,11 @@ pub fn authenticate_line<S: CredentialStore>(
 /// The id of the issued credential at the top of `credential`'s line of parents among
 /// `all` ([`list`]), if `credential` may be used at `now`: it and every parent are live
 /// and present.
-pub fn line_top<'a>(all: &'a [Credential], credential: &'a Credential, now: i64) -> Option<&'a str> {
+pub fn line_top<'a>(
+    all: &'a [Credential],
+    credential: &'a Credential,
+    now: i64,
+) -> Option<&'a str> {
     let mut current = credential;
     for _ in 0..=Chain::MAX_LEN {
         if !current.is_live(now) {
@@ -361,7 +369,13 @@ pub fn state(all: &[Credential], credential: &Credential, now: i64) -> &'static 
         match &current.parent {
             // A line of nine credentials is longer than any chain allows; the
             // reference calls its last one revoked, and so does this.
-            None => return if step < Chain::MAX_LEN { "live" } else { "revoked" },
+            None => {
+                return if step < Chain::MAX_LEN {
+                    "live"
+                } else {
+                    "revoked"
+                };
+            }
             Some(id) => match find(all, id) {
                 Some(parent) => current = parent,
                 None => return "revoked",

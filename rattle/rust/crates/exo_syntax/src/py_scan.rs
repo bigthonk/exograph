@@ -13,7 +13,7 @@
 
 use crate::model::SymKind;
 use crate::out::{Comment, Decl, DocRun, Out, ScopeKind};
-use crate::py_lex::{lex, Kind, Line, Tok};
+use crate::py_lex::{Kind, Line, Tok, lex};
 use crate::text::{at, sub};
 
 /// An open block: the lines indented this far.
@@ -36,9 +36,15 @@ struct Decorated {
 pub(crate) enum After {
     Nothing,
     /// A definition whose body is the indented block that follows.
-    Body { sym: Option<u32>, pops_scope: bool },
+    Body {
+        sym: Option<u32>,
+        pops_scope: bool,
+    },
     /// A definition written on one line: it ends with the line.
-    Inline { sym: Option<u32>, pops_scope: bool },
+    Inline {
+        sym: Option<u32>,
+        pops_scope: bool,
+    },
 }
 
 pub(crate) struct Py<'o, 'a> {
@@ -318,7 +324,8 @@ impl<'o, 'a> Py<'o, 'a> {
                 Some(_) => {
                     // A decorator keeps the comments above it alive.
                     if let Some(alive) = run.as_mut() {
-                        alive.end_line = self.out.end_line_of(start, self.end(end.saturating_sub(1)));
+                        alive.end_line =
+                            self.out.end_line_of(start, self.end(end.saturating_sub(1)));
                     }
                 }
             }
@@ -422,7 +429,11 @@ impl<'o, 'a> Py<'o, 'a> {
         } else {
             SymKind::Function
         };
-        let scope = if is_class { ScopeKind::Type } else { ScopeKind::Func };
+        let scope = if is_class {
+            ScopeKind::Type
+        } else {
+            ScopeKind::Func
+        };
         let sym = self.out.add_sym(Decl {
             kind,
             name: self.text(name),
@@ -499,7 +510,8 @@ impl<'o, 'a> Py<'o, 'a> {
         let word = self.text(first);
         if matches!(
             word,
-            b"if" | b"elif"
+            b"if"
+                | b"elif"
                 | b"else"
                 | b"for"
                 | b"while"

@@ -105,11 +105,21 @@ pub trait Handler: Send + Sync + 'static {
     fn admit(&self, head: &Head, peer: SocketAddr) -> Admission<Self::Ticket, Self::Stream>;
 
     /// Answers an admitted request.
-    fn handle(&self, ticket: Self::Ticket, request: Request, peer: SocketAddr) -> Response<Self::Stream>;
+    fn handle(
+        &self,
+        ticket: Self::Ticket,
+        request: Request,
+        peer: SocketAddr,
+    ) -> Response<Self::Stream>;
 
     /// Answers an admitted request whose body is over its limit. The connection is
     /// closed after it.
-    fn too_large(&self, _ticket: Self::Ticket, _head: &Head, _max_body: usize) -> Response<Self::Stream> {
+    fn too_large(
+        &self,
+        _ticket: Self::Ticket,
+        _head: &Head,
+        _max_body: usize,
+    ) -> Response<Self::Stream> {
         Response::text(413, "Payload Too Large\n")
     }
 
@@ -146,7 +156,11 @@ impl Server {
     pub fn bind(addr: SocketAddr) -> std::io::Result<Server> {
         let listener = TcpListener::bind(addr)?;
         let local = listener.local_addr()?;
-        Ok(Server { listener, local, stop: Arc::new(AtomicBool::new(false)) })
+        Ok(Server {
+            listener,
+            local,
+            stop: Arc::new(AtomicBool::new(false)),
+        })
     }
 
     /// The address bound, with the port the system chose for port 0.
@@ -158,11 +172,18 @@ impl Server {
         let mut wake = self.local;
         if wake.ip().is_unspecified() {
             match wake {
-                SocketAddr::V4(_) => wake.set_ip(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
-                SocketAddr::V6(_) => wake.set_ip(std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)),
+                SocketAddr::V4(_) => {
+                    wake.set_ip(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+                }
+                SocketAddr::V6(_) => {
+                    wake.set_ip(std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST))
+                }
             }
         }
-        Stopper { stop: self.stop.clone(), wake }
+        Stopper {
+            stop: self.stop.clone(),
+            wake,
+        }
     }
 
     /// Accepts and serves connections on this thread until a [`Stopper`] stops it.
@@ -194,7 +215,10 @@ impl Server {
             }
             refusing = false;
             let done = Arc::new(AtomicBool::new(false));
-            open.push(Open { source, done: done.clone() });
+            open.push(Open {
+                source,
+                done: done.clone(),
+            });
             let handler_for_thread = handler.clone();
             let spawned = std::thread::Builder::new().spawn(move || {
                 let place = Place { done };
@@ -240,7 +264,12 @@ pub(crate) fn forget_closed(open: &mut Vec<Open>) {
 }
 
 /// Whether one more connection from `source` is within the limits.
-pub(crate) fn has_room(open: &[Open], source: Source, total: usize, per_source: Option<usize>) -> bool {
+pub(crate) fn has_room(
+    open: &[Open],
+    source: Source,
+    total: usize,
+    per_source: Option<usize>,
+) -> bool {
     if open.len() >= total {
         return false;
     }
@@ -261,8 +290,15 @@ pub(crate) fn has_room(open: &[Open], source: Source, total: usize, per_source: 
 /// Closes a connection there is no place for, before anything is read.
 fn refuse(stream: TcpStream, config: &Config) {
     if config.refuse_with_503 {
-        let options = HeadOptions { version: Version::Http11, keep_alive: false, date: None };
-        let headers = [("content-type".to_string(), "text/plain; charset=utf-8".to_string())];
+        let options = HeadOptions {
+            version: Version::Http11,
+            keep_alive: false,
+            date: None,
+        };
+        let headers = [(
+            "content-type".to_string(),
+            "text/plain; charset=utf-8".to_string(),
+        )];
         if let Ok(bytes) = encode_full(503, &headers, b"too many connections\n", false, options) {
             // One write into an empty socket buffer; it must not hold up the accept loop.
             let _ = stream.set_write_timeout(Some(Duration::from_millis(50)));
@@ -411,7 +447,13 @@ fn serve_connection<H: Handler>(stream: TcpStream, peer: SocketAddr, config: &Co
                 write_response(&stream, response, version, keep && whole, head_only, config)
             }
             Admission::Accept { ticket, max_body } => {
-                match read_body(&stream, &mut parser, max_body, head.expects_continue(), config) {
+                match read_body(
+                    &stream,
+                    &mut parser,
+                    max_body,
+                    head.expects_continue(),
+                    config,
+                ) {
                     BodyEnd::Body(body) => {
                         let response = handler.handle(ticket, Request { head, body }, peer);
                         write_response(&stream, response, version, keep, head_only, config)
@@ -450,10 +492,18 @@ fn write_response<S: EventStream>(
 ) -> bool {
     let keep = keep && !response.asks_close();
     let date = date_now(config);
-    let Response { status, headers, body } = response;
+    let Response {
+        status,
+        headers,
+        body,
+    } = response;
     match body {
         Body::Full(bytes) => {
-            let options = HeadOptions { version, keep_alive: keep, date: date.as_deref() };
+            let options = HeadOptions {
+                version,
+                keep_alive: keep,
+                date: date.as_deref(),
+            };
             match encode_full(status, &headers, &bytes, head_only, options) {
                 Ok(out) => write_all(stream, &out) && keep,
                 Err(_) => {
@@ -466,8 +516,16 @@ fn write_response<S: EventStream>(
             // HTTP/1.0 has no chunks: the stream ends with the connection.
             let chunked = version == Version::Http11;
             let keep = keep && chunked;
-            let delimit = if chunked { Delimit::Chunked } else { Delimit::UntilClose };
-            let options = HeadOptions { version, keep_alive: keep, date: date.as_deref() };
+            let delimit = if chunked {
+                Delimit::Chunked
+            } else {
+                Delimit::UntilClose
+            };
+            let options = HeadOptions {
+                version,
+                keep_alive: keep,
+                date: date.as_deref(),
+            };
             match encode_head(status, &headers, delimit, options) {
                 Ok(out) => {
                     if !write_all(stream, &out) {
@@ -489,7 +547,11 @@ fn write_response<S: EventStream>(
 
 /// The answer in place of a response that could not be written: an empty `500`.
 fn write_failure(stream: &TcpStream, version: Version, date: Option<&str>) {
-    let options = HeadOptions { version, keep_alive: false, date };
+    let options = HeadOptions {
+        version,
+        keep_alive: false,
+        date,
+    };
     if let Ok(out) = encode_full(500, &[], &[], false, options) {
         let _ = write_all(stream, &out);
     }
@@ -497,7 +559,12 @@ fn write_failure(stream: &TcpStream, version: Version, date: Option<&str>) {
 
 /// Writes a stream's events as they come, and a ping when it has been quiet for
 /// `ping_every`. `true` when the stream ended and all of it was written.
-fn write_events<S: EventStream>(stream: &TcpStream, mut events: S, chunked: bool, config: &Config) -> bool {
+fn write_events<S: EventStream>(
+    stream: &TcpStream,
+    mut events: S,
+    chunked: bool,
+    config: &Config,
+) -> bool {
     let mut last = Instant::now();
     let mut out: Vec<u8> = Vec::new();
     loop {
@@ -509,10 +576,18 @@ fn write_events<S: EventStream>(stream: &TcpStream, mut events: S, chunked: bool
                 if last.elapsed() < config.ping_every {
                     continue;
                 }
-                if chunked { encode_chunk(PING, &mut out) } else { out.extend_from_slice(PING) }
+                if chunked {
+                    encode_chunk(PING, &mut out)
+                } else {
+                    out.extend_from_slice(PING)
+                }
             }
             Next::End => {
-                return if chunked { write_all(stream, LAST_CHUNK) } else { true };
+                return if chunked {
+                    write_all(stream, LAST_CHUNK)
+                } else {
+                    true
+                };
             }
         }
         if !write_all(stream, &out) {

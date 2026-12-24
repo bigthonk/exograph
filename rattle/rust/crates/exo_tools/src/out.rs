@@ -12,7 +12,13 @@ pub fn lines(lines: [u32; 2]) -> Value {
 }
 
 /// A place in code at a commit.
-pub fn code_loc(repo: &str, path: &str, commit: &Oid, span: Option<[u32; 2]>, symbol: Option<&str>) -> Value {
+pub fn code_loc(
+    repo: &str,
+    path: &str,
+    commit: &Oid,
+    span: Option<[u32; 2]>,
+    symbol: Option<&str>,
+) -> Value {
     let mut out = ObjectBuilder::new()
         .field("repo", repo)
         .field("path", path)
@@ -28,7 +34,10 @@ pub fn code_loc(repo: &str, path: &str, commit: &Oid, span: Option<[u32; 2]>, sy
 
 /// A whole commit.
 pub fn commit_loc(repo: &str, commit: &Oid) -> Value {
-    ObjectBuilder::new().field("repo", repo).field("commit", commit.to_hex()).build()
+    ObjectBuilder::new()
+        .field("repo", repo)
+        .field("commit", commit.to_hex())
+        .build()
 }
 
 /// A note, or lines of one. Only the gate of `exo_notes` makes a [`NoteLoc`], so every
