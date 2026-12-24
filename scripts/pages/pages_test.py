@@ -156,6 +156,13 @@ class Addresses(Repository):
             problems = self.problems_with({"index.html": page})
             self.assertEqual(problems, [f"index.html: og:image is '{wrong}', which the export does not hold"])
 
+    def test_looks_at_every_name_for_a_picture(self):
+        for name in ("og:image", "og:image:url", "og:image:secure_url", "twitter:image", "twitter:image:src"):
+            tag = f'<meta name="{name}" content="https://exograph.ai/none.png">'
+            problems = self.problems_with({"scenarios/index.html": tag})
+            self.assertEqual(problems, [
+                f"scenarios/index.html: {name} is 'https://exograph.ai/none.png', which the export does not hold"])
+
     def test_the_homepage_must_give_its_address_and_picture(self):
         problems = self.problems_with({"index.html": "<!doctype html><title>Home</title>"})
         self.assertEqual(problems, [f"index.html: has no {what}" for what in ("canonical", "og:url", "og:image")])
@@ -305,6 +312,11 @@ class CommandLine(Repository):
         self.assertEqual(self.run_in_repo("export", "HEAD", out)[0], 2)
         self.assertEqual(self.run_in_repo("export", "no-such-commit", self.root / "none")[0], 2)
         self.assertEqual(self.run_in_repo("check", self.repo)[0], 2)
+        odd = os.fsencode(self.repo / "site") + b"/\xff.txt"
+        with open(odd, "w"):
+            self.commit({})
+        self.assertEqual(self.run_in_repo("export", "HEAD", self.root / "odd")[0], 2)
+        os.remove(odd)
         self.commit({"index.html": SITE["index.html"].replace("exograph.ai", "bigthonk.github.io/exograph")})
         status, said = self.run_in_repo("export", "HEAD", self.root / "stale")
         self.assertEqual(status, 1)

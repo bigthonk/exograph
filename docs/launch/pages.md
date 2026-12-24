@@ -35,7 +35,8 @@ The last good site stays up when any of this fails.
 **After it is published**, the run asks the live site for every file and compares the
 bytes. It checks HTTPS, the redirects from `http://`, `www` and the old address, and that
 the files left out answer 404. This check cannot take a publication back. When it
-fails, look at the run and use one of the ways back below.
+fails, first see whether a newer run has published since. If not, look at what failed and
+use one of the ways back below.
 
 When `tests/public-site/check` ([#593](https://github.com/bigthonk/exograph/issues/593))
 is in the repository, the workflow also runs it on the export and on the live site.
@@ -89,11 +90,17 @@ gh workflow run pages.yml -R bigthonk/exograph --ref main
 **A bad change.** Revert it on `main` with a pull request. The merge publishes the site
 without it. This is the usual way.
 
-**The workflow itself is the problem.** Cancel any "Site" run in progress, because it
-read the source when it started. Then put the source back on the branch:
+**The workflow itself is the problem.** Put the source back on the branch. Runs that have
+not published yet then stand down:
 
 ```sh
 gh api -X PUT repos/bigthonk/exograph/pages -f build_type=legacy -f 'source[branch]=gh-pages' -f 'source[path]=/'
+```
+
+Next, cancel any "Site" run that is already in its "publish" job, and wait until it has
+stopped. Then build the branch:
+
+```sh
 gh api -X POST repos/bigthonk/exograph/pages/builds
 ```
 

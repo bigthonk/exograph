@@ -138,7 +138,8 @@ class Head(HTMLParser):
             name = (attrs.get("property") or attrs.get("name") or "").lower()
             if name in ("og:url", "twitter:url"):
                 self.own.append((name, attrs.get("content", "")))
-            if name in ("og:image", "og:image:url", "og:image:secure_url", "twitter:image"):
+            if name in ("og:image", "og:image:url", "og:image:secure_url", "twitter:image",
+                        "twitter:image:src"):
                 self.pictures.append((name, attrs.get("content", "")))
 
 
@@ -332,7 +333,7 @@ def main(argv=None):
             else:
                 problems = check_local(args.dir, absent)
             good = f"{BASE if args.live else 'a local server'} serves the {len(files(args.dir))} exported files"
-    except (Failure, OSError) as error:
+    except (Failure, OSError, UnicodeDecodeError) as error:
         print(f"pages.py: {error}", file=sys.stderr)
         return 2
     for problem in problems:

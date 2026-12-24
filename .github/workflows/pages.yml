@@ -130,12 +130,18 @@ jobs:
     steps:
       # Run again on its own, this job would publish the export of the earlier attempt,
       # which may be older than what is live.
-      - name: The export is from this attempt
+      # And the source may have been put back on gh-pages since the build looked.
+      - name: The export is from this attempt, and Pages still takes it
         env:
           BUILT_IN: ${{ needs.build.outputs.attempt }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$BUILT_IN" != "$GITHUB_RUN_ATTEMPT" ]; then
             echo "::error::Choose \"Re-run all jobs\", or start the workflow by hand: this export is from an earlier attempt."
+            exit 1
+          fi
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)" != workflow ]; then
+            echo "::error::Nothing is published: the Pages source is no longer GitHub Actions."
             exit 1
           fi
       - id: deployment
