@@ -669,11 +669,13 @@ describe('a large index', () => {
 
   it('has one tile for two definitions of one name on one line', async () => {
     const server = codeServer();
-    const symbols = [
-      { name: 'dup', kind: 'function', lines: [1, 1] },
-      { name: 'dup', kind: 'function', lines: [1, 1] },
-    ];
-    server.files['min.js'] = { text: 'x\n', symbols };
+    server.files['min.js'] = {
+      text: 'x\n',
+      symbols: [
+        { name: 'dup', kind: 'function', lines: [1, 1] },
+        { name: 'dup', kind: 'function', lines: [1, 1] },
+      ],
+    };
     open(q({ repo: REPO, path: 'min.js' }), server);
     expect(count(await tiles('Symbols in min.js'))).toBe(1);
   });
