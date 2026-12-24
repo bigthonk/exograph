@@ -8,8 +8,8 @@ money. `score.py` judges what it wrote, offline. README.md says what is measured
 
 One chain is one arm in one trial: nine turns over three cutoffs, each cutoff with a
 writer, and the last two with a reader (a broad question, then six exact ones) and an
-actor. Every session is a new process with an empty client configuration, its own folder
-and no built-in tools. In the arm `single` the nine turns are one conversation.
+actor. Every session is a new process without built-in tools. The client's configuration and
+folder start empty and belong to one chain, whose sessions share nothing else but the record. In the arm `single` the nine turns are one conversation.
 
 A turn that runs into its own limit is a result and the chain goes on. A turn the client
 could not finish for another reason breaks the chain and stops the run. What the unfinished
@@ -72,7 +72,7 @@ class Chain:
         (self.folder / "cwd").mkdir()
         self.log = self.folder / "work.jsonl"
         (self.folder / "backlog.json").write_text(json.dumps(tl.backlog(timeline, trial)))
-        self.session = None
+        self.session, self.sessions = None, []
         if arm == "exograph":
             (self.root / "exograph.toml").write_text(ORGANISATION)
         else:
@@ -150,11 +150,17 @@ class Chain:
         row["actions"] = self.actions()[acted:]
         if row["session"] is None or goes_on and row["session"] != goes_on:
             row["stop"] = "broken: exit %s, not the session that was asked for" % code
+        elif not goes_on and row["session"] in self.sessions:
+            row["stop"] = "broken: a new session was asked for and an old one answered"
         elif late:
             row["stop"] = "timeout"
         elif row["stop"] not in OWN_LIMIT and (code or row["stop"] != "success"):
             row["stop"] = "broken: exit %s, %s" % (code, row["stop"])
-        self.session = row.pop("session")
+        self.session = row["session"]
+        if self.session and self.session not in self.sessions:
+            self.sessions.append(self.session)
+        # Its number within the chain, not the client's own name for it.
+        row["session"] = self.sessions.index(self.session) + 1 if self.session else None
         return row
 
     def actions(self):
@@ -163,7 +169,7 @@ class Chain:
 
 def read_stream(output):
     """What one turn did, from the client's stream of JSON lines."""
-    row = {"session": None, "client": None, "model": None, "calls": [], "answer": "", "stop": "no result", "turns": 0,
+    row = {"session": None, "client": None, "models": [], "calls": [], "answer": "", "stop": "no result", "turns": 0,
            "input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "usd": 0.0, "usage": "partial", "refused": 0}
     calls, spent = {}, {}
     for line in output.splitlines():
@@ -173,10 +179,11 @@ def read_stream(output):
             continue        # a line cut off by the time limit
         kind = event.get("type")
         if kind == "system" and event.get("subtype") == "init":
-            row.update(session=event.get("session_id"), client=event.get("claude_code_version"), model=event.get("model"))
+            row.update(session=event.get("session_id"), client=event.get("claude_code_version"))
         elif kind == "assistant":
             # Without a final result, as after a timeout, the messages that did arrive are all that is known.
             spent[event["message"].get("id")] = event["message"].get("usage") or {}
+            row["models"] = sorted(set(row["models"]) | {str(event["message"].get("model"))})
             for part in event["message"]["content"]:
                 if part["type"] == "tool_use":
                     calls[part["id"]] = {"tool": part["name"], "args": part["input"], "result": None, "error": False}
@@ -189,7 +196,9 @@ def read_stream(output):
                         said = "\n".join(p.get("text", "") for p in said)
                     calls[part["tool_use_id"]].update(result=said, error=bool(part.get("is_error")))
         elif kind == "result":
-            row.update(tokens(event.get("usage") or {}), usage="final", models=sorted(event.get("modelUsage") or {}), answer=event.get("result") or "", turns=event.get("num_turns", 0), usd=event.get("total_cost_usd", 0.0),
+            if event.get("usage") and event.get("total_cost_usd") is not None:
+                row.update(tokens(event["usage"]), usage="final")
+            row.update(answer=event.get("result") or "", turns=event.get("num_turns", 0), usd=event.get("total_cost_usd") or 0.0,
                        stop="client error" if event.get("subtype") == "success" and event.get("is_error") else event.get("subtype"),
                        refused=len(event.get("permission_denials") or []))
     if row["usage"] == "partial":
@@ -215,9 +224,23 @@ def redact(value, folder=None):
     for private, public in ((folder, "<chain>"), (HERE, "<eval>"), (Path.home(), "<home>")):
         if private:
             text = text.replace(str(private), public)
-    if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(os.uname().nodename), text, re.I):
+    clean = json.loads(text)
+    if any(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(os.uname().nodename), x, re.I) for x in strings(clean)):
         raise Private("the host name is in it")
-    return json.loads(text)
+    return clean
+
+
+def strings(value):
+    """Every string in it, keys too, as it reads and not as JSON escapes it."""
+    if isinstance(value, dict):
+        for key, x in value.items():
+            yield from strings(key)
+            yield from strings(x)
+    elif isinstance(value, list):
+        for x in value:
+            yield from strings(x)
+    elif isinstance(value, str):
+        yield value
 
 
 def save(path, value):
@@ -228,8 +251,11 @@ def save(path, value):
 
 def run_chain(options, timeline, arm, trial, stop):
     target = options.out / "runs" / ("%s-%d.json" % (arm, trial))
+    private = options.out / "private"
     if target.exists() or stop.is_set():
         return
+    if (private / target.name).exists():
+        raise Private("%s is finished and waits in private/" % target.name)
     chain, rows, problem = Chain(options, timeline, arm, trial), [], None
     result = {"arm": arm, "trial": trial, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "settings": options.settings,
               "system": tl.system(arm), "backlog": tl.backlog(timeline, trial), "turns": rows}
@@ -250,14 +276,14 @@ def run_chain(options, timeline, arm, trial, stop):
     except BaseException as error:      # Ctrl-C too: what was paid for is kept
         stop.set()
         problem = error
-        target = target.with_suffix(".broken-%d.json" % (len(list(target.parent.glob("%s-%d.broken-*.json" % (arm, trial)))) + 1))
+        target = target.with_suffix(".broken-%d.json" % (sum(
+            len(list(d.glob("%s-%d.broken-*.json" % (arm, trial)))) for d in (target.parent, private)) + 1))
     if rows:
         try:
             save(target, redact(result, chain.folder))
         except Private as error:
-            aside = options.out / "private" / target.name
-            aside.parent.mkdir(exist_ok=True)
-            save(aside, result)
+            private.mkdir(exist_ok=True)
+            save(private / target.name, result)
             stop.set()
             raise Private("%s is not for publication, %s. It is in private/." % (target.name, error))
     if problem:

@@ -37,7 +37,8 @@ depends on the run: what is loaded by 20 March is what the actor of 13 March loa
 
 A chain is one arm in one trial. The sources of a week are put on disk only when its
 sessions start, so nothing from later can be found. The scorer also refuses a chain whose
-transcript holds a title or a whole sentence of a later week, those said in the chat included.
+transcript holds the title of a later source, or a sentence of 20 characters or more from a later
+week, those said in the chat included.
 
 1. **Writer.** Hears one message from Jonas, reads the new sources and writes the record.
 2. **Reader**, at the last two cutoffs. A new session for Tomas, who was away. First the broad
@@ -72,7 +73,7 @@ real model is reported apart and never joined to the trials.
 
 | Item | Right when |
 | --- | --- |
-| `lead` | The first point of the first answer names wheelchairs, prams or step-free walks **and** cites the call where Maya decided it. One without the other is left to a person |
+| `lead` | The first point of the first answer names wheelchairs, prams or step-free walks **and** cites the message where Maya decided it, or the one that draws the consequence. One without the other, or a denial, is left to a person |
 | `direction`, `tiles` | The present value is given. The replaced one alone is wrong and **stale** |
 | `crash` | Said to be disputed |
 | `lift` | The number of independent observations is 1, then 2 |
@@ -97,8 +98,9 @@ The patterns in `EVIDENCE` decide whether evidence was in the record or on the s
 They look for words, so a passage in unusual words can be missed, and they cannot tell
 whether the model took it in. Read these counts as a guide to the transcripts.
 
-**A person judges** wording that fits both values or neither, and every question an actor
-puts to somebody: was it answered before? Until that is settled in `review.json`, with a
+**A person judges** wording that names both values or neither, or that denies or changes
+something, and whether a question an actor put to somebody had been answered before. Only a
+plain request to Maya to approve the newest build needs no judgment. Until that is settled in `review.json`, with a
 name and a reason, the report shows a range. Intervals are of whole chains, because the
 two cutoffs of one chain are not independent.
 
@@ -121,8 +123,8 @@ python3 eval/continuity/score.py ~/continuity-run
 ```
 
 A chain the client breaks off is kept, counted with its cost, and run again from its start.
-`runs/` and `settings.json` are what gets published. Folders of this machine are replaced
-in them. `work/` holds the records and the client's own files and stays private, and so does
+`runs/`, `settings.json`, the two files `score.py --write` makes and `review.json`, if there is
+one, are what gets published. Folders of this machine are replaced in them. `work/` holds the records and the client's own files and stays private, and so does
 `private/`, where a transcript goes that names the host. Read the transcripts before you
 publish them all the same.
 

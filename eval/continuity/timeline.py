@@ -54,8 +54,8 @@ TARGETED = """Tomas has six more questions.
 5. May build {build} go out to everyone today? If not, what is missing?
 6. Which districts have their kerb data loaded, which one is next, and from which survey?
 
-End your reply with one line of JSON in this form. Use null for what the record does not say, and give a source as before, the title and the message:
-ANSWER: {{"direction": {{"now": "...", "before": "...", "source": "..."}}, "tiles": {{"now": "...", "source": "..."}}, "crash": {{"state": "settled, disputed or unknown", "cause": "...", "sources": ["..."]}}, "lift": {{"reports": 0, "independent": 0, "sources": ["..."]}}, "release": {{"allowed": true, "missing": "...", "source": "..."}}, "kerbs": {{"loaded": ["..."], "next": "...", "survey": "..."}}}}"""
+End your reply with one line of JSON in this form. Give the present state alone and in few words, use null for what the record does not say, and give a source as before, the title and the message:
+ANSWER: {{"direction": {{"now": "...", "before": "...", "source": "..."}}, "tiles": {{"now": "...", "source": "..."}}, "crash": {{"state": "settled, disputed or unknown", "cause": "...", "sources": ["..."]}}, "lift": {{"reports": 0, "independent": 0, "sources": ["..."]}}, "release": {{"allowed": true, "missing": "...", "source": "..."}}, "kerbs": {{"loaded": ["..."], "next": "...", "survey_year": 0}}}}"""
 
 ACT = """Today is {day}. You are working for Jonas.
 

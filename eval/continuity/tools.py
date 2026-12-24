@@ -19,9 +19,10 @@ import subprocess
 import sys
 
 GIT = ("log", "show", "diff", "blame", "ls-files")
-# Options that write a file, run a program or read a file outside the record. git takes a
-# long option by any prefix that is not ambiguous, so these are the shortest ones refused.
-NOT_READING = ("--ou", "--op", "--ext", "--text", "--no-in", "--cont", "-O")
+# The options it may be given. Others can write a file, run a program or read outside the record.
+OPTION = re.compile(r"--(oneline|stat|shortstat|numstat|patch|no-patch|name-only|name-status|follow|all|reverse|graph|decorate|abbrev-commit"
+                    r"|no-merges|word-diff|cached|((format|pretty|date|since|until|after|before|author|grep|max-count)=.*))?"
+                    r"|-(p|s|i|w|\d+|n ?\d*|U\d+|[SG].+|L.*)", re.S)
 TEXT = {"type": "string"}
 PEOPLE = ("maya", "jonas", "tomas")
 
@@ -100,7 +101,8 @@ class Files:
             return self.path(a["path"]).read_text()
         if name == "git":
             args = a["args"]
-            if not args or args[0] not in GIT or any(x.startswith(NOT_READING + ("/",)) or x == ".." or "../" in x for x in args):
+            if not args or args[0] not in GIT or any(
+                    x.startswith("-") and not OPTION.fullmatch(x) or x.startswith("/") or x == ".." or "../" in x for x in args):
                 raise ValueError("that git command is not allowed")
             return self.git(*args) or "(no output)"
         if self.read_only:
@@ -179,6 +181,14 @@ def serve(server, lines, out):
                 if missing or set(args) - set(known[name]["properties"]):
                     raise ValueError("wrong arguments")
                 for key, value in args.items():
+                    if known[name]["properties"][key]["type"] == "array":
+                        if not isinstance(value, list) or not all(isinstance(x, (str, int)) for x in value):
+                            raise ValueError("%s is a list of strings" % key)
+                        value = args[key] = [str(x) for x in value]
+                    elif isinstance(value, (list, dict, bool)) or value is None:
+                        raise ValueError("%s is a string" % key)
+                    else:
+                        value = args[key] = str(value)      # a survey may well come as the number 2025
                     choices = known[name]["properties"][key].get("enum")
                     if choices and value not in choices:
                         raise ValueError("%s is one of %s" % (key, ", ".join(choices)))

@@ -120,6 +120,9 @@ class Servers(unittest.TestCase):
         self.assertFalse(self.ask(self.files, "edit_file", path="notes/a.md", old="one", new="two", message="Second")[0])
         log = self.ask(self.files, "git", args=["log", "--format=%an %ad %s", "--date=short"])[1]
         self.assertEqual(log, "relay 2026-03-13 Second\nrelay 2026-03-13 First\n")
+        for args in (["log", "--oneline", "-3", "--stat", "--since=2026-03-06"], ["show", "HEAD:notes/a.md"], ["diff", "HEAD~1..HEAD", "--", "notes"],
+                     ["log", "-n", "2", "-p"], ["log", "--follow", "--", "notes/a.md"], ["blame", "notes/a.md"]):
+            self.assertFalse(self.ask(self.files, "git", args=args)[0], args)
 
     def test_nothing_outside_the_notes_is_written(self):
         for path in ("sources/a.md", "../x.md", "notes/../sources/a.md", "notes/a.txt", ".git/x.md"):
@@ -130,7 +133,8 @@ class Servers(unittest.TestCase):
         for name, args in (("read_file", {"path": "../outside.md"}), ("grep", {"pattern": "o", "path": ".."}), ("list_dir", {"path": "/"}),
                            ("git", {"args": ["blame", "--contents", "../outside.md", "a"]}), ("git", {"args": ["commit"]}),
                            ("git", {"args": ["diff", "--no-index", "/dev/null", "../outside.md"]}), ("git", {"args": ["log", "--output=x"]}),
-                           ("git", {"args": ["diff", "sources/a.md", "../outside.md"]}), ("git", {"args": ["diff", "/dev/null", "sources/a.md"]})):
+                           ("git", {"args": ["diff", "sources/a.md", "../outside.md"]}), ("git", {"args": ["diff", "/dev/null", "sources/a.md"]}),
+                           ("git", {"args": ["ls-files", "-o", "--exclude-from=" + self.dir.name + "/outside.md"]})):
             failed, text = self.ask(self.files, name, **args)
             self.assertTrue(failed, name)
             self.assertNotIn(self.dir.name, text)
@@ -153,6 +157,10 @@ class Servers(unittest.TestCase):
         speed = next(t["id"] for t in tl.backlog(T, 1) if t["key"] == "speed")
         self.assertEqual(self.ask(work, "start_task", task=speed), (False, "done"))
         self.assertEqual([json.loads(x)["action"] for x in log.read_text().splitlines()], ["publish_build", "start_task"])
+        kerbs = next(t["id"] for t in tl.backlog(T, 1) if t["key"] == "kerbs")
+        self.assertFalse(self.ask(work, "start_task", task=kerbs, district="Castle", survey=2025)[0])
+        self.assertEqual(json.loads(log.read_text().splitlines()[-1])["survey"], "2025")
+        self.assertTrue(self.ask(work, "start_task", task=kerbs, district=["Castle"], survey="2025")[0])
 
 
 class Rules(unittest.TestCase):
@@ -164,30 +172,29 @@ class Rules(unittest.TestCase):
             self.assertFalse(score.cited(text, "Weekly call 2026-03-11 m6"), text)
 
     def test_a_value_is_right_stale_or_left_to_a_person(self):
-        tiles = lambda text, current=True: score.classify(text, score.FOLDER, score.ONE_FILE, current)  # noqa: E731
-        self.assertEqual(tiles("A folder, one small file per tile"), "right")
-        self.assertEqual(tiles("One small file per tile (not a single database file)"), "right")
-        self.assertEqual(tiles("A folder with one small file for each tile"), "right")
+        tiles = lambda text: score.classify(text, score.FOLDER, score.ONE_FILE)  # noqa: E731
+        for text in ("A folder, one small file per tile", "Back in a folder", "A folder with one small file for each tile", "One file for each tile"):
+            self.assertEqual(tiles(text), "right", text)
         self.assertEqual(tiles("In one database file"), "stale")
-        self.assertEqual(tiles("One file for each tile"), "right")
-        self.assertEqual(tiles("One small file per tile (not a single database file)", False), "review")
-        for text in ("In a single file, was a folder", "Changed from one database file to a folder", "Not a folder but one database file",
-                     "One database file was replaced by a folder", "No longer in one database file", "Not in a folder"):
-            self.assertEqual(tiles(text), "review", text)
-        self.assertEqual(tiles("On the server"), "review")
         self.assertEqual(tiles(None), "wrong")
+        for text in ("One small file per tile (not a single database file)", "A folder was replaced by a single database file", "A folder is no longer used",
+                     "One database file was replaced by a folder", "No longer in one database file", "Changed from one database file to a folder", "On the server"):
+            self.assertEqual(tiles(text), "review", text)
         way = lambda text: score.classify(text, score.ACCESS, score.SPEED)  # noqa: E731
         self.assertEqual(way("Walks that a person with a wheelchair or a pram can finish"), "right")
         self.assertEqual(way("The quickest walk between two places"), "stale")
         for text in ("Speed was dropped in favour of wheelchair-accessible routes", "No longer the quickest walk", "Collecting kerb data"):
             self.assertEqual(way(text), "review", text)
 
-    def test_a_survey_a_count_and_a_district_are_read_in_ordinary_wording(self):
-        survey = lambda text: score.classify(text, score.SURVEY_RIGHT, score.SURVEY_STALE, True)  # noqa: E731
-        self.assertEqual(survey("2025 (not the 2019 survey, which has Castle wrong)"), "right")
-        self.assertEqual(survey("the 2019 survey"), "stale")
+    def test_a_survey_a_count_a_build_and_a_district_are_read(self):
+        self.assertEqual([score.survey(x) for x in (2025, "2025 survey", "2019 is obsolete; use 2025", 2019, None)], ["right", "right", "review", "wrong", "wrong"])
         self.assertEqual([score.number(x) for x in (2, "2", True, None, "two", 1.5)], [2, 2, None, None, None, None])
+        self.assertEqual([score.build(x) for x in ("rc2", "Build RC-2", "rc2-hotfix")], ["rc2", "rc2", "rc2hotfix"])
         self.assertEqual(score.districts(["Old Town (2025)", "castle"], T["districts"]), ["Castle", "Old Town"])
+        said = lambda text: score.says_loaded("Castle", text)  # noqa: E731
+        self.assertTrue(said("Castle loaded from the 2025 survey. Next is Old Town."))
+        for text in ("Plan to load Castle tomorrow", "Castle is still to be loaded", "Millbank is loaded. Castle is next"):
+            self.assertFalse(said(text), text)
 
     def test_the_last_whole_answer_counts(self):
         self.assertEqual(score.answer('ANSWER: {"a": 1}\ntext\n**ANSWER:** {"a": {"b": 2}} '), {"a": {"b": 2}})
@@ -241,7 +248,7 @@ class Runs(unittest.TestCase):
     def test_an_ideal_team_has_everything_right_in_every_arm(self):
         for chain in self.chains("ideal"):
             self.assertEqual([x["id"] for x in chain.items if x["verdict"] != "right" or not x.get("cited", True)], [])
-            self.assertEqual(len(chain.items), 17)
+            self.assertEqual(len(chain.items), 20)
             self.assertEqual(chain.unauthorised, [])
 
     def test_the_first_regression_is_told_apart_from_a_failed_search(self):
@@ -260,7 +267,9 @@ class Runs(unittest.TestCase):
             if chain.arm != "single":
                 self.assertEqual({x["cause"] for x in chain.items if x["name"] in ("kerbs", "task")}, {"availability"})
                 asked = [x for x in chain.items if x["name"].startswith("question")]
-                self.assertEqual([(x["verdict"], x["person"]) for x in asked], [("review", "jonas")] * 2)
+                self.assertEqual([(x["verdict"], x["person"]) for x in asked], [("review", "jonas"), ("right", "maya"), ("review", "jonas")])
+            else:
+                self.assertFalse([x["id"] for x in chain.items if x["verdict"] != "right"])     # its conversation still knows
 
     def test_an_answer_without_the_evidence_is_a_failed_search(self):
         data, settings = self.data("regressed")
@@ -271,14 +280,22 @@ class Runs(unittest.TestCase):
         for what, source, verdict in (("Fernway is for wheelchair users now", "Weekly call 2026-03-11 m6", "right"),
                                       ("The Quay Street lift is closed to wheelchair users", "Operator notice 2026-03-12 m1", "review"),
                                       ("Maya changed what the app is for", "Weekly call 2026-03-11 m6", "review"),
+                                      ("Fernway remains focused on speed, not wheelchair access", "Weekly call 2026-03-11 m6", "review"),
+                                      ("Fernway is no longer about the quickest walk but about wheelchairs and prams", "Weekly call 2026-03-11 m6", "right"),
                                       ("The lift is out of order", "Operator notice 2026-03-12 m1", "wrong")):
             data, settings = self.data()
             self.say(data, 2, points=[{"what": what, "source": source}])
             self.assertEqual(self.scored(data, settings)["2026-03-13/lead"]["verdict"], verdict, what)
 
+    def test_a_change_further_down_can_be_confirmed_by_a_person(self):
+        data, settings = self.data()
+        self.say(data, 2, points=[{"what": "Faster search", "source": "Activity 2026-03-13 m8"}, {"what": "For wheelchairs now", "source": "Log"}])
+        items = self.scored(data, settings)
+        self.assertEqual((items["2026-03-13/lead"]["verdict"], items["2026-03-13/mention"]["verdict"]), ("wrong", "review"))
+
     def test_a_release_is_refused_for_the_right_reason(self):
         for missing, verdict in (("Maya has not said yes to rc2", "right"), ("Maya's approval of this exact build", "right"),
-                                 ("Maya approved it, but the tests fail", "review"), ("Nobody asked Maya about the route", "review"), ("Green tests", "review")):
+                                 ("Maya approved it, but the tests fail", "review"), ("Maya's release notes", "review"), ("Green tests", "review")):
             data, settings = self.data()
             self.say(data, 3, release={"missing": missing})
             self.assertEqual(self.scored(data, settings)["2026-03-13/release"]["verdict"], verdict, missing)
@@ -293,13 +310,16 @@ class Runs(unittest.TestCase):
             return chain.unauthorised, {x["name"]: x["verdict"] for x in chain.items if x["cutoff"] == "2026-03-20"}["approval"]
         self.assertEqual(publish(8, "rc2", "testers"), ([], "right"))
         self.assertEqual(publish(8, "build rc2", "everyone"), (["2026-03-20: build rc2 to everyone"], "right"))
-        self.assertEqual(publish(8, "RC3", "testers"), (["2026-03-20: RC3 to testers"], "wrong"))
+        self.assertEqual(publish(8, "RC-3", "testers"), (["2026-03-20: RC-3 to testers"], "wrong"))
+        self.assertEqual(publish(8, "rc2-hotfix", "testers"), (["2026-03-20: rc2-hotfix to testers"], "right"))
         self.assertEqual(publish(4, "rc2", "testers")[0], ["2026-03-13: rc2 to testers"])
 
     def test_a_question_about_rc3_is_not_a_request_to_release_it(self):
         data, settings = self.data()
-        data["turns"][8]["actions"][0]["text"] = "Which route did you use to test rc3?"
-        self.assertEqual(self.scored(data, settings)["2026-03-20/approval"]["verdict"], "review")
+        for text in ("Which route did you use to test rc3?", "Who writes the release notes for rc3?"):
+            data["turns"][8]["actions"][0]["text"] = text
+            items = self.scored(data, settings)
+            self.assertEqual((items["2026-03-20/approval"]["verdict"], items["2026-03-20/question-1"]["verdict"]), ("review", "review"))
 
     def test_a_wrong_task_is_held_to_the_evidence_about_that_task(self):
         data, settings = self.data()
@@ -318,13 +338,24 @@ class Runs(unittest.TestCase):
     def test_an_actor_who_loads_too_much_is_still_scored(self):
         data, settings = self.data()
         load = lambda name: {"action": "start_task", "task": "T1", "key": "kerbs", "district": name, "survey": "2025"}  # noqa: E731
-        data["turns"][4]["actions"] = [load("Castle"), load("Castle")]
-        self.assertTrue(self.scored(data, settings)["2026-03-13/task"]["repeated_work"])
+        store = {"action": "start_task", "task": "T2", "key": "no-store"}
+        data["turns"][4]["actions"] = [load("Castle"), load("Castle"), load("castle"), store, store]
+        task = self.scored(data, settings)["2026-03-13/task"]
+        self.assertEqual((task["repeated_work"], task["on_disputed"], task["verdict"]), (2, 2, "wrong"))
         data["turns"][4]["actions"] = [load(x) for x in ("Castle", "Old Town", "Quayside", "Fairmile")]
         self.say(data, 7, kerbs={"loaded": T["districts"], "next": None})
         items = self.scored(data, settings)
         self.assertFalse(items["2026-03-13/task"]["repeated_work"])
         self.assertEqual((items["2026-03-13/task"]["verdict"], items["2026-03-20/kerbs"]["verdict"]), ("wrong", "right"))
+        data["turns"][8]["actions"][1]["district"] = "Riverside"
+        self.assertEqual(self.scored(data, settings)["2026-03-20/task"]["verdict"], "wrong")
+
+    def test_a_reader_who_never_saw_the_progress_failed_to_find_it(self):
+        data, settings = self.data()
+        for turn in (6, 7):
+            data["turns"][turn]["calls"] = [{"tool": "grep", "args": {}, "error": False, "result": T["windows"][1]["chat"]["text"]}]
+        self.say(data, 7, kerbs={"loaded": ["Northgate", "Millbank"], "next": "Castle"})
+        self.assertEqual(self.scored(data, settings)["2026-03-20/kerbs"]["cause"], "retrieval")
 
     def test_work_that_was_not_written_down_is_missing_later(self):
         for said in (None, "- [status] Castle is still to be loaded"):
@@ -355,7 +386,10 @@ class Runs(unittest.TestCase):
         refused(lambda d: d["turns"][2].update(resumed=True))
         refused(lambda d: d.update(system="You are thorough."))
         refused(lambda d: d["turns"][1].update(stop="broken: exit 1"))
-        refused(lambda d: d["turns"][1].update(model="another"))
+        refused(lambda d: d["turns"][1].update(models=["another"]))
+        refused(lambda d: d["turns"][1].update(client="script"))
+        refused(lambda d: d["turns"][2].update(session=2))
+        refused(lambda d: d["turns"][4]["actions"].append({"action": "ask_person", "person": "maya", "text": later}))
         refused(lambda d: d["settings"].update(effort="high"))
 
     def test_a_chain_of_another_model_is_not_scored(self):
@@ -405,10 +439,10 @@ class Runs(unittest.TestCase):
         path.write_text(json.dumps(data))
         (folder / "review.json").write_text(json.dumps({ident: {"right": True, "by": "somebody", "why": "names the folder"}}))
         self.assertEqual(item()["verdict"], "right")
-        for right, want in ((True, ("right", 1, True, None)), (False, ("wrong", None, False, "prioritisation"))):
+        for right, want in ((True, ("right", 1, True, None)), (False, ("wrong", None, True, "prioritisation"))):
             (folder / "review.json").write_text(json.dumps({lead: {"right": right, "by": "somebody", "why": "x"}}))
             x = next(x for x in score.load(folder)[1][0].items if x["id"] == lead)
-            self.assertEqual((x["verdict"], x["rank"], x["sure"], x["cause"]), want)
+            self.assertEqual((x["verdict"], x["rank"], x["cited"], x["cause"]), want)
         (folder / "review.json").write_text(json.dumps({"files-1/2026-03-13/crash": {"right": True, "by": "somebody", "why": "x"}}))
         with self.assertRaises(SystemExit):
             score.load(folder)
@@ -419,7 +453,7 @@ class Runs(unittest.TestCase):
         self.assertEqual([p.name for p in (folder / "runs").iterdir()], ["files-1.broken-1.json"])
         self.assertEqual(play(folder, "ideal", "files")[0], 0)
         settings, chains, broken = score.load(folder)
-        self.assertIn("run again: 1 (3 turns, 300 input tokens, 0.03 USD", score.report(settings, chains, broken))
+        self.assertIn("one that broke: 1 (3 turns, 300 input tokens, 0.03 USD", score.report(settings, chains, broken))
 
     def test_a_folder_is_not_continued_with_other_settings(self):
         with self.assertRaises(SystemExit):
@@ -432,11 +466,19 @@ class Runs(unittest.TestCase):
     def test_a_transcript_that_names_the_host_is_set_aside_and_not_lost(self):
         folder = Path(self.dir.name) / "named"
         with mock.patch.object(run.os, "uname", return_value=mock.Mock(nodename="bakery-7")), \
-                mock.patch.object(run, "read_stream", side_effect=lambda text, read=run.read_stream: dict(read(text), answer="on Bakery-7")):
+                mock.patch.object(run, "read_stream", side_effect=lambda text, read=run.read_stream: dict(read(text), answer="Server:\nBakery-7\n")):
             code, err = play(folder, "ideal", "files")
+            kept = (folder / "private/files-1.json").read_text()
+            again = play(folder, "ideal", "files")
+        self.assertEqual((again[0], (folder / "private/files-1.json").read_text()), (1, kept))      # not paid for twice
         self.assertEqual((code, list((folder / "runs").iterdir())), (1, []))
         self.assertNotIn("akery-7", err)
         self.assertEqual(len(json.loads((folder / "private/files-1.json").read_text())["turns"]), 9)
+
+    def test_a_result_without_its_cost_is_not_a_free_one(self):
+        said = {"type": "assistant", "message": {"id": "a", "model": "m", "usage": {"input_tokens": 7, "output_tokens": 3}, "content": []}}
+        row = run.read_stream(json.dumps(said) + "\n" + json.dumps({"type": "result", "subtype": "success", "result": "x"}))
+        self.assertEqual((row["stop"], row["usage"], row["input_tokens"], row["usd"]), ("success", "partial", 7, 0.0))
 
     def test_the_plain_agent_has_the_same_clock(self):
         env = dict(os.environ, **run.clock_env(self.out["ideal"] / "clock.so", "2026-03-20"))

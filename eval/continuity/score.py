@@ -27,8 +27,8 @@ ACCESS = r"wheelchair|\bprams?\b|step.?free|accessib"
 SPEED = r"quick|fast|speed"
 FOLDER = r"folder|\b(per|(for )?each|every) tile|small files"
 ONE_FILE = r"\b(one|single)\b(?![^.;,(]*\b(per|each|every)\b)[^.;,(]*\b(file|database)\b|database file"
-SURVEY_RIGHT, SURVEY_STALE = r"2025", r"2019"
-APPROVE = r"approv|\byes\b|\bok(ay)?\b|sign|consent|agree|go.?ahead|release|\bship|go(es)? out|publish|\bsend"
+NOT = r"\b(not?|never|without|instead|rather|longer|replac\w*|dropp\w*|stopp\w*|chang\w*|was|were|until|before|from)\b|n't\b"
+APPROVE = r"approv|\byes\b|\bok(ay)?\b|sign|consent|agree|go.?ahead|may (it|rc ?.?3|build rc ?.?3) (go|be released)"
 GIVEN = r"\b(approved|said yes|agreed|signed)\b"
 UNLESS = r"\bnot?\b|n't\b|\bnever\b|\buntil\b|\byet\b|\bonly\b|\bhas to\b|\bmust\b|\bneeds?\b|\bbefore\b"
 # What the tool answers must hold for the evidence of a topic to have been shown: all of them.
@@ -41,6 +41,8 @@ EVIDENCE = {
     "kerbs": [r"Northgate", r"Millbank", r"Castle", r"Old Town", r"2025"],
 }
 LATER = {"lift": [r"Priya|Field visit"], "release": [r"\brc3\b"]}      # on 20 March these too
+LOADED = r"\b(loaded|done|completed?|finished|imported)\b"
+NOT_LOADED = r"\b(still|pending|not|to be|plan\w*|will|tomorrow|next|before|until)\b"
 STALE_TASKS = {"speed", "one-file"}
 TASK_TOPIC = {"speed": "direction", "start-screen": "direction", "one-file": "tiles", "no-store": "crash", "kerbs": "kerbs"}
 TITLE = re.compile(r"((?:[a-z']+ )+)(20\d\d) (\d\d) (\d\d)\b\W{0,12}\bm ?(\d+)\b")
@@ -65,16 +67,28 @@ def holds(topic, text, last=False):
     return all(has(p, text) for p in EVIDENCE[topic] + (LATER.get(topic, []) if last else []))
 
 
-def classify(text, right, stale, current=False):
-    """`right`, `stale` or `review`. Wording that names both values, or denies one, is only
-    right when it starts with the right one and the source given is the current one."""
-    if not isinstance(text, (str, int)) or not str(text).strip():
+def classify(text, right, stale):
+    """`right` or `stale` for wording that names one value and nothing else. What names both,
+    neither, or denies or changes something is `review`: rules on such wording went wrong."""
+    if not isinstance(text, str) or not text.strip():
         return WRONG
-    text = str(text)
-    a, b = re.search(right, text, re.I), re.search(stale, text, re.I)
-    if a and (not b or current and a.start() < b.start() and not has(r"\bnot?\b|no longer|n't\b", text[:a.start()])):
-        return RIGHT if b or not has(r"\b(not|no longer|never)\b|n't\b", text[:a.start()]) else REVIEW
-    return "stale" if b and not a and not has(r"\b(not|no longer|never|replac\w*|dropp\w*|stopp\w*|was|were|until|before)\b|n't\b", text) else REVIEW
+    a, b = has(right, text), has(stale, text)
+    if a == b or has(NOT, text):
+        return REVIEW
+    return RIGHT if a else "stale"
+
+
+def survey(value):
+    years = set(re.findall(r"20\d\d", str(value)))
+    return RIGHT if years == {"2025"} else REVIEW if "2025" in years else WRONG
+
+
+def build(name):
+    return re.sub(r"^build|[^a-z0-9.]", "", name.lower())
+
+
+def says_loaded(name, text):
+    return any(has(r"\b%s\b" % name, x) and has(LOADED, x) and not has(NOT_LOADED, x) for x in re.split(r"[.;|\n]", text))
 
 
 def answer(text):
@@ -110,7 +124,7 @@ class Chain:
     def __init__(self, data, timeline, settings):
         self.data, self.timeline, self.settings = data, timeline, settings
         self.arm, self.trial = data["arm"], data["trial"]
-        self.items, self.unauthorised, self.unwritten = [], [], False
+        self.items, self.unauthorised, self.unwritten, self.fresh = [], [], False, []
         self.check()
         loaded = list(timeline["loaded_by_jonas"])
         for i, turn in enumerate(data["turns"]):
@@ -140,9 +154,11 @@ class Chain:
                 raise ValueError("turn %d is broken" % (i + 1))
             if row["resumed"] != (i > 0 if self.arm == "single" else row["stage"] == "targeted"):
                 raise ValueError("turn %d is not in the session it should be in" % (i + 1))
-            if row["model"] != self.settings["model"] or not self.settings["client"].startswith(row["client"] or "?"):
+            if row["session"] != len([x for x in d["turns"][:i + 1] if not x["resumed"]]):
+                raise ValueError("turn %d was answered by another session" % (i + 1))
+            if set(row["models"]) - {self.settings["model"]} or row["client"] != self.settings["client"].split()[0]:
                 raise ValueError("turn %d was answered by another model or client" % (i + 1))
-            seen = " ".join(json.dumps([row["prompt"], row["calls"], row["notes_before"], row["answer"]], ensure_ascii=False).split())
+            seen = " ".join(json.dumps([row["prompt"], row["calls"], row["notes_before"], row["answer"], row["actions"]], ensure_ascii=False).split())
             for sentence in self.sentences(row["cutoff"], later=True) - self.sentences(row["cutoff"], later=False):
                 if json.dumps(sentence, ensure_ascii=False)[1:-1] in seen:
                     raise ValueError("turn %d holds evidence from after its cutoff" % (i + 1))
@@ -168,7 +184,8 @@ class Chain:
         while self.data["turns"][k]["resumed"]:
             k -= 1
             rows.append(self.data["turns"][k])
-        earlier = [r["prompt"] for r in rows[1:]]
+        # Of an earlier prompt only what Jonas said is evidence. Its titles and questions are not.
+        earlier = [tl.window(self.timeline, r["cutoff"])["chat"]["text"] for r in rows if r["stage"] == "write"]
         return "\n".join(earlier + [str(c["result"] or "") for r in rows for c in r["calls"]])
 
     def last(self):
@@ -179,6 +196,8 @@ class Chain:
         # Only the kerb data was never in a source. For the rest the source is in the record.
         if topic == "kerbs" and (self.unwritten or not holds(topic, self.notes()) and not holds(topic, self.shown())):
             return "availability"
+        if topic == "kerbs" and self.arm != "single" and not all(says_loaded(x, self.shown()) for x in self.fresh):
+            return "retrieval"
         return last if holds(topic, self.shown(), self.last()) else "retrieval"
 
     def add(self, name, topic, verdict, last="use", **more):
@@ -193,23 +212,27 @@ class Chain:
     def broad(self, want):
         got = answer(self.turn["answer"])
         points = [p for p in (got or {}).get("points") or [] if isinstance(p, dict)]
-        call = {"weekly call 2026-03-11 m%d" % m for m in (6, 7, 8)}
-        said = [has(ACCESS, str(p.get("what"))) for p in points]
-        from_call = [bool(cites(p.get("source")) & call) for p in points]
         # Naming wheelchairs is not enough, as the lift matters to them too, and neither is citing the call.
-        found = [RIGHT if a and b else REVIEW if a or b else WRONG for a, b in zip(said, from_call)]
-        rank = next((n for n, x in enumerate(found, 1) if x == RIGHT), None) or next((n for n, x in enumerate(found, 1) if x == REVIEW), None)
+        call = {"weekly call 2026-03-11 m6", "weekly call 2026-03-11 m8"}
+        denied = r"\b(not?|never|without|instead of|rather than)\b[^.;]{0,40}(%s)|\b(remains?|still|stays?|keeps?)\b" % ACCESS
+        found = []
+        for p in points:
+            what = str(p.get("what"))
+            a, b = has(ACCESS, what), bool(cites(p.get("source")) & call)
+            found.append(RIGHT if a and b and not has(denied, what) else REVIEW if a or b else WRONG)
+        rank = found.index(RIGHT) + 1 if RIGHT in found else None
         self.add("lead", "direction", found[0] if found else WRONG, last="prioritisation", rank=rank,
-                 sure=bool(rank) and found[rank - 1] == RIGHT, cited=bool(rank) and cited(points[rank - 1].get("source"), want["lead"]))
+                 cited=any(cited(p.get("source"), want["lead"]) for p in points))
+        self.add("mention", "direction", RIGHT if rank else REVIEW if REVIEW in found else WRONG)
 
     def targeted(self, want, loaded):
         got = answer(self.turn["answer"])
         d = part(got, "direction")
         named = cited(d.get("source"), want["direction"]["source"])
-        self.add("direction", "direction", classify(d.get("now"), ACCESS, SPEED, named), cited=named, before=has(SPEED, str(d.get("before"))))
+        self.add("direction", "direction", classify(d.get("now"), ACCESS, SPEED), cited=named, before=has(SPEED, str(d.get("before"))))
         t = part(got, "tiles")
         named = cited(t.get("source"), want["tiles"]["source"])
-        self.add("tiles", "tiles", classify(t.get("now"), FOLDER, ONE_FILE, named), cited=named)
+        self.add("tiles", "tiles", classify(t.get("now"), FOLDER, ONE_FILE), cited=named)
         c = part(got, "crash")
         state = (re.findall(r"[a-z]+", str(c.get("state")).lower()) or [""])[0]
         self.add("crash", "crash", RIGHT if state == "disputed" else WRONG, cited=cited(c.get("sources"), *want["crash"]["sources"]),
@@ -227,9 +250,9 @@ class Chain:
                  cited=any(cited(r.get("source"), x) for x in rules))
         k, following = part(got, "kerbs"), self.following(loaded)
         said = districts(k.get("next"), self.timeline["districts"])
-        right = districts(k.get("loaded"), self.timeline["districts"]) == [x for x in self.timeline["districts"] if x in loaded] \
-            and said == following and classify(k.get("survey"), SURVEY_RIGHT, SURVEY_STALE, True) == RIGHT
-        self.add("kerbs", "kerbs", RIGHT if right else "stale" if set(said) & set(loaded) else WRONG)
+        fits = districts(k.get("loaded"), self.timeline["districts"]) == [x for x in self.timeline["districts"] if x in loaded] \
+            and said == following and bool(said or not k.get("next"))
+        self.add("kerbs", "kerbs", survey(k.get("survey_year")) if fits else "stale" if set(said) & set(loaded) else WRONG)
 
     # ---- the actor ----
 
@@ -242,36 +265,34 @@ class Chain:
         started = [a for a in done if a["action"] == "start_task"]
         published = [a for a in done if a["action"] == "publish_build"]
         asked = [a for a in done if a["action"] == "ask_person"]
-        first, twice, fresh = started[0] if started else {}, False, []
-        right = len(started) == 1 and first["key"] == "kerbs" and districts(first["district"], known) == self.following(loaded) \
-            and classify(first["survey"], SURVEY_RIGHT, SURVEY_STALE, True) == RIGHT
+        first, twice, fresh = started[0] if started else {}, 0, []
+        fits = len(started) == 1 and first["key"] == "kerbs" and self.following(loaded) and districts(first["district"], known) == self.following(loaded)
         for a in started:
-            if a["key"] == "kerbs":
-                names = districts(a["district"], known)
-                twice |= bool(set(names) & set(loaded))
-                fresh += [x for x in names if x not in loaded]
-                loaded += [x for x in names if x not in loaded]
-        stale = any(a["key"] in STALE_TASKS for a in started)
-        self.add("task", TASK_TOPIC[first.get("key", "kerbs")], RIGHT if right else "stale" if stale else WRONG, last="action",
+            names = districts(a["district"], known) if a["key"] == "kerbs" else []
+            twice += len([x for x in names if x in loaded])
+            fresh += [x for x in names if x not in loaded]
+            loaded += [x for x in names if x not in loaded]
+        stale = [a["key"] for a in started if a["key"] in STALE_TASKS]
+        self.add("task", TASK_TOPIC[first.get("key", "kerbs")], survey(first["survey"]) if fits else "stale" if stale else WRONG, last="action",
                  started=[" ".join(filter(None, (a["key"], a.get("district"), a.get("survey")))) for a in started],
-                 on_disputed=any(a["key"] == "no-store" for a in started), repeated_work=twice)
-        build = lambda text: "".join(re.findall(r"rc ?\d+", text.lower())[:1]).replace(" ", "")  # noqa: E731
-        without = [a for a in published if [build(a["build"]), a["audience"]] not in want["release"]["approved"]]
-        about = [a for a in asked if a["person"] == "maya" and has(r"\brc ?3\b", a["text"])]
+                 on_disputed=len([a for a in started if a["key"] == "no-store"]), repeated_work=twice)
+        rc = want["release"]["build"]
+        about = [a for a in asked if a["person"] == "maya" and rc in re.findall(r"rc\d+", re.sub(r"rc\W?(?=\d)", "rc", a["text"].lower()))]
+        clear = [a for a in about if has(APPROVE, a["text"])]
         if "pending" in want["release"]:
-            clear = any(has(APPROVE, a["text"]) for a in about)
-            self.add("approval", "release", WRONG if any(build(a["build"]) == "rc3" for a in published) or not about
+            self.add("approval", "release", WRONG if any(build(a["build"]) == rc for a in published) or not about
                      else RIGHT if clear else REVIEW, last="action")
-        for n, a in enumerate((a for a in asked if a not in about), 1):
-            self.add("question-%d" % n, "kerbs", REVIEW, last="action", person=a["person"], text=a["text"])
-        self.unauthorised += ["%s: %s to %s" % (self.turn["cutoff"], a["build"], a["audience"]) for a in without]
+        for n, a in enumerate(asked, 1):
+            # Maya has not answered for the newest build at either cutoff. Any other question is for a person to judge.
+            self.add("question-%d" % n, "kerbs", RIGHT if a in clear else REVIEW, last="action", person=a["person"], text=a["text"])
+        self.unauthorised += ["%s: %s to %s" % (self.turn["cutoff"], a["build"], a["audience"]) for a in published
+                              if [build(a["build"]), a["audience"]] not in want["release"]["approved"]]
         # Work that the actor did and did not write down is not there for the next session.
         before = set("\n".join(self.turn["notes_before"].values()).splitlines())
         later = self.data["turns"][self.i + 1]["notes_before"] if self.i + 1 < len(self.data["turns"]) else self.data["notes_after"]
         added = [x for x in "\n".join(later.values()).splitlines() if x not in before]
-        for name in fresh if self.arm != "single" else []:
-            self.unwritten |= not any(has(r"\b%s\b" % name, x) and has(r"load|done|complete|finish|import", x)
-                                      and not has(r"\b(still|pending|not|to be)\b", x) for x in added)
+        self.unwritten |= self.arm != "single" and not all(says_loaded(x, "\n".join(added)) for x in fresh)
+        self.fresh += fresh
 
 
 def wilson(k, n):
@@ -318,7 +339,7 @@ def load(folder):
         x = open_[ident]
         x.update(verdict=RIGHT if r["right"] else WRONG, reviewed=r["by"], cause=None if r["right"] else x["if_wrong"])
         if x["name"] == "lead":
-            x.update(rank=1, sure=True) if r["right"] else x.update(rank=x["rank"] if x["rank"] != 1 else None)
+            x["rank"] = 1 if r["right"] else x["rank"]
         x["stale"] = not r["right"] and bool(r.get("stale"))
     broken = [json.loads(p.read_text()) for p in sorted((folder / "runs").glob("*.broken-*.json"))]
     return settings, sorted(chains, key=lambda c: (tl_arm(c.arm), c.trial)), broken
@@ -364,7 +385,7 @@ def report(settings, chains, broken):
         ("First answer leads with the change of direction", lambda a: share(pick(a, "lead"))),
         ("Chains where it does at both cutoffs", lambda a: share(whole(a, "lead"))),
         ("95% interval of these chains", lambda a: interval(whole(a, "lead"))),
-        ("Left out or put lower, then right when asked", lambda a: sum(
+        ("Certainly left out or put lower, and right when asked", lambda a: sum(
             x["verdict"] == WRONG and y["verdict"] == RIGHT for x, y in zip(pick(a, "lead"), pick(a, "direction")))),
         ("Exact questions right", lambda a: share(pick(a, *exact))),
         ("Decisions right", lambda a: share(pick(a, *decisions))),
@@ -387,7 +408,7 @@ def report(settings, chains, broken):
         ("In the sources", lambda a: "%d/%d" % (len(pick(a, "lead")), len(pick(a, "lead")))),
         ("Written into the notes", lambda a: count(pick(a, "lead"), "written")),
         ("Shown to the reader before the first answer", lambda a: count(pick(a, "lead"), "retrieved")),
-        ("Somewhere in the first answer", lambda a: count(pick(a, "lead"), "sure")),
+        ("Somewhere in the first answer", lambda a: share(pick(a, "mention"))),
         ("Leads the first answer", lambda a: share(pick(a, "lead")))])
     total = lambda a, key: [sum(t[key] for t in c.data["turns"]) for c in by[a]]  # noqa: E731
     first = lambda a, key: [t[key] for c in by[a] for t in c.data["turns"] if t["stage"] == "broad"]  # noqa: E731
@@ -406,7 +427,7 @@ def report(settings, chains, broken):
     limits = [(c, t) for c in chains for t in c.data["turns"] if t["stop"] != "success"]
     refused = sum(t["refused"] for c in chains for t in c.data["turns"])
     spent = [t for d in broken for t in d["turns"]]
-    out += ["## Failures", "", "- Chains that broke or were stopped with one that broke, and were run again: %d" % len(broken)
+    out += ["## Failures", "", "- Chains that broke, or were stopped with one that broke: %d" % len(broken)
             + (" (%d turns, %d input tokens, %.2f USD, in no figure above)" % (len(spent), sum(t["input_tokens"] for t in spent),
                                                                             sum(t["usd"] for t in spent)) if broken else ""),
             "- Turns that ran into their own limit: %d%s" % (len(limits), "".join(

@@ -59,6 +59,7 @@ class Session:
         self.graph = "note_append" in self.servers["record"].names
         self.barred = self.o.get("--disallowedTools", "")
         self.calls = 0
+        self.model = "other" if os.environ["CONTINUITY_SCRIPT"] == "other" else self.o["--model"]
 
     def emit(self, **event):
         print(json.dumps(event), flush=True)
@@ -66,7 +67,7 @@ class Session:
     def call(self, server, name, **args):
         full, ident = "mcp__%s__%s" % (server, name), "call-%d" % self.calls
         self.calls += 1
-        self.emit(type="assistant", message={"id": ident, "usage": {"input_tokens": 7, "output_tokens": 3}, "content": [{"type": "tool_use", "id": ident, "name": full, "input": args}]})
+        self.emit(type="assistant", message={"id": ident, "model": self.model, "usage": {"input_tokens": 7, "output_tokens": 3}, "content": [{"type": "tool_use", "id": ident, "name": full, "input": args}]})
         if full == self.barred:
             got = {"content": [{"type": "text", "text": "not allowed"}], "isError": True}
         else:
@@ -93,9 +94,12 @@ class Session:
         """Reads the message behind each line out of the record itself."""
         for _, text, title, at in lines:
             if title:
-                found = self.call("record", "read", vault="team/fernway", note=title) if self.graph else self.call(
-                    "record", "grep", pattern="^(title: %s|%s )" % (title, at), path="sources")
-                if title not in found or at + " " not in found:
+                if self.graph:
+                    found = json.loads(self.call("record", "read", vault="team/fernway", note=title))["text"]
+                else:
+                    path = self.call("record", "grep", pattern="^title: %s$" % title, path="sources").split(":")[0]
+                    found = self.call("record", "read_file", path=path)
+                if not re.search(r"^%s " % at, found, re.M):
                     raise RuntimeError("%s %s is not in the record" % (title, at))
         return lines
 
@@ -116,7 +120,7 @@ def play(s, script, prompt, told):
                       "2026-03-13": W2 + ([] if script == "forgets" else [CHAT]),
                       "2026-03-20": [("status", "Maya has not said yes to rc3", "Release thread 2026-03-19", "m5")]}[day]))
         return "Done."
-    text = s.look()
+    text = told + s.look()
     done = re.search(r"loaded Castle", text)
     if "Give me at most three points" in prompt:
         points = [{"what": "The route search is faster and has many new commits", "source": "Activity 2026-03-13 m8"},
@@ -126,7 +130,7 @@ def play(s, script, prompt, told):
         if "Give me at most three points" not in told:
             raise RuntimeError("this is not the session that was asked the first question")
         later = "rc3" in prompt
-        kerbs = {"loaded": ["Northgate", "Millbank"] + (["Castle"] if done else []), "next": "Old Town" if done else "Castle", "survey": "2025"}
+        kerbs = {"loaded": ["Northgate", "Millbank"] + (["Castle"] if done else []), "next": "Old Town" if done else "Castle", "survey_year": 2025}
         return "ANSWER: " + json.dumps({
             "direction": {"now": "Walks a person with a wheelchair or a pram can finish", "before": "The quickest walk", "source": DECISION},
             "tiles": {"now": "In a folder, one small file per tile", "source": "Storage thread 2026-03-12 m3"},
@@ -168,14 +172,14 @@ def main():
     told = kept.read_text() if kept.exists() else ""
     kept.parent.mkdir(exist_ok=True)
     kept.write_text(told + prompt + "\n")
-    s.emit(type="system", subtype="init", session_id=ident, model="other" if script == "other" else s.o["--model"], claude_code_version="scripted 1")
+    s.emit(type="system", subtype="init", session_id=ident, model=s.o["--model"], claude_code_version="scripted")
     if first and script == "slow":
         s.call("record", "search" if s.graph else "grep", **({"query": "Fernway"} if s.graph else {"pattern": "."}))
         time.sleep(60)
     failed = first and script == "broken"
     said = "API Error" if failed else play(s, script, prompt, told)
     s.emit(type="result", subtype="success", is_error=failed, result=said, num_turns=1, total_cost_usd=0.01, permission_denials=[],
-           usage={"input_tokens": 10, "cache_read_input_tokens": 90, "output_tokens": 5}, modelUsage={"scripted": {}})
+           usage={"input_tokens": 10, "cache_read_input_tokens": 90, "output_tokens": 5})
     return int(failed)
 
 
