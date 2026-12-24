@@ -5,6 +5,7 @@ unset CDPATH
 cd "$(dirname "$0")/.."
 export CI=true
 
+node --test ../scripts/discovery/*.test.mjs
 npm run check
 node --test ../site/*/*.test.mjs ../site/design/tests/*.test.mjs
 
