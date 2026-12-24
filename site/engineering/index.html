@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Why Rust and Rattle · Exograph</title>
+  <meta name="description" content="What the first read after a correction costs, why we build Exograph two ways and exactly what a proof about listing notes guarantees.">
+  <link rel="canonical" href="https://exograph.ai/engineering/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Exograph">
+  <meta property="og:title" content="Why Rust and Rattle">
+  <meta property="og:description" content="What the first read after a correction costs, why we build Exograph two ways and exactly what a proof about listing notes guarantees.">
+  <meta property="og:url" content="https://exograph.ai/engineering/">
+  <meta property="og:image" content="https://exograph.ai/social/card.png">
+  <meta property="og:image:alt" content="The model is one node.">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="engineering.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <div class="band top">
+    <a class="name" href="../"><img src="../favicon.svg" width="32" height="32" alt="">Exograph</a>
+    <nav aria-label="Main">
+      <a href="../mission/">Mission</a>
+      <a href="../#install">Install</a>
+    </nav>
+  </div>
+</header>
+<main id="main" tabindex="-1">
+  <section class="band">
+    <p class="eyebrow">Engineering</p>
+    <h1 id="engineering"><a href="#engineering">Why <em>Rust and Rattle</em>?</a></h1>
+    <p class="intro">You correct a note while two agents are reading. How soon can
+      they see the change? How can we check that each sees only what you shared?</p>
+    <nav aria-label="In this essay">
+      <a href="#first-read">First read</a>
+      <a href="#builds">Builds</a>
+      <a href="#vault">Vault proof</a>
+      <a href="#benchmarks">Benchmarks</a>
+    </nav>
+  </section>
+
+  <section class="band letter">
+    <h2 id="first-read"><a href="#first-read">The first read after a correction</a></h2>
+    <div>
+      <p>A decision might take one sentence. To check it later you might need hundreds
+        of observations, test results, code revisions and records of what the authors saw.
+        I expect busy teams’ memories to grow by orders of magnitude. That’s a hypothesis.
+        We have no representative survey of what teams store today.</p>
+      <p>We did measure one edit. In a synthetic vault of 100,000 notes, two connected
+        readers repeated a search. A writer appended one line. Both readers searched
+        again before the next background sync.</p>
+      <table>
+        <caption>Median search time per request</caption>
+        <tbody>
+          <tr><th scope="row">Unchanged repeat</th><td>0.95 s</td></tr>
+          <tr><th scope="row">First search after the append</th><td>3.72 s</td></tr>
+          <tr><th scope="row">Next repeat</th><td>0.83 s</td></tr>
+        </tbody>
+      </table>
+      <p>Both readers saw the new line every time. Each reloaded the vault.
+        That’s a lot of work for one changed note. Rust lets us choose how much
+        data to read, allocate and copy, then measure the cost of those choices.</p>
+      <p class="small">The <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/eval/memory_scale/results.md">100,000-note experiment</a>
+        used portable Rust at <a href="https://github.com/bigthonk/exograph/commit/17560a35cbb21d2a6066e60c64f08545851f4f74">17560a35c</a>
+        on a shared Linux machine. Just three trials gave six timings per search phase.
+        The <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/eval/memory_scale/README.md">procedure</a> held off
+        background sync. Your workload and timing can differ.</p>
+    </div>
+  </section>
+
+  <section class="band letter">
+    <h2 id="builds"><a href="#builds">Which build are you running?</a></h2>
+    <div>
+      <p><strong>Release 0.1.0</strong> shipped the original Rust implementation.
+        You can <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/README.md#the-handoff">follow a correction across
+        assistants</a> in that release. We keep the original as a compatibility
+        reference. The two rewrites below are development work.</p>
+      <p><strong>Portable Rust.</strong> Ordinary Cargo builds the rewrite in
+        <code>rattle/rust/</code> for macOS and Linux. I want people to run Exograph
+        on an Apple silicon laptop without installing a proof toolchain.
+        The shared Rust dialect also builds under Rattle, which can check it for
+        undefined behavior. Bad indices can still panic.</p>
+      <p><strong>Native Rattle.</strong> In <code>rattle/rt/</code> we write explicit
+        contracts for selected behaviors. We state the assumptions and what a function must do.
+        AnTT, Rattle’s proof assistant, checks the proof against that specification
+        and the code. Each component documents its remaining proof goals.
+        People still have to decide whether we asked the right question.</p>
+      <p class="small">See <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/docs/RATTLE.md">the two rewrites</a>
+        and <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/rattle/TOOLCHAIN.md">the Bazel build instructions</a>.
+        Our Rattle toolchain requires x86-64 Linux with AVX2.</p>
+    </div>
+  </section>
+
+  <section class="band letter">
+    <h2 id="vault"><a href="#vault">An empty list can pass a proof</a></h2>
+    <div>
+      <p>AI agents write much of this code. I want to be able to challenge their work
+        with a precise question. Say I ask for a list of notes in one vault, a
+        collection the reader is allowed to see.</p>
+      <p><strong>Does every result belong here?</strong> Our first proof established
+        that each returned note belonged to that visible vault. A function that
+        always returned an empty list would pass. It would be useless.</p>
+      <p><strong>Did we miss anything?</strong> The stronger
+        <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/rattle/rt/crates/exo_notes_gate/src/gate.rt#L464-L473">native
+        <code>Gate::notes</code> contract</a> also requires every matching row for
+        that one admitted vault in the sealed snapshot. If the snapshot has two
+        such rows, returning only the first now fails the requirement.</p>
+      <p>The snapshot is the fixed index the function received. The proof cannot
+        tell you whether a later edit made it into that index, whether a search
+        found every relevant note or whether the writer was right.</p>
+      <p>We feed the two implementations the same inputs in differential tests.
+        A disagreement gives us a case to investigate. Agreement on those cases
+        <strong>doesn’t transfer a native proof</strong> to the Rust dialect,
+        the Cargo binary or the original release.</p>
+      <p class="small">The <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/rattle/assurance/README.md">assurance
+        record</a> distinguishes the earlier build from the
+        <a href="https://github.com/bigthonk/exograph/pull/524">later completeness proof</a>.</p>
+    </div>
+  </section>
+
+  <section class="band letter">
+    <h2 id="benchmarks"><a href="#benchmarks">What did the benchmark measure?</a></h2>
+    <div>
+      <p>A separate <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/docs/BENCHMARKS.md">comparison of 11 systems</a>
+        asked 199 questions about an invented organization and eight public repositories.
+        We wrote the questions around problems Exograph was built to solve.
+        Correct refusals counted as exact answers. We scored one answer per system
+        per question. We’d already fixed problems in Exograph and the answer key
+        that these questions exposed, so some tuning to this set is likely.</p>
+      <p>The original Rust source build at
+        <a href="https://github.com/bigthonk/exograph/commit/6bc1419e83f798681edb7e5dbfbb7c39be430622">6bc1419</a>
+        scored 199/199. The plain agent scored 180/199 and used fewer input tokens
+        per exact answer, 7,011 against Exograph’s 20,562. Those counts cover the
+        asking agent only. The comparison measured neither release 0.1.0 nor
+        either rewrite. It tells us nothing about their speed.</p>
+      <p class="small">Engineering sources at revision <code>68d04fe66</code>,
+        including <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/README.md#why-rust-and-rattle">the original rationale</a>.</p>
+      <div class="actions">
+        <a class="button" href="../#install">Install Exograph</a>
+        <a class="button quiet" href="../mission/">Read the mission</a>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>
