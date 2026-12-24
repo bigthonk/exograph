@@ -32,7 +32,7 @@ jobs:
   build:
     name: build and check the export
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
       pages: read
@@ -85,6 +85,9 @@ jobs:
         run: |
           (cd ui && npm ci && npx playwright install --with-deps chromium-headless-shell)
           tests/public-site/check --local "$RUNNER_TEMP/site" --allow-known
+      - name: Test the browser checks themselves
+        if: github.event_name == 'pull_request' && hashFiles('tests/public-site/check.test.mjs') != ''
+        run: node --test tests/public-site/check.test.mjs
 
       # For the reader of the run. It never stops a publication.
       - name: Compare with the live site
