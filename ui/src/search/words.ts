@@ -13,45 +13,37 @@ const CLOSES = new Map([
 ]);
 const OPENS = new Map([...CLOSES].map(([open, close]) => [close, open]));
 
-/** The place of each opening bracket of one kind, with that of the one that closes it. */
-function pairs(chars: string[], open: string, close: string): Map<number, number> {
-  const waiting: number[] = [];
+/** For the place of each bracket in a word, that of the one it belongs to, if there is one. */
+function partners(chars: string[]): Map<number, number> {
+  const waiting = new Map<string, number[]>([...CLOSES.keys()].map((open) => [open, []]));
   const found = new Map<number, number>();
   chars.forEach((c, at) => {
-    if (c === open) waiting.push(at);
-    else if (c === close) {
-      const from = waiting.pop();
-      if (from !== undefined) found.set(from, at);
-    }
+    waiting.get(c)?.push(at);
+    const open = waiting.get(OPENS.get(c) ?? '')?.pop();
+    if (open !== undefined) found.set(at, open).set(open, at);
   });
   return found;
-}
-
-function lastGoes(chars: string[], last: string): boolean {
-  const open = OPENS.get(last);
-  if (open === undefined) return ENDS.includes(last) || QUOTES.includes(last);
-  return ![...pairs(chars, open, last).values()].includes(chars.length - 1);
-}
-
-function firstGoes(chars: string[], first: string): boolean {
-  const close = CLOSES.get(first);
-  if (close === undefined) return QUOTES.includes(first) || '¿¡'.includes(first);
-  const end = chars.length - 1;
-  return (pairs(chars, first, close).get(0) ?? end) === end;
 }
 
 /** A word without the punctuation that a sentence puts around it: `launch` for `launch?`.
  *  The dot of `.env` and the brackets of `f()` belong to a name and stay. */
 export function bareWord(word: string): string {
-  let chars = Array.from(word);
-  for (;;) {
-    const first = chars[0];
-    const last = chars[chars.length - 1];
-    if (first === undefined || last === undefined) return '';
-    if (lastGoes(chars, last)) chars = chars.slice(0, -1);
-    else if (firstGoes(chars, first)) chars = chars.slice(1);
-    else return chars.join('');
+  const chars = Array.from(word);
+  const partner = partners(chars);
+  // What is left is from `low` to `high`, both included.
+  let low = 0;
+  let high = chars.length - 1;
+  while (low <= high) {
+    const first = chars[low] ?? '';
+    const last = chars[high] ?? '';
+    if (OPENS.has(last) ? (partner.get(high) ?? -1) < low : (ENDS + QUOTES).includes(last)) high--;
+    else if (
+      CLOSES.has(first) ? (partner.get(low) ?? high) >= high : (QUOTES + '¿¡').includes(first)
+    )
+      low++;
+    else break;
   }
+  return chars.slice(low, high + 1).join('');
 }
 
 /** The words of a query, as they are written. */

@@ -24,6 +24,8 @@ describe('search hit marks', () => {
       'launch',
     ]);
     expect(marked('call f(); then f()', 'f();', 'code')).toEqual(['f();']);
+    // The server takes U+FEFF for no white space.
+    expect(marked('a\uFEFFb', '\uFEFF', 'notes')).toEqual(['\uFEFF']);
   });
 
   it('marks a literal substring and leaves a bad regex unmarked', () => {

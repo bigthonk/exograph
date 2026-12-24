@@ -18,7 +18,7 @@ export function markParts(
   mode: 'words' | 'literal' | 'regex',
   scope: 'code' | 'notes' | 'commits' | 'diffs',
 ): MarkedPart[] {
-  const q = query.trim();
+  const q = mode === 'words' ? query : query.trim();
   if (!q || !text) return [{ text, hit: false }];
   let pattern: RegExp;
   try {

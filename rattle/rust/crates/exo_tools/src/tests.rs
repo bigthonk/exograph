@@ -657,6 +657,12 @@ fn the_punctuation_of_a_question_hides_no_note() {
          - [fact] The settings are in .env and f() reads them. #stated (2026-12-03)\n",
     )
     .unwrap();
+    // A line that has the word as it is asked for, on the fifth line of its note.
+    std::fs::write(
+        root.dir.join("vaults/person/alex/asked.md"),
+        "# Asked\n\n\n\n- [question] Who named it Kestrel? #stated (2026-12-04)\n",
+    )
+    .unwrap();
     let config = Config::load(&root.dir).unwrap();
     sync(&root.dir, &config, &SyncOptions::default()).unwrap();
     // The lines found, and of a partial match how many words were asked for.
@@ -679,7 +685,9 @@ fn the_punctuation_of_a_question_hides_no_note() {
     for (query, lines, words) in [
         ("When does Kestrel launch", vec![1, 2], Some(4)),
         ("When does Kestrel launch?", vec![1, 2], Some(4)),
-        ("Kestrel?", vec![1, 2], None),
+        ("Kestrel", vec![1, 2, 5], None),
+        // Not only the line that has the question mark.
+        ("Kestrel?", vec![1, 2, 5], None),
         ("(Kestrel launch)", vec![1, 2], None),
         ("\"Kestrel launch\"", vec![1, 2], None),
         ("Kestrel launch?", vec![1, 2], None),
@@ -704,11 +712,14 @@ fn the_punctuation_of_a_question_hides_no_note() {
         r#"{"query":"Kestrel \"kestrel\"? zebra ?","scope":["notes"]}"#,
     )
     .unwrap();
+    assert_eq!(text(&partial, "/match"), "partial");
     assert_eq!(partial.get("words").and_then(Value::as_u64), Some(2));
-    for hit in partial.get("hits").and_then(Value::as_array).unwrap() {
+    let hits = partial.get("hits").and_then(Value::as_array).unwrap();
+    assert!(hits.len() >= 3);
+    for hit in hits {
         assert_eq!(hit.get("matched").and_then(Value::as_u64), Some(1));
     }
-    assert_eq!(found("Kestrel Kestrel?", notes), (vec![1, 2], None));
+    assert_eq!(found("Kestrel Kestrel?", notes), (vec![1, 2, 5], None));
     // The limits are those of the query as written.
     let many: Vec<String> = (0..65).map(|n| format!("x{}", "?".repeat(n))).collect();
     for query in [many.join(" "), format!("x{}", "?".repeat(4096))] {

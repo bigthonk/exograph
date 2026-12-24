@@ -25,6 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, "eval"))
 import mcp  # noqa: E402
+sys.path.append(os.path.join(REPO, "examples", "current-answer"))   # last: it has a record.py too
+import question_words  # noqa: E402
 
 SESSION = 120    # seconds before a server that does not answer is killed
 START_WAIT = 10  # seconds a server that has just started may answer `not_indexed`
@@ -166,7 +168,6 @@ def key_of(loc):
 
 
 EDGES = " .,;:!?\"'()"
-QUESTION = EDGES + "…–—。，、；：？！؟،؛¿¡`“”„‘’‚«»‹›[]{}（）「」"   # what the server may take off a word of a query (3.1)
 
 
 def words_in(text):
@@ -612,6 +613,9 @@ def find(client, query):
     of them (contract 3.2).
 
     The search matches a note, not a record: `holding` says which records have the words."""
+    words = question_words.words_of(query)
+    if words != question_words.written(query):   # the original server would look for them with their punctuation
+        query = " ".join(words)
     out, near, args = [], False, {"query": query, "scope": ["notes"], "kind": CATEGORIES, "limit": 20}
     while True:
         body = client.must("search", **args)
@@ -649,9 +653,8 @@ def holding(found, query):
     Lines of a record that are in another note are not looked at. The search finds a
     note by the words of that note, so a record found this way is found by `find` too."""
     def words(text):
-        return {form for word in text.casefold().split() for form in (word, word.strip(QUESTION))}
-    written = re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", query.casefold()).split()
-    asked, here = [w for w in (word.strip(QUESTION) for word in written) if w] or written, (found["vault"], found["note"])
+        return {form for word in text.casefold().split() for form in (word, question_words.bare(word), word.strip(EDGES))}
+    asked, here = [word.casefold() for word in question_words.words_of(query)], (found["vault"], found["note"])
     return [n for n, rec in enumerate(found["records"], 1)
             if asked and all(word in words(" ".join(e["words"] for e in entries_of(rec) if (e["vault"], e["note"]) == here))
                              for word in asked)]

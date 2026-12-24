@@ -19,6 +19,7 @@ import unicodedata
 import unittest
 
 import current_answer as ca
+from question_words import bare
 from fixture_root import WHITE, id_of
 
 VAULTS = 1500
@@ -79,7 +80,7 @@ def words_in(query):
     """Contract 3.1: white space and control characters separate words, and a note is searched for
     them without the punctuation of a sentence."""
     words = re.findall(r"[^\s\x00-\x1f\x7f-\x9f]+", query)
-    return [word for word in map(ca.bare, words) if word] or words
+    return [word for word in map(bare, words) if word] or words
 
 
 def for_index(word):

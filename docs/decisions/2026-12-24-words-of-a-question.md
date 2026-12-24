@@ -31,7 +31,8 @@ found nothing either, and the advice to try fewer words does not help with one w
    found lines with every word finds those and maybe more. Where no line held every word
    as written and one does now, the answer is that full match in place of the partial one,
    as for the query without punctuation. `words` and `matched` of a partial match count
-   the words searched for. The limits on a query, 4,096 bytes and 64 different words, are
+   the words searched for, so which lines hold half of them can change too: `Kestrel` and
+   `Kestrel?` were two words and are one. The limits on a query, 4,096 bytes and 64 different words, are
    still those of the query as written.
 5. **Code, commit messages and diffs are searched for the words as written**, as before.
    Punctuation says something there: `name:`, `fix:` and `x?` are not `name`, `fix` and
