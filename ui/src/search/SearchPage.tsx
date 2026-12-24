@@ -2,7 +2,7 @@
 // focuses it. Facets live in the URL. Up, Down and Enter move and open hits.
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 
 import type { Hit, Scope } from '../api/generated';
 import { useNamesAmongAll, type RepositoryNames } from '../atlas/code/names';
@@ -44,7 +44,9 @@ export default function SearchPage() {
   const [draft, setDraft] = useState(() => formatTypedQuery(state));
   const [cursor, setCursor] = useState(0);
   const [reader, setReader] = useState<Hit | null>(null);
-  const [seenParams, setSeenParams] = useState(() => params.toString());
+  const address = params.toString();
+  const { key } = useLocation();
+  const [seen, setSeen] = useState({ key, address });
   const [ownWrite, setOwnWrite] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const listId = useId();
@@ -70,16 +72,19 @@ export default function SearchPage() {
     }
   }
 
-  if (params.toString() !== seenParams) {
-    setSeenParams(params.toString());
+  // By its key a navigation is seen also when it leads to the address already shown: the
+  // page's own write in between may never have been.
+  if (key !== seen.key) {
+    setSeen({ key, address });
     // The page's own debounced write must not rewrite the field under the caret.
-    if (params.toString() !== ownWrite) {
+    if (address !== ownWrite) {
       setDraft(formatTypedQuery(state));
-      setCursor(0);
-      setReader(null);
+      if (address !== seen.address) {
+        setCursor(0);
+        setReader(null);
+      }
     }
-    // The mark is good for one change: a later Back to this URL restores the field, also
-    // when the page moved on before its own write was ever shown.
+    // The mark is good for one navigation: a later Back to this URL restores the field.
     setOwnWrite(null);
   }
 

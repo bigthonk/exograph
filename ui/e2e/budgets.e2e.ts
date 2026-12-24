@@ -4,8 +4,9 @@
 // JavaScript sizes and pan and zoom are in shell.e2e.ts and atlas.e2e.ts, the live
 // event in live.e2e.ts.
 //
-// The tests share the page's main thread, so nothing of theirs may run between an input
-// and its paint: no trace, and no query of the page until the probe has seen the paint.
+// The tests share the page's main thread, so their heavy work stays out of the time
+// between an input and its paint: no trace, and no locator is looked up until the probe
+// has seen the paint. Waiting for that reads one array of the probe's a frame.
 
 import type { Page } from '@playwright/test';
 

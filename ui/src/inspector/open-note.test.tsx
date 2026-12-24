@@ -13,6 +13,7 @@ import { ApiError } from '../api/client';
 import type { ApiClient } from '../api/client';
 import type { ReadResult, Session } from '../api/generated';
 import { ROUTES } from '../app/router';
+import '../test/views';
 import { SessionProvider } from '../app/session';
 import { WriteTransportContext, type WriteTransport } from '../compose';
 import { fakeTransport } from '../compose/testing';

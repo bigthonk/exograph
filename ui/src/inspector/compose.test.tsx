@@ -9,6 +9,7 @@ import { RouterProvider, createMemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ROUTES } from '../app/router';
+import '../test/views';
 import { SessionProvider } from '../app/session';
 import type { ComposeRequest, ComposerProps } from '../provenance';
 import { CHECKSUM, NOTE, NOTE_READ, NOTE_TEXT, VAULT, scriptedClient } from '../provenance/testing';

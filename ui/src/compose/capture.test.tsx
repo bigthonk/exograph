@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { Session } from '../api/generated';
 import { CAPTURE_COMMANDS, CaptureHost, requestCapture } from './capture';
+import '../test/views';
 import { MAX_REPLACED, loadCurrentRequest } from './request';
 import { ALICE, fakeApi, fakeMemory, signedIn } from './testing';
 import { forgetVaultSources } from './useVaultSources';
@@ -1576,6 +1577,7 @@ describe('a correction', () => {
       expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent('Release calendar');
     });
     await ready();
+    expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent('Release calendar');
     await user.click(save());
     await screen.findByRole('dialog', { name: 'Memory saved' });
     expect(memory.lines(VAULT, NOTE)[1]).toContain('[[Release calendar#^');

@@ -9,6 +9,7 @@ import { vi } from 'vitest';
 import type { ApiClient } from '../api/client';
 import type { GetQuery, GetResult, Session } from '../api/generated';
 import { ROUTES } from '../app/router';
+import '../test/views';
 import { SessionProvider } from '../app/session';
 import { SESSION, STATUS, fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api/client';
 import type { Review } from '../api/generated';
 import { ROUTES } from '../app/router';
+import '../test/views';
 import { SessionProvider } from '../app/session';
 import { publishMemoryChange } from '../live/changes';
 import { STATUS, fakeClient } from '../test/fixtures';

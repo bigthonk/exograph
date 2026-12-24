@@ -10,6 +10,7 @@ import { ApiError } from '../api/client';
 import type { ApiClient } from '../api/client';
 import type { ReadResult, Session } from '../api/generated';
 import { ROUTES } from '../app/router';
+import '../test/views';
 import { SessionProvider } from '../app/session';
 import {
   ANCHOR,
@@ -104,11 +105,15 @@ describe('the inspector', () => {
   });
 
   it('reads the note at detailed and lists every observation and relation in file order', async () => {
-    const client = server();
+    let send: () => void = () => undefined;
+    const sent = new Promise<void>((resolve) => {
+      send = resolve;
+    });
+    const client = server({ read: () => sent.then(() => NOTE_READ) });
     renderApp(client, HREF);
-    // Shown until the note is in: finding it is the check, as it may be gone a moment later.
-    await screen.findByText('Loading the note');
+    expect(await screen.findByText('Loading the note')).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'View the brain as of' })).toBeInTheDocument();
+    send();
     const list = await listbox();
     expect(client.calls[0]).toEqual({
       tool: 'read',

@@ -158,16 +158,18 @@ describe('the atlas data', () => {
     await settle(store);
     const { drawn } = store.getSnapshot();
     expect(drawn.map((v) => v.id)).toEqual(['a']);
-    let whileLoading = 0;
-    store.subscribe(() => {
-      const s = store.getSnapshot();
-      if (s.vaults.get('b')?.status !== 'loading') return;
-      whileLoading += 1;
-      expect(s.drawn).toBe(drawn);
-    });
+    const seen: Array<ReturnType<AtlasStore['getSnapshot']>> = [];
+    store.subscribe(() => seen.push(store.getSnapshot()));
     store.ensureVault('b');
     await settle(store);
-    expect(whileLoading).toBeGreaterThan(1);
+    const loading = seen.filter((s) => s.vaults.get('b')?.status === 'loading');
+    // Its start, and at least one page of notes the tree lists already.
+    expect(loading.some((s) => (s.vaults.get('b')?.loaded ?? 0) > 0)).toBe(true);
+    for (const s of loading) expect(s.drawn).toBe(drawn);
+    expect(store.getSnapshot().vaults.get('b')).toMatchObject({
+      status: 'ready',
+      loaded: world.vaults.find((v) => v.id === 'b')?.notes.length,
+    });
     const after = store.getSnapshot().drawn;
     expect(after.map((v) => v.id)).toEqual(['a', 'b']);
     expect(after[0]?.folders).toBe(drawn[0]?.folders);

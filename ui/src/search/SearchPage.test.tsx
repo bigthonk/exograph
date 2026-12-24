@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { Hit, NoteLoc, SearchResult } from '../api/generated';
 import { ROUTES } from '../app/router';
+import '../test/views';
 import { SessionProvider } from '../app/session';
 import { publishMemoryChange } from '../live/changes';
 import { STATUS, fakeClient } from '../test/fixtures';
@@ -436,28 +437,41 @@ describe('the Search view', () => {
     expect(field).toHaveValue('alpha');
   });
 
-  it('restores the field on Back also when the page moved on before showing its own write', async () => {
-    const user = userEvent.setup();
-    const router = renderApp(fakeClient({ search: result([NOTE]) }), '/search');
-    const field = await screen.findByPlaceholderText('Search notes, code and history');
-    // In one go with the page's own write of the address, so that it is never rendered.
-    let moved: Promise<void> | undefined;
-    const stop = router.subscribe((state) => {
-      if (moved || !state.location.search.includes('q=alpha')) return;
-      moved = router.navigate('/search?q=beta');
-    });
-    await user.type(field, 'alpha');
-    await waitFor(() => {
-      expect(moved).toBeDefined();
-    });
-    stop();
-    await waitFor(() => {
-      expect(field).toHaveValue('beta');
-    });
-    await act(() => router.navigate(-1));
-    expect(router.state.location.search).toContain('q=alpha');
-    expect(field).toHaveValue('alpha');
-  });
+  it.each([
+    ['another query, then Back', '/search', '/search?q=beta', true],
+    ['the query shown before it', '/search?q=beta', '/search?q=beta', false],
+  ])(
+    'shows the address in the field when the page moves on before its own write is shown: %s',
+    async (_, start, next, back) => {
+      const user = userEvent.setup();
+      const router = renderApp(fakeClient({ search: result([NOTE]) }), start);
+      const field = await screen.findByPlaceholderText('Search notes, code and history');
+      // In one go with the page's own write of the address, so that it is never rendered.
+      let moved: Promise<void> | undefined;
+      const stop = router.subscribe((state) => {
+        if (moved || !state.location.search.includes('q=alpha')) return;
+        moved = router.navigate(next);
+      });
+      await user.clear(field);
+      await user.type(field, 'alpha');
+      await waitFor(() => {
+        expect(moved).toBeDefined();
+      });
+      stop();
+      await waitFor(() => {
+        expect(field).toHaveValue('beta');
+      });
+      if (back) await act(() => router.navigate(-1));
+      const shown = back ? 'alpha' : 'beta';
+      expect(field).toHaveValue(shown);
+      // Nor does the field's write put the other query back.
+      await new Promise((resolve) => {
+        window.setTimeout(resolve, 200);
+      });
+      expect(router.state.location.search).toContain(`q=${shown}`);
+      expect(field).toHaveValue(shown);
+    },
+  );
 
   it('does not open a stale hit while the next query is still loading', async () => {
     const user = userEvent.setup();

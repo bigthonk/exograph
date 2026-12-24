@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { ApiClient } from '../api/client';
 import type { RepoStatus, StatusResult } from '../api/generated';
 import { ROUTES } from '../app/router';
+import '../test/views';
 import { SessionProvider } from '../app/session';
 import { STATUS, fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
@@ -275,7 +276,10 @@ describe('the Notes card of the Status page', () => {
     expect(ofStatus()).toBe(1);
     expect(refresh).toBeEnabled();
     expect(refresh).toHaveAttribute('aria-disabled', 'true');
-    refresh.focus();
+    // From where the skip link leads.
+    document.getElementById('main')?.focus();
+    await userEvent.tab();
+    expect(refresh).toHaveFocus();
     await userEvent.keyboard('{Enter}');
     expect(ofStatus()).toBe(1);
     act(() => {
