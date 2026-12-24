@@ -278,6 +278,11 @@
     },
     {
       "file": "review-compose.e2e.ts",
+      "title": "human writes from the browser › a stale Review correction keeps the draft and waits for confirmation before writing",
+      "areas": ["review", "editing", "attribution"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
       "title": "human writes from the browser › Endorse on an AI #hunch line appends a #stated [endorsed] line",
       "areas": ["review", "editing", "attribution"]
     },
@@ -436,11 +441,6 @@
       "area": "live activity",
       "what": "A note that an agent touches lights up on the atlas. The journey to Live firing only turns it on.",
       "checked_by": "`ui/src/atlas/live/pulse.test.ts` and `useLiveFiring.test.ts`"
-    },
-    {
-      "area": "editing",
-      "what": "A correction from Review of a note that changed after the composer opened (quick capture has a journey for it) (`stale_checksum`): the page reloads the note, keeps the draft and asks again.",
-      "checked_by": "`ui/src/compose/Composer.test.tsx`"
     },
     {
       "area": "live activity",
