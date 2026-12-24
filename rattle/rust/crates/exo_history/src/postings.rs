@@ -85,7 +85,12 @@ pub fn run_from(index: &Index, from: u32) -> RunData {
             entries.push((key, vec![id]));
         }
     }
-    RunData { kind: RUN_KIND, removed: Vec::new(), ids, entries }
+    RunData {
+        kind: RUN_KIND,
+        removed: Vec::new(),
+        ids,
+        entries,
+    }
 }
 
 /// The size of a run as a file; 0 when it cannot be encoded.

@@ -66,7 +66,9 @@ fn path_glob(given: &Map) -> Rule {
     if segments > PATH_GLOB_MAX_SEGMENTS {
         return Err(ToolError::invalid(
             "path",
-            &format!("a path glob has at most {PATH_GLOB_MAX_SEGMENTS} segments, and this one has {segments}"),
+            &format!(
+                "a path glob has at most {PATH_GLOB_MAX_SEGMENTS} segments, and this one has {segments}"
+            ),
         ));
     }
     Ok(())
@@ -102,7 +104,10 @@ fn only_default(given: &Map, key: &str, default: &Value, why: &str) -> Rule {
 /// `repo` as exactly one repository id with no `*`, for an `op` that reads one file.
 fn one_repo(given: &Map, what: &str) -> Rule {
     let Some(repos) = given.get("repo").and_then(Value::as_array) else {
-        return Err(ToolError::invalid("repo", &format!("{what} needs one repository id")));
+        return Err(ToolError::invalid(
+            "repo",
+            &format!("{what} needs one repository id"),
+        ));
     };
     let one = match (repos.len(), repos.first().and_then(Value::as_str)) {
         (1, Some(id)) => !id.contains('*'),
@@ -125,7 +130,10 @@ fn lines(given: &Map) -> Rule {
     let first = span.first().and_then(Value::as_f64).unwrap_or(0.0);
     let last = span.get(1).and_then(Value::as_f64).unwrap_or(0.0);
     if first > last {
-        return Err(ToolError::invalid("lines", "the first line must not be after the last"));
+        return Err(ToolError::invalid(
+            "lines",
+            "the first line must not be after the last",
+        ));
     }
     if last > f64::from(u32::MAX) {
         return Err(ToolError::invalid("lines", "line numbers must fit 32 bits"));
@@ -166,7 +174,11 @@ fn read(given: &Map) -> Rule {
             &["path", "symbol", "commit", "ref", "as_of"],
             "does not apply to an anchor, which names its own file, span and commit",
         )?,
-        "note" => none_of(given, &["path", "symbol", "commit", "ref", "as_of"], "does not apply to a note")?,
+        "note" => none_of(
+            given,
+            &["path", "symbol", "commit", "ref", "as_of"],
+            "does not apply to a note",
+        )?,
         _ => {
             if !given.contains_key("path") && !given.contains_key("commit") {
                 return Err(ToolError::invalid(
@@ -193,14 +205,29 @@ fn symbol(given: &Map) -> Rule {
     if op == "outline" {
         one_repo(given, "op outline")?;
         if !given.contains_key("path") {
-            return Err(ToolError::invalid("path", "op outline needs the path of one file"));
+            return Err(ToolError::invalid(
+                "path",
+                "op outline needs the path of one file",
+            ));
         }
-        none_of(given, &["name"], "does not apply to op outline, which lists every symbol of the file")?;
+        none_of(
+            given,
+            &["name"],
+            "does not apply to op outline, which lists every symbol of the file",
+        )?;
     } else if !given.contains_key("name") {
-        return Err(ToolError::invalid("name", "is required unless op is outline"));
+        return Err(ToolError::invalid(
+            "name",
+            "is required unless op is outline",
+        ));
     }
     if op != "callers" && op != "callees" {
-        only_default(given, "depth", &Value::from(1), "applies to op callers and op callees only")?;
+        only_default(
+            given,
+            "depth",
+            &Value::from(1),
+            "applies to op callers and op callees only",
+        )?;
     }
     Ok(())
 }
@@ -213,12 +240,18 @@ fn history(given: &Map) -> Rule {
     if op != "log" {
         none_of(given, &["symbol"], "applies to op log only")?;
     } else if given.contains_key("symbol") && !given.contains_key("path") {
-        return Err(ToolError::invalid("path", "symbol is a qualified name inside path: give the path too"));
+        return Err(ToolError::invalid(
+            "path",
+            "symbol is a qualified name inside path: give the path too",
+        ));
     }
     if op == "blame" {
         one_repo(given, "op blame")?;
         if !given.contains_key("path") {
-            return Err(ToolError::invalid("path", "op blame needs the path of one file"));
+            return Err(ToolError::invalid(
+                "path",
+                "op blame needs the path of one file",
+            ));
         }
     } else {
         none_of(given, &["lines"], "applies to op blame only")?;
@@ -229,11 +262,19 @@ fn history(given: &Map) -> Rule {
         }
     } else {
         none_of(given, &["query"], "applies to op pickaxe only")?;
-        only_default(given, "mode", &Value::from("literal"), "applies to op pickaxe only")?;
+        only_default(
+            given,
+            "mode",
+            &Value::from("literal"),
+            "applies to op pickaxe only",
+        )?;
     }
     if op == "activity" {
         if !given.contains_key("group_by") {
-            return Err(ToolError::invalid("group_by", "is required for op activity"));
+            return Err(ToolError::invalid(
+                "group_by",
+                "is required for op activity",
+            ));
         }
     } else {
         none_of(given, &["group_by"], "applies to op activity only")?;
@@ -245,9 +286,19 @@ fn history(given: &Map) -> Rule {
 /// (optionally with `line_id`).
 fn links(given: &Map) -> Rule {
     match (given.contains_key("repo"), given.contains_key("note")) {
-        (false, false) => Err(ToolError::invalid("repo|note", "give exactly one subject: repo, or note")),
-        (true, true) => Err(ToolError::invalid("note", "repo and note are two subjects; give exactly one")),
-        (true, false) => none_of(given, &["line_id", "vault"], "applies to a note subject only"),
+        (false, false) => Err(ToolError::invalid(
+            "repo|note",
+            "give exactly one subject: repo, or note",
+        )),
+        (true, true) => Err(ToolError::invalid(
+            "note",
+            "repo and note are two subjects; give exactly one",
+        )),
+        (true, false) => none_of(
+            given,
+            &["line_id", "vault"],
+            "applies to a note subject only",
+        ),
         (false, true) => none_of(given, &["path", "symbol"], "applies to a repo subject only"),
     }
 }
@@ -278,7 +329,9 @@ fn note_append(given: &Map) -> Rule {
     }
     if let Some(observations) = given.get("observations").and_then(Value::as_array) {
         for (i, observation) in observations.iter().enumerate() {
-            if observation.get("effective_to").is_some() && observation.get("effective_from").is_none() {
+            if observation.get("effective_to").is_some()
+                && observation.get("effective_from").is_none()
+            {
                 return Err(ToolError::invalid(
                     &format!("observations[{i}].effective_to"),
                     "needs effective_from",

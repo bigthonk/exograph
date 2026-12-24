@@ -2,7 +2,7 @@
 //! follows, and input meant to break it.
 
 use super::odd::checked;
-use super::{check_invariants, doc, javascript, refs, sym, syms, SAMPLE_JS};
+use super::{SAMPLE_JS, check_invariants, doc, javascript, refs, sym, syms};
 
 /// The reference's `javascript` test (`src/syntax/extract_tests.rs`), row for row.
 #[test]
@@ -96,7 +96,12 @@ fn a_slash_divides_or_starts_a_regular_expression() {
     assert!(!x.partial);
     assert_eq!(
         syms(&x),
-        ["const a 1-1", "const r 2-2", "const q 3-3", "function after 4-4"]
+        [
+            "const a 1-1",
+            "const r 2-2",
+            "const q 3-3",
+            "function after 4-4"
+        ]
     );
     assert_eq!(refs(&x), ["call .test @2 in -"]);
 }
@@ -106,10 +111,18 @@ fn templates_hold_code_and_jsx_holds_text() {
     let source = "const t = `it's ${f(`n ${g()}`)} \"x\"`\nconst el = <p title=\"it's\">don't {h()} <Quote text='\"' /></p>\nfunction after() {}\n";
     let x = javascript(source);
     assert!(!x.partial);
-    assert_eq!(syms(&x), ["const t 1-1", "const el 2-2", "function after 3-3"]);
+    assert_eq!(
+        syms(&x),
+        ["const t 1-1", "const el 2-2", "function after 3-3"]
+    );
     assert_eq!(
         refs(&x),
-        ["call f @1 in -", "call g @1 in -", "call h @2 in -", "call Quote @2 in -"]
+        [
+            "call f @1 in -",
+            "call g @1 in -",
+            "call h @2 in -",
+            "call Quote @2 in -"
+        ]
     );
 }
 
@@ -118,7 +131,10 @@ fn a_brace_opens_a_block_or_an_object() {
     let source = "if (a) { b() } else { c() }\nconst o = { m() { d() }, n: function () { e() }, p: () => { f() } }\nfor (const k of ks) { g(k) }\nx = { get v() { return h() } }\nlabel: { i() }\nswitch (s) { case 1: { j() } }\n";
     let x = javascript(source);
     assert!(!x.partial);
-    assert_eq!(syms(&x), ["const o 2-2", "function m 2-2", "function v 4-4"]);
+    assert_eq!(
+        syms(&x),
+        ["const o 2-2", "function m 2-2", "function v 4-4"]
+    );
     assert_eq!(x.refs.len(), 9);
 }
 
@@ -134,11 +150,23 @@ fn a_comment_above_a_statement_goes_to_the_first_symbol_inside() {
 fn syntax_errors_keep_what_was_read() {
     let cases = [
         ("function ok() {}\nfunction broken( {\n", "ok"),
-        ("class Ok { m() {} }\nconst s = 'never closed\nfunction after() {}\n", "Ok.m"),
+        (
+            "class Ok { m() {} }\nconst s = 'never closed\nfunction after() {}\n",
+            "Ok.m",
+        ),
         ("function ok() {}\nconst t = `never ${closed\n", "ok"),
-        ("function ok() {}\n}}}\n)\n]\nfunction after() {}\n", "after"),
-        ("function ok() {}\nconst e = <div><span>never closed\n", "ok"),
-        ("function ok() {}\n/* never closed\nfunction lost() {}\n", "ok"),
+        (
+            "function ok() {}\n}}}\n)\n]\nfunction after() {}\n",
+            "after",
+        ),
+        (
+            "function ok() {}\nconst e = <div><span>never closed\n",
+            "ok",
+        ),
+        (
+            "function ok() {}\n/* never closed\nfunction lost() {}\n",
+            "ok",
+        ),
     ];
     for (source, kept) in cases {
         let x = match checked("javascript", source, source.as_bytes()) {
@@ -146,7 +174,11 @@ fn syntax_errors_keep_what_was_read() {
             None => panic!("{source}: no rows"),
         };
         assert!(x.partial, "{source}");
-        assert!(x.syms.iter().any(|s| s.qname == kept), "{source}: {:?}", syms(&x));
+        assert!(
+            x.syms.iter().any(|s| s.qname == kept),
+            "{source}: {:?}",
+            syms(&x)
+        );
     }
 }
 
@@ -208,13 +240,69 @@ fn odd_input_is_read_through() {
     assert_eq!(refs(&x), ["call b @4 in a"]);
     check_invariants("odd.js", source.as_bytes(), &x);
     for source in [
-        "import", "import {", "import x from", "export", "export {", "export default", "export * from",
-        "class", "class {", "class A extends", "class A { static", "class A { get", "class A { [",
-        "function", "function (", "function* ", "async", "async function", "const", "const {", "const [",
-        "const a =", "const a = (", "const a = async", "let", "new", "new (", "a?.", "a?.(", "`${", "`${`${",
-        "<", "<a", "<a b=", "<a b={", "<a>", "<a></", "</a>", "<>", "/", "/=", "/[", "a = /", "@", "@a.b(",
-        "x = { get", "x = { async *", "x = { [", "exports.a =", "A.prototype.b = function", "=>", "() =>",
-        "require(", "require('", "await (", "for (const", "0x", "1e", ".5.", "#", "#!", "\\", "'\\",
+        "import",
+        "import {",
+        "import x from",
+        "export",
+        "export {",
+        "export default",
+        "export * from",
+        "class",
+        "class {",
+        "class A extends",
+        "class A { static",
+        "class A { get",
+        "class A { [",
+        "function",
+        "function (",
+        "function* ",
+        "async",
+        "async function",
+        "const",
+        "const {",
+        "const [",
+        "const a =",
+        "const a = (",
+        "const a = async",
+        "let",
+        "new",
+        "new (",
+        "a?.",
+        "a?.(",
+        "`${",
+        "`${`${",
+        "<",
+        "<a",
+        "<a b=",
+        "<a b={",
+        "<a>",
+        "<a></",
+        "</a>",
+        "<>",
+        "/",
+        "/=",
+        "/[",
+        "a = /",
+        "@",
+        "@a.b(",
+        "x = { get",
+        "x = { async *",
+        "x = { [",
+        "exports.a =",
+        "A.prototype.b = function",
+        "=>",
+        "() =>",
+        "require(",
+        "require('",
+        "await (",
+        "for (const",
+        "0x",
+        "1e",
+        ".5.",
+        "#",
+        "#!",
+        "\\",
+        "'\\",
     ] {
         let _ = checked("javascript", source, source.as_bytes());
     }

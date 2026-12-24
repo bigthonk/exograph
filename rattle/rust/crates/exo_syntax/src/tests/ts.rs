@@ -2,7 +2,7 @@
 //! follows, and input meant to break it.
 
 use super::odd::checked;
-use super::{check_invariants, refs, syms, typescript, SAMPLE_TS};
+use super::{SAMPLE_TS, check_invariants, refs, syms, typescript};
 
 /// The reference's `typescript` test (`src/syntax/extract_tests.rs`), row for row.
 #[test]
@@ -239,7 +239,13 @@ fn a_trailing_comment_is_inside_a_declaration_without_a_semicolon() {
     }
     assert_eq!(
         ends,
-        [("a", 6, 11), ("b", 31, 36), ("c", 45, 57), ("D", 63, 77), ("E", 83, 98)]
+        [
+            ("a", 6, 11),
+            ("b", 31, 36),
+            ("c", 45, 57),
+            ("D", 63, 77),
+            ("E", 83, 98)
+        ]
     );
     let x = super::javascript("const a = 1 // t\n/* b */\nconst b = 2 // t\nconst c = 3\n");
     let mut ends = Vec::new();
@@ -253,19 +259,32 @@ fn a_trailing_comment_is_inside_a_declaration_without_a_semicolon() {
 fn syntax_errors_keep_what_was_read() {
     let cases = [
         ("function ok(): void {}\ninterface Broken {\n  a: \n", "ok"),
-        ("class Ok { m(): void {} }\ntype T = Array<Map<string\nfunction after() {}\n", "Ok.m"),
+        (
+            "class Ok { m(): void {} }\ntype T = Array<Map<string\nfunction after() {}\n",
+            "Ok.m",
+        ),
         ("function ok() {}\nconst v = f<A, B\n", "ok"),
         ("enum Ok { A }\nenum Broken { B = \n", "Ok.A"),
-        ("namespace Ok { export const a = 1 }\nnamespace Broken {\n", "Ok.a"),
+        (
+            "namespace Ok { export const a = 1 }\nnamespace Broken {\n",
+            "Ok.a",
+        ),
         ("function ok() {}\ntype T = { a: (x: \n", "ok"),
-        ("function ok() {}\n}}}\n)\n]\nfunction after<T>(x: T): T {}\n", "after"),
+        (
+            "function ok() {}\n}}}\n)\n]\nfunction after<T>(x: T): T {}\n",
+            "after",
+        ),
     ];
     for (source, kept) in cases {
         let x = match checked("typescript", source, source.as_bytes()) {
             Some(x) => x,
             None => panic!("{source}: no rows"),
         };
-        assert!(x.syms.iter().any(|s| s.qname == kept), "{source}: {:?}", syms(&x));
+        assert!(
+            x.syms.iter().any(|s| s.qname == kept),
+            "{source}: {:?}",
+            syms(&x)
+        );
     }
 }
 
@@ -273,7 +292,14 @@ fn syntax_errors_keep_what_was_read() {
 /// are stepped over, and what follows them is still read.
 #[test]
 fn deep_types_and_long_lists_are_bounded() {
-    for (open, close) in [("A<", ">"), ("(", ")"), ("[", "]"), ("{ a: ", " }"), ("(x: ", ") => X"), ("X extends ", " ? X : X")] {
+    for (open, close) in [
+        ("A<", ">"),
+        ("(", ")"),
+        ("[", "]"),
+        ("{ a: ", " }"),
+        ("(x: ", ") => X"),
+        ("X extends ", " ? X : X"),
+    ] {
         let mut deep = String::from("type Deep =\n");
         for round in 0..1000 {
             deep.push_str(open);
@@ -293,11 +319,24 @@ fn deep_types_and_long_lists_are_bounded() {
             Some(x) => x,
             None => panic!("{open}: no rows"),
         };
-        assert!(x.syms.iter().any(|s| s.qname == "after"), "{open}: {:?}", syms(&x));
+        assert!(
+            x.syms.iter().any(|s| s.qname == "after"),
+            "{open}: {:?}",
+            syms(&x)
+        );
         assert!(x.refs.iter().any(|r| r.name == "Seen"), "{open}");
     }
 
-    for open in ["A<", "(", "[", "{ a: ", "f<", "x as A<", "<T extends ", "(x: "] {
+    for open in [
+        "A<",
+        "(",
+        "[",
+        "{ a: ",
+        "f<",
+        "x as A<",
+        "<T extends ",
+        "(x: ",
+    ] {
         let mut never = String::from("const v = ");
         for round in 0..3000 {
             never.push_str(open);
@@ -345,23 +384,110 @@ fn deep_types_and_long_lists_are_bounded() {
 fn odd_input_is_read_through() {
     let source = "\u{feff}// Doc.\r\ninterface 名前<世界> {\r\n  値: 世界;\r\n}\r\nfunction a(x: 名前<string>): void {}\r\n";
     let x = typescript(source);
-    assert_eq!(syms(&x), ["interface 名前 2-4", "field 名前.値 3-3 < 名前", "function a 5-5"]);
+    assert_eq!(
+        syms(&x),
+        [
+            "interface 名前 2-4",
+            "field 名前.値 3-3 < 名前",
+            "function a 5-5"
+        ]
+    );
     assert_eq!(refs(&x), ["type 世界 @3 in 名前", "type 名前 @5 in a"]);
     check_invariants("odd.ts", source.as_bytes(), &x);
     for source in [
-        "interface", "interface A", "interface A {", "interface A extends", "interface A { a", "interface A { a:",
-        "interface A { [", "interface A { (", "interface A { new", "interface A { a?(", "type", "type A", "type A =",
-        "type A<", "type A = {", "type A = [", "type A = (", "type A = () =>", "type A = B extends", "type A = B extends C ?",
-        "type A = keyof", "type A = typeof", "type A = import(", "type A = `${", "type A = { [K in", "type A = infer",
-        "enum", "enum A", "enum A {", "enum A { B =", "const enum", "declare", "declare module", "declare module 'a'",
-        "declare global", "declare function", "declare const", "namespace", "namespace A.", "namespace A {", "abstract",
-        "abstract class", "abstract class A { abstract", "class A implements", "class A<", "class A { private",
-        "class A { constructor(private", "class A { a:", "class A { a?:", "class A { a!:", "class A { @", "class A { @a(",
-        "function f<", "function f(a:", "function f(): ", "function f(): a is", "function f(this:", "const a:", "const a = <",
-        "const a = <T>", "const a = <T>(", "const a = b as", "const a = b satisfies", "const a = b!", "const a = f<",
-        "const a = f<A>", "const a = f<A>(", "let a: A<", "let a: A[", "let a: (", "let a: {", "import type", "import type {",
-        "import a = require(", "export type", "export type {", "export =", "export as namespace", "export declare", "@", "@a",
-        "@a.b(", "x ? (a): ", "x ? (a): T =>", "<T,>", "<", ">", ">>", ">>>", "a < b > c", "a < (b > c)", "f<A>`", "new A<",
+        "interface",
+        "interface A",
+        "interface A {",
+        "interface A extends",
+        "interface A { a",
+        "interface A { a:",
+        "interface A { [",
+        "interface A { (",
+        "interface A { new",
+        "interface A { a?(",
+        "type",
+        "type A",
+        "type A =",
+        "type A<",
+        "type A = {",
+        "type A = [",
+        "type A = (",
+        "type A = () =>",
+        "type A = B extends",
+        "type A = B extends C ?",
+        "type A = keyof",
+        "type A = typeof",
+        "type A = import(",
+        "type A = `${",
+        "type A = { [K in",
+        "type A = infer",
+        "enum",
+        "enum A",
+        "enum A {",
+        "enum A { B =",
+        "const enum",
+        "declare",
+        "declare module",
+        "declare module 'a'",
+        "declare global",
+        "declare function",
+        "declare const",
+        "namespace",
+        "namespace A.",
+        "namespace A {",
+        "abstract",
+        "abstract class",
+        "abstract class A { abstract",
+        "class A implements",
+        "class A<",
+        "class A { private",
+        "class A { constructor(private",
+        "class A { a:",
+        "class A { a?:",
+        "class A { a!:",
+        "class A { @",
+        "class A { @a(",
+        "function f<",
+        "function f(a:",
+        "function f(): ",
+        "function f(): a is",
+        "function f(this:",
+        "const a:",
+        "const a = <",
+        "const a = <T>",
+        "const a = <T>(",
+        "const a = b as",
+        "const a = b satisfies",
+        "const a = b!",
+        "const a = f<",
+        "const a = f<A>",
+        "const a = f<A>(",
+        "let a: A<",
+        "let a: A[",
+        "let a: (",
+        "let a: {",
+        "import type",
+        "import type {",
+        "import a = require(",
+        "export type",
+        "export type {",
+        "export =",
+        "export as namespace",
+        "export declare",
+        "@",
+        "@a",
+        "@a.b(",
+        "x ? (a): ",
+        "x ? (a): T =>",
+        "<T,>",
+        "<",
+        ">",
+        ">>",
+        ">>>",
+        "a < b > c",
+        "a < (b > c)",
+        "f<A>`",
+        "new A<",
     ] {
         let _ = checked("typescript", source, source.as_bytes());
     }

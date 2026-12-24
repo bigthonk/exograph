@@ -8,8 +8,8 @@ use exo_text::plan::{Pattern, SearchMode};
 use crate::build::World;
 use crate::error::Error;
 use crate::gate::{Gate, NoteLoc, Snapshot};
-use crate::links::{LinkSubject, link_groups, links, links_walk};
 use crate::lines::{AuthorFilter, LineFilter, observations, supersession_chain};
+use crate::links::{LinkSubject, link_groups, links, links_walk};
 use crate::out::{Hit, Link, LinkEnd, LinkKind};
 use crate::read::read;
 use crate::rows::Tables;
@@ -134,14 +134,25 @@ fn the_fixture_indexes_to_the_expected_counts() {
     // anchors (all of them drifted there: the repository was never fetched), one
     // rejected author record, one ignored write.
     assert_eq!(t.vaults.len(), 1);
-    assert_eq!((t.vaults[0].rejected_authors, t.vaults[0].ignored_writes), (1, 1));
+    assert_eq!(
+        (t.vaults[0].rejected_authors, t.vaults[0].ignored_writes),
+        (1, 1)
+    );
     let index = world.index().unwrap();
     let docs = world.documents();
     let snapshot = Snapshot::bind(index, &docs, &config.repo_id_refs());
     let reach = alex(&config);
     let counts = Gate::new(&snapshot, &reach).counts();
     assert_eq!(
-        (counts.notes, counts.lines, counts.defects, counts.anchors, counts.rejected_authors, counts.oversize, counts.unreadable),
+        (
+            counts.notes,
+            counts.lines,
+            counts.defects,
+            counts.anchors,
+            counts.rejected_authors,
+            counts.oversize,
+            counts.unreadable
+        ),
         (12, 28, 4, 7, 1, 0, 0)
     );
 }
@@ -263,7 +274,10 @@ fn writes_come_from_the_log_and_abandoned_ones_are_ignored() {
     let t = tables("writes");
     let mut rows = Vec::new();
     for w in &t.writes {
-        rows.push(format!("{}|{}|{}|{}|{}", w.id, w.author_id, w.session, w.note_path, w.n_lines));
+        rows.push(format!(
+            "{}|{}|{}|{}|{}",
+            w.id, w.author_id, w.session, w.note_path, w.n_lines
+        ));
     }
     assert_eq!(
         rows,
@@ -281,7 +295,13 @@ fn writes_come_from_the_log_and_abandoned_ones_are_ignored() {
     let mut reads = Vec::new();
     for r in &t.reads {
         if r.write_id == "b2b2b2b2b2b2.1" {
-            reads.push(format!("{}|{}|{}|{}", r.ord, r.kind.as_str(), r.target, o(&r.note_vault)));
+            reads.push(format!(
+                "{}|{}|{}|{}",
+                r.ord,
+                r.kind.as_str(),
+                r.target,
+                o(&r.note_vault)
+            ));
         }
     }
     assert_eq!(
@@ -294,20 +314,38 @@ fn writes_come_from_the_log_and_abandoned_ones_are_ignored() {
             "4|tool|read|-".to_string(),
         ]
     );
-    let pins: Vec<Option<String>> = t.reads.iter().filter(|r| r.write_id == "b2b2b2b2b2b2.1").map(|r| r.pin.clone()).collect();
+    let pins: Vec<Option<String>> = t
+        .reads
+        .iter()
+        .filter(|r| r.write_id == "b2b2b2b2b2b2.1")
+        .map(|r| r.pin.clone())
+        .collect();
     assert_eq!(pins[3].as_deref(), Some("1"));
     assert_eq!(pins[4].as_deref(), Some("3"));
     // The note as it was served: before the later write changed it.
-    let later = t.reads.iter().find(|r| r.write_id == "c3c3c3c3c3c3.2" && r.target == WINDOW).unwrap();
+    let later = t
+        .reads
+        .iter()
+        .find(|r| r.write_id == "c3c3c3c3c3c3.2" && r.target == WINDOW)
+        .unwrap();
     assert_eq!(pins[2], later.pin);
-    assert_ne!(pins[2].as_deref(), Some(note_checksum(fixture_file(WINDOW).as_bytes()).as_str()));
+    assert_ne!(
+        pins[2].as_deref(),
+        Some(note_checksum(fixture_file(WINDOW).as_bytes()).as_str())
+    );
 }
 
 // `pointer_rows`
 #[test]
 fn pointer_rows() {
     let t = tables("pointers");
-    let decision = t.obs.iter().find(|x| t.notes[x.note as usize].path == WINDOW && x.line == 12).unwrap().line_id.clone();
+    let decision = t
+        .obs
+        .iter()
+        .find(|x| t.notes[x.note as usize].path == WINDOW && x.line == 12)
+        .unwrap()
+        .line_id
+        .clone();
     assert_eq!(
         rel_rows(&t, WINDOW),
         [
@@ -327,10 +365,18 @@ fn pointer_rows() {
         ]
     );
     let platform = rel_rows(&t, PLATFORM);
-    assert_eq!(platform[0], format!("13|0|mentions|Ledger Migration|{MIGRATION}|-|-"));
-    assert_eq!(platform[1], format!("14|0|mentions|Refund policy handbook|{HANDBOOK}|-|-"));
+    assert_eq!(
+        platform[0],
+        format!("13|0|mentions|Ledger Migration|{MIGRATION}|-|-")
+    );
+    assert_eq!(
+        platform[1],
+        format!("14|0|mentions|Refund policy handbook|{HANDBOOK}|-|-")
+    );
     assert!(platform.contains(&format!("19|0|src|Payments sync 2026-09-14|{SYNC}|-|m2")));
-    assert!(platform.contains(&format!("23|0|src|Pricing review 2026-11-28|{PRICING}|-|2026-11-28")));
+    assert!(platform.contains(&format!(
+        "23|0|src|Pricing review 2026-11-28|{PRICING}|-|2026-11-28"
+    )));
     assert!(platform.contains(&format!("24|0|src|Refund policy handbook|{HANDBOOK}|-|p.3")));
     assert_eq!(platform.len(), 10, "nothing from the fenced block");
     assert!(rel_rows(&t, MIGRATION).contains(&format!("14|1|src|{SYNC}|{SYNC}|-|m4")));
@@ -366,7 +412,9 @@ fn anchor_rows() {
             format!("{PLATFORM}|19|0|{PAYMENTS}|src/retry.rs|L12-L40|{COMMIT}"),
             format!("{PLATFORM}|20|0|{PAYMENTS}|config/settlement jobs.toml|-|{COMMIT}"),
             format!("{PLATFORM}|21|0|{PAYMENTS}||-|{COMMIT}"),
-            format!("{PLATFORM}|26|0|example.test/acme/fraud|src/retry.rs|-|0123456789abcdef0123456789abcdef01234567"),
+            format!(
+                "{PLATFORM}|26|0|example.test/acme/fraud|src/retry.rs|-|0123456789abcdef0123456789abcdef01234567"
+            ),
             // The digits as written. (The reference stores them as bytes, padded
             // with a zero: `3c9d0e10`.)
             format!("{PLATFORM}|27|0|{PAYMENTS}|README.md|-|3c9d0e1"),
@@ -418,11 +466,15 @@ fn at(note: &str, line: u32) -> (String, u32) {
 }
 
 fn places(hits: &[Hit]) -> Vec<(String, u32)> {
-    hits.iter().map(|h| (h.loc.note().to_string(), h.loc.first_line())).collect()
+    hits.iter()
+        .map(|h| (h.loc.note().to_string(), h.loc.first_line()))
+        .collect()
 }
 
 fn locs(locs: &[NoteLoc]) -> Vec<(String, u32)> {
-    locs.iter().map(|l| (l.note().to_string(), l.first_line())).collect()
+    locs.iter()
+        .map(|l| (l.note().to_string(), l.first_line()))
+        .collect()
 }
 
 // `words_are_ranked_and_in_contract_order`
@@ -431,9 +483,13 @@ fn words_are_ranked_and_in_contract_order() {
     for with_index in [false, true] {
         with_gate("words", with_index, |gate| {
             let hits = search(gate, &words("refund window")).unwrap();
-            assert!(hits.iter().all(|h| h.text.is_none() && h.line.is_none()), "concise");
+            assert!(
+                hits.iter().all(|h| h.text.is_none() && h.line.is_none()),
+                "concise"
+            );
             assert_eq!(places(&hits)[0], at(WINDOW, 0));
-            let notes: std::collections::BTreeSet<String> = places(&hits).into_iter().map(|p| p.0).collect();
+            let notes: std::collections::BTreeSet<String> =
+                places(&hits).into_iter().map(|p| p.0).collect();
             assert_eq!(
                 notes.into_iter().collect::<Vec<_>>(),
                 [WINDOW, MIGRATION, PLAN, REVIEW, HANDBOOK, SYNC, PRICING]
@@ -443,7 +499,10 @@ fn words_are_ranked_and_in_contract_order() {
             assert!(!places(&hits).contains(&at(PLATFORM, 24)));
             for pair in hits.windows(2) {
                 let (a, b) = (&pair[0], &pair[1]);
-                let (pa, pb) = (places(std::slice::from_ref(a)), places(std::slice::from_ref(b)));
+                let (pa, pb) = (
+                    places(std::slice::from_ref(a)),
+                    places(std::slice::from_ref(b)),
+                );
                 assert!(a.score > b.score || (a.score == b.score && pa < pb));
             }
             assert!(hits.iter().all(|h| h.score > 0.0));
@@ -451,8 +510,14 @@ fn words_are_ranked_and_in_contract_order() {
             limited.limit = 3;
             let top = search(gate, &limited).unwrap();
             assert_eq!(places(&top), places(&hits)[..3]);
-            assert_eq!(places(&search(gate, &words("IDEMPOT")).unwrap()), [at(SAM, 17), at(SYNC, 12)]);
-            assert!(search(gate, &words("dempotency")).unwrap().is_empty(), "not the middle of a word");
+            assert_eq!(
+                places(&search(gate, &words("IDEMPOT")).unwrap()),
+                [at(SAM, 17), at(SYNC, 12)]
+            );
+            assert!(
+                search(gate, &words("dempotency")).unwrap().is_empty(),
+                "not the middle of a word"
+            );
             assert!(search(gate, &words("refund zebra")).unwrap().is_empty());
             assert!(!search(gate, &words("- refund")).unwrap().is_empty());
             assert!(search(gate, &words("-> refund")).unwrap().is_empty());
@@ -463,7 +528,10 @@ fn words_are_ranked_and_in_contract_order() {
             let partial = search_partial(gate, &words("refund zebra window")).unwrap();
             assert!(!partial.is_empty());
             assert!(partial.iter().all(|h| h.matched == Some(2)));
-            assert_eq!(search(gate, &words("")).unwrap_err().code(), "invalid_argument");
+            assert_eq!(
+                search(gate, &words("")).unwrap_err().code(),
+                "invalid_argument"
+            );
         });
     }
 }
@@ -476,23 +544,54 @@ fn a_note_is_read_by_path_or_by_title() {
         let whole = read(gate, None, WINDOW, None, 400, false).unwrap();
         assert_eq!(whole.text, text, "verbatim");
         assert!(!whole.truncated && whole.next.is_none());
-        assert_eq!((whole.loc.note(), whole.loc.lines()), (WINDOW, Some([1, 18])));
+        assert_eq!(
+            (whole.loc.note(), whole.loc.lines()),
+            (WINDOW, Some([1, 18]))
+        );
         assert_eq!(whole.loc.vault(), VAULT);
         assert_eq!(whole.loc.checksum(), note_checksum(text.as_bytes()));
         assert!(whole.lines.is_none(), "concise");
         let anchors = whole.anchors.as_ref().unwrap();
         assert_eq!(anchors.len(), 1);
         assert_eq!(anchors[0].line, 13);
-        assert!(anchors[0].anchor.ends_with(&format!("#RefundService.check_window@{COMMIT}")));
-        for name in ["Refund window", "decisions/refund-window", " decisions/refund-window.md ", "refund window"] {
-            assert_eq!(read(gate, None, name, None, 400, false).unwrap(), whole, "{name:?}");
-            assert_eq!(read(gate, Some(VAULT), name, None, 400, false).unwrap(), whole, "{name:?}");
+        assert!(
+            anchors[0]
+                .anchor
+                .ends_with(&format!("#RefundService.check_window@{COMMIT}"))
+        );
+        for name in [
+            "Refund window",
+            "decisions/refund-window",
+            " decisions/refund-window.md ",
+            "refund window",
+        ] {
+            assert_eq!(
+                read(gate, None, name, None, 400, false).unwrap(),
+                whole,
+                "{name:?}"
+            );
+            assert_eq!(
+                read(gate, Some(VAULT), name, None, 400, false).unwrap(),
+                whole,
+                "{name:?}"
+            );
         }
         for missing in ["No such note", "decisions", "decisions/", "", "sources"] {
-            assert_eq!(read(gate, None, missing, None, 400, false).unwrap_err().code(), "not_found", "{missing:?}");
+            assert_eq!(
+                read(gate, None, missing, None, 400, false)
+                    .unwrap_err()
+                    .code(),
+                "not_found",
+                "{missing:?}"
+            );
         }
         let span = read(gate, None, WINDOW, Some([12, 13]), 400, false).unwrap();
-        let expected: String = text.lines().skip(11).take(2).map(|l| format!("{l}\n")).collect();
+        let expected: String = text
+            .lines()
+            .skip(11)
+            .take(2)
+            .map(|l| format!("{l}\n"))
+            .collect();
         assert_eq!(span.text, expected);
         assert_eq!(span.loc.lines(), Some([12, 13]));
         let cut = read(gate, None, WINDOW, Some([12, 14]), 2, true).unwrap();
@@ -501,11 +600,25 @@ fn a_note_is_read_by_path_or_by_title() {
         assert_eq!(cut.lines.as_ref().unwrap().len(), 2);
         let cut = read(gate, None, WINDOW, None, 5, false).unwrap();
         assert_eq!((cut.truncated, cut.next), (true, Some([6, 18])));
-        assert!(cut.anchors.as_ref().unwrap().is_empty(), "the anchor is outside the span");
+        assert!(
+            cut.anchors.as_ref().unwrap().is_empty(),
+            "the anchor is outside the span"
+        );
         assert_eq!(cut.text.lines().count(), 5);
-        assert_eq!(read(gate, None, WINDOW, Some([17, 400]), 400, false).unwrap().loc.lines(), Some([17, 18]));
+        assert_eq!(
+            read(gate, None, WINDOW, Some([17, 400]), 400, false)
+                .unwrap()
+                .loc
+                .lines(),
+            Some([17, 18])
+        );
         for bad in [[0, 3], [5, 4], [19, 30]] {
-            assert_eq!(read(gate, None, WINDOW, Some(bad), 400, false).unwrap_err().code(), "invalid_argument");
+            assert_eq!(
+                read(gate, None, WINDOW, Some(bad), 400, false)
+                    .unwrap_err()
+                    .code(),
+                "invalid_argument"
+            );
         }
         let source = read(gate, None, "Payments sync 2026-09-14", None, 400, true).unwrap();
         assert_eq!(source.text, fixture_file(SYNC));
@@ -521,16 +634,29 @@ fn a_detailed_read_lists_every_observation_line() {
         let lines = r.lines.as_ref().unwrap();
         assert_eq!(lines.len(), 3);
         let first = &lines[0];
-        assert_eq!((first.category.as_str(), first.loc.lines()), ("decision", Some([12, 12])));
+        assert_eq!(
+            (first.category.as_str(), first.loc.lines()),
+            ("decision", Some([12, 12]))
+        );
         assert_eq!(first.author.id, "5d4553b9");
         assert_eq!(first.author.actor, "agent:claude-code");
         assert_eq!(first.author.chain, ["person:alex", "agent:claude-code"]);
         assert_eq!(first.written.as_deref(), Some("2026-09-15"));
         assert_eq!(first.date.as_deref(), Some("2026-09-14"));
         let valid = first.valid.as_ref().unwrap();
-        assert_eq!((valid.from.as_str(), valid.to.as_deref()), ("2026-09-14", Some("2027-01-01")));
+        assert_eq!(
+            (valid.from.as_str(), valid.to.as_deref()),
+            ("2026-09-14", Some("2027-01-01"))
+        );
         assert_eq!(first.sources.len(), 1);
-        assert_eq!((first.sources[0].target.as_str(), first.sources[0].at.as_deref(), first.sources[0].resolved), ("Payments sync 2026-09-14", Some("m1"), true));
+        assert_eq!(
+            (
+                first.sources[0].target.as_str(),
+                first.sources[0].at.as_deref(),
+                first.sources[0].resolved
+            ),
+            ("Payments sync 2026-09-14", Some("m1"), true)
+        );
         assert_eq!(first.write_id.as_deref(), Some("a1a1a1a1a1a1.1"));
         assert_eq!(lines[1].anchors.len(), 1);
         let third = &lines[2];
@@ -538,7 +664,10 @@ fn a_detailed_read_lists_every_observation_line() {
         assert_eq!(third.pointers.len(), 1);
         assert_eq!(third.pointers[0].type_.as_str(), "supersedes");
         assert!(third.pointers[0].resolved);
-        assert_eq!(Some(third.pointers[0].line_id.as_str()), first.loc.line_id());
+        assert_eq!(
+            Some(third.pointers[0].line_id.as_str()),
+            first.loc.line_id()
+        );
     });
 }
 
@@ -547,7 +676,11 @@ fn a_detailed_read_lists_every_observation_line() {
 fn a_replaced_line_names_the_lines_that_supersede_it() {
     with_gate("superseded", false, |gate| {
         let retry = read(gate, None, RETRY, None, 400, false).unwrap();
-        let by: Vec<(u32, Vec<(String, u32)>)> = retry.superseded.iter().map(|s| (s.line, locs(&s.by))).collect();
+        let by: Vec<(u32, Vec<(String, u32)>)> = retry
+            .superseded
+            .iter()
+            .map(|s| (s.line, locs(&s.by)))
+            .collect();
         assert_eq!(by, [(10, vec![at(RETRY, 11)])]);
         let retry = read(gate, None, RETRY, None, 400, true).unwrap();
         let lines = retry.lines.as_ref().unwrap();
@@ -556,9 +689,18 @@ fn a_replaced_line_names_the_lines_that_supersede_it() {
         assert!(lines[1].superseded_by.is_empty());
         assert_eq!(lines[1].category, "supersedes", "the older name, answered");
         let window = read(gate, None, WINDOW, None, 400, false).unwrap();
-        let by: Vec<(u32, Vec<(String, u32)>)> = window.superseded.iter().map(|s| (s.line, locs(&s.by))).collect();
+        let by: Vec<(u32, Vec<(String, u32)>)> = window
+            .superseded
+            .iter()
+            .map(|s| (s.line, locs(&s.by)))
+            .collect();
         assert_eq!(by, [(12, vec![at(WINDOW, 14)])]);
-        assert!(read(gate, None, WINDOW, Some([13, 14]), 400, false).unwrap().superseded.is_empty());
+        assert!(
+            read(gate, None, WINDOW, Some([13, 14]), 400, false)
+                .unwrap()
+                .superseded
+                .is_empty()
+        );
         let hits = search(gate, &literal("retried five times")).unwrap();
         assert_eq!(places(&hits[..1]), [at(RETRY, 10)]);
         assert_eq!(locs(&hits[0].superseded_by), [at(RETRY, 11)]);
@@ -571,7 +713,11 @@ fn a_replaced_line_names_the_lines_that_supersede_it() {
                 ..LineFilter::default()
             };
             let page = observations(gate, None, None, &filter, 0, 100).unwrap();
-            let found: Vec<(String, u32)> = page.lines.iter().map(|l| (l.loc.note().to_string(), l.loc.first_line())).collect();
+            let found: Vec<(String, u32)> = page
+                .lines
+                .iter()
+                .map(|l| (l.loc.note().to_string(), l.loc.first_line()))
+                .collect();
             assert_eq!(found, [at(WINDOW, 14), at(RETRY, 11)], "{kind}");
             assert!(!page.more);
         }
@@ -579,14 +725,22 @@ fn a_replaced_line_names_the_lines_that_supersede_it() {
         let old = lines[0].loc.line_id().unwrap();
         let chain = supersession_chain(gate, None, RETRY, old).unwrap();
         assert_eq!(chain.newer.len(), 1);
-        assert_eq!((chain.newer[0].depth, chain.newer[0].line.first_line()), (1, 11));
+        assert_eq!(
+            (chain.newer[0].depth, chain.newer[0].line.first_line()),
+            (1, 11)
+        );
         assert!(chain.older.is_empty() && !chain.cut);
         let new = lines[1].loc.line_id().unwrap();
         let chain = supersession_chain(gate, None, "Retry policy", new).unwrap();
         assert!(chain.newer.is_empty());
         assert_eq!(chain.older.len(), 1);
         assert_eq!(chain.older[0].line.first_line(), 10);
-        assert_eq!(supersession_chain(gate, None, RETRY, "000000000000").unwrap_err().code(), "not_found");
+        assert_eq!(
+            supersession_chain(gate, None, RETRY, "000000000000")
+                .unwrap_err()
+                .code(),
+            "not_found"
+        );
     });
 }
 
@@ -596,7 +750,12 @@ fn filters_are_conditions_on_observation_lines() {
     with_gate("filters", false, |gate| {
         // By author id, by kind of author, by date, and what held on a day.
         let by = |filter: &LineFilter| -> Vec<(String, u32)> {
-            observations(gate, None, None, filter, 0, 1000).unwrap().lines.iter().map(|l| (l.loc.note().to_string(), l.loc.first_line())).collect()
+            observations(gate, None, None, filter, 0, 1000)
+                .unwrap()
+                .lines
+                .iter()
+                .map(|l| (l.loc.note().to_string(), l.loc.first_line()))
+                .collect()
         };
         let mut f = LineFilter::default();
         f.author = Some(AuthorFilter {
@@ -640,8 +799,16 @@ fn filters_are_conditions_on_observation_lines() {
         assert!(!hits.is_empty());
         assert!(hits.iter().all(|h| h.loc.line_id().is_some()));
         let groups = search_groups(gate, &words("refund"), "kind").unwrap();
-        assert!(groups.iter().any(|g| g.key.is_empty()), "hits that are no observation line");
-        assert_eq!(search_groups(gate, &words("refund"), "nope").unwrap_err().code(), "invalid_argument");
+        assert!(
+            groups.iter().any(|g| g.key.is_empty()),
+            "hits that are no observation line"
+        );
+        assert_eq!(
+            search_groups(gate, &words("refund"), "nope")
+                .unwrap_err()
+                .code(),
+            "invalid_argument"
+        );
     });
 }
 
@@ -669,7 +836,14 @@ fn edges(links: &[Link]) -> Vec<String> {
                 Some(n) => format!(" {n}"),
                 None => String::new(),
             };
-            format!("{} {}{name} {}:{} -> {}", l.depth, l.kind.as_str(), l.from.note(), l.from.first_line(), end(&l.to))
+            format!(
+                "{} {}{name} {}:{} -> {}",
+                l.depth,
+                l.kind.as_str(),
+                l.from.note(),
+                l.from.first_line(),
+                end(&l.to)
+            )
         })
         .collect()
 }
@@ -708,7 +882,11 @@ fn links_of_a_note_in_both_directions() {
         assert!(get(note(PLAN), false, false).is_empty());
         assert_eq!(get(note(PLAN), true, true).len(), 8);
         let whole = read(gate, None, WINDOW, None, 400, true).unwrap();
-        let decision = whole.lines.as_ref().unwrap()[0].loc.line_id().unwrap().to_string();
+        let decision = whole.lines.as_ref().unwrap()[0]
+            .loc
+            .line_id()
+            .unwrap()
+            .to_string();
         let line = LinkSubject::Note {
             vault: None,
             note: WINDOW.to_string(),
@@ -722,15 +900,23 @@ fn links_of_a_note_in_both_directions() {
                 format!("1 relation src {WINDOW}:12 -> {SYNC}"),
             ]
         );
-        assert_eq!(edges(&get(line, false, true)), [format!("1 relation supersedes {WINDOW}:14 -> {WINDOW}:12")]);
+        assert_eq!(
+            edges(&get(line, false, true)),
+            [format!("1 relation supersedes {WINDOW}:14 -> {WINDOW}:12")]
+        );
         let out = get(note(WINDOW), true, false);
         let anchor = out.iter().find(|l| l.kind == LinkKind::Anchor).unwrap();
         assert_eq!(
             edges(std::slice::from_ref(anchor)),
-            [format!("1 anchor {WINDOW}:13 -> {PAYMENTS}/src/refund.rs#RefundService.check_window")]
+            [format!(
+                "1 anchor {WINDOW}:13 -> {PAYMENTS}/src/refund.rs#RefundService.check_window"
+            )]
         );
         let written = anchor.anchor.as_ref().unwrap();
-        assert_eq!(written.anchor, format!("code://{PAYMENTS}/src/refund.rs#RefundService.check_window@{COMMIT}"));
+        assert_eq!(
+            written.anchor,
+            format!("code://{PAYMENTS}/src/refund.rs#RefundService.check_window@{COMMIT}")
+        );
         assert_eq!(written.line, 13);
         match &anchor.to {
             LinkEnd::Code(code) => assert_eq!(code.commit, COMMIT),
@@ -738,15 +924,28 @@ fn links_of_a_note_in_both_directions() {
         }
         assert!(anchor.text.is_none(), "concise");
         let detailed = links(gate, &note(PLAN), true, false, true).unwrap();
-        assert!(detailed.iter().all(|l| l.text.as_deref().is_some_and(|t| t.starts_with("- "))));
-        assert_eq!(detailed[3].text.as_deref(), Some("- follows [[Ledger Migration]]"));
+        assert!(
+            detailed
+                .iter()
+                .all(|l| l.text.as_deref().is_some_and(|t| t.starts_with("- ")))
+        );
+        assert_eq!(
+            detailed[3].text.as_deref(),
+            Some("- follows [[Ledger Migration]]")
+        );
         assert_eq!(
             edges(&get(note(PRIYA), true, false)),
-            [format!("1 relation src {PRIYA}:4 -> {SYNC}"), format!("1 relation works_on {PRIYA}:7 -> {MIGRATION}")]
+            [
+                format!("1 relation src {PRIYA}:4 -> {SYNC}"),
+                format!("1 relation works_on {PRIYA}:7 -> {MIGRATION}")
+            ]
         );
         assert_eq!(
             edges(&get(note(THREAD), false, true)),
-            [format!("1 relation src {MIGRATION}:13 -> {THREAD}"), format!("1 relation src {REVIEW}:13 -> {THREAD}")]
+            [
+                format!("1 relation src {MIGRATION}:13 -> {THREAD}"),
+                format!("1 relation src {REVIEW}:13 -> {THREAD}")
+            ]
         );
         for subject in [
             note("No such note"),
@@ -756,7 +955,10 @@ fn links_of_a_note_in_both_directions() {
                 line_id: Some("000000000000".to_string()),
             },
         ] {
-            assert_eq!(links(gate, &subject, true, true, false).unwrap_err().code(), "not_found");
+            assert_eq!(
+                links(gate, &subject, true, true, false).unwrap_err().code(),
+                "not_found"
+            );
         }
         // Into code, a walk, and groups.
         let code = LinkSubject::Code {
@@ -765,7 +967,10 @@ fn links_of_a_note_in_both_directions() {
             symbol: None,
         };
         let into = links(gate, &code, true, true, false).unwrap();
-        assert!(into.iter().any(|l| l.kind == LinkKind::Anchor) && into.iter().any(|l| l.kind == LinkKind::Evidence));
+        assert!(
+            into.iter().any(|l| l.kind == LinkKind::Anchor)
+                && into.iter().any(|l| l.kind == LinkKind::Evidence)
+        );
         assert!(links(gate, &code, true, false, false).unwrap().is_empty());
         let walk = links_walk(gate, &note(PLAN), true, true, &[], 3, false).unwrap();
         assert!(walk.len() > 8);
@@ -774,7 +979,10 @@ fn links_of_a_note_in_both_directions() {
         let by_kind = link_groups(gate, &walk, "kind").unwrap();
         let total: u64 = by_kind.iter().map(|g| g.count).sum();
         assert_eq!(total, walk.len() as u64);
-        assert_eq!(link_groups(gate, &walk, "drift").unwrap_err().code(), "not_indexed");
+        assert_eq!(
+            link_groups(gate, &walk, "drift").unwrap_err().code(),
+            "not_indexed"
+        );
     });
 }
 
@@ -783,35 +991,67 @@ fn links_of_a_note_in_both_directions() {
 fn a_title_that_names_several_notes_is_ambiguous() {
     let config = fixture_config();
     let mut world = fixture_world(&config, "ambiguous");
-    world.set_note(VAULT, "a/one.md", b"---\ntitle: Twin\n---\n".to_vec()).unwrap();
-    world.set_note(VAULT, "b/two.md", b"# Twin\n".to_vec()).unwrap();
-    world.set_note("org", "decisions/refund-window.md", b"# Refund window\n".to_vec()).unwrap();
+    world
+        .set_note(VAULT, "a/one.md", b"---\ntitle: Twin\n---\n".to_vec())
+        .unwrap();
+    world
+        .set_note(VAULT, "b/two.md", b"# Twin\n".to_vec())
+        .unwrap();
+    world
+        .set_note(
+            "org",
+            "decisions/refund-window.md",
+            b"# Refund window\n".to_vec(),
+        )
+        .unwrap();
     let index = world.index().unwrap();
     let docs = world.documents();
     let snapshot = Snapshot::bind(index, &docs, &config.repo_id_refs());
     let reach = alex(&config);
     let gate = Gate::new(&snapshot, &reach);
     match read(&gate, None, "Twin", None, 10, false).unwrap_err() {
-        Error::Ambiguous { message, candidates } => {
+        Error::Ambiguous {
+            message,
+            candidates,
+        } => {
             assert_eq!(message, "2 notes have the title \"Twin\"");
             let notes: Vec<&str> = candidates.iter().map(|c| c.note()).collect();
             assert_eq!(notes, ["a/one.md", "b/two.md"]);
         }
         other => panic!("{other:?}"),
     }
-    assert_eq!(read(&gate, None, "a/one.md", None, 10, false).unwrap().loc.note(), "a/one.md");
+    assert_eq!(
+        read(&gate, None, "a/one.md", None, 10, false)
+            .unwrap()
+            .loc
+            .note(),
+        "a/one.md"
+    );
     match read(&gate, None, WINDOW, None, 10, false).unwrap_err() {
-        Error::Ambiguous { message, candidates } => {
-            assert_eq!(message, format!("2 vaults hold a note named {WINDOW:?}: give vault to choose one"));
+        Error::Ambiguous {
+            message,
+            candidates,
+        } => {
+            assert_eq!(
+                message,
+                format!("2 vaults hold a note named {WINDOW:?}: give vault to choose one")
+            );
             let vaults: Vec<&str> = candidates.iter().map(|c| c.vault()).collect();
             assert_eq!(vaults, ["org", VAULT]);
         }
         other => panic!("{other:?}"),
     }
-    assert_eq!(read(&gate, Some("org"), WINDOW, None, 10, false).unwrap().text, "# Refund window\n");
+    assert_eq!(
+        read(&gate, Some("org"), WINDOW, None, 10, false)
+            .unwrap()
+            .text,
+        "# Refund window\n"
+    );
     let missing = read(&gate, Some("team/ghost"), WINDOW, None, 10, false).unwrap_err();
     assert_eq!(
         missing.message(),
-        format!("no note in vault team/ghost has the path or the title {WINDOW:?} (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)")
+        format!(
+            "no note in vault team/ghost has the path or the title {WINDOW:?} (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)"
+        )
     );
 }

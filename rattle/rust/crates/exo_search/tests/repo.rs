@@ -21,7 +21,11 @@ use exo_search::{
 
 /// A pattern of the search language (as `src/testkit.rs` builds one for the unit tests).
 fn pattern(query: &str, mode: SearchMode, case_sensitive: bool) -> Pattern {
-    Pattern { query: query.to_string(), mode, case_sensitive }
+    Pattern {
+        query: query.to_string(),
+        mode,
+        case_sensitive,
+    }
 }
 
 /// The repository root: four directories above this crate (`rattle/rust/crates/exo_search`).
@@ -74,7 +78,11 @@ fn scan(files: &[(String, String)], p: &Pattern) -> Vec<(String, u32)> {
     let regexes: Vec<Regex> = expressions
         .iter()
         .map(|e| {
-            let source = if e.literal { escape(&e.text) } else { e.text.clone() };
+            let source = if e.literal {
+                escape(&e.text)
+            } else {
+                e.text.clone()
+            };
             Regex::with_config(&source, &engine_config(p.case_sensitive)).unwrap()
         })
         .collect();
@@ -86,7 +94,11 @@ fn scan(files: &[(String, String)], p: &Pattern) -> Vec<(String, u32)> {
         for (index, line) in text.lines().enumerate() {
             let mut any = false;
             for (i, e) in expressions.iter().enumerate() {
-                let is_match = if plain { line.contains(e.text.as_str()) } else { regexes[i].is_match_with(&mut scratch, line) };
+                let is_match = if plain {
+                    line.contains(e.text.as_str())
+                } else {
+                    regexes[i].is_match_with(&mut scratch, line)
+                };
                 if is_match {
                     seen[i] = true;
                     any = true;
@@ -112,12 +124,26 @@ fn this_repository_at_head() {
         return;
     };
     let inputs = &opened.index.inputs;
-    let text_contents = inputs.metas.iter().filter(|m| m.class == TextClass::Text).count();
+    let text_contents = inputs
+        .metas
+        .iter()
+        .filter(|m| m.class == TextClass::Text)
+        .count();
     assert!(inputs.files.len() >= text_contents && text_contents > 0);
-    assert_eq!(opened.built.added as usize + opened.built.failed.len(), text_contents);
+    assert_eq!(
+        opened.built.added as usize + opened.built.failed.len(),
+        text_contents
+    );
     assert!(opened.built.failed.is_empty(), "{:?}", opened.built.failed);
-    assert_eq!(opened.built.not_text as usize, inputs.oids.len() - text_contents);
-    assert_eq!(opened.index.text.docs().len(), text_contents, "one document per distinct text content");
+    assert_eq!(
+        opened.built.not_text as usize,
+        inputs.oids.len() - text_contents
+    );
+    assert_eq!(
+        opened.index.text.docs().len(),
+        text_contents,
+        "one document per distinct text content"
+    );
     assert!(opened.index.graph.is_some());
 
     // The index against a scan of every text file. Case-sensitive literals and words
@@ -147,33 +173,52 @@ fn this_repository_at_head() {
     let some_glob = "src/text";
     let some_files = text_files(&mut opened, Some(some_glob));
     let mut checked = 0;
-    let mut check = |opened: &mut RepoSearch, p: Pattern, path: Option<&str>, files: &[(String, String)]| {
-        let want = scan(files, &p);
-        let query = CodeQuery { pattern: p.clone(), path: path.map(String::from), ..CodeQuery::default() };
-        for fast in [true, false] {
-            // The VM over every file of the commit takes a debug build seconds per
-            // query; without the index to narrow it, it is tried on the part only.
-            if !fast && path.is_none() && exo_text::plan::plan(&p).is_all() {
-                continue;
+    let mut check =
+        |opened: &mut RepoSearch, p: Pattern, path: Option<&str>, files: &[(String, String)]| {
+            let want = scan(files, &p);
+            let query = CodeQuery {
+                pattern: p.clone(),
+                path: path.map(String::from),
+                ..CodeQuery::default()
+            };
+            for fast in [true, false] {
+                // The VM over every file of the commit takes a debug build seconds per
+                // query; without the index to narrow it, it is tried on the part only.
+                if !fast && path.is_none() && exo_text::plan::plan(&p).is_all() {
+                    continue;
+                }
+                let matcher = Matcher::with_options(&p, fast).unwrap();
+                let found =
+                    collect(&mut opened.index, &mut opened.source, &query, &matcher).unwrap();
+                let got: Vec<(String, u32)> = found
+                    .search
+                    .files
+                    .iter()
+                    .flat_map(|f| f.lines.iter().map(|l| (f.path.clone(), l.line)))
+                    .collect();
+                assert_eq!(got.len(), want.len(), "{p:?} in {path:?}, fast path {fast}");
+                assert!(got == want, "{p:?} in {path:?}, fast path {fast}");
+                assert_eq!(
+                    found.stats.fallback,
+                    exo_text::plan::plan(&p).is_all(),
+                    "{p:?}"
+                );
+                if !found.stats.fallback {
+                    assert!(found.stats.verified as usize <= files.len());
+                }
             }
-            let matcher = Matcher::with_options(&p, fast).unwrap();
-            let found = collect(&mut opened.index, &mut opened.source, &query, &matcher).unwrap();
-            let got: Vec<(String, u32)> =
-                found.search.files.iter().flat_map(|f| f.lines.iter().map(|l| (f.path.clone(), l.line))).collect();
-            assert_eq!(got.len(), want.len(), "{p:?} in {path:?}, fast path {fast}");
-            assert!(got == want, "{p:?} in {path:?}, fast path {fast}");
-            assert_eq!(found.stats.fallback, exo_text::plan::plan(&p).is_all(), "{p:?}");
-            if !found.stats.fallback {
-                assert!(found.stats.verified as usize <= files.len());
-            }
-        }
-        checked += want.len();
-    };
+            checked += want.len();
+        };
     for (query, mode) in whole {
         check(&mut opened, pattern(query, *mode, true), None, &all_files);
     }
     for (query, mode, case_sensitive) in part {
-        check(&mut opened, pattern(query, *mode, *case_sensitive), Some(some_glob), &some_files);
+        check(
+            &mut opened,
+            pattern(query, *mode, *case_sensitive),
+            Some(some_glob),
+            &some_files,
+        );
     }
     assert!(checked > 1000, "{checked}");
 
@@ -198,26 +243,39 @@ fn this_repository_at_head() {
     }
     for w in served.windows(2) {
         assert!(
-            w[0].score > w[1].score || (w[0].score == w[1].score && (&w[0].path, w[0].line) < (&w[1].path, w[1].line)),
+            w[0].score > w[1].score
+                || (w[0].score == w[1].score && (&w[0].path, w[0].line) < (&w[1].path, w[1].line)),
             "{:?} before {:?}",
             w[0],
             w[1]
         );
     }
-    let by_path: std::collections::BTreeMap<&str, &str> = all_files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+    let by_path: std::collections::BTreeMap<&str, &str> = all_files
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
     for hit in &served {
         assert!(hit.path.ends_with(".rs"), "{}", hit.path);
         assert_eq!(hit.commit, opened.index.commit);
-        let line = by_path[hit.path.as_str()].lines().nth(hit.line as usize - 1).unwrap();
+        let line = by_path[hit.path.as_str()]
+            .lines()
+            .nth(hit.line as usize - 1)
+            .unwrap();
         assert_eq!(hit.text.as_deref(), Some(line), "{}:{}", hit.path, hit.line);
         let lower = line.to_lowercase();
-        assert!(lower.contains("search") || lower.contains("index"), "{line:?}");
+        assert!(
+            lower.contains("search") || lower.contains("index"),
+            "{line:?}"
+        );
         assert!(hit.refs.is_none() || hit.symbol.is_some());
     }
     // While the Rust reference is in the tree: its fold is found, defined and used. In
     // `src` it is the best hit; in the whole repository only the port's copy of it can
     // come before it (a shorter file with more matching lines).
-    let (reference, port) = ("src/text/fold.rs", "rattle/rust/crates/exo_text/src/fold.rs");
+    let (reference, port) = (
+        "src/text/fold.rs",
+        "rattle/rust/crates/exo_text/src/fold.rs",
+    );
     if by_path.contains_key(reference) {
         let signature = "pub fn fold_char(c: char) -> char";
         let mut request = Request::new(pattern("fold_char", SearchMode::Literal, true));
@@ -229,13 +287,25 @@ fn this_repository_at_head() {
             let at = hits.iter().position(|hit| hit.path == reference);
             let at = at.expect("the reference's fold on the first page");
             let before: Vec<&str> = hits[..at].iter().map(|hit| hit.path.as_str()).collect();
-            assert!(before.is_empty() || (path.is_none() && before == [port]), "{before:?} in {path:?}");
+            assert!(
+                before.is_empty() || (path.is_none() && before == [port]),
+                "{before:?} in {path:?}"
+            );
             assert_eq!(hits[0].score, 1.0);
-            assert!(hits.windows(2).all(|w| w[0].score >= w[1].score), "{hits:?}");
+            assert!(
+                hits.windows(2).all(|w| w[0].score >= w[1].score),
+                "{hits:?}"
+            );
             for hit in &hits[..=at] {
-                let line = by_path[hit.path.as_str()].lines().nth(hit.line as usize - 1).unwrap();
+                let line = by_path[hit.path.as_str()]
+                    .lines()
+                    .nth(hit.line as usize - 1)
+                    .unwrap();
                 assert!(line.starts_with(signature), "{hit:?}");
-                assert_eq!((hit.symbol.as_deref(), hit.signature.as_deref()), (Some("fold_char"), Some(signature)));
+                assert_eq!(
+                    (hit.symbol.as_deref(), hit.signature.as_deref()),
+                    (Some("fold_char"), Some(signature))
+                );
                 assert!(hit.refs.unwrap_or(0) > 0 && hit.tier.is_some(), "{hit:?}");
             }
         }

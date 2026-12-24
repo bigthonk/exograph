@@ -13,7 +13,7 @@
 //! opening tag (`<Name`, or `<` for a fragment), a string token for each quoted
 //! attribute value, and nothing for its text.
 
-use crate::brace::{block_comment, line_comment, pair_brackets, Kind, Lexed};
+use crate::brace::{Kind, Lexed, block_comment, line_comment, pair_brackets};
 use crate::text::{at, is_name_byte, is_name_start};
 
 pub(crate) struct JsLexed {
@@ -136,7 +136,11 @@ pub(crate) fn expects_value(word: &[u8]) -> bool {
 
 impl<'a> Lexer<'a> {
     fn push(&mut self, kind: Kind, start: usize, end: usize) {
-        let end = if end > self.src.len() { self.src.len() } else { end };
+        let end = if end > self.src.len() {
+            self.src.len()
+        } else {
+            end
+        };
         self.out.push(kind, start, end, self.nl);
         self.nl = false;
         self.line_start = false;
@@ -368,7 +372,11 @@ impl<'a> Lexer<'a> {
         if at(src, p) != b'(' {
             return false;
         }
-        let stop = if src.len() - p > 400 { p + 400 } else { src.len() };
+        let stop = if src.len() - p > 400 {
+            p + 400
+        } else {
+            src.len()
+        };
         let mut depth = 0u32;
         while p < stop {
             match src[p] {
@@ -401,7 +409,11 @@ impl<'a> Lexer<'a> {
         if at(src, p) != b':' {
             return false;
         }
-        let stop = if src.len() - p > 4000 { p + 4000 } else { src.len() };
+        let stop = if src.len() - p > 4000 {
+            p + 4000
+        } else {
+            src.len()
+        };
         while p + 1 < stop {
             if src[p] == b'<' && src[p + 1] == b'/' {
                 let name = match src.get(p + 2..p + 2 + word.len()) {
@@ -437,7 +449,11 @@ impl<'a> Lexer<'a> {
     /// them that type arguments cannot hold.
     fn closes_angles(&self, i: usize) -> bool {
         let src = self.src;
-        let stop = if src.len() - i > 2000 { i + 2000 } else { src.len() };
+        let stop = if src.len() - i > 2000 {
+            i + 2000
+        } else {
+            src.len()
+        };
         let mut depth = 0u32;
         let mut p = i;
         while p < stop {

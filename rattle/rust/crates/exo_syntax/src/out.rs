@@ -361,7 +361,13 @@ impl<'a> Out<'a> {
     /// Adds a provided route found in an annotation or a registration call: `path` is
     /// the literal's text, `start` where the literal starts. Nothing when the path
     /// normalises to nothing or is too long. The scanner adds the `route` reference.
-    pub fn add_route(&mut self, path: &[u8], method: Option<&'static str>, start: u32, handler: Handler<'_>) {
+    pub fn add_route(
+        &mut self,
+        path: &[u8],
+        method: Option<&'static str>,
+        start: u32,
+        handler: Handler<'_>,
+    ) {
         let Some(name) = normalize_route(path) else {
             return;
         };
@@ -411,7 +417,11 @@ impl<'a> Out<'a> {
     pub fn see_comment(&self, run: &mut Option<DocRun>, comment: &Comment) {
         // A byte order mark is not blank to the reference: the comment after it does
         // not start its line.
-        let after_mark = comment.start == 3 && self.src.len() >= 3 && self.src[0] == 0xEF && self.src[1] == 0xBB && self.src[2] == 0xBF;
+        let after_mark = comment.start == 3
+            && self.src.len() >= 3
+            && self.src[0] == 0xEF
+            && self.src[1] == 0xBB
+            && self.src[2] == 0xBF;
         if comment.inner || !comment.line_start || after_mark {
             *run = None;
             return;

@@ -32,21 +32,38 @@ fn said(word: &str) -> String {
 /// the modification time back.
 fn edit(path: &Path, text: &str, replace: bool) {
     let before = std::fs::metadata(path).unwrap();
-    let written = if replace { path.with_extension("new") } else { path.to_path_buf() };
+    let written = if replace {
+        path.with_extension("new")
+    } else {
+        path.to_path_buf()
+    };
     std::fs::write(&written, text).unwrap();
-    std::fs::File::options().write(true).open(&written).unwrap().set_modified(before.modified().unwrap()).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&written)
+        .unwrap()
+        .set_modified(before.modified().unwrap())
+        .unwrap();
     if replace {
         std::fs::rename(&written, path).unwrap();
     }
     let after = std::fs::metadata(path).unwrap();
-    assert_eq!((after.len(), after.modified().unwrap()), (before.len(), before.modified().unwrap()));
+    assert_eq!(
+        (after.len(), after.modified().unwrap()),
+        (before.len(), before.modified().unwrap())
+    );
 }
 
 /// Puts a file's time an hour ahead of the clock: its stamp is not settled then however
 /// long the test takes.
 fn ahead(path: &Path) {
     let time = std::time::SystemTime::now() + Duration::from_secs(3600);
-    std::fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
 }
 
 fn answer(tools: &mut Tools, root: &TestRoot) -> String {
@@ -63,13 +80,26 @@ fn refreshed(notes: &mut NotesState, root: &TestRoot, config: &Config) -> (bool,
         // The key of the same index with no text bound: the note is not left out.
         notes.snapshot(&[], &[]).unwrap().words_key()
     });
-    (notes.from_disk, String::from_utf8(docs[0].2.to_vec()).unwrap())
+    (
+        notes.from_disk,
+        String::from_utf8(docs[0].2.to_vec()).unwrap(),
+    )
 }
 
 fn indexer(root: &TestRoot, config: &Config) -> Indexer<FakeRemote> {
     let lease = store::Lease::try_acquire(&root.dir).unwrap();
-    let remote = FakeRemote { answer: Ok(None), asked: Vec::new() };
-    let mut indexer = Indexer::new(&root.dir, config, std::sync::Arc::new(Background::default()), lease, remote, quiet);
+    let remote = FakeRemote {
+        answer: Ok(None),
+        asked: Vec::new(),
+    };
+    let mut indexer = Indexer::new(
+        &root.dir,
+        config,
+        std::sync::Arc::new(Background::default()),
+        lease,
+        remote,
+        quiet,
+    );
     indexer.tick();
     indexer
 }
@@ -103,13 +133,23 @@ fn an_edit_that_keeps_length_and_time_is_seen_and_an_old_vault_is_not_read_again
         assert!(refreshed(&mut notes, &root, &config).0);
         indexer.tick();
         let (reread, by_indexer) = (notes.reread(), indexer.reread());
-        let index = std::fs::metadata(store::vault_index_path(&root.dir)).unwrap().modified().unwrap();
+        let index = std::fs::metadata(store::vault_index_path(&root.dir))
+            .unwrap()
+            .modified()
+            .unwrap();
         for _ in 0..3 {
             assert!(refreshed(&mut notes, &root, &config).0);
             indexer.tick();
         }
-        assert_eq!((notes.reread(), indexer.reread()), (reread, by_indexer), "read again");
-        let after = std::fs::metadata(store::vault_index_path(&root.dir)).unwrap().modified().unwrap();
+        assert_eq!(
+            (notes.reread(), indexer.reread()),
+            (reread, by_indexer),
+            "read again"
+        );
+        let after = std::fs::metadata(store::vault_index_path(&root.dir))
+            .unwrap()
+            .modified()
+            .unwrap();
         assert_eq!(after, index, "indexed again");
 
         edit(&ledger(&root), &said(word), replace);
@@ -117,7 +157,10 @@ fn an_edit_that_keeps_length_and_time_is_seen_and_an_old_vault_is_not_read_again
         // that starts after.
         assert!(answer(&mut tools, &root).contains(word));
         assert_eq!(refreshed(&mut notes, &root, &config), (false, said(word)));
-        assert_eq!(refreshed(&mut NotesState::new(), &root, &config), (false, said(word)));
+        assert_eq!(
+            refreshed(&mut NotesState::new(), &root, &config),
+            (false, said(word))
+        );
         assert!(answer(&mut Tools::new(), &root).contains(word));
         indexer.tick();
         notes = NotesState::new();
@@ -156,11 +199,26 @@ fn a_second_write_in_the_same_tick_is_seen() {
         forge(&root, &before);
         indexer.take_stamp();
         let forged = std::fs::read(store::vault_stamp_path(&root.dir)).unwrap();
-        assert!(!refreshed(&mut notes, &root, &config).0, "{}", path.display());
-        assert!(!refreshed(&mut NotesState::new(), &root, &config).0, "{}", path.display());
+        assert!(
+            !refreshed(&mut notes, &root, &config).0,
+            "{}",
+            path.display()
+        );
+        assert!(
+            !refreshed(&mut NotesState::new(), &root, &config).0,
+            "{}",
+            path.display()
+        );
         indexer.tick();
-        assert_ne!(std::fs::read(store::vault_stamp_path(&root.dir)).unwrap(), forged);
-        assert!(refreshed(&mut NotesState::new(), &root, &config).0, "{}", path.display());
+        assert_ne!(
+            std::fs::read(store::vault_stamp_path(&root.dir)).unwrap(),
+            forged
+        );
+        assert!(
+            refreshed(&mut NotesState::new(), &root, &config).0,
+            "{}",
+            path.display()
+        );
     }
     assert!(answer(&mut Tools::new(), &root).contains("write-once."));
 }
@@ -188,9 +246,17 @@ fn a_server_that_starts_leaves_no_note_out_whatever_the_stamp_says() {
     let index = std::fs::read(store::vault_index_path(&root.dir)).unwrap();
     let found = look(&root.dir);
     let stored = Files::found(&root.dir, &look(&root.dir)).stored_with(&index);
-    assert!(Stored::parse(&stored, &found).unwrap().files.are_unchanged(&root.dir, &found));
+    assert!(
+        Stored::parse(&stored, &found)
+            .unwrap()
+            .files
+            .are_unchanged(&root.dir, &found)
+    );
     std::fs::write(store::vault_stamp_path(&root.dir), stored).unwrap();
-    assert_eq!(refreshed(&mut NotesState::new(), &root, &config), (false, said("write-once.")));
+    assert_eq!(
+        refreshed(&mut NotesState::new(), &root, &config),
+        (false, said("write-once."))
+    );
     assert!(answer(&mut Tools::new(), &root).contains("write-once."));
 }
 
@@ -227,7 +293,11 @@ fn only_files_the_index_is_made_from_are_read_for_a_digest() {
     ahead(&ledger(&root));
     let raw = std::ffi::OsStr::from_bytes(b"\xff.md");
     std::fs::write(vault.join(raw), "no").unwrap();
-    std::fs::set_permissions(vault.join("closed.md"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::fs::set_permissions(
+        vault.join("closed.md"),
+        std::fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
     let big = std::fs::File::create(vault.join("big.md")).unwrap();
     big.set_len(exo_notes::build::MAX_NOTE_BYTES + 1).unwrap();
     std::os::unix::fs::symlink("closed.md", vault.join("link.md")).unwrap();
@@ -254,7 +324,12 @@ fn only_files_the_index_is_made_from_are_read_for_a_digest() {
     assert_eq!(digests, expected);
 
     // Each digest is of a file the index is made from, once, and none is missing.
-    let first = stored.lines().find(|line| line.starts_with("read ")).unwrap().to_string() + "\n";
+    let first = stored
+        .lines()
+        .find(|line| line.starts_with("read "))
+        .unwrap()
+        .to_string()
+        + "\n";
     let found = look(&root.dir);
     let probe = exo_hash::hex_encode(b"probe");
     let png = exo_hash::hex_encode(b"picture.png");
@@ -272,7 +347,11 @@ fn only_files_the_index_is_made_from_are_read_for_a_digest() {
 
     // Cut short or misshapen, it is of no index.
     let files = vault_stamp(&root.dir);
-    for bad in [format!("{files}read x"), format!("{files}read x y\n"), stored.replacen("read ", "reed ", 1)] {
+    for bad in [
+        format!("{files}read x"),
+        format!("{files}read x y\n"),
+        stored.replacen("read ", "reed ", 1),
+    ] {
         assert_eq!(stored_len(&bad, &files), None);
     }
 }
@@ -284,7 +363,11 @@ fn the_digest_of_a_note_is_of_the_bytes_that_were_indexed() {
     let (root, config) = synced("put-back");
     let read = |files: &Files| {
         let stored = files.stored_with(b"index");
-        let line = stored.lines().find(|line| line.starts_with("read ")).unwrap().to_string();
+        let line = stored
+            .lines()
+            .find(|line| line.starts_with("read "))
+            .unwrap()
+            .to_string();
         line.split(' ').nth(1).unwrap().to_string()
     };
     ahead(&ledger(&root));
@@ -295,7 +378,10 @@ fn the_digest_of_a_note_is_of_the_bytes_that_were_indexed() {
     let loaded = load(&root.dir, &config).unwrap();
     edit(&ledger(&root), NOTE, false);
     files.take_notes(&root.dir, &found, &loaded.index);
-    assert_eq!(read(&files), exo_hash::sha256_hex(said("write-once.").as_bytes()));
+    assert_eq!(
+        read(&files),
+        exo_hash::sha256_hex(said("write-once.").as_bytes())
+    );
 }
 
 /// The same for a note that was gone while the vault was indexed, and for one that was
@@ -310,7 +396,11 @@ fn an_index_with_a_note_too_many_or_too_few_is_of_no_files() {
     let cases = [
         (&(|| ()) as &dyn Fn(), &(|| ()) as &dyn Fn(), true),
         (&gone, &back, false),
-        (&|| std::fs::write(&other, "other").unwrap(), &|| std::fs::remove_file(&other).unwrap(), false),
+        (
+            &|| std::fs::write(&other, "other").unwrap(),
+            &|| std::fs::remove_file(&other).unwrap(),
+            false,
+        ),
     ];
     // The ledger's times are old for the first three, and lie ahead for the others.
     for (at, (during, after, whole)) in cases.iter().chain(&cases).enumerate() {
@@ -321,14 +411,22 @@ fn an_index_with_a_note_too_many_or_too_few_is_of_no_files() {
             ahead(&ledger(&root));
         }
         let found = look(&root.dir);
-        assert_eq!(Files::found(&root.dir, &found).stored_with(b"index").contains("read "), at >= 3);
+        assert_eq!(
+            Files::found(&root.dir, &found)
+                .stored_with(b"index")
+                .contains("read "),
+            at >= 3
+        );
         let mut files = Files::found(&root.dir, &found);
         during();
         let loaded = load(&root.dir, &config).unwrap();
         after();
         files.take_notes(&root.dir, &found, &loaded.index);
         assert_eq!(files.are_unchanged(&root.dir, &found), whole);
-        assert_eq!(Stored::parse(&files.stored_with(b"index"), &found).is_some(), whole);
+        assert_eq!(
+            Stored::parse(&files.stored_with(b"index"), &found).is_some(),
+            whole
+        );
     }
 }
 
@@ -354,18 +452,27 @@ fn only_a_note_that_was_closed_all_along_is_left_out() {
         if !closed_before {
             mode(0o644);
         }
-        assert_eq!(files.are_unchanged(&root.dir, &found), closed_before || is_open);
+        assert_eq!(
+            files.are_unchanged(&root.dir, &found),
+            closed_before || is_open
+        );
     }
 
     // An old note whose folder was closed for less than a tick, or that was gone as long.
-    let file = std::fs::File::options().write(true).open(ledger(&root)).unwrap();
-    file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000)).unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(ledger(&root))
+        .unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000))
+        .unwrap();
     std::thread::sleep(Duration::from_millis(4100));
     let found = look(&root.dir);
     let folder = ledger(&root).parent().unwrap().to_path_buf();
     let aside = root.dir.join("aside.md");
     for is_gone in [false, true] {
-        let mode = |mode: u32| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        let mode = |mode: u32| {
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
         let mut files = Files::found(&root.dir, &found);
         if is_gone {
             std::fs::rename(ledger(&root), &aside).unwrap();
@@ -421,7 +528,12 @@ fn a_file_that_cannot_be_read_is_not_an_unchanged_one() {
     let stored = files.stored_with(b"index");
     assert!(stored.contains("read ? "));
     assert!(!files.are_unchanged(&root.dir, &found));
-    assert!(!Stored::parse(&stored, &found).unwrap().files.are_unchanged(&root.dir, &found));
+    assert!(
+        !Stored::parse(&stored, &found)
+            .unwrap()
+            .files
+            .are_unchanged(&root.dir, &found)
+    );
 }
 
 /// A file that grew since the look is read no further than it takes to tell.
@@ -430,7 +542,10 @@ fn a_file_that_grew_is_not_read_to_its_end() {
     let (root, _) = synced("grown");
     ahead(&ledger(&root));
     let found = look(&root.dir);
-    let file = std::fs::File::options().write(true).open(ledger(&root)).unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(ledger(&root))
+        .unwrap();
     file.set_len(1 << 40).unwrap();
     let grown = Files::found(&root.dir, &found).stored_with(b"index");
     assert!(!grown.contains(&exo_hash::sha256_hex(NOTE.as_bytes())));
@@ -472,6 +587,14 @@ fn a_view_is_opened_anew_when_the_state_kept_its_length_and_time() {
     assert!(state.counts.blobs < 9);
     state.counts.blobs += 1;
     store::write_state(&root.dir, TINY, &state).unwrap();
-    std::fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
-    assert_eq!(views.repo(&root.dir, &config, TINY).unwrap().counts.blobs, was.blobs + 1);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    assert_eq!(
+        views.repo(&root.dir, &config, TINY).unwrap().counts.blobs,
+        was.blobs + 1
+    );
 }

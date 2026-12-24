@@ -53,7 +53,10 @@ pub fn listing_of(tree: &TreeListing) -> Listing {
             continue;
         }
         match core::str::from_utf8(&entry.path) {
-            Ok(path) => out.files.push(Listed { path: String::from(path), oid: entry.oid }),
+            Ok(path) => out.files.push(Listed {
+                path: String::from(path),
+                oid: entry.oid,
+            }),
             Err(_) => out.skipped_non_utf8 += 1,
         }
     }

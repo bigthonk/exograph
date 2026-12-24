@@ -106,16 +106,31 @@ fn extensions_name_the_ten_grammars() {
 
 #[test]
 fn a_shebang_decides_only_without_an_extension() {
-    assert_eq!(detect_lang("bin/run", b"#!/usr/bin/env python3\nprint(1)\n"), lang("python"));
-    assert_eq!(detect_lang("bin/run", b"#!/usr/bin/python3.12\n"), lang("python"));
+    assert_eq!(
+        detect_lang("bin/run", b"#!/usr/bin/env python3\nprint(1)\n"),
+        lang("python")
+    );
+    assert_eq!(
+        detect_lang("bin/run", b"#!/usr/bin/python3.12\n"),
+        lang("python")
+    );
     assert_eq!(
         detect_lang("bin/cli", b"#!/usr/bin/env -S node --no-warnings\n"),
         lang("javascript")
     );
-    assert_eq!(detect_lang("bin/cli", b"#!/usr/bin/env A=1 B=2 pypy3\n"), lang("python"));
+    assert_eq!(
+        detect_lang("bin/cli", b"#!/usr/bin/env A=1 B=2 pypy3\n"),
+        lang("python")
+    );
     assert_eq!(detect_lang("bin/tool", b"#!/usr/bin/ruby\n"), lang("ruby"));
-    assert_eq!(detect_lang("bin/tool", b"#! \t /usr/bin/ruby3.3 -w"), lang("ruby"));
-    assert_eq!(detect_lang("bin/tool", b"#!\xc2\xa0/usr/bin/nodejs\n"), lang("javascript"));
+    assert_eq!(
+        detect_lang("bin/tool", b"#! \t /usr/bin/ruby3.3 -w"),
+        lang("ruby")
+    );
+    assert_eq!(
+        detect_lang("bin/tool", b"#!\xc2\xa0/usr/bin/nodejs\n"),
+        lang("javascript")
+    );
     assert_eq!(detect_lang("bin/dev", b"#!/bin/sh\nexec node x\n"), None);
     assert_eq!(detect_lang("bin/dev.sh", b"#!/usr/bin/env python\n"), None);
     assert_eq!(detect_lang("notes.txt", b"#!/usr/bin/env python\n"), None);
@@ -136,21 +151,30 @@ fn a_shebang_decides_only_without_an_extension() {
     long.insert(2, b' ');
     assert_eq!(detect_lang("bin/x", &long), None, "cut to `pytho`");
     // A well-known name wins over the content.
-    assert_eq!(detect_lang("Rakefile", b"#!/usr/bin/env python\n"), lang("ruby"));
+    assert_eq!(
+        detect_lang("Rakefile", b"#!/usr/bin/env python\n"),
+        lang("ruby")
+    );
 }
 
 /// The reference's shebang reader, as it is written there, to compare with on many
 /// lines.
 fn reference_shebang(bytes: &[u8]) -> Option<&'static str> {
     let rest = bytes.strip_prefix(b"#!")?;
-    let end = rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len()).min(256);
+    let end = rest
+        .iter()
+        .position(|b| *b == b'\n')
+        .unwrap_or(rest.len())
+        .min(256);
     let line = std::str::from_utf8(&rest[..end]).ok()?;
     let mut words = line.split_whitespace();
     let first = basename(words.next()?);
     let interpreter = if first != "env" {
         first
     } else {
-        words.find(|w| !w.starts_with('-') && !w.contains('=')).map(basename)?
+        words
+            .find(|w| !w.starts_with('-') && !w.contains('='))
+            .map(basename)?
     };
     let stem = interpreter.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
     match stem {
@@ -179,9 +203,39 @@ impl Rng {
 #[test]
 fn shebang_lines_read_as_the_reference_reads_them() {
     let parts: &[&str] = &[
-        "#!", "/usr/bin/", "env", " ", "\t", "\u{a0}", "\u{2003}", "\u{3000}", "\u{85}", "\u{1680}",
-        "\u{200b}", "python", "python3", "pypy", "node", "nodejs", "ruby", "3.12", ".", "-S", "-",
-        "A=1", "=", "/", "sh", "\n", "\r", "\u{c}", "é", "x", "\u{2028}", "\u{205f}", "\u{202f}",
+        "#!",
+        "/usr/bin/",
+        "env",
+        " ",
+        "\t",
+        "\u{a0}",
+        "\u{2003}",
+        "\u{3000}",
+        "\u{85}",
+        "\u{1680}",
+        "\u{200b}",
+        "python",
+        "python3",
+        "pypy",
+        "node",
+        "nodejs",
+        "ruby",
+        "3.12",
+        ".",
+        "-S",
+        "-",
+        "A=1",
+        "=",
+        "/",
+        "sh",
+        "\n",
+        "\r",
+        "\u{c}",
+        "é",
+        "x",
+        "\u{2028}",
+        "\u{205f}",
+        "\u{202f}",
     ];
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     for _ in 0..20_000 {
@@ -190,13 +244,22 @@ fn shebang_lines_read_as_the_reference_reads_them() {
             line.push_str(parts[rng.below(parts.len())]);
         }
         let want = reference_shebang(line.as_bytes()).map(|n| Lang::from_name(n).unwrap());
-        assert_eq!(crate::detect::shebang_lang(line.as_bytes()), want, "{line:?}");
+        assert_eq!(
+            crate::detect::shebang_lang(line.as_bytes()),
+            want,
+            "{line:?}"
+        );
     }
     // Raw bytes too, cut anywhere.
     for _ in 0..20_000 {
         let mut line = b"#!".to_vec();
         for _ in 0..rng.below(12) {
-            line.push([b' ', b'/', b'e', b'n', b'v', 0xc2, 0xa0, 0xe2, 0x80, 0x83, b'r', b'u', b'b', b'y', b'3'][rng.below(15)]);
+            line.push(
+                [
+                    b' ', b'/', b'e', b'n', b'v', 0xc2, 0xa0, 0xe2, 0x80, 0x83, b'r', b'u', b'b',
+                    b'y', b'3',
+                ][rng.below(15)],
+            );
         }
         let want = reference_shebang(&line).map(|n| Lang::from_name(n).unwrap());
         assert_eq!(crate::detect::shebang_lang(&line), want, "{line:?}");
@@ -230,7 +293,11 @@ fn contents_are_classified_as_the_reference_does() {
     assert_eq!(classify(b"0123456789", 10), TextClass::Text);
     assert_eq!(classify(b"\x00\x01\x02", 100), TextClass::Binary);
     assert_eq!(classify(b"caf\xe9\n", 100), TextClass::NotUtf8);
-    assert_eq!(classify(b"\x00\x01\x02", 2), TextClass::Oversize, "the first reason wins");
+    assert_eq!(
+        classify(b"\x00\x01\x02", 2),
+        TextClass::Oversize,
+        "the first reason wins"
+    );
     assert_eq!(classify(b"", 0), TextClass::Text);
     // Only the first 8000 bytes are looked at for a NUL.
     let mut late = vec![b'a'; 8000];
@@ -247,8 +314,7 @@ fn contents_are_classified_as_the_reference_does() {
 
 const RUST_A: &[u8] =
     b"/// Doc.\npub struct A;\nimpl A {\n    fn m(&self) { helper(); }\n}\nfn helper() {}\n";
-const CARGO: &[u8] =
-    b"[package]\nname = \"a\"\nversion = \"1.0.0\"\n\n[dependencies]\nb = \"2\"\n";
+const CARGO: &[u8] = b"[package]\nname = \"a\"\nversion = \"1.0.0\"\n\n[dependencies]\nb = \"2\"\n";
 
 #[test]
 fn a_content_gets_its_rows_its_language_and_its_parse_status() {
@@ -256,11 +322,24 @@ fn a_content_gets_its_rows_its_language_and_its_parse_status() {
     let record = analyze("src/a.rs", RUST_A, &Options::DEFAULT);
     assert_eq!(record.meta.lang, lang("rust"));
     assert_eq!(record.meta.parse, Parse::Ok);
-    assert_eq!((record.meta.size, record.meta.lines), (RUST_A.len() as u64, 6));
+    assert_eq!(
+        (record.meta.size, record.meta.lines),
+        (RUST_A.len() as u64, 6)
+    );
     let syms: Vec<_> = record
         .syms
         .iter()
-        .map(|s| (s.local_id, s.parent, s.kind.as_str(), s.qname.as_str(), s.start_line, s.end_line, s.doc_start))
+        .map(|s| {
+            (
+                s.local_id,
+                s.parent,
+                s.kind.as_str(),
+                s.qname.as_str(),
+                s.start_line,
+                s.end_line,
+                s.doc_start,
+            )
+        })
         .collect();
     assert_eq!(
         syms,
@@ -274,9 +353,20 @@ fn a_content_gets_its_rows_its_language_and_its_parse_status() {
     let refs: Vec<_> = record
         .refs
         .iter()
-        .map(|r| (r.local_id, r.kind.as_str(), r.name.as_str(), r.enclosing, r.line))
+        .map(|r| {
+            (
+                r.local_id,
+                r.kind.as_str(),
+                r.name.as_str(),
+                r.enclosing,
+                r.line,
+            )
+        })
         .collect();
-    assert_eq!(refs, vec![(0, "type", "A", None, 3), (1, "call", "helper", Some(1), 4)]);
+    assert_eq!(
+        refs,
+        vec![(0, "type", "A", None, 3), (1, "call", "helper", Some(1), 4)]
+    );
     assert!(record.deps.is_empty());
 }
 
@@ -288,7 +378,16 @@ fn manifests_text_and_odd_bytes() {
     let deps: Vec<_> = cargo
         .deps
         .iter()
-        .map(|d| (d.local_id, d.ecosystem.as_str(), d.role.as_str(), d.package.as_str(), d.version.as_deref(), d.line))
+        .map(|d| {
+            (
+                d.local_id,
+                d.ecosystem.as_str(),
+                d.role.as_str(),
+                d.package.as_str(),
+                d.version.as_deref(),
+                d.line,
+            )
+        })
         .collect();
     assert_eq!(
         deps,
@@ -306,9 +405,16 @@ fn manifests_text_and_odd_bytes() {
     // exo_syntax reads package.json since its npm reader landed: one `provides` row.
     assert!(npm.meta.manifest_read && npm.deps.len() == 1);
 
-    let js = analyze("web/app.js", b"function f() { return 1; }\n", &Options::DEFAULT);
+    let js = analyze(
+        "web/app.js",
+        b"function f() { return 1; }\n",
+        &Options::DEFAULT,
+    );
     // exo_syntax reads JavaScript since rules version 3: one symbol, `f`.
-    assert_eq!((js.meta.lang, js.meta.parse), (lang("javascript"), Parse::Ok));
+    assert_eq!(
+        (js.meta.lang, js.meta.parse),
+        (lang("javascript"), Parse::Ok)
+    );
     assert_eq!(js.syms.len(), 1);
 
     // C++ was the last language to gain an extractor (rules version 5).
@@ -322,14 +428,23 @@ fn manifests_text_and_odd_bytes() {
 
     let not_utf8 = analyze("b.rs", b"fn a() {}\n\xff\xfe", &Options::DEFAULT);
     assert_eq!(not_utf8.meta.class, TextClass::NotUtf8);
-    assert_eq!((not_utf8.meta.lang, not_utf8.meta.parse), (None, Parse::None));
+    assert_eq!(
+        (not_utf8.meta.lang, not_utf8.meta.parse),
+        (None, Parse::None)
+    );
     assert!(not_utf8.syms.is_empty());
 
     let binary = analyze("c.rs", b"fn a() {}\0", &Options::DEFAULT);
-    assert_eq!((binary.meta.class, binary.meta.lang), (TextClass::Binary, None));
+    assert_eq!(
+        (binary.meta.class, binary.meta.lang),
+        (TextClass::Binary, None)
+    );
 
     let text = analyze("notes.txt", b"just words\n", &Options::DEFAULT);
-    assert_eq!((text.meta.class, text.meta.lang, text.meta.parse), (TextClass::Text, None, Parse::None));
+    assert_eq!(
+        (text.meta.class, text.meta.lang, text.meta.parse),
+        (TextClass::Text, None, Parse::None)
+    );
 
     // Generated code: a parser was chosen and nothing was read (the reference's `failed`).
     let mut minified = b"x = [".to_vec();
@@ -341,12 +456,26 @@ fn manifests_text_and_odd_bytes() {
     assert_eq!(failed.meta.lang, lang("python"));
     assert!(failed.syms.is_empty());
 
-    let script = analyze("bin/run", b"#!/usr/bin/env python3\ndef main():\n    pass\n", &Options::DEFAULT);
-    assert_eq!((script.meta.shebang, script.meta.lang), (lang("python"), lang("python")));
+    let script = analyze(
+        "bin/run",
+        b"#!/usr/bin/env python3\ndef main():\n    pass\n",
+        &Options::DEFAULT,
+    );
+    assert_eq!(
+        (script.meta.shebang, script.meta.lang),
+        (lang("python"), lang("python"))
+    );
     assert_eq!(script.syms.len(), 1);
     // The shebang is remembered even where the extension decides.
-    let named = analyze("run.txt", b"#!/usr/bin/env python3\ndef main():\n    pass\n", &Options::DEFAULT);
-    assert_eq!((named.meta.shebang, named.meta.lang), (lang("python"), None));
+    let named = analyze(
+        "run.txt",
+        b"#!/usr/bin/env python3\ndef main():\n    pass\n",
+        &Options::DEFAULT,
+    );
+    assert_eq!(
+        (named.meta.shebang, named.meta.lang),
+        (lang("python"), None)
+    );
 }
 
 // ---- the record codec -------------------------------------------------------------
@@ -357,7 +486,11 @@ fn sample_records() -> Vec<Record> {
         analyze("src/a.rs", RUST_A, &Options::DEFAULT),
         analyze("Cargo.toml", CARGO, &Options::DEFAULT),
         analyze("a.py", big_python.as_bytes(), &Options::DEFAULT),
-        analyze("bin/run", b"#!/usr/bin/env ruby\nputs 1\n", &Options::DEFAULT),
+        analyze(
+            "bin/run",
+            b"#!/usr/bin/env ruby\nputs 1\n",
+            &Options::DEFAULT,
+        ),
         analyze("x.bin", b"\0\0", &Options::DEFAULT),
         analyze("empty.rs", b"", &Options::DEFAULT),
         Record::not_text(u64::MAX, TextClass::Oversize),
@@ -391,7 +524,8 @@ fn sample_records() -> Vec<Record> {
 }
 
 const PROTO: &[u8] = b"package p.v1;\nimport \"common/m.proto\";\nservice S {\n  rpc A (X) returns (Y);\n  rpc B (X) returns (Y);\n}\n";
-const ROUTES_PY: &[u8] = b"@app.route(\"/a/<id>\", methods=[\"GET\", \"POST\"])\ndef a(id):\n    pass\n";
+const ROUTES_PY: &[u8] =
+    b"@app.route(\"/a/<id>\", methods=[\"GET\", \"POST\"])\ndef a(id):\n    pass\n";
 
 /// Routes in code, then the interfaces of an OpenAPI document or a `.proto` file, whose
 /// imports follow the walk's references.
@@ -400,13 +534,37 @@ fn interfaces_are_read_after_the_walk() {
     let py = analyze("srv.py", ROUTES_PY, &Options::DEFAULT);
     let mut got = Vec::new();
     for a in &py.apis {
-        got.push((a.local_id, a.kind.as_str(), a.name.as_str(), a.method.as_deref(), a.source.as_str(), a.sym, a.line));
+        got.push((
+            a.local_id,
+            a.kind.as_str(),
+            a.name.as_str(),
+            a.method.as_deref(),
+            a.source.as_str(),
+            a.sym,
+            a.line,
+        ));
     }
     assert_eq!(
         got,
         [
-            (0, "route", "/a/{}", Some("GET"), "annotation", Some(0), Some(1)),
-            (1, "route", "/a/{}", Some("POST"), "annotation", Some(0), Some(1)),
+            (
+                0,
+                "route",
+                "/a/{}",
+                Some("GET"),
+                "annotation",
+                Some(0),
+                Some(1)
+            ),
+            (
+                1,
+                "route",
+                "/a/{}",
+                Some("POST"),
+                "annotation",
+                Some(0),
+                Some(1)
+            ),
         ]
     );
     let proto = analyze("api.proto", PROTO, &Options::DEFAULT);
@@ -417,12 +575,34 @@ fn interfaces_are_read_after_the_walk() {
     }
     assert_eq!(names, [(0, "p.v1.S/A", Some(4)), (1, "p.v1.S/B", Some(5))]);
     assert_eq!(proto.refs.len(), 1);
-    assert_eq!((proto.refs[0].local_id, proto.refs[0].kind.as_str(), proto.refs[0].name.as_str()), (0, "import", "common/m.proto"));
-    let yaml = analyze("openapi.yaml", b"openapi: 3\npaths:\n  /v1/x:\n    get: {}\n", &Options::DEFAULT);
+    assert_eq!(
+        (
+            proto.refs[0].local_id,
+            proto.refs[0].kind.as_str(),
+            proto.refs[0].name.as_str()
+        ),
+        (0, "import", "common/m.proto")
+    );
+    let yaml = analyze(
+        "openapi.yaml",
+        b"openapi: 3\npaths:\n  /v1/x:\n    get: {}\n",
+        &Options::DEFAULT,
+    );
     assert_eq!(yaml.apis.len(), 1);
-    assert_eq!((yaml.apis[0].source.as_str(), yaml.apis[0].line), ("openapi", Some(4)));
+    assert_eq!(
+        (yaml.apis[0].source.as_str(), yaml.apis[0].line),
+        ("openapi", Some(4))
+    );
     // Not text: nothing.
-    assert!(analyze("api.proto", b"service S {\0 rpc A (X) returns (Y); }", &Options::DEFAULT).apis.is_empty());
+    assert!(
+        analyze(
+            "api.proto",
+            b"service S {\0 rpc A (X) returns (Y); }",
+            &Options::DEFAULT
+        )
+        .apis
+        .is_empty()
+    );
 }
 
 #[test]
@@ -540,7 +720,9 @@ fn damaged_records_are_refused_and_never_panic() {
     let payloads: &[&[u8]] = &[
         &[0x80, 0x00],
         &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02],
-        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x81, 0x00],
+        &[
+            0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x81, 0x00,
+        ],
         &[0x80],
         &[],
     ];
@@ -618,19 +800,25 @@ impl BlobSource for MemSource {
     }
 }
 
-const SMALL: Options = Options { max_text_bytes: 4096 };
+const SMALL: Options = Options {
+    max_text_bytes: 4096,
+};
 
 const MAIN_RS: &str = "mod util;\nuse crate::util::round;\n\nfn main() {\n    let x = round(2);\n    helper(x);\n}\n\nfn helper(n: u32) -> u32 {\n    n\n}\n";
 const UTIL_RS: &str = "/// Rounds.\npub fn round(n: u32) -> u32 {\n    n\n}\n\npub struct Price {\n    pub cents: u32,\n}\n";
 const APP_PY: &str = "from helpers import double\n\n\ndef run():\n    return double(2)\n";
 const HELPERS_PY: &str = "def double(n):\n    return n * 2\n";
 const RUN: &str = "#!/usr/bin/env python3\nimport os\n\n\ndef main():\n    return os.getcwd()\n";
-const MINI_CARGO: &str = "[package]\nname = \"mini\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n";
+const MINI_CARGO: &str =
+    "[package]\nname = \"mini\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n";
 
 fn tree(source: &mut MemSource, files: &[(&str, &[u8])]) -> Vec<Listed> {
     let mut listed = Vec::new();
     for (path, bytes) in files {
-        listed.push(Listed { path: path.to_string(), oid: source.add(bytes) });
+        listed.push(Listed {
+            path: path.to_string(),
+            oid: source.add(bytes),
+        });
     }
     listed
 }
@@ -668,7 +856,10 @@ fn check_inputs(inputs: &Inputs) {
     assert!(inputs.oids.windows(2).all(|w| w[0] < w[1]));
     for (i, oid) in inputs.oids.iter().enumerate() {
         assert_eq!(inputs.facts[i].blob, blob_id(oid));
-        assert!(inputs.files.iter().any(|f| f.oid == *oid), "a content no file holds");
+        assert!(
+            inputs.files.iter().any(|f| f.oid == *oid),
+            "a content no file holds"
+        );
     }
     for file in &inputs.files {
         assert!(inputs.blob_index(&file.oid).is_some());
@@ -685,11 +876,17 @@ fn a_small_tree_becomes_a_linked_graph() {
     assert_eq!(indexed.run.extracted, 12, "13 files, one content twice");
     assert_eq!(source.sizes, 12);
     assert_eq!(source.reads.len(), 11, "the oversize content is never read");
-    assert_eq!((indexed.run.reused_previous, indexed.run.reused_cache), (0, 0));
+    assert_eq!(
+        (indexed.run.reused_previous, indexed.run.reused_cache),
+        (0, 0)
+    );
 
     let snap = snapshot(&indexed.inputs);
-    let langs: Vec<(&str, Option<&str>)> =
-        snap.entries.iter().map(|e| (e.path.as_str(), e.lang.as_deref())).collect();
+    let langs: Vec<(&str, Option<&str>)> = snap
+        .entries
+        .iter()
+        .map(|e| (e.path.as_str(), e.lang.as_deref()))
+        .collect();
     assert_eq!(
         langs,
         vec![
@@ -713,24 +910,52 @@ fn a_small_tree_becomes_a_linked_graph() {
     assert_eq!((report.files, report.contents), (13, 12));
     assert_eq!(report.files_without_language, 6);
     assert_eq!(
-        (report.skipped_oversize, report.skipped_binary, report.skipped_not_utf8, report.unreadable),
+        (
+            report.skipped_oversize,
+            report.skipped_binary,
+            report.skipped_not_utf8,
+            report.unreadable
+        ),
         (1, 1, 1, 0)
     );
     let by_lang: Vec<_> = report
         .langs
         .iter()
-        .map(|l| (l.lang.as_str(), l.files, l.contents, l.ok, l.unsupported, l.failed))
+        .map(|l| {
+            (
+                l.lang.as_str(),
+                l.files,
+                l.contents,
+                l.ok,
+                l.unsupported,
+                l.failed,
+            )
+        })
         .collect();
     assert_eq!(
         by_lang,
-        vec![("javascript", 1, 1, 1, 0, 0), ("python", 3, 3, 3, 0, 0), ("rust", 3, 2, 2, 0, 0)]
+        vec![
+            ("javascript", 1, 1, 1, 0, 0),
+            ("python", 3, 3, 3, 0, 0),
+            ("rust", 3, 2, 2, 0, 0)
+        ]
     );
-    let manifests: Vec<_> =
-        report.manifests.iter().map(|m| (m.kind.as_str(), m.files, m.read, m.deps)).collect();
+    let manifests: Vec<_> = report
+        .manifests
+        .iter()
+        .map(|m| (m.kind.as_str(), m.files, m.read, m.deps))
+        .collect();
     assert_eq!(manifests, vec![("cargo", 1, true, 2), ("npm", 1, true, 1)]);
     assert_eq!(report.deps, 3);
-    assert_eq!(report.langs[2].syms, 6, "main, helper; round, Price, cents: once per content");
-    assert_eq!(report.file_syms, report.syms + 3, "the copied file's three symbols");
+    assert_eq!(
+        report.langs[2].syms, 6,
+        "main, helper; round, Price, cents: once per content"
+    );
+    assert_eq!(
+        report.file_syms,
+        report.syms + 3,
+        "the copied file's three symbols"
+    );
 
     let graph = build(&indexed.inputs).unwrap();
     assert_eq!(graph.file_count(), 13);
@@ -741,15 +966,30 @@ fn a_small_tree_becomes_a_linked_graph() {
     let util = graph.file_by_path("src/util.rs").unwrap();
     let rounds = graph.definitions("round", &[], 10).unwrap();
     assert_eq!(rounds.len(), 2, "src/util.rs and its copy");
-    let target = *rounds.iter().find(|n| graph.symbol(**n).unwrap().file == util).unwrap();
+    let target = *rounds
+        .iter()
+        .find(|n| graph.symbol(**n).unwrap().file == util)
+        .unwrap();
     let callers = graph.references(&[target], 10);
-    assert!(callers.iter().any(|e| graph.site(e.site).unwrap().file == main));
+    assert!(
+        callers
+            .iter()
+            .any(|e| graph.site(e.site).unwrap().file == main)
+    );
     // And the Python call through `from helpers import double`.
     let doubles = graph.definitions("double", &[], 10).unwrap();
     assert_eq!(doubles.len(), 1);
     let app = graph.file_by_path("py/app.py").unwrap();
-    assert!(graph.references(&doubles, 10).iter().any(|e| graph.site(e.site).unwrap().file == app));
-    assert_eq!(exo_graph::decode(&exo_graph::encode(&graph)).unwrap(), graph);
+    assert!(
+        graph
+            .references(&doubles, 10)
+            .iter()
+            .any(|e| graph.site(e.site).unwrap().file == app)
+    );
+    assert_eq!(
+        exo_graph::decode(&exo_graph::encode(&graph)).unwrap(),
+        graph
+    );
 }
 
 #[test]
@@ -796,9 +1036,18 @@ fn an_update_reads_only_new_contents_and_gives_the_bytes_of_a_first_index() {
 
     source.reads.clear();
     source.sizes = 0;
-    let b = update(a.inputs.clone(), &files_b, &mut source, &mut NoCache, &SMALL);
+    let b = update(
+        a.inputs.clone(),
+        &files_b,
+        &mut source,
+        &mut NoCache,
+        &SMALL,
+    );
     check_inputs(&b.inputs);
-    assert_eq!(b.run.extracted, 2, "the changed main.rs and the new extra.rs");
+    assert_eq!(
+        b.run.extracted, 2,
+        "the changed main.rs and the new extra.rs"
+    );
     assert_eq!(b.run.reused_previous, 10);
     assert_eq!(source.reads.len(), 2);
     assert_eq!(source.sizes, 2);
@@ -809,7 +1058,10 @@ fn an_update_reads_only_new_contents_and_gives_the_bytes_of_a_first_index() {
     assert_eq!(exo_graph::encode(&graph_b), exo_graph::encode(&graph_fresh));
     assert_eq!(summary(&b.inputs), summary(&fresh.inputs));
     // The graph did change: A's bytes are others.
-    assert_ne!(exo_graph::encode(&build(&a.inputs).unwrap()), exo_graph::encode(&graph_b));
+    assert_ne!(
+        exo_graph::encode(&build(&a.inputs).unwrap()),
+        exo_graph::encode(&graph_b)
+    );
 
     // And back again, from B to A.
     let back = update(b.inputs, &files_a, &mut source, &mut NoCache, &SMALL);
@@ -840,7 +1092,13 @@ fn a_cache_serves_a_second_run_and_a_new_commit() {
 
     // A damaged record, and one filed under another content's id, are misses.
     let victim = b.inputs.oids[0];
-    let other = cache.entries.iter().find(|e| e.0 != victim).unwrap().1.clone();
+    let other = cache
+        .entries
+        .iter()
+        .find(|e| e.0 != victim)
+        .unwrap()
+        .1
+        .clone();
     for entry in &mut cache.entries {
         if entry.0 == victim {
             entry.1 = other.clone();
@@ -860,13 +1118,35 @@ fn a_cache_serves_a_second_run_and_a_new_commit() {
 fn a_record_is_reused_only_where_the_path_asks_for_the_same_reading() {
     let mut source = MemSource::default();
     let script = b"#!/usr/bin/env python3\ndef main():\n    pass\n";
-    let a = tree(&mut source, &[("bin/run", script), ("Cargo.toml", MINI_CARGO.as_bytes()), ("x.rs", b"fn x() {}\n")]);
+    let a = tree(
+        &mut source,
+        &[
+            ("bin/run", script),
+            ("Cargo.toml", MINI_CARGO.as_bytes()),
+            ("x.rs", b"fn x() {}\n"),
+        ],
+    );
     let first = scratch(&mut source, &a, &SMALL);
-    assert_eq!(first.inputs.metas.iter().filter(|m| m.lang == lang("python")).count(), 1);
+    assert_eq!(
+        first
+            .inputs
+            .metas
+            .iter()
+            .filter(|m| m.lang == lang("python"))
+            .count(),
+        1
+    );
 
     // Moved to another name without an extension: the remembered `#!` line answers.
     source.reads.clear();
-    let b = tree(&mut source, &[("tools/go", script), ("sub/Cargo.toml", MINI_CARGO.as_bytes()), ("y.rs", b"fn x() {}\n")]);
+    let b = tree(
+        &mut source,
+        &[
+            ("tools/go", script),
+            ("sub/Cargo.toml", MINI_CARGO.as_bytes()),
+            ("y.rs", b"fn x() {}\n"),
+        ],
+    );
     let moved = update(first.inputs.clone(), &b, &mut source, &mut NoCache, &SMALL);
     assert!(source.reads.is_empty());
     assert_eq!(moved.inputs, scratch(&mut source, &b, &SMALL).inputs);
@@ -874,19 +1154,36 @@ fn a_record_is_reused_only_where_the_path_asks_for_the_same_reading() {
     // Given an extension, a manifest that is one no more, and Rust under a Python name:
     // each is read again, and the result is that of a first index.
     source.reads.clear();
-    let c = tree(&mut source, &[("bin/run.rs", script), ("Cargo.toml.bak", MINI_CARGO.as_bytes()), ("x.py", b"fn x() {}\n")]);
+    let c = tree(
+        &mut source,
+        &[
+            ("bin/run.rs", script),
+            ("Cargo.toml.bak", MINI_CARGO.as_bytes()),
+            ("x.py", b"fn x() {}\n"),
+        ],
+    );
     let renamed = update(first.inputs.clone(), &c, &mut source, &mut NoCache, &SMALL);
     assert_eq!(source.reads.len(), 3);
     let fresh = scratch(&mut source, &c, &SMALL);
     assert_eq!(renamed.inputs, fresh.inputs);
     assert_eq!(summary(&renamed.inputs).deps, 0);
     let snap = snapshot(&renamed.inputs);
-    let script_entry = snap.entries.iter().find(|e| e.path == "bin/run.rs").unwrap();
+    let script_entry = snap
+        .entries
+        .iter()
+        .find(|e| e.path == "bin/run.rs")
+        .unwrap();
     assert_eq!(script_entry.lang.as_deref(), Some("rust"));
 
     // One content at two paths that ask for different parsers: the smallest path
     // decides for both, as in the reference.
-    let d = tree(&mut source, &[("b.rs", b"def f():\n    pass\n"), ("a.py", b"def f():\n    pass\n")]);
+    let d = tree(
+        &mut source,
+        &[
+            ("b.rs", b"def f():\n    pass\n"),
+            ("a.py", b"def f():\n    pass\n"),
+        ],
+    );
     let both = scratch(&mut source, &d, &SMALL);
     let snap = snapshot(&both.inputs);
     assert_eq!(snap.entries[0].lang.as_deref(), Some("python"));
@@ -895,10 +1192,18 @@ fn a_record_is_reused_only_where_the_path_asks_for_the_same_reading() {
     assert_eq!(build(&both.inputs).unwrap().symbol_count(), 2);
 
     // A size limit that changed is honoured without trusting old records.
-    let wide = Options { max_text_bytes: 1 << 20 };
+    let wide = Options {
+        max_text_bytes: 1 << 20,
+    };
     let files = mini(&mut source);
     let narrow_run = scratch(&mut source, &files, &SMALL);
-    let widened = update(narrow_run.inputs.clone(), &files, &mut source, &mut NoCache, &wide);
+    let widened = update(
+        narrow_run.inputs.clone(),
+        &files,
+        &mut source,
+        &mut NoCache,
+        &wide,
+    );
     assert_eq!(widened.run.extracted, 1, "big.txt is text now");
     assert_eq!(widened.inputs, scratch(&mut source, &files, &wide).inputs);
     let tiny = Options { max_text_bytes: 10 };
@@ -908,7 +1213,8 @@ fn a_record_is_reused_only_where_the_path_asks_for_the_same_reading() {
 
 const PRICING_PROTO: &[u8] = b"syntax = \"proto3\";\npackage acme.v1;\nservice Pricing {\n  rpc Get (A) returns (B);\n}\nmessage A { int64 n = 1; }\n";
 const OPENAPI_YAML: &[u8] = b"openapi: 3.0.0\npaths:\n  /v1/users/{id}:\n    get: {}\n";
-const OPENAPI_JSON: &[u8] = b"{\"openapi\": \"3.0.0\", \"paths\": {\"/v1/users/{id}\": {\"get\": {}}}}\n";
+const OPENAPI_JSON: &[u8] =
+    b"{\"openapi\": \"3.0.0\", \"paths\": {\"/v1/users/{id}\": {\"get\": {}}}}\n";
 const REQUIREMENTS: &[u8] = b"flask==2.0\nrequests>=2\n";
 
 /// What the rest of the path decides: the interface reader by extension, and the
@@ -951,17 +1257,47 @@ fn the_path_reading_follows_the_extension_and_the_requirements_name() {
 #[test]
 fn a_record_is_read_again_where_the_path_reads_interfaces_or_scope_differently() {
     let moves: &[(&str, &str, &[u8], bool)] = &[
-        ("api/pricing.proto", "notes/pricing.txt", PRICING_PROTO, false),
-        ("notes/pricing.txt", "api/pricing.proto", PRICING_PROTO, false),
+        (
+            "api/pricing.proto",
+            "notes/pricing.txt",
+            PRICING_PROTO,
+            false,
+        ),
+        (
+            "notes/pricing.txt",
+            "api/pricing.proto",
+            PRICING_PROTO,
+            false,
+        ),
         ("api/pricing.proto", "v2/Pricing.PROTO", PRICING_PROTO, true),
         ("openapi.yaml", "openapi.txt", OPENAPI_YAML, false),
         ("openapi.yaml", "openapi.yml", OPENAPI_YAML, true),
         ("openapi.json", "openapi.yaml", OPENAPI_JSON, false),
         ("openapi.json", "spec/package.json", OPENAPI_JSON, false),
-        ("requirements.txt", "requirements-dev.txt", REQUIREMENTS, false),
-        ("requirements/dev.txt", "requirements/base.txt", REQUIREMENTS, false),
-        ("requirements/base.txt", "requirements/prod.txt", REQUIREMENTS, true),
-        ("requirements-test.txt", "requirements-lint.txt", REQUIREMENTS, true),
+        (
+            "requirements.txt",
+            "requirements-dev.txt",
+            REQUIREMENTS,
+            false,
+        ),
+        (
+            "requirements/dev.txt",
+            "requirements/base.txt",
+            REQUIREMENTS,
+            false,
+        ),
+        (
+            "requirements/base.txt",
+            "requirements/prod.txt",
+            REQUIREMENTS,
+            true,
+        ),
+        (
+            "requirements-test.txt",
+            "requirements-lint.txt",
+            REQUIREMENTS,
+            true,
+        ),
     ];
     for (from, to, bytes, reused) in moves {
         let mut source = MemSource::default();
@@ -972,13 +1308,21 @@ fn a_record_is_read_again_where_the_path_reads_interfaces_or_scope_differently()
         // Through the previous inputs.
         let kept = update(first.inputs.clone(), &b, &mut source, &mut NoCache, &SMALL);
         assert_eq!(kept.inputs, fresh.inputs, "{from} -> {to}");
-        assert_eq!(kept.run.reused_previous, u64::from(*reused), "{from} -> {to}");
+        assert_eq!(
+            kept.run.reused_previous,
+            u64::from(*reused),
+            "{from} -> {to}"
+        );
         // Through the cache alone.
         let mut cache = MemCache::default();
         update(Inputs::default(), &a, &mut source, &mut cache, &SMALL);
         let cached = update(Inputs::default(), &b, &mut source, &mut cache, &SMALL);
         assert_eq!(cached.inputs, fresh.inputs, "{from} -> {to} (cache)");
-        assert_eq!(cached.run.reused_cache, u64::from(*reused), "{from} -> {to} (cache)");
+        assert_eq!(
+            cached.run.reused_cache,
+            u64::from(*reused),
+            "{from} -> {to} (cache)"
+        );
     }
     // The rows that differed.
     let mut source = MemSource::default();
@@ -1002,26 +1346,48 @@ fn trouble_with_one_file_is_reported_and_the_run_goes_on() {
     let broken = files.iter().find(|f| f.path == "src/util.rs").unwrap().oid;
     source.broken.push(broken);
     let missing = hash_object(Kind::Blob, b"never stored");
-    files.push(Listed { path: String::from("gone.rs"), oid: missing });
+    files.push(Listed {
+        path: String::from("gone.rs"),
+        oid: missing,
+    });
     // A path listed twice.
-    let readme = files.iter().find(|f| f.path == "README.md").unwrap().clone();
+    let readme = files
+        .iter()
+        .find(|f| f.path == "README.md")
+        .unwrap()
+        .clone();
     files.push(readme);
 
     let mut cache = MemCache::default();
     let indexed = update(Inputs::default(), &files, &mut source, &mut cache, &SMALL);
     check_inputs(&indexed.inputs);
     assert_eq!(indexed.run.duplicate_paths, 1);
-    let errors: Vec<_> =
-        indexed.run.errors.iter().map(|e| (e.path.as_str(), e.message.as_str())).collect();
+    let errors: Vec<_> = indexed
+        .run
+        .errors
+        .iter()
+        .map(|e| (e.path.as_str(), e.message.as_str()))
+        .collect();
     assert_eq!(errors.len(), 2);
-    assert!(errors.contains(&("old/util_copy.rs", "corrupt: bad delta")), "{errors:?}");
-    assert!(errors.iter().any(|e| e.0 == "gone.rs" && e.1.starts_with("no object")));
+    assert!(
+        errors.contains(&("old/util_copy.rs", "corrupt: bad delta")),
+        "{errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.0 == "gone.rs" && e.1.starts_with("no object"))
+    );
     let report = summary(&indexed.inputs);
     assert_eq!(report.unreadable, 2);
     assert_eq!(report.files, 14);
     // Unreadable files are listed, without a parser and without rows.
     let snap = snapshot(&indexed.inputs);
-    let util = snap.entries.iter().find(|e| e.path == "src/util.rs").unwrap();
+    let util = snap
+        .entries
+        .iter()
+        .find(|e| e.path == "src/util.rs")
+        .unwrap();
     assert_eq!(util.lang, None);
     assert!(build(&indexed.inputs).is_ok());
     assert_eq!(cache.entries.len(), 11, "nothing is cached for them");
@@ -1031,7 +1397,15 @@ fn trouble_with_one_file_is_reported_and_the_run_goes_on() {
     let retried = update(indexed.inputs, &files, &mut source, &mut cache, &SMALL);
     assert_eq!(retried.run.extracted, 1);
     assert_eq!(retried.run.errors.len(), 1);
-    assert_eq!(summary(&retried.inputs).langs.iter().find(|l| l.lang == "rust").unwrap().files, 3);
+    assert_eq!(
+        summary(&retried.inputs)
+            .langs
+            .iter()
+            .find(|l| l.lang == "rust")
+            .unwrap()
+            .files,
+        3
+    );
 }
 
 #[test]
@@ -1047,9 +1421,18 @@ fn two_contents_with_one_short_id_do_not_meet_in_the_graph() {
     source.blobs.push((a, b"fn a() {}\n".to_vec()));
     source.blobs.push((b, b"fn b() {}\n".to_vec()));
     let files = vec![
-        Listed { path: String::from("1.rs"), oid: b },
-        Listed { path: String::from("2.rs"), oid: a },
-        Listed { path: String::from("3.rs"), oid: b },
+        Listed {
+            path: String::from("1.rs"),
+            oid: b,
+        },
+        Listed {
+            path: String::from("2.rs"),
+            oid: a,
+        },
+        Listed {
+            path: String::from("3.rs"),
+            oid: b,
+        },
     ];
     let indexed = scratch(&mut source, &files, &SMALL);
     check_inputs(&indexed.inputs);
@@ -1072,7 +1455,10 @@ fn an_empty_list_is_an_empty_graph() {
     // Leaving a commit for an empty one keeps nothing.
     let files = mini(&mut source);
     let full = scratch(&mut source, &files, &SMALL);
-    assert_eq!(update(full.inputs, &[], &mut source, &mut NoCache, &SMALL).inputs, Inputs::default());
+    assert_eq!(
+        update(full.inputs, &[], &mut source, &mut NoCache, &SMALL).inputs,
+        Inputs::default()
+    );
 }
 
 // ---- the edges: a tree listing, and the cache directory -------------------------------
@@ -1082,17 +1468,40 @@ fn a_listing_leaves_out_submodules_and_paths_that_are_not_text() {
     let oid = hash_object(Kind::Blob, b"x");
     let listing = TreeListing {
         entries: vec![
-            FileEntry { path: b"a.rs".to_vec(), mode: 0o100644, oid },
-            FileEntry { path: b"bad\xff.rs".to_vec(), mode: 0o100644, oid },
-            FileEntry { path: b"link".to_vec(), mode: 0o120000, oid },
-            FileEntry { path: b"vendor/lib".to_vec(), mode: MODE_GITLINK, oid },
+            FileEntry {
+                path: b"a.rs".to_vec(),
+                mode: 0o100644,
+                oid,
+            },
+            FileEntry {
+                path: b"bad\xff.rs".to_vec(),
+                mode: 0o100644,
+                oid,
+            },
+            FileEntry {
+                path: b"link".to_vec(),
+                mode: 0o120000,
+                oid,
+            },
+            FileEntry {
+                path: b"vendor/lib".to_vec(),
+                mode: MODE_GITLINK,
+                oid,
+            },
         ],
         skipped_malformed: 3,
     };
     let listed = listing_of(&listing);
     let paths: Vec<&str> = listed.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["a.rs", "link"]);
-    assert_eq!((listed.skipped_non_utf8, listed.submodules, listed.skipped_malformed), (1, 1, 3));
+    assert_eq!(
+        (
+            listed.skipped_non_utf8,
+            listed.submodules,
+            listed.skipped_malformed
+        ),
+        (1, 1, 3)
+    );
 }
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -1106,7 +1515,11 @@ fn temp_dir(name: &str) -> PathBuf {
 #[cfg(unix)]
 fn mode_of(path: &std::path::Path) -> u32 {
     use std::os::unix::fs::PermissionsExt as _;
-    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+    std::fs::symlink_metadata(path)
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777
 }
 
 #[test]
@@ -1129,15 +1542,24 @@ fn the_cache_directory_keeps_one_file_per_content() {
 
     // The layout, and no temporary file left behind.
     let hex = oid.to_hex();
-    let file = root.join(format!("r{}", crate::codec::RULES_VERSION)).join(&hex[..2]).join(&hex[2..]);
+    let file = root
+        .join(format!("r{}", crate::codec::RULES_VERSION))
+        .join(&hex[..2])
+        .join(&hex[2..]);
     assert_eq!(std::fs::read(&file).unwrap(), bytes);
-    assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
+    assert_eq!(
+        std::fs::read_dir(file.parent().unwrap()).unwrap().count(),
+        1
+    );
     // The cache is its owner's alone, however open the umask: directories 0700, records 0600.
     #[cfg(unix)]
     {
         assert_eq!(mode_of(&file), 0o600);
         assert_eq!(mode_of(file.parent().unwrap()), 0o700);
-        assert_eq!(mode_of(&root.join(format!("r{}", crate::codec::RULES_VERSION))), 0o700);
+        assert_eq!(
+            mode_of(&root.join(format!("r{}", crate::codec::RULES_VERSION))),
+            0o700
+        );
     }
 
     // A second handle on the same directory sees it; damage and a record under another
@@ -1185,7 +1607,10 @@ fn the_pipeline_runs_over_the_cache_directory() {
     assert_eq!((a.run.extracted, cache.written, cache.misses), (12, 12, 12));
     let mut cache = CacheDir::new(&root);
     let b = update(Inputs::default(), &files_b, &mut source, &mut cache, &SMALL);
-    assert_eq!((b.run.extracted, b.run.reused_cache, cache.hits), (2, 10, 10));
+    assert_eq!(
+        (b.run.extracted, b.run.reused_cache, cache.hits),
+        (2, 10, 10)
+    );
     assert_eq!(b.inputs, scratch(&mut source, &files_b, &SMALL).inputs);
     assert_eq!(cache.disk_usage().0, 14);
     std::fs::remove_dir_all(&root).unwrap();
@@ -1203,28 +1628,55 @@ fn xedges(repos: &[(&str, &[(&str, &str)])]) -> Vec<String> {
             bytes.push((path, text.as_bytes()));
         }
         let listed = tree(&mut source, &bytes);
-        let indexed = update(Inputs::default(), &listed, &mut source, &mut NoCache, &Options::DEFAULT);
+        let indexed = update(
+            Inputs::default(),
+            &listed,
+            &mut source,
+            &mut NoCache,
+            &Options::DEFAULT,
+        );
         facts.push(crate::xedge::RepoFacts::from_inputs(name, &indexed.inputs));
     }
     let mut out = Vec::new();
     for x in crate::xedge::derive(&facts) {
         out.push(format!(
             "{} -> {} {} {} at {}:{} to {}:{} [{} {}]",
-            x.src, x.dst, x.kind, x.name, x.src_path, x.src_line, x.dst_path, x.dst_line, x.resolver, x.tier
+            x.src,
+            x.dst,
+            x.kind,
+            x.name,
+            x.src_path,
+            x.src_line,
+            x.dst_path,
+            x.dst_line,
+            x.resolver,
+            x.tier
         ));
     }
     out
 }
 
 const XCORE: &[(&str, &str)] = &[
-    ("Cargo.toml", "[package]\nname = \"pricing-core\"\nversion = \"0.1.0\"\n"),
-    ("py/pyproject.toml", "[project]\nname = \"Acme_Pricing\"\nversion = \"0.1.0\"\n"),
-    ("clients/ts/package.json", "{\n  \"name\": \"@acme/pricing-client\",\n  \"version\": \"0.1.0\"\n}\n"),
+    (
+        "Cargo.toml",
+        "[package]\nname = \"pricing-core\"\nversion = \"0.1.0\"\n",
+    ),
+    (
+        "py/pyproject.toml",
+        "[project]\nname = \"Acme_Pricing\"\nversion = \"0.1.0\"\n",
+    ),
+    (
+        "clients/ts/package.json",
+        "{\n  \"name\": \"@acme/pricing-client\",\n  \"version\": \"0.1.0\"\n}\n",
+    ),
     (
         "proto/pricing.proto",
         "syntax = \"proto3\";\npackage pricing;\nservice Pricing {\n  rpc Quote (A) returns (B);\n  rpc Watch (A) returns (B);\n}\n",
     ),
-    ("proto/money.proto", "syntax = \"proto3\";\nmessage Money { int64 cents = 1; }\n"),
+    (
+        "proto/money.proto",
+        "syntax = \"proto3\";\nmessage Money { int64 cents = 1; }\n",
+    ),
 ];
 
 #[test]
@@ -1265,11 +1717,20 @@ fn packages_of_other_ecosystems_and_of_the_same_repository_do_not_match() {
         (
             "a",
             &[
-                ("package.json", "{ \"name\": \"shared\", \"dependencies\": { \"left\": \"1\" } }\n"),
+                (
+                    "package.json",
+                    "{ \"name\": \"shared\", \"dependencies\": { \"left\": \"1\" } }\n",
+                ),
                 ("left/package.json", "{ \"name\": \"left\" }\n"),
             ],
         ),
-        ("b", &[("Cargo.toml", "[package]\nname = \"left\"\nversion = \"1.0.0\"\n\n[dependencies]\nshared = \"1\"\n")]),
+        (
+            "b",
+            &[(
+                "Cargo.toml",
+                "[package]\nname = \"left\"\nversion = \"1.0.0\"\n\n[dependencies]\nshared = \"1\"\n",
+            )],
+        ),
     ]);
     assert!(found.is_empty(), "{found:?}");
 }
@@ -1322,13 +1783,19 @@ fn a_client_url_points_at_the_repository_that_serves_the_route() {
             "openapi.yaml",
             "openapi: 3.0.3\npaths:\n  /v1/payments:\n    post:\n      x: 1\n  /v1/payments/{id}:\n    get:\n      x: 1\n",
         ),
-        ("app.py", "@app.get(\"/v1/health\")\ndef health():\n    return requests.get(\"http://self.test/v1/health\")\n"),
+        (
+            "app.py",
+            "@app.get(\"/v1/health\")\ndef health():\n    return requests.get(\"http://self.test/v1/health\")\n",
+        ),
     ];
     let web: &[(&str, &str)] = &[(
         "src/api.ts",
         "export async function load(id: string) {\n  await fetch(`/v1/payments/${id}`);\n  await axios.post(\"https://pay.example.test/v1/payments?x=1\");\n  await fetch(\"/v1/unknown\");\n  await fetch(\"/\");\n}\n",
     )];
-    let found = xedges(&[("example.test/acme/payments", api), ("example.test/acme/web", web)]);
+    let found = xedges(&[
+        ("example.test/acme/payments", api),
+        ("example.test/acme/web", web),
+    ]);
     assert_eq!(
         found,
         vec![
@@ -1340,15 +1807,27 @@ fn a_client_url_points_at_the_repository_that_serves_the_route() {
 
 #[test]
 fn a_route_served_by_many_repositories_is_capped() {
-    let server: &[(&str, &str)] = &[("app.py", "@app.get(\"/v1/health\")\ndef health():\n    pass\n")];
-    let client: &[(&str, &str)] = &[("c.py", "def check():\n    requests.get(\"http://x.test/v1/health\")\n")];
+    let server: &[(&str, &str)] = &[(
+        "app.py",
+        "@app.get(\"/v1/health\")\ndef health():\n    pass\n",
+    )];
+    let client: &[(&str, &str)] = &[(
+        "c.py",
+        "def check():\n    requests.get(\"http://x.test/v1/health\")\n",
+    )];
     let names: Vec<String> = (0..12).map(|i| format!("example.test/s/{i:02}")).collect();
-    let mut repos: Vec<(&str, &[(&str, &str)])> = names.iter().map(|n| (n.as_str(), server)).collect();
+    let mut repos: Vec<(&str, &[(&str, &str)])> =
+        names.iter().map(|n| (n.as_str(), server)).collect();
     repos.push(("example.test/client", client));
     let found = xedges(&repos);
     assert_eq!(found.len(), crate::xedge::ROUTE_PROVIDER_CAP);
     for (i, edge) in found.iter().enumerate() {
-        assert!(edge.starts_with(&format!("example.test/client -> example.test/s/{i:02} route /v1/health ")), "{edge}");
+        assert!(
+            edge.starts_with(&format!(
+                "example.test/client -> example.test/s/{i:02} route /v1/health "
+            )),
+            "{edge}"
+        );
     }
 }
 
@@ -1358,7 +1837,10 @@ fn deriving_in_another_order_gives_the_same_rows() {
         ("example.test/acme/core", XCORE),
         (
             "example.test/acme/payments",
-            &[("Cargo.toml", "[package]\nname = \"payments\"\nversion = \"0.3.0\"\n\n[dependencies]\npricing-core = \"0.1\"\n")],
+            &[(
+                "Cargo.toml",
+                "[package]\nname = \"payments\"\nversion = \"0.3.0\"\n\n[dependencies]\npricing-core = \"0.1\"\n",
+            )],
         ),
     ];
     let first = xedges(repos);
@@ -1373,8 +1855,17 @@ fn no_repositories_and_empty_repositories_give_no_rows() {
     assert!(xedges(&[("a", &[]), ("b", &[("README.md", "# x\n")])]).is_empty());
     // An upper-case extension is a proto file, as SQL's LIKE has it.
     let found = xedges(&[
-        ("a", &[("x/API.PROTO", "package p;\nservice S { rpc M (A) returns (B); }\n")]),
+        (
+            "a",
+            &[(
+                "x/API.PROTO",
+                "package p;\nservice S { rpc M (A) returns (B); }\n",
+            )],
+        ),
         ("b", &[("c.proto", "import \"x/API.PROTO\";\n")]),
     ]);
-    assert_eq!(found, vec!["b -> a schema p.S at c.proto:1 to x/API.PROTO:2 [proto 2]"]);
+    assert_eq!(
+        found,
+        vec!["b -> a schema p.S at c.proto:1 to x/API.PROTO:2 [proto 2]"]
+    );
 }

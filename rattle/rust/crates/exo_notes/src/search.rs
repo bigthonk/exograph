@@ -629,11 +629,9 @@ impl<'g> Ranking<'g> {
         for h in &self.hits {
             keyed.push((h.note as usize, *h));
         }
-        keyed.sort_by(|a, b| {
-            match total_cmp(b.1.score, a.1.score) {
-                std::cmp::Ordering::Equal => (a.0, a.1.line).cmp(&(b.0, b.1.line)),
-                other => other,
-            }
+        keyed.sort_by(|a, b| match total_cmp(b.1.score, a.1.score) {
+            std::cmp::Ordering::Equal => (a.0, a.1.line).cmp(&(b.0, b.1.line)),
+            other => other,
         });
         let mut hits = Vec::with_capacity(keyed.len());
         for (_, h) in keyed {
@@ -666,7 +664,11 @@ impl<'g> Ranking<'g> {
         offset: usize,
         limit: usize,
     ) -> Result<(Vec<Hit>, bool)> {
-        let from = if offset < self.hits.len() { offset } else { self.hits.len() };
+        let from = if offset < self.hits.len() {
+            offset
+        } else {
+            self.hits.len()
+        };
         let to = match from.checked_add(limit) {
             Some(to) => {
                 if to < self.hits.len() {
@@ -820,7 +822,11 @@ pub fn search_groups_with<'g, M: Matcher>(
     Ok(groups_from(count.counts))
 }
 
-pub fn search_groups<'g>(gate: &'g Gate<'g>, query: &NoteQuery, group_by: &str) -> Result<Vec<Group>> {
+pub fn search_groups<'g>(
+    gate: &'g Gate<'g>,
+    query: &NoteQuery,
+    group_by: &str,
+) -> Result<Vec<Group>> {
     let m = matchers(&query.pattern)?;
     search_groups_with(gate, query, &m, group_by)
 }

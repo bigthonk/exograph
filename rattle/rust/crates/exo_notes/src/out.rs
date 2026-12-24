@@ -193,7 +193,10 @@ pub struct CodeLoc {
 pub enum LinkEnd {
     Note(NoteLoc),
     Code(CodeLoc),
-    Commit { repo: String, commit: String },
+    Commit {
+        repo: String,
+        commit: String,
+    },
     /// An anchor whose commit is not known in full has no location, only its
     /// repository.
     Repo(String),

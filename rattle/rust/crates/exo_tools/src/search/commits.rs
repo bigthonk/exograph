@@ -66,17 +66,26 @@ impl Terms {
         let mut parts = Vec::with_capacity(expressions.len());
         for expression in &expressions {
             if expression.literal {
-                parts.push(Part::Literal(Needle::new(&expression.text, pattern.case_sensitive)));
+                parts.push(Part::Literal(Needle::new(
+                    &expression.text,
+                    pattern.case_sensitive,
+                )));
             } else {
                 match Regex::with_config(&expression.text, &config) {
                     Ok(regex) => parts.push(Part::Regex(regex)),
                     Err(e) => {
-                        return Err(err::invalid("query", &format!("not a valid regular expression: {e}")));
+                        return Err(err::invalid(
+                            "query",
+                            &format!("not a valid regular expression: {e}"),
+                        ));
                     }
                 }
             }
         }
-        Ok(Terms { parts, literal: pattern.mode != SearchMode::Regex })
+        Ok(Terms {
+            parts,
+            literal: pattern.mode != SearchMode::Regex,
+        })
     }
 
     fn part_matches(&self, part: usize, text: &str) -> bool {
@@ -116,7 +125,11 @@ struct MessageMatch {
 fn match_message(message: &str, terms: &Terms) -> Option<MessageMatch> {
     let n = terms.parts.len();
     let mut satisfied = vec![false; n];
-    let mut found = MessageMatch { lines: Vec::new(), count: 0, subject: false };
+    let mut found = MessageMatch {
+        lines: Vec::new(),
+        count: 0,
+        subject: false,
+    };
     for (index, line) in message.lines().enumerate() {
         let mut any = false;
         for part in 0..n {
@@ -238,7 +251,11 @@ fn occurrences(tokens: &[String], phrase: &Phrase) -> u64 {
                     break;
                 }
             };
-            let equal = if k == last && phrase.prefix { have.starts_with(want.as_str()) } else { have == want };
+            let equal = if k == last && phrase.prefix {
+                have.starts_with(want.as_str())
+            } else {
+                have == want
+            };
             if !equal {
                 same = false;
                 break;
@@ -315,7 +332,11 @@ impl Corpus {
         for n in &holding {
             idf.push(idf_of(rows, *n));
         }
-        let mean = if rows == 0 { 0.0 } else { tokens as f64 / rows as f64 };
+        let mean = if rows == 0 {
+            0.0
+        } else {
+            tokens as f64 / rows as f64
+        };
         Corpus { docs, idf, mean }
     }
 
@@ -329,7 +350,11 @@ impl Corpus {
         if doc.message.is_none() {
             return None;
         }
-        let length = if self.mean > 0.0 { doc.tokens as f64 / self.mean } else { 0.0 };
+        let length = if self.mean > 0.0 {
+            doc.tokens as f64 / self.mean
+        } else {
+            0.0
+        };
         let mut score = 0.0_f64;
         for (i, freq) in doc.freqs.iter().enumerate() {
             let idf = match self.idf.get(i) {
@@ -431,7 +456,13 @@ fn best_first(hits: &mut [Hit]) {
 }
 
 pub(crate) fn scan(view: &mut RepoView, head: usize, query: &Query<'_>) -> Result<Scan> {
-    let mut out = Scan { head, messages: Vec::new(), diffs: Vec::new(), truncated: false, resume: None };
+    let mut out = Scan {
+        head,
+        messages: Vec::new(),
+        diffs: Vec::new(),
+        truncated: false,
+        resume: None,
+    };
     if !(query.messages || query.diffs) {
         return Ok(out);
     }
@@ -460,21 +491,37 @@ pub(crate) fn scan(view: &mut RepoView, head: usize, query: &Query<'_>) -> Resul
     } else {
         Vec::new()
     };
-    let corpus = if phrases.is_empty() { None } else { Some(read_corpus(view, &phrases)?) };
+    let corpus = if phrases.is_empty() {
+        None
+    } else {
+        Some(read_corpus(view, &phrases)?)
+    };
 
     let repo = view.repo_id.clone();
     let parts = view.history_parts(head)?;
     let index = parts.index;
     let lookup = parts.lookup;
     let mut source = RepoSource::new(parts.repo);
-    let mut hv = View { index, lookup, source: &mut source, repo_id: parts.repo_id, ref_name: parts.ref_name };
+    let mut hv = View {
+        index,
+        lookup,
+        source: &mut source,
+        repo_id: parts.repo_id,
+        ref_name: parts.ref_name,
+    };
     let author = author_filter(query.author);
     let filter = match Filter::build(&mut hv, query.path, None, author.as_ref(), false) {
         Ok(filter) => filter,
         Err(e) => return Err(err::history(&e)),
     };
-    let range =
-        Range { since: query.since, until: query.until, first_parent: true, after: None, at: None, merges: false };
+    let range = Range {
+        since: query.since,
+        until: query.until,
+        first_parent: true,
+        after: None,
+        at: None,
+        merges: false,
+    };
 
     if query.messages {
         let mut walk = match Walk::new(&mut hv, &range) {
@@ -566,15 +613,23 @@ pub(crate) fn scan(view: &mut RepoView, head: usize, query: &Query<'_>) -> Resul
                 }
                 None => (found.count + u64::from(found.subject)) as f64,
             };
-            out.messages.push(Hit { repo: repo.clone(), head, seq, oid, score, lines: found.lines });
+            out.messages.push(Hit {
+                repo: repo.clone(),
+                head,
+                seq,
+                oid,
+                score,
+                lines: found.lines,
+            });
         }
     }
 
     if query.diffs {
-        let found = match exo_history::pickaxe::scan_diffs(&mut hv, &range, &filter, query.terms, None) {
-            Ok(found) => found,
-            Err(e) => return Err(err::history(&e)),
-        };
+        let found =
+            match exo_history::pickaxe::scan_diffs(&mut hv, &range, &filter, query.terms, None) {
+                Ok(found) => found,
+                Err(e) => return Err(err::history(&e)),
+            };
         if found.truncated {
             out.truncated = true;
         }
@@ -585,7 +640,14 @@ pub(crate) fn scan(view: &mut RepoView, head: usize, query: &Query<'_>) -> Resul
                 Some(row) => row.oid,
                 None => continue,
             };
-            out.diffs.push(Hit { repo: repo.clone(), head, seq: m.seq, oid, score: m.count as f64, lines: m.lines });
+            out.diffs.push(Hit {
+                repo: repo.clone(),
+                head,
+                seq: m.seq,
+                oid,
+                score: m.count as f64,
+                lines: m.lines,
+            });
         }
     }
 
@@ -595,7 +657,11 @@ pub(crate) fn scan(view: &mut RepoView, head: usize, query: &Query<'_>) -> Resul
 }
 
 /// Per commit of `seqs`: the paths it changed against its first parent.
-pub(crate) fn changed_paths(view: &mut RepoView, head: usize, seqs: &[u32]) -> Result<Vec<Vec<String>>> {
+pub(crate) fn changed_paths(
+    view: &mut RepoView,
+    head: usize,
+    seqs: &[u32],
+) -> Result<Vec<Vec<String>>> {
     let parts = view.history_parts(head)?;
     let index = parts.index;
     let mut out = Vec::with_capacity(seqs.len());
@@ -610,7 +676,11 @@ pub(crate) fn changed_paths(view: &mut RepoView, head: usize, seqs: &[u32]) -> R
 }
 
 /// Per commit: `Name <email>` of its author after the `.mailmap` at the head.
-pub(crate) fn author_keys(view: &mut RepoView, head: usize, commits: &[Oid]) -> Result<Vec<String>> {
+pub(crate) fn author_keys(
+    view: &mut RepoView,
+    head: usize,
+    commits: &[Oid],
+) -> Result<Vec<String>> {
     let parts = view.history_parts(head)?;
     let mut source = RepoSource::new(parts.repo);
     let mut hv = View {
@@ -636,7 +706,13 @@ fn commit_json(repo: &str, commit: &Commit) -> Value {
         .field("time", format_rfc3339(commit.time))
         .field("subject", commit.subject.as_str());
     if let Some((name, email)) = &commit.author {
-        out = out.field("author", ObjectBuilder::new().field("name", name.as_str()).field("email", email.as_str()).build());
+        out = out.field(
+            "author",
+            ObjectBuilder::new()
+                .field("name", name.as_str())
+                .field("email", email.as_str())
+                .build(),
+        );
     }
     if let Some(parents) = &commit.parents {
         let mut list = Vec::with_capacity(parents.len());
@@ -651,7 +727,9 @@ fn commit_json(repo: &str, commit: &Commit) -> Value {
     if let Some(files) = &commit.files {
         let mut list = Vec::with_capacity(files.len());
         for file in files {
-            let mut one = ObjectBuilder::new().field("path", file.path.as_str()).field("status", file.status.letter());
+            let mut one = ObjectBuilder::new()
+                .field("path", file.path.as_str())
+                .field("status", file.status.letter());
             if let Some(added) = file.added {
                 one = one.field("added", added);
             }
@@ -688,7 +766,11 @@ fn commit_json(repo: &str, commit: &Commit) -> Value {
             if let Some(model) = &c.model {
                 one = one.field("model", model.as_str());
             }
-            list.push(one.field("signal", c.signal).field("tier", u64::from(c.tier)).build());
+            list.push(
+                one.field("signal", c.signal)
+                    .field("tier", u64::from(c.tier))
+                    .build(),
+            );
         }
         out = out.field("contrib", Value::Array(list));
     }
@@ -699,7 +781,13 @@ fn commit_json(repo: &str, commit: &Commit) -> Value {
 }
 
 /// One hit as the answer holds it; at `detailed` with its lines and the commit.
-pub(crate) fn hit_json(view: &mut RepoView, hit: &Hit, scope: Scope, score: f64, detailed: bool) -> Result<Value> {
+pub(crate) fn hit_json(
+    view: &mut RepoView,
+    hit: &Hit,
+    scope: Scope,
+    score: f64,
+    detailed: bool,
+) -> Result<Value> {
     let mut out = ObjectBuilder::new()
         .field("loc", crate::out::commit_loc(&hit.repo, &hit.oid))
         .field("scope", scope.as_str())
@@ -715,7 +803,9 @@ pub(crate) fn hit_json(view: &mut RepoView, hit: &Hit, scope: Scope, score: f64,
         None => false,
     };
     if !same {
-        return Err(err::not_indexed("the index changed under this search; make the call again"));
+        return Err(err::not_indexed(
+            "the index changed under this search; make the call again",
+        ));
     }
     let mut source = RepoSource::new(parts.repo);
     let mut hv = View {
@@ -738,7 +828,11 @@ mod tests {
     use super::*;
 
     fn terms(query: &str, mode: SearchMode) -> Terms {
-        match Terms::of(&Pattern { query: query.to_string(), mode, case_sensitive: false }) {
+        match Terms::of(&Pattern {
+            query: query.to_string(),
+            mode,
+            case_sensitive: false,
+        }) {
             Ok(terms) => terms,
             Err(e) => panic!("{}", e.message),
         }
@@ -749,16 +843,29 @@ mod tests {
         for t in tokens {
             out.push(t.to_string());
         }
-        Phrase { tokens: out, prefix }
+        Phrase {
+            tokens: out,
+            prefix,
+        }
     }
 
     #[test]
     fn a_message_matches_when_every_word_is_on_some_line() {
         let t = terms("quote cache", SearchMode::Words);
-        let found = match_message("Fix the Quote path\n\nThe cache went stale.\nUnrelated.\n", &t).unwrap();
+        let found = match_message(
+            "Fix the Quote path\n\nThe cache went stale.\nUnrelated.\n",
+            &t,
+        )
+        .unwrap();
         assert_eq!(found.count, 2);
         assert!(found.subject);
-        assert_eq!(found.lines, vec!["Fix the Quote path".to_string(), "The cache went stale.".to_string()]);
+        assert_eq!(
+            found.lines,
+            vec![
+                "Fix the Quote path".to_string(),
+                "The cache went stale.".to_string()
+            ]
+        );
         assert_eq!(match_message("Fix the quote path\n", &t), None);
         assert_eq!(match_message("", &t), None);
     }
@@ -785,7 +892,10 @@ mod tests {
     #[test]
     fn a_literal_asks_for_its_inner_runs_and_its_last_as_a_prefix() {
         // The first run may be the end of a longer word.
-        assert_eq!(literal_phrases("fix the cach"), vec![phrase(&["the"], false), phrase(&["cach"], true)]);
+        assert_eq!(
+            literal_phrases("fix the cach"),
+            vec![phrase(&["the"], false), phrase(&["cach"], true)]
+        );
         assert_eq!(literal_phrases("cache"), Vec::new());
         assert_eq!(literal_phrases(" cache."), vec![phrase(&["cache"], false)]);
         assert_eq!(literal_phrases("a_b"), vec![phrase(&["b"], true)]);
@@ -805,7 +915,13 @@ mod tests {
     fn rank_is_the_bm25_of_fts5_with_the_subject_weighted_double() {
         let phrases = vec![phrase(&["cache"], false)];
         let mut docs = BTreeMap::new();
-        let messages = ["Fix the cache\n\nIt went stale.", "Add a parser\n\nNo cache here, none.", "Tidy\n", "More\n", "Less\n"];
+        let messages = [
+            "Fix the cache\n\nIt went stale.",
+            "Add a parser\n\nNo cache here, none.",
+            "Tidy\n",
+            "More\n",
+            "Less\n",
+        ];
         let mut oids = Vec::new();
         for (i, message) in messages.iter().enumerate() {
             let oid = Oid::from_bytes(&[i as u8 + 1; 20]).unwrap();

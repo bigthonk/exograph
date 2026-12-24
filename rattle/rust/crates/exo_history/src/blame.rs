@@ -77,9 +77,9 @@ pub fn blame_hunks<S: Source>(
     let mut history = FileHistory { source, path };
     match exo_diff::blame(&mut history, *revision, lines, limits) {
         Ok(hunks) => Ok(hunks),
-        Err(BlameError::NotFound) => {
-            Err(Error::NotFound(format!("no file {path} at commit {revision}")))
-        }
+        Err(BlameError::NotFound) => Err(Error::NotFound(format!(
+            "no file {path} at commit {revision}"
+        ))),
         Err(BlameError::BadSpan) => {
             let [first, last] = lines.unwrap_or([0, 0]);
             Err(Error::invalid(
@@ -102,9 +102,9 @@ pub fn blame_hunks<S: Source>(
         Err(BlameError::Binary) => Err(Error::Internal(format!(
             "blame {path} at {revision}: a version of the file is binary"
         ))),
-        Err(BlameError::Internal) => {
-            Err(Error::Internal(format!("blame {path} at {revision}: the walk failed")))
-        }
+        Err(BlameError::Internal) => Err(Error::Internal(format!(
+            "blame {path} at {revision}: the walk failed"
+        ))),
         Err(BlameError::History(e)) => Err(e),
     }
 }
@@ -115,16 +115,32 @@ pub fn blame_hunks<S: Source>(
 pub fn blame<S: Source>(view: &mut View<'_, S>, query: &HistoryQuery) -> Result<Vec<BlameSpan>> {
     let path = match query.path.as_deref() {
         Some(path) => path,
-        None => return Err(Error::invalid("path", String::from("blame needs the path of one file"))),
+        None => {
+            return Err(Error::invalid(
+                "path",
+                String::from("blame needs the path of one file"),
+            ));
+        }
     };
     let revision = match query.until {
         Some(until) => until,
         None => match view.index.head() {
             Some(head) => head,
-            None => return Err(Error::NotIndexed(format!("{} has no indexed commit", view.repo_id))),
+            None => {
+                return Err(Error::NotIndexed(format!(
+                    "{} has no indexed commit",
+                    view.repo_id
+                )));
+            }
         },
     };
-    let hunks = blame_hunks(view.source, &revision, path, query.lines, BlameLimits::DEFAULT)?;
+    let hunks = blame_hunks(
+        view.source,
+        &revision,
+        path,
+        query.lines,
+        BlameLimits::DEFAULT,
+    )?;
     let mut commits: HashMap<Oid, Commit> = HashMap::new();
     let mut out = Vec::new();
     for hunk in &hunks {
@@ -139,7 +155,11 @@ pub fn blame<S: Source>(view: &mut View<'_, S>, query: &HistoryQuery) -> Result<
                 found
             }
         };
-        out.push(BlameSpan { lines: hunk.lines, commit: found, cut: hunk.cut });
+        out.push(BlameSpan {
+            lines: hunk.lines,
+            commit: found,
+            cut: hunk.cut,
+        });
     }
     Ok(out)
 }

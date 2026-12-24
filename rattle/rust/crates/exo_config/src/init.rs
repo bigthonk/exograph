@@ -56,7 +56,11 @@ pub fn name_from_login(login: &str) -> Option<String> {
     while name.ends_with('-') {
         name.pop();
     }
-    if is_agent_name(&name) { Some(name) } else { None }
+    if is_agent_name(&name) {
+        Some(name)
+    } else {
+        None
+    }
 }
 
 /// The login name of whoever runs the command: `$USER`, else `$USERNAME`.
@@ -308,10 +312,7 @@ pub fn write_config(dir: &Path, text: &str) -> Result<()> {
         Ok(file) => file,
         Err(e) => {
             if e.kind() == std::io::ErrorKind::AlreadyExists {
-                return Err(Error::refused(format!(
-                    "{} exists already",
-                    path.display()
-                )));
+                return Err(Error::refused(format!("{} exists already", path.display())));
             }
             return Err(Error::io(format!("create {}", path.display()), e));
         }

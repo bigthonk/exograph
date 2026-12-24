@@ -40,7 +40,11 @@ fn before_heading(target: &str) -> Option<&str> {
     match target.split_once('#') {
         Some((before, _)) => {
             let before = before.trim();
-            if before.is_empty() { None } else { Some(before) }
+            if before.is_empty() {
+                None
+            } else {
+                Some(before)
+            }
         }
         None => None,
     }
@@ -238,20 +242,46 @@ mod tests {
     fn targets_resolve_by_path_then_title_then_file_name() {
         let r = resolver();
         let path = |target: &str, sources: bool| r.resolve(target, sources).map(|i| r.path(i));
-        assert_eq!(path("projects/pricing.md", false), Some("projects/pricing.md"));
+        assert_eq!(
+            path("projects/pricing.md", false),
+            Some("projects/pricing.md")
+        );
         assert_eq!(path("projects/pricing", false), Some("projects/pricing.md"));
-        assert_eq!(path("./projects/pricing.md", false), Some("projects/pricing.md"));
-        assert_eq!(path("/projects/pricing.md", false), Some("projects/pricing.md"));
+        assert_eq!(
+            path("./projects/pricing.md", false),
+            Some("projects/pricing.md")
+        );
+        assert_eq!(
+            path("/projects/pricing.md", false),
+            Some("projects/pricing.md")
+        );
         assert_eq!(path("  Pricing  ", false), Some("projects/pricing.md"));
         assert_eq!(path("Sam Field", false), Some("people/sam.md"));
         assert_eq!(path("pricing", false), Some("projects/pricing.md"));
-        assert_eq!(path("sam", false), Some("people/sam.md"), "the first in path order");
+        assert_eq!(
+            path("sam", false),
+            Some("people/sam.md"),
+            "the first in path order"
+        );
         assert_eq!(path("Standup", false), Some("notes/standup.md"));
         assert_eq!(r.titled("Standup").len(), 2);
         assert_eq!(r.titled("Nothing"), [] as [usize; 0]);
-        assert_eq!(path("Pricing#Open questions", false), Some("projects/pricing.md"));
-        assert_eq!(path("projects/pricing.md#L3", false), Some("projects/pricing.md"));
-        for nothing in ["", "   ", "#Heading", "pricing.md", "Projects/pricing.md", "pricing review"] {
+        assert_eq!(
+            path("Pricing#Open questions", false),
+            Some("projects/pricing.md")
+        );
+        assert_eq!(
+            path("projects/pricing.md#L3", false),
+            Some("projects/pricing.md")
+        );
+        for nothing in [
+            "",
+            "   ",
+            "#Heading",
+            "pricing.md",
+            "Projects/pricing.md",
+            "pricing review",
+        ] {
             assert_eq!(path(nothing, false), None, "{nothing:?}");
         }
     }
@@ -261,15 +291,30 @@ mod tests {
     fn a_citation_prefers_a_note_under_sources() {
         let r = resolver();
         let path = |target: &str, sources: bool| r.resolve(target, sources).map(|i| r.path(i));
-        assert_eq!(path("Pricing review", false), Some("notes/pricing-review.md"));
-        assert_eq!(path("Pricing review", true), Some("sources/reviews/pricing-review.md"));
-        assert_eq!(path("pricing-review", true), Some("sources/reviews/pricing-review.md"));
+        assert_eq!(
+            path("Pricing review", false),
+            Some("notes/pricing-review.md")
+        );
+        assert_eq!(
+            path("Pricing review", true),
+            Some("sources/reviews/pricing-review.md")
+        );
+        assert_eq!(
+            path("pricing-review", true),
+            Some("sources/reviews/pricing-review.md")
+        );
         assert_eq!(path("sam", true), Some("sources/sam.md"));
         let derived = r.resolve("Standup", true).unwrap();
         assert_eq!(r.path(derived), "notes/standup.md");
         assert_eq!(r.layer(derived), Layer::Derived);
-        assert_eq!(path("notes/pricing-review.md", true), Some("notes/pricing-review.md"));
-        assert_eq!(r.by_path("sources/sam.md").map(|i| r.layer(i)), Some(Layer::Source));
+        assert_eq!(
+            path("notes/pricing-review.md", true),
+            Some("notes/pricing-review.md")
+        );
+        assert_eq!(
+            r.by_path("sources/sam.md").map(|i| r.layer(i)),
+            Some(Layer::Source)
+        );
     }
 
     #[test]

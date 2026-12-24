@@ -29,7 +29,12 @@ impl RepoSource {
     /// `cache_budget` bytes of contents are kept; 0 keeps none. Once full, nothing
     /// more is kept: contents never change under their id, so nothing goes stale.
     pub fn new(repo: Repo, cache_budget: u64) -> RepoSource {
-        RepoSource { repo, cache: BTreeMap::new(), cached_bytes: 0, cache_budget }
+        RepoSource {
+            repo,
+            cache: BTreeMap::new(),
+            cached_bytes: 0,
+            cache_budget,
+        }
     }
 
     /// The bytes of contents held in memory.
@@ -110,7 +115,13 @@ pub fn open_repo(path: &Path, rev: &str) -> Result<(RepoSource, Oid), RepoError>
 
 /// The files, contents and definitions of `commit` (`exo_code`, without its cache).
 pub fn commit_inputs(source: &mut RepoSource, commit: &Oid) -> Result<RepoIndex, RepoError> {
-    match index_commit(&mut source.repo, commit, Inputs::default(), &mut NoCache, &Options::DEFAULT) {
+    match index_commit(
+        &mut source.repo,
+        commit,
+        Inputs::default(),
+        &mut NoCache,
+        &Options::DEFAULT,
+    ) {
         Ok(indexed) => Ok(indexed),
         Err(exo_code::Error::Git(error)) => Err(RepoError::Git(error)),
     }
@@ -166,7 +177,12 @@ pub struct RepoSearch {
 /// Indexes `rev` of the repository at `path` and opens it for search: the commit's
 /// inputs and graph are made in memory, and the trigram index under `text_dir` is
 /// brought up to date. Hits are reported under `repo_id`.
-pub fn open_search(path: &Path, rev: &str, repo_id: &str, text_dir: &Path) -> Result<RepoSearch, RepoError> {
+pub fn open_search(
+    path: &Path,
+    rev: &str,
+    repo_id: &str,
+    text_dir: &Path,
+) -> Result<RepoSearch, RepoError> {
     let (mut source, commit) = open_repo(path, rev)?;
     let indexed = commit_inputs(&mut source, &commit)?;
     let inputs = indexed.indexed.inputs;
@@ -178,7 +194,13 @@ pub fn open_search(path: &Path, rev: &str, repo_id: &str, text_dir: &Path) -> Re
     };
     Ok(RepoSearch {
         source,
-        index: CodeIndex { repo: String::from(repo_id), commit, inputs, graph, text },
+        index: CodeIndex {
+            repo: String::from(repo_id),
+            commit,
+            inputs,
+            graph,
+            text,
+        },
         built,
     })
 }

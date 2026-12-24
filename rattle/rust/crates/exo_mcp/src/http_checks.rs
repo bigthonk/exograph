@@ -6,8 +6,8 @@ use exo_http::{Head, One};
 use exo_json::Value;
 
 use crate::jsonrpc::{
-    HEADER_MISMATCH, INVALID_PARAMS, INVALID_REQUEST, Incoming, METHOD_NOT_FOUND, Outgoing, Request,
-    RequestId, RpcError, UNSUPPORTED_PROTOCOL_VERSION,
+    HEADER_MISMATCH, INVALID_PARAMS, INVALID_REQUEST, Incoming, METHOD_NOT_FOUND, Outgoing,
+    Request, RequestId, RpcError, UNSUPPORTED_PROTOCOL_VERSION,
 };
 use crate::session::{self, NO_INITIALIZE, SUPPORTED_VERSIONS};
 
@@ -25,18 +25,36 @@ const MISSING_CLIENT_CAPABILITY: i32 = -32021;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     /// A status and a text, with no `content-type`, as rmcp sends them.
-    Plain { status: u16, body: String, allow: Option<&'static str> },
+    Plain {
+        status: u16,
+        body: String,
+        allow: Option<&'static str>,
+    },
     /// A JSON-RPC error as an `application/json` body.
     Rpc { status: u16, message: Outgoing },
 }
 
 impl Answer {
     pub fn plain(status: u16, body: &str) -> Answer {
-        Answer::Plain { status, body: body.to_string(), allow: None }
+        Answer::Plain {
+            status,
+            body: body.to_string(),
+            allow: None,
+        }
     }
 
     fn rpc(id: Option<RequestId>, code: i32, message: String) -> Answer {
-        Answer::Rpc { status: 400, message: Outgoing::Error { id, error: RpcError { code, message, data: None } } }
+        Answer::Rpc {
+            status: 400,
+            message: Outgoing::Error {
+                id,
+                error: RpcError {
+                    code,
+                    message,
+                    data: None,
+                },
+            },
+        }
     }
 
     pub fn status(&self) -> u16 {
@@ -57,11 +75,19 @@ pub fn session_not_found() -> Answer {
 
 /// `405` for a method the stateless lifecycle has no use for.
 pub fn post_only() -> Answer {
-    Answer::Plain { status: 405, body: "Method Not Allowed".to_string(), allow: Some("POST") }
+    Answer::Plain {
+        status: 405,
+        body: "Method Not Allowed".to_string(),
+        allow: Some("POST"),
+    }
 }
 
 pub fn method_not_allowed() -> Answer {
-    Answer::Plain { status: 405, body: "Method Not Allowed".to_string(), allow: Some("GET, POST, DELETE") }
+    Answer::Plain {
+        status: 405,
+        body: "Method Not Allowed".to_string(),
+        allow: Some("GET, POST, DELETE"),
+    }
 }
 
 /// Splits at `delimiter` outside double quotes; a backslash inside quotes escapes.
@@ -186,17 +212,27 @@ pub fn validate_version_header(head: &Head, allow_unknown: bool) -> Result<(), A
         return Ok(());
     };
     let Some(version) = exo_http::parse::ascii_text(raw) else {
-        return Err(Answer::plain(400, "Bad Request: Invalid MCP-Protocol-Version header encoding"));
+        return Err(Answer::plain(
+            400,
+            "Bad Request: Invalid MCP-Protocol-Version header encoding",
+        ));
     };
     if !allow_unknown && !SUPPORTED_VERSIONS.contains(&version) {
-        return Err(Answer::plain(400, &format!("Bad Request: Unsupported MCP-Protocol-Version: {version}")));
+        return Err(Answer::plain(
+            400,
+            &format!("Bad Request: Unsupported MCP-Protocol-Version: {version}"),
+        ));
     }
     Ok(())
 }
 
 /// An `initialize` request's version header, if any, must equal its
 /// `params.protocolVersion`.
-pub fn validate_header_matches_init_body(head: &Head, body_version: &str, id: &RequestId) -> Result<(), Answer> {
+pub fn validate_header_matches_init_body(
+    head: &Head,
+    body_version: &str,
+    id: &RequestId,
+) -> Result<(), Answer> {
     let Some(raw) = head.headers.get(VERSION_HEADER) else {
         return Ok(());
     };
@@ -378,12 +414,18 @@ fn expected_name<'a>(method: &str, params: Option<&'a exo_json::Map>) -> Option<
     params?.get(key).and_then(Value::as_str)
 }
 
-fn standard_headers_reason(head: &Head, method: &str, params: Option<&exo_json::Map>) -> Result<(), String> {
+fn standard_headers_reason(
+    head: &Head,
+    method: &str,
+    params: Option<&exo_json::Map>,
+) -> Result<(), String> {
     match header_text(head, METHOD_HEADER, "Mcp-Method")? {
         None => return Err("missing required Mcp-Method header".to_string()),
         Some(value) => {
             if value != method {
-                return Err(format!("Mcp-Method header `{value}` does not match body method `{method}`"));
+                return Err(format!(
+                    "Mcp-Method header `{value}` does not match body method `{method}`"
+                ));
             }
         }
     }
@@ -395,7 +437,9 @@ fn standard_headers_reason(head: &Head, method: &str, params: Option<&exo_json::
                     return Err("Mcp-Name header is not valid Base64".to_string());
                 };
                 if decoded != expected {
-                    return Err(format!("Mcp-Name header `{decoded}` does not match body value `{expected}`"));
+                    return Err(format!(
+                        "Mcp-Name header `{decoded}` does not match body value `{expected}`"
+                    ));
                 }
             }
         }
@@ -440,9 +484,17 @@ pub fn validate_standard_headers(head: &Head, message: &Incoming) -> Result<(), 
                 }
                 return Ok(());
             }
-            (Some(request.id.clone()), request.method.as_str(), request.params.as_ref())
+            (
+                Some(request.id.clone()),
+                request.method.as_str(),
+                request.params.as_ref(),
+            )
         }
-        Incoming::Notification(notification) => (None, notification.method.as_str(), notification.params.as_ref()),
+        Incoming::Notification(notification) => (
+            None,
+            notification.method.as_str(),
+            notification.params.as_ref(),
+        ),
         _ => return Ok(()),
     };
     match standard_headers_reason(head, method, params) {

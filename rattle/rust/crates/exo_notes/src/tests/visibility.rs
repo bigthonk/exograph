@@ -59,8 +59,14 @@ fn battery(gate: &Gate<'_>, all: &[VaultInput], with_words: bool) -> Vec<String>
     out.push(format!("counts {:?}", gate.counts()));
     for vault in &vaults {
         for name in &names {
-            out.push(format!("read {vault:?} {name}: {:?}", read(gate, *vault, name, None, 400, true)));
-            out.push(format!("read {vault:?} {name} 2..3: {:?}", read(gate, *vault, name, Some([2, 3]), 1, false)));
+            out.push(format!(
+                "read {vault:?} {name}: {:?}",
+                read(gate, *vault, name, None, 400, true)
+            ));
+            out.push(format!(
+                "read {vault:?} {name} 2..3: {:?}",
+                read(gate, *vault, name, Some([2, 3]), 1, false)
+            ));
             let subject = LinkSubject::Note {
                 vault: vault.map(str::to_string),
                 note: name.clone(),
@@ -69,7 +75,10 @@ fn battery(gate: &Gate<'_>, all: &[VaultInput], with_words: bool) -> Vec<String>
             let one = links(gate, &subject, true, true, true);
             if let Ok(list) = &one {
                 for by in ["kind", "repo", "author"] {
-                    out.push(format!("link_groups {by}: {:?}", link_groups(gate, list, by)));
+                    out.push(format!(
+                        "link_groups {by}: {:?}",
+                        link_groups(gate, list, by)
+                    ));
                 }
                 let mut from = Vec::new();
                 for l in list {
@@ -78,7 +87,10 @@ fn battery(gate: &Gate<'_>, all: &[VaultInput], with_words: bool) -> Vec<String>
                 out.push(format!("line_texts: {:?}", line_texts(gate, &from)));
             }
             out.push(format!("links {vault:?} {name}: {one:?}"));
-            out.push(format!("walk {vault:?} {name}: {:?}", links_walk(gate, &subject, true, true, &[], 4, false)));
+            out.push(format!(
+                "walk {vault:?} {name}: {:?}",
+                links_walk(gate, &subject, true, true, &[], 4, false)
+            ));
         }
         for id in &line_ids {
             for name in ["notes/n0.md", "Topic 1", "notes/n2.md"] {
@@ -87,8 +99,14 @@ fn battery(gate: &Gate<'_>, all: &[VaultInput], with_words: bool) -> Vec<String>
                     note: name.to_string(),
                     line_id: Some(id.clone()),
                 };
-                out.push(format!("links {vault:?} {name} {id}: {:?}", links(gate, &subject, true, true, false)));
-                out.push(format!("chain {vault:?} {name} {id}: {:?}", supersession_chain(gate, *vault, name, id)));
+                out.push(format!(
+                    "links {vault:?} {name} {id}: {:?}",
+                    links(gate, &subject, true, true, false)
+                ));
+                out.push(format!(
+                    "chain {vault:?} {name} {id}: {:?}",
+                    supersession_chain(gate, *vault, name, id)
+                ));
             }
         }
         if let Some(v) = vault {
@@ -96,7 +114,10 @@ fn battery(gate: &Gate<'_>, all: &[VaultInput], with_words: bool) -> Vec<String>
                 out.push(format!("read_set {v} {id}: {:?}", read_set(gate, v, id)));
             }
         }
-        out.push(format!("anchors {vault:?}: {:?}", anchors(gate, *vault, None)));
+        out.push(format!(
+            "anchors {vault:?}: {:?}",
+            anchors(gate, *vault, None)
+        ));
         let filters = [
             LineFilter::default(),
             LineFilter {
@@ -122,10 +143,23 @@ fn battery(gate: &Gate<'_>, all: &[VaultInput], with_words: bool) -> Vec<String>
         ];
         for (k, filter) in filters.iter().enumerate() {
             // The page, the next, and whether more follow.
-            out.push(format!("observations {vault:?} {k}: {:?}", observations(gate, *vault, None, filter, 0, 7)));
-            out.push(format!("observations {vault:?} {k} +7: {:?}", observations(gate, *vault, Some("notes"), filter, 7, 5)));
+            out.push(format!(
+                "observations {vault:?} {k}: {:?}",
+                observations(gate, *vault, None, filter, 0, 7)
+            ));
+            out.push(format!(
+                "observations {vault:?} {k} +7: {:?}",
+                observations(gate, *vault, Some("notes"), filter, 7, 5)
+            ));
         }
-        for text in ["ledger", "refund window", "pric", "topic", "source 0 ledger", "zzz"] {
+        for text in [
+            "ledger",
+            "refund window",
+            "pric",
+            "topic",
+            "source 0 ledger",
+            "zzz",
+        ] {
             for mode in [SearchMode::Words, SearchMode::Literal] {
                 let mut q = NoteQuery {
                     pattern: Pattern {
@@ -136,35 +170,69 @@ fn battery(gate: &Gate<'_>, all: &[VaultInput], with_words: bool) -> Vec<String>
                     vault: vault.map(str::to_string),
                     ..NoteQuery::default()
                 };
-                out.push(format!("search {vault:?} {text} {mode:?}: {:?}", search(gate, &q)));
+                out.push(format!(
+                    "search {vault:?} {text} {mode:?}: {:?}",
+                    search(gate, &q)
+                ));
                 q.limit = 3;
                 q.detailed = true;
-                out.push(format!("search top {vault:?} {text} {mode:?}: {:?}", search(gate, &q)));
-                out.push(format!("partial {vault:?} {text}: {:?}", search_partial(gate, &q)));
+                out.push(format!(
+                    "search top {vault:?} {text} {mode:?}: {:?}",
+                    search(gate, &q)
+                ));
+                out.push(format!(
+                    "partial {vault:?} {text}: {:?}",
+                    search_partial(gate, &q)
+                ));
                 for by in ["path", "kind", "author"] {
-                    out.push(format!("groups {vault:?} {text} {by}: {:?}", search_groups(gate, &q, by)));
+                    out.push(format!(
+                        "groups {vault:?} {text} {by}: {:?}",
+                        search_groups(gate, &q, by)
+                    ));
                 }
             }
         }
     }
     for repo in [PAYMENTS, LEDGER, "example.test/none/none"] {
         for path in ["", "src", "src/a.rs", "src/price.rs"] {
-            out.push(format!("citing {repo} {path}: {:?}", notes_citing(gate, repo, path, None)));
-            out.push(format!("citing {repo} {path} 10..25: {:?}", notes_citing(gate, repo, path, Some([10, 25]))));
+            out.push(format!(
+                "citing {repo} {path}: {:?}",
+                notes_citing(gate, repo, path, None)
+            ));
+            out.push(format!(
+                "citing {repo} {path} 10..25: {:?}",
+                notes_citing(gate, repo, path, Some([10, 25]))
+            ));
             let subject = LinkSubject::Code {
                 repo: repo.to_string(),
-                path: if path.is_empty() { None } else { Some(path.to_string()) },
+                path: if path.is_empty() {
+                    None
+                } else {
+                    Some(path.to_string())
+                },
                 symbol: None,
             };
-            out.push(format!("code links {repo} {path}: {:?}", links(gate, &subject, true, true, false)));
+            out.push(format!(
+                "code links {repo} {path}: {:?}",
+                links(gate, &subject, true, true, false)
+            ));
         }
-        out.push(format!("citing repos {repo}: {:?}", notes_citing_repos(gate, &[repo.to_string(), LEDGER.to_string()])));
+        out.push(format!(
+            "citing repos {repo}: {:?}",
+            notes_citing_repos(gate, &[repo.to_string(), LEDGER.to_string()])
+        ));
     }
     out.push(format!("has words {with_words}"));
     out
 }
 
-fn answers(config: &exo_write::Config, inputs: &[VaultInput], all: &[VaultInput], reach: &Reach, words: bool) -> Vec<String> {
+fn answers(
+    config: &exo_write::Config,
+    inputs: &[VaultInput],
+    all: &[VaultInput],
+    reach: &Reach,
+    words: bool,
+) -> Vec<String> {
     let mut world = World::new(config);
     crate::build::load(&mut world, inputs).unwrap();
     let index = world.index().unwrap();
@@ -211,7 +279,10 @@ fn a_caller_gets_what_the_vaults_it_reads_give_and_nothing_else() {
                 }
                 let needle = format!("vault: {v:?}");
                 for answer in &full {
-                    assert!(!answer.contains(&needle), "{who} (seed {seed}) was given a row of {v}: {answer}");
+                    assert!(
+                        !answer.contains(&needle),
+                        "{who} (seed {seed}) was given a row of {v}: {answer}"
+                    );
                 }
             }
             // 2. The same answers from the readable vaults alone.
@@ -224,12 +295,21 @@ fn a_caller_gets_what_the_vaults_it_reads_give_and_nothing_else() {
             let alone = answers(&config, &visible, &inputs, reach, seed % 2 == 1);
             assert_eq!(full.len(), alone.len());
             for k in 0..full.len() {
-                assert!(full[k] == alone[k], "{who} (seed {seed}) can tell what it cannot read:\n with: {}\n alone: {}", full[k], alone[k]);
+                assert!(
+                    full[k] == alone[k],
+                    "{who} (seed {seed}) can tell what it cannot read:\n with: {}\n alone: {}",
+                    full[k],
+                    alone[k]
+                );
             }
             answers_checked += full.len();
         }
     }
-    assert!(distinct.len() >= 12, "{} different reaches and seeds", distinct.len());
+    assert!(
+        distinct.len() >= 12,
+        "{} different reaches and seeds",
+        distinct.len()
+    );
     assert!(answers_checked > 10_000, "{answers_checked}");
 }
 
@@ -275,7 +355,10 @@ fn changes_in_vaults_a_caller_cannot_read_change_none_of_its_answers() {
             }
         }
         let after = answers(&config, &changed, &inputs, &reach, true);
-        assert!(before == after, "{who} can tell that a vault it cannot read changed");
+        assert!(
+            before == after,
+            "{who} can tell that a vault it cannot read changed"
+        );
     }
 }
 
@@ -305,7 +388,8 @@ fn query_modules_see_rows_through_the_gate_only() {
                 };
                 let before = rest[..at].chars().next_back();
                 let after = rest[at + word.len()..].chars().next();
-                let whole = !before.is_some_and(|c| c.is_alphanumeric() || c == '_') && !after.is_some_and(|c| c.is_alphanumeric() || c == '_');
+                let whole = !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                    && !after.is_some_and(|c| c.is_alphanumeric() || c == '_');
                 assert!(!whole, "src/{name}.rs names {word}");
                 rest = &rest[at + word.len()..];
             }
@@ -322,8 +406,14 @@ fn a_vault_is_indexed_by_itself() {
     let inputs = generated(&config, 4);
     let all = build(&config, &inputs).unwrap().tables();
     for input in &inputs {
-        let alone = build(&config, std::slice::from_ref(input)).unwrap().tables();
-        let first = all.notes.iter().position(|n| n.vault == input.vault).unwrap() as u32;
+        let alone = build(&config, std::slice::from_ref(input))
+            .unwrap()
+            .tables();
+        let first = all
+            .notes
+            .iter()
+            .position(|n| n.vault == input.vault)
+            .unwrap() as u32;
         let mut notes = Vec::new();
         for n in &all.notes {
             if n.vault == input.vault {

@@ -272,7 +272,8 @@ impl<'a> Lexer<'a> {
 
     fn number(&self, start: usize) -> usize {
         let src = self.src;
-        let radix = at(src, start) == b'0' && matches!(at(src, start + 1), b'x' | b'X' | b'o' | b'O' | b'b' | b'B');
+        let radix = at(src, start) == b'0'
+            && matches!(at(src, start + 1), b'x' | b'X' | b'o' | b'O' | b'b' | b'B');
         let mut i = start;
         while i < self.limit {
             let b = src[i];
