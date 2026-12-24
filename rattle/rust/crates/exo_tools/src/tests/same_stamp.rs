@@ -293,7 +293,7 @@ fn the_digest_of_a_note_is_of_the_bytes_that_were_indexed() {
     edit(&ledger(&root), &said("write-once."), false);
     let loaded = load(&root.dir, &config).unwrap();
     edit(&ledger(&root), NOTE, false);
-    files.take_notes(&found, &loaded.index);
+    files.take_notes(&root.dir, &found, &loaded.index);
     assert_eq!(read(&files), exo_hash::sha256_hex(said("write-once.").as_bytes()));
 }
 
@@ -302,22 +302,30 @@ fn the_digest_of_a_note_is_of_the_bytes_that_were_indexed() {
 #[test]
 fn an_index_with_a_note_too_many_or_too_few_is_of_no_files() {
     let (root, config) = synced("too-few");
-    ahead(&ledger(&root));
     let aside = root.dir.join("aside.md");
     let other = vault(&root).join("other.md");
     let gone = || std::fs::rename(ledger(&root), &aside).unwrap();
     let back = || std::fs::rename(&aside, ledger(&root)).unwrap();
-    for (during, after, whole) in [
+    let cases = [
         (&(|| ()) as &dyn Fn(), &(|| ()) as &dyn Fn(), true),
         (&gone, &back, false),
         (&|| std::fs::write(&other, "other").unwrap(), &|| std::fs::remove_file(&other).unwrap(), false),
-    ] {
+    ];
+    // The ledger's times are old for the first three, and lie ahead for the others.
+    for (at, (during, after, whole)) in cases.iter().chain(&cases).enumerate() {
+        let whole = *whole;
+        if at < 3 {
+            std::thread::sleep(Duration::from_millis(if at == 1 { 0 } else { 4100 }));
+        } else {
+            ahead(&ledger(&root));
+        }
         let found = look(&root.dir);
+        assert_eq!(Files::found(&root.dir, &found).stored_with(b"index").contains("read "), at >= 3);
         let mut files = Files::found(&root.dir, &found);
         during();
         let loaded = load(&root.dir, &config).unwrap();
         after();
-        files.take_notes(&found, &loaded.index);
+        files.take_notes(&root.dir, &found, &loaded.index);
         assert_eq!(files.are_unchanged(&root.dir, &found), whole);
         assert_eq!(Stored::parse(&files.stored_with(b"index"), &found).is_some(), whole);
     }

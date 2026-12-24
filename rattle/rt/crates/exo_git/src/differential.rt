@@ -1755,9 +1755,10 @@ fn compare_repo(path: &std::path::Path) {
         other => panic!("refreshed packed id: {other:?}"),
     }
 
-    // The ref moves and the file keeps its length and its time.
+    // The ref moves and the file keeps its length and its time, which lies ahead of the
+    // clock: the stamp is not settled however long the test takes.
     let path = git.join("packed-refs");
-    let time = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let time = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
     let line = format!("{} refs/heads/later", fixtures::HEAD);
     let mut move_to = |digit: &str| {
         let moved = refreshed.replace(&line, &format!("{} refs/heads/later", digit.repeat(40)));
@@ -1789,18 +1790,13 @@ fn compare_repo(path: &std::path::Path) {
     assert_eq!(later(&mut ours), "4".repeat(40));
     same_ref_read(&ours.read_ref("refs/heads/later"), &theirs.read_ref("refs/heads/later"), "moved again");
     // A time that lies ahead of the clock is waited for no longer than `OWN_WAIT_SECONDS`.
-    let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
-    let file = std::fs::File::options().write(true).open(&path).unwrap();
-    file.set_modified(ahead).unwrap();
-    drop(file);
-    for held in [true, true, false] {
+    for waited in [0, OWN_WAIT_SECONDS] {
+        assert!(ours.packed.as_ref().unwrap().unsettled.is_some());
+        let since = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(waited)).unwrap();
+        ours.packed.as_mut().unwrap().since = since;
         assert_eq!(later(&mut ours), "4".repeat(40));
-        assert_eq!(ours.packed.as_ref().unwrap().unsettled.is_some(), held);
-        if held {
-            let cache = ours.packed.as_mut().unwrap();
-            cache.since = cache.since.checked_sub(std::time::Duration::from_millis(OWN_WAIT_SECONDS * 500)).unwrap();
-        }
     }
+    assert!(ours.packed.as_ref().unwrap().unsettled.is_none());
     for (modified, changed, now) in [
         (100, 100, 103),
         (100, 100, 104),

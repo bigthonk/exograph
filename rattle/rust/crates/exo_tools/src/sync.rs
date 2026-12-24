@@ -664,7 +664,7 @@ pub fn sync_vault(root_dir: &Path, config: &Config) -> Result<VaultSync> {
     let mut files = crate::notes::Files::found(root_dir, &look);
     let loaded = crate::notes::load(root_dir, config)?;
     let index = &loaded.index;
-    files.take_notes(&look, index);
+    files.take_notes(root_dir, &look, index);
     let mut out = VaultSync { notes: index.notes().len() as u64, ..VaultSync::default() };
     for obs in index.obs() {
         out.lines = out.lines.saturating_add(1);

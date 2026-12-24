@@ -107,9 +107,11 @@ writes that file anew and renames it into place, so it never changes under its i
 What is left: a running server on a file system that keeps no change time does not
 see an edit of the same length whose modification time is put back, once the file is
 settled, and neither does one on a network file system whose clock is more than 2 seconds behind
-the server's see a second write in one tick. And an author record or a write log that is
-changed and put back within one tick, just while the index reads it, stays indexed as
-it was in between until the vaults are indexed again. The log is only ever appended to.
+the server's see a second write in one tick. And what is changed and put back within one tick, just while the index is built, stays
+indexed as it was in between until the vaults are indexed again, when it is an author
+record, a write log, or a folder of old notes that another took the place of. Notes
+themselves are checked. To cover the folder, each write would have every note beside it
+read again.
 
 **Incremental.** A second `sync` with nothing moved reads only refs and `state`
 (7 ms on the test root). When a head moves: contents already in the facts cache are

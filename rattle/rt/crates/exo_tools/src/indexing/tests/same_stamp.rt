@@ -331,8 +331,8 @@ fn the_digest_of_a_note_is_of_the_bytes_that_were_indexed() {
     let ours = crate::shared::notes::load(&f.dir, &f.rt_config).ok().unwrap();
     let theirs = exo_tools::notes::load(&f.dir, &f.config).unwrap();
     edit(&ledger, LEDGER, false);
-    mine.take_notes(&found.0, &ours.index);
-    twin.take_notes(&found.1, &theirs.index);
+    mine.take_notes(&f.dir, &found.0, &ours.index);
+    twin.take_notes(&f.dir, &found.1, &theirs.index);
     let then = mine.stored_with(b"index");
     assert_eq!(then, twin.stored_with(b"index"));
     let held = exo_hash_rt::sha256_hex(LEDGER.as_bytes());
@@ -350,8 +350,14 @@ fn an_index_with_a_note_too_many_or_too_few_is_of_no_files() {
     let ledger = f.dir.join("vaults/person/alex/decisions/ledger.md");
     let other = f.dir.join("vaults/person/alex/other.md");
     let aside = f.dir.join("aside.md");
-    ahead(&ledger);
-    for case in ["whole", "gone", "more"] {
+    // The times of the ledger are old for the first three, and lie ahead for the others.
+    for (at, case) in ["whole", "gone", "more", "whole", "gone", "more"].iter().enumerate() {
+        let case = *case;
+        if at < 3 {
+            std::thread::sleep(Duration::from_millis(if at == 1 { 0 } else { 4100 }));
+        } else {
+            ahead(&ledger);
+        }
         let found = (crate::shared::notes::look(&f.dir), exo_tools::notes::look(&f.dir));
         let mut mine = crate::shared::notes::Files::found(&f.dir, &found.0);
         let mut twin = exo_tools::notes::Files::found(&f.dir, &found.1);
@@ -367,11 +373,29 @@ fn an_index_with_a_note_too_many_or_too_few_is_of_no_files() {
             "more" => std::fs::remove_file(&other).unwrap(),
             _ => {}
         }
-        mine.take_notes(&found.0, &ours.index);
-        twin.take_notes(&found.1, &theirs.index);
+        mine.take_notes(&f.dir, &found.0, &ours.index);
+        twin.take_notes(&f.dir, &found.1, &theirs.index);
         assert_eq!(mine.are_unchanged(&f.dir, &found.0), case == "whole", "{case}");
         assert_eq!(twin.are_unchanged(&f.dir, &found.1), case == "whole", "{case}");
     }
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// A file that grew since the look is read no further than it takes to tell.
+#[unconfined]
+#[partial]
+#[test]
+fn a_file_that_grew_is_not_read_to_its_end() {
+    let f = fixture("grown", false);
+    let ledger = f.dir.join("vaults/person/alex/decisions/ledger.md");
+    ahead(&ledger);
+    let found = (crate::shared::notes::look(&f.dir), exo_tools::notes::look(&f.dir));
+    let file = std::fs::File::options().write(true).open(&ledger).unwrap();
+    file.set_len(1 << 40).unwrap();
+    drop(file);
+    let mine = crate::shared::notes::Files::found(&f.dir, &found.0).stored_with(b"index");
+    assert_eq!(mine, exo_tools::notes::Files::found(&f.dir, &found.1).stored_with(b"index"));
+    assert!(mine.contains(&exo_hash_rt::sha256_hex(format!("{LEDGER}\0").as_bytes())));
     let _ = std::fs::remove_dir_all(&f.dir);
 }
 

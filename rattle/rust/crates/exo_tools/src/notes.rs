@@ -343,6 +343,17 @@ fn digest(root_dir: &Path, child: &str, len: u64) -> String {
     }
 }
 
+/// Whether a file is there and cannot be opened.
+fn is_closed(root_dir: &Path, child: &str) -> bool {
+    match named_file(root_dir, child) {
+        Some(path) => match std::fs::File::open(path) {
+            Ok(_) => false,
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        },
+        None => false,
+    }
+}
+
 /// The files an index was built from, as far as it takes to tell whether they changed.
 pub struct Files {
     stamp: String,
@@ -372,31 +383,32 @@ impl Files {
     /// Takes the digests of the notes from `index`, which was built after `look` found
     /// these files. A note that changed twice since can hold again what it held then, and
     /// the index what it held in between. When the index has a note that the look did not
-    /// find, or lacks one that could be read, it is of no files, and the next look has it
-    /// built again.
-    pub fn take_notes(&mut self, look: &Look, index: &Index) {
+    /// find, or lacks one, it is of no files, and the next look has it built again. Only a
+    /// note that cannot be opened is rightly left out.
+    pub fn take_notes(&mut self, root_dir: &Path, look: &Look, index: &Index) {
         let mut sums = BTreeMap::new();
         let mut indexed = 0usize;
+        let mut is_whole = true;
         for file in &look.read {
-            if file.is_note {
-                let sum = sum_of(index, file.name.as_str());
-                if sum.is_some() {
+            if !file.is_note {
+                continue;
+            }
+            match sum_of(index, file.name.as_str()) {
+                Some(sum) => {
                     indexed = indexed.saturating_add(1);
+                    if !file.settled {
+                        sums.insert(file.name.as_str(), sum);
+                    }
                 }
-                if !file.settled {
-                    sums.insert(file.name.as_str(), sum);
-                }
+                None => is_whole = is_whole && is_closed(root_dir, file.name.as_str()),
             }
         }
-        let mut is_whole = indexed == index.notes().len();
         for held in &mut self.unsettled {
-            match sums.get(held.name.as_str()) {
-                Some(Some(sum)) => held.sum = exo_hash::hex_encode(sum),
-                Some(None) => is_whole = is_whole && held.sum == "-",
-                None => {}
+            if let Some(sum) = sums.get(held.name.as_str()) {
+                held.sum = exo_hash::hex_encode(sum);
             }
         }
-        if !is_whole {
+        if !is_whole || indexed != index.notes().len() {
             self.stamp = String::from(INCOMPLETE);
         }
     }
@@ -538,7 +550,8 @@ fn after_files(rest: &str) -> Option<(Vec<(String, String)>, u64)> {
 }
 
 /// The length of the index that `stored` was written for, when it was built from the
-/// files whose stamp is `files` and from no more.
+/// files whose stamp is `files` and from no more. It says nothing of the digests:
+/// [`Stored::parse`] does.
 pub fn stored_len(stored: &str, files: &str) -> Option<u64> {
     if files == INCOMPLETE {
         return None;
@@ -714,7 +727,7 @@ impl NotesState {
         }
         let mut files = Files::found(root_dir, &look);
         let loaded = load(root_dir, config)?;
-        files.take_notes(&look, &loaded.index);
+        files.take_notes(root_dir, &look, &loaded.index);
         self.files = Some(files);
         self.index = Some(loaded.index);
         self.docs = loaded.docs;

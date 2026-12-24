@@ -46,7 +46,8 @@ fn a_packed_ref_that_moved_is_seen_when_the_file_keeps_its_length_and_time() {
     let tag = |repo: &mut Repo| repo.read_ref("refs/tags/v1").unwrap();
     let id = |digit: char| Some(RefValue::Direct(Oid::from_hex(&digit.to_string().repeat(40)).unwrap()));
     let was = "21505f082884c309fef63152ec6ab4d01c126c98";
-    let time = std::fs::metadata(&path).unwrap().modified().unwrap();
+    // Ahead of the clock, so that the stamp is not settled however long the test takes.
+    let time = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
     let edit = |digit: char| {
         let text = git_bytes::PACKED_REFS.replace(was, &digit.to_string().repeat(40));
         assert_eq!(text.len(), git_bytes::PACKED_REFS.len());
@@ -75,16 +76,13 @@ fn a_packed_ref_that_moved_is_seen_when_the_file_keeps_its_length_and_time() {
     edit('4');
     assert_eq!(tag(&mut repo), id('4'));
     // A time that lies ahead of the clock is waited for no longer than `OWN_WAIT_SECONDS`.
-    let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
-    std::fs::File::options().write(true).open(&path).unwrap().set_modified(ahead).unwrap();
-    for held in [true, true, false] {
+    for waited in [0, OWN_WAIT_SECONDS] {
+        assert!(repo.packed.as_ref().unwrap().unsettled.is_some());
+        let since = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(waited)).unwrap();
+        repo.packed.as_mut().unwrap().since = since;
         assert_eq!(tag(&mut repo), id('4'));
-        assert_eq!(repo.packed.as_ref().unwrap().unsettled.is_some(), held);
-        if held {
-            let cache = repo.packed.as_mut().unwrap();
-            cache.since = cache.since.checked_sub(std::time::Duration::from_millis(OWN_WAIT_SECONDS * 500)).unwrap();
-        }
     }
+    assert!(repo.packed.as_ref().unwrap().unsettled.is_none());
 }
 
 /// A stamp answers for the bytes only when both times are whole seconds old.
