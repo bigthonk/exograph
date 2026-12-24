@@ -50,33 +50,39 @@ async function visit(t, url, options) {
 }
 
 // The same files from a real server, for what depends on the browser's cache: a test that
-// answers requests for the page turns it off. Links to GitHub lead to a stand-in here.
+// answers requests for the page turns it off. Links to GitHub lead to a stand-in, which is
+// another origin too.
 async function serve(t) {
   const types = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' };
   const refused = [];
-  const server = createServer(({ url, headers }, response) => {
-    if (url.startsWith('/github/') && headers['sec-fetch-mode'] === 'navigate') {
-      response.setHeader('Content-Type', 'text/html');
-      return response.end('<title>GitHub</title>');
-    }
+  t.after(() => assert.deepEqual(refused, []));
+  const listen = async answer => {
+    const server = createServer((request, response) => {
+      const [type, body] = answer(request) ?? [];
+      if (type === undefined) {
+        refused.push(request.url);
+        response.statusCode = 404;
+        return response.end();
+      }
+      // As long as GitHub Pages lets a browser keep them.
+      response.setHeader('Cache-Control', 'max-age=600');
+      response.setHeader('Content-Type', type);
+      return response.end(body);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+    return `http://127.0.0.1:${server.address().port}/`;
+  };
+  const standIn = await listen(({ headers }) =>
+    headers['sec-fetch-mode'] === 'navigate' ? ['text/html', '<title>GitHub</title>'] : undefined);
+  const pages = await listen(({ url }) => {
     const asset = url.slice('/exograph/'.length);
-    if (!url.startsWith('/exograph/') || !assets.has(asset)) {
-      refused.push(url);
-      response.statusCode = 404;
-      return response.end();
-    }
+    if (!url.startsWith('/exograph/') || !assets.has(asset)) return undefined;
     const type = types[asset.split('.').pop()];
     const body = readFileSync(new URL('../' + asset, import.meta.url));
-    // As long as GitHub Pages lets a browser keep them.
-    response.setHeader('Cache-Control', 'max-age=600');
-    response.setHeader('Content-Type', type);
-    response.end(type === 'text/html' ? String(body).replaceAll(github, `${origin}/github/`) : body);
+    return [type, type === 'text/html' ? String(body).replaceAll(github, standIn) : body];
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
-  t.after(() => assert.deepEqual(refused, []));
-  return { origin, story: `${origin}/exograph/experience/index.html`, github: `${origin}/github/` };
+  return { pages, story: pages + 'exograph/experience/index.html', github: standIn };
 }
 
 const top = locator => locator.evaluate(el => el.getBoundingClientRect().top);
@@ -139,7 +145,7 @@ test('every step says who, and each source opens and comes back to its step', as
 });
 
 test('Back from a source comes to where the reader was', async t => {
-  const { origin, story, github } = await serve(t);
+  const { pages, story, github } = await serve(t);
   // No other host can be reached.
   const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
   t.after(() => browser.close());
@@ -148,8 +154,12 @@ test('Back from a source comes to where the reader was', async t => {
   page.setDefaultTimeout(10_000);
   const elsewhere = [];
   context.on('weberror', e => elsewhere.push(e.error().message));
-  context.on('request', request => { if (!request.url().startsWith(origin + '/')) elsewhere.push(request.url()); });
+  context.on('request', request => {
+    if (![pages, github].some(origin => request.url().startsWith(origin))) elsewhere.push(request.url());
+  });
   t.after(() => assert.deepEqual(elsewhere, []));
+  await page.goto(story);
+  await page.locator('summary').click();
   for (const id of steps.slice(0, -1)) {
     for (const [n, path] of sources[id].entries()) {
       await page.goto(`${story}#${id}`);

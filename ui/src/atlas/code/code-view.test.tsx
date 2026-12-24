@@ -645,12 +645,12 @@ describe('when there is no code to show', () => {
 describe('the focus a button moves on', () => {
   /** Clicks `button`, then the field to find code, and only then paints a frame. */
   async function quick(user: ReturnType<typeof userEvent.setup>, button: HTMLElement) {
+    const form = screen.getByRole('search', { name: 'Find code' });
+    const field = within(form).getByRole('searchbox');
     const frames: FrameRequestCallback[] = [];
     const frame = vi
       .spyOn(window, 'requestAnimationFrame')
       .mockImplementation((run) => frames.push(run));
-    const form = screen.getByRole('search', { name: 'Find code' });
-    const field = within(form).getByRole('searchbox');
     let moved: Element | null;
     try {
       await user.click(button);
