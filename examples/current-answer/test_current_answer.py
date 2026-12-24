@@ -1052,7 +1052,7 @@ class Trust(unittest.TestCase):
         class Titled:
             def call(self, tool, args):
                 if tool == "search":
-                    return True, {"hits": [{"loc": loc}], "more": False, "vaults": ["org"]}
+                    return True, {"hits": [{"loc": loc}] * (args["query"] != "\ufffd"), "more": False, "vaults": ["org"]}
                 return True, {"loc": {**loc, "lines": [1, 1]}, "truncated": False, "text": "# %s\n" % title}
         loc = {"vault": "org", "note": "sources/b.md", "checksum": "x"}
         for title, name, want in (("A", "A", loc), ("A", "a", None), ("A", "sources/b", loc), ("A", "b", loc), ("./a.md", "./a.md", None)):
@@ -1064,7 +1064,7 @@ class Trust(unittest.TestCase):
         class Long:
             def call(self, tool, args):
                 if tool == "search":
-                    return True, {"hits": [{"loc": loc}], "more": False, "vaults": ["org"]}
+                    return True, {"hits": [{"loc": loc}] * (args["query"] != "\ufffd"), "more": False, "vaults": ["org"]}
                 return True, {"loc": {**loc, "lines": [1, last]}, "truncated": full, "text": "text\n" * last}
         loc = {"vault": "org", "note": "a/ports.md", "checksum": "x"}
         for last, full in ((99, False), (100, True)):

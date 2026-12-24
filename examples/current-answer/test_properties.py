@@ -34,7 +34,7 @@ class Line:
 
     def __init__(self, category, words, provenance, kind, start, end, targets, dated=True, stale=False, note="n.md"):
         self.note = note
-        self.category, self.provenance, self.kind, self.dated = category, provenance, kind, dated
+        self.category, self.provenance, self.kind, self.dated = category, provenance, kind, dated or bool(end)
         self.start, self.end, self.targets, self.words = start, end, targets, words
         span = "@effective[%s,%s) " % (start, end) if end else ""
         if stale:
@@ -1673,7 +1673,7 @@ class Properties(unittest.TestCase):
             def call(self, tool, args):
                 if tool == "read":
                     return True, {"loc": {**loc, "lines": [1, 1]}, "text": "# A\n", "truncated": False}
-                return True, {"hits": [{"loc": {**loc, "note": name}} for name in names], "more": False, "vaults": ["org"]}
+                return True, {"hits": [{"loc": {**loc, "note": name}} for name in names if args["query"] != "\ufffd"], "more": False, "vaults": ["org"]}
         for names, want in ((["ab.md"], False), (["ab.md", "a*.md"], True)):
             self.assertIs(ca.Reader(Both()).in_title(loc, "north"), want)
 
@@ -2491,49 +2491,79 @@ class Properties(unittest.TestCase):
             def call(self, tool, args):
                 asked.append(tool)
                 return super().call(tool, args)
-        first = Line("fact", "\u017f" + "s" * 681, "stated", "ai", "2026-12-01", None, [])   # found by the first of them
+        first = Line("fact", "\u017f" + "s" * 681, "stated", "ai", "2026-12-01", None, [])   # too many for a search for each spelling
         for line in (nine, first):
             asked.clear()
             self.assertEqual(ca.current_answer(Counted([line]), "s" * 682, ON, waits=(), settle=0)["state"], "current")
             self.assertLess(len(asked), 40)
 
     def test_a_part_of_the_list_of_damaged_titles_is_not_enough(self):
-        """The line is found for the title of e.md alone. The search for such titles names the note on a page before
-        the last, on no page that is read, or not at all, as it was cut short, has notes left out, or is refused."""
+        """The line is found for the title of e.md alone. The search for such titles has other notes on each page,
+        and this one on page `at` of `pages`, or it is cut short, leaves notes out, or is refused."""
         guess = Line("fact", "pear", "inferred", "ai", "2026-12-01", None, [])
         seal = pointing(Line("endorsed", "pineapple", "stated", "human", "2026-12-02", None, [], note="e.md"), "n", guess)
-        no_page = {"hits": [], "more": True, "cursor": "next"}
-        for last, page in ((3, no_page), (ca.MAX_PAGES + 1, no_page), (2, {**no_page, "cut": True}), (2, {**no_page, "partial": True}),
-                           (2, {**no_page, "unindexed": 1}), (2, None)):
+        last = ca.MAX_PAGES
+        for at, pages, odd, reason in ((1, 3, {}, "damaged_text"), (2, 3, {}, "damaged_text"), (3, 3, {}, "damaged_text"), (last, last, {}, "damaged_text"),
+                                       (1, last + 1, {}, "incomplete"), (last + 1, last + 1, {}, "incomplete"), (1, 1, {"cut": True}, "incomplete"),
+                                       (1, 2, {"partial": True}, "incomplete"), (2, 2, {"unindexed": 1}, "incomplete"), (1, 1, None, "")):
             class Listed(Linked):
-                pages = 0
-
                 def call(self, tool, args):
                     if args.get("query") != "\ufffd":
-                        self.pages = 0
                         return super().call(tool, args)
-                    self.pages += 1
-                    if page is None:
+                    if odd is None:
                         return False, {"error": {"code": "forbidden", "message": "no"}}
-                    return (True, page) if self.pages < last else super().call(tool, {k: v for k, v in args.items() if k != "cursor"})
+                    page = int(args.get("cursor", "page 1").split()[1])
+                    body = super().call(tool, {k: v for k, v in args.items() if k != "cursor"})[1]
+                    other = {"loc": {"vault": "org", "note": "other%d.md" % page, "checksum": "sha256:" + "0" * 64}}
+                    return True, {**body, **odd, "hits": [other] + body["hits"] * (page == at), "more": page < pages,
+                                  **({"cursor": "page %d" % (page + 1)} if page < pages else {})}
             for title, project in (("apple\ufffd", None), ("apple", None), ("apple", "e.md")):
                 def answer():
                     return ca.current_answer(Listed([guess, seal], {"n.md": "North", "e.md": title}), "apple", ON, project=project, waits=(), settle=0)
-                with self.subTest(last=last, page=page, title=title, project=project):
-                    if page is None:
+                with self.subTest(at=at, pages=pages, odd=odd, title=title, project=project):
+                    if odd is None:
                         with self.assertRaises(ca.ToolError):
                             answer()
-                    elif last == 3:   # all of it was read
-                        self.assertEqual(answer()["reason"], "damaged_text" if title != "apple" else None)
-                    else:
-                        self.assertEqual(answer()["reason"], "incomplete")
+                    else:   # a sound title takes nothing away if all of the list was read
+                        self.assertEqual(answer()["reason"], None if title == "apple" and reason == "damaged_text" else reason)
+
+    def test_no_search_uses_a_note_with_a_damaged_title(self):
+        """Also one that finds other notes than the project asked for, as a path is a pattern."""
+        guess = Line("fact", "apple nine", "inferred", "ai", "2026-12-01", None, [], note="a*.md")
+        seal = Line("endorsed", "pineapple", "stated", "human", "2026-12-02", None, [guess], note="ab.md")
+
+        class Pattern(Model):
+            def search(self, args):
+                return super().search({k: v for k, v in args.items() if k != "path"})
+        for title, reason in (("apple\ufffd", "damaged_text"), ("apple", None)):
+            Pattern.titles = {"a*.md": "North", "ab.md": title}
+            self.assertEqual(ca.current_answer(Pattern([guess, seal]), "apple", ON, project="a*.md", waits=(), settle=0)["reason"], reason)
+            for call in (lambda x: x.search("apple", {}), lambda x: x.in_title({**x.client.loc(seal)}, "apple")):
+                reader = ca.Reader(Pattern([guess, seal]))
+                if reason:
+                    self.assertRaises(ca.DamagedText, call, reader)
+                else:
+                    self.assertTrue(call(reader))
+
+    def test_a_damaged_row_of_a_source_is_not_its_title(self):
+        """A hit in the text of a source has no line id, and one for a title has no line."""
+        nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
+        loc = {"vault": "org", "note": "sources/minutes.md", "checksum": "sha256:" + "0" * 64}
+        for titled, reason in ((False, None), (True, "damaged_text")):
+            class Sourced(Model):
+                def search(self, args):
+                    body = super().search(args)
+                    odd = args["query"] == "\ufffd"
+                    row = {"loc": {**loc, "lines": [4, 4] if odd else [2, 2]}, "text": ["fig \ufffd" if odd else "apple is there"]}
+                    return {**body, "hits": body["hits"] + [row] + [{"loc": loc}] * (odd and titled)} if "as_of" not in args else body
+            self.assertEqual(ca.current_answer(Sourced([nine]), "apple", ON, waits=(), settle=0)["reason"], reason)
 
     def test_a_title_that_changes_between_two_calls_is_no_ground_for_an_answer(self):
         """After each number of calls e.md gets another title. The line is found if that begins with `apple`, and only
         a sound title may have it found. An answer has to be that of one of the two moments."""
         guess = Line("fact", "pear", "inferred", "ai", "2026-12-01", None, [])
         seal = pointing(Line("endorsed", "pineapple", "stated", "human", "2026-12-02", None, [], note="e.md"), "n", guess)
-        right = {"apple\ufffd": "damaged_text", "Other": "no_evidence", "apple": None}
+        right = {"apple\ufffd": "damaged_text", "Other": "no_evidence", "Other\ufffd": "no_evidence", "apple": None}
 
         def vault(title):
             return Linked([guess, seal], {"n.md": "North", "e.md": title})

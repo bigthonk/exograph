@@ -554,6 +554,8 @@ class Reader:
             args["as_of"] = on
         hits, whole = self.pages("search", args, "hits")
         self.full |= not whole
+        if self.strict and hits and self.damaged_titles(where.get("vault")) & {note_of(hit["loc"]) for hit in hits}:
+            raise DamagedText(query)
         for hit in hits:
             if "line_id" in hit["loc"]:
                 key, line = key_of(hit["loc"]), hit["line"]
@@ -573,10 +575,7 @@ class Reader:
         spelling, all is searched for in `regex` mode, which looks into every note, without the
         index: then all lines are found by one rule, whatever their spelling."""
         def hits(*asked):
-            found = [h for h in self.search(*asked) if note in (None, note_of(h["loc"]))]
-            if found and self.damaged_titles(where.get("vault")) & {note_of(h["loc"]) for h in found}:
-                raise DamagedText("search")
-            return found
+            return [h for h in self.search(*asked) if note in (None, note_of(h["loc"]))]
         words, regex = words_of(query), {**where, "mode": "regex", "case_sensitive": True}
         if uncased(query):   # nor can its other spelling be looked for
             self.full = True
@@ -591,13 +590,17 @@ class Reader:
 
     def damaged_titles(self, vaults):
         """The notes with U+FFFD in their title as the server has it. A hit can be there for its note's title and
-        does not show it, and the text of the note can have the character as an escape."""
+        does not show it, and the text of the note can have the character as an escape. If the server does not
+        give all of them, none is told and no answer is sure."""
         key = json.dumps(vaults)
         if key not in self.damaged:
             other = Reader(self.client)
-            other.strict = False
+            other.strict = False   # the lines with the character that it is shown too bear on nothing
             hits = other.search("\ufffd", {"mode": "regex", "case_sensitive": True, **({"vault": vaults} if vaults else {})})
-            self.damaged[key] = {note_of(h["loc"]) for h in hits if "line_id" not in h["loc"]}, other.full
+            titled = [h["loc"] for h in hits if "lines" not in h["loc"]]
+            self.damaged[key] = set() if other.full else set(map(note_of, titled)), other.full
+            for loc in titled:   # as it was in the hits before
+                self.same(loc)
         self.full |= self.damaged[key][1]
         return self.damaged[key][0]
 
