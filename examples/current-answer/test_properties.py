@@ -807,9 +807,10 @@ class Properties(unittest.TestCase):
             reader.check_ends()
             self.assertEqual(reader.full, title == "n")
         # a part of a note does not show that it has no heading, nor does one from a later line
-        for args, body, title in (({"max_lines": 1}, {"text": "x\n", "truncated": True}, None), ({"max_lines": 1}, {"text": "# T\n", "truncated": True}, "T"),
-                                  ({"lines": [1, 1]}, {"text": "x\n", "truncated": False}, None), ({}, {"text": "x\n", "truncated": False}, "o")):
-            loc = {"vault": "org", "note": "o.md", "checksum": "x", "lines": [1, 1]}
+        for at, args, body, title in ((1, {"max_lines": 1}, {"text": "x\n", "truncated": True}, None), (1, {"max_lines": 1}, {"text": "# T\n", "truncated": True}, "T"),
+                                      (1, {"lines": [1, 1]}, {"text": "x\n", "truncated": False}, None), (1, {}, {"text": "x\n", "truncated": False}, "o"),
+                                      (5, {"lines": [5, 5]}, {"text": "# T\n", "truncated": False}, None)):
+            loc = {"vault": "org", "note": "o.md", "checksum": "x", "lines": [at, at]}
             reader = ca.Reader(type("Once", (), {"call": lambda self, tool, args: (True, {"loc": loc, **body})})())
             reader.ask("read", {"note": "o.md", **args})
             self.assertEqual(reader.headings.get("org:o.md"), title)
