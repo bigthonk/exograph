@@ -2,12 +2,13 @@
 // whether or not a note points at its code (design spec 8.1). Choosing one shows its
 // code. A long list is filtered by name and shown a part at a time.
 
-import { useId, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 
 import { Button } from '../../components/Button';
 import { ServerError } from '../../components/RetryLater';
 import { LoadingState } from '../../components/states';
 import { KindIcon } from './icons';
+import { useRepositoryNames } from './names';
 import { MAX_REEFS, type Repositories } from './repositories';
 import { useRoving } from './useRoving';
 
@@ -33,13 +34,20 @@ export function RepositoryList({
   /** The repository that has the keyboard's focus, for the map to mark. */
   onFocus: (id: string | null) => void;
 }) {
-  const { list, total, asked, error } = repositories;
+  const { total, asked, error } = repositories;
+  const names = useRepositoryNames();
+  // In the order of what is read, which is not that of the ids.
+  const list = useMemo(() => {
+    const named = repositories.list.map((repo) => ({ ...repo, name: names.of(repo.id) }));
+    return named.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  }, [repositories.list, names]);
   const loading = repositories.loading || (!asked && !held);
   const [filter, setFilter] = useState('');
   const [limit, setLimit] = useState(FIRST);
   const filterId = useId();
   const box = useRef<HTMLUListElement>(null);
   const wanted = filter.trim().toLowerCase();
+  // The id holds the name, and the folders a person may know it by.
   const matching = wanted ? list.filter((r) => r.id.toLowerCase().includes(wanted)) : list;
   // The repository opened last has its row, for the way back, however far down it is.
   const [kept, setKept] = useState(open);
@@ -141,7 +149,7 @@ export function RepositoryList({
                   <KindIcon kind="repo" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block break-words">{repo.id}</span>{' '}
+                  <span className="block break-words">{repo.name}</span>{' '}
                   {!repo.indexed ? (
                     <span className="block text-xs text-fg-muted">not indexed yet</span>
                   ) : repo.failure !== null ? (

@@ -35,6 +35,7 @@ import {
 } from './anchors';
 import { CodeText } from './CodeText';
 import { placeOfLoc, type CodePlace } from './place';
+import { RepositoryId } from './RepositoryId';
 import { Restarted } from './Restarted';
 
 /** Lines of text the panel shows; the code reader has the rest. */
@@ -387,15 +388,19 @@ export type Links = ToolQuery<{ more: boolean; edges?: Link[] }>;
 export function PlaceDetails({
   title,
   kind,
+  repository,
   links,
 }: {
   title: string;
   kind: string;
+  /** The id of the repository, when the place is one. */
+  repository: string | null;
   links: Links;
 }) {
   const lines = useAnchoredLines(links);
   return (
     <Panel title={title} kind={kind}>
+      {repository === null ? null : <RepositoryId id={repository} />}
       <LinkedNotes links={links} lines={lines} />
     </Panel>
   );

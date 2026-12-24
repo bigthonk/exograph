@@ -75,7 +75,8 @@ export interface CodeServer {
   answer: (tool: string, args: unknown) => never;
 }
 
-export function codeServer(): CodeServer {
+/** Of one indexed repository, `id`. */
+export function codeServer(id = REPO): CodeServer {
   const server: CodeServer = {
     files: { ...FILES },
     links: [],
@@ -84,7 +85,7 @@ export function codeServer(): CodeServer {
       ...STATUS,
       totals: { ...STATUS.totals, repos: 1 + server.waiting.length },
       repos: [
-        { repo: REPO, ref: 'refs/heads/main', indexed: HEAD, lag_seconds: 0 },
+        { repo: id, ref: 'refs/heads/main', indexed: HEAD, lag_seconds: 0 },
         ...server.waiting.map((repo) => ({ repo, ref: 'HEAD', lag_seconds: null })),
       ],
     }),
@@ -120,10 +121,10 @@ export function codeServer(): CodeServer {
     if (repo !== undefined && server.waiting.includes(repo)) {
       throw new ApiError(409, 'not_indexed', `${repo} is not indexed yet`);
     }
-    if (repo !== REPO) throw notFound(`no such repository: ${repo ?? ''}`);
+    if (repo !== id) throw notFound(`no such repository: ${repo ?? ''}`);
   };
   const info = (path: string, s: FakeSymbol): SymbolInfo => ({
-    loc: { repo: REPO, path, commit: HEAD, lines: s.lines, symbol: s.name },
+    loc: { repo: id, path, commit: HEAD, lines: s.lines, symbol: s.name },
     kind: s.kind,
     name: s.name.split('.').pop() ?? s.name,
     refs: s.name === 'bulk_discount' ? 1 : 0,
@@ -132,9 +133,9 @@ export function codeServer(): CodeServer {
   const under = (path: string, at: string) => path === at || path.startsWith(`${at}/`);
 
   function map({ node = '' }: ToolArgs['map']) {
-    const repo = [REPO, ...server.waiting].find((id) => under(node, id));
+    const repo = [id, ...server.waiting].find((known) => under(node, known));
     indexed(repo ?? node);
-    const dir = node.slice(REPO.length + 1);
+    const dir = node.slice(id.length + 1);
     if (dir in server.files) {
       throw new ApiError(400, 'invalid_argument', `${node} is a file`, undefined, 'node');
     }
@@ -190,7 +191,7 @@ export function codeServer(): CodeServer {
         kind: 'call',
         depth: 1,
         from: {
-          repo: REPO,
+          repo: id,
           path: 'src/api/orders.rs',
           commit: HEAD,
           lines: [2, 2],
@@ -219,7 +220,7 @@ export function codeServer(): CodeServer {
     if (!file) throw notFound(`no file ${args.path ?? ''}`);
     const lines = args.lines ?? [1, file.text.split('\n').length - 1];
     return {
-      loc: { repo: REPO, path: args.path, commit: HEAD, lines },
+      loc: { repo: id, path: args.path, commit: HEAD, lines },
       text: `${file.text
         .split('\n')
         .slice(lines[0] - 1, lines[1])
@@ -235,14 +236,14 @@ export function codeServer(): CodeServer {
     if (args.group_by) {
       const part = (args.path ?? '').replace(/^\*\*\/\*|\*$/g, '');
       const paths = files.map(([path]) => path).filter((path) => path.includes(part));
-      const keys = args.group_by === 'repo' ? (paths.length > 0 ? [REPO] : []) : paths;
+      const keys = args.group_by === 'repo' ? (paths.length > 0 ? [id] : []) : paths;
       return { groups: keys.map((key) => ({ key, count: 1 })), more: false };
     }
     const hits = files.flatMap(([path, file]) =>
       file.text.split('\n').flatMap((line, i) => {
         if (!line.includes(args.query)) return [];
         const inside = file.symbols.find((s) => s.lines[0] <= i + 1 && i + 1 <= s.lines[1]);
-        const loc = { repo: REPO, path, commit: HEAD, lines: [i + 1, i + 1] };
+        const loc = { repo: id, path, commit: HEAD, lines: [i + 1, i + 1] };
         return [
           { scope: 'code', score: 1, loc: { ...loc, ...(inside ? { symbol: inside.name } : {}) } },
         ];

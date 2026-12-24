@@ -37,6 +37,8 @@ export interface FrameState {
   hovered: string | null;
   /** The repository under the pointer, or with the list's focus: named before the others. */
   repo?: string | null;
+  /** What a repository is called, by its id; the id itself unless given. */
+  repoName?: (id: string) => string;
   /** The vault of the selection, of the tree's focus, or the one under the view's centre. */
   focusedVault: string | null;
   /** Neighbourhood focus: everything else is dimmed. */
@@ -312,11 +314,12 @@ export function planFrame(
   for (const planned of [...reefs].sort((a, b) => pointedAt(a) - pointedAt(b))) {
     const { reef } = planned;
     const at = worldToScreen(camera, viewport, reef.x, reef.y);
-    const width = reef.repo.length * CHAR.title + 8;
+    const text = state.repoName?.(reef.repo) ?? reef.repo;
+    const width = text.length * CHAR.title + 8;
     const away = Math.max(reef.r * camera.zoom, REEF_MIN) + 12;
     // Under its mark, or over it where another name is in the way.
     const [below, above] = [away, -away].map((dy): Label => ({
-      text: reef.repo,
+      text,
       x: keptInside(at.x, width, viewport.width),
       y: at.y + dy,
       width,

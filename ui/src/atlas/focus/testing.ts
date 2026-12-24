@@ -39,8 +39,10 @@ export interface FakeNote {
 
 const SUM = `sha256:${'0'.repeat(64)}`;
 
-export function anchorOf(symbol: string): string {
-  return `code://example.test/shop/src/${symbol}.rs#${symbol}@${'ab12'.repeat(10)}`;
+const SHOP = 'example.test/shop';
+
+export function anchorOf(symbol: string, repo = SHOP): string {
+  return `code://${repo}/src/${symbol}.rs#${symbol}@${'ab12'.repeat(10)}`;
 }
 
 export class FakeMemory {
@@ -59,6 +61,9 @@ export class FakeMemory {
   longest = Infinity;
   /** Added to every search answer. */
   extra: Record<string, unknown> = {};
+
+  /** The repository its anchors are to. */
+  repo = SHOP;
 
   constructor(private readonly all: FakeNote[]) {}
 
@@ -145,7 +150,7 @@ export class FakeMemory {
             depth: 1,
             from: this.loc(note, line.unnamed ? undefined : i),
             to: {
-              repo: 'example.test/shop',
+              repo: this.repo,
               path: `src/${symbol}.rs`,
               commit: 'ab12'.repeat(10),
               symbol,

@@ -18,6 +18,7 @@ import { useMemoryRefresh } from '../../live/useMemoryRefresh';
 import { anchorsOf, definitionsOf, notesOfSymbol, notesUnder, type Anchor } from './anchors';
 import { FileDetails, PlaceDetails, SymbolDetails, type Links } from './CodeDetails';
 import { KindIcon } from './icons';
+import { useRepositoryNames } from './names';
 import {
   baseName,
   childTowards,
@@ -26,6 +27,7 @@ import {
   placeOfDefinition,
   type CodePlace,
 } from './place';
+import { RepositoryId } from './RepositoryId';
 import { Restarted } from './Restarted';
 import { Tiles, type More, type Tile } from './Tiles';
 
@@ -103,10 +105,11 @@ export function CodeView({
     heading.current?.focus();
   }, [level]);
 
-  const crumbs = crumbsOf(place);
+  const repository = useRepositoryNames().of(place.repo);
+  const crumbs = crumbsOf(place, repository);
   return (
     <section
-      aria-label={`Code of ${place.repo}`}
+      aria-label={`Code of ${repository}`}
       data-atlas-code=""
       className="absolute inset-0 z-10 flex flex-col bg-bg"
     >
@@ -128,6 +131,7 @@ export function CodeView({
                     ref={heading}
                     tabIndex={-1}
                     aria-current="location"
+                    title={crumb.place.path === null ? crumb.place.repo : undefined}
                     className="px-1 text-md font-semibold break-all text-fg"
                   >
                     {crumb.text}
@@ -135,6 +139,7 @@ export function CodeView({
                 ) : (
                   <button
                     type="button"
+                    title={crumb.place.path === null ? crumb.place.repo : undefined}
                     onClick={() => {
                       onOpen(crumb.place);
                     }}
@@ -218,7 +223,16 @@ function Level(props: LevelProps) {
   if (container.path !== null && (startedInFile || refused)) {
     return <FileLevel {...props} path={container.path} links={links} anchors={anchors} />;
   }
-  if (map.error) return <Failure error={map.error} onRetry={map.reload} onClose={onClose} />;
+  if (map.error) {
+    return (
+      <Failure
+        repository={container.repo}
+        error={map.error}
+        onRetry={map.reload}
+        onClose={onClose}
+      />
+    );
+  }
   if (!map.data) return <Waiting />;
   const answer = rest.data ?? map.data;
   return (
@@ -284,6 +298,7 @@ function DirectoryLevel({
       })
       .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'dir' ? -1 : 1));
   }, [items, anchors, container.repo]);
+  const repository = useRepositoryNames().of(container.repo);
   const files = items.reduce((n, child) => n + child.files, 0);
   const what = container.path === null ? 'Repository' : 'Directory';
   return (
@@ -299,7 +314,7 @@ function DirectoryLevel({
         ) : (
           <Tiles
             tiles={tiles}
-            label={`In ${container.path ?? container.repo}`}
+            label={`In ${container.path ?? repository}`}
             selected={null}
             notesCut={links.data?.more === true}
             focusOn={from === null ? null : tileOf(tiles, from)}
@@ -320,7 +335,8 @@ function DirectoryLevel({
       }
       details={
         <PlaceDetails
-          title={container.path ?? container.repo}
+          title={container.path ?? repository}
+          repository={container.path === null ? container.repo : null}
           kind={more || cut ? what : `${what}, ${filesText(files)}`}
           links={links}
         />
@@ -421,7 +437,14 @@ function FileLevel({
   }, [symbol, place.at]);
 
   if (list.error && list.items.length === 0) {
-    return <Failure error={list.error} onRetry={list.reload} onClose={onClose} />;
+    return (
+      <Failure
+        repository={container.repo}
+        error={list.error}
+        onRetry={list.reload}
+        onClose={onClose}
+      />
+    );
   }
   if (list.loading && list.items.length === 0) return <Waiting />;
   return (
@@ -534,8 +557,20 @@ function Waiting() {
   );
 }
 
-/** Why there is no code to show, told apart: not there, not indexed yet, or a failure. */
-function Failure({
+/** Why there is no code to show, and of which repository. */
+function Failure({ repository, ...why }: { repository: string } & Parameters<typeof Why>[0]) {
+  return (
+    <div className="overflow-y-auto">
+      <Why {...why} />
+      <div className="px-4 pb-4 text-center">
+        <RepositoryId id={repository} />
+      </div>
+    </div>
+  );
+}
+
+/** Told apart: not there, not indexed yet, or a failure. */
+function Why({
   error,
   onRetry,
   onClose,
