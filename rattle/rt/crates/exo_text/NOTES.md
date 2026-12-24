@@ -420,10 +420,10 @@ build checks.
    words found so far, and the start of the word being read as a UTF-8 boundary.
 
 7. `bare_word`: the word without the punctuation of a sentence is a piece of the word
-   (`Occurs word result`), so a text that holds the word holds the result, and a search for
-   it loses no hit. Its loop carries the same, and each step (`without_one`) leaves a
-   shorter text. Which punctuation goes has no contract: `the_words_of_a_question_agree`
-   compares `bare_word` and `sentence_words` with the twin's on 20,000 texts.
+   (`Occurs word result`), so a text that holds the word holds the result. Its loop
+   carries the same, and each step (`without_one`) leaves a shorter text. That is all that
+   is proved: which punctuation goes, and that `sentence_words` drops the empty ones, has no
+   contract. `the_words_of_a_question_agree` compares `bare_word` and `sentence_words` with the twin's on 20,000 texts.
 
 A false `ensures` planted next to `accepts_at`, `and`, `or`, `limited`, `literal_folded`,
 `literal` and the literal and words clauses of `plan` fails, so those contracts are not

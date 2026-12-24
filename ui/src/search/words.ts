@@ -56,7 +56,8 @@ export function bareWord(word: string): string {
 
 /** The words of a query, as they are written. */
 export function queryWords(query: string): string[] {
-  return query.split(/[\s\p{Cc}]+/u).filter(Boolean);
+  // Not \s, which has U+FEFF too.
+  return query.split(/[\p{White_Space}\p{Cc}]+/u).filter(Boolean);
 }
 
 /** The words of a query without the punctuation of a sentence, unless there is nothing else. */

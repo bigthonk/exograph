@@ -17,18 +17,22 @@ found nothing either, and the advice to try fewer words does not help with one w
 
 1. **In mode `words`, notes are searched for the words without the punctuation that a
    sentence puts around them.** Off the end of a word go `. , ; : ? ! …`, a dash, and
-   their Chinese, Japanese and Arabic forms; off its start `¿` and `¡`; off both ends
-   quotation marks, backticks, and a bracket whose partner is not in the word, or that
-   encloses all of it.
-2. **What belongs to a name stays:** the dot of `.env`, the brackets of `f()` and `a[0]`,
-   whatever is inside a word, as in `kestrel.io` and `Sam's`, and every other sign, as in
+   their Chinese, Japanese and Arabic forms, and a closing bracket that nothing in the
+   word opens. Off its start go `¿`, `¡` and an opening bracket that nothing in the word
+   closes. Quotation marks and backticks go off both ends, and so does a pair of brackets
+   around the whole word.
+2. **What belongs to a name stays:** the dot of `.env`, the brackets of `f()`, `a[0]` and
+   `f(`, whatever is inside a word, as in `kestrel.io` and `Sam's`, and every other sign, as in
    `C++`, `@sam` and `--force`.
 3. **Punctuation alone is no word**, unless the query has nothing else. `?` still finds
    the lines with a question mark.
-4. **Every line that was found is still found.** A word without its punctuation is a piece
-   of the word as written, so a line that holds the one holds the other. The native
-   rewrite proves this. A query can find more lines than before, and `words` and `matched`
-   of a partial match count the words that were searched for.
+4. **A line that holds the word as written still matches.** A word without its
+   punctuation is a piece of that word, which the native rewrite proves, so a search that
+   found lines with every word finds those and maybe more. Where no line held every word
+   as written and one does now, the answer is that full match in place of the partial one,
+   as for the query without punctuation. `words` and `matched` of a partial match count
+   the words searched for. The limits on a query, 4,096 bytes and 64 different words, are
+   still those of the query as written.
 5. **Code, commit messages and diffs are searched for the words as written**, as before.
    Punctuation says something there: `name:`, `fix:` and `x?` are not `name`, `fix` and
    `x`. So are notes in the modes `literal` and `regex`, for whoever means the sign.

@@ -302,11 +302,15 @@ def bare(word):
     return word
 
 
+def written(query):
+    """The words of a query as they are written: whitespace and control characters separate them."""
+    return "".join(" " if unicodedata.category(c) == "Cc" else c for c in query).split()
+
+
 def words_of(query):
-    """The words of a query, which whitespace and control characters separate, without the
-    punctuation of a sentence unless there is nothing else (contract 3.1)."""
-    words = "".join(" " if unicodedata.category(c) == "Cc" else c for c in query).split()
-    return [w for w in map(bare, words) if w] or words
+    """The words of a query without the punctuation of a sentence, unless there is nothing else
+    (contract 3.1)."""
+    return [w for w in map(bare, written(query)) if w] or written(query)
 
 
 def key_of(loc):
@@ -611,6 +615,8 @@ class Reader:
         def hits(*asked):
             return [h for h in self.search(*asked) if note in (None, note_of(h["loc"]))]
         words, regex = words_of(query), {**where, "mode": "regex", "case_sensitive": True}
+        if words != written(query):   # the original server would look for them with their punctuation
+            query = " ".join(words)
         if uncased(query):   # nor can its other spelling be looked for
             self.full = True
         every = "|".join("".join(any_spelling(word)) for word in words)

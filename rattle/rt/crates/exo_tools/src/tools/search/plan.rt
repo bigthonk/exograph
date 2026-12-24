@@ -281,15 +281,17 @@ impl Plan {
             case_sensitive: call.bool("case_sensitive") == Some(true),
         };
         // Whether the query can be run at all is known before anything is opened.
-        match Matcher::new(&pattern) {
-            Ok(_) => {}
-            Err(e) => return Err(err::search(&e)),
-        }
-        let note_pattern = in_notes(&pattern);
-        let note_terms = match Matcher::new(&note_pattern) {
+        let mut note_terms = match Matcher::new(&pattern) {
             Ok(matcher) => matcher.terms(),
             Err(e) => return Err(err::search(&e)),
         };
+        let note_pattern = in_notes(&pattern);
+        if note_pattern.query != pattern.query {
+            note_terms = match Matcher::new(&note_pattern) {
+                Ok(matcher) => matcher.terms(),
+                Err(e) => return Err(err::search(&e)),
+            };
+        }
 
         let named = match call.strings("scope") {
             Some(named) => named,

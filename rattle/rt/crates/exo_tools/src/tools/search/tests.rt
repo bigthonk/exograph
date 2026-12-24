@@ -94,6 +94,9 @@ fn query_bases() -> Vec<String> {
         r#""query":"What is a \"ledger\"?""#,
         r#""query":"add?""#,
         r#""query":"? .""#,
+        // Words that are one without it: fewer than in the query as written.
+        r#""query":"ledger ledger? zebra ?""#,
+        r#""query":"ledger ledger?""#,
     ];
     let scopes = [
         "",
@@ -108,6 +111,13 @@ fn query_bases() -> Vec<String> {
             out.push(format!("{{{query}{scope}}}"));
         }
     }
+    // Past the limits as written, and not without the punctuation.
+    let mut many = String::new();
+    for n in 0..65 {
+        many.push_str(&format!("x{} ", "?".repeat(n)));
+    }
+    out.push(format!("{{\"query\":\"{many}\",\"scope\":[\"notes\"]}}"));
+    out.push(format!("{{\"query\":\"x{}\",\"scope\":[\"notes\"]}}", "?".repeat(4096)));
     out
 }
 
@@ -324,6 +334,7 @@ fn search_answers_as_the_twin_on_a_synced_root() {
         line.contains(&format!("\"scope\":\"{scope}\",\"score\":"))
     };
     assert!(hits("(ledger, add)?", "notes") && hits("add?", "notes"));
+    assert!(report.contains("\"words\":2") && report.contains("at most 64 are searched for in one call"));
     assert!(hits("add", "code") && !hits("add?", "code"));
     // Both commits of `ORCHARD` that hold `pear` and `plum` were ranked.
     let mut ranked = false;

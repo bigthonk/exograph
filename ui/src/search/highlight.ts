@@ -16,6 +16,7 @@ export function markParts(
   text: string,
   query: string,
   mode: 'words' | 'literal' | 'regex',
+  scope: 'code' | 'notes' | 'commits' | 'diffs',
 ): MarkedPart[] {
   const q = query.trim();
   if (!q || !text) return [{ text, hit: false }];
@@ -24,8 +25,7 @@ export function markParts(
     if (mode === 'regex') pattern = new RegExp(q, 'gi');
     else if (mode === 'literal') pattern = new RegExp(escapeRegExp(q), 'gi');
     else {
-      // As written first: code is searched for `f();`, and notes for `f()`.
-      const words = [...queryWords(q), ...noteWords(q)].map(escapeRegExp);
+      const words = (scope === 'notes' ? noteWords : queryWords)(query).map(escapeRegExp);
       if (words.length === 0) return [{ text, hit: false }];
       pattern = new RegExp(`(${words.join('|')})`, 'gi');
     }

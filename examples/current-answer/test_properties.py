@@ -1239,6 +1239,19 @@ class Properties(unittest.TestCase):
             for query in ("stop", word):
                 self.assertEqual(ask([nine, ten], query)["state"], "disputed")
 
+    def test_the_server_is_asked_without_the_punctuation_of_a_question(self):
+        """The original server looks for `ferry?` as written, and would leave out the line without it."""
+        class Asked(Model):
+            asked = []
+
+            def search(self, args):
+                if args.get("mode") != "regex":
+                    self.asked.append(args["query"])
+                return super().search(args)
+        lines = [Line("fact", text, "stated", "ai", "2026-12-01", None, []) for text in ("apple ferry? nine", "apple ferry ten")]
+        self.assertEqual(ca.current_answer(Asked(lines), "(apple, ferry?)", ON, waits=(), settle=0)["state"], "disputed")
+        self.assertEqual(set(Asked.asked), {"apple ferry"})
+
     def test_the_server_is_asked_in_the_words_of_the_query(self):
         """Its index does not know every pair of letters that its own comparison takes as one."""
         class Named(Model):

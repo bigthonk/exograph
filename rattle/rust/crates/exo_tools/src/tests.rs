@@ -697,6 +697,25 @@ fn the_punctuation_of_a_question_hides_no_note() {
             assert_eq!(found(query, ""), (lines, words), "{query}, by default");
         }
     }
+    // A word that repeats another without its punctuation counts once.
+    let partial = ask(
+        &root,
+        "search",
+        r#"{"query":"Kestrel \"kestrel\"? zebra ?","scope":["notes"]}"#,
+    )
+    .unwrap();
+    assert_eq!(partial.get("words").and_then(Value::as_u64), Some(2));
+    for hit in partial.get("hits").and_then(Value::as_array).unwrap() {
+        assert_eq!(hit.get("matched").and_then(Value::as_u64), Some(1));
+    }
+    assert_eq!(found("Kestrel Kestrel?", notes), (vec![1, 2], None));
+    // The limits are those of the query as written.
+    let many: Vec<String> = (0..65).map(|n| format!("x{}", "?".repeat(n))).collect();
+    for query in [many.join(" "), format!("x{}", "?".repeat(4096))] {
+        let args = format!(r#"{{"query":"{query}","scope":["notes"]}}"#);
+        let error = ask(&root, "search", &args).unwrap_err();
+        assert_eq!(error.code, "invalid_argument");
+    }
     // As written in the other modes.
     for mode in ["literal", "regex"] {
         let more = format!(r#","mode":"{mode}"{notes}"#);

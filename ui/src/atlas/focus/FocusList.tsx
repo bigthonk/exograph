@@ -346,7 +346,7 @@ function Excerpt({ line, state }: { line: MatchLine; state: SearchState }) {
           }
           return (
             <span key={i}>
-              {markParts(run.text, state.q, state.mode).map((part, j) =>
+              {markParts(run.text, state.q, state.mode, 'notes').map((part, j) =>
                 part.hit ? (
                   <mark key={j} className="rounded-sm bg-mark-bg text-mark-fg">
                     {part.text}

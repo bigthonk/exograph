@@ -13,6 +13,7 @@
   ["(a)(b) ((c) f( )( [x) {y}", ["(a)(b)", "c", "f(", ")(", "x", "y"]],
   ["C++ C#? @sam: --force 50% a/b", ["C++", "C#", "@sam", "--force", "50%", "a/b"]],
   ["launch\u0000Kestrel?　now", ["launch", "Kestrel", "now"]],
+  ["alpha\ufeffbeta? gamma", ["alpha\ufeffbeta", "gamma"]],
   ["? ...", ["?", "..."]],
   ["\"\"", ["\"\""]],
   [" \t", []]
