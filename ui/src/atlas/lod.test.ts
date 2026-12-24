@@ -13,6 +13,7 @@ import {
   buildWorld,
   edgeValidOn,
   hitNote,
+  loadedOn,
   neighbourhood,
   passes,
   relationsOf,
@@ -83,6 +84,12 @@ it('keeps a vault in place when another finishes loading, until its listing or i
   const local = single.edges.find((edge) => edge.toNote);
   if (!local) throw new Error('no local edge');
   expect(both.edges.includes(local)).toBe(true);
+  const citation = single.edges.find((edge) => edge.toShelf);
+  if (!citation) throw new Error('no citation');
+  expect(both.edges.includes(citation)).toBe(true);
+  const fresh = buildScene(world, loaded);
+  expect(both.edges).toEqual(fresh.edges);
+  expect(both.edgesByNote).toEqual(fresh.edgesByNote);
   // A relation across the water appears when its other end arrives and goes when it leaves.
   const across = (edge: Scene['edges'][number]) =>
     edge.from.note.vault === first.id && edge.toNote && edge.toNote.note.vault !== first.id;
@@ -92,6 +99,9 @@ it('keeps a vault in place when another finishes loading, until its listing or i
     [],
   );
   expect(buildScene(world, [{ ...first, folders: [] }], cache).notes.size).toBe(0);
+  const pending = () => loadedOn('2026-12-01', [{ ...first, asOf: null }]);
+  const stale = buildScene(world, pending(), cache).vaults.get(first.id);
+  expect(buildScene(world, pending(), cache).vaults.get(first.id)).toBe(stale);
   const changed = buildWorld(counts.slice(0, 1), fixture.reefs);
   const again = buildScene(world, [first], cache).vaults.get(first.id);
   expect(buildScene(changed, [first], cache).vaults.get(first.id)).not.toBe(again);

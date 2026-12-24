@@ -55,6 +55,7 @@ export interface Scene {
 }
 
 const CELL = 96;
+const NO_SOURCES: LoadedVault['sources'] = [];
 
 function cellKey(x: number, y: number): string {
   return `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`;
@@ -86,7 +87,7 @@ export function loadedOn(
   return vaults.map(({ asOf, ...vault }) =>
     asOf === day
       ? vault
-      : { ...vault, sources: [], edges: vault.edges.filter((e) => e.kind === 'relation') },
+      : { ...vault, sources: NO_SOURCES, edges: vault.edges.filter((e) => e.kind === 'relation') },
   );
 }
 

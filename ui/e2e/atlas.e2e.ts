@@ -15,7 +15,7 @@ interface PerfWindow {
   /** Input events the page received during the walk. */
   __e2eEvents?: number;
   /** Durations of long animation frames (over 50 ms) seen during the walk. */
-  __e2eLong?: number[];
+  __e2eLong?: () => number[];
 }
 
 function p95(values: number[]): number {
@@ -128,13 +128,12 @@ test.describe('the atlas at 1,200 notes', () => {
       perf.frames.length = 0;
       perf.crisp.length = 0;
       w.__e2eEvents = 0;
-      w.__e2eLong = [];
       let firstInput = Infinity;
       for (const type of ['wheel', 'pointermove', 'pointerdown', 'pointerup', 'keydown']) {
         window.addEventListener(
           type,
-          () => {
-            if (!w.__e2eEvents) firstInput = performance.now();
+          (event) => {
+            if (!w.__e2eEvents) firstInput = event.timeStamp;
             w.__e2eEvents = (w.__e2eEvents ?? 0) + 1;
           },
           { capture: true, passive: true },
@@ -145,13 +144,17 @@ test.describe('the atlas at 1,200 notes', () => {
       }
       // The frame under way now is the load's: it can hold the end of the big listing.
       const from = performance.now();
+      // Profiling and locating Fit can take a whole frame before the first input.
+      // Decide at the end: a frame delaying a queued input may be reported before
+      // the listener runs. Count it if it overlaps the event's original timestamp.
+      const candidates: { startTime: number; duration: number }[] = [];
+      w.__e2eLong = () =>
+        candidates
+          .filter(({ startTime, duration }) => startTime + duration >= firstInput)
+          .map(({ duration }) => duration);
       new PerformanceObserver((list) => {
-        for (const entry of list.getEntries()) {
-          // Profiling and locating Fit can take a whole frame before the first input.
-          // Keep a frame that overlaps that input, including any work before the handler.
-          if (entry.startTime >= from && entry.startTime + entry.duration >= firstInput) {
-            w.__e2eLong?.push(entry.duration);
-          }
+        for (const { startTime, duration } of list.getEntries()) {
+          if (startTime >= from) candidates.push({ startTime, duration });
         }
       }).observe({ type: 'long-animation-frame' });
     });
@@ -207,7 +210,7 @@ test.describe('the atlas at 1,200 notes', () => {
         frames: perf?.frames ?? [],
         crisp: perf?.crisp ?? [],
         events: w.__e2eEvents ?? 0,
-        long: w.__e2eLong ?? [],
+        long: w.__e2eLong?.() ?? [],
       };
     });
     const perEvent = scriptMs / Math.max(events, 1);
