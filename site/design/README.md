@@ -23,8 +23,8 @@ on disk. Nothing in this folder is published.
 | `--text-code` | `.94rem` | 1.8 | 400 | none | `pre`, in `--mono` |
 
 Elements and classes in the last column already have their step, line height, weight and
-tracking. A reading page sets `font-size` on its `h1` and `h2` and nothing more. Code in a sentence is `.92em`, so it follows
-the sentence. `h1 em` is the italic serif accent: use it once, for a few words.
+tracking. A reading page sets `font-size` on its `h1` and `h2` and nothing more. Code in a sentence is `.885em`, so it follows
+the sentence, and in body text it has the size of a block. `h1 em` is the italic serif accent: use it once, for a few words.
 
 Sizes are in `rem`, so that a reader's own text size counts. Headings have a `vw` part and
 grow less than the text around them. An `h1` without a size of its own leaves the scale on
@@ -76,13 +76,13 @@ Each is in the specimen, with its CSS in `style.css` unless the table says other
 
 | Pattern | Markup | Focus, wrapping and no JavaScript |
 |---|---|---|
-| Navigation | `header > .band.top` with `.name` and `nav` | Links are at least 42 px high and wrap as whole links |
+| Navigation | `header > .band.top` with `.name` and `nav` | The links of the `nav` are at least 42 px high and wrap as whole links |
 | Link, button | `a`, `.button`, `.button.quiet` | The ring stands 3 px outside. Long names wrap |
 | Command | `pre > code`, one command each | See below |
 | Table | `caption`, `th scope`, and a rule under each row (`#lists` in `specimen.css`) | Words wrap, numbers do not |
 | Resource list | `ul.resources` (`specimen.css`): a link, then one sentence | The link takes its own line |
 
-**Commands.** All commands on a page have the size `--text-code`, `exograph init` too. A long
+**Commands.** All commands on a page have one size, `exograph init` and those in a table too. A long
 one wraps inside its block. [`copy.js`](../copy.js) adds the Copy button on the homepage, and
 [#590](https://github.com/bigthonk/exograph/issues/590) owns it: do not write a second one. It puts a row
 `p.copy` with the button after the `pre`, and says "Copied" or "Select the text to copy it"
@@ -113,7 +113,7 @@ that its lines break less often. "It looks better on this page" is a reason to d
 | Page | Before | Step |
 |---|---|---|
 | All | `17px` text, `0.94rem` captions, `66ch` | `--text-body`, `--text-caption`, `--measure`: the same size |
-| All | `0.92em` in `pre` (15.6 px) | `--text-code` (15 px) |
+| All | `0.92em` in `pre` and in text (15.6 px) | `--text-code` in `pre`, `.885em` in text (15 px) |
 | All | `4px` corners on a `mark` | `--radius-small` |
 | Homepage | `h1`, `h2`, `h3`, `.lead` | `--text-display`, `--text-section`, `--text-subheading`, `--text-lead`: the same size |
 | Homepage | `exograph init` at `1.5rem`, and Copy under each command | `--text-code`, and Copy inside the block |

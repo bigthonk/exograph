@@ -178,7 +178,11 @@ const spills = (page, within = 'body') => page.evaluate(within => {
       || lines.some(r => r.left < left - 1 || r.right > right + 1);
     for (let box = element; box !== document.body; box = box.parentElement) {
       const { overflowX, overflowY, clipPath } = getComputedStyle(box);
-      const shown = box.getBoundingClientRect();
+      // A box shows what is inside its borders.
+      const { left: x, top: y } = box.getBoundingClientRect();
+      const shown = { left: x + box.clientLeft, top: y + box.clientTop };
+      shown.right = shown.left + box.clientWidth;
+      shown.bottom = shown.top + box.clientHeight;
       if (overflowX !== 'visible') cut ||= lines.some(r => r.left < shown.left - 1 || r.right > shown.right + 1);
       if (overflowY !== 'visible') cut ||= lines.some(r => r.top < shown.top - 1 || r.bottom > shown.bottom + 1);
       // The homepage hides the head of its table of clients this way, for readers who listen.
@@ -190,6 +194,32 @@ const spills = (page, within = 'body') => page.evaluate(within => {
   }
   return out;
 }, within);
+
+// The element with the focus is on the screen, with a ring that stands out from its ground.
+async function seesFocus(page) {
+  const { name, width, contrast, inView } = await page.evaluate(() => {
+    const el = document.activeElement;
+    const box = el.getBoundingClientRect();
+    const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(el);
+    // The ring is drawn outside the element, on the first ground painted there.
+    let around = el.parentElement;
+    const ground = () => getComputedStyle(around).backgroundColor;
+    while (around.parentElement && ground() === 'rgba(0, 0, 0, 0)') around = around.parentElement;
+    const light = color => color.match(/[\d.]+/g).slice(0, 3).map(part => part / 255)
+      .map(part => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, part, i) => sum + part * [0.2126, 0.7152, 0.0722][i], 0);
+    const [low, high] = [light(outlineColor), light(ground())].sort((x, y) => x - y);
+    return {
+      name: `${el.className} ${el.textContent.trim().slice(0, 40)}`,
+      // An opaque colour is rgb(); one that lets the ground through is rgba().
+      width: outlineStyle === 'solid' && outlineColor.startsWith('rgb(') ? parseFloat(outlineWidth) : 0,
+      contrast: (high + 0.05) / (low + 0.05),
+      inView: box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth,
+    };
+  });
+  assert.ok(inView, `${name}: off the screen`);
+  assert.ok(width >= 3 && contrast >= 3, `${name}: ${width} px, ${contrast.toFixed(1)}:1`);
+}
 
 for (const path of pages) {
   for (const colorScheme of themes) {
@@ -209,8 +239,11 @@ for (const path of pages) {
       }
       // Larger again, because the link is taller then than any fixed distance.
       await page.evaluate(() => { document.documentElement.style.fontSize = '300%'; });
-      const skip = await page.locator('.skip').boundingBox();
-      assert.ok(skip.y + skip.height <= 0, 'the skip link shows before it has the focus');
+      for (const width of [320, 1920]) {
+        await page.setViewportSize({ width, height: 844 });
+        const skip = await page.locator('.skip').boundingBox();
+        assert.ok(skip.y + skip.height <= 0, `the skip link shows before it has the focus, at ${width}`);
+      }
     });
 
     test(`${path} is accessible in the ${colorScheme} theme`, async t => {
@@ -227,28 +260,7 @@ for (const path of pages) {
       assert.ok(stops > 5);
       for (let i = 0; i < stops; i++) {
         await page.keyboard.press('Tab');
-        const { name, width, contrast, inView } = await page.evaluate(() => {
-          const el = document.activeElement;
-          const box = el.getBoundingClientRect();
-          const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(el);
-          // The ring is drawn outside the element, on the first ground painted there.
-          let around = el.parentElement;
-          const ground = () => getComputedStyle(around).backgroundColor;
-          while (around.parentElement && ground() === 'rgba(0, 0, 0, 0)') around = around.parentElement;
-          const light = color => color.match(/[\d.]+/g).slice(0, 3).map(part => part / 255)
-            .map(part => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4))
-            .reduce((sum, part, i) => sum + part * [0.2126, 0.7152, 0.0722][i], 0);
-          const [low, high] = [light(outlineColor), light(ground())].sort((x, y) => x - y);
-          return {
-            name: `${el.className} ${el.textContent.trim().slice(0, 40)}`,
-            // An opaque colour is rgb(); one that lets the ground through is rgba().
-            width: outlineStyle === 'solid' && outlineColor.startsWith('rgb(') ? parseFloat(outlineWidth) : 0,
-            contrast: (high + 0.05) / (low + 0.05),
-            inView: box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth,
-          };
-        });
-        assert.ok(inView, `${name}: off the screen`);
-        assert.ok(width >= 3 && contrast >= 3, `${name}: ${width} px, ${contrast.toFixed(1)}:1`);
+        await seesFocus(page);
       }
     });
   }
@@ -298,10 +310,11 @@ for (const path of [specimen, 'index.html']) {
   test(`${path}: commands have one size on a phone, in both themes and with the text at 200%`, async t => {
     for (const colorScheme of themes) {
       const { page } = await commands(t, { colorScheme });
-      for (const [text, wanted] of [['100%', '15.04px'], ['200%', '30.08px']]) {
+      for (const [text, wanted] of [['100%', 15.04], ['200%', 30.08]]) {
         await page.evaluate(size => { document.documentElement.style.fontSize = size; }, text);
-        const fonts = await page.locator('#install pre code').evaluateAll(all => all.map(el => getComputedStyle(el).fontSize));
-        assert.deepEqual(new Set(fonts), new Set([wanted]));
+        const fonts = await page.locator('#install :is(pre, td) code').evaluateAll(all =>
+          all.map(el => [el.textContent, parseFloat(getComputedStyle(el).fontSize)]));
+        assert.deepEqual(fonts.filter(([, px]) => Math.abs(px - wanted) > 0.05), [], `not ${wanted} px`);
         assert.deepEqual(await spills(page, '#install'), []);
       }
     }
@@ -319,10 +332,12 @@ for (const path of [specimen, 'index.html']) {
       const ground = locator => locator.evaluate(el => getComputedStyle(el).backgroundColor);
       assert.equal(await ground(row), await ground(block));
       await row.getByRole('button').focus();
+      for (const colorScheme of themes) {
+        await page.emulateMedia({ colorScheme });
+        await seesFocus(page);
+      }
       await page.keyboard.press('Enter');
       await row.getByRole('status').filter({ hasText: /^Copied$/ }).waitFor();
-      const ring = await row.getByRole('button').evaluate(el => getComputedStyle(el).outlineColor);
-      assert.notEqual(ring, await ground(row), 'the focus ring is as dark as the block');
       texts.push(await block.evaluate(el => el.textContent.trim()));
     }
     assert.deepEqual(await page.evaluate(() => window.copied), texts);

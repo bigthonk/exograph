@@ -157,7 +157,7 @@ main:focus {
 code,
 pre {
   font-family: var(--mono);
-  font-size: .92em;
+  font-size: .885em;
 }
 
 :not(pre) > code {
