@@ -3,7 +3,7 @@
 
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { ApiError } from '../../api/client';
 import { publishMemoryChange } from '../../live/changes';
@@ -23,10 +23,17 @@ const NO_NOTES: Graph = {
 const DISCOUNT = 'src/pricing/rules/discount.rs';
 const q = (params: Record<string, string>) => `/atlas?${new URLSearchParams(params).toString()}`;
 
+// The page is loaded on demand: once here, so that no test waits for that.
+beforeAll(() => import('../AtlasPage'), 30_000);
 beforeEach(quietCanvas);
 
-function open(path = '/atlas', server: CodeServer = codeServer(), notes: Graph | null = NO_NOTES) {
-  const client = graphClient(notes ? { answer: () => notes } : {});
+function open(
+  path = '/atlas',
+  server: CodeServer = codeServer(),
+  notes: Graph | null | (() => Graph) = NO_NOTES,
+) {
+  const answer = typeof notes === 'function' ? notes : () => notes ?? NO_NOTES;
+  const client = graphClient(notes ? { answer } : {});
   const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
   client.call = (tool, args) => {
     calls.push({ tool, args });
@@ -127,6 +134,26 @@ describe('finding code from the Atlas', () => {
     expect(await tiles('Symbols in src/api/orders.rs')).toBeVisible();
   });
 
+  it('does not open a definition over a note chosen meanwhile', async () => {
+    const server = codeServer();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.instead = (tool, args) =>
+      tool === 'search' && !args['group_by']
+        ? held.then(() => ({ hits: [], more: false }))
+        : undefined;
+    const { user, router } = open('/atlas', server, null);
+    const row = await screen.findByRole('treeitem', { name: /^eng, / });
+    const form = await find(user, 'bulk_discount');
+    await user.click(within(row).getByText('eng'));
+    await waitFor(() => expect(router.state.location.search).toBe('?vault=eng'));
+    release();
+    expect(await within(form).findByRole('list', { name: 'Code found' })).toBeVisible();
+    expect(router.state.location.search).toBe('?vault=eng');
+  });
+
   it('says when there is none, and when the server failed', async () => {
     const server = codeServer();
     const { user } = open('/atlas', server);
@@ -159,6 +186,17 @@ describe('finding code from the Atlas', () => {
 });
 
 describe('the way back', () => {
+  it('empties a field with Escape before it goes up a level', async () => {
+    const { user } = open(q({ repo: REPO, path: 'src' }));
+    await tiles('In src');
+    const field = screen.getByRole('searchbox', { name: 'Find code' });
+    await user.type(field, 'half a na{Escape}');
+    expect(field).toHaveValue('');
+    expect(await tiles('In src')).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(await tiles(`In ${REPO}`)).toBeVisible();
+  });
+
   it('goes up a level with Escape, to the tile it came from, then to the map', async () => {
     const { user, router } = open(q({ repo: REPO, path: 'src/api' }));
     await user.click(
@@ -235,11 +273,16 @@ describe('the way back', () => {
   });
 
   it('leaves the code open when the keyboard only passes the vault tree', async () => {
-    const { user } = open(q({ repo: REPO }), codeServer(), null);
+    const { user, router } = open(q({ repo: REPO }), codeServer(), null);
     await tiles(`In ${REPO}`);
     const row = await screen.findByRole('treeitem', { name: /^eng, / });
     act(() => row.focus());
     expect(screen.getByRole('navigation', { name: 'Code path' })).toBeVisible();
+    // An arrow key is a choice: it leaves the code, and Back returns to it.
+    await user.keyboard('{End}{Home}');
+    await waitFor(() => expect(router.state.location.search).not.toContain('repo='));
+    await act(() => router.navigate(-1));
+    expect(await tiles(`In ${REPO}`)).toBeVisible();
     await user.click(within(row).getByText('eng'));
     await waitFor(() => {
       expect(screen.queryByRole('navigation', { name: 'Code path' })).toBeNull();
@@ -294,6 +337,44 @@ describe('notes linked to the code', () => {
     await waitFor(() => expect(src).toHaveTextContent('2 linked notes'));
   });
 
+  it('include those to lines of the symbol, past the lines that are shown', async () => {
+    const server = codeServer();
+    server.files['long.rs'] = {
+      text: 'x\n'.repeat(300),
+      symbols: [
+        { name: 'long', kind: 'function', lines: [1, 290] },
+        { name: 'last', kind: 'function', lines: [295, 300] },
+      ],
+    };
+    const drifted = anchor('moved.md', 'long.rs', [296, 297]);
+    if (drifted.drift) drifted.drift.drift = 'changed';
+    server.links = [anchor('late.md', 'long.rs', [250, 255]), drifted];
+    open(q({ repo: REPO, path: 'long.rs', symbol: 'long' }), server);
+    const linked = await within(await details()).findByRole('region', { name: 'Linked notes' });
+    expect(await within(linked).findByRole('link', { name: 'late' })).toBeVisible();
+    const list = await tiles('Symbols in long.rs');
+    expect(within(list).getByRole('button', { name: /^long/ })).toHaveTextContent('1 linked note');
+    // Where lines went after a drift is the server's to say.
+    expect(within(list).getByRole('button', { name: /^last/ })).not.toHaveTextContent('linked');
+  });
+
+  it('are not said to be none while, or when, the notes citing its lines are unknown', async () => {
+    const server = codeServer();
+    let fail = () => {};
+    const held = new Promise((_, reject) => {
+      fail = () => reject(new ApiError(500, 'internal', 'No text'));
+    });
+    server.instead = (tool) => (tool === 'read' ? held : undefined);
+    open(q({ repo: REPO, path: DISCOUNT, symbol: 'bulk_discount' }), server);
+    const linked = await within(await details()).findByRole('region', { name: 'Linked notes' });
+    await screen.findByRole('button', { name: 'place_order' });
+    expect(within(linked).queryByText(/No linked notes/)).toBeNull();
+    fail();
+    expect(
+      await within(linked).findByText('The notes that cite these lines could not be read.'),
+    ).toBeVisible();
+  });
+
   it('do not take the code with them when they cannot be read', async () => {
     const server = codeServer();
     server.instead = (tool, args) =>
@@ -331,6 +412,28 @@ describe('when there is no code to show', () => {
     server.instead = () => undefined;
     await user.click(within(section).getByRole('button', { name: 'Try again' }));
     expect(await within(section).findByRole('button', { name: REPO })).toBeVisible();
+  });
+
+  it('lists the repositories when the map of the notes cannot be loaded', async () => {
+    const failed = () => {
+      throw new ApiError(500, 'internal', 'No graph');
+    };
+    const { user } = open('/atlas', codeServer(), failed);
+    expect(await screen.findByText('No graph')).toBeVisible();
+    await user.click(within(await repositories()).getByRole('button', { name: REPO }));
+    expect(await tiles(`In ${REPO}`)).toBeVisible();
+  });
+
+  it('asks nothing more of a server that wants time, and does not say it is loading', async () => {
+    const busy = () => {
+      throw new ApiError(503, 'internal', 'Busy', undefined, undefined, 60);
+    };
+    const { calls } = open('/atlas', codeServer(), busy);
+    expect(
+      await screen.findByText('The repositories are listed once the server answers.'),
+    ).toBeVisible();
+    expect(screen.queryByText('Loading the repositories')).toBeNull();
+    expect(calls.filter((c) => c.tool === 'status')).toEqual([]);
   });
 
   it('says a repository is not indexed yet, and shows it once it is', async () => {
@@ -420,6 +523,20 @@ describe('a large index', () => {
     await user.click(screen.getByRole('button', { name: 'Show 40 more of 100' }));
     await user.click(await screen.findByRole('button', { name: 'Load more symbols' }));
     await waitFor(() => expect(count(symbols)).toBe(TILES * 2));
+  });
+
+  it('draws the tile of the symbol a link names, however far down its file', async () => {
+    const server = codeServer();
+    server.files['many.rs'] = {
+      text: 'x\n',
+      symbols: Array.from({ length: 100 }, (_, i) => ({
+        name: `s${String(i)}`,
+        kind: 'function',
+        lines: [i + 1, i + 1] as [number, number],
+      })),
+    };
+    open(q({ repo: REPO, path: 'many.rs', symbol: 's90', at: '91' }), server);
+    expect(await screen.findByTitle('s90')).toHaveAttribute('aria-current', 'true');
   });
 
   it('lists some repositories at first, and finds the others by name', async () => {

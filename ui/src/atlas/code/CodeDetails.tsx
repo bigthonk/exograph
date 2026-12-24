@@ -113,23 +113,29 @@ function NoteLines({ lines }: { lines: readonly LinkedLine[] }) {
 export function LinkedNotes({
   links,
   lines,
+  citing,
 }: {
   links: ToolQuery<{ more: boolean; edges?: Link[] }>;
   lines: readonly LinkedLine[];
+  /** The reading that also names the notes citing a symbol's lines, for a symbol. */
+  citing?: Pick<ToolQuery<{ truncated: boolean }>, 'data' | 'error'>;
 }) {
+  const waiting = links.loading || (citing !== undefined && !citing.data && !citing.error);
+  // None is said only when every question was answered in full.
+  const none = citing?.error
+    ? 'The notes that cite these lines could not be read.'
+    : links.data?.more || citing?.data?.truncated
+      ? 'No linked notes in the part the server listed.'
+      : 'No linked notes yet.';
   return (
     <Section title="Linked notes">
       {links.error ? <ServerError error={links.error} onRetry={links.reload} /> : null}
       {lines.length > 0 ? (
         <NoteLines lines={lines} />
-      ) : links.error ? null : links.loading ? (
+      ) : links.error ? null : waiting ? (
         <LoadingState label="Loading the linked notes" lines={2} />
       ) : (
-        <p className="text-md text-fg-muted">
-          {links.data?.more
-            ? 'No linked notes in the part the server listed.'
-            : 'No linked notes yet.'}
-        </p>
+        <p className="text-md text-fg-muted">{none}</p>
       )}
       {links.data?.more ? (
         <p className="text-sm text-fg-muted">
@@ -164,18 +170,25 @@ function ReadBefore({ place, lines }: { place: CodePlace; lines: CodeLoc['lines'
     }
     return [...seen.values()];
   }, [evidence.data, lines]);
-  if (read.length === 0) return null;
+  // What could not be read, or was not listed, is not the same as none.
+  const unlisted = lines !== null && evidence.data?.more === true;
+  if (read.length === 0 && !evidence.error && !unlisted) return null;
   return (
     <Section title="Read before writing">
+      {evidence.error ? <ServerError error={evidence.error} onRetry={evidence.reload} /> : null}
       <p className="text-sm text-fg-muted">
-        Lines written in a session that had read this code. They do not link to it.
+        {read.length > 0
+          ? 'Lines written in a session that had read this code. They do not link to it.'
+          : evidence.error
+            ? null
+            : 'None in the part of this file’s evidence the server listed.'}
       </p>
-      <ul role="list" className="flex flex-col divide-y divide-line">
+      <ul role="list" className="flex flex-col divide-y divide-line empty:hidden">
         {read.slice(0, NOTES).map(({ loc, link }) => (
           <NoteLine key={lineKey(loc)} loc={loc} link={link} />
         ))}
       </ul>
-      {read.length > NOTES || evidence.data?.more ? (
+      {read.length > NOTES || (read.length > 0 && evidence.data?.more) ? (
         <p className="text-sm text-fg-muted">
           {evidence.data?.more ? 'And more' : `And ${String(read.length - NOTES)} more`} lines.
         </p>
@@ -272,6 +285,11 @@ function References({
         <Button className="self-start" onClick={list.loadMore} aria-disabled={list.loadingMore}>
           {list.loadingMore ? 'Loading more…' : 'Show more references'}
         </Button>
+      ) : null}
+      {list.restarted ? (
+        <p role="status" className="text-sm text-fg-muted">
+          The index changed. The listing restarted from the first page.
+        </p>
       ) : null}
       {mine.length > 0 && !list.more ? (
         <p className="text-sm text-fg-muted">
@@ -466,8 +484,8 @@ function Definition({
   const citedBy = read.data?.cited_by;
   const edges = links.data?.edges;
   const lines = useMemo(
-    () => linesOfSymbol(anchorsOf(edges), place.symbol, citedBy ?? []),
-    [edges, place.symbol, citedBy],
+    () => linesOfSymbol(anchorsOf(edges), definition.loc, citedBy ?? []),
+    [edges, definition.loc, citedBy],
   );
   return (
     <>
@@ -496,7 +514,7 @@ function Definition({
           </p>
         ) : null}
       </Section>
-      <LinkedNotes links={links} lines={lines} />
+      <LinkedNotes links={links} lines={lines} citing={read} />
       <References place={place} definition={definition} onOpen={onOpen} />
       <ReadBefore place={place} lines={span ?? null} />
     </>

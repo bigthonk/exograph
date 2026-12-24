@@ -29,9 +29,21 @@ export function notesUnder(anchors: readonly Anchor[], path: string): number {
   return count(anchors.filter((a) => under(a.to.path, path)));
 }
 
-/** How many different notes point at the symbol by name. */
-export function notesOfSymbol(anchors: readonly Anchor[], symbol: string): number {
-  return count(anchors.filter((a) => a.to.symbol === symbol));
+/**
+ * Whether the anchor points at the symbol at `loc`: by its name, or at lines of it. Lines
+ * are compared while the code is as the note saw it; after a drift, the server says where
+ * they went (`cited_by` of `read`).
+ */
+function pointsAt({ to, link }: Anchor, loc: CodeLoc): boolean {
+  if (to.path !== loc.path) return false;
+  if (to.symbol !== undefined) return to.symbol === loc.symbol;
+  if (!to.lines || !loc.lines || link.drift?.drift !== 'none') return false;
+  return to.lines[0] <= loc.lines[1] && loc.lines[0] <= to.lines[1];
+}
+
+/** How many different notes point at the symbol at `loc`. */
+export function notesOfSymbol(anchors: readonly Anchor[], loc: CodeLoc): number {
+  return count(anchors.filter((a) => pointsAt(a, loc)));
 }
 
 function count(anchors: readonly Anchor[]): number {
@@ -49,22 +61,23 @@ export interface LinkedLine {
 }
 
 /**
- * The lines linked to a symbol: those whose anchor names it, then those the server says
- * cite its lines (`cited_by` of `read`: an anchor to a line range, or to the whole file).
+ * The lines linked to a symbol: those whose anchor points at it, then those the server
+ * says cite its lines (`cited_by` of `read`, for the lines that were read: an anchor to a
+ * range that moved, or to the whole file).
  */
 export function linesOfSymbol(
   anchors: readonly Anchor[],
-  symbol: string,
+  loc: CodeLoc,
   citedBy: readonly NoteLoc[],
 ): LinkedLine[] {
   const lines = new Map<string, LinkedLine>();
   const byLine = new Map(anchors.map((a) => [lineKey(a.from), a]));
   for (const anchor of anchors) {
-    if (anchor.to.symbol === symbol) lines.set(lineKey(anchor.from), { loc: anchor.from, anchor });
+    if (pointsAt(anchor, loc)) lines.set(lineKey(anchor.from), { loc: anchor.from, anchor });
   }
-  for (const loc of citedBy) {
-    const key = lineKey(loc);
-    if (!lines.has(key)) lines.set(key, { loc, anchor: byLine.get(key) ?? null });
+  for (const citing of citedBy) {
+    const key = lineKey(citing);
+    if (!lines.has(key)) lines.set(key, { loc: citing, anchor: byLine.get(key) ?? null });
   }
   return [...lines.values()];
 }

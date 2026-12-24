@@ -48,7 +48,10 @@ export function Tiles({
   const [limit, setLimit] = useState(TILES);
   // The tile to go back to is drawn, however far down its level it is.
   const wanted = focusOn === null ? -1 : tiles.findIndex((t) => t.key === focusOn);
-  if (wanted >= limit) setLimit(Math.ceil((wanted + 1) / TILES) * TILES);
+  // So is the one whose details are shown.
+  const chosen = selected === null ? -1 : tiles.findIndex((t) => t.key === selected);
+  const least = Math.max(wanted, chosen);
+  if (least >= limit) setLimit(Math.ceil((least + 1) / TILES) * TILES);
   const shown = tiles.slice(0, limit);
   const roving = useRoving(box, shown.length);
   // Once for each tile asked for: a later reading of the level moves no focus.

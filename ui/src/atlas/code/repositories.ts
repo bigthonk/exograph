@@ -21,7 +21,9 @@ export interface Repositories {
   list: readonly Repository[];
   /** How many the index has in all: more than `list` when the server cut its answer. */
   total: number;
-  /** There is no answer yet. */
+  /** False until the server may be asked. */
+  asked: boolean;
+  /** It was asked, and there is no answer yet. */
   loading: boolean;
   error: ApiError | undefined;
   reload: () => void;
@@ -58,7 +60,8 @@ export function useRepositories(ready: boolean): Repositories {
   return {
     list,
     total: Math.max(data?.totals.repos ?? 0, list.length),
-    loading: data === undefined && error === undefined,
+    asked: ready,
+    loading: ready && data === undefined && error === undefined,
     error,
     reload,
     refresh,

@@ -121,6 +121,11 @@ function AtlasWorkspace() {
   return <LiveAtlas restored={restored} />;
 }
 
+/** How long a failure asks to be left alone, longest last; 0 when it does not. */
+function waitOf(error: ApiError | null): number {
+  return error && (error.status === 429 || error.status === 503) ? 1 + (error.retryAfter ?? 0) : 0;
+}
+
 /**
  * Said when the caller can read no note. It leaves the map in sight and in reach, for the
  * repositories around the vaults.
@@ -655,7 +660,8 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
       if (fromKeyboard) setFocusRequest((n) => n + 1);
       // Tabbing past the tree is not a choice, and leaves the code that is open.
       else if (!clicked && locRef.current.repo !== null) return;
-      const how = fromKeyboard ? 'replace' : 'push';
+      // Leaving the code that is open is a step of its own, for Back to return to.
+      const how = fromKeyboard && locRef.current.repo === null ? 'replace' : 'push';
       const folder = row.kind === 'vault' ? null : (row.folder ?? null) || null;
       if (row.kind === 'note' && row.key) {
         if (clicked) setPanelOpen(false);
@@ -922,16 +928,18 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
     openedAt !== location.key && !location.search && filterCount === 0,
     readyEmpty,
   );
-  // First asked for after the vaults, and not while the first run asks the same question: a
+  // First asked for after the vaults, or without them when the graph failed, and not while the first run asks the same question: a
   // server that wants time, or cannot answer, is told of once and asked once.
-  const mayAsk = overview !== null && !firstRun.show && firstRun.settled;
+  const graphFailed = overview === null && snapshot.status === 'error';
+  const mayAsk =
+    (overview !== null || (graphFailed && waitOf(snapshot.error) === 0)) &&
+    !firstRun.show &&
+    firstRun.settled;
   if (mayAsk && !codeReady) setCodeReady(true);
   const { ref: frameRef, height } = useFillHeight(firstRun.show);
   if (firstRun.show) return <Welcome onOpenAtlas={firstRun.openAtlas} />;
   // A refusal that asks for time is shown before any other failure, the longest wait
   // first: Try again on it is never offered while the store would still hold back.
-  const waitOf = (error: ApiError | null) =>
-    error && (error.status === 429 || error.status === 503) ? 1 + (error.retryAfter ?? 0) : 0;
   const vaultError = vaultErrors
     .map(([, v]) => v.error)
     .reduce<ApiError | null>((shown, e) => (waitOf(e) > waitOf(shown) ? e : (shown ?? e)), null);
@@ -1018,6 +1026,7 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
         <FindCode place={code} onOpen={openCode} />
         <RepositoryList
           repositories={repositories}
+          held={graphFailed || firstRun.error !== undefined}
           open={code?.repo ?? null}
           onOpen={openRepository}
           onFocus={setFocusedRepo}

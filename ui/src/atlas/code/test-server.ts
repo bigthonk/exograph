@@ -36,16 +36,27 @@ export const FILES: Record<string, FakeFile> = {
   },
 };
 
-/** An anchor of a note line to code, as `links` gives it. */
-export function anchor(note: string, path: string, symbol?: string, vault = 'eng'): Link {
+/** An anchor of a note line to code, as `links` gives it: to a symbol, or to lines. */
+export function anchor(
+  note: string,
+  path: string,
+  at?: string | [number, number],
+  vault = 'eng',
+): Link {
   const lineId = note.length.toString(16).padStart(12, 'a');
+  const where = Array.isArray(at) ? `L${String(at[0])}-L${String(at[1])}` : (at ?? 'L1');
   return {
     kind: 'anchor',
     depth: 1,
     from: { vault, note, line_id: lineId, lines: [3, 3], checksum: 'sha256:0' },
-    to: { repo: REPO, path, commit: HEAD, ...(symbol ? { symbol } : {}) },
+    to: {
+      repo: REPO,
+      path,
+      commit: HEAD,
+      ...(Array.isArray(at) ? { lines: at } : at ? { symbol: at } : {}),
+    },
     by: { actor: 'person:alice', kind: 'human' },
-    text: `- [rule] What ${note} says #stated code://${REPO}/${path}#${symbol ?? 'L1'}@${HEAD} (2026-12-01)`,
+    text: `- [rule] What ${note} says #stated code://${REPO}/${path}#${where}@${HEAD} (2026-12-01)`,
     drift: { anchor: `code://${REPO}/${path}@${HEAD}`, line: 3, drift: 'none', basis: 'symbol' },
   };
 }

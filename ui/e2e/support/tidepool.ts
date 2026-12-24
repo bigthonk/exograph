@@ -19,6 +19,8 @@ export const KNOWN = {
 const FILES: Record<string, string> = {
   'Cargo.toml': '[package]\nname = "tidepool"\nversion = "0.1.0"\nedition = "2021"\n',
   'README.md': '# Tidepool\n\nA made-up shop.\n',
+  // A name with characters that mean something in a glob.
+  'web/[order]/page.ts': 'export const page = 1;\n',
   'src/lib.rs': 'pub mod api { pub mod orders; }\npub mod pricing;\n',
   'src/api/orders.rs': `use crate::pricing::quote_total;
 use crate::pricing::rules::discount::bulk_discount;

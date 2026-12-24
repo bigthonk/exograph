@@ -3,6 +3,7 @@
 // fills the answer nor hides it.
 
 import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
+import { useLocation } from 'react-router';
 
 import { ApiError } from '../../api/client';
 import { useApi } from '../../app/session-context';
@@ -45,23 +46,25 @@ export function FindCode({
   const box = useRef<HTMLUListElement>(null);
   const repo = place?.repo ?? null;
   const here = place === null ? null : placeKey(place);
-  const latest = useRef({ here, onOpen });
+  // The address holds every choice made on the Atlas: a note, a vault, a date, code.
+  const address = useLocation().search;
+  const latest = useRef({ address, onOpen });
   useEffect(() => {
-    latest.current = { here, onOpen };
+    latest.current = { address, onOpen };
   });
 
   useEffect(() => {
     if (ask === null) return;
     const controller = new AbortController();
-    const askedAt = latest.current.here;
+    const askedAt = latest.current.address;
     findCode(api, ask.text, ask.repo, controller.signal).then(
       (answer) => {
         if (controller.signal.aborted) return;
         setOutcome({ ask, answer });
         // One definition of that name is what was asked for: it opens, unless the
-        // person has gone somewhere else meanwhile.
+        // person has chosen something else meanwhile.
         const only = answer.definitions === 1 ? answer.found[0] : undefined;
-        if (only && latest.current.here === askedAt) latest.current.onOpen(only.place);
+        if (only && latest.current.address === askedAt) latest.current.onOpen(only.place);
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
@@ -102,6 +105,13 @@ export function FindCode({
           spellCheck={false}
           placeholder="Symbol or path"
           aria-describedby={`${id}-where`}
+          onKeyDown={(event) => {
+            // Escape empties the field first, and goes up a level only from an empty one.
+            if (event.key !== 'Escape' || text === '') return;
+            event.preventDefault();
+            setText('');
+            setAsk(null);
+          }}
           onChange={(event) => {
             setText(event.target.value);
             if (event.target.value === '') setAsk(null);

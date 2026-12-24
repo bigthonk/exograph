@@ -201,6 +201,9 @@ test.describe('exploring a repository on the Atlas', () => {
       await findCode(page, 'rules/disc');
       await found.getByRole('button', { name: /^discount\.rs/ }).click();
       await expect(heading(page, 'discount.rs')).toBeVisible();
+      await findCode(page, '[order]/page');
+      await found.getByRole('button', { name: /^page\.ts/ }).click();
+      await expect(heading(page, 'page.ts')).toBeVisible();
       await findCode(page, 'platformword');
       await expect(form.getByText('No code found for “platformword”.')).toBeVisible();
     });

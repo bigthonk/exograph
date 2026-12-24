@@ -232,7 +232,8 @@ function Level(props: LevelProps) {
           </Button>
         ) : (
           <p className="text-sm text-fg-muted">
-            The server lists no more of this directory at once. Find code opens the rest by path.
+            The server lists no more of this directory at once. Find code opens the other files that
+            have text by path.
           </p>
         )
       }
@@ -339,7 +340,7 @@ function symbolTile(symbol: SymbolInfo, anchors: readonly Anchor[]): Tile {
         ? symbol.kind
         : `${symbol.kind}, ${refs.toLocaleString()} ${refs === 1 ? 'reference' : 'references'}`,
     code: symbol.signature,
-    notes: notesOfSymbol(anchors, name),
+    notes: notesOfSymbol(anchors, symbol.loc),
   };
 }
 
@@ -425,13 +426,20 @@ function FileLevel({
               list.error ? (
                 <ServerError error={list.error} onRetry={list.reload} />
               ) : list.more ? (
-                <Button
-                  className="self-start"
-                  aria-disabled={list.loadingMore || undefined}
-                  onClick={list.loadMore}
-                >
-                  {list.loadingMore ? 'Loading more…' : 'Load more symbols'}
-                </Button>
+                <>
+                  {list.restarted ? (
+                    <p role="status" className="text-sm text-fg-muted">
+                      The index changed. The listing restarted from the first page.
+                    </p>
+                  ) : null}
+                  <Button
+                    className="self-start"
+                    aria-disabled={list.loadingMore || undefined}
+                    onClick={list.loadMore}
+                  >
+                    {list.loadingMore ? 'Loading more…' : 'Load more symbols'}
+                  </Button>
+                </>
               ) : null
             }
           />

@@ -19,18 +19,22 @@ export const REPOSITORIES_ID = 'atlas-repositories';
 
 export function RepositoryList({
   repositories,
+  held,
   open,
   onOpen,
   onFocus,
 }: {
   repositories: Repositories;
+  /** The server failed or asked for time, so nothing is asked of it until it answers. */
+  held: boolean;
   /** The repository whose code is shown. */
   open: string | null;
   onOpen: (id: string) => void;
   /** The repository that has the keyboard's focus, for the map to mark. */
   onFocus: (id: string | null) => void;
 }) {
-  const { list, total, loading, error } = repositories;
+  const { list, total, asked, error } = repositories;
+  const loading = repositories.loading || (!asked && !held);
   const [filter, setFilter] = useState('');
   const [limit, setLimit] = useState(FIRST);
   const filterId = useId();
@@ -54,12 +58,17 @@ export function RepositoryList({
           <LoadingState label="Loading the repositories" lines={2} />
         </div>
       ) : null}
+      {!asked && held ? (
+        <p className="px-4 py-1 text-sm text-fg-muted">
+          The repositories are listed once the server answers.
+        </p>
+      ) : null}
       {error ? (
         <div className="px-3 py-1">
           <ServerError error={error} onRetry={repositories.reload} />
         </div>
       ) : null}
-      {!loading && !error && total === 0 ? (
+      {asked && !loading && !error && total === 0 ? (
         <p className="px-4 py-1 text-sm text-fg-muted">
           No repository is configured. Add a <code className="text-mono">[[repo]]</code> table to
           exograph.toml, and its code can be explored here.
@@ -75,6 +84,13 @@ export function RepositoryList({
             type="search"
             value={filter}
             placeholder="Filter by name"
+            onKeyDown={(event) => {
+              // Escape empties the field first, and goes up a level only from an empty one.
+              if (event.key !== 'Escape' || filter === '') return;
+              event.preventDefault();
+              setFilter('');
+              setLimit(FIRST);
+            }}
             onChange={(event) => {
               setFilter(event.target.value);
               setLimit(FIRST);

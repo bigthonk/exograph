@@ -577,8 +577,8 @@ focuses the search field; elsewhere it opens the palette.
   matching disc draws the focus ring on the canvas. Shift+arrows pan.
   `[` and `]` move to the previous or next note. Pan and zoom buttons
   sit in the atlas toolbar and are ordinary tab stops.
-- While code is open on the atlas, the map and its toolbar are `inert`. Opening a place moves
-  focus to its name in the breadcrumb. Going up puts it on the tile just left, and leaving the
+- While code is open on the atlas, the map and its toolbar are `inert`. Opening another
+  level moves focus to its name in the breadcrumb; choosing a symbol of the file shown leaves it on the tile. Going up puts it on the tile just left, and leaving the
   code on the repository in the list. Each list of tiles is one tab stop.
 - Focused controls are never covered by the scrubber or the trace drawer.
   The view uses `scroll-padding-bottom` equal to the scrubber height plus
@@ -690,14 +690,17 @@ map stays where it was underneath.
   come with Show more. The whole index is never read or drawn at once.
 - The details panel, beside the tiles, keeps two things apart. "References in the
   code" are what the index extracted from the code. "Linked notes" are anchors
-  people and agents wrote, with author, provenance and drift. A tile counts the
-  notes linked at or below it. With none, the panel says "No linked notes yet."
-  and the code is shown just the same.
+  people and agents wrote, with author, provenance and drift. A directory or
+  file tile counts the notes linked at or below it, a symbol tile those linked to
+  the symbol or to lines of it. With none, the panel says "No linked notes yet."
+  and the code is shown just the same. What could not be read is not called none.
 - A symbol shows where it is defined, its lines at the indexed commit, its
   references, and the evidence `read` gives.
 - Find code looks for a symbol, a text or part of a path in the repository that is
   open, or in all of them. It asks for code alone, so notes are never among the
-  results. A name with one definition opens at once.
+  results. A name with one definition opens at once, unless something else was
+  chosen while it was looked for. A file without text has no line to find; it is
+  reached through its directory.
 - Vault access and the code index are independent. The index is the same for every
   caller, as the contract says, and linked notes, their counts and their evidence
   come only from vaults the caller can read. A repository that is not configured,
@@ -1399,7 +1402,7 @@ Try again when a retry can help.
 |---|---|---|---|
 | Saved view | Missing items get a dismissible notice. | "Opening saved view…" | Back to Atlas, plus Try again when a retry can help. |
 | Atlas | "No notes you can read yet." Action: New note, if the caller can write. | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. |
-| Atlas repositories | "No repository is configured". One without an index is listed as "not indexed yet". | "Loading the repositories". | Alert in the list, with Try again; the vaults stay. |
+| Atlas repositories | "No repository is configured". One without an index is listed as "not indexed yet". | "Loading the repositories". | Alert in the list, with Try again; the vaults stay. While the server fails or asks for time: "The repositories are listed once the server answers." |
 | Atlas code | A directory or file with nothing in it says so. A file without symbols shows its text. Unknown place: "Not in the code index". Repository without an index: "Not indexed yet". | "Loading the code" in place of the tiles. | Alert in place of the tiles; the breadcrumb stays. Linked notes and references fail on their own. |
 | After a write | n/a | "Superseded (indexing…)" on the original line, re-read for up to 15s. | Pending mark stays, with Retry. |
 | Search | No query: "Search notes, code and history." Query with no hits: "No hits for <q>." plus the vaults searched. | "Searching" in the results region. Previous hits stay until the new answer arrives. | Alert above the results. |
