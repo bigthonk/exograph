@@ -106,10 +106,16 @@ function mergeResult(prev: SearchResult | undefined, page: SearchResult): Search
   };
 }
 
+/**
+ * Reads on after `from`: until `upTo` pages have been read in all, or with null as many as
+ * the view asks for at a time (spec 8.2). `onRead` hears of what there is after each page,
+ * for when the next one fails.
+ */
 async function fetchPages(
   api: ReturnType<typeof useApi>,
   state: SearchState,
   from: Acc,
+  upTo: number | null,
   signal: AbortSignal,
   onRead?: (acc: Acc) => void,
 ): Promise<Acc> {
@@ -135,30 +141,14 @@ async function fetchPages(
     };
     onRead?.(next);
     const enough =
-      !client ||
-      next.hits.length - matchedBefore >= MATCH_TARGET ||
-      next.pages - pagesBefore >= MAX_PAGES;
+      upTo !== null
+        ? next.pages >= upTo
+        : !client ||
+          next.hits.length - matchedBefore >= MATCH_TARGET ||
+          next.pages - pagesBefore >= MAX_PAGES;
     if (!answer.more || enough) break;
   }
   return next;
-}
-
-/**
- * Reads from the first page on, until `pages` have been read or there are no more.
- * `onRead` hears of what there is after each page, for when the next one fails.
- */
-async function fetchAsFar(
-  api: ReturnType<typeof useApi>,
-  state: SearchState,
-  pages: number,
-  signal: AbortSignal,
-  onRead?: (acc: Acc) => void,
-): Promise<Acc> {
-  let acc = await fetchPages(api, state, EMPTY_ACC, signal, onRead);
-  while (acc.cursor && acc.pages < pages && !signal.aborted) {
-    acc = await fetchPages(api, state, acc, signal, onRead);
-  }
-  return acc;
 }
 
 /**
@@ -178,19 +168,19 @@ function asApiError(cause: unknown): ApiError {
 }
 
 /**
- * `pages` is how many to read at first: more than one for a search gone back to. The same
- * search with another `visit` is read anew.
+ * `pages` is how many had been read of a search gone back to, to be read again; null for a
+ * search that opens. The same search with another `visit` is read anew.
  */
 export function useFacetedSearch(
   state: SearchState | null,
-  pages: number,
+  pages: number | null,
   visit: number,
 ): FacetedSearch {
   const api = useApi();
   const [generation, setGeneration] = useState(0);
   const [restarted, setRestarted] = useState(false);
   const request = state === null ? null : JSON.stringify({ state, generation, pages, visit });
-  const stateKey = state === null ? null : JSON.stringify(state);
+  const stateKey = state === null ? null : JSON.stringify({ state, visit });
   const [seenState, setSeenState] = useState(stateKey);
   const [settled, setSettled] = useState<Settled | null>(null);
   const requestRef = useRef(request);
@@ -220,7 +210,7 @@ export function useFacetedSearch(
     if (request === null || state === null) return;
     const controller = new AbortController();
     let read = EMPTY_ACC;
-    void fetchAsFar(api, state, pages, controller.signal, (acc) => {
+    void fetchPages(api, state, EMPTY_ACC, pages, controller.signal, (acc) => {
       read = acc;
     }).then(
       (acc) => {
@@ -269,7 +259,7 @@ export function useFacetedSearch(
       if (moreAbort.current === controller) moreAbort.current = null;
     };
     const started = request;
-    void fetchPages(api, state, current, controller.signal).then(
+    void fetchPages(api, state, current, null, controller.signal).then(
       (acc) => {
         over();
         if (controller.signal.aborted || requestRef.current !== started) return;
@@ -309,7 +299,7 @@ export function useFacetedSearch(
       if (refreshAbort.current === controller) refreshAbort.current = null;
     };
     const started = request;
-    void fetchAsFar(api, state, shown.pages, controller.signal).then(
+    void fetchPages(api, state, EMPTY_ACC, shown.pages, controller.signal).then(
       (acc) => {
         over();
         if (controller.signal.aborted || requestRef.current !== started) return;

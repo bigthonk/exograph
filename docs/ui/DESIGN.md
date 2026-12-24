@@ -1010,9 +1010,10 @@ the reader. The session keeps the last 200 places, counting each address a
 query passes through as it is typed. The selected
 result, or the reader if the focus was in it, comes back to the same place on
 the screen when results above it have come or gone. If the selected result
-itself is gone, the one now in its place is selected. When a page cannot be
-read, those before it are shown with the error and without More, and Try again
-restores the rest. The page does not scroll or move the focus once the person
+itself is gone, the one now in its place is selected. When one of those pages
+cannot be read, those before it are shown with the error and without More, and
+Try again restores the rest; the place is kept until then, unless the person
+selects or opens a result. The page does not scroll or move the focus once the person
 has scrolled, clicked or pressed a key.
 
 ### 8.3 Line-level provenance inspector

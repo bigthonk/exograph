@@ -58,10 +58,11 @@ export default function SearchPage() {
   const searched = serializeSearchParams(parseSearchParams(params)).toString();
   const state = useMemo(() => parseSearchParams(new URLSearchParams(searched)), [searched]);
   const opened = useMemo(() => readOpened(new URLSearchParams(address)), [address]);
+  const reading = opened !== null;
   const [draft, setDraft] = useState(() => formatTypedQuery(state));
   const [cursor, setCursor] = useState(0);
-  // Each time the person opened a result here; null for a reader that came with the address.
-  const [opening, setOpening] = useState<{ fromField: boolean } | null>(null);
+  // Counts the results opened here; 0 for a reader that came with the address.
+  const [openings, setOpenings] = useState(0);
   const { key, state: entry } = useLocation() as { key: string; state: unknown };
   const navigation = useNavigationType();
   const [seen, setSeen] = useState({ key, address, searched });
@@ -71,13 +72,15 @@ export default function SearchPage() {
   };
   const [arrival, setArrival] = useState(arrive);
   const [landed, setLanded] = useState(arrival === null);
+  // Whether the reader open was opened from the field, where Close leads back to.
+  const [fromField, setFromField] = useState(arrival?.place?.fromField ?? false);
   // Counts the entries come to: each reads its own results, of the same search too.
   const [visit, setVisit] = useState(0);
   const field = useRef<HTMLInputElement>(null);
   const pane = useRef<HTMLElement>(null);
   const listId = useId();
   const searching = hasSearch(state) && state.q.trim().length > 0;
-  const search = useFacetedSearch(searching ? state : null, arrival?.place?.pages ?? 1, visit);
+  const search = useFacetedSearch(searching ? state : null, arrival?.place?.pages ?? null, visit);
   const hits = search.hits;
   const names = useNamesAmongAll(
     useMemo(
@@ -117,14 +120,15 @@ export default function SearchPage() {
         setArrival(null);
         setLanded(true);
       }
-    } else if (address !== seen.address || navigation === NavigationType.Pop) {
-      // Back leads to another entry of the history, even one with the same address.
+    } else if (address !== seen.address || navigation !== NavigationType.Replace) {
+      // Another entry of the history, even with the same address, is another visit.
       const next = arrive();
       setArrival(next);
       setLanded(next === null);
       setVisit(visit + 1);
       setCursor(0);
-      setOpening(null);
+      setOpenings(0);
+      setFromField(next?.place?.fromField ?? false);
     }
   } else if (!landed && !search.loading && !search.error) {
     setLanded(true);
@@ -133,8 +137,9 @@ export default function SearchPage() {
     if (at > 0) setCursor(at);
   }
 
-  const fromField = opening ? opening.fromField : (arrival?.place?.fromField ?? false);
-  const there = !search.loading && (hits.length > 0 || !search.error);
+  // Not while there is only a part of what was left: that is what is kept, until the person
+  // chooses something in this one.
+  const there = landed && !search.loading && (hits.length > 0 || !search.error);
   const shown = useMemo(
     () => (there ? { pages: search.pages, selected: markOf(hits, selected), fromField } : null),
     [fromField, hits, search.pages, selected, there],
@@ -145,12 +150,13 @@ export default function SearchPage() {
     landed,
     shown,
     row: `${listId}-${String(selected)}`,
-    reading: opened !== null,
+    reading,
     pane,
   });
 
   useEffect(() => {
-    if (state.q) return;
+    // The reader has the focus, or gets it with the results.
+    if (state.q || reading) return;
     // Page focuses the h1 after a route change; the field takes focus after that.
     const id = window.setTimeout(() => {
       field.current?.focus();
@@ -158,7 +164,7 @@ export default function SearchPage() {
     return () => {
       window.clearTimeout(id);
     };
-  }, [state.q]);
+  }, [reading, state.q]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => {
@@ -173,15 +179,22 @@ export default function SearchPage() {
     };
   }, [address, draft, opened, setParams, state]);
 
+  /** The person selects a result: of a part of the results, too, if there is no more. */
+  const choose = useCallback((index: number) => {
+    setCursor(index);
+    setLanded(true);
+  }, []);
+
   const openCode = useCallback(
-    (hit: Hit, index: number, fromField: boolean) => {
+    (hit: Hit, index: number, inField: boolean) => {
       if (!isReadableHit(hit)) return;
-      setCursor(index);
-      setOpening({ fromField });
+      choose(index);
+      setOpenings((n) => n + 1);
+      setFromField(inField);
       const next = withOpened(searched, { loc: hit.loc, scope: hit.scope });
       if (next !== address) setParams(next, { replace: true, state: OWN_WRITE });
     },
-    [address, searched, setParams],
+    [address, choose, searched, setParams],
   );
 
   // Move on each opening, even of the same hit, but never steal focus when a read finishes.
@@ -190,7 +203,7 @@ export default function SearchPage() {
     (element: HTMLElement | null) => {
       if (!element) return;
       pane.current = element;
-      if (opening) {
+      if (openings > 0) {
         element.focus({ preventScroll: true });
         element.scrollIntoView({ block: 'start' });
       }
@@ -200,7 +213,7 @@ export default function SearchPage() {
         if (element.contains(document.activeElement)) field.current?.focus();
       };
     },
-    [opening],
+    [openings],
   );
 
   useEffect(() => {
@@ -215,26 +228,26 @@ export default function SearchPage() {
       const draftSynced =
         serializeSearchParams(parseTypedQuery(draft, draftBase(state))).toString() === searched;
       if (search.loading || !draftSynced) return;
-      const move = (index: number) => {
-        setCursor(index);
-        // Enter in the list opens the result that has the focus.
-        if (inList) document.getElementById(`${listId}-${String(index)}`)?.focus();
+      const focused =
+        target instanceof HTMLElement
+          ? target.closest<HTMLElement>(`#${CSS.escape(listId)} a, #${CSS.escape(listId)} button`)
+          : null;
+      const focusedIndex = focused?.id.startsWith(`${listId}-`)
+        ? Number(focused.id.slice(listId.length + 1))
+        : selected;
+      // In the list the keys go by the result that has the focus, and take it along.
+      const index = Number.isFinite(focusedIndex) ? focusedIndex : selected;
+      const move = (to: number) => {
+        choose(to);
+        if (inList) document.getElementById(`${listId}-${String(to)}`)?.focus();
       };
       if (event.key === 'ArrowDown') {
         event.preventDefault();
-        move((selected + 1) % hits.length);
+        move((index + 1) % hits.length);
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
-        move((selected - 1 + hits.length) % hits.length);
+        move((index - 1 + hits.length) % hits.length);
       } else {
-        const focused =
-          target instanceof HTMLElement
-            ? target.closest<HTMLElement>(`#${CSS.escape(listId)} a, #${CSS.escape(listId)} button`)
-            : null;
-        const focusedIndex = focused?.id.startsWith(`${listId}-`)
-          ? Number(focused.id.slice(listId.length + 1))
-          : selected;
-        const index = Number.isFinite(focusedIndex) ? focusedIndex : selected;
         const hit = hits[index];
         if (!hit) return;
         if (isNoteLoc(hit.loc) && (inField || focused !== null)) {
@@ -251,7 +264,7 @@ export default function SearchPage() {
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [draft, hits, listId, openCode, search.loading, searched, selected, state]);
+  }, [choose, draft, hits, listId, openCode, search.loading, searched, selected, state]);
 
   const write = (next: SearchState) => {
     const written = serializeSearchParams(next).toString();
@@ -385,7 +398,7 @@ export default function SearchPage() {
                 }}
                 onOpenNote={({ loc }) => {
                   if (!isNoteLoc(loc)) return;
-                  setCursor(index);
+                  choose(index);
                   rememberNote({
                     vault: loc.vault,
                     note: loc.note,

@@ -99,6 +99,9 @@ export function usePlace(view: View): {
     pending.current = arrival;
   }, [arrival]);
   useLayoutEffect(settle, [settle, entry, arrival, landed, shown, reading]);
+  // Again after the page's own effect that puts the focus on the heading of a new view: with
+  // nothing to search, only the reader's code is waited for.
+  useEffect(settle, [settle, arrival]);
 
   // Not with the passive effects: these end before the page goes, and the focus with it.
   useLayoutEffect(() => {

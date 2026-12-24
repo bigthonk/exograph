@@ -23,6 +23,26 @@ const note = (n: number): Hit => ({
   score: 1,
   text: [`Window ${String(n)}`],
 });
+const stated = (n: number): Hit => ({
+  ...note(n),
+  line: {
+    loc: { vault: 'eng', note: `note-${String(n)}.md`, checksum: `sha256:${'a'.repeat(64)}` },
+    category: 'fact',
+    provenance: 'stated',
+    author: {
+      id: 'abcd1234',
+      kind: 'human',
+      actor: 'person:alice',
+      chain: ['person:alice'],
+      owners: {},
+      identity_trust: 'local',
+      origin: 'record',
+    },
+    sources: [],
+    pointers: [],
+    anchors: [],
+  },
+});
 const code = (n: number): Hit => ({
   loc: { repo: 'payments', path: `src/part-${String(n)}.rs`, commit: '3c9d0e1f2a', lines: [1, 1] },
   scope: 'code',
@@ -247,6 +267,37 @@ describe('Back to a search', () => {
     expect(main().scrollTop).toBe(2100);
   });
 
+  it('does not take a part of the results for the place, unless one of them is chosen', async () => {
+    const client = searching(twoPages(note));
+    const { user, router } = await leftAt25(client);
+    const busy = new ApiError(503, 'not_indexed', 'Starting.');
+    const firstPage: Search = (_, cursor) => (cursor ? busy : page(range(0, 20).map(note), 'c1'));
+    client.finds(firstPage);
+    await back(router);
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByRole('alert');
+    scrollTo(30);
+    await act(() => router.navigate(1));
+    client.finds(twoPages(note));
+    await back(router);
+    await hits(30);
+    expect(chosen()).toBe(25);
+    expect(main().scrollTop).toBe(2100);
+
+    await act(() => router.navigate(1));
+    client.finds(firstPage);
+    await back(router);
+    await screen.findByRole('alert');
+    scrollTo(300);
+    await user.click(row(6));
+    client.finds(twoPages(note));
+    await back(router);
+    await hits(20);
+    expect(chosen()).toBe(6);
+    expect(main().scrollTop).toBe(300);
+  });
+
   it('shows the pages it has when a later one fails, and the rest when asked again', async () => {
     const client = searching(twoPages(note));
     const { user, router } = await leftAt25(client);
@@ -334,39 +385,56 @@ describe('Back to a search', () => {
   it('gives each of two entries with the same search its own results', async () => {
     const client = searching(twoPages(note));
     const user = userEvent.setup();
-    const router = renderApp(client, '/search?q=door');
+    const router = renderApp(client, '/search?q=window');
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await hits(30);
+    act(() => {
+      row(25).focus();
+    });
+    await user.keyboard('{ArrowDown}');
+    // The same search made again opens as any does.
     await act(() => router.navigate('/search?q=window'));
     await hits(20);
+    expect(chosen()).toBe(0);
     await act(() => router.navigate('/search?q=window'));
     await user.click(await screen.findByRole('button', { name: 'More' }));
     await hits(30);
     await back(router);
     await hits(20);
-    await act(() => router.navigate(1));
+    await back(router);
     await hits(30);
+    expect(chosen()).toBe(26);
+  });
+
+  it('lets each entry start over once when its listing expires', async () => {
+    let expired = false;
+    const expiring: Search = (query, cursor) => {
+      if (cursor && !expired) {
+        expired = true;
+        return new ApiError(410, 'cursor_expired', 'the cursor expired');
+      }
+      return twoPages(note)(query, cursor);
+    };
+    const client = searching(expiring);
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=window');
+    const more = () => screen.findByRole('button', { name: 'More' });
+    const restarted = 'The listing restarted from the first page.';
+    await user.click(await more());
+    await screen.findByText(restarted);
+    await hits(20);
+    await act(() => router.navigate('/search?q=window'));
+    await waitFor(() => {
+      expect(screen.queryByText(restarted)).toBeNull();
+    });
+    await hits(20);
+    expired = false;
+    await user.click(await more());
+    await screen.findByText(restarted);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('keeps the pages a filter had read when the next one fails, without More', async () => {
-    const stated = (n: number): Hit => ({
-      ...note(n),
-      line: {
-        loc: { vault: 'eng', note: `note-${String(n)}.md`, checksum: `sha256:${'a'.repeat(64)}` },
-        category: 'fact',
-        provenance: 'stated',
-        author: {
-          id: 'abcd1234',
-          kind: 'human',
-          actor: 'person:alice',
-          chain: ['person:alice'],
-          owners: {},
-          identity_trust: 'local',
-          origin: 'record',
-        },
-        sources: [],
-        pointers: [],
-        anchors: [],
-      },
-    });
     const client = searching((_, cursor) =>
       cursor
         ? new ApiError(429, 'refused', 'Too many searches.', undefined, undefined, 60)
@@ -376,6 +444,43 @@ describe('Back to a search', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Too many searches.');
     expect(rows()).toHaveLength(10);
     expect(screen.queryByRole('button', { name: 'More' })).toBeNull();
+  });
+
+  it('reads no further than it had, though a filter now leaves fewer', async () => {
+    const client = searching((_, cursor) =>
+      cursor ? page(range(20, 30).map(stated)) : page(range(0, 20).map(stated), 'c1'),
+    );
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=window&prov=stated');
+    await hits(20);
+    await user.click(row(4));
+    client.finds((_, cursor) =>
+      cursor
+        ? new ApiError(429, 'refused', 'Too many searches.')
+        : page([...range(0, 19).map(stated), note(19)], 'c1'),
+    );
+    await back(router);
+    await hits(19);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'More' })).toBeEnabled();
+    expect(chosen()).toBe(4);
+  });
+
+  it('goes with the arrow keys from the result that has the focus', async () => {
+    const client = searching(twoPages(note));
+    const { user, router } = await leftAt25(client);
+    await back(router);
+    await hits(30);
+    await user.tab();
+    expect(row(26)).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(row(27)).toHaveFocus();
+    expect(chosen()).toBe(27);
+    act(() => {
+      row(3).focus();
+    });
+    await user.keyboard('{ArrowUp}');
+    expect(row(2)).toHaveFocus();
   });
 
   it('knows a commit found by its diff from the same one found by its message', async () => {
@@ -571,6 +676,22 @@ describe('the code reader and the address', () => {
     expect(main().scrollTop).toBe(700);
   });
 
+  it('keeps the focus when the field is empty', async () => {
+    const client = searching(twoPages(code));
+    const release = client.holdReads();
+    renderApp(client, '/search?repo=payments&file=src%2Fpart-3.rs&commit=3c9d0e1f2a&lines=1-1');
+    await screen.findByText('Search notes, code and history.');
+    // Past the moment an empty field is given the focus.
+    await new Promise((resolve) => {
+      window.setTimeout(resolve, 20);
+    });
+    expect(reader()).toHaveAttribute('aria-busy', 'true');
+    expect(reader()).toHaveFocus();
+    release();
+    await within(reader()).findByRole('link', { name: /cites\.md/ });
+    expect(reader()).toHaveFocus();
+  });
+
   it('closes to the field it was opened from, after Back as well', async () => {
     const client = searching(twoPages(code));
     const user = userEvent.setup();
@@ -582,8 +703,29 @@ describe('the code reader and the address', () => {
     await user.click(await within(reader()).findByRole('link', { name: /cites\.md/ }));
     await back(router);
     await hits(20);
-    await user.click(within(reader()).getByRole('button', { name: 'Close' }));
+    // And from another search, which has nothing open.
+    await act(() => router.navigate('/search?q=door&scope=code'));
+    await hits(20);
+    await back(router);
+    await hits(20);
+    // Typing on is still the same reading.
+    fireEvent.change(field(), { target: { value: 'windows' } });
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('q=windows');
+    });
+    await hits(20);
+    within(reader()).getByRole('button', { name: 'Close' }).focus();
+    await user.keyboard('{Enter}');
     expect(field()).toHaveFocus();
+    // A reader that comes with another entry was not opened from there.
+    await act(() =>
+      router.navigate(
+        '/search?q=window&scope=code&repo=payments&file=src%2Fpart-3.rs&commit=3c9d0e1f2a&lines=1-1',
+      ),
+    );
+    await hits(20);
+    await user.click(within(reader()).getByRole('button', { name: 'Close' }));
+    expect(row(3)).toHaveFocus();
   });
 
   it('opens from a link, at the reader, with its result selected', async () => {
