@@ -23,6 +23,7 @@ import {
   hitGroup,
   hitIsland,
   hitNote,
+  hitReef,
   passes,
   type Filters,
   type Scene,
@@ -33,8 +34,8 @@ import {
   readPalette,
   type LineMark,
   type LivePulse,
+  type MapFocus,
   type Palette,
-  type TreeFocus,
 } from './render';
 
 export interface ViewInfo {
@@ -55,7 +56,7 @@ export interface EngineInputs {
   neighbourhood: ReadonlySet<string> | null;
   filters: Filters;
   asOf: string | null;
-  treeFocus: TreeFocus | null;
+  treeFocus: MapFocus | null;
   lineMarks: readonly LineMark[] | null;
   /** The selection's supersedes and evidence edges, from `links`, or a source's citations. */
   extraEdges: readonly SceneEdge[];
@@ -64,6 +65,8 @@ export interface EngineInputs {
   counts: ReadonlyMap<string, number>;
   onSelectNote: (key: string | null) => void;
   onFocusVault: (id: string) => void;
+  /** A repository was pressed: its code opens. */
+  onOpenRepo?: (id: string) => void;
   onFocusFolder?: (vault: string, folder: string) => void;
   /** Names a note in the address that the map has not loaded, so its vault loads. */
   onFocusNote: (vault: string, path: string) => void;
@@ -85,6 +88,11 @@ const REST_MS = 130;
 const SLOW_FRAME_MS = 8;
 const PULSES_PER_SECOND = 3;
 const STILL_PULSE_MS = 2000;
+
+/** Whether the world has a place for the first view to frame. */
+function somethingDrawn({ world }: Scene): boolean {
+  return world.islands.length > 0 || world.reefs.length > 0;
+}
 
 function readDuration(name: string): number {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -125,6 +133,7 @@ export class AtlasEngine {
    */
   private untouched = true;
   private hovered: string | null = null;
+  private hoveredRepo: string | null = null;
   /** The discs of the last frame, when some notes have none (groups): only those are hit. */
   private drawn: ReadonlySet<string> | null = null;
   private frame = 0;
@@ -208,10 +217,10 @@ export class AtlasEngine {
     window.__exographAtlasPerf?.updates.push(performance.now());
     const before = this.inputs.scene.world;
     this.inputs = inputs;
-    // The groups come with the vault's listing, after its count: the first fit is theirs.
-    const regrouped = inputs.scene.world !== before && (inputs.scene.world.groups ?? before.groups);
-    if (regrouped && this.untouched && inputs.selected === null) this.fitted = false;
-    if (!this.fitted && this.viewport.width > 0 && inputs.scene.world.islands.length > 0) {
+    // The groups come with the vault's listing, after its count, and the repositories can
+    // come after both: a view nobody has moved is fitted again.
+    const grown = inputs.scene.world !== before && this.firstFit();
+    if ((!this.fitted || grown) && this.viewport.width > 0 && somethingDrawn(inputs.scene)) {
       this.fitted = true;
       this.camera = fitBounds(inputs.scene.world.bounds, this.viewport);
     }
@@ -229,6 +238,11 @@ export class AtlasEngine {
       }
     }
     this.schedule();
+  }
+
+  /** Whether the view is still the first fit, with nothing chosen in it. */
+  private firstFit(): boolean {
+    return this.untouched && this.inputs.selected === null;
   }
 
   get zoom(): number {
@@ -385,8 +399,8 @@ export class AtlasEngine {
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
     this.canvas.style.width = `${rect.width}px`;
     this.canvas.style.height = `${rect.height}px`;
-    const first = !this.fitted || (this.untouched && this.inputs.selected === null);
-    if (first && rect.width > 0 && this.inputs.scene.world.islands.length > 0) {
+    const first = !this.fitted || this.firstFit();
+    if (first && rect.width > 0 && somethingDrawn(this.inputs.scene)) {
       this.fitted = true;
       this.camera = fitBounds(this.inputs.scene.world.bounds, this.viewport);
     }
@@ -485,6 +499,7 @@ export class AtlasEngine {
       const plan = planFrame(p.scene, this.camera, this.viewport, {
         selected: p.selected,
         hovered: this.hovered,
+        repo: this.hoveredRepo ?? (p.treeFocus?.kind === 'repo' ? p.treeFocus.id : null),
         focusedVault: this.focusedVaultNow(),
         neighbourhood: p.neighbourhood,
         filters: p.filters,
@@ -502,13 +517,13 @@ export class AtlasEngine {
         palette: pal,
         selected: p.selected,
         hovered: this.hovered,
+        hoveredRepo: this.hoveredRepo,
         treeFocus: p.treeFocus,
         neighbourhood: p.neighbourhood,
         asOf: p.asOf,
         lineMarks: p.lineMarks,
         pulses: active,
         counts: p.counts,
-        reefs: p.scene.world.reefs,
         kinds,
       });
       const cost = performance.now() - started;
@@ -708,6 +723,10 @@ export class AtlasEngine {
       );
     };
 
+    const reefAt = (x: number, y: number) => {
+      const world = screenToWorld(this.camera, this.viewport, x, y);
+      return hitReef(this.inputs.scene.world, world.x, world.y, 12 / this.camera.zoom);
+    };
     /** The group under a point, unless it is the one in view. */
     const groupAt = (x: number, y: number) => {
       const world = screenToWorld(this.camera, this.viewport, x, y);
@@ -741,9 +760,11 @@ export class AtlasEngine {
       const before = pointers.get(event.pointerId);
       if (!before) {
         const key = noteAt(at.x, at.y)?.key ?? null;
-        canvas.style.cursor = key || groupAt(at.x, at.y) ? 'pointer' : 'grab';
-        if (key !== this.hovered) {
+        const repo = key ? null : (reefAt(at.x, at.y)?.repo ?? null);
+        canvas.style.cursor = key || repo || groupAt(at.x, at.y) ? 'pointer' : 'grab';
+        if (key !== this.hovered || repo !== this.hoveredRepo) {
           this.hovered = key;
+          this.hoveredRepo = repo;
           this.schedule();
         }
         return;
@@ -781,6 +802,13 @@ export class AtlasEngine {
         p.onSelectNote(note.key);
         return;
       }
+      const reef = reefAt(at.x, at.y);
+      if (reef && p.onOpenRepo) {
+        // The code covers the map, so the pointer does not leave the canvas by moving.
+        this.hoveredRepo = null;
+        p.onOpenRepo(reef.repo);
+        return;
+      }
       if (p.scene.world.groups) {
         const group = groupAt(at.x, at.y);
         if (group) p.onFocusFolder?.(group.vault, group.path);
@@ -798,8 +826,9 @@ export class AtlasEngine {
       down = null;
     };
     const onLeave = () => {
-      if (this.hovered !== null) {
+      if (this.hovered !== null || this.hoveredRepo !== null) {
         this.hovered = null;
+        this.hoveredRepo = null;
         this.schedule();
       }
     };

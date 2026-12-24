@@ -4,7 +4,7 @@
 
 import type { Camera, Viewport } from './camera';
 import type { Group, Island, PlacedNote, VaultKind } from './layout';
-import { edgeEnd, keptInside, type FramePlan, type Label } from './lod';
+import { edgeEnd, REEF_MIN, type FramePlan, type Label } from './lod';
 import type { SceneEdgeKind } from './model';
 
 export interface Palette {
@@ -103,9 +103,11 @@ export interface LivePulse {
   still: boolean;
 }
 
-/** The tree's focused row, as the map can ring it. */
-export type TreeFocus =
-  { kind: 'vault'; id: string; folder?: string } | { kind: 'note'; key: string };
+/** What has the keyboard's focus beside the map: a vault or its folder, a note or a repository. */
+export type MapFocus =
+  | { kind: 'vault'; id: string; folder?: string }
+  | { kind: 'note'; key: string }
+  | { kind: 'repo'; id: string };
 
 export interface DrawInput {
   plan: FramePlan;
@@ -115,14 +117,15 @@ export interface DrawInput {
   palette: Palette;
   selected: string | null;
   hovered: string | null;
-  /** The tree's focused item, ringed while the tree has keyboard focus. */
-  treeFocus: TreeFocus | null;
+  /** The repository under the pointer. */
+  hoveredRepo?: string | null;
+  /** The focused item of the lists beside the map, ringed while they have keyboard focus. */
+  treeFocus: MapFocus | null;
   neighbourhood: ReadonlySet<string> | null;
   asOf: string | null;
   lineMarks: readonly LineMark[] | null;
   pulses: readonly LivePulse[];
   counts: ReadonlyMap<string, number>;
-  reefs: ReadonlyArray<{ repo: string; x: number; y: number; r: number }>;
   kinds: ReadonlyMap<string, VaultKind>;
 }
 
@@ -341,13 +344,13 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   }
   ctx.globalAlpha = 1;
 
-  // Reefs: the code repositories notes anchor to.
-  for (const reef of input.reefs) {
+  // Reefs: the code repositories of the index.
+  for (const { reef } of plan.reefs) {
     const path = new Path2D();
-    polygon(path, reef.x, reef.y, Math.max(reef.r, 9 / zoom), 6, Math.PI / 6);
+    polygon(path, reef.x, reef.y, Math.max(reef.r, REEF_MIN / zoom), 6, Math.PI / 6);
     ctx.fillStyle = p.surface;
     ctx.fill(path);
-    ctx.lineWidth = 1.5 / zoom;
+    ctx.lineWidth = (reef.repo === input.hoveredRepo ? 3 : 1.5) / zoom;
     ctx.strokeStyle = p.edge.anchor;
     ctx.stroke(path);
   }
@@ -605,6 +608,10 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       ctx.stroke(coastPath(place));
       ctx.restore();
     }
+  } else if (input.treeFocus?.kind === 'repo') {
+    const id = input.treeFocus.id;
+    const reef = plan.reefs.find((r) => r.reef.repo === id)?.reef;
+    if (reef) ring(reef.x, reef.y, Math.max(reef.r, REEF_MIN / zoom), p.focus, 2, 4);
   }
 
   // Screen space: names and titles.
@@ -647,24 +654,8 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   for (const { label } of plan.folders) {
     if (label) drawLabel(ctx, label, `600 11px ${sans}`, p.fgMuted, p.land);
   }
-  {
-    for (const reef of input.reefs) {
-      const sx = (reef.x - camera.x) * zoom + viewport.width / 2;
-      const sy = (reef.y - camera.y) * zoom + viewport.height / 2 + Math.max(reef.r * zoom, 9);
-      drawLabel(
-        ctx,
-        {
-          text: reef.repo,
-          x: keptInside(sx, Math.min(240, reef.repo.length * 6.9), viewport.width),
-          y: sy + 12,
-          width: 240,
-          height: 16,
-        },
-        `500 12px ${sans}`,
-        p.coast,
-        p.sea,
-      );
-    }
+  for (const { label } of plan.reefs) {
+    if (label) drawLabel(ctx, label, `500 12px ${sans}`, p.coast, p.sea);
   }
   const dim = input.neighbourhood;
   for (const { note, label } of plan.titles) {

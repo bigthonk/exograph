@@ -148,6 +148,20 @@ export function buildScene(world: WorldLayout, loaded: readonly LoadedVault[]): 
   return { world, vaults, notes, edges, edgesByNote, grid };
 }
 
+/** The repository under a world point, within `minRadius` world units even if drawn smaller. */
+export function hitReef(world: WorldLayout, x: number, y: number, minRadius: number): Reef | null {
+  let best: Reef | null = null;
+  let bestDistance = Infinity;
+  for (const reef of world.reefs) {
+    const distance = Math.hypot(reef.x - x, reef.y - y);
+    if (distance <= Math.max(reef.r, minRadius) && distance < bestDistance) {
+      best = reef;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
 /** The note under a world point, within `minRadius` world units even if drawn smaller. */
 export function hitNote(
   scene: Scene,

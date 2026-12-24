@@ -374,7 +374,6 @@ describe('the selection’s extra edges', () => {
       lineMarks: null,
       pulses: [],
       counts: new Map(),
-      reefs: scene.world.reefs,
       kinds: new Map(scene.world.islands.map((i) => [i.id, i.kind])),
     });
     // Evidence: round dots, 3px apart on screen.
@@ -414,7 +413,6 @@ describe('a write’s evidence trails (spec 8.6)', () => {
       lineMarks: null,
       pulses,
       counts: new Map(),
-      reefs: scene.world.reefs,
       kinds: new Map(scene.world.islands.map((i) => [i.id, i.kind])),
     });
     return recorded;

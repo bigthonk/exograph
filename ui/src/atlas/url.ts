@@ -1,5 +1,7 @@
 // The atlas's part of the address (design spec 2):
 // /atlas?vault=<id>&folder=<path>&note=<path>&line=<line_id>&compare=<pair>&source=<path>&as_of=<when>&live=1
+// and, for the code of a repository, &repo=<id>&path=<path>&symbol=<name>&at=<line>
+// (code/place.ts), which covers the map and leaves the selection under it as it is.
 // and, while the map shows the results of a search (./focus):
 // /atlas?q=<words>&facets=<facets>&vault=<id>&note=<path>|source=<path>|code=<anchor>&as_of=<when>
 // Query strings are part of the view and are restored by Back. `compare` and `source`
@@ -7,8 +9,9 @@
 // contract (design/second-mind/SELECTION.md): the atlas only keeps them.
 
 import { inspectHref, type ComposeKind } from '../provenance';
+import { NO_CODE, readCodeParams, writeCodeParams, type CodeParams } from './code/place';
 
-export interface AtlasLocation {
+export interface AtlasLocation extends CodeParams {
   vault: string | null;
   /** A top folder; "" for the vault's top, written "/". */
   folder: string | null;
@@ -53,6 +56,7 @@ export function readAtlasLocation(params: URLSearchParams): AtlasLocation {
     source: get('source'),
     asOf: get('as_of'),
     live: params.get('live') === '1',
+    ...readCodeParams(params),
     q: get('q')?.trim() || null,
     facets: get('facets'),
     code: get('code'),
@@ -74,6 +78,7 @@ export function atlasSearch(location: AtlasLocation): string {
   if (location.code) params.set('code', location.code);
   if (location.asOf !== null) params.set('as_of', location.asOf);
   if (location.live) params.set('live', '1');
+  writeCodeParams(params, location);
   const text = params.toString();
   return text ? `?${text}` : '';
 }
@@ -92,6 +97,7 @@ export const HOME: AtlasLocation = {
   q: null,
   facets: null,
   code: null,
+  ...NO_CODE,
 };
 
 /**
