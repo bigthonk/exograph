@@ -16,7 +16,7 @@ can run it locally or [host it yourself](docs/GUIDE.md#the-eight-tools) in previ
 [For AI agents](#for-ai-agents) · [Example](#try-a-handoff-without-installing) ·
 [Compare 11 systems](#does-it-work) · [Limits](#limits)
 
-Pre-alpha · macOS and Linux · Apache-2.0 · Unrelated to exograph.dev
+Pre-alpha · macOS and Linux · Apache-2.0
 
 ## The mission
 
