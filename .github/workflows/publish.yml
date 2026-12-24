@@ -36,7 +36,9 @@ env:
 jobs:
   homebrew:
     name: Homebrew tap
-    if: ${{ !github.event.release.prerelease }}
+    # Not for a prerelease, by the release or, on a run by hand, by its tag: release.yml
+    # makes one of every tag with a hyphen.
+    if: ${{ !github.event.release.prerelease && !contains(github.event.release.tag_name || inputs.tag, '-') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -118,6 +120,12 @@ jobs:
       - name: What is there to publish
         id: check
         run: |
+          # The checkout is the tag's, and v0.1.0 is older than the rewrite's scripts.
+          if [ ! -e packaging/unpublished_crates.py ]; then
+            echo "::notice::Nothing to publish: $TAG is a release of the original implementation."
+            echo "crates=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           version=$(packaging/version.sh)
           if [ "$TAG" != "v$version" ]; then
             echo "::error::tag $TAG does not match version $version of rattle/rust/Cargo.toml"

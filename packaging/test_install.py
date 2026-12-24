@@ -149,22 +149,25 @@ class Machine:
             # No proxy of the caller's: the server is on this machine.
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-            def get(path, **headers):
+            def get(path, media, **headers):
                 request = urllib.request.Request(link[1] + path, headers=headers)
                 with opener.open(request, timeout=30) as r:
-                    return r.read().decode()
+                    kind, text = r.headers.get_content_type(), r.read().decode()
+                check(kind == media and text.strip(), path, "is", kind, "of", len(text), "characters")
+                return text
 
-            page = get("/")
+            page = get("/", "text/html")
             check('<div id="root">' in page, "the web UI is not built in:\n" + page)
             files = re.findall(r'"(/assets/[^"]+)"', page)
             check({f.rsplit(".", 1)[1] for f in files} >= {"js", "css"}, "no script or no style in", page)
-            check(all(get(f) for f in files), "an empty file among", files)
+            for f in files:
+                get(f, "text/css" if f.endswith(".css") else "text/javascript")
             # The archive has the notices that the web UI serves.
             with tarfile.open(self.archive) as t:
                 stem = self.archive.name[:-len(".tar.gz")]
                 notices = t.extractfile(stem + "/THIRD-PARTY-LICENSES.txt").read().decode()
-            check(get("/licenses.txt").strip() in notices, "the archive lacks the notices of the web UI")
-            session = get("/api/session", Authorization="Bearer " + link[2])
+            check(get("/licenses.txt", "text/plain").strip() in notices, "the archive lacks the notices of the web UI")
+            session = get("/api/session", "application/json", Authorization="Bearer " + link[2])
             check("person:alice" in session, session)
         finally:
             timer.cancel()
