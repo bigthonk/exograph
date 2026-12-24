@@ -1,5 +1,7 @@
 // Marks the matched words of a snippet. The mark uses --mark-bg / --mark-fg.
 
+import { noteWords, queryWords } from './words';
+
 export interface MarkedPart {
   text: string;
   hit: boolean;
@@ -22,7 +24,8 @@ export function markParts(
     if (mode === 'regex') pattern = new RegExp(q, 'gi');
     else if (mode === 'literal') pattern = new RegExp(escapeRegExp(q), 'gi');
     else {
-      const words = q.split(/\s+/).filter(Boolean).map(escapeRegExp);
+      // As written first: code is searched for `f();`, and notes for `f()`.
+      const words = [...queryWords(q), ...noteWords(q)].map(escapeRegExp);
       if (words.length === 0) return [{ text, hit: false }];
       pattern = new RegExp(`(${words.join('|')})`, 'gi');
     }

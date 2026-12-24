@@ -8,7 +8,7 @@ from Rattle.exo_text_rt.crate.given use
     run-impl-Table-find-given, run-check_data-given, run-encode_run-given, run-parse_run-given, run-merge_runs-given,
     verify-split_lines-given, verify-count_lines-given, verify-terms_matching-given,
     verify-match_by_line-given, current-parse_current-given, current-run_file_digits-given,
-    digits-read_number-given, trigram-impl-TrigramQuery-literal_folded-given, fold-fold_str-given, plan-plan-given, plan-query_words-given, trigram-impl-TrigramQuery-limited-given,
+    digits-read_number-given, trigram-impl-TrigramQuery-literal_folded-given, fold-fold_str-given, plan-plan-given, plan-query_words-given, plan-bare_word-given, trigram-impl-TrigramQuery-limited-given,
     trigram-impl-TrigramQuery-terms_at-size-type, trigram-impl-TrigramQuery-well_formed_at-size-type,
     trigram-impl-TrigramQuery-accepts_at-size-type, trigram-impl-TrigramQuery-accepts_at-given, trigram-from_set-given, trigram-impl-TrigramQuery-and-given, trigram-impl-TrigramQuery-or-given, rank-corpus_of-given, rank-file_weight-given, rank-rank-given,
     plan-impl-Parser-class-given, plan-impl-Parser-repetition-given, plan-impl-Parser-escape-given,
@@ -253,6 +253,13 @@ plan-query_words = record {
     × (now.at-iterator.count + length now.at-iterator.source ≡ length now.args.query.now)
     × ((chars rest : List ℕ) → ptwin.Spells chars now.args.query.now → ptwin.Spells rest now.at-iterator.source
         → ptwin.WordsSoFar now.args.query.now (map (λ (w : _). w.now) now.words) now.start now.at-iterator.count rest chars);
+}
+
+-- What is left is a piece of the word, and shorter at each step.
+abbrev pub plan-bare_word {𝓁} : plan-bare_word-given {𝓁, _}
+plan-bare_word = record {
+  loop-rest = λ now. ptwin.Occurs now.args.word.now now.rest.now;
+  loop-rest-measure = λ now. length now.rest.now;
 }
 
 -- The words so far, which come before those left, and their folds: a text that holds

@@ -271,9 +271,42 @@ def plain_pointers(row):
                 return
 
 
+ENDS = ".,;:?!…–—。，、；：？！؟،؛"   # what ends a word of a sentence, or a part of the sentence
+QUOTES = "\"'`“”„‘’‚«»‹›"
+CLOSES = {"(": ")", "[": "]", "{": "}", "（": "）", "「": "」"}
+OPENS = {close: open_ for open_, close in CLOSES.items()}
+
+
+def pairs(word, open_, close):
+    """The place of each opening bracket of one kind, and that of the one that closes it."""
+    waiting, found = [], {}
+    for at, c in enumerate(word):
+        if c == open_:
+            waiting.append(at)
+        elif c == close and waiting:
+            found[waiting.pop()] = at
+    return found
+
+
+def bare(word):
+    """A word without the punctuation that a sentence puts around it, which is how the server
+    looks for it in notes (contract 3.1). The dot of `.env` and the brackets of `f()` stay."""
+    while word:
+        first, last, end = word[0], word[-1], len(word) - 1
+        if end not in pairs(word, OPENS[last], last).values() if last in OPENS else last in ENDS + QUOTES:
+            word = word[:-1]
+        elif pairs(word, first, CLOSES[first]).get(0, end) == end if first in CLOSES else first in QUOTES + "¿¡":
+            word = word[1:]
+        else:
+            break
+    return word
+
+
 def words_of(query):
-    """The words of a query, which whitespace and control characters separate (contract 3.1)."""
-    return "".join(" " if unicodedata.category(c) == "Cc" else c for c in query).split()
+    """The words of a query, which whitespace and control characters separate, without the
+    punctuation of a sentence unless there is nothing else (contract 3.1)."""
+    words = "".join(" " if unicodedata.category(c) == "Cc" else c for c in query).split()
+    return [w for w in map(bare, words) if w] or words
 
 
 def key_of(loc):

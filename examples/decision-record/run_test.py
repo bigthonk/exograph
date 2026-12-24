@@ -326,6 +326,7 @@ class Texts(unittest.TestCase):
         self.assertEqual((record.holding(apart, "ship thursday"), record.holding(apart, "Ship rollback")), ([1], []))
         note = found("Juniper goes out on Thursday.", "Not Wednesday, please")
         self.assertEqual(record.holding(note, "juniper THURSDAY wednesday"), [1])
+        self.assertEqual(record.holding(note, '"Juniper Thursday, Wednesday?"'), [1])   # as the server finds it
         self.assertEqual(record.holding(note, "Juniper Thursday-Wednesday"), [])    # one word, as whitespace makes it
         self.assertEqual(record.holding(note, "Juniper Thurs"), [])
         self.assertEqual(record.holding(note, "  "), [])

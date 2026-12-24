@@ -40,15 +40,15 @@ impl Matcher for Expression {
 #[partial]
 fn expressions(plan: &Plan) -> Result<Vec<Expression>> {
     let mut out: Vec<Expression> = Vec::new();
-    if plan.pattern.mode == SearchMode::Regex {
-        let config = exo_search_rt::engine_config(plan.pattern.case_sensitive);
-        match Regex::with_config(plan.pattern.query.as_str(), &config) {
+    if plan.note_pattern.mode == SearchMode::Regex {
+        let config = exo_search_rt::engine_config(plan.note_pattern.case_sensitive);
+        match Regex::with_config(plan.note_pattern.query.as_str(), &config) {
             Ok(regex) => out.push(Expression::Regex(regex)),
             Err(e) => return Err(err::invalid("query", format!("not a valid regular expression: {e}").as_str())),
         }
         return Ok(out);
     }
-    match exo_notes_gate_rt::matchers(&plan.pattern) {
+    match exo_notes_gate_rt::matchers(&plan.note_pattern) {
         Ok(literals) => {
             for literal in literals.into_iter() {
                 out.push(Expression::Literal(literal));
@@ -92,7 +92,7 @@ fn query_of(plan: &Plan, vault: Option<String>) -> NoteQuery {
         kinds.push(kind.as_bytes().to_vec());
     }
     NoteQuery {
-        pattern: plan.pattern.clone(),
+        pattern: plan.note_pattern.clone(),
         vault: bytes_of(&vault),
         path: bytes_of(&plan.path),
         filter: LineFilter {

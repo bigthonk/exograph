@@ -13,6 +13,18 @@ describe('search hit marks', () => {
     ]);
   });
 
+  it('marks the words of a question without its punctuation, and code as it is written', () => {
+    const marked = (text: string, query: string) =>
+      markParts(text, query, 'words')
+        .filter((part) => part.hit)
+        .map((part) => part.text);
+    expect(marked('Kestrel launches on Friday', 'When does "Kestrel" launch?')).toEqual([
+      'Kestrel',
+      'launch',
+    ]);
+    expect(marked('call f(); then f()', 'f();')).toEqual(['f();', 'f()']);
+  });
+
   it('marks a literal substring and leaves a bad regex unmarked', () => {
     expect(markParts('Refund window', 'fund', 'literal').some((part) => part.hit)).toBe(true);
     expect(markParts('Refund window', '(', 'regex')).toEqual([

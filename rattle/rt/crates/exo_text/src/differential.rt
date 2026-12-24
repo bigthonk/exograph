@@ -553,6 +553,35 @@ fn queries_and_plans_agree() {
     }
 }
 
+/// The words of a question without its punctuation are the twin's, on texts of every
+/// sign the rule names, beside letters and signs it keeps.
+#[test]
+#[unconfined]
+fn the_words_of_a_question_agree() {
+    let mut rng = Rng(626);
+    let alphabet = [
+        'a', 'f', '語', ' ', '\0', '.', ',', ';', ':', '?', '!', '…', '–', '—', '。', '，', '、', '；', '：', '？', '！',
+        '؟', '،', '؛', '"', '\'', '`', '“', '”', '„', '‘', '’', '‚', '«', '»', '‹', '›', '¿', '¡', '(', ')', '[', ']',
+        '{', '}', '（', '）', '「', '」', '-', '+', '#', '*', '/', '\u{37e}',
+    ];
+    // Few signs at a time, so that brackets meet their partners.
+    let mut shorter = 0;
+    for round in 0..20_000 {
+        let from = round % (alphabet.len() - 3);
+        let few = [alphabet[from], alphabet[from + 1], alphabet[from + 2], '(', ')', 'a', ' '];
+        let s = if round % 4 == 0 { rng.text(&alphabet, 12) } else { rng.text(&few, 10) };
+        let words = crate::plan::sentence_words(&s);
+        assert_eq!(words, twin::plan::sentence_words(&s), "{s:?}");
+        let bare = crate::plan::bare_word(&s);
+        assert_eq!(bare, twin::plan::bare_word(&s), "{s:?}");
+        assert!(s.contains(bare));
+        if bare.len() < s.len() {
+            shorter += 1;
+        }
+    }
+    assert!(shorter > 5_000);
+}
+
 /// `literal` is `literal_folded` of the folded literal, and agrees with the twin's
 /// `literal`; `fold_str` keeps the number of characters and folds each one as
 /// `fold_char` does (its contract says so for ASCII); `query_words` gives the runs

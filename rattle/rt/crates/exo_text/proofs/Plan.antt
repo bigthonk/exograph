@@ -19,7 +19,8 @@ from Rattle.exo_text_rt.crate.needs use
     trigram-impl-TrigramQuery-limited-loop-tri-preserved-goal, trigram-impl-TrigramQuery-limited-loop-part-2-init-goal,
     trigram-impl-TrigramQuery-limited-loop-part-2-preserved-goal,
     fold-fold_str-loop-c-preserved-goal, plan-plan-loop-word-init-goal,
-    plan-query_words-loop-at-init-goal, plan-query_words-loop-at-preserved-goal, plan-query_words-returns-clause-words-goal, plan-plan-loop-word-preserved-goal
+    plan-query_words-loop-at-init-goal, plan-query_words-loop-at-preserved-goal, plan-query_words-returns-clause-words-goal, plan-plan-loop-word-preserved-goal,
+    plan-without_one-returns-then-goes-clause-piece-goal, plan-without_one-returns-then-goes-2-clause-piece-goal
 from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirst
 from Rattle.exo_text_rt.specs.Order use same_query
 from Rattle.exo_text_rt.specs.Plan use qcmp
@@ -31,9 +32,9 @@ from Rattle.exo_text_rt.specs.Text use Folds, FoldsChars, fold_ascii
 from Rattle.exo_text_rt.specs.Plan use Spells, WordsSoFar, flush, words_from, is_break, FoldEach, OccursAll, Occurs, holds, holds_all, holds_any, every, some_of, members
 from Rattle.exo_text_rt.types use trigram-TrigramQuery, trigram-TrigramQuery-list, trigram-TrigramQuery-list-back,
     trigram-TrigramQuery-list-view, trigram-TrigramQuery-list-cons, trigram-TrigramQuery-list-nil, All, Tri, And, Or
-from Rattle.core.specs.Text.Str.Pattern use NoneStarts, IsFirstMatch, StartsWith
+from Rattle.core.specs.Text.Str.Pattern use EndIs, NoneStarts, IsFirstMatch, StartsWith, drop_last
 from Rattle.core.specs.Text.Str use is_utf8
-from Rattle.core.specs.Text.Utf8 use AreScalars, IsFirst, Takes, encode, encode_all
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsFirst, IsLast, Takes, encode, encode_all
 from Rattle.core.specs.Lemmas.Text.Str use test_out
 from Rattle.core.specs.Lemmas.Text.Characters use characters_back
 from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
@@ -817,3 +818,43 @@ plan-query_words-returns-clause-words known = λ chars sp.
         let ih' = subst (λ o. WordsSoFar Q found o O.count [] chars) w.in-None-start.is ih in
         ap (map (λ (v : _). v.now)) w.words-is ∙ sym (append-nil found) ∙ ih'
   ]
+
+-- ---- `bare_word`
+
+-- What is left without the last character, or without the first, is a shorter piece.
+without_last : (text rest enc : List ℕ) (len : ℕ) → text ≡ rest ++ enc → len ≡ length enc → 0 < length enc
+    → Occurs text (drop_last len text) × (length (drop_last len text) < length text)
+without_last text rest enc len e l full =
+  let left : drop_last len text ≡ rest =
+    ap (λ n. take n text) (grind (ap length e, length-append rest enc, l)) ∙ ap (take (length rest)) e ∙ take_left rest enc in
+  ( ([], enc, e ∙ ap (λ r. r ++ enc) (sym left))
+  , grind (ap length left, ap length e, length-append rest enc, full) )
+
+without_first : (text rest enc : List ℕ) (len : ℕ) → text ≡ enc ++ rest → len ≡ length enc → 0 < length enc
+    → Occurs text (drop len text) × (length (drop len text) < length text)
+without_first text rest enc len e l full =
+  let left : drop len text ≡ rest = ap (λ n. drop n text) l ∙ ap (drop (length enc)) e ∙ drop_left enc rest in
+  ( (enc, [], e ∙ ap (λ r. enc ++ r) (sym left ∙ sym (append-nil (drop len text))))
+  , grind (ap length left, ap length e, length-append enc rest, full) )
+
+pub plan-without_one-returns-then-goes-clause-piece {𝓁} : plan-without_one-returns-then-goes-clause-piece-goal {𝓁}
+plan-without_one-returns-then-goes-clause-piece known = λ rest is.
+  let W = known.args.word.now in
+  let last = known.in_ok-last.field-0 in
+  let cut = subst (λ r. elim r [
+      | Some rest ↦ (len : ℕ) × EndIs IsLast (λ it. it ≡ last) W (Some len) × (rest.now ≡ drop_last len W)
+      | None ↦ EndIs IsLast (λ it. it ≡ last) W None ]) is known.strip_suffix.ensures.value in
+  let (len, (c, before, ends, _, size), now) = cut in
+  subst (λ t. Occurs W t × (length t < length W)) (sym now)
+    (without_last W before (encode c) len ends.1 size ((encode_length c).0))
+
+pub plan-without_one-returns-then-goes-2-clause-piece {𝓁} : plan-without_one-returns-then-goes-2-clause-piece-goal {𝓁}
+plan-without_one-returns-then-goes-2-clause-piece known = λ rest is.
+  let W = known.args.word.now in
+  let first = known.in_ok-first.field-0 in
+  let cut = subst (λ r. elim r [
+      | Some rest ↦ (len : ℕ) × EndIs IsFirst (λ it. it ≡ first) W (Some len) × (rest.now ≡ drop len W)
+      | None ↦ EndIs IsFirst (λ it. it ≡ first) W None ]) is known.strip_prefix.ensures.value in
+  let (len, (c, after, starts, _, size), now) = cut in
+  subst (λ t. Occurs W t × (length t < length W)) (sym now)
+    (without_first W after (encode c) len starts.1 size ((encode_length c).0))

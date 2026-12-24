@@ -1025,6 +1025,13 @@ class Trust(unittest.TestCase):
         answer = ask(CASES["two-sources"], Changed(other_case))
         self.assertEqual([bool(x["file"]) for x in answer["current"][0]["sources"]], [True, False])
 
+    def test_the_punctuation_of_a_sentence_is_not_part_of_a_word(self):
+        with open(os.path.join(FIXTURE, "../../../fixtures/note-words.json"), encoding="utf-8") as f:
+            table = json.load(f)   # which the server is held to as well
+        self.assertGreater(len(table), 10)
+        for query, words in table:
+            self.assertEqual(ca.words_of(query), words, query)
+
     def test_control_characters_separate_words(self):
         self.assertEqual(ca.words_of(" Ferry\x01leaves\x00\x85at\u2003NINE\x7f"), ["Ferry", "leaves", "at", "NINE"])
 

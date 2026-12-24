@@ -645,6 +645,87 @@ fn a_session_sees_the_vault_as_it_is_now() {
     );
 }
 
+/// A question finds in the notes what its words find (issue #626). Code and commit
+/// messages are searched for the words as they are written.
+#[test]
+fn the_punctuation_of_a_question_hides_no_note() {
+    let root = testkit::root("question");
+    std::fs::write(
+        root.dir.join("vaults/person/alex/kestrel.md"),
+        "- [decision] Kestrel launches on Thursday 2027-06-03. #stated (2026-12-01)\n\
+         - [supersedes] [[Kestrel]] moves: Kestrel launches on Friday 2027-06-04. #stated (2026-12-02)\n\
+         - [fact] The settings are in .env and f() reads them. #stated (2026-12-03)\n",
+    )
+    .unwrap();
+    let config = Config::load(&root.dir).unwrap();
+    sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    // The lines found, and of a partial match how many words were asked for.
+    let found = |query: &str, more: &str| -> (Vec<u64>, Option<u64>) {
+        let mut args = Map::new();
+        args.insert("query", query);
+        let args = exo_json::to_string(&Value::Object(args));
+        let args = format!("{}{more}}}", args.strip_suffix('}').unwrap());
+        let answer = ask(&root, "search", &args).unwrap();
+        let mut lines = Vec::new();
+        for hit in answer.get("hits").and_then(Value::as_array).unwrap() {
+            if let Some(line) = hit.pointer("/loc/lines/0").and_then(Value::as_u64) {
+                lines.push(line);
+            }
+        }
+        lines.sort();
+        (lines, answer.get("words").and_then(Value::as_u64))
+    };
+    let notes = r#","scope":["notes"]"#;
+    for (query, lines, words) in [
+        ("When does Kestrel launch", vec![1, 2], Some(4)),
+        ("When does Kestrel launch?", vec![1, 2], Some(4)),
+        ("Kestrel?", vec![1, 2], None),
+        ("(Kestrel launch)", vec![1, 2], None),
+        ("\"Kestrel launch\"", vec![1, 2], None),
+        ("Kestrel launch?", vec![1, 2], None),
+        ("Kestrel, launch", vec![1, 2], None),
+        ("Kestrel launch ?", vec![1, 2], None),
+        (".env?", vec![3], None),
+        ("f()", vec![3], None),
+        ("f()?", vec![3], None),
+        ("f(x)?", vec![], None),
+    ] {
+        assert_eq!(found(query, notes), (lines.clone(), words), "{query}");
+        // The default scopes, too. With no hit they would answer for the repository that
+        // is not indexed.
+        if !lines.is_empty() {
+            assert_eq!(found(query, ""), (lines, words), "{query}, by default");
+        }
+    }
+    // As written in the other modes.
+    for mode in ["literal", "regex"] {
+        let more = format!(r#","mode":"{mode}"{notes}"#);
+        assert_eq!(found("launch\\?", &more).0, Vec::<u64>::new(), "{mode}");
+    }
+    let groups = ask(
+        &root,
+        "search",
+        r#"{"query":"Kestrel launch?","scope":["notes"],"group_by":"kind"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        exo_json::to_string(groups.get("groups").unwrap()),
+        r#"[{"count":1,"key":"decision"},{"count":1,"key":"supersedes"}]"#
+    );
+    // Not in code or commit messages: `twice` is in both, `twice?` in neither.
+    for scope in ["code", "commits"] {
+        let hits = |query: &str| {
+            let args = format!(
+                r#"{{"query":"{query}","scope":["{scope}"],"repo":["example.test/acme/tiny"]}}"#
+            );
+            let answer = ask(&root, "search", &args).unwrap();
+            answer.get("hits").and_then(Value::as_array).unwrap().len()
+        };
+        assert!(hits("twice") > 0, "{scope}");
+        assert_eq!(hits("twice?"), 0, "{scope}");
+    }
+}
+
 /// Files of a vault whose names are odd, each with whether it is a note. Those of a pair
 /// differ only in white space around the name.
 const ODD_NAMES: &[(&str, bool)] = &[

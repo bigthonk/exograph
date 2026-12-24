@@ -642,13 +642,14 @@ def entries_of(rec):
 def holding(found, query):
     """The records of a note whose lines in that note, together, hold every word asked
     for: counted from 1. Words are what whitespace separates, as in the server's search
-    (3.1), and are compared whole, whatever their case and the punctuation around them.
+    (3.1), and are compared whole, whatever their case and the punctuation around them,
+    in the query too.
 
     Lines of a record that are in another note are not looked at. The search finds a
     note by the words of that note, so a record found this way is found by `find` too."""
     def words(text):
         return {form for word in text.casefold().split() for form in (word, word.strip(EDGES))}
-    asked, here = [word for word in query.casefold().split()], (found["vault"], found["note"])
+    asked, here = [word.strip(EDGES) or word for word in query.casefold().split()], (found["vault"], found["note"])
     return [n for n, rec in enumerate(found["records"], 1)
             if asked and all(word in words(" ".join(e["words"] for e in entries_of(rec) if (e["vault"], e["note"]) == here))
                              for word in asked)]

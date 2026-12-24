@@ -49,9 +49,9 @@ impl Matcher for Expression {
 
 fn expressions(plan: &Plan) -> Result<Vec<Expression>> {
     let mut out = Vec::new();
-    if plan.pattern.mode == SearchMode::Regex {
-        let config = exo_search::engine_config(plan.pattern.case_sensitive);
-        match Regex::with_config(&plan.pattern.query, &config) {
+    if plan.note_pattern.mode == SearchMode::Regex {
+        let config = exo_search::engine_config(plan.note_pattern.case_sensitive);
+        match Regex::with_config(&plan.note_pattern.query, &config) {
             Ok(regex) => out.push(Expression::Regex(regex)),
             Err(e) => {
                 return Err(err::invalid(
@@ -62,7 +62,7 @@ fn expressions(plan: &Plan) -> Result<Vec<Expression>> {
         }
         return Ok(out);
     }
-    match exo_notes::search::matchers(&plan.pattern) {
+    match exo_notes::search::matchers(&plan.note_pattern) {
         Ok(literals) => {
             for literal in literals {
                 out.push(Expression::Literal(literal));
@@ -89,7 +89,7 @@ fn query_of(plan: &Plan, vault: Option<String>) -> NoteQuery {
         None => None,
     };
     NoteQuery {
-        pattern: plan.pattern.clone(),
+        pattern: plan.note_pattern.clone(),
         vault,
         path: plan.path.clone(),
         filter: LineFilter {

@@ -88,6 +88,12 @@ fn query_bases() -> Vec<String> {
         r#""query":"(","mode":"regex""#,
         r#""query":"hello","mode":"words""#,
         r#""query":"tool""#,
+        // Questions (issue #626): only the notes are searched without the punctuation,
+        // for every word, for some of them and for punctuation alone.
+        r#""query":"(ledger, add)?""#,
+        r#""query":"What is a \"ledger\"?""#,
+        r#""query":"add?""#,
+        r#""query":"? .""#,
     ];
     let scopes = [
         "",
@@ -312,6 +318,13 @@ fn search_answers_as_the_twin_on_a_synced_root() {
         assert!(report.contains(&hit), "no hit of {scope}");
     }
     assert!(report.contains("\"match\":\"partial\""));
+    let hits = |query: &str, scope: &str| -> bool {
+        let call = format!("same {{\"query\":\"{query}\",\"scope\":[\"{scope}\"]}} page 0: ");
+        let line = report.lines().find(|line| line.starts_with(call.as_str())).unwrap();
+        line.contains(&format!("\"scope\":\"{scope}\",\"score\":"))
+    };
+    assert!(hits("(ledger, add)?", "notes") && hits("add?", "notes"));
+    assert!(hits("add", "code") && !hits("add?", "code"));
     // Both commits of `ORCHARD` that hold `pear` and `plum` were ranked.
     let mut ranked = false;
     for line in report.lines() {
