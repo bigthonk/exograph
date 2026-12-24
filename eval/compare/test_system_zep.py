@@ -200,6 +200,34 @@ class ZepTest(unittest.TestCase):
         with patch("time.sleep") as sleep:
             seed_zep.wait(self.cloud, task)
             sleep.assert_called_once()
+        with self.assertRaisesRegex(RuntimeError, "no task"):
+            seed_zep.task_from({})
+
+    def test_late_graph_during_an_interrupted_deletion(self):
+        original = self.fake.route
+
+        def interrupt(method, parts, body):
+            if parts == ["graphs", "list"]:
+                return {}
+            if method == "DELETE" and self.fake.graphs[parts[1]]["name"].endswith("-person-amara"):
+                self.fake.task_status = "pending"
+            result = original(method, parts, body)
+            if parts == ["graphs"] and "-team-" in body["name"]:
+                raise TimeoutError()
+            return result
+
+        with patch.object(self.fake, "route", interrupt):
+            with self.assertRaisesRegex(RuntimeError, "connection"):
+                seed_zep.seed(self.cloud)
+            with patch("time.sleep", side_effect=TimeoutError):
+                with self.assertRaises(TimeoutError):
+                    seed_zep.reset(self.cloud)
+        state = self.cloud.load()
+        self.assertIn(state["graphs"]["person/amara"], state["deleting"])
+        self.fake.task_status = "succeeded"
+        with patch("time.sleep"):
+            seed_zep.reset(self.cloud)
+        self.assertFalse(self.fake.graphs)
 
     def test_expired_delete_task_and_already_deleted_graph(self):
         seed_zep.seed(self.cloud)

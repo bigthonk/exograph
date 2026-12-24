@@ -22,6 +22,12 @@ def save(cloud, state):
     tmp.replace(cloud.path)
 
 
+def task_from(result):
+    if not result.get("task"):
+        raise TaskFailed("Zep returned no task")
+    return result["task"]
+
+
 def wait(cloud, task):
     """Both indexing and deletion are asynchronous. A partial task is a failure."""
     deadline = time.monotonic() + 900
@@ -61,7 +67,7 @@ def seed(cloud):
         body = {"type": "text", "data": event["text"], "reference_time": times[event["id"]],
                 "source_description": describe(event)}
         result = cloud.request("POST", "graphs/%s/episodes" % graph, body)
-        wait(cloud, result["task"])
+        wait(cloud, task_from(result))
     state.update(status="ready", events=len(events), seconds=round(time.monotonic() - started, 1))
     save(cloud, state)
     print("Zep ready: %d events in %.1fs" % (len(events), state["seconds"]))
@@ -82,20 +88,21 @@ def reset(cloud):
             del state["creating"]
             save(cloud, state)
 
-    # The saved deletion task always belongs to the first remaining vault.
-    for vault, graph in sorted(state["graphs"].items()):
-        if "deleting" not in state:
+    # A delayed create can change the graph list between reset attempts.
+    deleting = state.setdefault("deleting", {})
+    for vault, graph in list(state["graphs"].items()):
+        if graph not in deleting:
             result = cloud.request("DELETE", "graphs/%s" % UUID(graph))
-            state["deleting"] = result["task"] if result is not None else None
+            deleting[graph] = task_from(result) if result is not None else None
             save(cloud, state)
-        if state["deleting"] is not None:
+        if deleting[graph] is not None:
             try:
-                wait(cloud, state["deleting"])
+                wait(cloud, deleting[graph])
             except TaskFailed:
-                del state["deleting"]  # permit another deletion attempt
+                del deleting[graph]  # permit another deletion attempt
                 save(cloud, state)
                 raise
-        del state["graphs"][vault], state["deleting"]
+        del state["graphs"][vault], deleting[graph]
         save(cloud, state)
     if "creating" in state:
         # The create may still be in flight. Keep the name so a retry can find it.
