@@ -797,11 +797,11 @@ tooltip, and under "Full repository name" in the details of the repository's top
 level, or below the reason when there is no code to show.
 
 Repositories are listed by name above the vaults, with a filter once there are
-more than six, which looks in the whole id. The list is the index's own (`status`), so it does not depend on
-notes. A repository in the list and its reef on the map open the same place: its
-top level, fitted to the canvas as tiles. A tile is a directory, a file or a
-symbol, and opens the next level. The breadcrumb, `Escape` and Back lead up. The
-map stays where it was underneath.
+more than six, which looks in the whole id. The list is the index's own
+(`status`), so it does not depend on notes. A repository in the list and its reef
+on the map open the same place: its top level, fitted to the canvas as tiles. A
+tile is a directory, a file or a symbol, and opens the next level. The breadcrumb,
+`Escape` and Back lead up. The map stays where it was underneath.
 
 - Each level is read when it is opened: `map` for a directory, a page of 100
   `symbol outline` entries for a file. 60 tiles are drawn at a time, and the rest
