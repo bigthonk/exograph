@@ -318,6 +318,7 @@ export default function SearchPage() {
 
       {reader ? (
         <CodeReader
+          key={JSON.stringify(reader.loc)}
           hit={reader}
           names={names}
           onClose={() => {

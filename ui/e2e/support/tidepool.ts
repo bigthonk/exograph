@@ -85,7 +85,23 @@ export function addRepository(
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
   }
-  const git = (...args: string[]) =>
+  const git = gitIn(dir);
+  git('init', '--quiet', '--initial-branch=main');
+  git('add', '.');
+  git('commit', '--quiet', '-m', 'Open the shop');
+  appendFileSync(join(root, 'exograph.toml'), `\n[[repo]]\nid = "${id}"\nurl = "${dir}"\n`);
+  return git('rev-parse', 'HEAD');
+}
+
+/** Advance the branch so a read of the first commit differs from a read of HEAD. */
+export function updateReadme(root: string, text: string) {
+  const dir = join(dirname(root), 'repositories', TIDEPOOL);
+  writeFileSync(join(dir, 'README.md'), text);
+  gitIn(dir)('commit', '--quiet', '-am', 'Update the shop description');
+}
+
+function gitIn(dir: string) {
+  return (...args: string[]) =>
     execFileSync('git', ['-C', dir, ...args], {
       encoding: 'utf8',
       env: {
@@ -101,9 +117,4 @@ export function addRepository(
         GIT_COMMITTER_DATE: '2026-12-01T09:00:00Z',
       },
     }).trim();
-  git('init', '--quiet', '--initial-branch=main');
-  git('add', '.');
-  git('commit', '--quiet', '-m', 'Open the shop');
-  appendFileSync(join(root, 'exograph.toml'), `\n[[repo]]\nid = "${id}"\nurl = "${dir}"\n`);
-  return git('rev-parse', 'HEAD');
 }
