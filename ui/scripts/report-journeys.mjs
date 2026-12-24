@@ -19,11 +19,52 @@ function location(source) {
   return source?.file ? `${basename(source.file)}:${source.line}` : 'location unavailable';
 }
 
+// Only a fixed assertion name and finite numbers can cross from the private report.
+// Never forward even the description of an annotation verbatim.
+/** @param {string} description */
+function atlasBudget(description) {
+  let data;
+  try {
+    data = JSON.parse(description);
+  } catch {
+    return;
+  }
+  const names = [
+    'minZoom',
+    'maxZoom',
+    'draws',
+    'drawP95Ms',
+    'events',
+    'samples',
+    'scriptMs',
+    'scriptPerEventMs',
+    'longMs',
+  ];
+  const { assertion, drawP95Ms, drawMaxMs, scriptPerEventMs, longMs } = data ?? {};
+  if (
+    !names.includes(assertion) ||
+    ![drawP95Ms, drawMaxMs, scriptPerEventMs].every(Number.isFinite) ||
+    !Array.isArray(longMs) ||
+    !longMs.every(Number.isFinite)
+  )
+    return;
+  console.error(
+    `${assertion} drawP95Ms=${drawP95Ms} drawMaxMs=${drawMaxMs} scriptPerEventMs=${scriptPerEventMs} longMs=[${longMs.join(',')}]`,
+  );
+}
+
 /** @param {import('@playwright/test/reporter').JSONReportSuite} suite */
 function summarize(suite) {
   for (const spec of suite.specs) {
-    if (!spec.ok) console.error('Failed', location(spec));
-    else if (spec.tests.some((test) => test.status === 'skipped')) {
+    if (!spec.ok) {
+      console.error('Failed', location(spec));
+      for (const test of spec.tests) {
+        if (spec.file !== 'atlas.e2e.ts' || test.status !== 'unexpected') continue;
+        for (const note of test.annotations) {
+          if (note.type === 'atlas-budget' && note.description) atlasBudget(note.description);
+        }
+      }
+    } else if (spec.tests.some((test) => test.status === 'skipped')) {
       console.error('Skipped', location(spec));
     }
   }

@@ -55,6 +55,7 @@ export interface Scene {
 }
 
 const CELL = 96;
+const NO_SOURCES: LoadedVault['sources'] = [];
 
 function cellKey(x: number, y: number): string {
   return `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`;
@@ -86,12 +87,44 @@ export function loadedOn(
   return vaults.map(({ asOf, ...vault }) =>
     asOf === day
       ? vault
-      : { ...vault, sources: [], edges: vault.edges.filter((e) => e.kind === 'relation') },
+      : { ...vault, sources: NO_SOURCES, edges: vault.edges.filter((e) => e.kind === 'relation') },
   );
 }
 
+/**
+ * Keep the placement of each unchanged listing when another vault arrives. The store
+ * replaces folders and sources rather than mutating them. A weak key lets an evicted
+ * listing go, even if the island stays. Cross-vault edges are resolved afresh below.
+ */
+export function sceneCache() {
+  const placed = new WeakMap<
+    LoadedVault['folders'],
+    {
+      island: Island;
+      sources: LoadedVault['sources'];
+      groups: WorldLayout['groups'];
+      layout: VaultLayout;
+    }
+  >();
+  const place: typeof layoutVault = (island, folders, sources, groups) => {
+    const last = placed.get(folders);
+    if (last?.island === island && last.sources === sources && last.groups === groups) {
+      return last.layout;
+    }
+    const layout = layoutVault(island, folders, sources, groups);
+    placed.set(folders, { island, sources, groups, layout });
+    return layout;
+  };
+  return { place, localEdges: new WeakMap<VaultLayout, WeakMap<GraphEdge, SceneEdge>>() };
+}
+
 /** Places the loaded vaults' notes on `world` and resolves every edge. */
-export function buildScene(world: WorldLayout, loaded: readonly LoadedVault[]): Scene {
+export function buildScene(
+  world: WorldLayout,
+  loaded: readonly LoadedVault[],
+  cache?: ReturnType<typeof sceneCache>,
+): Scene {
+  const place = cache?.place ?? layoutVault;
   const vaults = new Map<string, VaultLayout>();
   const notes = new Map<string, PlacedNote>();
   const shelfByKey = new Map<string, ShelfCell>();
@@ -99,7 +132,7 @@ export function buildScene(world: WorldLayout, loaded: readonly LoadedVault[]): 
     const island: Island | undefined = world.byId.get(vault.id);
     // A vault the overview did not list is never drawn.
     if (!island) continue;
-    const layout = layoutVault(island, vault.folders, vault.sources, world.groups);
+    const layout = place(island, vault.folders, vault.sources, world.groups);
     vaults.set(vault.id, layout);
     for (const note of layout.notes) notes.set(note.key, note);
     for (const cell of layout.shelf) shelfByKey.set(noteKey(cell.vault, cell.path), cell);
@@ -111,9 +144,25 @@ export function buildScene(world: WorldLayout, loaded: readonly LoadedVault[]): 
     if (list) list.push(edge);
     else edgesByNote.set(key, [edge]);
   };
+  const include = (edge: SceneEdge) => {
+    edges.push(edge);
+    add(edge.from.key, edge);
+    if (edge.toNote) add(edge.toNote.key, edge);
+  };
   for (const vault of loaded) {
-    if (!vaults.has(vault.id)) continue;
+    const layout = vaults.get(vault.id);
+    if (!layout) continue;
+    let local = cache?.localEdges.get(layout);
+    if (cache && !local) {
+      local = new WeakMap<GraphEdge, SceneEdge>();
+      cache.localEdges.set(layout, local);
+    }
     for (const edge of vault.edges) {
+      const known = local?.get(edge);
+      if (known) {
+        include(known);
+        continue;
+      }
       const from = notes.get(noteKey(edge.from.vault, edge.from.note));
       if (!from) continue;
       const scene: SceneEdge = { kind: edge.kind, from };
@@ -132,10 +181,11 @@ export function buildScene(world: WorldLayout, loaded: readonly LoadedVault[]): 
         if (toNote) scene.toNote = toNote;
         else if (toShelf) scene.toShelf = toShelf;
         else continue;
+        // Only these two ends live and die with this one layout. Reefs and other
+        // vaults can come and go independently.
+        if (edge.from.vault === vault.id && vaultId === vault.id) local?.set(edge, scene);
       }
-      edges.push(scene);
-      add(from.key, scene);
-      if (scene.toNote) add(scene.toNote.key, scene);
+      include(scene);
     }
   }
   const grid = new Map<string, PlacedNote[]>();

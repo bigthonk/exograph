@@ -69,6 +69,7 @@ import {
   passesNote,
   topFolder,
   relationsOf,
+  sceneCache,
   sourcesOf,
   type Filters,
   type LoadedVault,
@@ -371,7 +372,8 @@ function LiveAtlas({
     () => loadedOn(snapshot.asOf, snapshot.drawn),
     [snapshot.drawn, snapshot.asOf],
   );
-  const scene = useMemo(() => buildScene(world, loaded), [world, loaded]);
+  const cache = useMemo(() => sceneCache(), []);
+  const scene = useMemo(() => buildScene(world, loaded, cache), [world, loaded, cache]);
   const counts = useMemo(
     () => new Map((overview?.vaults ?? []).map((v) => [v.id, v.notes])),
     [overview],

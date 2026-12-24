@@ -13,9 +13,11 @@ import {
   buildWorld,
   edgeValidOn,
   hitNote,
+  loadedOn,
   neighbourhood,
   passes,
   relationsOf,
+  sceneCache,
   type LoadedVault,
   type Scene,
 } from './model';
@@ -64,6 +66,57 @@ function at(scene: Scene, zoom: number, key?: string): Camera {
   const fit = fitBounds(scene.world.bounds, viewport);
   return { ...fit, zoom };
 }
+
+it('keeps a vault in place when another finishes loading, until its listing or island changes', () => {
+  const fixture = makeFixtureWorld(['org', 'team/platform'], 1200);
+  const counts = fixture.vaults.map((v) => ({ id: v.id, notes: v.notes.length }));
+  const world = buildWorld(counts, fixture.reefs);
+  const loaded = loadedFrom(fixture);
+  const first = loaded[0];
+  if (!first) throw new Error('no vault');
+  const cache = sceneCache();
+  const single = buildScene(world, [first], cache);
+  const initial = single.vaults.get(first.id);
+  expect(initial?.shelf.length).toBeGreaterThan(0);
+  const both = buildScene(world, loaded, cache);
+  expect(both.vaults.size).toBe(2);
+  expect(both.vaults.get(first.id)).toBe(initial);
+  const local = single.edges.find((edge) => edge.toNote);
+  if (!local) throw new Error('no local edge');
+  expect(both.edges.includes(local)).toBe(true);
+  const citation = single.edges.find((edge) => edge.toShelf);
+  if (!citation) throw new Error('no citation');
+  expect(both.edges.includes(citation)).toBe(true);
+  const fresh = buildScene(world, loaded);
+  expect(both.edges).toEqual(fresh.edges);
+  expect(both.edgesByNote).toEqual(fresh.edgesByNote);
+  // A relation across the water appears when its other end arrives and goes when it leaves.
+  const across = (edge: Scene['edges'][number]) =>
+    edge.from.note.vault === first.id && edge.toNote && edge.toNote.note.vault !== first.id;
+  const other = loaded[1];
+  const target = both.edges.find(across)?.toNote;
+  if (!other || !target) throw new Error('no cross-vault link');
+  const updated = { ...target.note, title: 'Updated' };
+  const folders = other.folders.map((folder) => ({
+    ...folder,
+    notes: folder.notes.map((note) => (note.path === updated.path ? updated : note)),
+  }));
+  const refreshed = [first, { ...other, folders }];
+  const next = buildScene(world, refreshed, cache);
+  expect(next.edges.find(across)?.toNote?.note).toBe(updated);
+  expect(next.edges).toEqual(buildScene(world, refreshed).edges);
+  expect(buildScene(world, [first], cache).edges.some(across)).toBe(false);
+  expect(buildScene(world, [{ ...first, sources: [] }], cache).vaults.get(first.id)?.shelf).toEqual(
+    [],
+  );
+  expect(buildScene(world, [{ ...first, folders: [] }], cache).notes.size).toBe(0);
+  const pending = () => loadedOn('2026-12-01', [{ ...first, asOf: null }]);
+  const stale = buildScene(world, pending(), cache).vaults.get(first.id);
+  expect(buildScene(world, pending(), cache).vaults.get(first.id)).toBe(stale);
+  const changed = buildWorld(counts.slice(0, 1), fixture.reefs);
+  const again = buildScene(world, [first], cache).vaults.get(first.id);
+  expect(buildScene(changed, [first], cache).vaults.get(first.id)).not.toBe(again);
+});
 
 describe('level of detail', () => {
   it('switches at 0.35, 0.70 and above 1.20', () => {
