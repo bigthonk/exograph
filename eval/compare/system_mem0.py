@@ -3,6 +3,7 @@ from contextlib import suppress
 import hashlib
 import json
 from pathlib import Path
+import select
 import subprocess
 
 import reach
@@ -38,6 +39,10 @@ class Mem0:
         try:
             self.process.stdin.write(json.dumps(request) + "\n")
             self.process.stdin.flush()
+            if not select.select([self.process.stdout], [], [], 180)[0]:
+                self.process.kill()
+                self.process.wait()
+                raise RuntimeError("Mem0 worker timed out")
             reply = self.process.stdout.readline()
         except BrokenPipeError:
             reply = ""

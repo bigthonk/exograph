@@ -41,6 +41,8 @@ class LocalMemory:
     def search(self, query, *, filters, top_k):
         if query == "simulate SDK error":
             raise ValueError("private diagnostic")
+        if query == "simulate wrong user":
+            return {"results": [{"user_id": "other", "metadata": {"vault": "org"}, "memory": "hidden"}]}
         hits = [r for r in self.rows if r["user_id"] == filters["user_id"]
                 and r["metadata"]["vault"] in filters["vault"]["in"]
                 and query in r["memory"]]
@@ -120,6 +122,8 @@ class Mem0Test(unittest.TestCase):
             system.call("delete_all", {})
         with self.assertRaisesRegex(RuntimeError, "^Mem0 search failed: ValueError$"):
             system.call("search_memory", {"query": "simulate SDK error"})
+        with self.assertRaisesRegex(RuntimeError, "^Mem0 denied an out-of-scope result$"):
+            system.call("search_memory", {"query": "simulate wrong user"})
         hits = json.loads(system.call("search_memory", {"query": "LARK-263"}))
         event = next(h for h in hits if h["metadata"]["event_id"] == "x288")
         self.assertEqual(event["metadata"]["supersedes"], "x197")
@@ -149,6 +153,15 @@ class Mem0Test(unittest.TestCase):
             system.close()
         self.assertTrue(system.process.stdout.closed)
         self.assertTrue(system.process.stdin.closed)
+
+    def test_stalled_worker_is_reaped(self):
+        seed_mem0.seed(self.root)
+        system = SYSTEMS["mem0"]("amara", self.cfg)
+        self.addCleanup(system.close)
+        with patch("system_mem0.select.select", return_value=([], [], [])):
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                system.call("search_memory", {"query": "LARK-218"})
+        self.assertIsNotNone(system.process.returncode)
 
     def test_backend_leak_is_rejected(self):
         memory = Mock()

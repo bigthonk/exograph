@@ -66,12 +66,15 @@ BM25 and skips spaCy entity extraction.
 Each of 529 events goes through `Memory.add(infer=False)` once, in order.
 Eighteen roster records go in the org vault. Event metadata carries the
 fixture date, vault, note, title, category, writer, chain, event ID and explicit
-replacement link where present. All versions remain searchable. The harness
-omits answer fields, generated slots and read sets. Recording this metadata
+replacement link where present. Only event text is embedded for a note,
+so titles, dates and writers are returned as metadata. All versions remain
+searchable. The harness omits answer fields, generated slots and read sets.
+Recording this metadata
 does not demonstrate native provenance tracking or temporal reasoning.
 
-The only tool, `search_memory(query)`, returns up to ten hits. The harness
-computes the allowed vaults with [reach.py](../../../eval/compare/reach.py)
+The adapter caps its only tool, `search_memory(query)`, at ten hits per call
+without pagination. The harness computes the allowed vaults with
+[reach.py](../../../eval/compare/reach.py)
 from the question's `as` and `for`, applies those filters inside Mem0 and checks
 the returned metadata. An empty reach yields no hits. This tests application
 enforcement. The SDK receives a fixed synthetic user ID. It never authenticates
@@ -84,10 +87,13 @@ question file, answering model, effort, prompt, identities and turn budget as
 the other set 2 systems. Only the answering process needs the harness's
 Anthropic credential. **After spend approval only**, run
 `"$py" eval/compare/run.py "$run" mem0` with the same virtual environment
-as the seeder. The worker inherits the runner's Python interpreter.
+as the seeder. The worker inherits the runner's Python interpreter. This
+command bills all 199 questions to keep IDs aligned. Report the unsupported
+classes alongside the total and break out the supported classes separately.
 Preserve `packages.txt`, `mem0/seed-summary.json` (pins,
 input digest, counts and seed time), prompts, tool definitions, raw results
-and failures. Measure process startup separately from timed agent calls.
+and failures. The runner excludes worker startup from timed agent calls.
+Record startup as unknown unless measured separately.
 
 For planning, the [earlier Basic Memory run](../../../eval/compare/results/2026-12-06/basic-memory.json)
 used about 7.17 million input tokens including 5.29 million cached, and 99
