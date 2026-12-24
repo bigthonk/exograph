@@ -116,7 +116,7 @@ test('the navigation keeps whole links in shared rows at every width', async t =
   }
 });
 
-test('a header with two links keeps them beside the name on a phone', async t => {
+test('a header with two links keeps them beside the name at 390 px', async t => {
   const page = await open(t, '', phone);
   const links = page.locator('.top nav a');
   await links.evaluateAll(all => all.slice(2).forEach(a => a.remove()));

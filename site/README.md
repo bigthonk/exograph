@@ -29,9 +29,9 @@ Then open <http://127.0.0.1:8000/>.
 
 The pages share `style.css`. A page's header is a `header` around a `.band.top`, which holds
 the `.name` link and either a `.button` or a `nav`. The links of that `nav` stand beside the
-name. Two or three short ones fit there on a phone too. Five or six move to a row below the
-name at 860 px and stand three to a row at 640 px. Avoid four or seven, which leave one alone
-on a phone. A `nav` elsewhere on a page keeps its own layout.
+name. Two short ones fit there on a 390 px phone too. Five or six move to a row below the name
+at 860 px and stand three to a row at 640 px. Avoid seven, which leaves one alone on a phone,
+and check how three or four wrap. A `nav` elsewhere on a page keeps its own layout.
 
 Link to a page from the homepage once it is in `site/`. When a better evidence page than
 the decision stories is there, change the link in the navigation and the second button
