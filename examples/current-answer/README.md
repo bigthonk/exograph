@@ -60,7 +60,8 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    an objection that is still to come or has no first day, and an endorsement.
 4. Sort by date. A line stops holding on the day a replacement starts, not the day the
    replacement was written. A stated line counts. An inference counts once a human has
-   endorsed it: a person, or an author whose `kind` the root gives as `human`. Until then it
+   endorsed it in a line with `#stated`: a person, or an author whose `kind` the root gives as
+   `human`. Until then it
    can keep an answer back and never give one: it cannot be the answer, settle a dispute or
    withdraw a change. It does open a dispute with a line that holds when either contradicts
    the other, or when it matches your words too and has the category of that line or
@@ -198,11 +199,12 @@ that line carries its own later `@effective` end date.
   server can read, that is the author of the note.
 - **Text that is not UTF-8.** The server gives U+FFFD (`�`) for such bytes, and finds notes by names
   with it. So if anything that the client reads for a question has that character, the answer is
-  `unknown`: a title, path, pointer or citation, the author in a stamp, and also the words of a line
-  or any other text in a note that it reads. It is so too if somebody typed the character, or wrote
-  it as `\uFFFD`, and even if a finer answer was possible. If a word of yours has another spelling
-  somewhere, all notes are searched for that, and one with the character beside it counts as read.
-  A word that is itself broken by such bytes is not found.
+  `unknown`: a path, pointer or citation, the author in a stamp, and also the words of a line or any
+  other text. So it is if a search for your words finds something in a note with such a title. No
+  hit shows the title that matched, so the client asks for all titles that have it. If it is not
+  given all of that list, which ends after 1,000 titles and lines, the answer is `unknown` too. All
+  this holds also if somebody typed the character, and even if a finer answer was possible. A word
+  that is itself broken by such bytes is not found.
 - A line whose words are edited by hand gets a new id, so older lines that point at it no
   longer do.
 - `--on` defaults to today on this machine, as the dates `exograph serve` stamps do.
@@ -211,7 +213,7 @@ that line carries its own later `@effective` end date.
 
 `fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 89
 questions with the expected lines and citations, and `responses.json` what a real server
-answered.
+answered. The checks, like the client, need Python 3.9 or later.
 
 ```sh
 python3 examples/current-answer/test_current_answer.py                                      # offline

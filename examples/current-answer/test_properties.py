@@ -9,6 +9,7 @@ fixed, so a run repeats.
 
 import copy
 import hashlib
+import itertools
 import json
 import random
 import re
@@ -1243,11 +1244,12 @@ class Properties(unittest.TestCase):
 
             def search(self, args):
                 self.asked.add((args.get("mode"), args["query"]))
-                self.where.add((args.get("mode"), args.get("path"), args.get("as_of")))
+                if args["query"] != "\ufffd":   # which is about the titles of all notes
+                    self.where.add((args.get("mode"), args.get("path"), args.get("as_of")))
                 return super().search(args)
         nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
         ca.current_answer(Named([nine]), "apple \ufb05op", ON, waits=(), settle=0)
-        self.assertEqual(Named.asked, {(None, "apple \ufb05op"), (None, "\ufb05op"), ("regex", "\ufb06[Oo][Pp]")})
+        self.assertEqual(Named.asked, {(None, "apple \ufb05op"), (None, "\ufb05op"), ("regex", "\ufb06[Oo][Pp]"), ("regex", "\ufffd")})
         Named.where.clear()
         ca.current_answer(Named([nine]), "apple \ufb05op", ON, project="n.md", waits=(), settle=0)
         self.assertEqual(Named.where, {("regex", "n.md", None), (None, "n.md", None), (None, "n.md", ON)})
@@ -2489,8 +2491,71 @@ class Properties(unittest.TestCase):
             def call(self, tool, args):
                 asked.append(tool)
                 return super().call(tool, args)
-        self.assertEqual(ca.current_answer(Counted([nine]), "s" * 682, ON, waits=(), settle=0)["state"], "current")
-        self.assertLess(len(asked), 40)
+        first = Line("fact", "\u017f" + "s" * 681, "stated", "ai", "2026-12-01", None, [])   # found by the first of them
+        for line in (nine, first):
+            asked.clear()
+            self.assertEqual(ca.current_answer(Counted([line]), "s" * 682, ON, waits=(), settle=0)["state"], "current")
+            self.assertLess(len(asked), 40)
+
+    def test_a_part_of_the_list_of_damaged_titles_is_not_enough(self):
+        """The line is found for the title of e.md alone. The search for such titles names the note on a page before
+        the last, on no page that is read, or not at all, as it was cut short, has notes left out, or is refused."""
+        guess = Line("fact", "pear", "inferred", "ai", "2026-12-01", None, [])
+        seal = pointing(Line("endorsed", "pineapple", "stated", "human", "2026-12-02", None, [], note="e.md"), "n", guess)
+        no_page = {"hits": [], "more": True, "cursor": "next"}
+        for last, page in ((3, no_page), (ca.MAX_PAGES + 1, no_page), (2, {**no_page, "cut": True}), (2, {**no_page, "partial": True}),
+                           (2, {**no_page, "unindexed": 1}), (2, None)):
+            class Listed(Linked):
+                pages = 0
+
+                def call(self, tool, args):
+                    if args.get("query") != "\ufffd":
+                        self.pages = 0
+                        return super().call(tool, args)
+                    self.pages += 1
+                    if page is None:
+                        return False, {"error": {"code": "forbidden", "message": "no"}}
+                    return (True, page) if self.pages < last else super().call(tool, {k: v for k, v in args.items() if k != "cursor"})
+            for title, project in (("apple\ufffd", None), ("apple", None), ("apple", "e.md")):
+                def answer():
+                    return ca.current_answer(Listed([guess, seal], {"n.md": "North", "e.md": title}), "apple", ON, project=project, waits=(), settle=0)
+                with self.subTest(last=last, page=page, title=title, project=project):
+                    if page is None:
+                        with self.assertRaises(ca.ToolError):
+                            answer()
+                    elif last == 3:   # all of it was read
+                        self.assertEqual(answer()["reason"], "damaged_text" if title != "apple" else None)
+                    else:
+                        self.assertEqual(answer()["reason"], "incomplete")
+
+    def test_a_title_that_changes_between_two_calls_is_no_ground_for_an_answer(self):
+        """After each number of calls e.md gets another title. The line is found if that begins with `apple`, and only
+        a sound title may have it found. An answer has to be that of one of the two moments."""
+        guess = Line("fact", "pear", "inferred", "ai", "2026-12-01", None, [])
+        seal = pointing(Line("endorsed", "pineapple", "stated", "human", "2026-12-02", None, [], note="e.md"), "n", guess)
+        right = {"apple\ufffd": "damaged_text", "Other": "no_evidence", "apple": None}
+
+        def vault(title):
+            return Linked([guess, seal], {"n.md": "North", "e.md": title})
+        for before, after in itertools.permutations(right, 2):
+            class Edited:
+                now, left = vault(before), 0
+
+                def call(self, tool, args):
+                    if self.left == 0:
+                        self.now = vault(after)
+                    self.left -= 1
+                    return self.now.call(tool, args)
+            reasons = []
+            for calls in range(1, 60):
+                client = Edited()
+                client.left = calls
+                reasons.append(ca.current_answer(client, "apple", ON, waits=(0, 0), settle=0)["reason"])
+                if client.left > 0:   # it was answered before the edit
+                    break
+            with self.subTest(before=before, after=after):
+                self.assertLess(calls, 59)
+                self.assertEqual((reasons[-1], set(reasons) - {right[before], right[after]}), (right[before], set()))
 
     def test_nothing_is_answered_from_text_that_is_not_utf8(self):
         """The server gives U+FFFD for such bytes, and finds a note by what it gives. Each row has the character at one
@@ -2518,8 +2583,13 @@ class Properties(unittest.TestCase):
             yield "a spelling after it", {"n.md": "North", "e.md": x + "\u017ftop"}, [line("fact", "pitstop nine")], {"query": "stop"}
             yield "a word in a title after long rows", title, [guess, seal], {"query": "check rad", "late": 90, "long": 3200}
             yield "a title too long for an answer", {"n.md": odd + "x" * (1 << 18)}, [nine], {}
-            for escape in ("\\uFFFD", "\\ufffd", "\\U0000FFFD"):
-                yield "an escape in a title", title, [guess, seal], {"query": "check rad", "yaml": escape if x == "\ufffd" else "\\x41"}
+            for escape in (["\\uFFFD"], ["\\U0000fffd"], ["\\uFF\\", "  FD"]):   # a value can go on in the next row
+                yield "an escape in a title", title, [guess, seal], {"query": "check rad", "yaml": escape if x == "\ufffd" else ["\\x6f"]}
+            # Only for the title has the index a word that starts with `apple`. The line holds it in `pineapple`.
+            yield "a title that has the note found", {"n.md": "North", "e.md": "apple" + x}, [line("fact", "pear", "inferred"),
+                   line("endorsed", "pineapple", kind="human", day=2, note="e.md", at=[("n", line("fact", "pear", "inferred"))])], {}
+            yield "a spelling in a later search", {"n.md": "North", "e.md": "s" * 34 + "\u017f" + x}, [
+                line("fact", "\u017f" + "s" * 34)], {"query": "s" * 35}
             yield "a project by its title", title, [nine, titled], {"project": odd}
             yield "a project by its path", north, [nine, there], {"project": odd + ".md"}
             yield "a project that is not there", alone, [nine], {"project": odd}
@@ -2528,7 +2598,7 @@ class Properties(unittest.TestCase):
                 yield "a link from the answer, by a title", title, [titled, line(category, "apple nine", day=2, at=[(odd, titled)])], {}
                 yield "a link to the answer", north, [nine, line(category, "pear", day=2, note=odd + ".md", at=[("n", nine)])], {}
                 yield "a pointer that is not resolved", alone, [nine, line(category, "apple ten", day=2, end="2026-12-05", at=[(odd, titled)])], {}
-                # Alice confirms the inference in e.md, and the replacement takes that away by the title.
+                # Alice confirms the inference in e.md, or objects to it, and the last line bears on that by the title.
                 other = line("endorsed" if category == "supersedes" else "contradiction", "check", kind="human", day=2, note="e.md", at=[("n", guess)])
                 yield "a pointer from an answer to what confirms another", title, [guess, other, line(category, "apple ten", day=3, at=[(odd, other)])], {}
             for name in (odd, "n#" + x):   # the server takes it whole before it leaves out what follows the `#`
@@ -2537,9 +2607,6 @@ class Properties(unittest.TestCase):
             for name in (odd, "sources/%s.md" % odd):
                 cited = with_text(line("fact", "apple nine"), nine.text.replace(" #stated", " src:[[%s]] #stated" % name))
                 yield "a citation", alone, [cited], {"more": {"sources": [{"target": name, "resolved": False}]}}
-            # The title of e.md is asked for, and a read for it shows the line beside the endorsement.
-            beside = with_text(line("fact", "pear", note="e.md"), nine.text.replace("apple nine", "pear src:[[%s]]" % odd))
-            yield "a citation in a line beside", {"n.md": "North", "e.md": "Review"}, [guess, seal, beside], {"query": "check review"}
             # A stamp that the server cannot read is none. The line is then by the author of the note, who is a human, and
             # has no day of writing. With a letter it is by an agent, who confirms nothing.
             stamp = line("endorsed", "check", kind="human" if x == "\ufffd" else "ai", day=2, at=[("n", guess)])
@@ -2556,7 +2623,7 @@ class Properties(unittest.TestCase):
                 def head(self, note):
                     above = ["x" * asked.get("long", 1)] * asked.get("late", 0) + ["```", "```"] * asked.get("fence", False)
                     if note == "e.md" and "yaml" in asked:
-                        return ["---", 'title: "Rad%s"' % asked["yaml"], "---"]
+                        return ["---", *('title: "Rad%s"' % "\n".join(asked["yaml"])).split("\n"), "---"]
                     return ["---", "author: alice", "---"] * asked.get("human", False) + above * (note == "e.md") + super().head(note)
 
                 def rows(self, note):
@@ -2578,16 +2645,19 @@ class Properties(unittest.TestCase):
             model.checksums.update({note: "sha256:" + "0" * 64 for note in broken if damaged})
             answer = ca.current_answer(model, asked.get("query", "apple"), ON, project=asked.get("project"), waits=(), settle=0)
             return answer["state"], answer["reason"], answer["leads"]
-        table = list(zip(rows("\ufffd"), rows("o"), strict=True))
-        self.assertEqual(len(table), 46)
+        broken, sound = list(rows("\ufffd")), list(rows("o"))
+        self.assertEqual((len(broken), len(sound)), (47, 47))
         bytes_too = 0
-        for (where, titles, lines, asked), sound in table:
+        for (where, titles, lines, asked), (_, *letter) in zip(broken, sound):
             with self.subTest(where=where):
                 self.assertEqual(answered(titles, lines, asked, False), ("unknown", "damaged_text", []))
                 bytes_too += (found := answered(titles, lines, asked, True)) is not None
                 self.assertIn(found, [None, ("unknown", "damaged_text", [])])
-                self.assertNotEqual(answered(*sound[1:], False)[1], "damaged_text")
-        self.assertEqual(bytes_too, 38)
+                state, reason, _ = answered(*letter, False)
+                self.assertNotEqual(reason, "damaged_text")
+                if where in ("an author", "an escape in a title", "a title that has the note found"):
+                    self.assertEqual((state, reason), ("unknown", "unconfirmed") if where == "an author" else ("current", None))
+        self.assertEqual(bytes_too, 39)
 
     def test_text_that_is_not_utf8_in_an_answer_cut_short(self):
         """Or in the name asked for, when what comes back is cut short: a list of many notes with one title."""
@@ -2600,9 +2670,15 @@ class Properties(unittest.TestCase):
 
     def test_text_that_is_not_utf8_in_a_note_that_no_answer_shows_changes_nothing(self):
         nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
-        fig = Line("fact", "fig \ufffd", "stated", "ai", "2026-12-01", None, [], note="e.md")
+        fig = Line("fact", "fig \ufffd [[Rad]]", "stated", "ai", "2026-12-01", None, [], note="e.md")
         answer = ca.current_answer(Linked([nine, fig], {"n.md": "North", "e.md": "Rad\ufffd"}), "apple", ON, waits=(), settle=0)
         self.assertEqual([x["id"] for x in answer["current"]], [nine.key])
+        # Nor in a line that is not read of a note that is found, if its title is sound: a read for the title has 100 rows.
+        guess = Line("fact", "check nine", "inferred", "ai", "2026-12-01", None, [])
+        seal = pointing(Line("endorsed", "check", "stated", "human", "2026-12-02", None, [], note="e.md"), "n", guess)
+        rest = [Line("fact", "row %d" % n, "stated", "ai", "2026-12-01", None, [], note="e.md") for n in range(100)]
+        answer = ca.current_answer(Linked([guess, seal, *rest, fig], {"n.md": "North", "e.md": "Review"}), "check", ON, waits=(), settle=0)
+        self.assertEqual([x["id"] for x in answer["current"]], [guess.key])
 
     def test_a_title_that_is_not_settled_names_a_source_only_as_the_server_says(self):
         """A code fence stands above the heading. The server finds the note by the title, which has no U+FFFD."""

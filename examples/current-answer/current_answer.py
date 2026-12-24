@@ -221,7 +221,7 @@ def other_spellings(words):
             found["".join(letters)] = True
     out = []
     for one in found:
-        if out and len(("%s|%s" % (out[-1], one)).encode()) <= MAX_QUERY - 20:   # find() asks for more with it
+        if out and len(("%s|%s" % (out[-1], one)).encode()) <= MAX_QUERY:
             out[-1] += "|" + one
         else:
             out.append(one)
@@ -425,11 +425,12 @@ class Reader:
         self.known_as = {}
         self.words_in_titles = {}
         self.full = False
+        self.strict = True   # takes no answer with U+FFFD
         self.followed = set()   # the lines that led on to all they point at
         self.vaults = None
         # What one reader learns of a note can bear on the answer of another `beside` it.
         for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "observed", "texts", "written_titles", "headings", "asked",
-                       "unread", "replaced", "links", "by_text", "ids", "read_as"):
+                       "unread", "replaced", "links", "by_text", "ids", "read_as", "damaged"):
             setattr(self, shared, getattr(beside, shared) if beside else {})
 
     def ask(self, tool, args):
@@ -438,8 +439,7 @@ class Reader:
         held anything, so until its note is read whole in smaller parts no answer is sure."""
         ok, body = self.client.call(tool, args)
         self.asked[len(self.asked)] = tool
-        # In a title that is quoted in the frontmatter the character can also be written as an escape.
-        if re.search(r"\ufffd|\\(?:u|U0000)(?i:fffd)", json.dumps([args.get("note"), body], ensure_ascii=False)):
+        if self.strict and "\ufffd" in json.dumps([args.get("note"), body], ensure_ascii=False):
             raise DamagedText(tool)
         for loc in locations(body):
             self.same(loc)
@@ -573,7 +573,10 @@ class Reader:
         spelling, all is searched for in `regex` mode, which looks into every note, without the
         index: then all lines are found by one rule, whatever their spelling."""
         def hits(*asked):
-            return [h for h in self.search(*asked) if note in (None, note_of(h["loc"]))]
+            found = [h for h in self.search(*asked) if note in (None, note_of(h["loc"]))]
+            if found and self.damaged_titles(where.get("vault")) & {note_of(h["loc"]) for h in found}:
+                raise DamagedText("search")
+            return found
         words, regex = words_of(query), {**where, "mode": "regex", "case_sensitive": True}
         if uncased(query):   # nor can its other spelling be looked for
             self.full = True
@@ -582,12 +585,21 @@ class Reader:
             self.full = True
             return [], []
         probes = other_spellings(words)
-        found = next((one for one in probes[:MAX_PROBES] if hits(one, regex)), None)
-        if found and any(hits(one, regex) for one in ("(?s)(?:%s).*\ufffd" % found, "(?s)\ufffd.*(?:%s)" % found)):
-            raise DamagedText("search")   # maybe in a title, which no hit shows
-        if found or len(probes) > MAX_PROBES:
+        if len(probes) > MAX_PROBES or any(hits(one, regex) for one in probes):
             query, where = every, regex
         return hits(query, where), hits(query, where, on)
+
+    def damaged_titles(self, vaults):
+        """The notes with U+FFFD in their title as the server has it. A hit can be there for its note's title and
+        does not show it, and the text of the note can have the character as an escape."""
+        key = json.dumps(vaults)
+        if key not in self.damaged:
+            other = Reader(self.client)
+            other.strict = False
+            hits = other.search("\ufffd", {"mode": "regex", "case_sensitive": True, **({"vault": vaults} if vaults else {})})
+            self.damaged[key] = {note_of(h["loc"]) for h in hits if "line_id" not in h["loc"]}, other.full
+        self.full |= self.damaged[key][1]
+        return self.damaged[key][0]
 
     def line(self, loc):
         """The line at `loc`, or None past the limit on lines."""
@@ -928,10 +940,7 @@ class Reader:
             hits = self.search(word, {"vault": [loc["vault"]], "path": within(loc)})
             self.words_in_titles[key] = any(
                 note_of(h["loc"]) == key[0] and "line_id" not in h["loc"] and "matched" not in h for h in hits)
-            if self.words_in_titles[key]:
-                if self.written_title(loc) is None:   # then any part of the text can be it, and ask() has to see it
-                    self.whole(loc)
-            else:   # the index can miss a part of a word
+            if not self.words_in_titles[key]:   # the index can miss a part of a word
                 title = self.written_title(loc)
                 self.full |= title is None or all(fold(w) in fold(title) for w in words_of(word))
         return self.words_in_titles[key]
