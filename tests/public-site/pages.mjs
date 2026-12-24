@@ -26,8 +26,13 @@ const read = () => {
     links: all('a[href], area[href]').map((node) => ({ url: node.href, name: name(node) })),
     // Files named in the head, such as the icon, that the browser may not ask for.
     files: all('link[href]:not([rel~=canonical])').map((node) => node.href),
-    // The installer that a printed command would fetch. It is looked up, never run.
-    commands: all('pre').flatMap((node) => node.textContent.match(/https?:\/\/[^\s"'|)]+/g) ?? []),
+    // The script that a printed command would download and run. It is looked up, never run.
+    // Other printed addresses are examples, such as a server the reader has yet to start.
+    commands: all('pre').flatMap((node) =>
+      [...node.textContent.matchAll(/\bcurl\s[^\n|]*?(https?:\/\/[^\s"'|]+)[^\n|]*\|\s*sh\b/g)].map(
+        ([, url]) => url,
+      ),
+    ),
     canonical: all('link[rel~=canonical]').map((node) => node.href),
     address: meta('og:url'),
     image: [...meta('og:image'), ...meta('twitter:image')],
@@ -184,6 +189,8 @@ export const hiddenTarget = (page) =>
     page.evaluate(() => {
       const id = decodeURIComponent(location.hash.slice(1));
       const target = document.getElementById(id) ?? document.getElementsByName(id)[0];
+      // Browsers take #top for the start of the page.
+      if (!target && id.toLowerCase() === 'top') return;
       if (!target) return 'the page has no such section';
       const shut = target.closest('details:not([open])');
       if (shut) return 'the section is inside a closed disclosure';
@@ -227,6 +234,8 @@ export async function checkSections(site, pages) {
           );
           site.report.count('sections opened');
         }
+        // A link that names the real site in full would leave an export. It was opened above.
+        if (routeOf(site, url) === undefined) continue;
         if (!once(`${mode.name} ${route} ${url}`)) continue;
         await visit(site, mode, 'section-clicked', site.base + route, async (page, expect) => {
           const index = await page.evaluate(
@@ -311,10 +320,39 @@ async function checkLook(site, mode, route) {
 }
 
 const markStops = () => {
+  const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgba = (colour) => {
+    canvas.clearRect(0, 0, 1, 1);
+    canvas.fillStyle = colour;
+    canvas.fillRect(0, 0, 1, 1);
+    return [...canvas.getImageData(0, 0, 1, 1).data];
+  };
+  const luminance = (colour) => {
+    const [r, g, b] = rgba(colour).map((part) => {
+      const share = part / 255;
+      return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  /** Whether the outline stands out from what is behind the control (WCAG 1.4.11, 3:1). */
+  const outlined = (node) => {
+    const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(node);
+    if (outlineStyle === 'none' || parseFloat(outlineWidth) === 0) return false;
+    // The browser's own ring picks its colours to be seen.
+    if (outlineStyle === 'auto') return true;
+    let behind = node.parentElement;
+    while (behind && rgba(getComputedStyle(behind).backgroundColor)[3] < 128) {
+      behind = behind.parentElement;
+    }
+    const under = behind ? getComputedStyle(behind).backgroundColor : 'Canvas';
+    const [low, high] = [luminance(under), luminance(outlineColor)].sort((a, b) => a - b);
+    return (high + 0.05) / (low + 0.05) >= 3;
+  };
   const style = (node) => {
     const s = getComputedStyle(node);
-    const outline = s.outlineStyle === 'none' ? 'none' : `${s.outlineWidth} ${s.outlineColor}`;
-    return [outline, s.boxShadow, s.backgroundColor, s.borderColor, s.textDecorationLine].join();
+    // A skip link shows its focus by coming in from above the page.
+    const away = node.getBoundingClientRect().bottom + scrollY <= 0;
+    return [away, s.boxShadow, s.backgroundColor, s.borderColor, s.textDecorationLine].join();
   };
   const selector = 'a[href], area[href], button, input, select, textarea, summary, [tabindex]';
   const stops = [...document.querySelectorAll(selector)].filter(
@@ -337,7 +375,8 @@ const markStops = () => {
       const index = stops.indexOf(node);
       if (index < 0) return {};
       this.left.delete(node);
-      if (style(node) === before[index]) return { problem: `no visible focus on "${name(node)}"` };
+      if (!outlined(node) && style(node) === before[index])
+        return { problem: `no visible focus on "${name(node)}"` };
       const { top, bottom, left, right } = node.getBoundingClientRect();
       if (bottom <= 0 || top >= innerHeight || right <= 0 || left >= innerWidth) {
         return { problem: `the focus is outside the window on "${name(node)}"` };
@@ -374,7 +413,7 @@ export async function checkPages(site, pages) {
   for (const route of pages.keys()) {
     for (const mode of modes) {
       await checkLook(site, mode, route);
-      if (mode.keyboard) await checkKeyboard(site, mode, route);
+      await checkKeyboard(site, mode, route);
     }
   }
 }

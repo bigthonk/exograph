@@ -46,6 +46,11 @@ button {
 
 .skip:focus {
   top: 12px;
+  outline-color: var(--paper);
+}
+
+#session {
+  text-transform: uppercase;
 }
 
 pre {

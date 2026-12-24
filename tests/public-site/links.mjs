@@ -6,11 +6,36 @@ export const production = 'https://exograph.ai/';
 // The address the site had before its own domain. Links to it are still out there.
 const former = 'https://bigthonk.github.io/exograph/';
 
+/** Whether a host can only be the reader's own machine or network, by its name. */
+export function isPrivate(url) {
+  const { hostname } = new URL(url);
+  // An address written in numbers is not one the public site has a reason to name.
+  if (/^[\d.]+$/.test(hostname) || hostname.startsWith('[')) return true;
+  return !hostname.includes('.') || /\.(localhost|local|internal|lan)\.?$/.test(hostname);
+}
+
+/** Follows redirects by hand, so that none can lead to a server on this machine. */
+async function request(first, method, timeout) {
+  const signal = AbortSignal.timeout(timeout);
+  let url = first;
+  for (let hops = 0; hops < 10; hops += 1) {
+    const response = await fetch(url, { method, signal, redirect: 'manual' });
+    const next = response.headers.get('location');
+    if (response.status < 300 || response.status >= 400 || !next) return response;
+    await response.body?.cancel();
+    url = new URL(next, url).href;
+    if (new URL(url).origin !== new URL(first).origin && isPrivate(url)) {
+      throw new Error('a redirect', { cause: { code: `it redirects to ${url}` } });
+    }
+  }
+  throw new Error('redirects', { cause: { code: 'it redirects without end' } });
+}
+
 /** One read. A dropped connection or a busy server gets two more tries. */
 export async function read(url, { method = 'GET', pause = 1000, timeout = 15_000 } = {}) {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      const response = await fetch(url, { method, signal: AbortSignal.timeout(timeout) });
+      const response = await request(url, method, timeout);
       if (attempt === 3 || (response.status !== 429 && response.status < 500)) return response;
       await response.body?.cancel();
     } catch (error) {
@@ -34,13 +59,16 @@ export async function look(url, options) {
 }
 
 // Only these say that the destination itself is wrong. A timeout or a reset says nothing.
-const gone = /^(ENOTFOUND|ECONNREFUSED|ERR_TLS_.*|.*CERT.*|.*SIGNATURE.*)$/;
+const gone = /^(it redirects .*|ENOTFOUND|ECONNREFUSED|ERR_TLS_.*|.*CERT.*|.*SIGNATURE.*)$/;
 const refused = new Set([401, 403, 407, 429, 451, 999]);
 const login = /\/(login|log-in|signin|sign-in|sign_in|sessions\/new)(\/|$)/i;
 
 /** Judges a link to another site: `ok`, `broken`, or `unverified` with the reason. */
 export async function judge(link, options) {
   const { hash, pathname, hostname } = new URL(link);
+  if (isPrivate(link) && !options?.privateHosts) {
+    return { state: 'unverified', reason: 'not read: an address on the reader’s own network' };
+  }
   const address = link.slice(0, link.length - hash.length);
   let response;
   try {
@@ -65,7 +93,12 @@ export async function judge(link, options) {
     return { state, reason };
   }
   // GitHub prefixes the headings of a rendered file. Other sites may add theirs by script.
-  const name = decodeURIComponent(hash.slice(1));
+  let name = hash.slice(1);
+  try {
+    name = decodeURIComponent(name);
+  } catch {
+    // Look for the malformed name as it stands.
+  }
   const ids = [name, `user-content-${name}`].flatMap((id) => [`id="${id}"`, `id=\\"${id}\\"`]);
   const body = await response.text();
   if (ids.some((id) => body.includes(id))) return { state, reason };

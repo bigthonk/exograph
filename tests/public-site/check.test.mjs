@@ -2,14 +2,14 @@
 // Offline: every page comes from fixtures/site, served on this machine.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { baseOf, run, runLocal } from './check.mjs';
-import { checkRedirects, judge, production, redirectsOf } from './links.mjs';
+import { baseOf, run, runLocal } from './run.mjs';
+import { checkRedirects, isPrivate, judge, look, production, redirectsOf } from './links.mjs';
 import { Report } from './report.mjs';
 import { published, serve } from './serve.mjs';
 
@@ -37,12 +37,13 @@ async function copyOf(t, edits = [], place = '') {
   return folder;
 }
 
-const check = (...args) =>
+const start = (path, args) =>
   new Promise((resolve) => {
-    execFile(command, args, (error, stdout, stderr) =>
+    execFile(path, args, (error, stdout, stderr) =>
       resolve({ code: error?.code ?? 0, stdout, stderr }),
     );
   });
+const check = (...args) => start(command, args);
 
 const failuresOf = (report) =>
   [...report.failures.values()].map((f) => ({ ...f, path: f.url.replace(report.base, '/') }));
@@ -68,6 +69,7 @@ test('the command passes the corrected fixture and fails the one that hides a se
   assert.equal(corrected.code, 0, corrected.stdout + corrected.stderr);
   assert.match(corrected.stdout, /^PASSED: 0 failures/m);
   assert.match(corrected.stdout, /3 pages/);
+  assert.match(corrected.stdout, /^note: a defect of issue #\d+ in known-defects\.json was not/m);
   assert.match(corrected.stdout, /2 links to other sites were not read/);
 
   // The page answers 200 and holds the lines, but neither the link nor the address shows them.
@@ -217,6 +219,11 @@ const defects = {
     ],
     [['overflow', '/demo/', /^<h1> spans 16 to 1316 px/, 'desktop']],
   ],
+  'a line that does not break, in a box that fits': [
+    'pages',
+    [['demo/index.html', home, `<p style="white-space: nowrap">${'Long. '.repeat(20)}</p>${home}`]],
+    [['overflow', '/demo/', /^the page is \d+ px wide$/, 'phone']],
+  ],
   'a page not made for phones': [
     'pages',
     [
@@ -262,7 +269,23 @@ const defects = {
   'a focus nobody can see': [
     'pages',
     [['demo/index.html', '</head>', '<style>#before { outline: none }</style></head>']],
-    [['keyboard', '/demo/', /^no visible focus on "Before correction"$/, 'dark']],
+    [['keyboard', '/demo/', /^no visible focus on "Before correction"$/]],
+  ],
+  'a focus nobody can see in light mode': [
+    'pages',
+    [
+      [
+        'style.css',
+        '.skip {',
+        `@media (prefers-color-scheme: light) {
+  #before:focus-visible {
+    outline-color: #eeeeee;
+  }
+}
+.skip {`,
+      ],
+    ],
+    [['keyboard', '/demo/', /^no visible focus on "Before correction"$/, 'light']],
   ],
   'a control that swallows Tab': [
     'pages',
@@ -273,12 +296,17 @@ const defects = {
         "find('before').onkeydown = (event) => event.preventDefault();\nfind('before').onclick",
       ],
     ],
-    [['keyboard', '/demo/', /^never reached "Reset"$/, 'dark']],
+    [['keyboard', '/demo/', /^never reached "Reset"$/]],
   ],
   'the removed call to try the demo': [
     'journeys',
     [['index.html', home, `<p><a href="demo/index.html">See it work</a></p>${home}`]],
     [['removed-cta', '/', /^"See it work" leading to .*\/demo\/index\.html$/]],
+  ],
+  'the removed call by the real address of the site': [
+    'journeys',
+    [['index.html', home, `<p><a href="${production}demo">See it work</a></p>${home}`]],
+    [['removed-cta', '/', /^"See it work" leading to https:\/\/exograph\.ai\/demo$/]],
   ],
   'the removed call under another address': [
     'journeys',
@@ -301,7 +329,23 @@ const defects = {
   'a button that copies something else': [
     'journeys',
     [['copy.js', 'pre.textContent.trim()', "pre.textContent.trim() + ' --yes'"]],
-    [['instructions', '/#install', /^copied "curl .* --yes"$/]],
+    [['instructions', '/#install', /^copied "curl .* --yes" after "curl .* sh"$/]],
+  ],
+  'buttons that copy the command of another': [
+    'journeys',
+    [
+      [
+        'copy.js',
+        'pre.textContent.trim()',
+        "document.querySelectorAll('#install pre')[1].textContent",
+      ],
+    ],
+    [['instructions', '/#install', /^copied "exograph init" after "curl .* sh"$/]],
+  ],
+  'a command that cannot be copied': [
+    'journeys',
+    [['copy.js', "querySelectorAll('#install pre')", "querySelectorAll('#install h2 + pre')"]],
+    [['instructions', '/#install', /^1 buttons for 2 commands$/]],
   ],
   'a homepage that no longer leads to the stories': [
     'journeys',
@@ -332,7 +376,7 @@ const defects = {
   'a correction that changes nothing': [
     'journeys',
     [['demo/demo.js', 'else corrected = true;', '']],
-    [['handoff', '/demo/index.html', /^"Original session\. Thursday\./]],
+    [['handoff', '/demo/index.html', /^"ORIGINAL SESSION\. Thursday\./]],
   ],
   'a handoff that ends nowhere': [
     'journeys',
@@ -348,12 +392,12 @@ const defects = {
         "find('before').onclick = () => {",
       ],
     ],
-    [['handoff', '/demo/index.html', /^"Fresh session\. Friday, moved by Alice\./]],
+    [['handoff', '/demo/index.html', /^"FRESH SESSION\. Friday, moved from Thursday by Alice\./]],
   ],
   'a Reset that stays in the new session': [
     'journeys',
     [['demo/demo.js', 'corrected = fresh = false;', 'corrected = false;']],
-    [['handoff', '/demo/index.html', /^"Fresh session\. Thursday\./]],
+    [['handoff', '/demo/index.html', /^"FRESH SESSION\. Thursday\./]],
   ],
   'story links that leave nothing to go back to': [
     'journeys',
@@ -394,13 +438,15 @@ describe('each defect is reported, and nothing else', { concurrency: 4 }, () => 
         );
         assert.ok(index >= 0, `${kind} at ${path} is not in ${all}`);
         const [{ modes }] = told.splice(index, 1);
-        // A defect of phones or of dark mode is seen in both such windows and in no other.
-        if (seenIn) {
+        // A defect of phones, or of dark mode, is seen in both such windows and in no other.
+        if (part === 'pages') {
           assert.ok(
-            [...modes].every((mode) => mode.includes(seenIn)),
+            [...modes].every((mode) => mode.includes(seenIn ?? '')),
             all,
           );
-          assert.equal(modes.size, 2, all);
+          assert.equal(modes.size, seenIn ? 2 : 4, all);
+        } else if (part !== 'crawl') {
+          assert.equal(modes.size, kind === 'skip-link' ? 1 : 2, all);
         }
       }
       assert.deepEqual(told, [], all);
@@ -508,14 +554,14 @@ test('another site that refuses is not a broken link', async (t) => {
     drops: ['unverified', /^no answer \((UND_ERR_SOCKET|ECONNRESET)\)$/],
   };
   for (const [path, [state, reason]] of Object.entries(expected)) {
-    const found = await judge(address + path, { pause: 0 });
+    const found = await judge(address + path, { pause: 0, privateHosts: true });
     assert.equal(found.state, state, `${path}: ${JSON.stringify(found)}`);
     if (reason instanceof RegExp) assert.match(found.reason, reason);
     else assert.equal(found.reason, reason, path);
   }
   const closed = await serve(fixture);
   closed.close();
-  const refused = await judge(closed.base, { pause: 0 });
+  const refused = await judge(closed.base, { pause: 0, privateHosts: true });
   assert.deepEqual(refused, { state: 'broken', reason: 'no answer (ECONNREFUSED)' });
 });
 
@@ -528,13 +574,15 @@ test('the links and the installer of a live site are read, and told apart', asyn
   const folder = await copyOf(t, [
     ['index.html', 'https://example.test/guide', `${other}guide`],
     ['index.html', 'https://example.test/install.sh', `${other}install.sh`],
+    // An example of a server the reader runs. It is not one to look for.
+    ['index.html', '<table>', `<pre>curl ${other}health</pre><table>`],
   ]);
   const served = await serve(folder);
   t.after(() => served.close());
   const report = await run({
     base: served.base,
     online: true,
-    options: { pause: 0 },
+    options: { pause: 0, privateHosts: true },
     only: ['others'],
   });
   assert.deepEqual(
@@ -544,6 +592,7 @@ test('the links and the installer of a live site are read, and told apart', asyn
   const from = `${served.base} (a command it prints)`;
   assert.deepEqual(report.unverified, [{ url: `${other}install.sh`, reason: 'HTTP 429', from }]);
   assert.match(report.finish().text, /^UNVERIFIED .*install\.sh$/m);
+  assert.ok(!asked.some((line) => line.includes('/health')));
   assert.ok(asked.includes('HEAD /install.sh') && !asked.includes('GET /install.sh'));
 });
 
@@ -611,6 +660,61 @@ test('a known defect is told apart, and passes only when asked and unchanged', (
     assert.equal(code, 1, text);
     assert.match(text, /^FAIL /m);
   }
+});
+
+test('no link or redirect reaches a server on the reader’s own machine or network', async (t) => {
+  let hits = 0;
+  const vault = await server(t, (request, response) => {
+    hits += 1;
+    response.end();
+  });
+  const found = await judge(vault, { pause: 0 });
+  assert.equal(found.state, 'unverified');
+  assert.match(found.reason, /^not read/);
+  const site = await server(t, (request, response) =>
+    response.writeHead(302, { location: request.url === '/loop' ? '/loop' : vault }).end(),
+  );
+  assert.deepEqual(await look(site, { pause: 0 }), {
+    problem: `no answer (it redirects to ${vault})`,
+  });
+  assert.deepEqual(await look(`${site}loop`, { pause: 0 }), {
+    problem: 'no answer (it redirects without end)',
+  });
+  assert.equal(hits, 0);
+  for (const url of [
+    'http://localhost:8080/',
+    'http://vault.localhost/',
+    'http://10.0.0.7/',
+    'http://[::1]/',
+    'http://server/',
+    'http://server.local/',
+    // The parser writes these in the usual way.
+    'http://2130706433/',
+    'http://0x7f.1/',
+  ]) {
+    assert.equal(isPrivate(url), true, url);
+  }
+  assert.equal(isPrivate('https://github.com/'), false);
+});
+
+test('a page that a redirect takes to another site is told', async (t) => {
+  const elsewhere = await server(t, (request, response) => response.end());
+  const site = await server(t, (request, response) => {
+    if (request.url === '/away') return response.writeHead(302, { location: elsewhere }).end();
+    response.writeHead(200, { 'content-type': 'text/html' }).end('<img src="/away" alt="">');
+  });
+  const report = await run({ base: site, options: { pause: 0 }, only: ['crawl'] });
+  const told = failuresOf(report).filter((f) => f.check === 'request');
+  assert.deepEqual([...new Set(told.map((f) => f.observed))], [`a redirect to ${elsewhere}`]);
+});
+
+test('a checkout reached through a link is checked all the same', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'public-site-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await symlink(fileURLToPath(new URL('.', import.meta.url)), join(folder, 'link'));
+  const { code, stderr } = await start(join(folder, 'link', 'check'), []);
+  assert.equal(code, 2);
+  assert.match(stderr, /^Usage:/);
 });
 
 test('what stays out of the public site is not served', () => {

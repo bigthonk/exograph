@@ -69,6 +69,11 @@ export async function visit(site, mode, check, url, use) {
     fail('request', allowed, `a WebSocket to ${socket.url()}`);
     return socket.close();
   });
+  page.on('request', (request) => {
+    // The stops above do not see where a redirect of the site leads.
+    if (!request.redirectedFrom() || new URL(request.url()).origin === origin) return;
+    fail('request', allowed, `a redirect to ${request.url()}`);
+  });
   page.on('response', (response) => {
     const document = response.request().isNavigationRequest();
     if (response.status() < 400 || document) return;

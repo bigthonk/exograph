@@ -50,6 +50,10 @@ export class Report {
     for (const { url, reason, from } of this.unverified) {
       lines.push(`UNVERIFIED ${url}`, `  ${reason}; linked from ${from}`);
     }
+    const unseen = defects.filter((d) => !owned.some(([, known]) => known === d));
+    for (const issue of new Set(unseen.map((d) => d.issue))) {
+      lines.push(`note: a defect of issue #${issue} in known-defects.json was not seen here`);
+    }
     for (const note of this.notes) lines.push(`note: ${note}`);
     const counted = Object.entries(this.counts).map(([what, n]) => `${n} ${what}`);
     lines.push(`Checked ${this.base}: ${counted.join(', ')}.`);

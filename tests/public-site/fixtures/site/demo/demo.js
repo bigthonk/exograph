@@ -3,9 +3,9 @@ let corrected = false;
 let fresh = false;
 
 function render() {
-  const session = fresh ? 'Fresh session. ' : 'Original session. ';
-  const day = corrected ? 'Friday, moved by Alice. ' : 'Thursday. ';
-  find('answer').textContent = session + day + 'The reason is unconfirmed.';
+  const day = corrected ? 'Friday, moved from Thursday by Alice.' : 'Thursday.';
+  find('session').textContent = fresh ? 'Fresh session.' : 'Original session.';
+  find('day').textContent = `${day} The reason is unconfirmed.`;
   find('next').textContent = corrected ? 'Switch reader' : 'Move launch to Friday';
   find('next').hidden = corrected && fresh;
   find('install').hidden = !(corrected && fresh);

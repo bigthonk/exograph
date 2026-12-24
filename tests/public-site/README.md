@@ -48,7 +48,7 @@ Check the export before it is published, then the live site once the new version
   address opened anew. A section in a closed disclosure counts as hidden.
 - **Every page**, at 390 × 844 and 1280 × 800, in light and dark mode: nothing wider than the
   window, no console error, no file missing, no WCAG 2.2 A or AA violation that axe can
-  find, and Tab reaching every control with the focus in sight.
+  find, and Tab reaching every control with a focus that stands out.
 - **Journeys**, by mouse on a desktop and by keyboard on a phone-sized screen: the Markdown
   behind “real output”, each decision story and its replay, the corrected handoff and the
   way from it to the installation, the instructions for each client and what their Copy
@@ -57,12 +57,14 @@ Check the export before it is published, then the live site once the new version
   too. On a live site `http` must lead to `https`. On `https://exograph.ai/` the `www`
   name and the former address must lead there as well.
 
-It only reads. The browser may ask for nothing outside the site, and a request that would
-write is stopped and reported, so no page can reach an Exograph on the machine it runs on.
-Printed commands are never run. The check asks whether the installer they download is there.
+It only reads. A page's request to another host, or one that would write, is stopped and
+reported. Links to an address on the reader's own machine or network are not read, so the
+check does not go near an Exograph there. Printed commands are never run. For a
+`curl … | sh` the check only asks whether the script is there.
 
-Links to other sites are read without a browser. `UNVERIFIED` marks one that gave a login,
-a rate limit or a server error, or did not answer in time, after three tries. That is not a
+Links to other sites are read without a browser. `UNVERIFIED` marks one that nobody could
+judge: it asked for a login, limited the rate, failed on its side or did not answer after
+three tries, or its section was not found on a site other than GitHub. That is not a
 failure. A missing page, an unknown host or a heading missing from a file on GitHub is.
 
 ## Known defects
@@ -70,7 +72,8 @@ failure. A missing page, an unknown host or a heading missing from a file on Git
 `known-defects.json` lists failures that visitors already meet on the live site, each with
 the issue that owns it. They are reported apart from the others and still fail the check,
 unless `--allow-known` is given. An entry matches one check at one address with one
-observation, so any other failure there is new. Remove an entry with the fix.
+observation, so any other failure there is new. A run says when a listed defect was not
+seen. Remove its entry then, or the defect could return unnoticed.
 
 Add only what is already live. A defect that an export would bring to the site has to be
 fixed first.

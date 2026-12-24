@@ -1,7 +1,7 @@
 // The ways through the site that its pages promise, each walked twice: with a mouse in a
 // desktop window, and with the keyboard on a phone-sized screen in dark colours.
 import { modes, settle, visit } from './browser.mjs';
-import { arrived, hiddenTarget, routeOf, wrongStory } from './pages.mjs';
+import { arrived, hiddenTarget, onSite, routeOf, wrongStory } from './pages.mjs';
 
 const [, phone, desktop] = modes;
 // Links to these stories have been given out (site/scenarios/README.md). The page opens on
@@ -21,25 +21,26 @@ const shows = (locator, pattern) =>
     if (!pattern.test(text)) return `"${text.replace(/\s+/g, ' ')}"`;
   });
 
-/** The visible links of the page that lead to `place`, by their number among all links. */
-async function linksTo(site, page, place) {
+/** Follows the first visible link of the page to `place`, a route with or without a section. */
+async function follow(site, mode, page, place) {
   const all = await page.locator('a[href]').evaluateAll((nodes) =>
     nodes.map((node) => ({
       url: node.href,
       visible: node.checkVisibility({ visibilityProperty: true }),
     })),
   );
-  return all.flatMap(({ url, visible }, index) => {
-    if (!visible || !URL.canParse(url) || routeOf(site, url) === undefined) return [];
-    return routeOf(site, url) + new URL(url).hash === place ? [index] : [];
+  const index = all.findIndex(({ url, visible }) => {
+    if (!visible || !URL.canParse(url)) return false;
+    const target = onSite(site, url);
+    return (
+      routeOf(site, target) !== undefined && routeOf(site, target) + new URL(target).hash === place
+    );
   });
-}
-
-/** Follows the first visible link of the page to `place`. */
-async function follow(site, mode, page, place) {
-  const [index] = await linksTo(site, page, place);
-  if (index === undefined) return `no link here leads to /${place}`;
-  await activate(mode, page.locator('a[href]').nth(index));
+  if (index < 0) return `no link here leads to /${place}`;
+  // A link that names the real site in full would leave an export.
+  const target = onSite(site, all[index].url);
+  if (target === all[index].url) await activate(mode, page.locator('a[href]').nth(index));
+  else await page.goto(target);
   return arrived(site, page, place);
 }
 
@@ -52,7 +53,7 @@ async function noBrowserCta(site, mode) {
       const found = controls.find(
         ({ url, name }) =>
           /try it in (your|the) browser/i.test(name) ||
-          (url && URL.canParse(url) && routeOf(site, url)?.startsWith('demo/')),
+          (url && URL.canParse(url) && /^demo(\/|$)/.test(routeOf(site, onSite(site, url)))),
       );
       return found && `"${found.name.replace(/\s+/g, ' ')}" leading to ${found.url ?? 'nothing'}`;
     }),
@@ -95,22 +96,24 @@ async function instructions(site, mode) {
         if (await shows(section, command)) return 'the section does not have them together';
       });
     }
-    await expect('buttons that copy the commands exactly as printed', async () => {
-      const printed = await section.locator('pre').allInnerTexts();
-      const buttons = section.getByRole('button', { name: /^copy/i });
-      const copied = new Set();
-      for (const button of await buttons.all()) {
+    await expect('a button after each command that copies it as printed', async () => {
+      const commands = await section.locator('pre').count();
+      const buttons = await section.getByRole('button', { name: /^copy/i }).all();
+      if (buttons.length !== commands) return `${buttons.length} buttons for ${commands} commands`;
+      for (const button of buttons) {
+        const printed = await button.evaluate((node) => {
+          const before = [...document.querySelectorAll('#install pre')].filter(
+            (pre) => pre.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING,
+          );
+          return before.at(-1)?.textContent.trim();
+        });
         await page.evaluate(() => navigator.clipboard.writeText(''));
         await activate(mode, button);
-        const missing = await settle(async () => {
+        const wrong = await settle(async () => {
           const text = await page.evaluate(() => navigator.clipboard.readText());
-          if (!printed.some((command) => command.trim() === text)) return `copied "${text}"`;
-          copied.add(text);
+          if (text !== printed) return `copied "${text}" after "${printed}"`;
         });
-        if (missing) return missing;
-      }
-      if (copied.size !== printed.length) {
-        return `${copied.size} of ${printed.length} commands can be copied`;
+        if (wrong) return wrong;
       }
     });
   });
@@ -170,7 +173,9 @@ async function handoff(site, mode) {
     const answer = page.locator('#answer');
     const press = (name) => activate(mode, page.getByRole('button', { name }));
     const install = page.locator('main a[href$="#install"]');
-    await expect('Thursday before the correction', () => shows(answer, /Thursday/));
+    // A corrected answer names Thursday too, as the day it was moved from.
+    const uncorrected = /^(?![\s\S]*Friday)[\s\S]*Thursday/;
+    await expect('Thursday before the correction', () => shows(answer, uncorrected));
     await expect('no way out before the handoff', async () =>
       (await install.isVisible()) ? 'the installation link is already there' : undefined,
     );
@@ -187,11 +192,11 @@ async function handoff(site, mode) {
     await correct();
     await expect('Thursday again when comparing', async () => {
       await press(/before correction/i);
-      return shows(answer, /Thursday/);
+      return shows(answer, uncorrected);
     });
     await expect('the start again after Reset', async () => {
       await press(/reset/i);
-      return shows(answer, /Original session[\s\S]*Thursday/i);
+      return (await shows(answer, uncorrected)) ?? shows(answer, /Original session/i);
     });
     await correct();
     await expect('the installation, from the finished handoff', async () => {
