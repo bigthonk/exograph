@@ -13,7 +13,8 @@ const { default: AxeBuilder } = require('@axe-core/playwright');
 const site = 'https://example.test/';
 const phone = { width: 390, height: 844 };
 const desktop = { width: 1280, height: 800 };
-const stories = 'scenarios/index.html';
+// Where the opening screen and the navigation send a visitor for evidence.
+const evidence = 'scenarios/index.html';
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -71,7 +72,7 @@ for (const colorScheme of ['light', 'dark']) {
     test(`the opening screen offers each next step, ${viewport.width} ${colorScheme}`, async t => {
       const page = await open(t, '', viewport, { colorScheme });
       assert.equal((await page.locator('h1').innerText()).replace(/\s+/g, ' '), 'The model is one node.');
-      for (const target of ['#install', stories, '#mission', '#data', '#limits']) {
+      for (const target of ['#install', evidence, '#mission', '#data', '#limits']) {
         const link = page.locator(`.pitch a[href="${target}"]`);
         assert.equal(await link.count(), 1, target);
         assert.ok(inside(await link.boundingBox(), viewport), `${target} is off the opening screen`);
@@ -91,9 +92,11 @@ test('the navigation keeps whole links in shared rows at every width', async t =
   const page = await open(t, '', phone);
   const links = page.locator('.top nav a');
   assert.deepEqual(await links.evaluateAll(all => all.map(a => a.getAttribute('href'))), [
-    '#mission', '#agents', stories, '#install', '#benchmarks', 'https://github.com/bigthonk/exograph',
+    '#mission', '#agents', evidence, '#install', '#benchmarks', 'https://github.com/bigthonk/exograph',
   ]);
-  for (let width = 320; width <= 1440; width += 20) {
+  // Every 20 px, and both sides of the style sheet's breakpoints.
+  const widths = [641, 861, ...Array.from({ length: 57 }, (_, i) => 320 + 20 * i)];
+  for (const width of widths) {
     await page.setViewportSize({ width, height: 844 });
     const boxes = await links.evaluateAll(all => all.map(a => {
       const range = document.createRange();
@@ -115,20 +118,21 @@ test('the navigation keeps whole links in shared rows at every width', async t =
 
 test('nothing reaches past the sides of the screen', async t => {
   // The other two pages share the style sheet.
-  for (const path of ['', stories, 'demo/index.html']) {
+  for (const path of ['', 'scenarios/index.html', 'demo/index.html']) {
     const page = await open(t, path, phone);
-    for (const width of [320, 360, 390, 480, 540, 640, 768, 860, 1024, 1280]) {
+    await page.locator('details').evaluateAll(all => all.forEach(el => { el.open = true; }));
+    for (const width of [320, 360, 390, 480, 540, 640, 768, 860, 861, 1024, 1280]) {
       await page.setViewportSize({ width, height: 844 });
       assert.deepEqual(await spills(page), [], `${path || 'index.html'} at ${width}`);
     }
   }
 });
 
-test('the tables are readable on a phone without scrolling sideways', async t => {
+test('the tables are readable without scrolling sideways', async t => {
   const page = await open(t, '', phone);
   const comparison = page.locator('#benchmarks .scores');
   assert.equal(await comparison.locator('tbody tr').count(), 11);
-  for (const width of [320, 390]) {
+  for (const width of [320, 390, 861, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     assert.ok(await comparison.evaluate(el => el.scrollWidth <= el.clientWidth), `the comparison scrolls at ${width}`);
     for (const table of await page.locator('table').all()) {
@@ -142,18 +146,16 @@ test('the tables are readable on a phone without scrolling sideways', async t =>
 
 test('each section opens at its heading, from its address and from its link', async t => {
   for (const viewport of [phone, desktop]) {
-    const page = await open(t, '', viewport);
-    const shown = async id => {
+    const shown = async (page, id) => {
       const box = await page.locator(`#${id} h2`).boundingBox();
       assert.ok(inside(box, viewport), `#${id} at ${viewport.width}: ${JSON.stringify(box)}`);
     };
     for (const id of ['install', 'benchmarks', 'mission', 'agents', 'data', 'limits']) {
-      await page.goto(site + '#' + id);
-      await shown(id);
-      await page.goto(site);
+      await shown(await open(t, '#' + id, viewport), id);
+      const page = await open(t, '', viewport);
       await page.locator(`a[href="#${id}"]`).first().click();
       assert.equal(new URL(page.url()).hash, '#' + id);
-      await shown(id);
+      await shown(page, id);
     }
   }
 });
@@ -164,14 +166,20 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
     const focused = () => page.evaluate(() => {
       const el = document.activeElement;
       const { x, y, width, height } = el.getBoundingClientRect();
-      const { outlineStyle, outlineWidth } = getComputedStyle(el);
+      const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(el);
+      // The ring is drawn outside the element, on the first ground that is painted there.
+      const clear = 'rgba(0, 0, 0, 0)';
+      let around = el.parentElement;
+      while (around.parentElement && getComputedStyle(around).backgroundColor === clear) around = around.parentElement;
+      const ground = getComputedStyle(around).backgroundColor;
       return {
         href: el.getAttribute('href'), box: { x, y, width, height },
-        ring: outlineStyle === 'solid' && parseFloat(outlineWidth) >= 3,
+        ring: outlineStyle === 'solid' && parseFloat(outlineWidth) >= 3 && ![clear, ground].includes(outlineColor),
+        main: el.closest('main') !== null,
       };
     });
-    const order = ['#main', './', '#mission', '#agents', stories, '#install', '#benchmarks',
-      'https://github.com/bigthonk/exograph', '#mission', '#install', stories, '#data', '#limits'];
+    const order = ['#main', './', '#mission', '#agents', evidence, '#install', '#benchmarks',
+      'https://github.com/bigthonk/exograph', '#mission', '#install', evidence, '#data', '#limits'];
     for (const href of order) {
       await page.keyboard.press('Tab');
       const now = await focused();
@@ -184,7 +192,7 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
     await page.keyboard.press('Tab');
-    assert.equal((await focused()).href, '#mission', 'the skip link passes the navigation');
+    assert.ok((await focused()).main, 'the skip link passes the navigation');
 
     const notes = page.locator('#benchmarks details');
     await notes.locator('summary').focus();
@@ -196,7 +204,7 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
 test('without JavaScript the page still fits and every step is there', async t => {
   const page = await open(t, '', phone, { javaScriptEnabled: false });
   assert.deepEqual(await spills(page), []);
-  assert.ok(inside(await page.locator(`.pitch a[href="${stories}"]`).boundingBox(), phone));
+  assert.ok(inside(await page.locator(`.pitch a[href="${evidence}"]`).boundingBox(), phone));
   await page.locator('#benchmarks summary').click();
   await page.getByText(/6bc1419/).waitFor();
 });

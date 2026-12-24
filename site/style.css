@@ -173,10 +173,6 @@ mark {
   top: 12px;
 }
 
-.skip:focus-visible {
-  outline-color: var(--on-field);
-}
-
 header {
   border-bottom: 1px solid var(--line);
 }
@@ -738,7 +734,7 @@ caption {
 
 /* Three links to a row in even columns: five or six fill two rows, with none left alone. */
 @media (max-width: 640px) {
-  .top { padding-block: 12px 4px; gap: 4px; }
+  .top:has(nav) { padding-block: 12px 4px; gap: 4px; }
   .top nav {
     display: grid;
     grid-template-columns: repeat(3, auto);

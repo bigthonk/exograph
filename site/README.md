@@ -21,7 +21,7 @@ Then open <http://127.0.0.1:8000/>.
 
 | Route | What it is |
 |---|---|
-| `/` | The landing page: `#install`, `#data` and `#limits` are its deep links |
+| `/` | The landing page: `#install`, `#benchmarks`, `#mission`, `#agents`, `#data` and `#limits` are its deep links |
 | `/demo/` | The browser demo, a page of its own in `demo/` with its own owner (issue 366) |
 | `/scenarios/` | The decision stories, a page of its own in `scenarios/` with its own owner (issue 422); the landing page links to it from its navigation, its opening screen, "See a decision traced" and its footer |
 
@@ -35,7 +35,7 @@ keeps its own layout.
 
 Link to a page from the homepage once it is in `site/`. When a better evidence page than
 the decision stories is there, change the link in the navigation and the second button
-together, and the `stories` constant and `order` list in the layout tests with them.
+together, and the `evidence` constant in the layout tests with them.
 
 With Node and the [UI's browser test setup](../ui/e2e/README.md), run the layout tests from
 the repository root:
