@@ -4,6 +4,7 @@
 // as_of) lives in the address, so Back restores it.
 
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Link, NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router';
 
 import type { ApiError } from '../api/client';
@@ -1441,11 +1442,11 @@ function LiveAtlas({
             aria-expanded={panelOpen}
             aria-controls="atlas-side-panel"
             onClick={() => {
-              setPanelOpen(true);
               // Once the panel is shown, its repositories: the vaults can be a long way up.
-              requestAnimationFrame(() => {
-                document.getElementById(REPOSITORIES_ID)?.focus();
+              flushSync(() => {
+                setPanelOpen(true);
               });
+              document.getElementById(REPOSITORIES_ID)?.focus();
             }}
             className="h-8 rounded-md border border-line-control px-3 text-sm text-fg hover:bg-surface-2 md:hidden"
           >

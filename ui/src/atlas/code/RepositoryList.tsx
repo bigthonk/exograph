@@ -3,6 +3,7 @@
 // code. A long list is filtered by name and shown a part at a time.
 
 import { useId, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { Button } from '../../components/Button';
 import { ServerError } from '../../components/RetryLater';
@@ -171,10 +172,11 @@ export function RepositoryList({
           onClick={() => {
             // The focus goes on to the first repository this adds.
             const next = Math.min(limit, matching.length - 1);
-            setLimit((n) => n + MORE);
-            requestAnimationFrame(() => {
-              box.current?.querySelectorAll<HTMLElement>('[data-roving]')[next]?.focus();
+            // Now, not in a later frame: that would take it from a field clicked meanwhile.
+            flushSync(() => {
+              setLimit((n) => n + MORE);
             });
+            box.current?.querySelectorAll<HTMLElement>('[data-roving]')[next]?.focus();
           }}
         >
           Show {Math.min(MORE, matching.length - limit)} more of {matching.length}
