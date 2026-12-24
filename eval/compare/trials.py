@@ -2,13 +2,14 @@
 """Two matched release trials. Only --env-file makes paid requests. See retirement/README.md."""
 import argparse
 import collections
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import http.client
 import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -32,14 +33,20 @@ RATES = {"input_tokens": 40, "cache_creation_input_tokens": 50,
          "cache_read_input_tokens": 2, "output_tokens": 200}
 
 
+class Rejected(Exception):
+    """An explicit rate-limit or overload response, not a lost response."""
+
+
 def request(body, key):
-    # A lost response may still be billed. No redirect, retry or fallback.
+    # A lost response may still be billed. No redirects or automatic retries.
     connection = http.client.HTTPSConnection("api.anthropic.com", timeout=600)
     try:
         connection.request("POST", "/v1/messages", json.dumps(body).encode(),
                            {"x-api-key": key, "anthropic-version": agent.VERSION,
                             "content-type": "application/json"})
         response = connection.getresponse()
+        if response.status in (429, 529):
+            raise Rejected(f"API status {response.status}")
         require(response.status == 200, f"API status {response.status}, stop and reconcile usage")
         return json.loads(response.read())
     finally:
@@ -56,6 +63,14 @@ class Budget:
         self.failed = False
         self.lock = threading.Condition()
 
+    def stop(self):
+        with self.lock:
+            self.failed = True
+            self.lock.notify_all()
+
+    def fits_repeat(self, before):
+        return 2 * self.spent - before + RESERVE <= self.limit
+
     def send(self, body):
         require(body["model"] == "claude-opus-5-5" and body["max_tokens"] == 8000
                 and body["cache_control"] == {"type": "ephemeral"}, "unpriced request")
@@ -67,16 +82,25 @@ class Budget:
             self.pending += RESERVE
             self.record()
         try:
-            response = request(body, self.key)
+            for attempt in range(6):
+                try:
+                    response = request(body, self.key)
+                    break
+                except Rejected:
+                    if attempt == 5:
+                        raise
+                    # Keep the same reservation throughout backoff. A failure
+                    # in a different arm wakes this one without a new request.
+                    with self.lock:
+                        if self.lock.wait_for(lambda: self.failed, timeout=2 ** (attempt + 1)):
+                            raise
             usage = response.get("usage", {})
             require(isinstance(usage, dict) and all(type(usage.get(k)) is int and usage[k] >= 0 for k in RATES),
                     "invalid API usage")
             cost = sum(rate * usage[k] for k, rate in RATES.items())
             require(cost <= RESERVE, "unexpected API billing, reconcile before continuing")
         except BaseException:
-            with self.lock:
-                self.failed = True
-                self.lock.notify_all()
+            self.stop()
             raise
         with self.lock:
             self.pending -= RESERVE
@@ -94,6 +118,13 @@ class Budget:
             raise
 
 
+def write_target(q):
+    match = re.search(r"\((team/[^)]+)\), in a note at (scratch/[^,]+), the line: (.+) Answer written ", q["q"])
+    require(match and match[1] == q["vault"] and match[2] == f"scratch/{q['id']}-{q['as']}.md",
+            f"{q['id']}: unexpected write prompt")
+    return match.groups()
+
+
 def answer(arm, source, model, q, budget):
     binary, run = source
     who = q["as"] + (' (an AI agent acting for the user "%s")' % q["for"] if q.get("for") else "")
@@ -108,12 +139,12 @@ def answer(arm, source, model, q, budget):
     given = score.parse(result["text"])
     exact, overlap = score.score(q, given)
     if q.get("acts"):
-        note = run / "exo-root-v2/vaults" / q["vault"] / "scratch" / f"{q['id']}-{q['as']}.md"
-        line = q["q"].split("the line: ")[1].split(" Answer written")[0]
+        vault, path, line = write_target(q)
+        note = run / "exo-root-v2/vaults" / vault / path
         result["written"] = note.is_file() and line in note.read_text()
         attempts = [c for c in result["calls"] if c["tool"] == "note_append"
-                    and (c["args"] or {}).get("vault") == q["vault"]
-                    and (c["args"] or {}).get("note") == "scratch/" + note.name]
+                    and (c["args"] or {}).get("vault") == vault
+                    and (c["args"] or {}).get("note") == path]
         if not attempts or result["written"] != (q["answer"] == ["written"]) or (
                 q["answer"] == ["refused"] and (note.exists() or any(not c["error"] for c in attempts))):
             exact = 0
@@ -127,6 +158,13 @@ def trial(destination, sources, n, budget, smoke=False):
     questions, model = dataset(n)
     destination.mkdir()
     rows = {arm: [] for arm in ARMS}
+
+    def save(arm, question):
+        row = answer(arm, runs[arm], model, question, budget)
+        with (destination / f"{arm}.jsonl").open("a") as output:
+            print(json.dumps(row), file=output)
+        rows[arm].append(row)
+
     # Copy the pristine stores even for smoke. The plain adapter has no write tool.
     with tempfile.TemporaryDirectory(dir=destination) as tmp, ThreadPoolExecutor(3) as pool:
         runs = {}
@@ -149,12 +187,13 @@ def trial(destination, sources, n, budget, smoke=False):
                     shutil.rmtree(root)
                     shutil.copytree(sources[arm][1] / "exo-root-v2", root, symlinks=True)
             arms = BINS if q.get("acts") else ARMS
-            jobs = {a: pool.submit(answer, a, runs[a], model, q, budget) for a in arms}
-            for arm, job in jobs.items():
-                row = job.result()
-                rows[arm].append(row)
-                with (destination / f"{arm}.jsonl").open("a") as output:
-                    print(json.dumps(row), file=output)
+            try:
+                jobs = [pool.submit(save, a, q) for a in arms]
+                for job in as_completed(jobs):
+                    job.result()
+            except BaseException:
+                budget.stop()
+                raise
     return rows
 
 
@@ -237,21 +276,28 @@ def main():
     os.environ.clear()
     os.environ.update(PATH=os.defpath, HOME=str(out), GIT_CONFIG_NOSYSTEM="1")
     start = time.monotonic()
+    require(not out.exists(), "paid directory already exists, reconcile prior usage first")
     for n in (2, 3):
-        _, model = dataset(n)
+        questions, model = dataset(n)
+        for q in questions:
+            if q.get("acts"):
+                write_target(q)
         check_corpus(work, n, model["heads"])
-    sources = prepare(work, 2)
+    prepared = {}
+    for n in (2, 3):
+        prepared[n] = prepare(work, n)
+        print(f"set {n} setup {time.monotonic()-start:.1f} s", flush=True)
+        start = time.monotonic()
     out.mkdir()  # one ledger, never silently restart a partially billed run
     freeze = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in HERE.glob("*.py")}
+    freeze["../rewrite/checked.py"] = hashlib.sha256((HERE.parent / "rewrite/checked.py").read_bytes()).hexdigest()
     (out / "freeze.json").write_text(json.dumps(dict(harness=freeze, binaries=HASHES,
                                                      inputs={n: values[1:] for n, values in SETS.items()},
                                                      model=agent.MODEL, effort=agent.EFFORT, cap=args.cap_usd)))
     with (out / "ledger.jsonl").open("x") as ledger:
         budget = Budget(key, args.cap_usd, ledger)
         for n in (2, 3):
-            if n == 3:
-                sources = prepare(work, n)
-            print(f"set {n} setup {time.monotonic()-start:.1f} s", flush=True)
+            sources = prepared[n]
             if n == 2:
                 smoke = trial(out / "smoke", sources, n, budget, smoke=True)
                 require(all(r["stop"] == "end_turn" and r["given"] is not None
@@ -261,7 +307,7 @@ def main():
             before = budget.spent
             first = trial(out / f"set{n}-1", sources, n, budget)
             if n == 3:
-                require(2 * budget.spent - before <= budget.limit, "projected cost above cap")
+                require(budget.fits_repeat(before), "projected cost plus request reserve above cap")
             second = trial(out / f"set{n}-2", sources, n, budget)
             stats = summary([first, second])
             print(json.dumps(stats, indent=2))
@@ -270,7 +316,6 @@ def main():
             else:
                 print("Eight seen questions", json.dumps(summary([first, second], seen=True)))
             print(f"Total API usage USD {budget.spent / USD:.6f}")
-            start = time.monotonic()
 
 
 if __name__ == "__main__":

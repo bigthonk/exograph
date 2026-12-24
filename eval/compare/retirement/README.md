@@ -77,6 +77,8 @@ Use a fresh directory, trusted public clones and a disposable environment
 without secrets. Download the archive and rebuild the control. The original
 can vary by compiler or build path. For free replay alone, pass the verified
 local rebuild's digest with `--original-sha256` if it differs.
+Preserve both measured executables for the paid command. It requires the
+exact hashes above and stops if a substitute build differs.
 
 ```sh
 set -eu
@@ -181,8 +183,10 @@ python3 eval/compare/trials.py --env-file "$EVAL_ENV_FILE" --cap-usd "$APPROVED_
 - Nine smoke questions (c1, g041, g099 on each arm) are separate. Then
   run all 199 in matched arms, using the same agent loop, `claude-opus-5-5`
   low, 24 turns, 8,000 output tokens per turn and 12,000 characters per
-  result. The runner checks Set 2 before seeding Set 3, verifies all 17
-  indexed heads and tells each arm about all 17. Eight vault-role cases
+  result. Before billing, the runner seeds both Set 3 stores, checks all
+  17 indexed heads and verifies both Set 2 stores. It asks no Set 3 question
+  until Set 2 passes. Each arm gets all 17 repository names on Set 3.
+  Eight vault-role cases
   run last on fresh copies, with no plain write arm. Total 2,447 sessions.
   Read the final messages and review all misses, abstentions, access and
   write outcomes before deciding. The scores cannot rule out disclosures
@@ -194,8 +198,12 @@ python3 eval/compare/trials.py --env-file "$EVAL_ENV_FILE" --cap-usd "$APPROVED_
   $0.20 for cache hits and $20 output. Confirm rates and set a provider
   spend limit before running. The shared ledger reserves up to 1,048,576
   input tokens at the write rate plus the full output budget before each
-  request. The runner stops early if that allowance no longer fits or the
-  first Set 3 trial projects an overrun. It does not retry ambiguous charges.
+  request. At a $160 cap the last request must start by about $154.60.
+  The runner stops early if that allowance no longer fits or if repeating
+  the first Set 3 trial would leave less than this reserve. The $159
+  planning case would therefore stop early. Explicit 429 and 529 rejections
+  get at most five retries with backoff under the same reservation.
+  Ambiguous charges stop the run.
 - `target/571/paid/` is created exclusively. Reconcile interrupted runs
   before any further spend. The ledger uses tenths of a microdollar.
   The program prints totals and stores private per-arm JSONL and frozen

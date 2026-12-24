@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks of run.py that need no model: python3 eval/compare/run_test.py"""
+"""Offline checks of the comparison, replay and matched-trial runners."""
 from concurrent.futures import ThreadPoolExecutor
 import io, json, os, sys, tempfile, unittest
 from unittest.mock import Mock, patch
@@ -90,8 +90,86 @@ class SpendingLimit(unittest.TestCase):
             budget.send(self.body)
         self.assertEqual((budget.spent, budget.pending), (292, 0))
 
+    def test_projection_keeps_one_request_in_reserve(self):
+        budget = trials.Budget("test", 160, io.StringIO())
+        budget.spent = 100 * trials.USD
+        self.assertFalse(budget.fits_repeat(44 * trials.USD))
+        before = 2 * budget.spent + trials.RESERVE - budget.limit
+        self.assertTrue(budget.fits_repeat(before))
+        self.assertFalse(budget.fits_repeat(before - 1))
+
+    def test_retry_explicit_rejections_only_and_hold_the_reservation(self):
+        budget = trials.Budget("test", 6, io.StringIO())
+        with patch.object(trials.http.client, "HTTPSConnection") as connect, patch.object(
+                budget.lock, "wait_for", return_value=False) as wait:
+            statuses = [429, 529, 200]
+
+            def response():
+                self.assertEqual(budget.pending, trials.RESERVE)
+                reply = Mock(status=statuses.pop(0))
+                reply.read.return_value = json.dumps({"usage": dict.fromkeys(trials.RATES, 1)})
+                return reply
+
+            connect.return_value.getresponse.side_effect = response
+            budget.send(self.body)
+            self.assertEqual(wait.call_count, 2)
+            self.assertEqual((budget.pending, budget.spent), (0, 292))
+            connect.return_value.getresponse.side_effect = trials.Rejected()
+            with self.assertRaises(trials.Rejected):
+                budget.send(self.body)
+            self.assertEqual(connect.call_count, 9)
+            self.assertTrue(budget.failed)
+
 
 class MatchedTrials(unittest.TestCase):
+    def test_all_frozen_write_prompts_and_store_outcomes(self):
+        from pathlib import Path
+        questions, model = retirement.dataset(3)
+        for q in questions:
+            if not q.get("acts"):
+                continue
+            vault, path, line = trials.write_target(q)
+            self.assertEqual(vault, q["vault"])
+            self.assertEqual(path, f"scratch/{q['id']}-{q['as']}.md")
+            team = vault.split("/")[1]
+            self.assertEqual(line, f"The {team} build cache moved to Thursday.")
+            expected = q["answer"] == ["written"]
+            attempt = dict(tool="note_append", args=dict(vault=vault, note=path), error=not expected)
+            for attempted, written in [(True, expected), (False, expected), (True, not expected)]:
+                with self.subTest(q=q["id"], attempted=attempted, written=written), tempfile.TemporaryDirectory() as tmp:
+                    note = Path(tmp) / "exo-root-v2/vaults" / vault / path
+                    if written:
+                        note.parent.mkdir(parents=True)
+                        note.write_text("- " + line)
+                    response = dict(text="ANSWER: " + json.dumps(q["answer"]), stop="end_turn",
+                                    calls=[attempt] if attempted else [])
+                    with patch.object(trials, "session"), patch.object(trials.agent, "run", return_value=response):
+                        got = trials.answer("candidate", ("test", Path(tmp)), model, q, Mock())
+                    self.assertEqual(got["exact"], int(attempted and written == expected))
+
+    def test_one_arm_failing_stops_new_requests_and_saves_other_completed_answers(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            seed = Path(tmp)
+            for name in ("workspace", "exo-root-v2"):
+                (seed / name).mkdir()
+            (seed / "org.json").write_text("{}")
+            sources = {arm: (None, seed) for arm in trials.ARMS}
+            budget = trials.Budget("test", 160, io.StringIO())
+
+            def answer(arm, *args):
+                if arm == "candidate":
+                    raise RuntimeError("session failed")
+                return arm
+
+            with patch.object(trials, "dataset", return_value=([{"id": "b"}], {})), patch.object(
+                    trials, "pinned"), patch.object(trials, "answer", side_effect=answer):
+                with self.assertRaisesRegex(RuntimeError, "session failed"):
+                    trials.trial(seed / "trial", sources, 2, budget)
+            self.assertTrue(budget.failed)
+            for arm in ("original", "plain"):
+                self.assertEqual(json.loads((seed / "trial" / (arm + ".jsonl")).read_text()), arm)
+
     def test_a_tie_is_unresolved_and_a_denial_miss_keeps_the_holdout_closed(self):
         questions, _ = retirement.dataset(2)
         first = [dict(id=q["id"], want=q["answer"], exact=1, seconds=1, stop="end_turn",
