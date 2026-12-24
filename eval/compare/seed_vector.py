@@ -125,12 +125,14 @@ def build(run_dir, embedder):
     out_dir = os.path.join(run_dir, "vector")
     if os.path.exists(out_dir):
         raise SystemExit("%s exists; delete it to index again" % out_dir)
+    workspace = records.workspace(run_dir)
+    sources = records.sources(run_dir, repos=workspace)  # before anything is read from them
     with open(os.path.join(run_dir, "org.json")) as f:
         model = json.load(f)
     start = time.time()
     chunks = [{"kind": "notes", "vault": d["vault"], "where": "%s/%s" % (d["vault"], d["note"]), "text": d["text"]}
               for d in records.documents(model) + records.roster(model)]
-    code, skipped = code_chunks(os.path.join(run_dir, "workspace"))
+    code, skipped = code_chunks(workspace)
     notes = len(chunks)
     chunks += code
     vectors, dims = array.array("f"), 0
@@ -139,13 +141,15 @@ def build(run_dir, embedder):
         dims = len(v)
     if sys.byteorder == "big":
         vectors.byteswap()
+    if records.sources(run_dir, repos=workspace) != sources:
+        raise SystemExit("org.json or a repository changed while it was indexed. Index again")
     os.makedirs(out_dir)
     with open(os.path.join(out_dir, "chunks.jsonl"), "w") as f:
         f.writelines(json.dumps(c) + "\n" for c in chunks)
     with open(os.path.join(out_dir, "vectors.f32"), "wb") as f:
         vectors.tofile(f)
     info = {"name": next(n for n, e in EMBEDDERS.items() if isinstance(embedder, e)), "embedder": embedder.identity, "dims": dims, "notes": notes, "code": len(code), "files_skipped": skipped,
-            "sources": records.sources(run_dir, repos=True),
+            "sources": sources,
             "seconds": round(time.time() - start, 1)}
     with open(os.path.join(out_dir, "index.json"), "w") as f:
         json.dump(info, f, indent=1)

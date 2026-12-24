@@ -36,12 +36,15 @@ class Stop(Exception):
 
 class Budget:
     """What a run may still spend. `hold` is asked before every request and raises Stop when
-    the most the request can cost is not left, so the limit is never crossed."""
+    the most the request should cost is not left. That is an upper estimate of ours, not a
+    promise of the API's: a request that costs more than was held ends the run (`pay`)."""
     def __init__(self, price=None, limit=None):
-        self.price, self.limit, self.spent = price, limit, 0.0
+        self.price, self.limit, self.spent, self.over = price, limit, 0.0, False
 
     def hold(self, input_tokens):
-        """The most a request with at most `input_tokens` of input can cost."""
+        """What a request with at most `input_tokens` of input costs at most."""
+        if self.over:
+            raise Stop("a request cost more than was set aside for it, so the limit cannot be held")
         if not self.price:
             return 0.0
         most = (input_tokens * max(self.price["input"], self.price["cache_write"]) + MAX_OUTPUT * self.price["output"]) / 1e6
@@ -49,10 +52,26 @@ class Budget:
             raise Stop("%.2f USD spent of %.2f, and the next request may cost %.2f" % (self.spent, self.limit, most))
         return most
 
-    def pay(self, usage):
+    def pay(self, usage, held=None):
+        """The cost of a reply, by the counts of USED."""
         if self.price:
-            self.spent += (usage.get("input_tokens", 0) * self.price["input"] + usage.get("cache_creation_input_tokens", 0) * self.price["cache_write"]
-                           + usage.get("cache_read_input_tokens", 0) * self.price["cache_read"] + usage.get("output_tokens", 0) * self.price["output"]) / 1e6
+            cost = sum(usage[k] * self.price[p] for k, p in USED.items()) / 1e6
+            self.spent += cost
+            self.over = self.over or (held is not None and cost > held + 1e-9)
+
+
+# What the API counts, and the price each count has.
+USED = {"input_tokens": "input", "cache_creation_input_tokens": "cache_write", "cache_read_input_tokens": "cache_read", "output_tokens": "output"}
+
+
+def usage(reply):
+    """The counts of a reply, or None when it does not say them. The API leaves the two
+    cache counts out or null when there are none."""
+    u = reply.get("usage") if isinstance(reply, dict) else None
+    if not isinstance(u, dict):
+        return None
+    counts = {k: 0 if u.get(k) is None and k.startswith("cache") else u.get(k) for k in USED}
+    return counts if all(type(v) is int and v >= 0 for v in counts.values()) else None
 
 
 _hidden = {}  # what no text may hold -> what stands for it; the key is added when it is read
@@ -86,9 +105,17 @@ def _key():
     raise SystemExit("no ANTHROPIC_API_KEY in the env file (EVAL_ENV_FILE, or .env of the repository)")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None  # urllib would send the key along; without this a redirect is an error like any other
+
+
+_api = urllib.request.build_opener(_NoRedirect)
+
+
 def _once(data, key):
     headers = {"x-api-key": key, "anthropic-version": VERSION, "content-type": "application/json"}
-    with urllib.request.urlopen(urllib.request.Request(API, data, headers), timeout=600) as r:
+    with _api.open(urllib.request.Request(API, data, headers), timeout=600) as r:
         return json.loads(r.read())
 
 
@@ -147,7 +174,9 @@ def _turns(system, user, question, budget, out):
     key = _key()
     tools = system.tools()
     messages = [{"role": "user", "content": question}]
-    known, new = 1000, None  # tokens the next request is known to hold; a thousand for what the API adds for tools
+    # Tokens the next request holds besides `new`. The thousand is for what the API adds when
+    # tools are given: 286 for this model, by the tool use page of its documentation (2026-12-24).
+    known, new = 1000, None
     while out["turns"] < MAX_TURNS:
         body = {"model": MODEL, "max_tokens": MAX_OUTPUT, "system": SYSTEM.format(user=user),
                 "tools": tools, "messages": messages, "output_config": {"effort": EFFORT},
@@ -155,25 +184,29 @@ def _turns(system, user, question, budget, out):
         most = known + len(json.dumps(body if new is None else new))  # no token is shorter than a character
         held = budget.hold(most)
 
-        def lost():
+        def lost(again=True):
             out["lost_requests"] += 1
             out["lost_usd"] += held
             budget.spent += held
-            budget.hold(most)
-        r = _post(body, key, lost)
+            if again:
+                budget.hold(most)
+        try:
+            r = _post(body, key, lost)
+        except KeyboardInterrupt:  # the request that was out may be answered and billed
+            lost(again=False)
+            raise
         out["turns"] += 1
-        u = r.get("usage") if isinstance(r, dict) else None
-        if not isinstance(u, dict) or not all(isinstance(u.get(k), int) for k in ("input_tokens", "output_tokens")):
-            lost()
+        u = usage(r)
+        if u is None:
+            lost(again=False)
             raise Stop("a reply that does not say what it used")
-        u = {k: v or 0 for k, v in u.items()}
-        budget.pay(u)
-        read = u["input_tokens"] + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0)
-        known = read + u.get("output_tokens", 0) + 1000
+        budget.pay(u, held)
+        read = u["input_tokens"] + u["cache_creation_input_tokens"] + u["cache_read_input_tokens"]
+        known = read + u["output_tokens"] + 1000
         out["input_tokens"] += read
-        out["cached_tokens"] += u.get("cache_read_input_tokens", 0)
-        out["cache_write_tokens"] += u.get("cache_creation_input_tokens", 0)
-        out["output_tokens"] += u.get("output_tokens", 0)
+        out["cached_tokens"] += u["cache_read_input_tokens"]
+        out["cache_write_tokens"] += u["cache_creation_input_tokens"]
+        out["output_tokens"] += u["output_tokens"]
         out["stop"] = r.get("stop_reason")
         content = r.get("content", [])
         if out["stop"] != "tool_use":

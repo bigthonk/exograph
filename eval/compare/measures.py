@@ -53,10 +53,10 @@ def withheld(question, org):
 def outcome(row):
     if row["exact"]:
         return "exact"
-    given = [g.strip().upper() for g in row["given"] or [] if g.strip()]  # score.py drops blank items too
+    given = set(score.norm(g, "set") for g in row["given"] or [] if g.strip())  # as score.py compares them
     if not given:
         return "none"
-    return "abstained" if given == NA else "wrong"
+    return "abstained" if given == {score.norm(NA[0], "set")} else "wrong"
 
 
 def disclosed(row, question, org):

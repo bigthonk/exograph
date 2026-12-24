@@ -16,7 +16,7 @@ harness. The question file, the results and the rest of the run directory are ou
 command is a fresh shell in the workspace, stopped after 60 seconds.
 """
 import atexit, os, platform, shutil, stat, subprocess, tempfile, time
-import gitenv, sandbox
+import corpus, gitenv, sandbox
 from systems import Baseline
 
 SYSTEM_NAME = "shell"
@@ -41,8 +41,10 @@ def disposable(workspace):
                 if not stat.S_ISREG(os.lstat(os.path.join(workspace, name)).st_mode):  # a link could lead anywhere
                     raise SystemExit("shell: %s of the workspace is not a regular file" % name)
                 shutil.copyfile(os.path.join(workspace, name), os.path.join(copy, name))
-        for r in ["notes"] + [os.path.join("repos", r) for r in sorted(os.listdir(os.path.join(workspace, "repos")))]:
-            gitenv.copy(os.path.realpath(os.path.join(workspace, r)), os.path.join(copy, r))
+        gitenv.copy(os.path.realpath(os.path.join(workspace, "notes")), os.path.join(copy, "notes"))
+        for r in sorted(os.listdir(os.path.join(workspace, "repos"))):
+            gitenv.copy(os.path.realpath(os.path.join(workspace, "repos", r)), os.path.join(copy, "repos", r),
+                        "%s%s/%s" % (corpus.GITHUB, corpus.OWNERS[r], r) if r in corpus.OWNERS else None)
         _copies[workspace] = copy, round(time.time() - start, 1)
     return _copies[workspace]
 

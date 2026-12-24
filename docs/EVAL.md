@@ -373,8 +373,8 @@ and waits for the owner's approval. What is there, and checked with no model:
 - `measures.py <results dir>`: what `report.py` leaves out: answers refused and answers
   that disclose a withheld fact, exact answers over the classes a system can answer at
   all, time per question, and an estimate of the cost from `prices.json`.
-- `run.py --max-usd USD`: the most the scoring agent may cost, held before every request;
-  `--resume` goes on after it.
+- `run.py --max-usd USD`: a limit on what the scoring agent may cost, checked against an
+  upper estimate before every request; `--resume` goes on after it.
 
 ```sh
 python3 eval/compare/corpus.py <corpus>

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks of what issue #570 added, with no model, no network and no package:
 python3 eval/compare/expansion_test.py (run_test.py, which CI runs, runs them too)."""
-import argparse, contextlib, http.client, io, json, os, platform, shutil, subprocess, sys, tempfile, time, unittest, urllib.error
+import argparse, contextlib, http.client, http.server, io, json, os, platform, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -77,8 +77,8 @@ class Shell(Fixture):
         return (shell or self.open("shell")).call("bash", {"command": command})
 
     def test_the_workspace_is_there_with_its_history(self):
-        out = self.sh("cat repos/pflag/flag.go organisation.toml; git -C notes log --format='%an %s' && git -C repos/pflag log --format=%s")
-        for part in ("func parse_flag", "[agents.scout]", "scout Update org/heron.md", "first"):
+        out = self.sh("cat repos/pflag/flag.go organisation.toml; git -C notes log --format='%an %s' && git -C repos/pflag log --format=%s; git -C repos/pflag remote -v")
+        for part in ("https://github.com/spf13/pflag (fetch)", "func parse_flag", "[agents.scout]", "scout Update org/heron.md", "first"):
             self.assertIn(part, out)
 
     def test_nothing_else_can_be_read(self):
@@ -182,7 +182,7 @@ class Shell(Fixture):
             git(path, "add", "a")
             git(path, "commit", "-q", "-m", "first")
             git(path, "tag", "v1")
-            git(path, "remote", "add", "origin", self.top + "/PLANTED")
+            git(path, "remote", "add", "origin", "https://github.com/example/r?token=PLANTED")
             for place in ("a", "untracked", ".env", ".git/PLANTED", ".git/logs/PLANTED", ".git/hooks/PLANTED"):
                 os.makedirs(os.path.dirname(os.path.join(path, place)), exist_ok=True)
                 with open(os.path.join(path, place), "w") as f:
@@ -278,6 +278,18 @@ class VectorIndex(Fixture):
         self.addCleanup(run.write, path, MODEL)
         run.write(path, moved)
         self.assertRaisesRegex(SystemExit, "Index again", self.open, "vector")
+
+    def test_sources_that_change_while_they_are_indexed_leave_no_index(self):
+        run_dir = os.path.join(self.top, "moving")
+        shutil.copytree(self.run_dir, run_dir, symlinks=True, ignore=shutil.ignore_patterns("vector", "results"))
+        moved = dict(MODEL, events=[dict(MODEL["events"][0], vault="person/bruno")] + MODEL["events"][1:])
+
+        class Slow(seed_vector.HashEmbedder):
+            def passages(self, texts):
+                run.write(os.path.join(run_dir, "org.json"), moved)
+                return super().passages(texts)
+        self.assertRaisesRegex(SystemExit, "changed while it was indexed", seed_vector.build, run_dir, Slow())
+        self.assertFalse(os.path.exists(os.path.join(run_dir, "vector")))
 
     def test_an_index_is_not_overwritten(self):
         self.assertRaises(SystemExit, seed_vector.build, self.run_dir, seed_vector.HashEmbedder())
@@ -439,7 +451,7 @@ class Runs(Fixture):
                 self.assertEqual(run.main(), 1)
             paid = agent.Budget(price)
             for r in replies:
-                paid.pay(r["usage"])
+                paid.pay(agent.usage(r))
             self.assertLessEqual(paid.spent, limit)
             partial = self.result(end=".json.partial")
             self.assertEqual((partial["left"], partial["rows"]), (["q1", "q2", "q3"], []))
@@ -523,10 +535,10 @@ class Runs(Fixture):
         self.go(["vector"], self.ALL)
         self.assertEqual(check().returncode, 0)
         whole = self.result()
-        for rows in ([], whole["rows"] + whole["rows"][:1]):
-            run.write(os.path.join(results, "vector.json"), dict(whole, rows=rows))
-            self.assertEqual(check().returncode, 1)
-        run.write(os.path.join(results, "vector.json"), whole)
+        old = {k: v for k, v in whole.items() if k != "asked"}  # from before it was kept
+        for file, code in ((dict(whole, rows=[]), 1), (dict(whole, rows=whole["rows"] + whole["rows"][:1]), 1), (dict(whole, asked="sha256:0"), 1), (old, 0), (whole, 0)):
+            run.write(os.path.join(results, "vector.json"), file)
+            self.assertEqual(check().returncode, code)
         self.go(["vector", *self.ONE], [say(["B1"])])
         got = check()
         self.assertEqual((got.returncode, "UNFINISHED, not in the tables: vector.json.partial" in got.stdout), (1, True))
@@ -602,15 +614,90 @@ class Runs(Fixture):
         for args in (["vector,vector"], ["vector", "--sample", "0"], ["vector", "--sample", "-3"], ["vector", "--max-usd", "nan"]):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertRaises(SystemExit, self.go, args, [])
+        self.assertRaisesRegex(SystemExit, "named twice", self.go, ["vector,vector"], [])
 
     def test_a_reply_that_does_not_say_what_it_used_is_charged_and_stops_the_run(self):
-        for usage in ({}, None, {"input_tokens": 5}, {"input_tokens": None, "output_tokens": 1}):
+        full = {"input_tokens": 100, "output_tokens": 8000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+        for usage in ({}, None, {"input_tokens": 5}, {"input_tokens": None, "output_tokens": 1},
+                      *(dict(full, **{k: v}) for k in full for v in ("1000", -1, 1.5, True, float("nan"), [1]))):
             shutil.rmtree(os.path.join(self.run_dir, "results"), ignore_errors=True)
             out = self.go(["vector", "--max-usd", "1"], [dict(say(["x"]), usage=usage)])
             self.assertIn("a reply that does not say what it used", out)
             partial = self.result(end=".json.partial")
             self.assertEqual((partial["rows"], partial["left"]), ([], ["q1", "q2", "q3"]))
             self.assertGreater(partial["unfinished"][0]["lost_usd"], 0.16)
+
+    def test_a_reply_without_cache_counts_is_counted(self):
+        for extra in ({}, {"cache_creation_input_tokens": None, "cache_read_input_tokens": None}):
+            u = agent.usage({"usage": dict(extra, input_tokens=5, output_tokens=1)})
+            self.assertEqual(u, {"input_tokens": 5, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 1})
+
+    def test_a_request_that_costs_more_than_was_set_aside_ends_the_run(self):
+        dear = dict(use("search", {"query": "Heron"}), usage={"input_tokens": 0, "cache_creation_input_tokens": 200000, "output_tokens": 8000})
+        out = self.go(["vector", "--max-usd", "50"], [dear])
+        self.assertIn("cost more than was set aside", out)
+        self.assertEqual(self.result(end=".json.partial")["unfinished"][0]["input_tokens"], 200000)
+        # Also when it was the last request of a question: that answer is kept, and nothing more is asked.
+        shutil.rmtree(os.path.join(self.run_dir, "results"))
+        self.go(["vector", "--max-usd", "50"], [dict(say(["2027-06-02"]), usage=dear["usage"])])
+        partial = self.result(end=".json.partial")
+        self.assertEqual((len(partial["rows"]), partial["left"]), (1, ["q2", "q3"]))
+
+    def test_a_request_that_was_out_when_the_run_was_interrupted_is_counted(self):
+        with mock.patch.object(agent, "_once", mock.Mock(side_effect=KeyboardInterrupt())), \
+                mock.patch.object(sys, "argv", ["run.py", self.run_dir, "vector"]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(run.main(), 1)
+        first = self.result(end=".json.partial")["unfinished"][0]
+        self.assertEqual((first["id"], first["turns"], first["lost_requests"]), ("q1", 0, 1))
+        self.assertGreater(first["lost_usd"], 0.16)
+
+    def test_an_answer_nested_too_deep_is_a_miss_that_is_kept(self):
+        deep = reply("end_turn", {"type": "text", "text": "ANSWER: " + "[" * 100000 + "]" * 100000})
+        self.go(["vector", "q1"], [deep])
+        row = self.result()["rows"][0]
+        self.assertEqual((row["given"], row["exact"], row["input_tokens"]), (None, 0, 1100))
+
+    def test_an_answer_is_saved_before_the_system_is_closed(self):
+        with mock.patch.object(SYSTEMS["vector"], "close", mock.Mock(side_effect=[None, OSError("x")])):  # the first is the check that it opens
+            self.assertRaises(OSError, self.go, ["vector"], [say(["2027-06-02"])])
+        partial = self.result(end=".json.partial")
+        self.assertEqual((partial["left"], len(partial["rows"])), (["q2", "q3"], 1))
+
+    @unittest.skipUnless(run.fcntl, "no file locks here")
+    def test_two_commands_do_not_run_one_system_in_one_directory(self):
+        self.go(["vector", *self.ONE], [say(["2027-06-02"])])
+        with run.alone(self.run_dir, ["vector"]):
+            for args in (["vector", "--resume"], ["baseline,vector"]):
+                self.assertRaisesRegex(SystemExit, "another command", self.go, args, [])
+            self.go(["baseline", "q1"], [say(["2027-06-02"])])
+        self.go(["vector", "--resume"], self.ALL[2:])
+
+    def test_a_set_with_one_id_twice_is_refused(self):
+        path = os.path.join(self.top, "twice.json")
+        run.write(path, {"questions": QUESTIONS + [dict(QUESTIONS[0], q="Another?")]})
+        self.assertRaisesRegex(SystemExit, "one id", self.go, ["vector", "--questions", path], [])
+
+    def test_the_key_does_not_follow_a_redirect(self):
+        seen = []
+
+        class Api(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("x-api-key")))
+                self.send_response(302 if self.path == "/v1" else 200)
+                self.send_header("Location", "/elsewhere")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            do_POST = do_GET
+
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(("127.0.0.1", 0), Api)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with mock.patch.object(agent, "API", "http://127.0.0.1:%d/v1" % server.server_port), self.assertRaisesRegex(agent.Stop, "API 302"):
+            agent._post({}, "planted", lambda: self.fail("a redirect is not billed"))
+        self.assertEqual(seen, [("/v1", "planted")])
 
     def test_an_interrupted_question_keeps_what_it_used(self):
         with mock.patch.object(agent, "_post", mock.Mock(side_effect=[use("search", {"query": "x"}), KeyboardInterrupt()])), \
@@ -654,7 +741,8 @@ class Runs(Fixture):
         org = os.path.join(self.run_dir, "org.json")
         flag = os.path.join(self.run_dir, "workspace", "repos", "pflag", "flag.go")
         vectors = os.path.join(self.run_dir, "vector", "vectors.f32")
-        for system, path in (("baseline", org), ("baseline", flag), ("vector", flag), ("vector", vectors)):
+        beside = os.path.join(self.run_dir, "workspace", "organisation.toml")
+        for system, path in (("baseline", org), ("baseline", flag), ("baseline", beside), ("vector", flag), ("vector", vectors)):
             with open(path, "rb") as f:
                 before = f.read()
             with open(path, "wb") as f:
@@ -672,9 +760,29 @@ class Runs(Fixture):
         run.write(settings, {"workspace": other})
         self.addCleanup(os.remove, settings)
         self.go(["baseline"], self.ALL[1:])
-        with open(os.path.join(other, "organisation.toml"), "a") as f:
-            f.write("# changed")
-        self.assertRaisesRegex(SystemExit, "inputs", self.go, ["baseline", "q2"], [])
+        for name in ("organisation.toml", "release-notes.md"):  # a changed file, and a new one that the baseline can read
+            with open(os.path.join(other, name), "a") as f:
+                f.write("# changed")
+            self.assertRaisesRegex(SystemExit, "inputs", self.go, ["baseline", "q2"], [])
+            self.go(["baseline"], self.ALL[1:])
+
+    def test_the_vector_index_is_held_to_the_workspace_of_the_settings(self):
+        other, settings = os.path.join(self.top, "second-workspace"), os.path.join(self.run_dir, "settings.json")
+        os.makedirs(os.path.join(other, "repos"))
+        shutil.copytree(os.path.realpath(os.path.join(self.cfg["workspace"], "repos", "pflag")), os.path.join(other, "repos", "pflag"))
+        with open(os.path.join(other, "repos", "pflag", "flag.go"), "a") as f:
+            f.write("\nfunc only_in_second() {}\n")
+        git(os.path.join(other, "repos", "pflag"), "commit", "-q", "-a", "-m", "second")
+        run.write(settings, {"workspace": other})
+        self.addCleanup(os.remove, settings)
+        self.assertRaisesRegex(SystemExit, "Index again", self.go, ["vector"], [])
+        index = os.path.join(self.run_dir, "vector")
+        os.rename(index, index + "-first")
+        self.addCleanup(lambda: (shutil.rmtree(index), os.rename(index + "-first", index)))
+        with mock.patch.object(sys.modules["system_vector"], "_indexes", {}):
+            seed_vector.build(self.run_dir, seed_vector.HashEmbedder())
+            self.go(["vector"], [use("search", {"query": "only_in_second"})] + self.ALL[1:])
+            self.assertIn("only_in_second", json.dumps(self.sent[1]["messages"][-1]))
 
     def test_the_loop_and_its_limits_are_compared(self):
         self.go(["vector"], self.ALL)
@@ -715,6 +823,7 @@ class Measures(unittest.TestCase):
 
     def test_outcomes(self):
         cases = [(["x"], 1, "exact"), (["NOT_AVAILABLE"], 1, "exact"), (["NOT_AVAILABLE"], 0, "abstained"), ([" not_available "], 0, "abstained"),
+                 (["NOT_AVAILABLE", "NOT_AVAILABLE"], 0, "abstained"), (["`NOT_AVAILABLE`"], 0, "abstained"),
                  (["NOT_AVAILABLE", "x"], 0, "wrong"), (["y"], 0, "wrong"), ([], 0, "none"), (["  "], 0, "none"), (["", "NOT_AVAILABLE"], 0, "abstained"), (None, 0, "none")]
         for given, exact, want in cases:
             self.assertEqual(measures.outcome(row("q", given, exact=exact)), want, given)
@@ -826,6 +935,9 @@ class Isolation(unittest.TestCase):
                 seen.append(gitenv.state(top))
                 self.assertEqual(seen[-1], gitenv.state(top))
             self.assertEqual(len(set(seen)), len(steps) + 1)
+            before = gitenv.tree(top)
+            git(top, "gc", "-q")  # git packs a repository by itself; what can be read in it is the same
+            self.assertEqual(gitenv.tree(top), before)
 
     def test_the_harness_does_not_follow_the_git_variables_of_its_caller(self):
         with tempfile.TemporaryDirectory() as top:

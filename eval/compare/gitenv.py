@@ -49,6 +49,20 @@ def state(repo):
     return total.hexdigest()
 
 
+def tree(path, seen=()):
+    """A digest of everything below `path`, links followed: a repository by its state, any
+    other file by its content."""
+    real = os.path.realpath(path)
+    if real in seen:
+        return "loop"
+    if os.path.exists(os.path.join(path, ".git")):
+        return state(path)
+    if not os.path.isdir(path):
+        return hashlib.sha256(open_bytes(path)).hexdigest()
+    return hashlib.sha256("".join("%s\0%s\0" % (n, tree(os.path.join(path, n), seen + (real,)))
+                                  for n in sorted(os.listdir(path))).encode(errors="replace")).hexdigest()
+
+
 def open_bytes(path):
     if not os.path.isfile(path):  # a repository inside the repository is listed as a folder
         return b""
@@ -56,16 +70,15 @@ def open_bytes(path):
         return f.read()
 
 
-def copy(source, target):
+def copy(source, target, origin=None):
     """`target`, a new repository with the commits, branches and tags of `source` and its
     head checked out: no reflog, no template, no local configuration, and no file that is
-    not committed."""
+    not committed. `origin` is the address it names; the one `source` names stays behind."""
     branch = git(source, "symbolic-ref", "--short", "HEAD").strip()
     subprocess.run(["git", "-c", "init.defaultBranch=" + branch, "init", "-q", "--template=", target], check=True, capture_output=True)
     quiet = ("-c", "core.logAllRefUpdates=false")
     git(target, *quiet, "fetch", "-q", "--no-write-fetch-head", "--update-head-ok", os.path.abspath(source),
         "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
     git(target, *quiet, "reset", "-q", "--hard")
-    origin = subprocess.run(["git", "-C", source, "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
-    if origin.startswith("https://github.com/"):
+    if origin:
         git(target, "remote", "add", "origin", origin)

@@ -20,13 +20,13 @@ not fail.
 a full run with a run over the sample.
 
 A run that has not finished (<system>.json.partial) is named and not in the tables, and
-fails --check, as do a file without answers or with two to one question, and a directory
-without any result.
+fails --check, as do a file without answers or with two to one question, a file whose
+recorded question set is another one, and a directory without any result.
 
 gate.py prints input tokens per exact answer rounded down; this prints them rounded to
 the nearest token, as docs/BENCHMARKS.md does. Python standard library only.
 """
-import argparse, json, os, sys
+import argparse, hashlib, json, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import score  # noqa: E402
@@ -51,6 +51,11 @@ def load(results_dir):
         if isinstance(data, dict) and isinstance(data.get("rows"), list):
             out.append((name[:-5], data))
     return out
+
+
+def fingerprint(questions):
+    """Of a question set, wording included. run.py records it as `asked`."""
+    return "sha256:" + hashlib.sha256(json.dumps(questions, sort_keys=True).encode()).hexdigest()
 
 
 def unfinished(results_dir):
@@ -151,6 +156,8 @@ def report(results, questions=None, do_check=False, sample=None):
         lines.append("")
         for name, r in results:
             problems, notes = check(r["rows"], questions)
+            if r.get("asked", fingerprint(questions)) != fingerprint(questions):
+                problems.append("asked another question set than this one, or in other words")
             lines.append("%-34s %s" % (name, "FAIL" if problems else "every stored score comes out the same"))
             lines += ["    " + p for p in problems + notes]
             code = code or (1 if problems else 0)
