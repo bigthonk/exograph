@@ -222,6 +222,19 @@ def run_questions(run_dir, questions=None, post=None):
     return rows, scripted
 
 
+def refused(run_dir):
+    """What a question the adapter refuses leaves: (its row's `stop`, standard error). The model
+    is never called, and the row is a harness error scored 0."""
+    post, err = mock.Mock(side_effect=AssertionError("a model was called")), io.StringIO()
+    with contextlib.redirect_stderr(err):
+        rows, _ = run_questions(run_dir, QUESTIONS[7:8], post)  # q8: NOT_AVAILABLE would be right
+    post.assert_not_called()
+    row = rows["q8"]
+    assert (row["exact"], row["given"], row["calls"], row["input_tokens"]) == (0, None, [], 0), row
+    assert row["stop"].startswith("harness_error: "), row["stop"]
+    return row["stop"], err.getvalue()
+
+
 def alive(pid):
     try:
         os.kill(pid, 0)
@@ -344,8 +357,9 @@ class Seeding(Fixture):
             run_dir = os.path.join(self.tmp, "failed-" + mode)
             write_run_dir(run_dir)
             type(self).mode = mode
-            with self.subTest(mode), self.assertRaisesRegex(seeder.OpenMemoryError, why):
+            with self.subTest(mode), self.assertRaises(seeder.OpenMemoryError) as e:
                 self.seed(run_dir)
+            self.assertRegex(str(e.exception) + e.exception.detail, why)
             type(self).mode = ""
             with self.subTest(mode), self.assertRaisesRegex(seeder.OpenMemoryError, "nothing is seeded"):
                 adapter.OpenMemory("ana", self.cfg(run_dir=run_dir))
@@ -428,15 +442,26 @@ class Adapter(Fixture):
             time.sleep(0.05)
         self.assertFalse(alive(pid))
 
-    def test_a_server_that_cannot_answer_stops_the_run_and_leaves_nothing(self):
+    def test_a_server_that_cannot_answer_costs_no_model_call_and_leaves_nothing(self):
         for mode, why in (("down", "currently unavailable"), ("mem0-2", "unexpected keyword"), ("newer", "update_memory"), ("dies", "fastmcp")):
             type(self).mode = mode
-            post = mock.Mock(side_effect=AssertionError("a model was called"))
             with self.subTest(mode):
-                with self.assertRaisesRegex(seeder.OpenMemoryError, why):
-                    run_questions(self.run_dir, QUESTIONS[:1], post)
-                post.assert_not_called()
+                stop, err = refused(self.run_dir)
+                self.assertRegex(stop + err, why)
+                self.assertNotIn(self.tmp, stop)
                 self.assertEqual(self.left_behind(), [])
+
+    def test_a_refusal_names_this_machines_folders_on_standard_error_only(self):
+        run_dir = os.path.join(self.tmp, "no-home")
+        shutil.copytree(self.run_dir, run_dir)
+        shutil.rmtree(os.path.join(run_dir, "openmemory", "homes"))
+        stop, err = refused(run_dir)
+        self.assertEqual(stop, "harness_error: the question's store could not be opened: FileNotFoundError")
+        self.assertIn(run_dir, err)
+        type(self).mode = "dies"  # and the server's log, whose traceback names files
+        stop, err = refused(self.run_dir)
+        self.assertNotIn("fastmcp", stop)
+        self.assertIn("fastmcp", err)
 
     def test_a_failure_after_the_start_is_an_error_to_the_agent_not_an_answer(self):
         s = self.open("ana")
@@ -547,6 +572,8 @@ class Prerequisites(unittest.TestCase):
     def refused(self, python, source):
         with self.assertRaises(seeder.OpenMemoryError) as e:
             seeder.check_prerequisites(python, source)
+        self.assertNotIn(self.tmp, str(e.exception))
+        self.assertIn("om_source is %s\nom_python is %s" % (source, python), e.exception.detail)
         return str(e.exception)
 
     def test_nothing_set_names_both_settings_and_the_page(self):
@@ -591,13 +618,22 @@ class Prerequisites(unittest.TestCase):
             f.write("y = 2\n")
         self.assertNotEqual(seeder.source_digest(self.tmp), first)
 
-    def test_a_run_without_them_stops_before_any_model_call(self):
+    def test_a_run_without_them_costs_no_model_call(self):
         run_dir = os.path.join(self.tmp, "run")
-        write_run_dir(run_dir)
-        post = mock.Mock(side_effect=AssertionError("a model was called"))
-        with self.assertRaisesRegex(seeder.OpenMemoryError, "om_python"):
-            run_questions(run_dir, QUESTIONS[:1], post)
-        post.assert_not_called()
+        write_run_dir(run_dir, {"om_source": self.tmp})
+        stop, err = refused(run_dir)
+        self.assertIn("om_python: not set", stop)
+        self.assertNotIn(self.tmp, stop)
+        self.assertIn("om_source is " + self.tmp, err)
+
+    def test_an_interpreter_that_does_not_run_is_named_on_standard_error_only(self):
+        broken = os.path.join(self.tmp, "python")
+        for text in ("#!/bin/sh\necho \"$0 is broken\" >&2\nexit 3\n", "#!/no/such/interpreter\n"):
+            with open(broken, "w") as f:
+                f.write(text)
+            os.chmod(broken, 0o755)
+            with self.subTest(text):
+                self.assertIn("om_python: the interpreter does not run", self.refused(broken, self.tmp))
 
     def test_the_seeder_stops_with_the_reason_and_writes_nothing(self):
         run_dir = os.path.join(self.tmp, "run")

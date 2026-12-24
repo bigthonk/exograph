@@ -63,7 +63,12 @@ PATH = "/usr/local/bin:/usr/bin:/bin"
 
 
 class OpenMemoryError(RuntimeError):
-    """The server, or something it needs, is missing or wrong."""
+    """The server, or something it needs, is missing or wrong. The text may end up in a result
+    file, which gets committed, so what can name a folder of this machine goes in `detail`."""
+
+    def __init__(self, text, detail=""):
+        RuntimeError.__init__(self, text)
+        self.detail = detail
 
 
 # ---- prerequisites
@@ -87,7 +92,7 @@ def package_versions(python):
     r = subprocess.run([python, "-I", "-c", code] + sorted(PACKAGES), env={"PATH": PATH, "LANG": "C.UTF-8"},
                        capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
-        raise OpenMemoryError("%s does not run: %s" % (python, r.stderr.strip()[-300:]))
+        raise OpenMemoryError("the interpreter does not run", r.stderr.strip()[-300:])
     return json.loads(r.stdout)
 
 
@@ -99,22 +104,23 @@ def absolute(path):
 
 def check_prerequisites(python, source):
     """Raises OpenMemoryError naming every prerequisite that is missing or of another version."""
-    wrong = []
+    wrong, detail = [], "om_source is %s\nom_python is %s" % (source, python)
     if not source or not os.path.isfile(os.path.join(source, "main.py")):
-        wrong.append("om_source: no openmemory/api folder of mem0ai/mem0 at %r" % source)
+        wrong.append("om_source: not set, or not an openmemory/api folder of mem0ai/mem0")
     elif source_digest(source) != SOURCE_SHA256:
-        wrong.append("om_source: %s is not openmemory/api at commit %s" % (source, SOURCE_COMMIT))
+        wrong.append("om_source: not openmemory/api at commit %s" % SOURCE_COMMIT)
     if not python or not os.path.isfile(python) or not os.access(python, os.X_OK):
-        wrong.append("om_python: no Python interpreter at %r" % python)
+        wrong.append("om_python: not set, or not a Python interpreter")
     else:
         try:
             have = package_versions(python)
             wrong += ["om_python: needs %s %s, has %s" % (p, v, have.get(p) or "none")
                       for p, v in sorted(PACKAGES.items()) if have.get(p) != v]
         except (OpenMemoryError, OSError, subprocess.SubprocessError) as e:
-            wrong.append("om_python: %s" % e)
+            wrong.append("om_python: the interpreter does not run")
+            detail += "\n" + (getattr(e, "detail", "") or str(e))
     if wrong:
-        raise OpenMemoryError("OpenMemory cannot run here (%s says how to prepare it):\n  %s" % (DOC, "\n  ".join(wrong)))
+        raise OpenMemoryError("OpenMemory cannot run here (%s says how to prepare it):\n  %s" % (DOC, "\n  ".join(wrong)), detail)
 
 
 # ---- the server
@@ -183,7 +189,7 @@ class Server:
         except urllib.error.HTTPError as e:
             raise OpenMemoryError("%s %s: HTTP %d: %s" % (method, path, e.code, e.read().decode(errors="replace")[:300]))
         except (OSError, ValueError) as e:
-            raise OpenMemoryError("%s %s: %s%s" % (method, path, e, self.tail()))
+            raise OpenMemoryError("%s %s: %s" % (method, path, e), self.tail())
 
     def tail(self):
         try:
@@ -191,7 +197,7 @@ class Server:
                 text = f.read().strip()
         except OSError:
             return ""
-        return "; the server's log ends:\n" + text[-800:] if text else ""
+        return "the server's log ends:\n" + text[-800:] if text else ""
 
     def rpc(self, client, method, params):
         f = self.http("POST", "/mcp/%s/http/%s" % (urllib.parse.quote(client, safe=""), USER),
@@ -376,7 +382,7 @@ def fetch_model(python, models):
     code = "import sys\nfrom fastembed import TextEmbedding\nprint(len(next(iter(TextEmbedding(sys.argv[1]).embed(['x'])))))"
     r = subprocess.run([python, "-I", "-c", code, EMBEDDER], env=env, capture_output=True, text=True, timeout=900)
     if r.returncode != 0 or r.stdout.split()[-1:] != [str(DIMS)]:
-        raise OpenMemoryError("the embedding model %s could not be loaded: %s" % (EMBEDDER, (r.stderr or r.stdout).strip()[-500:]))
+        raise OpenMemoryError("the embedding model %s could not be loaded" % EMBEDDER, (r.stderr or r.stdout).strip()[-500:])
 
 
 def seed(run_dir, python, source, jobs=4, reset=False):
@@ -452,7 +458,7 @@ def main():
     try:
         print(json.dumps(seed(run_dir, a.python or cfg.get("om_python"), a.source or cfg.get("om_source"), a.jobs, a.reset)))
     except OpenMemoryError as e:
-        sys.exit(str(e))
+        sys.exit("\n".join(x for x in (str(e), e.detail) if x))
 
 
 if __name__ == "__main__":

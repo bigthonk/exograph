@@ -104,11 +104,15 @@ python3 eval/compare/seed_openmemory.py <run dir>
 ```
 
 The seeder and the adapter refuse to start, and say what is missing, when the source is not
-that commit's or one of the four pinned packages has another version. The adapter also stops
-the run before a question's first model call when nothing is seeded, when the homes belong to
-another `org.json`, when a home is not byte for byte as it was seeded (its
-server log aside, which is not used), or when the server
-does not read back what was written.
+that commit's or one of the four pinned packages has another version. The adapter also refuses
+a question when nothing is seeded, when the homes belong to another `org.json`, when a home is
+not byte for byte as it was seeded (its server log aside, which is not used), or when the
+server does not read back what was written.
+
+`run.py` goes on after such a refusal: it calls no model for the question and records it as a
+`harness_error` with the reason, scored 0. So a run that was not set up costs nothing and gives
+a file of nothing but harness errors, **which is not a score of OpenMemory**. Ask one question
+first, and read the `stop` field.
 
 The tests need none of this. To run them against the real server as well, name it:
 

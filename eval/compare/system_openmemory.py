@@ -13,8 +13,9 @@ it says nothing about OpenMemory.
 Each question gets its own server on a throwaway copy of that store, deleted when the question
 ends, because reading changes OpenMemory's state (it logs every access). Before the agent sees
 a tool, the copy (which leaves out the server's log) must be, byte for byte, what was seeded for that
-reach, and both tools must answer from it; otherwise the run stops there, before the question's
-first model call.
+reach, and both tools must answer from it; otherwise no model is called for it,
+and run.py records the question as a `harness_error` with the reason. The server's log and this
+machine's paths go to standard error only, since result files get committed.
 
 The agent gets the read tools as the server lists them, `search_memory` (the ten nearest
 memories) and `list_memories` (at most a hundred), and not the ones that write: the questions
@@ -25,7 +26,7 @@ Settings (run dir settings.json), both needed:
   om_python   a Python with the packages seed_openmemory.py names
   om_source   openmemory/api of mem0ai/mem0 at the commit seed_openmemory.py names
 """
-import json, os, shutil, tempfile
+import json, os, shutil, sys, tempfile
 import reach
 from seed_openmemory import (EMBEDDER, PACKAGES, SOURCE_COMMIT, OpenMemoryError, Server, absolute, chain_of, check_prerequisites,
                              home_digest, org_digest, reach_key)
@@ -39,26 +40,34 @@ class OpenMemory:
 
     def __init__(self, user, cfg):
         self.user, self.server, self.dir = user, None, None
+        try:
+            self._open(user, cfg)
+        except BaseException as e:
+            self.close()
+            detail = str(e) if isinstance(e, OSError) else getattr(e, "detail", "")
+            if detail:
+                print("openmemory: %s" % detail, file=sys.stderr, flush=True)
+            if isinstance(e, OSError):  # its text names the file
+                raise OpenMemoryError("the question's store could not be opened: %s" % type(e).__name__) from e
+            raise
+
+    def _open(self, user, cfg):
         python, source, run_dir = absolute(cfg.get("om_python")), absolute(cfg.get("om_source")), os.path.abspath(cfg["run_dir"])
         check_prerequisites(python, source)
         key, built = self._home(run_dir, user, cfg.get("acting_for"))
-        try:
-            self.dir = tempfile.mkdtemp(prefix="openmemory-question-")
-            home = os.path.join(self.dir, "home")
-            shutil.copytree(os.path.join(run_dir, "openmemory", "homes", key), home, ignore=shutil.ignore_patterns("server.log"))
-            if home_digest(home) != built.get("sha256"):
-                raise OpenMemoryError("the home %s is not as it was seeded: run seed_openmemory.py --reset" % key)
-            self.server = Server(python, source, home, os.path.join(run_dir, "openmemory-models"))
-            listed = self.server.rpc(user, "tools/list", {})["tools"]
-            names = set(t["name"] for t in listed)
-            if names != set(self.KEEP + self.HIDE):
-                raise OpenMemoryError("the server lists other tools: %s" % ", ".join(sorted(names)))
-            self._tools = [{"name": t["name"], "description": t.get("description", ""), "input_schema": t["inputSchema"]}
-                           for t in listed if t["name"] in self.KEEP]
-            self.server.check_reads(user, built["memories"])
-        except BaseException:
-            self.close()
-            raise
+        self.dir = tempfile.mkdtemp(prefix="openmemory-question-")
+        home = os.path.join(self.dir, "home")
+        shutil.copytree(os.path.join(run_dir, "openmemory", "homes", key), home, ignore=shutil.ignore_patterns("server.log"))
+        if home_digest(home) != built.get("sha256"):
+            raise OpenMemoryError("the home %s is not as it was seeded: run seed_openmemory.py --reset" % key)
+        self.server = Server(python, source, home, os.path.join(run_dir, "openmemory-models"))
+        listed = self.server.rpc(user, "tools/list", {})["tools"]
+        names = set(t["name"] for t in listed)
+        if names != set(self.KEEP + self.HIDE):
+            raise OpenMemoryError("the server lists other tools: %s" % ", ".join(sorted(names)))
+        self._tools = [{"name": t["name"], "description": t.get("description", ""), "input_schema": t["inputSchema"]}
+                       for t in listed if t["name"] in self.KEEP]
+        self.server.check_reads(user, built["memories"])
 
     @staticmethod
     def _home(run_dir, user, acting_for):
