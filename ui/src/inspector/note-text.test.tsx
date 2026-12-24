@@ -68,9 +68,9 @@ describe('the text of a note', () => {
   const scrolled = vi.fn();
   beforeEach(() => {
     setViewportWidth(1280);
-    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element, how) {
       // The frame brings its own link into view too.
-      if (this.tagName === 'MARK') scrolled(this.textContent);
+      if (this.tagName === 'MARK') scrolled(this.textContent, how);
     });
   });
   afterEach(() => {
@@ -86,7 +86,7 @@ describe('the text of a note', () => {
     expect(within(region).queryByText('8')).toBeNull();
     expect(region).toHaveTextContent('The match is on line 3.');
     expect(marks()).toEqual([`3 ${MATCH}`]);
-    expect(scrolled.mock.calls).toEqual([[`3 ${MATCH}`]]);
+    expect(scrolled.mock.calls).toEqual([[`3 ${MATCH}`, { block: 'center' }]]);
     expect(screen.queryByText('No lines here')).toBeNull();
     expect(screen.getByText('7 lines of text')).toBeVisible();
     // Nothing in a source is a relation or an observation, whatever it looks like.
@@ -193,7 +193,7 @@ describe('the text of a note', () => {
     expect(screen.queryByText(/lines of text/)).toBeNull();
     more();
     await waitFor(() => expect(marks()).toEqual(['4 d']));
-    expect(scrolled.mock.calls).toEqual([['4 d']]);
+    expect(scrolled.mock.calls).toEqual([['4 d', { block: 'center' }]]);
     expect(screen.getByText('4 lines of text')).toBeVisible();
   });
 
@@ -274,6 +274,26 @@ describe('the text of a note', () => {
     await waitFor(() => expect(marks()).toEqual(['3 third']));
   });
 
+  it('does not say that a note has no observations before it is read to its end', async () => {
+    const user = userEvent.setup();
+    open(
+      ({ lines }) =>
+        lines
+          ? new Promise(() => undefined)
+          : {
+              loc: { vault: VAULT, note: 'inbox.md', checksum: CHECKSUM, lines: [1, 1] },
+              text: 'Just a thought.\n',
+              truncated: true,
+              next: [2, 9],
+              lines: [],
+            },
+      { note: 'inbox.md' },
+    );
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+    expect(await text()).toBeVisible();
+    expect(screen.queryByText(/has no observation lines/)).toBeNull();
+  });
+
   it('does not call a note empty before it is read to its end', async () => {
     open(({ lines }) =>
       lines
@@ -291,10 +311,9 @@ describe('the text of a note', () => {
 
   it('opens a paragraph taller than the window at its start', async () => {
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(5000);
-    const into = vi.spyOn(Element.prototype, 'scrollIntoView');
     open(() => textRead(GARDEN), { at: '3.ab12cd34' });
     await text();
-    expect(into).toHaveBeenCalledWith({ block: 'start' });
+    expect(scrolled.mock.calls).toEqual([[`3 ${MATCH}`, { block: 'start' }]]);
   });
 
   it('says when one line alone is over the size limit', async () => {

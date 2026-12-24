@@ -1090,8 +1090,8 @@ says that instead.
 **The text of a note** (issue 637). A source has no observation lines, and a
 note may hold only paragraphs. The note column then shows the file as it is,
 read-only, with line numbers. A search result in a source opens with the
-matching line marked and in the middle of the window, and a sentence above the
-text names the line. If the note is no longer the version that was searched, no
+matching line marked and in the middle of the window, or at its start when it is
+taller than half the window, and a sentence above the text names the line. If the note is no longer the version that was searched, no
 line is marked and the page says so. The text does not follow `as_of`, and says
 that too. When the size limit shortens an answer without observations, the page
 reads on from the first line it does not hold whole. What stays left out (a
