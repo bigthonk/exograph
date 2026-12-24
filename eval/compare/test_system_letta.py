@@ -8,7 +8,8 @@ database does, and ranks by shared words where Letta ranks by embedding distance
 tests put a scripted model in place of the API, so they check the path from a Letta result to a
 scored row, and say nothing about how well Letta does.
 """
-import base64, contextlib, datetime, html, io, json, os, re, socket, subprocess, sys, tempfile, threading, unittest, urllib.parse, warnings
+import base64, contextlib, datetime, http.client, io, json, os, re, socket, ssl, subprocess, sys, tempfile, threading, traceback
+import unittest, urllib.error, urllib.parse, warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
@@ -40,7 +41,8 @@ class FakeLetta(ThreadingHTTPServer):
         self.fail_batch_after = None  # refuse passage batches after this many
         self.on_create = lambda: None  # called before an archive or agent is made
         self.redirect_to = None  # answer everything with a redirect
-        self.echo = None  # (path ending, status line or status, what to make of the Authorization header)
+        self.password = PASSWORD
+        self.hostile = None  # (method, path pattern, the raw answer to an Authorization header)
         self.url = "http://127.0.0.1:%d" % self.server_address[1]
         threading.Thread(target=self.serve_forever, args=(0.01,), daemon=True).start()
 
@@ -93,7 +95,7 @@ class FakeLetta(ThreadingHTTPServer):
         if m and method == "GET":
             if m.group(1) not in self.agents:
                 return 404, {"detail": "Agent with ID %s not found" % m.group(1)}
-            found = list(self.archives[self.agents[m.group(1)]["archive"]]["passages"])
+            found = list(self.archives.get(self.agents[m.group(1)]["archive"], {"passages": []})["passages"])
             if q("start_datetime"):
                 found = [p for p in found if p["created_at"] >= q("start_datetime")]
             if q("end_datetime"):
@@ -109,29 +111,28 @@ class FakeLetta(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    disable_nagle_algorithm = True  # or each answer waits for the client's delayed ACK
+
     def log_message(self, *a):
         pass
 
     def handle_any(self):
         url = urllib.parse.urlsplit(self.path)
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.server.hostile and self.command == self.server.hostile[0] and re.fullmatch(self.server.hostile[1], url.path):
+            self.wfile.write(self.server.hostile[2](self.headers.get("Authorization", "")))
+            self.close_connection = True
+            return
         with self.server.lock:
             self.server.seen.append((self.command, url.path))
             if url.path == "/v1/health/":
                 status, out = 200, {"version": self.server.version, "status": "ok"}
-            elif self.headers.get("Authorization") != "Bearer " + PASSWORD:
+            elif self.headers.get("Authorization") != "Bearer " + self.server.password:
                 status, out = 401, {"detail": "Unauthorized"}
             else:
                 status, out = self.server.answer(self.command, url.path, urllib.parse.parse_qs(url.query),
                                                  json.loads(raw) if raw else None)
             data = b"" if status == 204 else json.dumps(out).encode()
-        if self.server.echo and url.path.endswith(self.server.echo[0]):
-            status, told = self.server.echo[1], self.server.echo[2](self.headers.get("Authorization", ""))
-            if status is None:  # not an HTTP status line
-                self.wfile.write(("ERROR bad header " + told + "\r\n").encode())
-                self.close_connection = True
-                return
-            data = json.dumps(told).encode()
         self.send_response(302 if self.server.redirect_to else status)
         if self.server.redirect_to:
             self.send_header("Location", self.server.redirect_to + self.path)
@@ -422,6 +423,9 @@ class Isolation(Case):
         letta = self.open("ana")
         self.assertEqual(letta.tools(), [{"name": SCHEMA["name"], "description": SCHEMA["description"],
                                           "input_schema": SCHEMA["parameters"]}])
+        with mock.patch.dict(SCHEMA, name="other"), mock.patch.object(self.server, "answer", lambda *a: (
+                200, [{"name": "archival_memory_search", "json_schema": SCHEMA}])):
+            self.assertEqual([t["name"] for t in letta.tools()], ["archival_memory_search"])
         letta.call("archival_memory_search", {"query": "Tern"})
         for name in ("archival_memory_insert", "core_memory_append"):
             with self.assertRaisesRegex(ValueError, "no such tool"):
@@ -581,9 +585,7 @@ def reader(question, found):
     return max(hits)[1] if hits else NA
 
 
-class Scoring(Case):
-    """run.py over the fixture questions, from the Letta results to the stored, scored rows."""
-
+class Asking(Case):
     def rows(self, answerer, post=None, out=None):
         with mock.patch.object(agent, "_key", lambda: "none"), mock.patch.object(agent, "_post", post or scripted(answerer)), \
                 mock.patch.object(sys, "argv", ["run.py", self.dir, "letta"]), contextlib.redirect_stdout(out or io.StringIO()), \
@@ -592,6 +594,10 @@ class Scoring(Case):
             run.main()
         with open(os.path.join(self.dir, "results", "letta.json")) as f:
             return json.load(f)["rows"]
+
+
+class Scoring(Asking):
+    """run.py over the fixture questions, from the Letta results to the stored, scored rows."""
 
     def test_answers_read_from_the_results_score_exact(self):
         self.seed()
@@ -624,14 +630,14 @@ class Scoring(Case):
              "not on this machine", "letta.example"),
             (lambda: self.write(system_letta.STATE, json.dumps(dict(state, url="http://127.0.0.1:9"))),
              "no Letta server answers", "127.0.0.1:9"),
-            (lambda: os.rename(org, org + ".away"), "cannot read the run directory", self.dir),
+            (lambda: os.rename(org, org + ".away"), "cannot use the run directory", self.dir),
             (lambda: self.write(system_letta.STATE, json.dumps(dict(state, url="http://localhost:1/private path"))),
              "no Letta server answers", "private path"),
             (lambda: self.write(system_letta.STATE, json.dumps(dict(state, url=raw_server(b"ERROR /srv/raw.py\r\n")))),
-             "no Letta server answers", "/srv/raw.py"),
+             "no Letta server answers", None),
             (lambda: self.write(system_letta.STATE, json.dumps(dict(state, agents="/srv/odd"))),
              r"could not start \(AttributeError\)", None),
-            (body("/srv/secret/path.py"), "Letta answered HTTP 418", "/srv/secret"),
+            (body("/srv/secret/path.py"), "Letta answered HTTP 418", None),
         ]
 
         def raw_server(answer):  # speaks no HTTP
@@ -661,6 +667,7 @@ class Scoring(Case):
                     self.assertRegex(r["stop"], "^harness_error: .*" + reason)
                     self.assertNotIn(private or "/srv", json.dumps(r))
                 self.assertIn(private or "", err.getvalue())
+                self.assertNotIn("/srv", err.getvalue())  # the server's words are not for the terminal either
                 self.write(system_letta.STATE, json.dumps(state))
                 if os.path.exists(org + ".away"):
                     os.rename(org + ".away", org)
@@ -676,14 +683,6 @@ class Scoring(Case):
         self.assertTrue(broken and len(broken) < len(QUESTIONS))
         self.assertTrue(all(r["exact"] for r in rows if r["id"] not in broken))
 
-    def test_the_agent_sees_why_its_call_was_refused(self):
-        self.seed()
-        letta = self.open("ana")
-        with mock.patch.object(self.server, "answer", lambda *a: (422, {"detail": "bad start_datetime"})):
-            with self.assertRaisesRegex(LettaError, "HTTP 422.*bad start_datetime") as got:
-                letta.call("archival_memory_search", {"query": "Tern", "start_datetime": "soon"})
-        self.assertEqual(got.exception.status, 422)
-
     def test_a_malformed_password_file_never_reaches_a_result(self):
         self.seed()
         for raw in (b"secret-token\nsecond-line", b"secret-token\x00", "secret-tok\u00e9n".encode(), b"secret-\xff"):
@@ -695,105 +694,266 @@ class Scoring(Case):
                     rows = self.rows(reader, post)
                 self.assertEqual(post.call_count, 0)
                 self.assertNotIn("secret", json.dumps(rows) + err.getvalue())
+                with self.assertRaises(LettaError) as got, contextlib.redirect_stderr(io.StringIO()):
+                    self.open("ana")
+                self.assertNotIn("secret", carried(got.exception))
                 self.assertTrue(all("the Letta password file" in r["stop"] for r in rows))
 
-    def everywhere(self, post):
-        """All of a run's rows, and every text it left: standard output and error, requests, the file."""
-        out, err, sent = io.StringIO(), io.StringIO(), []
 
-        def spy(body, key):
-            sent.append(json.dumps(body))
-            return post(body, key)
-        with contextlib.redirect_stderr(err):
-            rows = self.rows(reader, spy, out)
-        with open(os.path.join(self.dir, "results", "letta.json")) as f:
-            texts = {"stdout": out.getvalue(), "stderr": err.getvalue(), "requests": "\n".join(sent), "file": f.read()}
-        return rows, sent, texts
 
-    def assert_no_password(self, texts):
+MARK = "marker7f3a"  # in everything a hostile server writes, beside the password
+
+
+def carried(e, seen=()):
+    """Every text an exception holds: its traceback as printed, and what it, its context and its cause
+    keep, shown or not."""
+    if e is None or e in seen:
+        return ""
+    return "\n".join(["".join(traceback.format_exception(type(e), e, e.__traceback__)), repr(e), repr(vars(e)), repr(e.args),
+                      repr(getattr(e, "object", "")), carried(e.__context__, (*seen, e)), carried(e.__cause__, (*seen, e))])
+
+
+def told(auth):
+    """What a hostile server says: its marker, and the header it was sent in plain, URL and Base64 form."""
+    return " ".join([MARK, auth, urllib.parse.quote(auth), base64.b64encode(auth.encode()).decode()])
+
+
+def reply(status, body=lambda said: json.dumps({"detail": said, said: said}), missing=0, location=lambda said: said, chunked=False):
+    """A raw answer with the server's words in the reason phrase, in headers and in the body, of which
+    `missing` bytes are promised and never sent."""
+    def raw(auth):
+        said = told(auth)
+        data = body(said).encode()
+        head = ["HTTP/1.1 %d %s" % (status, said), "Server: " + said, "WWW-Authenticate: Bearer realm=" + said, "X-Said: " + said]
+        if 300 <= status < 400:
+            head.append("Location: " + location(said))
+        if chunked:
+            head.append("Transfer-Encoding: chunked")
+            data = b"%x\r\n%s" % (len(data) + 5, data)
+        else:
+            head.append("Content-Length: %d" % (len(data) + missing))
+        return "\r\n".join(head + ["", ""]).encode() + data
+    return raw
+
+
+def listed(where, name):  # as FastAPI words a validation error
+    return [{"type": "x", "loc": [where, name], "msg": MARK, "input": MARK}]
+
+
+HOSTILE = {  # name: (the HTTP status an error must still give, the answer)
+    "422": (422, reply(422)),
+    "422, no body": (422, reply(422, lambda said: "")),
+    "422, one byte short": (422, reply(422, missing=1)),
+    "422, broken chunk": (422, reply(422, chunked=True)),
+    "422, unknown field": (422, reply(422, lambda said: json.dumps({"detail": listed("query", said) + listed("body", MARK)}))),
+    "400": (400, reply(400)),
+    "401": (401, reply(401)),
+    "401, one byte short": (401, reply(401, missing=1)),
+    "409": (409, reply(409)),
+    "500": (500, reply(500)),
+    "503, one byte short": (503, reply(503, missing=1)),
+    "302": (302, reply(302)),
+    "302, no address": (302, reply(302, location=lambda said: "http://[" + said)),
+    "307, other scheme": (307, reply(307, location=lambda said: "ftp://" + said.replace(" ", ""))),
+    "200, one byte short": (200, reply(200, missing=1)),
+    "200, not JSON": (200, reply(200, lambda said: said)),
+    "200, deep": (200, reply(200, lambda said: "[" * 100000 + json.dumps(said))),
+    "200, text": (None, reply(200, lambda said: json.dumps(said))),
+    "200, object": (None, reply(200, lambda said: json.dumps({k: said for k in ("id", "name", "version", "count", "results", said)}))),
+    "200, list": (None, reply(200, lambda said: json.dumps([said]))),
+    "200, objects": (None, reply(200, lambda said: json.dumps([{k: said for k in ("id", "name", "text", "embedding", said)}]))),
+    "not HTTP": (None, lambda auth: (told(auth) + "\r\n").encode()),
+    "no status": (None, lambda auth: ("HTTP/1.1 " + told(auth) + "\r\n\r\n").encode()),
+    "endless header": (None, lambda auth: ("HTTP/1.1 200 OK\r\nX: " + told(auth) * 9000 + "\r\n\r\n").encode()),
+    "nothing": (None, lambda auth: b""),
+}
+SEARCH = ("GET", "/v1/agents/[^/]+/archival-memory/search")
+STARTUP = [("GET", "/v1/health/"), ("GET", "/v1/tools/"), ("GET", "/v1/archives/")]
+
+
+class ServerText(Asking):
+    """A server may write the password, or anything else, wherever it can write. None of it may reach the
+    terminal, the scoring model, a traceback or a file of the run."""
+    PASSWORDS = ("q", "zq7", PASSWORD)
+
+    def setUp(self):
+        super().setUp()
+        self.write("questions.json", json.dumps({"questions": QUESTIONS[:1]}))
+        self.out, self.err, self.sent = io.StringIO(), io.StringIO(), []
+
+    def hostile(self, places, check, before=lambda: None):
+        """`check(password, status)` with the server hostile at each place, in each way, for each password.
+        `before` is called while it still behaves."""
+        for password in self.PASSWORDS:
+            self.server.password = password
+            self.write("password", password)
+            for place in places:
+                for name, (status, answer) in HOSTILE.items():
+                    with self.subTest(password=password, place=place, answer=name):
+                        self.out, self.err, self.sent = io.StringIO(), io.StringIO(), []
+                        before()
+                        self.server.hostile = (*place, answer)
+                        try:
+                            check(password, status)
+                        finally:
+                            self.server.hostile = None
+
+    def forget(self):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(os.path.join(self.dir, system_letta.STATE))
+
+    def assert_nothing_told(self, password, *errors):
+        texts = {"stdout": self.out.getvalue(), "stderr": self.err.getvalue(), "model requests": "\n".join(self.sent)}
+        texts.update(("error %d" % i, carried(e)) for i, e in enumerate(errors))
+        for folder, _, names in os.walk(self.dir):
+            for name in set(names) - {"password"}:
+                with open(os.path.join(folder, name)) as f:
+                    texts[name] = f.read()
+        auth = "Bearer " + password
         for where, text in texts.items():
-            for form in (PASSWORD, urllib.parse.quote(PASSWORD), base64.b64encode(PASSWORD.encode()).decode().rstrip("=")):
-                self.assertNotIn(form.lower(), text.lower(), where)
+            for form in (MARK, auth, urllib.parse.quote(auth), base64.b64encode(auth.encode()).decode().rstrip("=")):
+                self.assertFalse(form.lower() in text.lower(), "%r in %s: %s" % (form, where, text[:600]))
 
-    def test_a_password_echoed_at_startup_is_shown_nowhere(self):
-        self.seed()
-        long = lambda sent: {"detail": "x" * (system_letta.DETAIL_LIMIT - 41) + sent}
-        cases = [("/health/", None, lambda sent: sent, "bad header"),
-                 ("/tools/", 422, lambda sent: {"detail": "invalid header", "headers": sent}, "HTTP 422.*invalid header"),
-                 ("/archives/", 422, lambda sent: {"detail": sent.split()[1]}, "HTTP 422.*/v1/archives/"),
-                 ("/tools/", 422, long, "HTTP 422.*xxx"),  # the limit falls inside the password
-                 ("/health/", 200, lambda sent: {"version": sent}, "not Letta 0.16.8.*reports version")]
-        for path, status, told, says in cases:
-            with self.subTest(path=path, status=status, says=says):
-                self.server.echo = path, status, told
-                rows, sent, texts = self.everywhere(lambda body, key: self.fail("a model was called"))
-                self.assertEqual(sent, [])
-                self.assertTrue(all(r["stop"].startswith("harness_error") for r in rows))
-                self.assert_no_password(texts)
-                self.assertNotIn(PASSWORD[:4], texts["stderr"])
-                self.assertRegex(texts["stderr"], says)
-
-    def test_a_password_echoed_by_a_failed_search_is_shown_nowhere(self):
-        self.seed()
+    def ask(self):
+        """run.py's rows, with a model that repeats what the tool said."""
         search = scripted(lambda *a: NA)
 
-        def post(body, key):  # a model that repeats what the tool said
+        def post(body, key):
+            self.sent.append(json.dumps(body))
             r = search(body, key)
             if len(body["messages"]) > 1:
                 r["content"][0]["text"] = "ANSWER: " + json.dumps([body["messages"][-1]["content"][0]["content"]])
             return r
-        for told in (lambda sent: {"detail": "bad start_datetime", "headers": sent},
-                     lambda sent: {"detail": "bad start_datetime", "headers": urllib.parse.quote(sent)},
-                     lambda sent: {"detail": "bad start_datetime", "headers": base64.b64encode(sent.encode()).decode()}):
-            self.server.echo = "/archival-memory/search", 422, told
-            rows, sent, texts = self.everywhere(post)
-            self.assertEqual(len(sent), 2 * len(QUESTIONS))
-            self.assert_no_password(texts)
-            for r in rows:
-                self.assertRegex(r["text"], "HTTP 422.*bad start_datetime.*" + re.escape(system_letta.REMOVED))
-                self.assertTrue(r["calls"][0]["error"])
+        with contextlib.redirect_stderr(self.err):
+            return self.rows(None, post, self.out)
+
+    def seeder(self, *more):
+        """What the seeder ended with, None if it went through."""
+        try:
+            with contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(self.err):
+                seed_letta.main([self.dir, "--password-file", self.pw] + list(more))
+        except BaseException as e:
+            return e
+
+    def plant(self):
+        self.assertIsNone(self.seeder("--url", self.server.url, "--embedding-url", EMBED))
+
+    def test_nothing_a_server_writes_at_startup_is_passed_on(self):
+        def check(password, status):
+            row, = self.ask()
+            with self.assertRaises(LettaError) as got, contextlib.redirect_stderr(self.err):
+                self.open("ana")
+            self.assertEqual(self.sent, [])
+            self.assertRegex(row["stop"], "^harness_error: .*" + ("HTTP %d" % status if status else ""))
+            self.assertEqual(got.exception.status, status)
+            self.assert_nothing_told(password, got.exception)
+        self.plant()
+        self.hostile(STARTUP, check)
+
+    def test_nothing_a_server_writes_in_a_failed_search_is_passed_on(self):
+        def check(password, status):
+            row, = self.ask()
             with self.assertRaises(LettaError) as got:
                 self.open("ana").call("archival_memory_search", {"query": "Tern"})
-            self.assertEqual(got.exception.status, 422)
+            self.assertEqual(len(self.sent), 2)
+            self.assertTrue(row["calls"][0]["error"])
+            self.assertRegex(row["text"], "error: .*" + ("HTTP %d" % status if status else "Letta"))
+            self.assertEqual(got.exception.status, status)
+            self.assert_nothing_told(password, got.exception)
+        self.plant()
+        self.hostile([SEARCH], check)
 
-    def test_the_seeder_does_not_show_an_echoed_password(self):
-        self.server.echo = "/tools/", 422, lambda sent: {"detail": "invalid header " + sent}
-        with self.assertRaisesRegex(SystemExit, "HTTP 422.*invalid header") as got:
-            self.seed()
-        self.assertNotIn(PASSWORD, str(got.exception))
+    def test_nothing_a_server_writes_during_a_seeding_is_passed_on(self):
+        def check(password, status):
+            e = self.seeder("--url", self.server.url, "--embedding-url", EMBED)
+            self.assertIsInstance(e, SystemExit)
+            self.assertRegex(str(e), "^seed_letta: .*" + ("HTTP %d" % status if status else ""))
+            self.assert_nothing_told(password, e)
+        self.hostile(STARTUP[:2] + [("POST", "/v1/archives/"), ("POST", "/v1/archives/[^/]+/passages/batch"), ("POST", "/v1/agents/"),
+                                    ("PATCH", "/v1/agents/.*"), SEARCH], check, self.forget)
 
-    def test_every_spelling_of_the_password_is_removed(self):
-        password = 'Zq "7&<\\/%+\'~k'
-        with open(self.pw, "w") as f:
-            f.write(password)
-        with mock.patch.object(system_letta, "_secrets", set()):
-            for _ in range(2):  # run.py makes one for each question
-                system_letta.Client("http://127.0.0.1:9", self.pw)
-            self.assertEqual(len(system_letta._secrets), 1)
-            b64 = lambda text: base64.b64encode(text.encode()).decode()
-            as_json = lambda text: json.dumps(text)[1:-1]
-            spellings = {
-                "plain": password, "upper case": password.upper(), "json": as_json(password),
-                "json in json": as_json(as_json(password)), "json, slashes too": as_json(password).replace("/", "\\/"),
-                "all \\u": "".join("\\u%04X" % ord(c) for c in password), "all \\x": "".join("\\x%02x" % ord(c) for c in password),
-                "url": urllib.parse.quote(password, safe=""), "form": urllib.parse.quote_plus(password),
-                "url twice": urllib.parse.quote(urllib.parse.quote(password, safe=""), safe=""),
-                "all %": "".join("%%%02x" % ord(c) for c in password), "html": html.escape(password),
-                "html, named": html.escape(password).replace("&#x27;", "&apos;"),
-                "html twice": html.escape(html.escape(password)), "all &#": "".join("&#%d;" % ord(c) for c in password),
-                "python": repr(password)[1:-1], "hex": password.encode().hex(),
-            }
-            for name, text in spellings.items():
-                with self.subTest(name):
-                    e = LettaError("said (%s)" % text, "it was <%s>, sorry" % text, 422)
-                    self.assertEqual((e.full(), e.status), ("said ({0}): it was <{0}>, sorry".format(system_letta.REMOVED), 422))
-            for before in ("", "a", "ab", "Bearer ", "user:"):
-                for code in (b64(before + password + "!!"), base64.urlsafe_b64encode((before + password).encode()).decode()):
-                    with self.subTest(before=before, code=code):
-                        left = str(LettaError(code))
-                        self.assertIn(system_letta.REMOVED, left)
-                        self.assertLess(len(left) - len(system_letta.REMOVED), len(b64(before)) + 8)
-            self.assertEqual(str(LettaError("nothing of the kind")), "nothing of the kind")
+    def test_nothing_a_server_writes_during_a_reset_is_passed_on(self):
+        def check(password, status):
+            e = self.seeder("--reset")
+            if status:
+                self.assertRegex(str(e), "^seed_letta: .*HTTP %d" % status)
+            self.assert_nothing_told(password, *[e] if e else [])
+
+        def seeded():  # again only if the last reset deleted something
+            kept = os.path.exists(os.path.join(self.dir, system_letta.STATE)) and self.state()["agents"].values()
+            if not kept or not all(x["agent_id"] in self.server.agents and x["archive_id"] in self.server.archives for x in kept):
+                self.forget()
+                self.plant()
+
+        def without_ids():  # as if stopped before an id was recorded: found by name
+            seeded()
+            self.write(system_letta.STATE, json.dumps(dict(self.state(), agents={})))
+        self.hostile(STARTUP[:2] + [(m, "/v1/%s/[^/]+" % kind) for m in ("GET", "DELETE") for kind in ("agents", "archives")],
+                     check, seeded)
+        self.hostile([("GET", "/v1/agents/"), ("GET", "/v1/archives/")], check, without_ids)
+
+    def test_the_seeder_as_a_program_shows_nothing_either(self):
+        self.server.password = "zq7"
+        self.write("password", "zq7")
+        for name in ("422, one byte short", "401, one byte short", "not HTTP", "302, no address", "200, object"):
+            with self.subTest(name):
+                self.server.hostile = ("GET", "/v1/(health|tools)/", HOSTILE[name][1])
+                done = subprocess.run([sys.executable, "-B", seed_letta.__file__, self.dir, "--url", self.server.url,
+                                       "--password-file", self.pw], capture_output=True, text=True)
+                self.assertEqual(done.returncode, 1)
+                self.out, self.err = io.StringIO(done.stdout), io.StringIO(done.stderr)
+                self.assertRegex(done.stderr, "^seed_letta: .*\n$")
+                self.assert_nothing_told("zq7")
+
+    def test_the_text_of_a_socket_or_protocol_error_is_not_passed_on(self):
+        self.plant()
+        letta = self.open("ana")
+        for error, kind in ((socket.timeout(MARK), "no answer in time"), (ConnectionRefusedError(111, MARK), "connection refused"),
+                            (socket.gaierror(-2, MARK), "unknown host name"), (ConnectionResetError(104, MARK), "connection lost"),
+                            (ssl.SSLError(1, MARK), "connection failed"), (OSError(5, MARK), "connection failed"),
+                            (http.client.BadStatusLine(MARK), "the answer is not HTTP"),
+                            (http.client.InvalidURL(MARK), "not a usable address"), (ValueError(MARK), "not a usable address"),
+                            (RuntimeError(MARK), "RuntimeError"), (MARK, "connection failed")):
+            for raised in [urllib.error.URLError(error)] + ([error] if isinstance(error, Exception) else []):
+                with self.subTest(error=repr(raised)), mock.patch.object(system_letta.OPENER, "open", side_effect=raised):
+                    with self.assertRaisesRegex(LettaError, r"no Letta server answers the search \(%s" % re.escape(kind)) as got:
+                        letta.call("archival_memory_search", {"query": "Tern"})
+                    self.assert_nothing_told(PASSWORD, got.exception)
+                    self.assert_nothing_told(PASSWORD, self.seeder("--reset"))
+
+    def test_the_text_of_a_file_that_is_not_as_expected_is_not_passed_on(self):
+        self.plant()
+        for text in (MARK, '{"%s' % MARK, json.dumps(MARK), json.dumps({"complete": True, "url": 7})):
+            with self.subTest(text):
+                path = self.write(system_letta.STATE, text)
+                with self.assertRaisesRegex(LettaError, "could not start") as got:
+                    self.open("ana")
+                errors = [got.exception, self.seeder("--reset")]
+                os.remove(path)
+                org = self.write("org.json", text)
+                errors.append(self.seeder("--url", self.server.url, "--embedding-url", EMBED))
+                os.remove(org)
+                for e in errors[1:]:
+                    self.assertRegex(str(e), r"^seed_letta: stopped by an unexpected failure \(\w+\)$")
+                self.assert_nothing_told(PASSWORD, *errors)
+
+    def test_a_refused_call_names_our_own_arguments_and_no_others(self):
+        self.plant()
+        letta = self.open("ana")
+        args = {"query": "Tern", "start_datetime": "soon", "top_k": 3}
+        as_python = lambda errors: repr([dict(e, loc=tuple(e["loc"])) for e in errors])  # how 0.16.8 sends them
+        for errors, says in ((listed("query", "start_datetime"), "not valid: start_datetime"),
+                             (listed("query", "top_k") + listed("query", "start_datetime"), "not valid: top_k, start_datetime"),
+                             (listed("query", "query"), "not valid: query"),
+                             (listed("query", "end_datetime"), "the request is not valid"),  # not sent
+                             (listed("path", "query") + listed("query", MARK), "the request is not valid")):
+            for detail in (as_python(errors), errors):
+                with self.subTest(detail=detail), mock.patch.object(self.server, "answer", lambda *a: (422, {"detail": detail})):
+                    with self.assertRaises(LettaError) as got:
+                        letta.call("archival_memory_search", args)
+                    self.assertEqual(str(got.exception), "Letta answered HTTP 422 to the search; " + says)
+                    self.assertEqual(got.exception.status, 422)
+                    self.assert_nothing_told(PASSWORD, got.exception)
 
 
 if __name__ == "__main__":

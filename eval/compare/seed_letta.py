@@ -43,7 +43,7 @@ import argparse, concurrent.futures, json, os, sys, threading, time, urllib.pars
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import reach
-from system_letta import STATE, VERSION, Client, LettaError, chain_of, local_only, reach_key, read_org
+from system_letta import STATE, VERSION, Client, LettaError, chain_of, id_of, in_our_words, local_only, reach_key, read_org
 
 BATCH = 100
 WORKERS = 4  # agents built at once; one server gains little from more
@@ -95,21 +95,23 @@ def object_name(state, key):
 def build(client, name, mine, embedding, record):
     """One archive holding `mine`, and the one agent that searches it. `record` keeps each id as
     soon as it is known, for --reset."""
-    archive = client.request("POST", "/v1/archives/", {"name": name, "embedding_config": embedding})["id"]
+    archive = id_of(client.request("the creation of an archive", "POST", "/v1/archives/",
+                                   {"name": name, "embedding_config": embedding}), "archive")
     record(archive_id=archive)
     for i in range(0, len(mine), BATCH):
         part = mine[i:i + BATCH]
-        made = client.request("POST", "/v1/archives/%s/passages/batch" % archive, {"passages": part})
-        if sorted(p["text"] for p in made) != sorted(p["text"] for p in part) or not all(p.get("embedding") for p in made):
+        made = client.request("the storing of passages", "POST", "/v1/archives/%s/passages/batch" % archive, {"passages": part})
+        stored = [p for p in made if isinstance(p, dict) and p.get("embedding")] if isinstance(made, list) else []
+        if sorted(str(p.get("text")) for p in stored) != sorted(p["text"] for p in part) or len(stored) != len(made):
             raise LettaError("Letta did not store and embed every passage of %s" % name)
-    agent = client.request("POST", "/v1/agents/", {
+    agent = id_of(client.request("the creation of an agent", "POST", "/v1/agents/", {
         "name": name, "llm_config": NO_MODEL, "embedding_config": embedding, "include_base_tools": False,
-        "memory_blocks": [], "initial_message_sequence": [], "timezone": "UTC"})["id"]
+        "memory_blocks": [], "initial_message_sequence": [], "timezone": "UTC"}), "agent")
     record(agent_id=agent)
-    client.request("PATCH", "/v1/agents/%s/archives/attach/%s" % (agent, archive))
-    found = client.request("GET", "/v1/agents/%s/archival-memory/search" % agent,
-                           query={"query": mine[0]["text"] if mine else "anything", "top_k": 1})["count"]
-    if found != min(1, len(mine)):
+    client.request("the attaching of an archive", "PATCH", "/v1/agents/%s/archives/attach/%s" % (agent, archive))
+    found = client.request("the test search", "GET", "/v1/agents/%s/archival-memory/search" % agent,
+                           query={"query": mine[0]["text"] if mine else "anything", "top_k": 1})
+    if not isinstance(found, dict) or found.get("count") != min(1, len(mine)):
         raise LettaError("the agent %s does not find what was stored for it" % name)
     record(passages=len(mine))
 
@@ -133,7 +135,7 @@ def seed(run_dir, client, embedding):
     try:
         os.link(whole, path)  # never half written, and of two seedings started together one stops here
     except FileExistsError:
-        raise LettaError("another seeding of this run directory has just started")
+        raise LettaError("another seeding of this run directory has just started") from None
     finally:
         os.remove(whole)
     everything, t0 = passages(model), time.time()
@@ -171,17 +173,19 @@ def reset(run_dir, client, state):
 
             def here():
                 if field not in entry:  # not recorded, so found by its name
-                    return [x["id"] for x in client.request("GET", "/v1/%s/" % kind, query={"name": name})
-                            if x["name"] == name]
+                    listed = client.request("the lookup by name", "GET", "/v1/%s/" % kind, query={"name": name})
+                    if not isinstance(listed, list) or not all(isinstance(x, dict) for x in listed):
+                        raise LettaError("Letta did not list its %s" % kind)
+                    return [id_of(x, kind[:-1]) for x in listed if x.get("name") == name]
                 try:
-                    return [client.request("GET", "/v1/%s/%s" % (kind, entry[field]))["id"]]
+                    return [id_of(client.request("the lookup by id", "GET", "/v1/%s/%s" % (kind, entry[field])), kind[:-1])]
                 except LettaError as e:
                     if e.status != 404:
                         raise
                     return []
 
             for ident in here():
-                client.request("DELETE", "/v1/%s/%s" % (kind, ident))
+                client.request("the deletion", "DELETE", "/v1/%s/%s" % (kind, ident))
                 deleted += 1
             if here():
                 raise LettaError("Letta still has %s %s after deleting it" % (kind, name))
@@ -200,28 +204,35 @@ def main(argv=None):
     ap.add_argument("--allow-host", action="append", default=[], metavar="HOST")
     ap.add_argument("--reset", action="store_true", help="delete what this run directory's seeding created")
     a = ap.parse_args(argv)
-    run_dir = os.path.abspath(a.run_dir)
+    failure = None
     try:
-        if a.reset:
-            path = os.path.join(run_dir, STATE)
-            if not os.path.exists(path):
-                print("nothing to reset: no %s in the run directory" % STATE)
-                return
-            with open(path) as f:
-                state = json.load(f)
-            local_only(state["url"], "the seeded Letta server", a.allow_host)
-            n = reset(run_dir, Client(state["url"], a.password_file), state)  # the server that was seeded
-            print("deleted %d agents and archives of run %s" % (n, state["run_id"]))
+        run(a)
+    except Exception as e:
+        failure = in_our_words(e, "stopped by an unexpected failure")
+    if failure:  # raised here, so that no traceback carries what was caught
+        raise SystemExit("seed_letta: " + failure.full()) from None
+
+
+def run(a):
+    run_dir = os.path.abspath(a.run_dir)
+    if a.reset:
+        path = os.path.join(run_dir, STATE)
+        if not os.path.exists(path):
+            print("nothing to reset: no %s in the run directory" % STATE)
             return
-        local_only(a.url, "the Letta server", a.allow_host)
-        local_only(a.embedding_url, "the embedding endpoint", a.allow_host)
-        embedding = {"embedding_endpoint_type": "openai", "embedding_endpoint": a.embedding_url,
-                     "embedding_model": a.embedding_model, "embedding_dim": a.embedding_dim}
-        state = seed(run_dir, Client(a.url, a.password_file), embedding)
-        print(json.dumps({"run_id": state["run_id"], "agents": len(state["agents"]), "seconds": state["seconds"],
-                          "passages": sum(x["passages"] for x in state["agents"].values())}))
-    except LettaError as e:
-        raise SystemExit("seed_letta: " + e.full())
+        with open(path) as f:
+            state = json.load(f)
+        local_only(state["url"], "the seeded Letta server", a.allow_host)
+        n = reset(run_dir, Client(state["url"], a.password_file), state)  # the server that was seeded
+        print("deleted %d agents and archives of run %s" % (n, state["run_id"]))
+        return
+    local_only(a.url, "the Letta server", a.allow_host)
+    local_only(a.embedding_url, "the embedding endpoint", a.allow_host)
+    embedding = {"embedding_endpoint_type": "openai", "embedding_endpoint": a.embedding_url,
+                 "embedding_model": a.embedding_model, "embedding_dim": a.embedding_dim}
+    state = seed(run_dir, Client(a.url, a.password_file), embedding)
+    print(json.dumps({"run_id": state["run_id"], "agents": len(state["agents"]), "seconds": state["seconds"],
+                      "passages": sum(x["passages"] for x in state["agents"].values())}))
 
 
 if __name__ == "__main__":

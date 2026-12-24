@@ -114,8 +114,14 @@ The second command spends money on the scoring model and needs approval first. T
   password, `org.json` and that the asker's agent still holds its own archive. If one is wrong,
   `run.py` calls no model for that question, records it as a `harness_error` with the reason,
   scored 0, and goes on. **Such a row is not a score of Letta.** Ask one question first, and look
-  for `harness_error` in the `stop` fields before using a result. Addresses and the server's own
-  words go to standard error only, because result files get committed.
+  for `harness_error` in the `stop` fields before using a result. Addresses and paths go to
+  standard error only, because result files get committed.
+- **What an error says.** The agent sees the kind of refusal and not the server's words: which
+  request failed, the HTTP status, the kind of failure and, for a validation error, which of its
+  own arguments were not valid. A server can repeat the password in anything it writes, so the
+  adapter and the seeder show none of an error's text anywhere, the terminal included. For the
+  server's own account, read its log. This gives the agent less help than Letta's own error text
+  would, which can count against Letta when a call is malformed.
 - **No hosted services by accident.** Letta's own free embedding model, `letta/letta-free`, runs
   on Letta's servers. The seeder accepts only a server and an embedding endpoint on this machine,
   unless another host is named with `--allow-host`. The adapter holds the recorded server to the
