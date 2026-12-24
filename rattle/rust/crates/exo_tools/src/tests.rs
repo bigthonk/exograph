@@ -633,6 +633,15 @@ fn the_stamp_sees_entries_below_a_linked_kind_directory() {
     assert_eq!(report.vault.skipped_unreadable, 1);
     std::fs::remove_file(&people).unwrap();
     symlink(&new, &people).unwrap();
+    // An identical empty vault under another parent has a different identity.
+    let copy = root.dir.join("copy");
+    std::fs::create_dir_all(copy.join("alex")).unwrap();
+    let before = crate::notes::vault_stamp(&root.dir);
+    std::fs::remove_file(&people).unwrap();
+    symlink(&copy, &people).unwrap();
+    assert_ne!(before, crate::notes::vault_stamp(&root.dir));
+    std::fs::remove_file(&people).unwrap();
+    symlink(&new, &people).unwrap();
     let mut tools = Tools::new();
     for expected in [0, 1] {
         if expected == 1 {

@@ -7,7 +7,7 @@
 //! the index is another one, it builds the index again in memory from the files as they
 //! are, and never writes it.
 
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use exo_config::Config;
@@ -26,7 +26,7 @@ const STAMP_MAX_ENTRIES: usize = 4_000_000;
 /// A partial listing cannot tell whether the number of skipped entries changed.
 const INCOMPLETE: &str = "incomplete\n";
 
-/// One line per entry under `<root>/vaults`, including the write log. Even an
+/// Entries under `<root>/vaults`, including the write log. Even an
 /// empty folder or a link can change the counts. Hex keeps each name on one line
 /// and distinguishes invalid UTF-8 from a literal replacement character.
 pub fn vault_stamp(root_dir: &Path) -> String {
@@ -40,11 +40,27 @@ pub fn vault_stamp(root_dir: &Path) -> String {
     }
     let org = base.join("org");
     if is_plain_dir(&org) {
-        lines.push(String::from("dir org"));
         stack.push((org, String::from("org"), 1));
     }
     let mut listed = 0usize;
     while let Some((dir, rel, depth)) = stack.pop() {
+        // A linked parent can be retargeted to a tree with identical names
+        // and file times. A directory change time can also reveal an entry
+        // added and removed between the stamp and the next check.
+        let info = if depth == 1 && rel != "org" {
+            std::fs::metadata(&dir)
+        } else {
+            std::fs::symlink_metadata(&dir)
+        };
+        if let Ok(meta) = info {
+            lines.push(format!(
+                "dir/{rel} {}:{}:{}:{}",
+                meta.dev(),
+                meta.ino(),
+                meta.ctime(),
+                meta.ctime_nsec()
+            ));
+        }
         let entries = match read_dir_entered(&dir) {
             Ok(entries) => entries,
             Err(_) => {
@@ -73,7 +89,6 @@ pub fn vault_stamp(root_dir: &Path) -> String {
                 }
             };
             if kind.is_dir() {
-                lines.push(format!("dir {child}"));
                 if depth >= STAMP_MAX_DEPTH {
                     return String::from(INCOMPLETE);
                 }
@@ -101,7 +116,7 @@ pub fn vault_stamp(root_dir: &Path) -> String {
                 },
                 Err(_) => 0,
             };
-            let mode = meta.permissions().mode();
+            let mode = meta.mode();
             lines.push(format!("{} {} {tag} {mode} {child}", meta.len(), modified));
         }
     }
