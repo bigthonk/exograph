@@ -1,0 +1,44 @@
+main nav {
+  margin-top: 1rem;
+}
+
+main nav a {
+  text-decoration: underline;
+}
+
+h1, h2 {
+  scroll-margin-top: 2rem;
+  text-wrap: balance;
+}
+
+:is(h1, h2) a {
+  text-decoration: none;
+}
+
+:is(h1, h2) a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+
+.letter p a {
+  margin-right: 0;
+}
+
+caption {
+  text-align: left;
+}
+
+th, td {
+  border-block: 1px solid var(--line);
+  padding-block: .6rem;
+}
+
+th {
+  font-weight: 400;
+}
+
+td {
+  text-align: right;
+  white-space: nowrap;
+  padding-inline-start: 1rem;
+  font-variant-numeric: tabular-nums;
+}

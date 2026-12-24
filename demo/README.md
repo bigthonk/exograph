@@ -2,17 +2,18 @@
 
 ## Try a handoff without installing
 
-Open `site/demo/index.html`, in the `site` folder beside this one, from a copy of this
-repository ([how](../README.md#try-a-handoff-without-installing),
-[about the page](../site/demo/README.md)). It needs nothing installed: no Exograph, no
-server and no build, and the page uses no network. It replays the
-[versioned sample](memory/replay-v1.json) of the story below, with simulated clients.
+Try the [simulated replay](https://exograph.ai/demo/) or explore the
+[decision stories](https://exograph.ai/scenarios/). The replay uses the
+[versioned sample](memory/replay-v1.json) below and calls no model. You can also
+[open it offline](../README.md#try-a-handoff-without-installing).
+[About the page](../site/demo/README.md).
 
 ## Try a handoff offline
 
-With an installed build that lists `demo` in `exograph --help`, run either
-command from any directory. The original build needs Git on your path.
-The rewrite initializes the temporary vault itself.
+**Source build only.** Release 0.1.0 does not include `exograph demo`.
+If `exograph --help` lists `demo`, run either command from any directory.
+The original build needs Git on your path. The rewrite initializes the
+temporary vault itself.
 
 ```sh
 exograph demo                 # Switch from Scout to Relay
@@ -45,8 +46,9 @@ answer to `events` to inspect each claim and its evidence. See the
 
 ## Larkspur, one week
 
-Larkspur is an invented company: three people (Dario, Amara, Elif), two personal
-assistants and a triage bot, working on a project called Heron, built on the public
+This separate tour runs Exograph locally. At the fictional company Larkspur,
+three people (Dario, Amara, Elif), two personal assistants and a triage bot
+work on a project called Heron, built on the public
 `spf13/cobra` and `spf13/pflag` repositories. The demo asks the same questions of a plain
 folder of notes in git and of Exograph. Who may see Amara's private estimate? Who moved
 Heron's launch date, from what source, and what had it read first? Which lines did a
