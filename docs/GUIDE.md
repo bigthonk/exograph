@@ -299,10 +299,16 @@ exograph sync --root myroot --no-fetch
 The lines have no author, the server never writes under `sources/`, and a new line can
 cite a file by title as its source (`"sources": [{"title": "Kestrel plan"}]`). Other
 file types, and directories whose names start with a dot, are not indexed. A folder
-copied anywhere else in a vault falls under the hand-edit rules above. Copy the
-folder rather than linking a vault to it: a vault directory that is a symbolic link is
-refused. If the vault did not exist, run `git init` in it: the server does that only
-for a vault it creates.
+copied anywhere else in a vault falls under the hand-edit rules above.
+
+Exograph refuses a vault directory that is itself a symbolic link. Inside a vault,
+it does not follow symbolic links to files or folders. To bring in linked notes,
+copy the actual files or folders into `sources/`. In the [rewrite](RATTLE.md),
+Status counts each symbolic link it encounters once under **Left out**, even if
+the link is broken or points to something other than a note.
+
+If the vault did not exist, run `git init` in it: the server does that only for a vault
+it creates.
 
 ## The eight tools
 
