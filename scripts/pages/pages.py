@@ -12,6 +12,7 @@ docs/launch/pages.md says how .github/workflows/pages.yml uses it.
 
 import argparse
 import functools
+import http.client
 import http.server
 import pathlib
 import subprocess
@@ -52,8 +53,6 @@ REDIRECTS = {
     "https://www.exograph.ai/demo/": BASE + "demo/",
     "https://bigthonk.github.io/exograph/": BASE,
 }
-# Files of site/ that must not be reachable.
-ABSENT = ("README.md", "demo/README.md", "demo/replay.test.mjs", "social/card.svg")
 
 
 class Failure(Exception):
@@ -81,6 +80,15 @@ def left_out(path):
     )
 
 
+def entries(repo, commit):
+    """(name under site/, mode, blob) of every file of a commit's site/."""
+    listing = git(repo, "ls-tree", "-r", "-z", "--full-tree", commit, "--", "site/")
+    for entry in listing.decode().split("\0")[:-1]:
+        about, path = entry.split("\t", 1)
+        mode, _, blob = about.split(" ")
+        yield path.removeprefix("site/"), mode, blob
+
+
 def export(repo, revision, out):
     """Write the public files of `revision`'s site/ to `out`; return (commit, problems).
 
@@ -93,11 +101,8 @@ def export(repo, revision, out):
         raise Failure(f"{out} is not an empty folder")
     out.mkdir(parents=True, exist_ok=True)
     problems = []
-    listing = git(repo, "ls-tree", "-r", "-z", "--full-tree", commit, "--", "site/")
-    for entry in listing.decode().split("\0")[:-1]:
-        about, path = entry.split("\t", 1)
-        mode, _, blob = about.split(" ")
-        name = path.removeprefix("site/")
+    for name, mode, blob in entries(repo, commit):
+        path = f"site/{name}"
         if left_out(name):
             continue
         if mode not in ("100644", "100755"):
@@ -194,7 +199,7 @@ def fetch(url):
     except urllib.error.HTTPError as error:
         with error:
             return error.code, error.geturl(), "", b""
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         return 0, url, "", str(error).encode()
 
 
@@ -202,8 +207,11 @@ def said(status, body):
     return f"answered {status}" if status else f"gave no answer ({body.decode(errors='replace')})"
 
 
-def look(folder, base, live):
-    """Fetch every address of the export under `base`; return what is wrong."""
+def look(folder, base, live, absent=()):
+    """Fetch every address of the export under `base`; return what is wrong.
+
+    `absent` names the files that must not be there.
+    """
     folder = pathlib.Path(folder)
     names = files(folder)
     problems = []
@@ -229,21 +237,22 @@ def look(folder, base, live):
             expect(route, route, content, kind)
             if route != base:
                 expect(route.removesuffix("/"), route, content, kind)
-    for name in ABSENT:
-        status, _, _, body = fetch(base + name)
-        if name not in names and status != 404:
-            problems.append(f"{base}{name}: {said(status, body)}, expected 404")
+    for name in absent:
+        url = base + urllib.parse.quote(name)
+        status, _, _, body = fetch(url)
+        if status != 404:
+            problems.append(f"{url}: {said(status, body)}, expected 404")
     if live:
         for url, end in REDIRECTS.items():
             expect(url, end)
     return problems
 
 
-def check_live(folder, wait, pause=15):
+def check_live(folder, wait, absent=(), pause=15):
     """Look until all is right or `wait` seconds are over: caches may keep files a while."""
     until = time.monotonic() + wait
     while True:
-        problems = look(folder, BASE, live=True)
+        problems = look(folder, BASE, live=True, absent=absent)
         if not problems or time.monotonic() >= until:
             return problems
         print(f"{len(problems)} not right yet, first: {problems[0]}", flush=True)
@@ -255,19 +264,27 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def check_local(folder):
+def check_local(folder, absent=()):
     handler = functools.partial(Quiet, directory=str(folder))
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            return look(folder, f"http://127.0.0.1:{server.server_port}/", live=False)
+            return look(folder, f"http://127.0.0.1:{server.server_port}/", live=False, absent=absent)
         finally:
             server.shutdown()
 
 
-def compare(folder, base=BASE):
+def compare(repo, folder, base=BASE):
     """Lines that say how the export differs from what `base` serves now."""
     lines = []
+    status, _, _, body = fetch(base + REVISION)
+    try:
+        if status != 200:
+            raise Failure(f"{base}{REVISION} {said(status, body)}")
+        public = {name for name, _, _ in entries(repo, body.decode().strip()) if not left_out(name)}
+        lines += [f"removed  {name}" for name in sorted(public.difference(files(folder)))]
+    except (Failure, ValueError) as error:
+        lines.append(f"unknown  which files would be removed ({error})")
     for name in files(folder):
         status, _, _, body = fetch(base + urllib.parse.quote(name))
         if status == 404:
@@ -303,12 +320,17 @@ def main(argv=None):
             commit, problems = export(".", args.revision, args.dir)
             good = f"exported {len(files(args.dir))} files of {commit} to {args.dir}"
         else:
-            if not (pathlib.Path(args.dir) / REVISION).is_file():
+            revision = pathlib.Path(args.dir) / REVISION
+            if not revision.is_file():
                 raise Failure(f"{args.dir} is not an export (it has no {REVISION})")
             if args.command == "compare":
-                print("\n".join(compare(args.dir)))
+                print("\n".join(compare(".", args.dir)))
                 return 0
-            problems = check_live(args.dir, args.wait) if args.live else check_local(args.dir)
+            absent = [name for name, _, _ in entries(".", revision.read_text().strip()) if left_out(name)]
+            if args.live:
+                problems = check_live(args.dir, args.wait, absent)
+            else:
+                problems = check_local(args.dir, absent)
             good = f"{BASE if args.live else 'a local server'} serves the {len(files(args.dir))} exported files"
     except (Failure, OSError) as error:
         print(f"pages.py: {error}", file=sys.stderr)

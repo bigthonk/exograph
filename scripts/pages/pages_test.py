@@ -211,7 +211,7 @@ class Served(Repository):
     def test_a_published_source_file_fails(self):
         out, base = self.copy()
         (out / "README.md").write_text("source")
-        self.assertEqual(pages.look(self.out, base, live=False),
+        self.assertEqual(pages.look(self.out, base, live=False, absent=["README.md", "demo/README.md"]),
                          [f"{base}README.md: answered 200, expected 404"])
 
     def test_a_page_served_as_another_kind_fails(self):
@@ -221,10 +221,20 @@ class Served(Repository):
         self.assertIn(f"{base}demo/: served as text/plain, expected text/html", problems)
 
     def test_no_answer_fails(self):
-        with mock.patch.object(pages, "ABSENT", ()):
-            problems = pages.look(self.out, "http://127.0.0.1:1/", live=False)
-        self.assertGreaterEqual(len(problems), len(pages.files(self.out)))
+        problems = pages.look(self.out, "http://127.0.0.1:1/", live=False, absent=["README.md"])
+        self.assertGreater(len(problems), len(pages.files(self.out)))
         self.assertTrue(all("gave no answer" in problem for problem in problems), problems)
+        self.assertIn("README.md", problems[-1])
+
+    def test_an_answer_cut_short_fails(self):
+        def cut(handler):
+            handler.send_response(200)
+            handler.send_header("Content-Length", "100")
+            handler.end_headers()
+            handler.wfile.write(b"part")
+        with mock.patch.object(pages.Quiet, "do_GET", cut):
+            problems = pages.look(self.out, self.serve(self.out), live=False)
+        self.assertTrue(problems and all("gave no answer" in problem for problem in problems), problems)
 
     def test_the_live_check_follows_the_redirects(self):
         _, base = self.other({"style.css": SITE["style.css"] + " "})
@@ -243,15 +253,30 @@ class Served(Repository):
             self.assertEqual(pages.check_live(self.out, wait=60, pause=0), [])
         self.assertEqual(answers, [])
         with mock.patch.object(pages, "look", return_value=["old"]) as look:
-            self.assertEqual(pages.check_live(self.out, wait=0), ["old"])
-        look.assert_called_once_with(self.out, "https://exograph.ai/", live=True)
+            self.assertEqual(pages.check_live(self.out, wait=0, absent=["README.md"]), ["old"])
+        look.assert_called_once_with(self.out, "https://exograph.ai/", live=True, absent=["README.md"])
 
     def test_compare_names_what_changes(self):
-        out, base = self.other({"style.css": "older"})
-        (out / "favicon.svg").unlink()
-        lines = pages.compare(self.out, base)
-        self.assertEqual([line for line in lines if not line.startswith("same ")],
-                         ["new      favicon.svg", "changed  revision.txt", "changed  style.css"])
+        """The live site is an older commit: one file differs, one is new, one goes away."""
+        self.commit({"style.css": "older", "favicon.svg": None, "gone.html": "x", "gone.test.mjs": "x"})
+        live = self.export()[0]
+        self.commit({"style.css": "newer", "favicon.svg": "<svg/>", "gone.html": None})
+        out = self.export()[0]
+        lines = pages.compare(self.repo, out, self.serve(live))
+        self.assertEqual([line for line in lines if not line.startswith("same ")], [
+            "removed  gone.html", "new      favicon.svg", "changed  revision.txt", "changed  style.css"])
+        self.assertIn("same     index.html", lines)
+
+    def test_compare_says_when_it_cannot_know_what_is_removed(self):
+        live, base = self.copy()
+        for content in (None, "no-such-commit"):
+            with self.subTest(content):
+                (live / "revision.txt").unlink()
+                if content:
+                    (live / "revision.txt").write_text(content)
+                lines = pages.compare(self.repo, self.out, base)
+                self.assertTrue(lines[0].startswith("unknown  which files would be removed ("), lines)
+                (live / "revision.txt").write_text("")
 
 
 class CommandLine(Repository):
@@ -265,10 +290,18 @@ class CommandLine(Repository):
             os.chdir(before)
 
     def test_exit_statuses(self):
-        self.commit(SITE)
+        self.commit(SITE | KEPT_BACK)
         out = self.root / "out"
         self.assertEqual(self.run_in_repo("export", "HEAD", out)[0], 0)
         self.assertEqual(self.run_in_repo("check", out)[0], 0)
+        (out / "README.md").write_text("source")
+        status, said = self.run_in_repo("check", out)
+        self.assertEqual(status, 1)
+        self.assertIn("/README.md: answered 200, expected 404", said)
+        (out / "README.md").unlink()
+        with mock.patch.object(pages, "look", return_value=[]) as look:
+            self.assertEqual(self.run_in_repo("check", out, "--live")[0], 0)
+        look.assert_called_once_with(str(out), "https://exograph.ai/", live=True, absent=sorted(KEPT_BACK))
         self.assertEqual(self.run_in_repo("export", "HEAD", out)[0], 2)
         self.assertEqual(self.run_in_repo("export", "no-such-commit", self.root / "none")[0], 2)
         self.assertEqual(self.run_in_repo("check", self.repo)[0], 2)

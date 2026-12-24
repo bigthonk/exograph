@@ -3,10 +3,9 @@ name: Site
 # Publishes site/ at https://exograph.ai/ with GitHub Pages. docs/launch/pages.md has the
 # settings, the checks and the way back.
 #
-# Every run that may publish takes the same place in the queue ("pages") and builds the
-# tip of main when its turn comes, whichever commit started it. So a run that starts later
-# never publishes an older commit, and a waiting run that GitHub drops for a newer one is
-# not missed. Pull requests, dry runs and other branches build and check only.
+# Runs that may publish wait in one line ("pages"), and each builds the tip of main when its
+# turn comes, whichever commit started it. So no run publishes an older commit than the run
+# before it. Pull requests, dry runs and other branches build and check only.
 on:
   push:
     branches: [main]
@@ -25,6 +24,9 @@ permissions: {}
 concurrency:
   group: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !inputs.dry_run && 'pages' || format('pages-build-{0}', github.run_id) }}
   cancel-in-progress: false
+  # Without this, a new run takes the place of a waiting one, even if it is only a repeat of
+  # an old run's last job and publishes nothing.
+  queue: max
 
 jobs:
   build:
@@ -64,6 +66,13 @@ jobs:
       - name: Check the export on a local server
         run: python3 scripts/pages/pages.py check "$RUNNER_TEMP/site"
 
+      # Taken before the npm packages below run, so they cannot change it. Named after the
+      # attempt, so that the job that publishes finds the export of its own attempt or none.
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/site
+
       # The browser checks of issue 593, from the day they are in the repository.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: hashFiles('tests/public-site/check') != ''
@@ -77,7 +86,11 @@ jobs:
           (cd ui && npm ci && npx playwright install --with-deps chromium-headless-shell)
           tests/public-site/check --local "$RUNNER_TEMP/site" --allow-known
 
+      # For the reader of the run. It never stops a publication.
       - name: Compare with the live site
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
         run: |
           {
             echo "Export of \`$(cat "$RUNNER_TEMP/site/revision.txt")\` against https://exograph.ai/:"
@@ -99,10 +112,6 @@ jobs:
           if [ "$build_type" != workflow ]; then
             echo "::warning::Nothing is published: the Pages source is a branch, not GitHub Actions (docs/launch/pages.md)."
           fi
-
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with:
-          path: ${{ runner.temp }}/site
 
   # The only job that may publish. It runs nothing from the repository. The github-pages
   # environment, too, takes deployments from main and gh-pages only.
@@ -131,6 +140,8 @@ jobs:
           fi
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
 
   verify:
     name: check the live site

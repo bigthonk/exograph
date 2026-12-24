@@ -8,14 +8,18 @@ A change under `site/` on `main` goes live at <https://exograph.ai/> by itself.
 
 | When | What runs |
 | --- | --- |
-| Pull request that touches `site/` | The export is built and checked, and the run's summary lists what would change on the live site. Nothing is published. |
+| Pull request that touches `site/` | The export is built and checked, and the run's summary lists the files that would be new, changed or removed. Nothing is published. |
 | Merge into `main` | The same, then the export is published and the live site is checked. |
-| By hand: Actions, "Site", "Run workflow" | The same as a merge. With "Build and check only", nothing is published. |
+| By hand on `main`: Actions, "Site", "Run workflow" | The same as a merge. With "Build and check only", or on another branch, nothing is published. |
+
+GitHub looks at the first 300 changed files of a push to decide whether it touches
+`site/`. After a merge larger than that, run the workflow by hand.
 
 **The export** holds the files of one commit's `site/`. READMEs, tests (`*.test.*`,
 `tests/`, `*-tests/`) and the source of the social card stay out. The build stops at
-any other kind of file that the list in `pages.py` does not name, at hidden files and at
-links, so a key or a settings file does not go out by accident. The export adds
+hidden files, at links and at kinds of file that the list in `pages.py` does not name, such
+as `.pem` or `.toml`. It does not read a file for secrets: a listed kind, such as `.json`,
+is published as it is. The export adds
 `revision.txt`: <https://exograph.ai/revision.txt> names the commit that is live.
 
 **Before it is published**, the build also stops when
@@ -30,7 +34,7 @@ The last good site stays up when any of this fails.
 
 **After it is published**, the run asks the live site for every file and compares the
 bytes. It checks HTTPS, the redirects from `http://`, `www` and the old address, and that
-the READMEs and tests answer 404. This check cannot take a publication back. When it
+the files left out answer 404. This check cannot take a publication back. When it
 fails, look at the run and use one of the ways back below.
 
 When `tests/public-site/check` ([#593](https://github.com/bigthonk/exograph/issues/593))
@@ -38,13 +42,13 @@ is in the repository, the workflow also runs it on the export and on the live si
 
 ## Two runs at once
 
-Runs that may publish wait for each other, and each builds the tip of `main` when its turn
-comes, whichever commit started it. An older run that starts late therefore publishes the
-newer commit. GitHub keeps one waiting run and cancels the one before it. That loses
-nothing, because the run that stays builds the same tip or a later one.
+Runs that may publish wait in line, and each builds the tip of `main` when its turn comes,
+whichever commit started it. An older run that starts late therefore publishes the newer
+commit.
 
-"Re-run failed jobs" would publish the export of the earlier attempt, so the publishing
-job refuses it. Choose "Re-run all jobs", or run the workflow by hand.
+To repeat a run, choose "Re-run all jobs", or run the workflow by hand. When only the
+publishing job failed, "Re-run failed jobs" would publish the export of the earlier
+attempt, which may be older than what is live. The job refuses that and says so.
 
 ## Trying it on your machine
 
@@ -85,7 +89,8 @@ gh workflow run pages.yml -R bigthonk/exograph --ref main
 **A bad change.** Revert it on `main` with a pull request. The merge publishes the site
 without it. This is the usual way.
 
-**The workflow itself is the problem.** Put the source back on the branch:
+**The workflow itself is the problem.** Cancel any "Site" run in progress, because it
+read the source when it started. Then put the source back on the branch:
 
 ```sh
 gh api -X PUT repos/bigthonk/exograph/pages -f build_type=legacy -f 'source[branch]=gh-pages' -f 'source[path]=/'
