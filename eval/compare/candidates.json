@@ -1,0 +1,330 @@
+{
+ "read": "2026-12-24",
+ "systems": {
+  "exograph2": {
+   "track": "memory and code server",
+   "unsupported": {}
+  },
+  "baseline": {
+   "track": "plain agent",
+   "unsupported": {
+    "read-set": "no record of what a writer had read"
+   }
+  },
+  "shell": {
+   "track": "plain agent",
+   "unsupported": {
+    "read-set": "no record of what a writer had read"
+   }
+  },
+  "vector": {
+   "track": "retrieval baseline",
+   "unsupported": {
+    "read-set": "no record of what a writer had read",
+    "history": "git history is not indexed",
+    "history-past-state": "git history is not indexed"
+   }
+  },
+  "cognee2": {
+   "track": "memory tool",
+   "unsupported": {
+    "read-set": "no record of what a writer had read",
+    "history": "no git history was given to it",
+    "history-past-state": "no git history was given to it"
+   },
+   "own_model": "Claude Haiku, for indexing and for its own answers"
+  },
+  "pipeshub2": {
+   "track": "workplace search",
+   "unsupported": {
+    "read-set": "no record of what a writer had read",
+    "history": "no git history was given to it",
+    "history-past-state": "no git history was given to it"
+   },
+   "own_model": "claude-haiku-5-5, for indexing"
+  },
+  "basic-memory": {
+   "track": "memory tool",
+   "unsupported": {
+    "read-set": "no record of what a writer had read",
+    "code": "no repository or history was given to it",
+    "code-cross-repo": "no repository or history was given to it",
+    "fact-code": "no repository or history was given to it",
+    "history": "no repository or history was given to it",
+    "history-past-state": "no repository or history was given to it"
+   }
+  },
+  "krimto": {
+   "track": "memory tool",
+   "unsupported": {
+    "read-set": "no record of what a writer had read",
+    "code": "no repository or history was given to it",
+    "code-cross-repo": "no repository or history was given to it",
+    "fact-code": "no repository or history was given to it",
+    "history": "no repository or history was given to it",
+    "history-past-state": "no repository or history was given to it"
+   }
+  },
+  "mms": {
+   "track": "memory tool",
+   "unsupported": {
+    "read-set": "no record of what a writer had read",
+    "code": "no repository or history was given to it",
+    "code-cross-repo": "no repository or history was given to it",
+    "fact-code": "no repository or history was given to it",
+    "history": "no repository or history was given to it",
+    "history-past-state": "no repository or history was given to it"
+   }
+  },
+  "graphiti": {
+   "track": "memory tool",
+   "unsupported": {
+    "read-set": "no record of what a writer had read",
+    "code": "no repository or history was given to it",
+    "code-cross-repo": "no repository or history was given to it",
+    "fact-code": "no repository or history was given to it",
+    "history": "no repository or history was given to it",
+    "history-past-state": "no repository or history was given to it"
+   },
+   "own_model": "Claude Haiku, for extraction"
+  },
+  "cbm": {
+   "track": "code tool",
+   "unsupported": {
+    "read-set": "it holds no organisational memory",
+    "access-person": "it holds no organisational memory",
+    "access-delegated": "it holds no organisational memory",
+    "access-autonomous": "it holds no organisational memory",
+    "authorship": "it holds no organisational memory",
+    "chain": "it holds no organisational memory",
+    "kind": "it holds no organisational memory",
+    "owner": "it holds no organisational memory",
+    "as-of": "it holds no organisational memory",
+    "current": "it holds no organisational memory",
+    "supersession": "it holds no organisational memory",
+    "fact-code": "it holds no organisational memory"
+   }
+  },
+  "sourcebot": {
+   "track": "code tool",
+   "unsupported": {
+    "read-set": "it holds no organisational memory",
+    "access-person": "it holds no organisational memory",
+    "access-delegated": "it holds no organisational memory",
+    "access-autonomous": "it holds no organisational memory",
+    "authorship": "it holds no organisational memory",
+    "chain": "it holds no organisational memory",
+    "kind": "it holds no organisational memory",
+    "owner": "it holds no organisational memory",
+    "as-of": "it holds no organisational memory",
+    "current": "it holds no organisational memory",
+    "supersession": "it holds no organisational memory",
+    "fact-code": "it holds no organisational memory"
+   }
+  },
+  "zoekt": {
+   "track": "code tool",
+   "unsupported": {
+    "read-set": "it holds no organisational memory",
+    "access-person": "it holds no organisational memory",
+    "access-delegated": "it holds no organisational memory",
+    "access-autonomous": "it holds no organisational memory",
+    "authorship": "it holds no organisational memory",
+    "chain": "it holds no organisational memory",
+    "kind": "it holds no organisational memory",
+    "owner": "it holds no organisational memory",
+    "as-of": "it holds no organisational memory",
+    "current": "it holds no organisational memory",
+    "supersession": "it holds no organisational memory",
+    "fact-code": "it holds no organisational memory",
+    "history": "it indexes the head only",
+    "history-past-state": "it indexes the head only"
+   }
+  }
+ },
+ "candidates": [
+  {
+   "name": "Plain agent with a shell",
+   "group": "Plain agent",
+   "decision": "included",
+   "status": "adapter ready, not scored",
+   "version": "this repository: `system_shell.py`, `sandbox.py`; bash and git of the host, recorded in the result file",
+   "licence": "Apache-2.0 (this repository)",
+   "access": "None: every note is readable and the agent is not told the rules, as for the plain agent without a shell. The operating system confines each command to a copy of the workspace, with no network",
+   "reset": "Automatic. The copy of the workspace is made per run and the scratch folder per question; both are deleted",
+   "tasks": "All but read-set",
+   "cost": "4 to 6 USD (the plain agent's run cost 3.78 to 4.29)",
+   "why": "Coding agents usually have a shell, and the plain agent of the published runs has none",
+   "sources": [
+    "eval/compare/system_shell.py"
+   ]
+  },
+  {
+   "name": "Vector retrieval",
+   "group": "Retrieval baseline",
+   "decision": "included",
+   "status": "adapter ready, not scored",
+   "version": "this repository: `system_vector.py`; fastembed 0.10.0, `bge-small-en-v1.5`",
+   "licence": "Apache-2.0 (this repository, fastembed); MIT (the model)",
+   "access": "A metadata filter in the adapter: a search sees the vaults the asker may read. The access questions measure that filter",
+   "reset": "Delete `<run dir>/vector/` and run the seeder again. Nothing is written while questions are asked",
+   "tasks": "All but read-set and git history",
+   "cost": "10 to 15 USD (from the runs of mcp-memory-service and Basic Memory). Embedding is local and free",
+   "why": "Chunks, one embedding each and the nearest few returned: the conventional way to give a model documents, and none of the systems scored so far is only that",
+   "sources": [
+    "eval/compare/system_vector.py",
+    "https://github.com/qdrant/fastembed",
+    "https://huggingface.co/BAAI/bge-small-en-v1.5"
+   ]
+  },
+  {
+   "name": "Mem0, open source",
+   "group": "Memory tool",
+   "decision": "eligible",
+   "status": "untested",
+   "version": "`mem0ai` 2.2.1 (2026-09-25)",
+   "licence": "Apache-2.0",
+   "access": "None of its own: a search is scoped by the ids and metadata filters the caller passes, so an adapter would enforce access",
+   "reset": "`Memory.reset()`, or delete its Qdrant folder and history file",
+   "tasks": "Memory questions. No code, history or read-set",
+   "cost": "10 to 15 USD for the questions. Set-up is free with `infer=False`; with its default, a model reads every write and the cost is unknown",
+   "why": "A widely used memory layer that runs without a key when it stores what it is given. Telemetry is on unless `MEM0_TELEMETRY=False`",
+   "sources": [
+    "https://github.com/mem0ai/mem0/tree/v2.2.1"
+   ]
+  },
+  {
+   "name": "Mem0 Platform",
+   "group": "Memory tool",
+   "decision": "excluded",
+   "status": "untested",
+   "version": "hosted, no version to pin",
+   "licence": "Commercial service",
+   "access": "Account and API key",
+   "reset": "Through its API; not tried",
+   "tasks": "As Mem0",
+   "cost": "Unknown",
+   "why": "The same project's hosted product. It needs an account, cannot be pinned, and would count Mem0 twice",
+   "sources": [
+    "https://docs.mem0.ai/platform/overview"
+   ]
+  },
+  {
+   "name": "OpenMemory, by Mem0",
+   "group": "Memory tool",
+   "decision": "excluded",
+   "status": "untested",
+   "version": "the `openmemory/` folder of the Mem0 repository, removed on 2026-07-29 (commit `ea2ee07`)",
+   "licence": "Apache-2.0",
+   "access": "One local user",
+   "reset": "Not applicable",
+   "tasks": "As Mem0",
+   "cost": "Not applicable",
+   "why": "A server and interface over Mem0's own store, no longer maintained. Mem0 stands for it",
+   "sources": [
+    "https://github.com/mem0ai/mem0/commit/ea2ee0758635a9230bd60855c3fe339170f6cd18"
+   ]
+  },
+  {
+   "name": "LongMemory, formerly OpenMemory, by CaviraOSS",
+   "group": "Memory tool",
+   "decision": "eligible",
+   "status": "untested",
+   "version": "`longmemory` 2.1.5 (2026-12-22)",
+   "licence": "Apache-2.0",
+   "access": "Its README: project, tenant, user, team, role and agent scopes are enforced",
+   "reset": "Delete its SQLite file",
+   "tasks": "Memory questions. Its code graph was not looked at",
+   "cost": "Unknown; no model key is needed, but without an embedding provider it matches hashed words and not meaning",
+   "why": "Another project than Mem0's OpenMemory, with the same former name. Rewritten and renamed weeks ago, with three releases in December, so its adapter waits for a version that stands still",
+   "sources": [
+    "https://github.com/CaviraOSS/LongMemory/releases/tag/V2.1.5",
+    "https://github.com/CaviraOSS/LongMemory/blob/7355fc103eefca0058aaddae7d1cd53da1f15b87/docs/embeddings.md"
+   ]
+  },
+  {
+   "name": "Letta Code",
+   "group": "Agent with its own memory",
+   "decision": "eligible",
+   "status": "untested",
+   "version": "`@letta-ai/letta-code` 0.34.119 (2026-12-24)",
+   "licence": "Apache-2.0",
+   "access": "Memory belongs to an agent. No rule between people was found in its README",
+   "reset": "A new agent with a new memory folder; not tried",
+   "tasks": "Memory questions, and code and history through its own tools",
+   "cost": "Unknown: the agent writes its memory with a model, so set-up costs tokens too",
+   "why": "It is an agent and not a store: it brings its own loop and rewrites its own memory, so it belongs to the track of the native assistants. Several releases a day",
+   "sources": [
+    "https://github.com/letta-ai/letta-code"
+   ]
+  },
+  {
+   "name": "Letta server, V1",
+   "group": "Agent with its own memory",
+   "decision": "excluded",
+   "status": "untested",
+   "version": "0.16.8 (2026-05-14)",
+   "licence": "Apache-2.0",
+   "access": "Not looked at",
+   "reset": "Not applicable",
+   "tasks": "Memory questions",
+   "cost": "Not applicable",
+   "why": "Retired. Its README calls it \"the retired Letta V1 API server\" and sends active projects to Letta Code",
+   "sources": [
+    "https://github.com/letta-ai/letta/blob/8816d3a8516893bfdc0fa14bfb1235226012e295/README.md"
+   ]
+  },
+  {
+   "name": "Zep",
+   "group": "Memory tool",
+   "decision": "excluded",
+   "status": "untested",
+   "version": "hosted, no version to pin",
+   "licence": "Commercial service; the public repository (Apache-2.0) holds examples",
+   "access": "Account and API key",
+   "reset": "Through its API; not tried",
+   "tasks": "Memory questions",
+   "cost": "A free plan with 10,000 credits a month, then from 125 USD a month; the credits a run needs are unknown",
+   "why": "It needs an account and would send the corpus to a service. Its self-hosted Community Edition is \"deprecated and no longer supported\". Graphiti, the open engine underneath, is already scored",
+   "sources": [
+    "https://www.getzep.com/pricing/",
+    "https://help.getzep.com/faq",
+    "https://github.com/getzep/zep"
+   ]
+  },
+  {
+   "name": "Claude Code project memory",
+   "group": "Native assistant",
+   "decision": "eligible",
+   "status": "untested",
+   "version": "Claude Code 2.1.354",
+   "licence": "Proprietary (Anthropic's Commercial Terms)",
+   "access": "None: memory is Markdown files on one machine, so an adapter would give each asker only the notes it may read. Needs an API key",
+   "reset": "A new `CLAUDE_CONFIG_DIR` and project folder for each question",
+   "tasks": "All but read-set",
+   "cost": "15 to 30 USD, a guess: its own system prompt and tools are sent with every turn",
+   "why": "The same model and effort can be set, the memory folder is documented and can be placed anywhere, and nothing of the user's own configuration needs to be read",
+   "sources": [
+    "https://code.claude.com/docs/en/memory",
+    "https://github.com/anthropics/claude-code/blob/main/LICENSE.md"
+   ]
+  },
+  {
+   "name": "Codex memories",
+   "group": "Native assistant",
+   "decision": "excluded",
+   "status": "untested",
+   "version": "Codex 0.180.0 (2026-12-23); source read at `c38deaa`",
+   "licence": "Apache-2.0 (the client)",
+   "access": "One user's `CODEX_HOME`. Needs an OpenAI account or key",
+   "reset": "A new `CODEX_HOME`",
+   "tasks": "Memory questions, and code and history through its shell",
+   "cost": "Unknown",
+   "why": "Its memory cannot be planted reproducibly: it is written by a model, in the background, from interactive sessions that have been idle for hours (6 by default) and at most two per start, and the files are generated. The feature is off by default. It would also change the scoring model, which every other row holds constant",
+   "sources": [
+    "https://github.com/openai/codex/blob/c38deaad741577294d6fc4769532ec6c3d07dc79/codex-rs/memories/README.md",
+    "https://github.com/openai/codex/blob/c38deaad741577294d6fc4769532ec6c3d07dc79/codex-rs/config/src/types.rs"
+   ]
+  }
+ ]
+}

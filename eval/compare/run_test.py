@@ -4,6 +4,8 @@ import os, sys, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run  # noqa: E402
+# CI runs this file by name; the checks of issue #570 come with it.
+from expansion_test import *  # noqa: E402,F401,F403
 
 
 class RecordedPath(unittest.TestCase):

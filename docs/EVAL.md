@@ -354,6 +354,43 @@ which scored g041 and g043.
 python3 eval/compare/gate.py <run dir>/results     # exograph2 against baseline
 ```
 
+### More systems on set 2
+
+Issue #570 adds ways of giving an agent memory that the runs of 2026-12-06 left out.
+`docs/landscape/eligibility.md` lists every candidate with its version, licence, reset
+and the reason it is in or out. **None of them has been scored yet**: a run costs money
+and waits for the owner's approval. What is there, and checked with no model:
+
+- `corpus.py <corpus>`: the eight repositories at the heads the set was made from, without
+  the branches and tags that came later. On 2026-12-24 `orggen.py` gave the committed
+  `sets/set2-org.json` byte for byte on it, and `check.py` passed; on plain clones of the
+  same heads it did not, because `ky` and `memchr` have released since.
+- `system_shell.py`: the plain agent with a shell in place of its four tools, on the same
+  workspace. `sandbox.py` holds each command to a disposable copy of it, with no network
+  (Linux 6.12 or later).
+- `system_vector.py`, `seed_vector.py`: a vector retrieval baseline with a local embedder.
+  Needs fastembed in a virtual environment outside the repository.
+- `measures.py <results dir>`: what `report.py` leaves out: answers refused and answers
+  that disclose a withheld fact, exact answers over the classes a system can answer at
+  all, time per question, and an estimate of the cost from `prices.json`.
+- `run.py --max-usd USD`: a limit on what a run may spend.
+
+```sh
+python3 eval/compare/corpus.py <corpus>
+mkdir <run dir>
+cp eval/compare/sets/set2-org.json <run dir>/org.json
+cp eval/compare/results/2026-12-06/questions.json <run dir>/questions.json  # the wording every published run was asked
+python3 eval/compare/seed2.py <run dir> <corpus>
+python3 -m venv <venv> && <venv>/bin/pip install fastembed==0.10.0
+<venv>/bin/python eval/compare/seed_vector.py <run dir>
+<venv>/bin/python eval/compare/run.py <run dir> shell,vector --max-usd 25   # costs money; needs a key (agent.py)
+python3 eval/compare/report.py <run dir>/results --questions <run dir>/questions.json --check
+python3 eval/compare/measures.py <run dir>/results --questions <run dir>/questions.json --classes
+```
+
+`expansion_test.py` checks all of it offline with scripted replies in place of the model,
+and CI runs it through `run_test.py`.
+
 ## Comparison set 3: a larger organisation, conflicts, and code across repositories
 
 Set 2 stopped failing Exograph (62 of 64 on the sample). Set 3 asks what Exograph does

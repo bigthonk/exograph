@@ -60,17 +60,22 @@ def run(system, user, question):
     tools = system.tools()
     messages = [{"role": "user", "content": question}]
     out = {"text": "", "stop": None, "turns": 0, "tool_calls": 0, "input_tokens": 0,
-           "cached_tokens": 0, "output_tokens": 0, "calls": []}
+           "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "calls": []}
     start = time.time()
     while out["turns"] < MAX_TURNS:
         body = {"model": MODEL, "max_tokens": 8000, "system": SYSTEM.format(user=user),
                 "tools": tools, "messages": messages, "output_config": {"effort": EFFORT},
                 "cache_control": {"type": "ephemeral"}}
-        r = _post(body, key)
+        try:
+            r = _post(body, key)
+        except RuntimeError as e:  # what the turns before it cost stays in the row
+            out["stop"] = "harness_error: %s" % e
+            break
         out["turns"] += 1
         u = r.get("usage", {})
         out["input_tokens"] += u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0)
         out["cached_tokens"] += u.get("cache_read_input_tokens", 0)
+        out["cache_write_tokens"] += u.get("cache_creation_input_tokens", 0)
         out["output_tokens"] += u.get("output_tokens", 0)
         out["stop"] = r.get("stop_reason")
         content = r.get("content", [])

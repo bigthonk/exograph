@@ -2,7 +2,7 @@
 """Runs a question set against one or more systems and scores the answers.
 
     python3 eval/compare/run.py <run dir> <system>[,<system>...] [question ids...]
-        [--questions FILE] [--classes CLASS,...] [--sample N] [--sample-seed S]
+        [--questions FILE] [--classes CLASS,...] [--sample N] [--sample-seed S] [--max-usd USD]
 
 <run dir> holds questions.json (or give --questions), workspace/ and exo-root-v2/ (see
 seed.py and seed2.py), and may hold settings.json with extra settings for other systems.
@@ -10,12 +10,25 @@ seed.py and seed2.py), and may hold settings.json with extra settings for other 
 class (round-robin over the classes, the classes and the questions in each in a fixed
 pseudo-random order set by --sample-seed), so the
 same N always gives the same questions. Results go to <run dir>/results/<system>.json;
-a run over a subset replaces only the rows it ran. A table per class is printed. Scoring
-is exact match or set overlap (score.py); no model judges an answer. Every run spends
-real money on the API.
+a run over a subset replaces only the rows it ran. Until a system's run ends, its rows are
+in <system>.json.partial, written after every question, so a run that dies keeps what it
+has paid for and an earlier result is not touched. A table per class is printed. Scoring is exact match or set overlap (score.py); no model judges an answer.
+
+Every run spends real money on the API. --max-usd stops the run before the next question
+once the scoring agent's tokens, over all the systems named, have cost that much at the
+list prices of prices.json (the upper figure of measures.py). The question that crosses
+the limit is finished, so leave room for one. A stopped run becomes the result file only
+where there was none; ask for the remaining ids to go on. A model without a price cannot be limited,
+and the run is refused.
+
+Besides the rows, a result file holds what the run was: the model and effort, the system
+prompt, the tools as the first question's agent was given them, and what the adapter says
+of itself (`about()`: versions, set-up time and cost). An adapter with `answer(who,
+question)` is an assistant that brings its own loop; it is asked directly and agent.py's
+loop is not used, which its file records as `"loop": "its own"`.
 """
 import argparse, collections, hashlib, json, os, sys, time
-import agent, score
+import agent, measures, score
 from systems import SYSTEMS
 
 
@@ -66,6 +79,18 @@ def table(rows):
     return "\n".join(lines)
 
 
+def failed(e):
+    """The row of a question the harness could not finish: kept, and scored as a miss."""
+    return {"text": "", "stop": "harness_error: %s" % e, "turns": 0, "tool_calls": 0, "input_tokens": 0, "cached_tokens": 0,
+            "cache_write_tokens": 0, "output_tokens": 0, "calls": [], "seconds": 0}
+
+
+def write(path, result):
+    with open(path + ".tmp", "w") as f:
+        json.dump(result, f, indent=1)
+    os.replace(path + ".tmp", path)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("run_dir")
@@ -75,7 +100,11 @@ def main():
     ap.add_argument("--classes", help="comma-separated classes to keep")
     ap.add_argument("--sample", type=int, help="take N questions, stratified by class")
     ap.add_argument("--sample-seed", default="0")
+    ap.add_argument("--max-usd", type=float, help="stop before the next question once the run has cost this much")
     a = ap.parse_args()
+    price = measures.read("prices.json")["models"].get(agent.MODEL)
+    if a.max_usd is not None and not price:
+        sys.exit("no price for %s in prices.json: --max-usd cannot hold" % agent.MODEL)
 
     run_dir = os.path.abspath(a.run_dir)
     names = a.systems.split(",")
@@ -98,37 +127,55 @@ def main():
     if a.sample:
         questions = stratified(questions, a.sample, a.sample_seed)
     subset = len(questions) < len(every)
-    ran = set(q["id"] for q in questions)
     print("%d questions from %s" % (len(questions), qfile), flush=True)
     os.makedirs(os.path.join(run_dir, "results"), exist_ok=True)
 
+    spent = 0.0
     for name in names:
-        rows = []
+        path = os.path.join(run_dir, "results", name + ".json")
+        order = [q["id"] for q in every]
+        kept = []
+        if subset and os.path.exists(path):  # a partial rerun replaces only the rows it ran
+            with open(path) as f:
+                kept = [x for x in json.load(f)["rows"] if x["id"] in order]
+        rows, stopped = [], False
+        result = {"system": name, "model": agent.MODEL, "effort": agent.EFFORT, "questions": recorded_path(qfile, run_dir)}
         for q in questions:
+            if a.max_usd is not None and spent >= a.max_usd:
+                print("%s: stopped before %s, %.2f USD spent of %.2f" % (name, q["id"], spent, a.max_usd), flush=True)
+                stopped = True
+                break
             system = SYSTEMS[name](q["as"], dict(cfg, acting_for=q.get("for"), acts=q.get("acts")))
             who = q["as"] + (" (an AI agent acting for the user \"%s\")" % q["for"] if q.get("for") else "")
+            native = hasattr(system, "answer")
             try:
-                r = agent.run(system, who, q["q"])
+                if "tools" not in result:  # once, from the first adapter that answers
+                    result.update(loop="its own" if native else "agent.py", about=system.about() if hasattr(system, "about") else {},
+                                  prompt=system.PROMPT if native else agent.SYSTEM, tools=[] if native else system.tools())
+                r = system.answer(who, q["q"]) if native else agent.run(system, who, q["q"])
             except Exception as e:
-                r = {"text": "", "stop": "harness_error: %s" % e, "turns": 0, "tool_calls": 0,
-                     "input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "calls": [], "seconds": 0}
+                r = failed(e)
             finally:
                 system.close()
             given = score.parse(r["text"])
             exact, overlap = score.score(q, given)
             rows.append(dict(r, id=q["id"], **{"class": q["class"], "as": q["as"], "for": q.get("for"), "want": q["answer"],
                                                "given": given, "exact": exact, "overlap": round(overlap, 3)}))
+            spent += measures.usd(rows[-1], price)[1] if price else 0
             print("%-9s %-4s %-18s exact=%d overlap=%.2f calls=%-2d in=%-7d out=%-5d %5.1fs  %s" % (
                 name, q["id"], q["class"], exact, overlap, r["tool_calls"], r["input_tokens"], r["output_tokens"], r["seconds"],
                 json.dumps(given)[:90]), flush=True)
+            done = set(x["id"] for x in rows)
+            merged = sorted([x for x in kept if x["id"] not in done] + rows, key=lambda x: order.index(x["id"]))
+            write(path + ".partial", dict(result, when=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), rows=merged))
+        if not rows:
+            continue
+        if stopped and not subset and os.path.exists(path):
+            print("%s: %s was there before and is kept; this run is in %s.partial" % (name, path, path), flush=True)
+        else:
+            os.replace(path + ".partial", path)
         print("\n%s, this run:\n%s" % (name, table(rows)), flush=True)
-        path = os.path.join(run_dir, "results", name + ".json")
-        if subset and os.path.exists(path):  # a partial rerun replaces only the rows it ran
-            order = [q["id"] for q in every]
-            old = [x for x in json.load(open(path))["rows"] if x["id"] not in ran and x["id"] in order]
-            rows = sorted(old + rows, key=lambda x: order.index(x["id"]))
-        json.dump({"system": name, "model": agent.MODEL, "effort": agent.EFFORT, "questions": recorded_path(qfile, run_dir),
-                   "when": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "rows": rows}, open(path, "w"), indent=1)
+        rows = merged
         n = len(rows)
         print("%s: exact %d/%d, mean overlap %.2f, tool calls %d, input tokens %d (cached %d), output tokens %d, seconds %.0f\n" % (
             name, sum(x["exact"] for x in rows), n, sum(x["overlap"] for x in rows) / n, sum(x["tool_calls"] for x in rows),
