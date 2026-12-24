@@ -110,12 +110,19 @@ test('each step has a link of its own that opens at that step', async t => {
   const hashes = await page.locator('main nav a').evaluateAll(all => all.map(a => a.hash));
   assert.deepEqual(hashes, steps.map(id => '#' + id));
   assert.deepEqual(await page.locator('main section').evaluateAll(all => all.map(s => s.id)), steps);
+  const size = () => page.locator('main section').evaluateAll(all =>
+    all.map(s => [s.offsetHeight, s.querySelector('h2').offsetTop - s.offsetTop]));
+  const sizes = await size();
   for (const id of steps) {
     const fresh = await page.context().newPage();
     await fresh.goto(`${story}#${id}`);
     const heading = fresh.locator(`#${id} h2`);
     const y = await top(heading);
     assert.ok(y >= 0 && y < 844, `#${id} opens with its heading at ${y}`);
+    // Being the step the address names moves nothing on the page.
+    await page.goto(`${story}#${id}`);
+    assert.equal(await page.locator('section:target').getAttribute('id'), id);
+    assert.deepEqual(await size(), sizes);
     // The heading is the link to copy.
     assert.equal(await heading.locator('a').evaluate(a => a.href), `${story}#${id}`);
     await fresh.close();
@@ -159,6 +166,11 @@ test('Back from a source comes to where the reader was', async t => {
   });
   t.after(() => assert.deepEqual(elsewhere, []));
   await page.goto(story);
+  // The page can run no script and open no connection, so a source is a plain link whatever
+  // address it has, and this stand-in's address does for GitHub's.
+  const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
+  assert.match(policy, /^default-src 'none';.* connect-src 'none';/);
+  assert.doesNotMatch(policy, /script-src/);
   await page.locator('summary').click();
   for (const id of steps.slice(0, -1)) {
     for (const [n, path] of sources[id].entries()) {
