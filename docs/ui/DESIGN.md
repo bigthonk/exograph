@@ -983,14 +983,15 @@ code around it, with the matching line marked:
 
 - the innermost definition of more than one line that holds the match, from
   the `outline` of a `read` of the hit's location
-- of a definition over 36 lines, at most 36 of them, from 10 lines above the
-  match or from its start
+- at most 36 lines of it: from its start, or from 10 lines above a match that
+  is further down than its 24th line, so that the match opens in sight
 - outside every definition, 10 lines on each side
 
 A line above the code says which lines these are, of what, and where the
 match is. "Cited by" names the same lines: their notes come from the `read`
-of those lines. If the server shortens that answer to its size limit, the
-reader shows the matching line alone and says so. A commit hit shows its diff.
+of those lines. If that `read` fails, or its answer is shortened to the size
+limit, the reader shows the matching line alone and says why. A commit hit
+shows its diff.
 
 ### 8.3 Line-level provenance inspector
 

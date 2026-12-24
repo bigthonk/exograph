@@ -29,12 +29,20 @@ export function CodeReader({
   // What is at the match comes first: its outline has the definitions the match is in. The
   // lines around it are a read of their own, so that the notes listed cite those lines.
   const read = useToolQuery('read', readerArgs(loc));
-  const outline = read.data?.outline;
-  const around = match && read.data ? linesAround(match, outline ?? []) : null;
+  const around =
+    match && read.data && !read.data.cut ? linesAround(match, read.data.outline ?? []) : null;
   const wider = useToolQuery('read', around ? readerArgs(loc, around.lines) : null);
   // A span over the server's size limit comes back shortened, maybe before the match.
-  const tooLong = wider.data?.cut === true;
-  const shown = match && !tooLong ? wider.data : read.data;
+  const alone = !match
+    ? null
+    : read.data?.cut
+      ? 'It is over the server’s size limit, so only a part of it is shown.'
+      : wider.data?.cut
+        ? 'The lines around it are over the server’s size limit.'
+        : wider.error
+          ? 'The lines around it could not be read.'
+          : null;
+  const shown = match && alone === null ? wider.data : read.data;
   const failed = read.error ? read : wider.error ? wider : null;
   const loading = !shown && !failed;
   const lines = shown ? (linesOf(shown) ?? match) : undefined;
@@ -42,7 +50,7 @@ export function CodeReader({
 
   return (
     // The answer can grow well beyond its loading indicator. Leave room to scroll to its
-    // start on opening, without a second jump when it arrives.
+    // start on opening. A short answer gives the room back and stays in view.
     <aside
       ref={ref}
       tabIndex={-1}
@@ -78,8 +86,13 @@ export function CodeReader({
       {failed?.error ? <ServerError error={failed.error} onRetry={failed.reload} /> : null}
       {shown && match && lines ? (
         <p className="mb-2 text-sm text-fg-muted">
-          <Shown lines={lines} around={tooLong ? null : around} /> The match is on {spoken(match)}.
-          {tooLong ? ' The lines around it are over the server’s size limit.' : ''}
+          {alone === null && around ? (
+            <>
+              <Shown lines={lines} around={around} /> The match is on {spoken(match)}.
+            </>
+          ) : (
+            `The match alone, ${spoken(match)}. ${alone ?? ''}`
+          )}
         </p>
       ) : null}
       {shown ? (
@@ -123,8 +136,7 @@ export function CodeReader({
 }
 
 /** Which lines are shown, and what they are of. */
-function Shown({ lines, around }: { lines: Lines; around: Around | null }) {
-  if (!around) return <>{capital(spoken(lines))}.</>;
+function Shown({ lines, around }: { lines: Lines; around: Around }) {
   if (!around.definition) return <>{capital(spoken(lines))} of the file.</>;
   const { name, lines: all } = around.definition;
   const whole = lines[0] === all[0] && lines[1] === all[1];

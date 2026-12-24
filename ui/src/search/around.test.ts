@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Lines, SymbolInfo } from '../api/generated';
-import { linesAround, MOST_LINES } from './around';
+import { IN_SIGHT, linesAround, MOST_LINES } from './around';
 
 function at(name: string, lines: Lines): SymbolInfo {
   const loc = { repo: 'r', path: 'a.rs', commit: 'c'.repeat(40), lines, symbol: name };
@@ -46,27 +46,25 @@ describe('linesAround', () => {
     });
   });
 
-  it('is a part of a long definition that never leaves it and always holds the match', () => {
+  it('is a definition of the most lines whole, and a part of one with a line more', () => {
+    expect(linesAround([24, 24], [at('f', [1, MOST_LINES])]).lines).toEqual([1, MOST_LINES]);
+    expect(linesAround([24, 24], [at('f', [1, MOST_LINES + 1])]).lines).toEqual([1, MOST_LINES]);
+  });
+
+  it('starts near a match far down a definition, short or long, and never leaves it', () => {
+    expect(linesAround([25, 25], [at('f', [1, MOST_LINES])]).lines).toEqual([15, MOST_LINES]);
     const long = at('long', [100, 300]);
-    expect(linesAround([100, 100], [long]).lines).toEqual([100, 135]);
-    expect(linesAround([105, 105], [long]).lines).toEqual([100, 135]);
-    expect(linesAround([200, 200], [long]).lines).toEqual([190, 225]);
+    expect(linesAround([123, 123], [long]).lines).toEqual([100, 135]);
+    expect(linesAround([124, 124], [long]).lines).toEqual([114, 149]);
     expect(linesAround([300, 300], [long]).lines).toEqual([290, 300]);
     for (let line = 100; line <= 300; line += 1) {
       const [first, last] = linesAround([line, line], [long]).lines;
       expect(first).toBeGreaterThanOrEqual(100);
       expect(last).toBeLessThanOrEqual(300);
-      expect(last - first + 1).toBeLessThanOrEqual(MOST_LINES);
-      expect(line - first).toBe(Math.min(10, line - 100));
+      expect(last - first).toBeLessThan(MOST_LINES);
+      expect(line - first).toBeLessThan(IN_SIGHT);
+      expect(line).toBeGreaterThanOrEqual(first);
       expect(line).toBeLessThanOrEqual(last);
     }
-  });
-
-  it('shows a definition of the most lines whole, and a part of one with a line more', () => {
-    expect(linesAround([MOST_LINES, MOST_LINES], [at('f', [1, MOST_LINES])]).lines).toEqual([
-      1,
-      MOST_LINES,
-    ]);
-    expect(linesAround([1, 1], [at('f', [1, MOST_LINES + 1])]).lines).toEqual([1, MOST_LINES]);
   });
 });

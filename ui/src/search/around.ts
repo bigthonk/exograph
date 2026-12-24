@@ -3,9 +3,11 @@
 
 import type { Lines, SymbolInfo } from '../api/generated';
 
-/** The longest span shown: with it, a window 900 pixels high still holds the last line. */
+/** The longest span shown. */
 export const MOST_LINES = 36;
-/** Lines shown on each side of a match in no definition, and above one in a long one. */
+/** How far down a definition a match can be for it to be shown from its start. */
+export const IN_SIGHT = 24;
+/** Lines shown above a match that is further down, and around one in no definition. */
 export const NEAR_LINES = 10;
 
 export interface Around {
@@ -16,8 +18,9 @@ export interface Around {
 }
 
 /**
- * The lines to show around `match`, from the outline of its file there: all of the
- * innermost definition, or the part of a long one that holds the match.
+ * The lines to show around `match`, from the outline of its file there: the innermost
+ * definition, or a part of it when it is long. The reader opens at the first of them, so
+ * the match is never so far down that a phone would not show it.
  */
 export function linesAround(match: Lines, outline: readonly SymbolInfo[]): Around {
   const [first, last] = match;
@@ -33,8 +36,6 @@ export function linesAround(match: Lines, outline: readonly SymbolInfo[]): Aroun
   // The server ends a span at the end of the file.
   if (!definition) return { lines: [near, last + NEAR_LINES], definition };
   const [from, to] = definition.lines;
-  if (to - from < MOST_LINES) return { lines: definition.lines, definition };
-  // From near the match, not up from the end: on a phone it would be below the fold.
-  const start = Math.max(from, near);
+  const start = first - from < IN_SIGHT ? from : near;
   return { lines: [start, Math.max(last, Math.min(to, start + MOST_LINES - 1))], definition };
 }

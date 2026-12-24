@@ -424,11 +424,30 @@ describe('the Search view', () => {
     const pane = await screen.findByRole('complementary', { name: 'Code reader' });
     expect(await within(pane).findByText(/over the server’s size limit/)).toBeInTheDocument();
     expect(pane.querySelector('pre')?.textContent).toBe('  40  let found = 1;');
-    expect(pane).toHaveTextContent('Line 40. The match is on line 40.');
+    expect(pane).toHaveTextContent('The match alone, line 40. The lines around it are over');
     expect(pane).toHaveTextContent('Notes that cite line 40, or the whole file.');
   });
 
-  it('says nothing of the code until its lines are read, and asks again after a failure', async () => {
+  it('says so when the matching line is itself over the size limit', async () => {
+    const user = userEvent.setup();
+    const client = answerReads(fakeClient({ search: result([CODE]) }), () => ({
+      loc: CODE.loc,
+      text: 'let huge = "',
+      truncated: false,
+      outline: [],
+      cited_by: [],
+      cut: true,
+    }));
+    renderApp(client, '/search?q=window&scope=code');
+    await user.click(await screen.findByRole('link', { name: /src\/refund.rs/i }));
+    const pane = await screen.findByRole('complementary', { name: 'Code reader' });
+    expect(await within(pane).findByText(/only a part of it is shown/)).toBeInTheDocument();
+    expect(pane.querySelector('pre')?.textContent).toBe('  40  let huge = "');
+    // What is around it would be shortened as well.
+    expect(client.calls.filter((call) => call.tool === 'read')).toHaveLength(1);
+  });
+
+  it('waits for the lines around a match, and keeps to the match if they cannot be read', async () => {
     const user = userEvent.setup();
     let fail!: (error: ApiError) => void;
     let around: Promise<unknown> = new Promise((_, reject) => {
@@ -459,6 +478,10 @@ describe('the Search view', () => {
     });
     expect(await within(pane).findByRole('alert')).toHaveTextContent('the mirror is busy');
     expect(within(pane).queryByText('Reading the span')).not.toBeInTheDocument();
+    expect(pane).toHaveTextContent('The match alone, line 40. The lines around it could not be');
+    expect(pane.querySelector('pre')?.textContent).toBe(
+      '  40  pub fn check_window(days: u32) -> bool {',
+    );
     around = Promise.resolve({
       loc: { ...FILE, lines: [40, 42] },
       text: WINDOW_FN,
@@ -467,6 +490,7 @@ describe('the Search view', () => {
     });
     await user.click(within(pane).getByRole('button', { name: 'Try again' }));
     expect(await within(pane).findByText(/days <= 30/)).toBeInTheDocument();
+    expect(pane).toHaveTextContent('Lines 40–42, all of check_window.');
     expect(within(pane).queryByRole('alert')).not.toBeInTheDocument();
   });
 

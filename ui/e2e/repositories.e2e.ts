@@ -108,11 +108,14 @@ test('Search opens a code result at the matching line', async ({ page }) => {
 });
 
 test('Search opens a code result at the definition it is in', async ({ page }) => {
-  const rows = Array.from({ length: 90 }, (_, i) => `    total += ${String(i + 3)};\n`).join('');
-  const long = `// Totals.\npub fn long_total() -> u32 {\n${rows}    total\n}\n`;
+  // A function from line 2 to line `last`, each line of its body unlike any other.
+  const adds = (name: string, last: number) =>
+    `// Totals.\npub fn ${name}() -> u32 {\n${Array.from({ length: last - 4 }, (_, i) => `    ${name} += ${String(i + 3)};\n`).join('')}    total\n}\n`;
   let commit = '';
   const root = bareRoot('search-definition', (at) => {
-    commit = addRepository(at, { more: { 'src/long.rs': long } });
+    commit = addRepository(at, {
+      more: { 'src/long.rs': adds('long_total', 94), 'src/short.rs': adds('short_total', 37) },
+    });
     write(
       at,
       'team/platform/pricing.md',
@@ -136,21 +139,23 @@ test('Search opens a code result at the definition it is in', async ({ page }) =
     await expectAccessible(page, 'the code reader at a definition');
     await page.screenshot({ path: test.info().outputPath('definition.png') });
 
-    // Of a long function: a part, with the match in sight on a laptop and on a phone.
+    // The match is in sight on a laptop and on a phone, however far down it is.
     for (const size of [
       { width: 1440, height: 900 },
       { width: 390, height: 844 },
     ]) {
       await page.setViewportSize(size);
-      for (const [line, shown] of [
-        [2, 'Lines 2–37'],
-        [60, 'Lines 50–85'],
-        [92, 'Lines 82–94'],
+      for (const [text, line, says] of [
+        ['fn long_total', 2, 'Lines 2–37, part of long_total (lines 2–94).'],
+        ['long_total += 25;', 25, 'Lines 2–37, part of long_total (lines 2–94).'],
+        ['long_total += 60;', 60, 'Lines 50–85, part of long_total (lines 2–94).'],
+        ['long_total += 92;', 92, 'Lines 82–94, part of long_total (lines 2–94).'],
+        ['short_total += 25;', 25, 'Lines 2–37, all of short_total.'],
+        ['short_total += 35;', 35, 'Lines 25–37, part of short_total (lines 2–37).'],
       ] as const) {
-        const text = line === 2 ? 'fn long_total' : `total += ${String(line)};`;
         await open(page, alice, `/search?q=${encodeURIComponent(text)}&mode=literal&scope=code`);
         await hit.click();
-        await expect(reader).toContainText(`${shown}, part of long_total (lines 2–94).`);
+        await expect(reader).toContainText(says);
         await expect(reader.locator('mark')).toContainText(`${String(line)} `);
         await expect(reader.locator('mark')).toBeInViewport({ ratio: 0.9 });
         await expect(reader).toBeFocused();
