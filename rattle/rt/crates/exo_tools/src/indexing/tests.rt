@@ -17,7 +17,7 @@ use crate::indexing::files::{self, Lease};
 use crate::indexing::indexer::{Indexer, copy_config, log_stderr};
 use crate::indexing::remote::{self, Lister, Listing};
 use crate::indexing::report::RepoSync;
-use crate::indexing::sync::{Fetcher, SyncOptions, sync};
+use crate::indexing::sync::{Fetcher, SyncOptions, sync, sync_one};
 use crate::shared::store;
 use crate::shared::tests::{ABSENT, Fixture, GitDir, TINY, fixture, keep, rt_err, rt_json, rt_oid, same, twin_err, twin_json};
 
@@ -1001,6 +1001,71 @@ fn a_poll_that_fails_while_the_server_stops_records_nothing() {
             let twins = std::fs::read_to_string(exo_tools::store::repo_dir(&roots[1].dir, id).join("remote")).unwrap();
             assert!(twins.contains(&format!(" {hung_up}\n")), "{what}: the twin: {id}: {twins}");
         }
+    }
+    keep(file, &report);
+    for f in roots.iter() {
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
+}
+
+/// A sync whose fetch fails once the server was told to stop is not recorded, when it
+/// was given a fetcher; the twin's side of that case is its own test of the same name,
+/// for the reason said above. What records is compared with the twin's sync: a server
+/// that goes on, a caller that is no server, and a sync with no fetcher whoever stops.
+#[unconfined]
+#[partial]
+#[test]
+fn a_sync_that_fails_while_the_server_stops_records_nothing() {
+    let began = store::now_unix() - 1;
+    let file = "stopped-sync.txt";
+    let roots = pair("stopped-sync");
+    let mut report = String::new();
+    for f in roots.iter() {
+        twin_sync(f, false, None);
+    }
+    let repos = "index/rattle-v1/repos";
+    let before = tree(&roots[0].dir, repos, began);
+    let lease = rt_lease(&roots[0].dir).unwrap();
+    let theirs = twin_lease(&roots[1].dir).unwrap();
+    let stopping = Background::new();
+    assert!(!stopping.stop(std::time::Duration::ZERO), "no thread has ended");
+    let running = Background::new();
+    let mut fetcher = Fetcher::new();
+    let mut twin_fetcher = exo_tools::sync::Fetcher::new();
+
+    // Each URL is refused before anything is connected to, in words of its own, so that
+    // the record shows which sync wrote it.
+    for step in 0..4 {
+        let what = ["stopping", "a server that goes on", "no server", "no fetcher, stopping"][step];
+        let url = format!("https://example.test/acme/step-{step}.git?query");
+        let mut repo = roots[0].rt_config.repo(TINY).unwrap().clone();
+        repo.url = url.clone();
+        let mut twin_repo = roots[1].config.repo(TINY).unwrap().clone();
+        twin_repo.url = url.clone();
+        if step == 3 {
+            for f in roots.iter() {
+                std::fs::remove_dir_all(store::mirror_path(&f.dir, TINY)).unwrap();
+            }
+        }
+        let server = match step {
+            0 | 3 => Some(&stopping),
+            1 => Some(&running),
+            _ => None,
+        };
+        let fetching = if step == 3 { None } else { Some(&mut fetcher) };
+        let done = sync_one(&roots[0].dir, &roots[0].rt_config, &lease, &repo, fetching, server);
+        let why = done.error.clone().unwrap();
+        if step == 0 {
+            assert!(why.contains("a query or fragment"), "{why}");
+            assert!(tree(&roots[0].dir, repos, began) == before, "nothing was recorded");
+            continue;
+        }
+        let twin_fetching = if step == 3 { None } else { Some(&mut twin_fetcher) };
+        let twin_done = exo_tools::sync::sync_one(&roots[1].dir, &roots[1].config, &theirs, &twin_repo, twin_fetching);
+        same(&mut report, file, what, &why, &twin_done.error.clone().unwrap());
+        same_tree(&mut report, file, what, repos, &roots[0].dir, &roots[1].dir, began);
+        let record = std::fs::read_to_string(tiny_dir(&roots[0]).join("remote")).unwrap();
+        assert!(record.contains(&format!(" {why}\n")), "{what}: {record}");
     }
     keep(file, &report);
     for f in roots.iter() {

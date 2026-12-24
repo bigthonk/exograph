@@ -871,3 +871,50 @@ touch "$HOME/listed"
     assert!(state.error.is_none(), "{state:?}");
     assert!(state.find("refs/heads/main").is_some(), "{state:?}");
 }
+
+/// A server's first pass syncs every repository, so a session that is closed soon after
+/// it was opened stops a listing or a fetch. The next session must not be told that the
+/// repository failed.
+#[test]
+fn stopping_during_the_first_sync_preserves_the_last_good_status() {
+    let f = Fixture::new("stop-sync");
+    f.configure("git@example.test:work");
+    fs::write(f.0.join("ssh"), SSH).unwrap();
+    f.sync(true);
+    let record = f.0.join("root/index/rattle-v1/repos/test/repo/remote");
+    let before = fs::read_to_string(&record).unwrap();
+    // A new commit, so that the fetch that follows the listing has work to do.
+    let tip = f.commit("two");
+    // How many connections are answered before one stalls: none, or the listing.
+    for answered in ["", "touch \"$HOME/listed\""] {
+        let _ = fs::remove_file(f.0.join("listed"));
+        let _ = fs::remove_file(f.0.join("started"));
+        let stall = format!(
+            r#"
+if test -z '{answered}' || test -f "$HOME/listed"; then
+    touch "$HOME/started"
+    exec cat >/dev/null
+fi
+{answered}
+{SSH}"#
+        );
+        fs::write(f.0.join("ssh"), stall).unwrap();
+        let mut server = Server(f.exograph("serve").stdin(Stdio::piped()).spawn().unwrap());
+        let start = Instant::now();
+        while !f.0.join("started").exists() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(server.0.stdin.take());
+        assert!(server.0.wait().unwrap().success());
+        assert_eq!(f.0.join("listed").exists(), !answered.is_empty());
+        assert_eq!(
+            fs::read_to_string(&record).unwrap(),
+            before,
+            "after {answered:?}"
+        );
+    }
+    // The next pass still does the work.
+    fs::write(f.0.join("ssh"), SSH).unwrap();
+    assert!(f.sync(true).contains(&tip));
+}

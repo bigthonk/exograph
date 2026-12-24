@@ -313,7 +313,10 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   (`record_sync`): a fetch that worked sets every indexed ref's remote to its indexed
   commit and clears the failure; a failure is kept; a sync that was to fetch but
   indexed the mirror of a URL this build cannot fetch from as it is clears the failure
-  too (it did what this build can), and says nothing of the remote. `remote::poll` lists each remote's
+  too (it did what this build can), and says nothing of the remote. A sync that fails
+  once its server was told to stop leaves the record as it is: the stop may have
+  cancelled the transfer, and a session closed during a server's first pass would leave
+  the next one a repository that failed. `remote::poll` does the same. It lists each remote's
   tracked refs (`git ls-remote` in the Cargo binary, `exo_smart::Remote::ls_refs` in Rattle) and
   records what it saw. A repository is behind when it has no mirror or no index, a
   tracked ref's remote commit differs from the indexed one, the remote gained a tracked
@@ -758,7 +761,7 @@ asked, a moved repository that still fails, an index of another limit with no
 tracked ref left, the names that are files of an index, a pass that loses the lease
 part way and takes `state` first, a link named as a file of an index, an index with
 nothing but its `state`, an index that cannot be deleted in `sync`'s report
-and at a poll, a poll that fails while the server stops, a failing repository whose
+and at a poll, a poll and a sync that fail while the server stops, a failing repository whose
 refs change while a pass is owed, an indexer that goes on indexing under a bad file,
 a record that could not be written, the pause of a confirmation as a server takes it,
 the waits, a view under an unchanged stamp, files that change under an unchanged

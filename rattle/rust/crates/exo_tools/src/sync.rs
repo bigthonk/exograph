@@ -639,7 +639,10 @@ pub fn remove_unlisted_while<H: Holding>(root_dir: &Path, config: &Config, holdi
 
 /// Syncs one repository under the lease, fetching through `fetcher` when one is given,
 /// and records for `status` what the run learnt of its remote
-/// ([`crate::remote::record_sync`]). A failure is the repository's `error`.
+/// ([`crate::remote::record_sync`]). A failure is the repository's `error`. One that
+/// ends when the fetcher's server stops is not recorded: the stop may have cancelled
+/// the transfer, which says nothing about the remote, as in [`crate::remote::poll`].
+/// The next server's first pass meets again whatever else was wrong.
 pub fn sync_one(
     root_dir: &Path,
     config: &Config,
@@ -648,11 +651,20 @@ pub fn sync_one(
     fetcher: Option<&mut Fetcher>,
 ) -> RepoSync {
     let mut asked_at: Option<i64> = None;
-    let done = match sync_repo(root_dir, config, repo, fetcher, &mut asked_at) {
+    let (outcome, stopped) = match fetcher {
+        Some(fetcher) => {
+            let outcome = sync_repo(root_dir, config, repo, Some(&mut *fetcher), &mut asked_at);
+            (outcome, fetcher.stopped())
+        }
+        None => (sync_repo(root_dir, config, repo, None, &mut asked_at), false),
+    };
+    let done = match outcome {
         Ok(done) => done,
         Err(e) => RepoSync { repo_id: repo.id.clone(), error: Some(e.message), ..RepoSync::default() },
     };
-    crate::remote::record_sync(root_dir, &repo.url, &done, asked_at, store::now_unix());
+    if done.error.is_none() || !stopped {
+        crate::remote::record_sync(root_dir, &repo.url, &done, asked_at, store::now_unix());
+    }
     done
 }
 

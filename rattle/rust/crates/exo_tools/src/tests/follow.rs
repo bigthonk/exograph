@@ -2039,6 +2039,45 @@ fn a_poll_that_fails_while_the_server_stops_records_nothing() {
     }
 }
 
+/// A sync whose fetch fails once the server was told to stop is not recorded: the stop
+/// may have cancelled the transfer. One of a server that goes on is, and so is one that
+/// was given no fetcher whose transfer a stop could cancel.
+#[test]
+fn a_sync_that_fails_while_the_server_stops_records_nothing() {
+    let (root, _tiny) = two_repositories("follow-stopped-sync");
+    write_config(&root, &format!("{HEAD}{}", table("tiny", "[\"HEAD\"]")));
+    let config = Config::load(&root.dir).unwrap();
+    sync::sync(&root.dir, &config, &sync::SyncOptions::default()).unwrap();
+    let lease = store::Lease::try_acquire(&root.dir).unwrap().unwrap();
+    let repos = store::index_dir(&root.dir).join("repos");
+    let before = files_under(&repos);
+    // Refused before anything is connected to.
+    let mut repo = config.repo(TINY).unwrap().clone();
+    repo.url = "https://example.test/acme/tiny.git?query".to_string();
+    let recorded = || remote::read(&root.dir, TINY).error.map(|e| e.1);
+
+    let stopping = Arc::new(Background::default());
+    assert!(!stopping.stop(std::time::Duration::ZERO), "no thread has ended");
+    let mut fetcher = sync::Fetcher::new();
+    fetcher.background = Some(stopping);
+    let done = sync::sync_one(&root.dir, &config, &lease, &repo, Some(&mut fetcher));
+    let why = done.error.expect("the fetch fails");
+    assert!(why.contains("a query or fragment"), "{why}");
+    assert_eq!(files_under(&repos), before, "nothing was recorded");
+
+    fetcher.background = Some(Arc::new(Background::default()));
+    let done = sync::sync_one(&root.dir, &config, &lease, &repo, Some(&mut fetcher));
+    assert_eq!(done.error.as_ref(), Some(&why));
+    assert_eq!(recorded(), Some(why), "a server that goes on records it");
+
+    // Without a fetcher: the mirror is gone.
+    std::fs::remove_dir_all(store::mirror_path(&root.dir, TINY)).unwrap();
+    let done = sync::sync_one(&root.dir, &config, &lease, &repo, None);
+    let why = done.error.expect("there is no mirror");
+    assert!(why.contains("has no mirror yet"), "{why}");
+    assert_eq!(recorded(), Some(why));
+}
+
 /// A pass that a poll started and that could not do all its work leaves a full pass
 /// owed, as a first pass that failed does (the reference's `Indexer::poll`).
 #[test]
