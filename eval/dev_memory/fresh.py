@@ -52,11 +52,13 @@ def setup(folder, binary, issue):
     code, root, checkout = folder / "code.git", folder / "memory", folder / "checkout"
     subprocess.run(["git", "clone", "-q", "--bare", "--single-branch", str(REPO), str(code)], check=True)
     git(code, "update-ref", "refs/heads/evaluated", COMMIT)
-    subprocess.run(["git", "clone", "-q", "--branch", "evaluated", str(code), str(checkout)], check=True)
+    subprocess.run(["git", "clone", "-q", "--single-branch", "--branch", "evaluated", str(code), str(checkout)], check=True)
     for part in ("AGENTS.md", "CLAUDE.md", ".gitignore", ".claude/settings.json"):
         shutil.copy(REPO / part, checkout / part)
-    shutil.copytree(REPO / "examples/dev-memory", checkout / "examples/dev-memory", dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns("__pycache__"))
+    # Only what the assistant runs. The tests have invented notes about the same subject.
+    (checkout / "examples/dev-memory").mkdir(parents=True)
+    for part in ("README.md", "check.py", "links.py", "memory.py"):
+        shutil.copy(REPO / "examples/dev-memory" / part, checkout / "examples/dev-memory" / part)
     config = {"project": PROJECT, "root": str(root), "binary": binary, "capture": "ask",
               "person": "person:maintainer", "agent": "agent:claude-code"}
     (checkout / ".exograph-dev.json").write_text(json.dumps(config))

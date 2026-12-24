@@ -71,9 +71,9 @@ the exact `note_append` call.
 The assistant sends that call from its own session, so the author is the assistant acting
 for you. What the server had shown on that connection is recorded as `evidence`, apart from
 the anchors. A client that has started the server again since, as after a resume, has an
-empty list there. That connection could also be to another memory with the same names. For
-a new note, where no checksum would show it, the preview names something to look at first.
-That does not tell a memory from a copy of it: the server has no name for a memory. Keep the
+empty list there. That connection could also be set up for somebody else, or for another
+memory, so the preview says what to look at first: who the session is, and for a new note,
+where no checksum would show it, something the memory holds. That does not tell a memory from a copy of it: the server has no name for a memory. Keep the
 `root` of the opt-in and the one in your client's MCP settings the same.
 
 A shared vault needs `--share team/<name>` each time. The preview says `SHARED`, and compares
@@ -98,7 +98,7 @@ places match, it stays unresolved and lists them.
   again. `reject` remembers that this is not the code. Enter leaves it for next time.
 - Each answer is a line of yours, with the day, in `reviews/code-links.md` of the same
   vault. It points at the older line, which is never changed.
-- An answered pair is not suggested again, nor is a name you chose the place for. If somebody else answered it meanwhile, nothing
+- A rejected place is not suggested again for that line. A name you linked is settled. If somebody else answered it meanwhile, nothing
   is added.
 - A match is with today's code. It says nothing about what the author of the note had read.
 
@@ -125,5 +125,5 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-25 tests in about fifteen seconds, on invented code and notes, against a real server. CI does not
+27 tests in about fifteen seconds, on invented code and notes, against a real server. CI does not
 run them.

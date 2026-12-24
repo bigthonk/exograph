@@ -170,14 +170,10 @@ class Session:
         return "code://%s/%s@%s" % (self.repo, target, commit)
 
 
-def squeeze(text):
-    return " ".join(text.split())
-
-
 def holds(text, passage):
     """Whether the text has exactly the passage, as whole words: `= 20` is not in `= 200`. Only a
     single line break in the text may stand for a space of the passage, where prose was wrapped."""
-    exact = r"(?: |[ \t]*\n[ \t]*)".join(map(re.escape, passage.split(" ")))
+    exact = "".join(r"(?: |[ \t]*\n[ \t]*)" if part == " " else re.escape(part) for part in re.split("( +)", passage))
     before, after = (r"(?<!\w)" if re.match(r"\w", passage) else ""), (r"(?!\w)" if re.search(r"\w$", passage) else "")
     return re.search(before + exact + after, text) is not None
 
@@ -186,12 +182,11 @@ STAMP = re.compile(r" #(?:stated|inferred|hunch)(?= \(by:| src:| \(|$)")
 
 
 def claim(line):
-    """A line's own words: no category, label, stamp, citation, anchor or pointer."""
+    """A line's own words, as written: no category, label, stamp, citation, anchor or pointer."""
     text = re.sub(r"^\s*- \[[^\]]+\]\s*(@effective\S*\s*)?", "", line)
     text = STAMP.split(text)[0]
-    text = re.sub(r"code://\S+|;? ?replaces \[\[[^\]]*\]\]|see https://\S+", " ", text)
-    text = re.sub(r"\[\[[^\]]*#\^[0-9a-f]{12}\]\]", " ", text)
-    return squeeze(text).rstrip(" .;,")
+    text = re.sub(r"\s*(?:code://\S+|;? ?replaces \[\[[^\]]*\]\]|see https://\S+|\[\[[^\]]*#\^[0-9a-f]{12}\]\])", "", text)
+    return text.strip().rstrip(" .;,")
 
 
 def standing(line):

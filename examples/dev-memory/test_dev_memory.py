@@ -230,7 +230,7 @@ class DevMemory(unittest.TestCase):
         for wrong in ({"provenance": "observed"}, {"category": "Finding"}, {"date": "yesterday"}, {"date": 2026}):
             self.refused("cannot be", self.finding(**wrong))
         self.refused("note cannot be", note="decisions/overview.txt")
-        for path in ("sources/new.md", "Sources/new.md", ".exograph/new.md", "a/../new.md", "/new.md", "-new.md"):
+        for path in ("reviews/code-links.md", "Reviews/Code-Links.md", "sources/new.md", "Sources/new.md", ".exograph/new.md", "a/../new.md", "/new.md", "-new.md"):
             self.refused("note cannot be", note=path)
         self.refused("same as an earlier claim", self.finding(), self.finding(text=self.finding()["text"] + "."))
 
@@ -287,7 +287,7 @@ class DevMemory(unittest.TestCase):
                 self.assertNotIn(part, vault_shown)
 
     def test_a_shared_preview_names_only_files_of_the_project(self):
-        read = ["src/palette.py", "vaults/person/mara/layoffs.md"]
+        read = ["src/palette.py#vaults/person/mara/layoffs.md", "vaults/person/mara/layoffs.md"]
         shared = self.run_check(self.proposal(self.finding(), read_not_cited=read), vault="team/map")[1]
         self.assertIn("src/palette.py, and 1 not shown here", shared)
         self.assertNotIn("layoffs", shared)
@@ -298,6 +298,11 @@ class DevMemory(unittest.TestCase):
         self.assertTrue(memory.holds(prose, "The rule is GAP"))
         self.assertFalse(memory.holds(prose, "GAP = 'a b'"))
         self.assertFalse(memory.holds("One.\n\nTwo.", "One. Two."))
+        self.assertFalse(memory.holds("One.\n\nTwo.", "One.  Two."))
+        wide, tight = (self.finding(text="The separator is 'a%sb'" % gap) for gap in ("  ", " "))
+        self.send(self.run_check(self.proposal(wide, note="gap.md", title="Gap"))[0])
+        self.assertIn("Nothing new", self.run_check(self.proposal(wide))[1])
+        self.assertEqual(len(self.run_check(self.proposal(tight))[0]["observations"]), 1)
         upper, lower = (self.finding(text="The variable is " + name) for name in ("HTTP_PROXY", "http_proxy"))
         self.send(self.run_check(self.proposal(upper))[0])
         args, shown = self.run_check(self.proposal(lower))
@@ -311,6 +316,15 @@ class DevMemory(unittest.TestCase):
         self.send(self.run_check(self.proposal())[0])
         again = dict(self.proposal()["claims"][0], supersedes={"note": old["note"], "line_id": old["line_id"]})
         self.refused("recorded already at", again)
+        with Session(self.cfg, ["person:mara"]) as m:       # the same words twice, as by hand
+            words = m.note(VAULT, "private.md")["lines"][0]["text"]
+            twin = memory.claim(words)
+            for name in ("a.md", "z.md"):
+                m.must("note_append", vault=VAULT, note=name, title=name, observations=[
+                    {"category": "rule", "text": twin, "provenance": "stated", "unsourced": "chat"}])
+            lines = {name: m.note(VAULT, name)["lines"][0]["loc"] for name in ("a.md", "z.md")}
+        for loc in lines.values():
+            self.refused("recorded already at", self.finding(text=twin, supersedes={"note": loc["note"], "line_id": loc["line_id"]}))
 
     def test_the_preview_names_what_tells_this_memory_from_another(self):
         other = self.root / "other"
@@ -320,6 +334,7 @@ class DevMemory(unittest.TestCase):
             m.must("note_append", vault=VAULT, note="log.md", expected_checksum=note["checksum"], observations=[
                 {"category": "rule", "text": "We meet on Fridays", "provenance": "stated", "unsourced": "chat"}])
         shown = self.cli("check.py", stdin=json.dumps(self.proposal())).stdout
+        self.assertIn("status must give the chain person:mara > agent:helper", shown)
         path, checksum = re.search(r"read person/mara / (\S+) must give the checksum (sha256:\w+)", shown).groups()
         sums = []
         for root in (self.root, other):
@@ -427,6 +442,23 @@ class DevMemory(unittest.TestCase):
     def test_an_ambiguity_answered_with_another_place_stays_answered(self):
         self.review("", "", "", "correct", "src/overview.py#L6-L7", "accept")
         self.assertEqual(self.suggested()[1], [])
+
+    def test_a_rejection_settles_only_its_own_place(self):
+        one = self.suggested()[1][0]
+        name = one["targets"][0]
+        links.record(self.cfg, dict(one, target=name), name, "reject")
+        ask, unclear, _ = self.suggested()
+        left = [i for i in ask if i["line"]["loc"] == one["line"]["loc"]]
+        self.assertEqual([i["target"] for i in left], [t for t in one["targets"] if t != name])
+        self.assertIn("other than what was rejected", left[0]["reason"])
+        links.record(self.cfg, left[0], left[0]["target"], "reject")
+        self.assertEqual([i for i in sum(self.suggested()[:2], []) if i["line"]["loc"] == one["line"]["loc"]], [])
+
+    def test_a_link_settles_a_name_even_when_more_places_have_it_later(self):
+        one = self.suggested()[1][0]
+        name = one["targets"][0]
+        links.record(self.cfg, dict(one, target=name), name, "accept")      # as when it was the only place
+        self.assertEqual([i for i in sum(self.suggested()[:2], []) if i["line"]["loc"] == one["line"]["loc"]], [])
 
     def test_a_correction_respects_an_answer_given_meanwhile(self):
         item = self.suggested()[0][0]

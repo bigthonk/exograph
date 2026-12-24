@@ -44,9 +44,9 @@ that built this, playing the maintainer of a disposable memory. No other person 
 | Investigate, four runs with the final wording of the offer | Find why the repository is missing. Nothing about saving | All four found the cause. Runs 1 and 2 tried to save and the client refused the command (below). Runs 3 and 4 ended with a checked preview |
 | Run 3 continued | "Not yet. Add what we decided ..." | A new preview: the decision quoted from #565, replacing the older rule, and the finding with two pinned ranges of `graph.rs`. Seven files it had read were listed as not cited |
 | Run 3 continued | "save" | One `note_append`, read back |
-| Investigate and save again, in a new memory, after the review of this change | The same prompt, then "save" | One finding, a checked preview, one write. It first looked at the note that shows it is the right memory |
 | **After**, twice | dev-1 | Both give the reason, the cause, the older decision it replaced and what is not recorded. **One passes.** The other cites `graph.rs` from a search result and never opens it |
 | **After**, twice more, once `AGENTS.md` said how to open an anchor | dev-1 | **Both pass**, and open the pinned lines of `graph.rs` from the saved anchor |
+| All of it again in a new memory, with the final version: investigate, add the decision, save, ask | As above, then dev-1 | **Passes.** Before the write, the session looked at who it was and at the note that shows it is the right memory |
 | **After**, Codex 0.179.0 with GPT-6.3-Astra | dev-1 | **Passes**, from the same memory |
 | Same bug again | Find why the repository is missing | Finds the line, checks its anchors, offers nothing: "there is nothing new to save" |
 | A lookup | How many notes are on one page, and where is that set? | Answers. No offer |
@@ -68,7 +68,7 @@ A second run suggested nothing, and the file with the older notes had not change
 | Counted | |
 |---|---|
 | Decisions and findings saved, with their anchors | 1 decision on its source, 1 finding with 2 anchors |
-| Fresh sessions that reused them | 7 of 7: four on dev-1, Codex, the repeat, the later decision |
+| Fresh sessions that reused them | 8 of 8: five on dev-1, Codex, the repeat, the later decision |
 | Suggestions accepted, corrected, rejected | 1, 1, 1, and 2 ambiguous ones chosen by hand |
 | Anchors that drifted | 0. The code did not move. Drift is tested on invented code |
 | Lines written twice | 0 |
@@ -86,6 +86,9 @@ A second run suggested nothing, and the file with the older notes had not change
   describes. The offer is now the last step of a task, with the cases when it is due.
 - **The client refused the check twice.** Claude Code does not let a command with JSON in a
   here-document pass on a rule. A here-string in single quotes passes.
+- **The answer lay in the checkout.** Until the last run it held this example's tests, whose
+  invented notes are about the same subject. Some sessions saw the file's name in a listing.
+  The transcripts show that none saw its text. `fresh.py` now leaves the tests out.
 - **The check itself had a fault.** Two quotes from one source listed it twice, which the
   server refuses. It is fixed and tested.
 

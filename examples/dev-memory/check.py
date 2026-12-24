@@ -51,6 +51,8 @@ def destination(path):
     if (unicodedata.normalize("NFKC", parts[0]).casefold() == "sources" and len(parts) > 1
             or any(part in ("", ".", "..") or part[0] in ".-" for part in parts)):
         raise Stop("note cannot be %r: notes go in no sources/ or hidden folder" % path)
+    if path.casefold() == REVIEWS:
+        raise Stop("note cannot be %r: it is for the answers of links.py" % path)
     return path
 
 
@@ -121,9 +123,9 @@ def replaced(memory, vault, pointer, what):
 
 
 def recorded(memory, vault, note, text):
-    """The line that already says this in the vault, and lines close enough to compare. For a
+    """The lines that already say this in the vault, and lines close enough to compare. For a
     shared vault only its own lines are looked at: the preview may be read by others."""
-    same, near = None, []
+    same, near = [], []
     mine = claim(text)
     hits = memory.must("search", query=text, scope=["notes"], vault=None if private(vault) else [vault], limit=50,
                        verbosity="detailed")
@@ -136,7 +138,7 @@ def recorded(memory, vault, note, text):
         if not standing(line) or line["loc"]["note"] == REVIEWS:
             continue
         if line["loc"]["vault"] == vault and claim(line["text"]) == mine:
-            same = same or line
+            same += [line] if line["loc"] not in [s["loc"] for s in same] else []
         elif line["loc"] not in [n["loc"] for n in near]:
             near.append(line)
     return same, near[:NEAR]
@@ -191,11 +193,12 @@ def check(memory, proposal, vault):
         said.add(claim(text))
         gone |= {old["loc"]["line_id"]} if old else set()
         same, near = recorded(memory, vault, note, text)
-        if same and old and same["loc"] != old["loc"]:
+        others = [s for s in same if old and s["loc"]["line_id"] != old["loc"]["line_id"]]
+        if others:
             raise Stop("%s is recorded already at %s. Say instead why the older line no longer holds"
-                       % (what, place(same["loc"])))
+                       % (what, place(others[0]["loc"])))
         if same and not old:
-            lines.append("  Already recorded at %s" % place(same["loc"]))
+            lines.append("  Already recorded at %s" % place(same[0]["loc"]))
             continue
         full = " ".join([text] + [c["anchor"] for c in code] + ["see " + r for r in related]
                         + (["replaces [[%s#^%s]]" % (old["loc"]["note"], old["loc"]["line_id"])] if old else []))
@@ -226,7 +229,7 @@ def check(memory, proposal, vault):
         raise Stop("%s is both cited and not cited" % ", ".join(sorted(both)))
     if not private(vault):
         # What was read may be private. Others see only names of files of the project.
-        named = [p for p in unused if memory.is_file(p.split("#")[0], head)]
+        named = [p for p in (p.split("#")[0] for p in unused) if memory.is_file(p, head)]
         unused = named + ["and %d not shown here" % (len(unused) - len(named))] * (len(named) < len(unused))
     args = {"vault": vault, "note": path, "observations": observations}
     if note:
@@ -250,9 +253,9 @@ def preview(config, vault, proposal, args, lines, unused, there=None):
         return "\n".join(["Nothing new to save."] + lines)
     out += ["", "Reply save, say what to change, or dismiss. After save, the assistant sends:", "",
             "note_append " + json.dumps(args, ensure_ascii=False)]
-    if there:
-        out += ["", "First, in the session that sends it, %s." % there,
-                "If it does not, that session is connected to another memory: do not send."]
+    out += ["", "First, in the session that sends it:",
+            "  status must give the chain %s > %s" % (config["person"], config["agent"])] + (["  " + there] if there else [])
+    out += ["If not, that session writes as somebody else or to another memory: do not send."]
     return "\n".join(out)
 
 

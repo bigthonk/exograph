@@ -135,11 +135,14 @@ def suggestions(memory, vault):
         found = matches(memory, claim(line["text"]), line["loc"]["note"] not in led)
         left["naming no code"] += not found
         for reason, targets in found:
-            answered = [t for t in targets if (line["loc"]["line_id"], "%s/%s" % (memory.repo, t)) in done]
-            answered = answered or (line["loc"]["line_id"], named(reason)) in done
-            if answered:
+            answers = {t: done.get((line["loc"]["line_id"], "%s/%s" % (memory.repo, t))) for t in targets}
+            # A link settles the name. A rejection settles only the place it was about.
+            linked = [a for a in answers.values() if a and a["category"] == "linked"]
+            targets = [t for t in targets if not answers[t]]
+            if linked or not targets or (line["loc"]["line_id"], named(reason)) in done:
                 left["already reviewed"] += 1
-            elif len(targets) == 1:
+            elif len(targets) == 1 and MORE not in targets:
+                reason += " (other than what was rejected)" * any(answers.values())
                 ask.append({"line": line, "target": targets[0], "reason": reason, "commit": head})
             else:
                 unclear.append({"line": line, "targets": targets, "reason": reason, "commit": head})
