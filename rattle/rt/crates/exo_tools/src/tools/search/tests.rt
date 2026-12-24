@@ -335,9 +335,15 @@ fn search_answers_as_the_twin_on_a_synced_root() {
     };
     assert!(hits("(ledger, add)?", "notes") && hits("add?", "notes"));
     let repeated = "same {\"query\":\"ledger ledger? zebra ?\",\"scope\":[\"notes\"]} page 0: ";
-    let repeated = report.lines().find(|line| line.starts_with(repeated)).unwrap();
-    assert!(repeated.contains("\"match\":\"partial\"") && repeated.contains("\"words\":2"));
-    assert!(repeated.contains("\"matched\":1") && !repeated.contains("\"matched\":2"));
+    let line = report.lines().find(|line| line.starts_with(repeated)).unwrap();
+    let answer = exo_json::parse(&line[repeated.len()..]).unwrap();
+    assert_eq!(answer.get("match").and_then(Value::as_str), Some("partial"));
+    assert_eq!(answer.get("words").and_then(Value::as_u64), Some(2));
+    let ledgers = answer.get("hits").and_then(Value::as_array).unwrap();
+    assert!(ledgers.len() >= 3);
+    for hit in ledgers.iter() {
+        assert_eq!(hit.get("matched").and_then(Value::as_u64), Some(1));
+    }
     assert!(report.contains("at most 64 are searched for in one call"));
     assert!(hits("add", "code") && !hits("add?", "code"));
     // Both commits of `ORCHARD` that hold `pear` and `plum` were ranked.

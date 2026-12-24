@@ -25,7 +25,10 @@ export function markParts(
     if (mode === 'regex') pattern = new RegExp(q, 'gi');
     else if (mode === 'literal') pattern = new RegExp(escapeRegExp(q), 'gi');
     else {
-      const words = (scope === 'notes' ? noteWords : queryWords)(query).map(escapeRegExp);
+      // The longest first, or `f` would take the start of `f()`.
+      const words = (scope === 'notes' ? noteWords : queryWords)(query)
+        .sort((a, b) => b.length - a.length)
+        .map(escapeRegExp);
       if (words.length === 0) return [{ text, hit: false }];
       pattern = new RegExp(`(${words.join('|')})`, 'gi');
     }

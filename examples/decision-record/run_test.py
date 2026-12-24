@@ -333,6 +333,8 @@ class Texts(unittest.TestCase):
         for name, other in ((".env", "env"), ("f()", "f")):   # what belongs to a name is not of the sentence
             self.assertEqual(record.holding(found("Read %s." % name), name + "?"), [1])
             self.assertEqual(record.holding(found("Read %s." % other), name + "?"), [])
+            self.assertEqual(record.holding(found("Read %s." % name), other + "?"), [])
+        self.assertEqual(record.holding(found("Ship\x01Thursday"), "Ship\x01Thursday"), [1])
         self.assertEqual(record.holding(note, "Juniper Thursday-Wednesday"), [])    # one word, as whitespace makes it
         self.assertEqual(record.holding(note, "Juniper Thurs"), [])
         self.assertEqual(record.holding(note, "  "), [])

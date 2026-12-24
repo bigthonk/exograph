@@ -16,14 +16,14 @@ found nothing either, and the advice to try fewer words does not help with one w
 ## Decision
 
 1. **In mode `words`, notes are searched for the words without the punctuation that a
-   sentence puts around them.** Off the end of a word go `. , ; : ? ! …`, a dash, and
-   their Chinese, Japanese and Arabic forms, and a closing bracket that nothing in the
-   word opens. Off its start go `¿`, `¡` and an opening bracket that nothing in the word
-   closes. Quotation marks and backticks go off both ends, and so does a pair of brackets
-   around the whole word.
+   sentence puts around them.** Off the end of a word go `. , ; : ? ! …`, the dashes `–`
+   and `—`, the Chinese and Japanese `。，、；：？！`, the Arabic `؟`, `،` and `؛`, and a closing
+   bracket that nothing in the word opens. Off its start go `¿`, `¡` and an opening
+   bracket that nothing in the word closes. Quotation marks and backticks go off both
+   ends, and so does a pair of brackets around the whole word.
 2. **What belongs to a name stays:** the dot of `.env`, the brackets of `f()`, `a[0]` and
-   `f(`, whatever is inside a word, as in `kestrel.io` and `Sam's`, and every other sign, as in
-   `C++`, `@sam` and `--force`.
+   `f(`, whatever is inside a word, as in `kestrel.io` and `Sam's`, and every other sign,
+   as in `C++`, `@sam` and `--force`.
 3. **Punctuation alone is no word**, unless the query has nothing else. `?` still finds
    the lines with a question mark.
 4. **A line that holds the word as written still matches.** A word without its
