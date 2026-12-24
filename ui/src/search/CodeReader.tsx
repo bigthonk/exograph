@@ -93,11 +93,11 @@ export function CodeReader({
 
 function readerArgs(loc: Hit['loc']): ReadArgs | null {
   if (isCodeLoc(loc)) {
-    // repo + path + ref reads the file at that commit. repo + commit would read the diff.
+    // as_of pins the file to the hit. ref names a tracked ref and commit requests a diff.
     const args: ReadArgs = {
       repo: loc.repo,
       path: loc.path,
-      ref: loc.commit,
+      as_of: loc.commit,
       verbosity: 'detailed',
     };
     if (loc.lines) args.lines = loc.lines;
@@ -123,7 +123,9 @@ function spanStart(answer: Loc, requested: Hit['loc']): number | undefined {
 
 function numberedSpan(text: string, start: number | undefined): string {
   if (start === undefined) return text;
+  // A final newline ends the last line of the span.
   return text
+    .replace(/\n$/, '')
     .split('\n')
     .map((line, index) => `${String(start + index).padStart(4, ' ')}  ${line}`)
     .join('\n');

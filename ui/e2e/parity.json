@@ -293,6 +293,11 @@
     },
     {
       "file": "repositories.e2e.ts",
+      "title": "Search opens a code result at the matching line",
+      "areas": ["search"]
+    },
+    {
+      "file": "repositories.e2e.ts",
       "title": "exploring a repository on the Atlas › with no note at all, it is found by name and read down to a symbol",
       "areas": ["graph", "search", "accessibility"]
     },
