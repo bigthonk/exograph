@@ -1,5 +1,5 @@
 main nav {
-  margin-top: var(--space-3);
+  margin-top: var(--space-3, 1rem);
 }
 
 main nav a {
@@ -7,7 +7,7 @@ main nav a {
 }
 
 h1, h2 {
-  scroll-margin-top: var(--space-5);
+  scroll-margin-top: var(--space-5, 2rem);
   text-wrap: balance;
 }
 
@@ -28,8 +28,8 @@ caption {
 }
 
 th, td {
-  border-block: var(--rule);
-  padding-block: var(--space-2);
+  border-block: var(--rule, 1px solid var(--line));
+  padding-block: var(--space-2, .75rem);
 }
 
 th {
@@ -40,6 +40,6 @@ th {
 td {
   text-align: right;
   white-space: nowrap;
-  padding-inline-start: var(--space-3);
+  padding-inline-start: var(--space-3, 1rem);
   font-variant-numeric: tabular-nums;
 }

@@ -75,7 +75,7 @@ test('the README names the steps that each page uses', () => {
   }
 });
 
-test('every property a style sheet uses exists, and a fallback has the value of its step', () => {
+test('every property a style sheet uses exists, and a page gives each step its value as a fallback', () => {
   // A fallback may hold brackets of its own, as clamp() does: read to the one that closes var().
   const uses = css => [...css.matchAll(/var\((--[\w-]+)/g)].map(({ 0: start, 1: name, index }) => {
     const from = index + start.length;
@@ -96,7 +96,9 @@ test('every property a style sheet uses exists, and a fallback has the value of 
     const local = own(css);
     for (const [use, name, fallback] of uses(css)) {
       assert.ok(shared.has(name) || local.has(name) || fallback !== undefined, `${sheet}: ${use}`);
-      if (fallback !== undefined && steps.has(name)) assert.equal(fallback, steps.get(name), `${sheet}: ${use}`);
+      if (!steps.has(name)) continue;
+      const together = ['style.css', 'design/tests/specimen.css'].includes(sheet);
+      if (!together || fallback !== undefined) assert.equal(fallback, steps.get(name), `${sheet}: ${use}`);
     }
   }
 });
@@ -197,9 +199,10 @@ const spills = (page, within = 'body') => page.evaluate(within => {
 
 // The element with the focus is on the screen, with a ring that stands out from its ground.
 async function seesFocus(page) {
-  const { name, width, contrast, inView } = await page.evaluate(() => {
+  const { name, width, contrast, inView, shown } = await page.evaluate(() => {
     const el = document.activeElement;
     const box = el.getBoundingClientRect();
+    const [line] = el.getClientRects();
     const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(el);
     // The ring is drawn outside the element, on the first ground painted there.
     let around = el.parentElement;
@@ -214,10 +217,14 @@ async function seesFocus(page) {
       // An opaque colour is rgb(); one that lets the ground through is rgba().
       width: outlineStyle === 'solid' && outlineColor.startsWith('rgb(') ? parseFloat(outlineWidth) : 0,
       contrast: (high + 0.05) / (low + 0.05),
+      // What a reader could click is not hidden, cut away or under something else.
+      shown: el.checkVisibility({ opacityProperty: true }) && el.contains(document.elementFromPoint(
+        (line.left + line.right) / 2, (line.top + line.bottom) / 2)),
       inView: box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth,
     };
   });
   assert.ok(inView, `${name}: off the screen`);
+  assert.ok(shown, `${name}: hidden`);
   assert.ok(width >= 3 && contrast >= 3, `${name}: ${width} px, ${contrast.toFixed(1)}:1`);
 }
 
@@ -312,8 +319,9 @@ for (const path of [specimen, 'index.html']) {
       const { page } = await commands(t, { colorScheme });
       for (const [text, wanted] of [['100%', 15.04], ['200%', 30.08]]) {
         await page.evaluate(size => { document.documentElement.style.fontSize = size; }, text);
-        const fonts = await page.locator('#install :is(pre, td) code').evaluateAll(all =>
-          all.map(el => [el.textContent, parseFloat(getComputedStyle(el).fontSize)]));
+        const fonts = await page.locator('#install code').evaluateAll(all => all
+          .filter(el => el.closest('pre, td') || el.textContent.startsWith('exograph init'))
+          .map(el => [el.textContent, parseFloat(getComputedStyle(el).fontSize)]));
         assert.deepEqual(fonts.filter(([, px]) => Math.abs(px - wanted) > 0.05), [], `not ${wanted} px`);
         assert.deepEqual(await spills(page, '#install'), []);
       }
@@ -345,8 +353,9 @@ for (const path of [specimen, 'index.html']) {
   });
 
   test(`${path}: a copy that fails says so, and the message can be read`, async t => {
-    for (const width of [320, 1280]) {
+    for (const [width, text] of [[320, '100%'], [320, '200%'], [1280, '100%']]) {
       const { page, rows } = await commands(t, { viewport: { width, height: 844 } }, copies('refuse'));
+      await page.evaluate(size => { document.documentElement.style.fontSize = size; }, text);
       for (const row of await rows.all()) await row.getByRole('button').click();
       await rows.last().getByText('Select the text to copy it').waitFor();
       assert.deepEqual(await spills(page, '#install'), []);

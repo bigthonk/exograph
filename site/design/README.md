@@ -23,14 +23,16 @@ on disk. Nothing in this folder is published.
 | `--text-code` | `.94rem` | 1.8 | 400 | none | `pre`, in `--mono` |
 
 Elements and classes in the last column already have their step, line height, weight and
-tracking. A reading page sets `font-size` on its `h1` and `h2` and nothing more. Code in a sentence is `.885em`, so it follows
-the sentence, and in body text it has the size of a block. `h1 em` is the italic serif accent: use it once, for a few words.
+tracking. A reading page sets `font-size` on its `h1` and `h2` and nothing more. `--mono` is the
+typeface of code. Code in a sentence is `.885em`, so it follows the sentence, and in body text
+it has the size of a block. `h1 em` is the italic serif accent: use it once, for a few words.
 
 Sizes are in `rem`, so that a reader's own text size counts. Headings have a `vw` part and
 grow less than the text around them. An `h1` without a size of its own leaves the scale on
 narrow screens: it is `8vw` from 540 to 860 px wide, which does not grow with the reader's text
 size, and `clamp(2.4rem, 10.6vw, 4rem)` below that. Those are layout rules, further down in
-`style.css`.
+`style.css`. The smallest notes on the homepage, under the first buttons and the figures, are
+`.86rem`.
 
 ## Space, widths and edges
 
@@ -82,18 +84,15 @@ Each is in the specimen, with its CSS in `style.css` unless the table says other
 | Table | `caption`, `th scope`, and a rule under each row (`#lists` in `specimen.css`) | Words wrap, numbers do not |
 | Resource list | `ul.resources` (`specimen.css`): a link, then one sentence | The link takes its own line |
 
-**Commands.** All commands on a page have one size, `exograph init` and those in a table too. A long
-one wraps inside its block. [`copy.js`](../copy.js) adds the Copy button on the homepage, and
-[#590](https://github.com/bigthonk/exograph/issues/590) owns it: do not write a second one. It puts a row
-`p.copy` with the button after the `pre`, and says "Copied" or "Select the text to copy it"
-in that row for four seconds. The rules for `.copy` in `style.css` join the row to its block.
+**Commands.** All commands on a page have one size, `exograph init` and those in a table too. A
+long one wraps inside its block. [`copy.js`](../copy.js) adds the Copy button on the homepage.
+Do not write a second one. It puts a row `p.copy` with the button after the `pre`, and says
+"Copied" or "Select the text to copy it" in that row for four seconds. The rules for `.copy` in `style.css` join the row to its block.
 Without JavaScript there is no row, and the block stands alone with all its corners.
 
 ## Using a step
 
-Write `font-size: var(--text-title)` in the page's own CSS. If your branch started before the
-steps were on `main`, give the present value as a fallback, and the order of the merges does not
-matter:
+In a page's own CSS, write the step with its present value as a fallback:
 
 ```css
 h1 {
@@ -101,8 +100,9 @@ h1 {
 }
 ```
 
-Drop the fallback once both are on `main`. The two pages listed below have none, because they
-came to `main` in one change with the steps, and the site is published whole. The tests fail when a fallback differs from the step.
+The page then looks right on a branch that does not have the steps yet, and for a visitor whose
+browser still holds the `style.css` from before a change. The tests fail when a fallback is
+missing or differs from the step, so a new value for a step goes into the fallbacks too.
 
 **Use another value** only when the step would make that content worse to read, and say why in
 a comment beside it. The guide for AI agents prints long recorded output at `.84rem`, so
