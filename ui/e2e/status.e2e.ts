@@ -110,13 +110,19 @@ test('a config the server cannot read is named as the cause, and the pages retur
     await expect(page.getByRole('alert').first()).toContainText(
       'The server cannot read its exograph.toml',
     );
+    const answer = page.waitForResponse('**/api/session');
     await page.reload();
+    const told = (await (await answer).json()) as { error: { message: string } };
+    // The frozen original and a hosted server do not say why, and then the page says where to look.
+    const [, reason = 'The reason is in the server’s log.'] =
+      told.error.message.split('config cannot be read: ');
     for (const size of [
       { width: 1440, height: 900 },
       { width: 390, height: 844 },
     ]) {
       await page.setViewportSize(size);
       await expect(heading).toBeVisible();
+      await expect(page.getByRole('alert')).toContainText(reason);
       await expect(page.getByRole('alert')).toContainText('Once the file is corrected, try again.');
       await expect(page.getByText('could not be reached')).toBeHidden();
       await expectAccessible(page, `broken config at ${String(size.width)}`);

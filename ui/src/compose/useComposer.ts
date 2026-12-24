@@ -129,13 +129,20 @@ export function describeWriteError(error: unknown, vault: string): ServerProblem
       if (error.configProblem !== undefined) {
         return {
           ...base,
-          summary: `${CONFIG_UNREADABLE}. Your draft is kept: append again once the file is corrected.`,
+          summary: `${configText(error.configProblem)} Your draft is kept: append again once the file is corrected.`,
         };
       }
       return error.status === 503
         ? { ...base, summary: 'The server is busy. Your draft is kept: append again.' }
         : { ...base, summary: 'The write did not go through. Your draft is kept.' };
   }
+}
+
+/** That the server cannot read its config, and where the reason is when it is not said. */
+function configText(reason: string): string {
+  return reason === ''
+    ? `${CONFIG_UNREADABLE}, and the reason is in the server’s log.`
+    : `${CONFIG_UNREADABLE}.`;
 }
 
 /** Why nothing can be saved: the note could not be read, or not to its end. */
@@ -146,7 +153,7 @@ function describeReadError(error: unknown, vault: string): ServerProblem {
     code === 'network'
       ? 'The server could not be reached.'
       : error instanceof ApiError && error.configProblem !== undefined
-        ? `${CONFIG_UNREADABLE}.`
+        ? configText(error.configProblem)
         : error instanceof ApiError && error.status === 503
           ? 'The server is busy.'
           : 'The note could not be read whole.';

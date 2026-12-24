@@ -94,8 +94,8 @@ export function SignIn({
 }
 
 /**
- * The server gave no session. Only a call that got no answer asks whether the server
- * runs: one that was answered shows what the server said.
+ * The server gave no session. Only a call that got no whole answer asks whether the
+ * server runs: one that was answered shows its error.
  */
 export function Unreachable({ error, onRetry }: { error: Error; onRetry: () => void }) {
   const answered = error instanceof ApiError && error.code !== 'network';

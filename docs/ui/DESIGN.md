@@ -1503,16 +1503,17 @@ the server rejects the token, the form shows an error and an empty field.
 Starting: the mark and "Opening the inspector".
 
 Unreachable: the server could not be reached, the message, whether
-`exograph ui` still runs, and Try again. Only a call that got no answer
-says this. When the server answered with an error, the heading says so and
-the message is the server's.
+`exograph ui` still runs, and Try again. Only a call that got no whole
+answer says this. When the server answered with an error, the heading says
+so over the message of its error body, or over the status when it sent none.
 
-A server that cannot read its `exograph.toml` answers every call `503`.
-The heading is then "The server cannot read its exograph.toml", with the
-reason and the line of the file as `exograph ui` gives them, and that no
-restart is needed once the file is corrected. A hosted server keeps the
-reason to its log, and the page says to look there. A view that is already
-open says the same in its error state.
+A server that cannot read its `exograph.toml` runs no call and answers
+`503` to whoever is signed in. The heading is then "The server cannot read
+its exograph.toml", with the reason and the line of the file as
+`exograph ui` gives them, and that no restart is needed once the file is
+corrected. A hosted server keeps the reason to its log, and the page says
+to look there. A view that is already open says the same in its error
+state, and so does the composer.
 
 With no repository configured, Status and the Atlas name
 `exograph repo add .` and `--root`. Hosted, they say that whoever runs the

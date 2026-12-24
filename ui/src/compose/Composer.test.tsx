@@ -498,8 +498,34 @@ describe('the write session', () => {
     expect(alert).toHaveTextContent('The server cannot read its exograph.toml.');
     expect(alert).toHaveTextContent('Your draft is kept');
     expect(alert).toHaveTextContent('line 30');
-    expect(alert).not.toHaveTextContent('busy');
+    expect(alert).not.toHaveTextContent(/busy|log/);
   });
+
+  it.each(['open', 'read', 'append'] as const)(
+    'points to the server’s log when its config cannot be read and it does not say why: %s',
+    async (step) => {
+      const refusal = new ApiError(503, 'internal', "internal: the server's config cannot be read");
+      const { user } = setup(request('replace', 1), {
+        transport: fakeTransport({
+          read: () => (step === 'read' ? refusal : NOTE_READ),
+          open: (n) => (step === 'open' ? refusal : `s${String(n)}`),
+          append: () => refusal,
+        }),
+      });
+      if (step === 'append') {
+        const append = await screen.findByRole('button', { name: 'Append' });
+        await waitFor(() => {
+          expect(append).not.toHaveAttribute('aria-disabled');
+        });
+        await user.click(append);
+      }
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(
+        'The server cannot read its exograph.toml, and the reason is in the server’s log.',
+      );
+      expect(alert).toHaveTextContent('Your draft is kept');
+    },
+  );
 
   it('says when a session cannot open, and tries again', async () => {
     let fail = true;
