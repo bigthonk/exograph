@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 import { useKeyboard } from './context';
 import { isCharacterKey } from './keys';
@@ -14,7 +14,8 @@ export function useCharacterKeys(
 ) {
   const { characterKeys, overlayOpen } = useKeyboard();
   const current = useRef(bindings);
-  useEffect(() => {
+  // In the commit that shows a state, so no key acts on the state before it.
+  useLayoutEffect(() => {
     current.current = bindings;
   });
   useEffect(() => {

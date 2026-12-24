@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { Session } from '../api/generated';
 import { CAPTURE_COMMANDS, CaptureHost, requestCapture } from './capture';
+import '../test/views';
 import { MAX_REPLACED, loadCurrentRequest } from './request';
 import { ALICE, fakeApi, fakeMemory, signedIn } from './testing';
 import { forgetVaultSources } from './useVaultSources';
@@ -248,9 +249,11 @@ describe('what a correction rests on', () => {
     expect(screen.getByRole('region', { name: 'Saved now' })).toHaveTextContent(
       'It applied from 2026-12-01 until 2026-12-31. The new version carries no such dates.',
     );
-    expect(save()).toHaveAccessibleDescription(
-      'Choose a source, or say you are stating it yourself.',
-    );
+    await waitFor(() => {
+      expect(save()).toHaveAccessibleDescription(
+        'Choose a source, or say you are stating it yourself.',
+      );
+    });
     await user.click(source);
     await ready();
     expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent(
@@ -1521,7 +1524,10 @@ describe('a correction', () => {
     const text = await draftFriday(user);
     memory.edit(VAULT, NOTE, (raw) => raw.replace('on Thursday', 'on a Thursday'));
     await user.click(save());
-    expect(await screen.findByRole('alert')).toHaveTextContent('no longer holds this memory');
+    // First that the note changed; that the line is gone, once the note was read again.
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('no longer holds this memory');
+    });
     await user.click(save());
     expect(memory.lines(VAULT, NOTE)).toHaveLength(1);
     expect(text).toHaveValue('The launch is on Friday');
@@ -1566,6 +1572,10 @@ describe('a correction', () => {
     });
     memory.transport.read = read;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
+    // The title comes with the whole note, and Save after it.
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent('Release calendar');
+    });
     await ready();
     expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent('Release calendar');
     await user.click(save());

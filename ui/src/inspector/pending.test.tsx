@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { AppendResult, ReadResult } from '../api/generated';
 import { ROUTES } from '../app/router';
+import '../test/views';
 import { SessionProvider } from '../app/session';
 import type { ComposerProps } from '../provenance';
 import {
@@ -219,7 +220,9 @@ describe('after an append', () => {
     expect(list).toHaveAttribute('aria-activedescendant', option?.id);
     const lineage = screen.getByRole('complementary', { name: 'Why this line' });
     expect(
-      within(lineage).getByRole('heading', { name: 'cursor-ada, an AI assistant, inferred this' }),
+      await within(lineage).findByRole('heading', {
+        name: 'cursor-ada, an AI assistant, inferred this',
+      }),
     ).toBeInTheDocument();
     expect(within(lineage).queryByText(/waits for the index/)).toBeNull();
     // The actions describe that line, off for the day.

@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import {
   StdioAgent,
@@ -24,6 +24,7 @@ const GUESS = 'The renewal can wait until March';
 const KEPT = 'The vendor will hold its price for a quarter';
 const DECISION = 'We renew for one year in January';
 const LOST = 'The vendor promised a named contact';
+const ROWS = ['The desk opens at nine', 'The desk opens at ten', 'The desk opens at noon'] as const;
 
 const href = (note: string) => `/inspect?${new URLSearchParams({ vault: VAULT, note }).toString()}`;
 
@@ -95,6 +96,10 @@ test.describe('the Why panel', () => {
     writeFileSync(
       lost,
       `---\ntitle: Lost\ntype: note\n---\n# Lost\n\n- [fact] ${LOST} #stated src:[[Minutes that were deleted]] (2026-12-04)\n`,
+    );
+    writeFileSync(
+      join(dirname(lost), 'rows.md'),
+      `---\ntitle: Rows\ntype: note\n---\n# Rows\n\n${ROWS.map((row) => `- [fact] ${row} #stated (2026-12-04)\n`).join('')}`,
     );
     sync(root);
     alice = await startUi(root, 'person:alice');
@@ -172,6 +177,65 @@ test.describe('the Why panel', () => {
     await expect(evidence).toContainText('Source unavailable');
     await expect(evidence.getByRole('link')).toHaveCount(0);
     await expect(panel).toContainText('No write was recorded for this line');
+  });
+
+  test('an edit before the panel follows the keys is of the line they marked', async ({ page }) => {
+    // The page's clock, stopped below: the panel then waits until something is done.
+    await page.clock.install();
+    // Chromium's own accessibility tree: Playwright's roles do not know `inert`.
+    const cdp = await page.context().newCDPSession(page);
+    const exposed = async (name: string) => {
+      const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+      return nodes.filter(
+        (n) => !n.ignored && n.role?.value === 'button' && String(n.name?.value).startsWith(name),
+      ).length;
+    };
+    const ways = {
+      Tab: async (correct: Locator) => {
+        await page.keyboard.press('Tab');
+        for (let i = 0; i < 20; i++) {
+          if (await correct.evaluate((e) => e === document.activeElement)) break;
+          await page.keyboard.press('Tab');
+        }
+        await expect(correct).toBeFocused();
+        await page.keyboard.press('Enter');
+      },
+      mouse: async (correct: Locator, panel: Locator) => {
+        const box = await panel.boundingBox();
+        await page.mouse.move((box?.x ?? 0) + 40, (box?.y ?? 0) + 40);
+        await correct.click();
+      },
+      shortcut: () => page.keyboard.press('c'),
+    };
+    for (const [way, edit] of Object.entries(ways))
+      for (const [keys, text] of [
+        [['j'], ROWS[1]],
+        [['j', 'j'], ROWS[2]],
+      ] as const)
+        await test.step(`${keys.join(', ')}, then ${way}`, async () => {
+          const panel = await why(page, server(), 'rows.md', ROWS[0]);
+          const correct = panel.getByRole('button', { name: /^Correct/ });
+          await expect(correct).toBeVisible();
+          expect(await exposed('Correct')).toBe(1);
+          await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+          const marked = page.getByRole('option', { selected: true });
+          for (const [i, key] of keys.entries()) {
+            await page.keyboard.press(key);
+            await expect(marked).toContainText(ROWS[i + 1] ?? '');
+          }
+          // The line before is still drawn, for the eye only.
+          await expect(panel).toContainText(ROWS[0]);
+          expect(await exposed('Correct'), 'to a screen reader').toBe(0);
+          await correct.evaluate((e) => {
+            e.focus();
+          });
+          await expect(correct).not.toBeFocused();
+          await edit(correct, panel);
+          const replaced = page.getByRole('region', { name: 'The line you replace' });
+          await expect(replaced).toContainText(text);
+          await expect(marked).toContainText(text);
+          await page.clock.resume();
+        });
   });
 
   for (const theme of ['light', 'dark'] as const) {

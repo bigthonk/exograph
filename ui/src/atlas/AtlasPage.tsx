@@ -368,22 +368,8 @@ function LiveAtlas({
     [worldKey],
   );
   const loaded = useMemo<LoadedVault[]>(
-    () =>
-      loadedOn(
-        snapshot.asOf,
-        [...snapshot.vaults.entries()]
-          // A vault is drawn once its listing is in, so its notes take their places once
-          // and keep them (spec 8.1); the tree lists them as they come.
-          .filter(([, v]) => v.loaded > 0 && v.status !== 'loading')
-          .map(([id, v]) => ({
-            id,
-            folders: v.folders,
-            sources: v.sources,
-            edges: v.edges,
-            asOf: v.asOf,
-          })),
-      ),
-    [snapshot.vaults, snapshot.asOf],
+    () => loadedOn(snapshot.asOf, snapshot.drawn),
+    [snapshot.drawn, snapshot.asOf],
   );
   const scene = useMemo(() => buildScene(world, loaded), [world, loaded]);
   const counts = useMemo(
