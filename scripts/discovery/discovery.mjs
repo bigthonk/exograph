@@ -7,10 +7,11 @@ import { fileURLToPath } from "node:url";
 export const BASE = "https://exograph.ai/";
 export const SITE = fileURLToPath(new URL("../../site/", import.meta.url));
 
-/** A page up to the end of its head, comments left out. HTML lets a page leave `</head>` out,
+/** A page up to the end of its head, comments left out. A comment that is never closed runs to
+ *  the end of the page, as it does in a browser. HTML lets a page leave `</head>` out,
  *  but then tags in its body could not be told from those in its head. */
 function head(html) {
-  const found = html.replace(/<!--[^]*?-->/g, "").match(/^[^]*?(?=<\/head\s*>)/i);
+  const found = html.replace(/<!--[^]*?(-->|$)/g, "").match(/^[^]*?(?=<\/head\s*>)/i);
   if (!found) throw new Error("close the head with </head>");
   return found[0];
 }
@@ -198,7 +199,8 @@ async function main([mode, dir, ...rest]) {
 /** Whether this file is the command that runs, and not a module that another one imports. */
 function isCommand() {
   try {
-    return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+    const [run, self] = [process.argv[1], fileURLToPath(import.meta.url)].map((f) => realpathSync(f));
+    return run === self;
   } catch {
     return false;
   }

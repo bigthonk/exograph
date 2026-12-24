@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -70,7 +70,11 @@ test("a folder name that would need escaping in an address is refused", (t) => {
 
 test("a page whose head has no end is refused", (t) => {
   const body = `<title>Public</title><main><template>${NOINDEX}</template></main>`;
-  for (const html of [body, `<head>${NOINDEX}<!-- </head> --><body>Draft</body>`]) {
+  for (const html of [
+    body,
+    `<head>${NOINDEX}<!-- </head> --><body>Draft</body>`,
+    HEAD("a/").replace("</head>", "<!-- draft\n</head>"),
+  ]) {
     assert.throws(() => pages(folder(t, { "a/index.html": html })), /a\/index.html: close the head/);
   }
 });
@@ -79,10 +83,11 @@ test("the command writes nothing without a homepage and checks an export by itse
   const dir = folder(t, { "site/index.html": HEAD(""), "export/index.html": HEAD("") });
   const script = join(dir, "scripts/discovery/discovery.mjs");
   cpSync(fileURLToPath(new URL("discovery.mjs", import.meta.url)), script, { recursive: true });
-  const run = (...args) => {
-    const { status, stderr } = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+  const node = (...args) => {
+    const { status, stderr } = spawnSync(process.execPath, args, { encoding: "utf8" });
     return [status, stderr];
   };
+  const run = (...args) => node(script, ...args);
   assert.deepEqual(run("write"), [0, ""]);
   const sitemap = readFileSync(join(dir, "site/sitemap.xml"), "utf8");
   assert.equal(sitemap, files([""])["sitemap.xml"]);
@@ -96,6 +101,11 @@ test("the command writes nothing without a homepage and checks an export by itse
   for (const [name, text] of Object.entries(files([""]))) writeFileSync(join(dir, "export", name), text);
   assert.deepEqual(run("check", join(dir, "export")), [0, ""]);
   assert.equal(run("check")[0], 1);
+  // It also runs when a symbolic link leads to it.
+  symlinkSync(join(dir, "scripts"), join(dir, "linked"));
+  const linked = join(dir, "linked/discovery/discovery.mjs");
+  assert.equal(node(linked, "check")[0], 1);
+  assert.equal(node("--preserve-symlinks-main", linked, "check")[0], 1);
   assert.equal(run("write", "site")[0], 2);
 });
 
