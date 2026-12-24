@@ -9,9 +9,10 @@
 
 "When does Kestrel launch?" is the question that the README tells a new user to ask.
 Search found the two Kestrel lines for `When does Kestrel launch` and nothing for the
-same words with the question mark: white space alone separated the words, so `launch?`
-was a word that no line holds. `Kestrel?`, `(Kestrel launch)` and `"Kestrel launch"`
-found nothing either, and the advice to try fewer words does not help with one word.
+same words with the question mark. Only white space and control characters separated
+words, so `launch?` was a word that no line holds. `Kestrel?`, `(Kestrel launch)` and
+`"Kestrel launch"` found nothing either, and the advice to try fewer words does not
+help with one word.
 
 ## Decision
 
