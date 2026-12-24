@@ -15,6 +15,8 @@ export interface HitMark {
   place: string;
   /** Its whole location. */
   exact: string;
+  /** Its lines, the same in another commit or version that did not move them. */
+  lines: string;
   /** How many hits of the same place come before it. */
   nth: number;
 }
@@ -86,6 +88,10 @@ function exactly({ loc }: Hit): string {
     : locKey(loc);
 }
 
+function linesOf({ loc }: Hit): string {
+  return JSON.stringify(('lines' in loc && loc.lines) || null);
+}
+
 export function markOf(hits: readonly Hit[], index: number): HitMark | null {
   const hit = hits[index];
   if (!hit) return null;
@@ -94,18 +100,26 @@ export function markOf(hits: readonly Hit[], index: number): HitMark | null {
     index,
     place,
     exact: exactly(hit),
+    lines: linesOf(hit),
     nth: hits.slice(0, index).filter((other) => hitPlace(other) === place).length,
   };
 }
 
 /**
  * Where the marked hit is in `hits`. Several hits can share a place (two in one symbol):
- * the one whose location is unchanged, or else the one that comes as far down among the
- * hits of that place. For a hit that is gone, what is now at its index, or the last.
+ * the one whose location is unchanged, or else, in another commit, the one on the same
+ * lines, or else the one that comes as far down among the hits of that place. For a hit that
+ * is gone, what is now at its index, or the last.
  */
 export function findMark(mark: HitMark, hits: readonly Hit[]): number {
   const there = hits.flatMap((hit, at) => (hitPlace(hit) === mark.place ? [{ hit, at }] : []));
-  const unchanged = there.filter(({ hit }) => exactly(hit) === mark.exact);
-  const found = unchanged.length === 1 ? unchanged[0] : there[Math.min(mark.nth, there.length - 1)];
+  const only = (same: (hit: Hit) => boolean) => {
+    const those = there.filter(({ hit }) => same(hit));
+    return those.length === 1 ? those[0] : undefined;
+  };
+  const found =
+    only((hit) => exactly(hit) === mark.exact) ??
+    only((hit) => linesOf(hit) === mark.lines) ??
+    there[Math.min(mark.nth, there.length - 1)];
   return found?.at ?? Math.max(0, Math.min(mark.index, hits.length - 1));
 }

@@ -32,8 +32,6 @@ export interface FacetedSearch {
    * Nor while an earlier refresh is on its way, which is left to finish.
    */
   refresh: () => void;
-  /** How many refreshes have come back: the hits may be others since the last one. */
-  refreshes: number;
   more: () => void;
   /** How many of the server's pages the hits are from. */
   pages: number;
@@ -188,7 +186,6 @@ export function useFacetedSearch(
   const restartedRef = useRef(false);
   const moreAbort = useRef<AbortController | null>(null);
   const refreshAbort = useRef<AbortController | null>(null);
-  const [refreshes, setRefreshes] = useState(0);
 
   if (stateKey !== seenState) {
     setSeenState(stateKey);
@@ -311,7 +308,6 @@ export function useFacetedSearch(
             ? { key: started, visit, acc, error: undefined }
             : prev,
         );
-        setRefreshes((n) => n + 1);
       },
       (cause: unknown) => {
         // The hits shown stay; the next change, or the person, asks again.
@@ -332,7 +328,6 @@ export function useFacetedSearch(
       restarted: false,
       reload,
       refresh,
-      refreshes,
       more,
       pages: 0,
     };
@@ -350,7 +345,6 @@ export function useFacetedSearch(
     restarted,
     reload,
     refresh,
-    refreshes,
     more,
     pages: current ? current.acc.pages : 0,
   };

@@ -110,6 +110,21 @@ const twoPages =
   (_: string, cursor: string | undefined): SearchResult =>
     cursor ? page(range(20, 30).map(of)) : page(range(0, 20).map(of), 'c1');
 
+/** Finds nothing until `release` is called, and then what `then` does. */
+function held(then: Search) {
+  let release: () => void = () => undefined;
+  const until = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const search: Search = async (query, cursor) => {
+    await until;
+    const said = await then(query, cursor);
+    if (said instanceof Error) throw said;
+    return said;
+  };
+  return { search, release };
+}
+
 type Client = ReturnType<typeof searching>;
 
 function renderApp(client: Client, path: string) {
@@ -230,6 +245,24 @@ describe('Back to a search', () => {
     expect(main().scrollTop).toBe(2100);
   });
 
+  it('returns to the same line when another match came above it in a later commit', async () => {
+    const match = (line: number, commit: string): Hit => ({
+      ...code(1),
+      loc: { repo: 'payments', path: 'src/a.rs', commit, lines: [line, line], symbol: 'window' },
+      text: [`line ${String(line)}`],
+    });
+    const client = searching(() => page([20, 40].map((line) => match(line, '3c9d0e1f2a'))));
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=line&scope=code');
+    await hits(2);
+    await user.click(row(1));
+    await act(() => router.navigate('/status'));
+    client.finds(() => page([10, 20, 40].map((line) => match(line, '7b8a6d5e4f'))));
+    await back(router);
+    await hits(3);
+    expect(row(chosen())).toHaveTextContent('line 40');
+  });
+
   it('says so when nothing is found any more', async () => {
     const client = searching(twoPages(note));
     const { router } = await leftAt25(client);
@@ -313,6 +346,72 @@ describe('Back to a search', () => {
     await hits(30);
     expect(chosen()).toBe(25);
     expect(main().scrollTop).toBe(2100);
+  });
+
+  /** Goes Back to thirty results of which the second page fails, and asks again, slowly. */
+  async function askedAgain(client: Client) {
+    const { user, router } = await leftAt25(client);
+    client.finds((_, cursor) =>
+      cursor ? new ApiError(503, 'not_indexed', 'Starting.') : page(range(0, 20).map(note), 'c1'),
+    );
+    await back(router);
+    await screen.findByRole('alert');
+    const { search, release } = held(twoPages(note));
+    client.finds(search);
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('Searching');
+    return { user, router, release };
+  }
+
+  it('returns there when asked again and the answer is slow', async () => {
+    const { release } = await askedAgain(searching(twoPages(note)));
+    release();
+    await hits(30);
+    expect(chosen()).toBe(25);
+    expect(row(25)).toHaveFocus();
+    expect(main().scrollTop).toBe(2100);
+  });
+
+  it('stays on the result gone to while it is asked again', async () => {
+    const { user, router, release } = await askedAgain(searching(twoPages(note)));
+    act(() => {
+      row(5).focus();
+    });
+    await user.tab();
+    scrollTo(300);
+    release();
+    await hits(30);
+    expect(chosen()).toBe(6);
+    expect(row(6)).toHaveFocus();
+    expect(main().scrollTop).toBe(300);
+    await user.keyboard('{Enter}');
+    expect(router.state.location.search).toContain('note-6.md');
+  });
+
+  it('is not scrolled when a result has the focus without a key or a click', async () => {
+    const { release } = await askedAgain(searching(twoPages(note)));
+    scrollTo(300);
+    act(() => {
+      row(6).focus();
+    });
+    release();
+    await hits(30);
+    expect(row(6)).toHaveFocus();
+    expect(main().scrollTop).toBe(300);
+  });
+
+  it('returns to the result opened while it is asked again', async () => {
+    const client = searching(twoPages(note));
+    const { user, router } = await askedAgain(client);
+    scrollTo(300);
+    await user.click(row(6));
+    expect(router.state.location.search).toContain('note-6.md');
+    client.finds(twoPages(note));
+    await back(router);
+    await hits(30);
+    expect(chosen()).toBe(6);
+    expect(row(6)).toHaveFocus();
+    expect(main().scrollTop).toBe(300);
   });
 
   it('returns to the first result too, wherever the focus went in a part of them', async () => {
@@ -666,6 +765,59 @@ describe('Back to a search', () => {
   });
 });
 
+describe('the results of the search before', () => {
+  it.each(['clicked', 'focused'])(
+    'do not give the next search its selection when one is %s',
+    async (how) => {
+      const client = searching(twoPages(code));
+      const user = userEvent.setup();
+      const router = renderApp(client, '/search?q=window&scope=code');
+      await hits(20);
+      // Result 15 is in both, and has the focus still when the others are there.
+      const next = [...range(50, 65), 15, ...range(66, 70)].map(code);
+      const { search, release } = held(() => page(next));
+      client.finds(search);
+      const field = screen.getByPlaceholderText('Search notes, code and history');
+      fireEvent.change(field, { target: { value: 'windows' } });
+      await screen.findByText('Searching');
+      if (how === 'clicked') await user.click(row(15));
+      else {
+        act(() => {
+          row(15).focus();
+        });
+      }
+      expect(chosen()).toBe(15);
+      release();
+      await waitFor(() => {
+        expect(row(0)).toHaveTextContent('window_50');
+      });
+      expect(chosen()).toBe(0);
+      await user.click(field);
+      await user.keyboard('{Enter}');
+      expect(router.state.location.search).toContain('part-50.rs');
+    },
+  );
+
+  it('keep the one chosen when the same search starts over with others above it', async () => {
+    const client = searching(twoPages(code));
+    const user = userEvent.setup();
+    renderApp(client, '/search?q=window&scope=code');
+    await hits(20);
+    const { search, release } = held(() => page([100, ...range(0, 19)].map(code), 'c1'));
+    client.finds((query, cursor) =>
+      cursor ? new ApiError(410, 'cursor_expired', 'the cursor expired') : search(query, cursor),
+    );
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await screen.findByText('Searching');
+    await user.click(row(15));
+    release();
+    await waitFor(() => {
+      expect(row(0)).toHaveTextContent('window_100');
+    });
+    expect(chosen()).toBe(16);
+  });
+});
+
 describe('a refresh of the results', () => {
   it('leaves the focus on the result selected when another takes its row', async () => {
     const match = (line: number): Hit => ({
@@ -910,6 +1062,41 @@ describe('the code reader and the address', () => {
       expect(main().scrollTop).toBe(640 + (works ? ROW : 0));
     },
   );
+
+  it('is put back with no result, and all the pages read, after one of them failed', async () => {
+    // A filter that is applied here leaves none of the 23 hits.
+    const none: Search = (_, cursor) =>
+      cursor ? page(range(20, 23).map(code)) : page(range(0, 20).map(code), 'c1');
+    const client = searching(none);
+    const user = userEvent.setup();
+    const router = renderApp(
+      client,
+      '/search?q=window&prov=stated&repo=payments&file=src%2Fpart-3.rs&commit=3c9d0e1f2a&lines=1-1',
+    );
+    const citing = () => screen.findByRole('link', { name: /cites\.md/ });
+    await screen.findByText('Filtered in this view from 23 hits.');
+    await citing();
+    scrollTo(640);
+    await user.click(await citing());
+    client.finds((query, cursor) =>
+      cursor ? new ApiError(503, 'not_indexed', 'Starting.') : none(query, cursor),
+    );
+    // However often it fails.
+    for (let i = 0; i < 2; i++) {
+      await back(router);
+      await screen.findByRole('alert');
+      expect(screen.getByText('Filtered in this view from 20 hits.')).toBeInTheDocument();
+      await user.click(await citing());
+    }
+    client.finds(none);
+    const asked = searches(client);
+    await back(router);
+    await screen.findByText('Filtered in this view from 23 hits.');
+    expect(searches(client)).toBe(asked + 2);
+    await citing();
+    expect(reader()).toHaveFocus();
+    expect(main().scrollTop).toBe(640);
+  });
 
   it('keeps the place when the reader is closed before all the results are there', async () => {
     const client = searching(twoPages(code));

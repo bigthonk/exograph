@@ -40,6 +40,8 @@ export function usePlace(view: View): {
   readerLoaded: () => void;
   /** The results are asked for again after a failure. */
   retried: () => void;
+  /** The person went on from here: the view is not moved under them. */
+  wentOn: () => void;
 } {
   const api = useApi();
   const { entry, arrival, landed, shown, row, reading } = view;
@@ -133,21 +135,21 @@ export function usePlace(view: View): {
     };
   }, []);
 
+  const wentOn = useCallback(() => {
+    pending.current = null;
+  }, []);
   useEffect(() => {
     if (!arrival) return;
-    const leave = () => {
-      pending.current = null;
-    };
     for (const type of INPUT) {
-      window.addEventListener(type, leave, { capture: true, passive: true });
+      window.addEventListener(type, wentOn, { capture: true, passive: true });
     }
     return () => {
-      for (const type of INPUT) window.removeEventListener(type, leave, { capture: true });
+      for (const type of INPUT) window.removeEventListener(type, wentOn, { capture: true });
     };
-  }, [arrival]);
+  }, [arrival, wentOn]);
 
   const retried = () => {
     if (!landed) pending.current = arrival;
   };
-  return { readerLoaded: settle, retried };
+  return { readerLoaded: settle, retried, wentOn };
 }

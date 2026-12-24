@@ -5,7 +5,7 @@ import { SearchMemory, findMark, markOf, type Place } from './memory';
 
 const place = (scroll: number): Place => ({
   pages: 1,
-  selected: { index: 0, place: 'p', exact: 'e', nth: 0 },
+  selected: { index: 0, place: 'p', exact: 'e', lines: 'null', nth: 0 },
   focus: null,
   fromField: false,
   scroll,

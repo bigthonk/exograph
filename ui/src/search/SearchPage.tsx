@@ -76,6 +76,8 @@ export default function SearchPage() {
   const [fromField, setFromField] = useState(arrival?.place?.fromField ?? false);
   // Counts the entries come to: each reads its own results, of the same search too.
   const [visit, setVisit] = useState(0);
+  // Another search was typed, and the results shown are those of the one before.
+  const [outdated, setOutdated] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const pane = useRef<HTMLElement>(null);
   const listId = useId();
@@ -93,16 +95,15 @@ export default function SearchPage() {
   // hits stay until its answer. The field and what is typed in it are not touched.
   useMemoryRefresh(search.refresh);
   const selected = Math.min(cursor, Math.max(hits.length - 1, 0));
-  // That answer may put a hit above the selected one: the selection stays on its hit,
-  // so Enter opens what the person chose. A hit that is gone leaves the place selected.
-  const [seenHits, setSeenHits] = useState({ hits, refreshes: search.refreshes });
-  if (seenHits.hits !== hits || seenHits.refreshes !== search.refreshes) {
-    setSeenHits({ hits, refreshes: search.refreshes });
-    if (seenHits.refreshes !== search.refreshes) {
-      const was = markOf(seenHits.hits, Math.min(cursor, seenHits.hits.length - 1));
-      const at = was ? findMark(was, hits) : cursor;
-      if (at !== cursor) setCursor(at);
-    }
+  // That answer, or one asked for again, may put a hit above the selected one: the selection
+  // stays on its hit, so Enter opens what the person chose. A hit that is gone leaves the
+  // place selected.
+  const [seenHits, setSeenHits] = useState(hits);
+  if (seenHits !== hits) {
+    setSeenHits(hits);
+    const was = markOf(seenHits, Math.min(cursor, seenHits.length - 1));
+    const at = was ? findMark(was, hits) : cursor;
+    if (at !== cursor) setCursor(at);
   }
 
   // By its key a navigation is seen also when it leads to the address already shown: the
@@ -121,6 +122,7 @@ export default function SearchPage() {
         setCursor(0);
         setArrival(null);
         setLanded(true);
+        setOutdated(true);
       }
     } else if (address !== seen.address || navigation !== NavigationType.Replace) {
       // Another entry of the history, even with the same address, is another visit.
@@ -131,7 +133,12 @@ export default function SearchPage() {
       setCursor(0);
       setOpenings(0);
       setFromField(next?.place?.fromField ?? false);
+      setOutdated(false);
     }
+  } else if (outdated && !search.loading) {
+    // Whatever was chosen in the results of the search before is not a choice among these.
+    setOutdated(false);
+    setCursor(0);
   } else if (!landed && !search.loading && !(search.error && arrival?.place?.selected)) {
     // With no result to go back to, only a reader, a search that fails is not waited for.
     setLanded(true);
@@ -142,12 +149,18 @@ export default function SearchPage() {
 
   // Not while there is only a part of what was left: that is what is kept, until the person
   // chooses something in this one.
-  const there = landed && !search.loading && (hits.length > 0 || !search.error || reading);
+  const again = search.loading && !outdated && hits.length > 0 && arrival?.place;
+  const there =
+    landed && (again || (!search.loading && (hits.length > 0 || !search.error || reading)));
+  // What is still to be read counts as well: all of it while it is asked for again, and after
+  // a failure unless there was a result to go back to, and the person chose another.
+  const partial = again || (search.error && !arrival?.place?.selected);
+  const pages = Math.max(search.pages, partial ? (arrival?.place?.pages ?? 0) : 0);
   const shown = useMemo(
-    () => (there ? { pages: search.pages, selected: markOf(hits, selected), fromField } : null),
-    [fromField, hits, search.pages, selected, there],
+    () => (there ? { pages, selected: markOf(hits, selected), fromField } : null),
+    [fromField, hits, pages, selected, there],
   );
-  const { readerLoaded, retried } = usePlace({
+  const { readerLoaded, retried, wentOn } = usePlace({
     entry: key,
     arrival,
     landed,
@@ -183,10 +196,14 @@ export default function SearchPage() {
   }, [address, draft, opened, setParams, state]);
 
   /** The person selects a result: of a part of the results, too, if there is no more. */
-  const choose = useCallback((index: number) => {
-    setCursor(index);
-    setLanded(true);
-  }, []);
+  const choose = useCallback(
+    (index: number) => {
+      setCursor(index);
+      setLanded(true);
+      wentOn();
+    },
+    [wentOn],
+  );
 
   const openCode = useCallback(
     (hit: Hit, index: number, inField: boolean) => {
@@ -389,9 +406,11 @@ export default function SearchPage() {
           {hits.map((hit, index) => (
             <li
               key={hitKey(hit, index)}
-              // The result that has the focus is the one selected.
+              // The result that has the focus is the one selected. Gone to while the rest is
+              // asked for again, it is chosen over the one to go back to.
               onFocus={() => {
-                setCursor(index);
+                if (search.loading) choose(index);
+                else setCursor(index);
               }}
             >
               <HitRow
