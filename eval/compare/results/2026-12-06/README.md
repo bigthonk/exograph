@@ -67,7 +67,7 @@ are not published, except Cognee's two logs below.
 Other files:
 
 - `exograph2-wave3.json`: Exograph's earlier full run of the same day
-  (2026-12-06T17:03:44Z), 199 of 199 at 4,311,031 input tokens. The README and the
+  (2026-12-06T17:03:44Z), 199 of 199 at 4,311,031 input tokens. The benchmark guide and the
   matrix cite it as the earlier build.
 - `exograph2-chain-reworded-run1.json` and `-run2.json`: the ten chain questions asked
   again after they were reworded, on the store the final run used

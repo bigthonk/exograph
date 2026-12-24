@@ -85,13 +85,20 @@ Basic Memory matched 44/44 answers on changes over time. Sourcebot matched 34/34
   and PipesHub setups supplied code without git history. Basic Memory, Graphiti,
   Krimto and mcp-memory-service had neither the code corpus nor its git history.
   A zero in those groups tells us little about retrieval.
+- **Code search was a strength.** Sourcebot, codebase-memory-mcp and Zoekt had
+  repositories but none of the organisation's notes. Each answered every question
+  in the Code group that needed only code. All their misses in that group needed
+  a note too, such as a ticket or a project's choice of release.
 - **The harness sometimes controlled access.** The
   [Basic Memory adapter](../eval/compare/system_basic_memory.py) mounted only
   permitted projects. The [Graphiti adapter](../eval/compare/system_graphiti.py)
   chose the groups each asker could read. These results include the effect of
-  that filtering.
-- **A correct refusal can also be a failed lookup.** Sourcebot, codebase-memory-mcp
-  and Zoekt earned all their access and time points by abstaining. The answer key expects
+  that filtering. Delegation also differed. For example, the
+  [Cognee](../eval/compare/system_cognee2.py) and
+  [PipesHub](../eval/compare/system_pipeshub2.py) adapters used the agent's
+  credentials alone even when it asked on someone's behalf.
+- **A correct refusal can also be a failed lookup.** The three code-search tools
+  earned all their access and time points by abstaining. The answer key expects
   `NOT_AVAILABLE` for 18 access questions and twice when asking about a date before
   a fact was recorded. Matching that answer alone cannot establish that a system
   enforced a permission.

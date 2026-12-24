@@ -82,6 +82,20 @@ class Check(unittest.TestCase):
 
 
 class Publication(unittest.TestCase):
+    def test_order_and_code_search_results(self):
+        runs = publish.results()
+        order = []
+        for name in publish.SYSTEMS:
+            date = publish.LATE if name == "exograph2" else publish.EARLY
+            rows = runs[date, name]
+            t = report.total(rows)
+            order.append((-t["exact"], t["per_exact"]))
+            if name in ("sourcebot", "cbm", "zoekt"):
+                for row in rows:
+                    if row["class"] in ("code", "code-cross-repo", "fact-code"):
+                        self.assertEqual(row["exact"], row["class"] != "fact-code", (name, row["id"]))
+        self.assertEqual(order, sorted(order))
+
     def test_full_run_requires_each_id_once_and_the_same_key(self):
         questions = [question("a", "code"), question("b", "code")]
         a, b = row("a", "code", 1, 100), row("b", "code", 1, 100)
