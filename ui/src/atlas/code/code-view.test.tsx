@@ -552,7 +552,7 @@ describe('when there is no code to show', () => {
     const hint = await screen.findByText(/No repository is configured/);
     expect(hint).toBeVisible();
     expect(hint).toHaveTextContent('run exograph repo add . inside it');
-    expect(hint).toHaveTextContent(/Its code can then be explored here\.$/);
+    expect(hint).toHaveTextContent(/Once added, its code can be explored here\.$/);
   });
 
   it('says the list could not be loaded, and loads it on Try again', async () => {

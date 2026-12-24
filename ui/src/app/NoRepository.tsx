@@ -10,16 +10,16 @@ export function NoRepository() {
     return (
       <>
         No repository is configured. Whoever runs this server can add one there with{' '}
-        <code className="text-mono">exograph repo add</code> and a clone URL.
+        <code className="text-mono whitespace-nowrap">exograph repo add</code> and a clone URL.
       </>
     );
   }
   return (
     <>
       No repository is configured. To add one, run{' '}
-      <code className="text-mono">exograph repo add .</code> inside it, or give the command a clone
-      URL in place of the dot. If this memory is not in the default folder, add{' '}
-      <code className="text-mono">--root</code> and its folder.
+      <code className="text-mono whitespace-nowrap">exograph repo add .</code> inside it, or give
+      the command a clone URL in place of the dot. If this memory is not in the default folder, add{' '}
+      <code className="text-mono whitespace-nowrap">--root</code> and its folder.
     </>
   );
 }

@@ -83,7 +83,7 @@ export function RepositoryList({
       ) : null}
       {asked && !loading && !error && total === 0 ? (
         <p className="px-4 py-1 text-sm text-fg-muted">
-          <NoRepository /> Its code can then be explored here.
+          <NoRepository /> Once added, its code can be explored here.
         </p>
       ) : null}
       {list.length > FIRST || filter !== '' ? (
