@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Try a memory handoff in Exograph. Change a launch date and see what a fresh session remembers.">
+  <title>Try a memory handoff · Exograph</title>
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="demo.css">
+  <script defer src="replay.js"></script>
+  <script defer src="demo.js"></script>
+</head>
+<body>
+  <header>
+    <div class="band top">
+      <a class="name" href="../index.html"><img src="../favicon.svg" width="32" height="32" alt="">Exograph</a>
+      <button class="button quiet" id="reset" hidden><span aria-hidden="true">↺</span> Reset</button>
+    </div>
+  </header>
+  <main class="band">
+    <p class="label">Memory handoff<span id="label"></span></p>
+    <h1>When do we launch?</h1>
+    <p class="intro">Apply Alice’s correction. See what a new reader knows without the chat.</p>
+
+    <p id="fallback">Loading the sample. If it doesn’t appear, enable JavaScript and keep replay.js and demo.js beside this page.</p>
+    <div class="replay" id="story" hidden>
+      <section class="reader field" aria-label="Reader">
+        <div class="switch" role="group" aria-label="Simulated clients">
+          <button id="original" aria-pressed="true"></button>
+          <button id="fresh" aria-pressed="false"></button>
+        </div>
+        <div id="answer" role="status" aria-atomic="true">
+          <p id="context"></p>
+          <h2 id="day" tabindex="-1"></h2>
+          <p id="credit"></p>
+          <p class="reason"><strong id="reason"></strong> <span id="guess"></span></p>
+          <p id="complete" hidden><span aria-hidden="true">✓</span> Handoff complete</p>
+        </div>
+        <button class="button" id="next"></button>
+        <a class="button" id="install" href="../index.html#install" hidden>Install Exograph <span aria-hidden="true">→</span></a>
+      </section>
+      <section class="memory" aria-labelledby="trail">
+        <h2 id="trail">Shared memory</h2>
+        <ol id="events"></ol>
+        <div id="time" class="switch" role="group" aria-label="Compare dates" hidden>
+          <button id="before">Before correction</button>
+          <button id="after">After correction</button>
+        </div>
+      </section>
+      <details id="inspect">
+        <summary>Inspect evidence</summary>
+        <div id="evidence"></div>
+      </details>
+    </div>
+    <footer>Local replay of a public sample. No model calls, uploads or saved changes.</footer>
+  </main>
+</body>
+</html>
