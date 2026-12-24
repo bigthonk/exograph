@@ -1,0 +1,11 @@
+#!/bin/sh
+# Can a visitor reach what the public site promises? See README.md beside this file.
+# Exit 0: every check passed. 1: at least one failed. 2: the checks could not run.
+set -eu
+unset CDPATH
+here=$(cd "$(dirname "$0")" && pwd -P)
+if ! command -v node >/dev/null 2>&1; then
+    echo "check: Node 22.12 or later is needed (see tests/public-site/README.md)." >&2
+    exit 2
+fi
+exec node "$here/check.mjs" "$@"
