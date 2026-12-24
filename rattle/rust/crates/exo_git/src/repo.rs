@@ -1,7 +1,7 @@
 //! Opening a repository, and its objects by type.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::Instant;
 
 use crate::error::{Error, Limits, Result};
 use crate::id::{HashKind, Kind, Oid, Prefix};
@@ -9,11 +9,16 @@ use crate::io::read_file;
 use crate::object::{Commit, Tag, TreeEntry, parse_commit, parse_tag, parse_tree};
 use crate::odb::Odb;
 use crate::refs::PackedRef;
+use crate::stamp::FileStamp;
 
-/// `packed-refs` as last parsed, and the file's length and time then.
+/// `packed-refs` as last parsed, and the file's stamp then.
 pub(crate) struct PackedCache {
-    pub(crate) len: u64,
-    pub(crate) modified: Option<SystemTime>,
+    pub(crate) stamp: FileStamp,
+    /// What the file held, until its stamp is settled: the file is read again each
+    /// time and compared with this. `None` when the stamp alone answers for it.
+    pub(crate) unsettled: Option<Vec<u8>>,
+    /// From after the first look that found this stamp.
+    pub(crate) since: Instant,
     pub(crate) refs: Vec<PackedRef>,
 }
 
