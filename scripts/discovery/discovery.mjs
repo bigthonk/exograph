@@ -1,17 +1,24 @@
 // robots.txt and sitemap.xml of the project website. README.md, beside this file, says how
 // to use it and which pages the sitemap lists. Node's standard library only.
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const BASE = "https://exograph.ai/";
 export const SITE = fileURLToPath(new URL("../../site/", import.meta.url));
 
-/** The attributes of every `<name ...>` in the head of a page, comments left out. */
+/** A page up to the end of its head, comments left out. HTML lets a page leave `</head>` out,
+ *  but then tags in its body could not be told from those in its head. */
+function head(html) {
+  const found = html.replace(/<!--[^]*?-->/g, "").match(/^[^]*?(?=<\/head\s*>)/i);
+  if (!found) throw new Error("close the head with </head>");
+  return found[0];
+}
+
+/** The attributes of every `<name ...>` in the head of a page. */
 function elements(html, name) {
-  const head = html.replace(/<!--[^]*?-->/g, "").match(/^[^]*?(?=<\/head\s*>)/i)?.[0] ?? "";
   const tag = new RegExp(`<${name}\\s((?:"[^"]*"|'[^']*'|[^>"'])*)>`, "gi");
-  return [...head.matchAll(tag)].map(([, text]) =>
+  return [...head(html).matchAll(tag)].map(([, text]) =>
     Object.fromEntries(
       [...text.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)].map(
         ([, key, double, single, bare]) => [key.toLowerCase(), double ?? single ?? bare],
@@ -43,9 +50,11 @@ export function pages(dir, path = "") {
         throw new Error(`${path}: name a page's folder with a-z, 0-9, "-" and "_" only`);
       }
       const html = readFileSync(join(dir, path, entry.name), "utf8");
-      // HTML lets a page leave the tag out, but then its head has no end to look for.
-      if (!/<\/head\s*>/i.test(html)) throw new Error(`${path}index.html: close the head with </head>`);
-      if (!hidden(html)) found.push(path);
+      try {
+        if (!hidden(html)) found.push(path);
+      } catch (error) {
+        throw new Error(`${path}${entry.name}: ${error.message}`);
+      }
     }
   }
   return found.sort();
@@ -138,10 +147,14 @@ export async function live(dir, get = fetch) {
   for (const path of paths) {
     const html = await read(BASE + path, /^text\/html\b/);
     if (html === undefined) continue;
-    if (hidden(html)) wrong.push(`${BASE}${path} asks not to be indexed`);
-    heads.push(...metadata(html, path).map((what) => `${BASE}${path}: ${what}`));
-    const image = meta(html, "property", "og:image");
-    if (image?.startsWith(BASE)) images.add(image);
+    try {
+      if (hidden(html)) wrong.push(`${BASE}${path} asks not to be indexed`);
+      heads.push(...metadata(html, path).map((what) => `${BASE}${path}: ${what}`));
+      const image = meta(html, "property", "og:image");
+      if (image?.startsWith(BASE)) images.add(image);
+    } catch (error) {
+      wrong.push(`${BASE}${path}: ${error.message}`);
+    }
   }
   for (const image of images) await read(image, /^image\//);
   return { wrong, heads };
@@ -182,7 +195,16 @@ async function main([mode, dir, ...rest]) {
   return wrong.length ? 1 : 0;
 }
 
-if (basename(process.argv[1] ?? "") === "discovery.mjs") {
+/** Whether this file is the command that runs, and not a module that another one imports. */
+function isCommand() {
+  try {
+    return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+}
+
+if (isCommand()) {
   try {
     process.exitCode = await main(process.argv.slice(2));
   } catch (error) {

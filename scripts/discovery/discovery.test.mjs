@@ -70,7 +70,9 @@ test("a folder name that would need escaping in an address is refused", (t) => {
 
 test("a page whose head has no end is refused", (t) => {
   const body = `<title>Public</title><main><template>${NOINDEX}</template></main>`;
-  assert.throws(() => pages(folder(t, { "a/index.html": body })), /a\/index.html: close the head/);
+  for (const html of [body, `<head>${NOINDEX}<!-- </head> --><body>Draft</body>`]) {
+    assert.throws(() => pages(folder(t, { "a/index.html": html })), /a\/index.html: close the head/);
+  }
 });
 
 test("the command writes nothing without a homepage and checks an export by itself", (t) => {
@@ -89,7 +91,8 @@ test("the command writes nothing without a homepage and checks an export by itse
   assert.deepEqual(run("write"), [1, "WRONG: the site has no homepage to list\n"]);
   assert.equal(readFileSync(join(dir, "site/sitemap.xml"), "utf8"), sitemap);
 
-  // The copy in site/ is still wrong, and the export is not.
+  // site/ cannot be read at all, and the export is right.
+  writeFileSync(join(dir, "site/index.html"), "");
   for (const [name, text] of Object.entries(files([""]))) writeFileSync(join(dir, "export", name), text);
   assert.deepEqual(run("check", join(dir, "export")), [0, ""]);
   assert.equal(run("check")[0], 1);
@@ -190,6 +193,10 @@ test("the live check reads both files, every listed page and its card", async (t
     ],
     heads: [],
   });
+  const open = `<head>${NOINDEX}<body>Public</body>`;
+  assert.deepEqual((await live(dir, served({ "": [200, "text/html", open] }))).wrong, [
+    `${BASE}: close the head with </head>`,
+  ]);
 
   const old = HEAD("demo/").replace(`href="${BASE}demo/"`, `href="${BASE}demo/index.html"`);
   const { wrong, heads } = await live(
