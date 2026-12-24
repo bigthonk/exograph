@@ -56,20 +56,25 @@ python3 examples/dev-memory/check.py <<< '{"note": "decisions/line-ids.md", "tit
 |---|---|
 | `category`, `text`, `provenance`, `date` | As `note_append` takes them. `text` is one plain sentence |
 | `sources` | `title`, `quote` and perhaps `at` (`m4`). The words quoted must be there |
-| `code` | `target` is `path`, `path#symbol` or `path#L10-L20`. `shows` is a passage of it. `commit` is the indexed commit unless you give another whole id |
+| `code` | `target` is `path`, `path#symbol` or `path#L10-L20`. `shows` is copied exactly from one line of it. `commit` is the indexed commit unless you give another whole id |
 | `unsourced` | Where the person said it. Only for their own decision, rule or reason |
 | `supersedes` | `note` and `line_id` of the line this replaces |
 | `related` | Full URLs of GitHub issues, pull requests or commits. Kept as links, not opened |
 
 It refuses an anchor that does not resolve or does not hold the passage, a quote the source
 does not have, a claim with no evidence, a claim labeled `stated` that rests on code alone,
-and a path both cited and listed as not cited. It drops a claim the vault already has, and
-shows the nearest lines and those that cite the same code. Then it prints the preview and
-the exact `note_append` call. The assistant sends that from its own session, so the author
-is the assistant acting for you, and what the server had shown that session is recorded as
-`evidence`, apart from the anchors.
+a claim made twice, a path both cited and listed as not cited, and anything `note_append`
+would not take. It drops a claim the vault already has, and shows the nearest lines and
+those that cite the same code. Then it prints the preview and the exact `note_append` call.
 
-A shared vault needs `--share team/<name>` each time, and the preview says `SHARED`.
+The assistant sends that call from its own session, so the author is the assistant acting
+for you. What the server had shown on that connection is recorded as `evidence`, apart from
+the anchors. A client that has started the server again since, as after a resume, has an
+empty list there. That connection could also be to another memory with the same names. For
+a new note, where no checksum would show it, the preview names something to look at first.
+
+A shared vault needs `--share team/<name>` each time. The preview says `SHARED`, and compares
+only with lines of that vault, so it shows nothing private.
 
 ## Older notes
 
@@ -89,7 +94,7 @@ places match, it stays unresolved and lists them.
   again. `reject` remembers that this is not the code. Enter leaves it for next time.
 - Each answer is a line of yours, with the day, in `reviews/code-links.md` of the same
   vault. It points at the older line, which is never changed.
-- An answered pair is not suggested again. If somebody else answered it meanwhile, nothing
+- An answered pair is not suggested again, nor is a name you chose the place for. If somebody else answered it meanwhile, nothing
   is added.
 - A match is with today's code. It says nothing about what the author of the note had read.
 
@@ -116,5 +121,5 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-14 tests in a few seconds, on invented code and notes, against a real server. CI does not
+21 tests in about ten seconds, on invented code and notes, against a real server. CI does not
 run them.

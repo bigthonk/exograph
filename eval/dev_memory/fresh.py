@@ -11,8 +11,8 @@ issue 565. The checkout has no copy of this evaluation, so no session can read t
 
 `ask` calls a model and costs money. A session gets the memory's reading tools and Read,
 Grep and Glob in that checkout: no shell, no network. It starts with none of this shell's
-environment, an empty client configuration, and Claude Code's own memory off, so nobody's
-personal instructions reach it. --check adds check.py.
+environment but HOME, PATH and the key, and with Claude Code's own memory off. The client's
+configuration is one kept in <folder>, not anybody's own, and the sessions of a folder share it. --check adds check.py.
 --after continues an earlier session. --save allows note_append: use it only for the turn that
 answers a preview with save. Every tool call and answer is kept in <folder>/<name>.jsonl.
 
@@ -77,24 +77,32 @@ def setup(folder, binary, issue):
 
 
 def ask(folder, name, prompt, check, earlier, save):
+    result, settings = folder / (name + ".jsonl"), folder / "checkout/.claude/settings.json"
+    if not (folder / "mcp.json").is_file() or not (folder / "memory").is_dir():
+        sys.exit("%s was not made by setup." % folder)
+    if result.exists():
+        sys.exit("%s is there already. Take another name." % result.name)
     allowed = READING + ["Read", "Grep", "Glob"] + ([CHECK] if check else []) + (["mcp__exograph__note_append"] if save else [])
     command = ["claude", "-p", prompt, "--model", MODEL, "--output-format", "stream-json", "--verbose",
                "--strict-mcp-config", "--mcp-config", str(folder / "mcp.json"), "--setting-sources", "project",
                "--tools", "Read,Grep,Glob" + (",Bash" if check else ""), "--allowedTools", ",".join(allowed)]
-    settings = folder / "checkout/.claude/settings.json"
     rules = json.loads((REPO / ".claude/settings.json").read_text())
     if save:
         # The repository's settings ask before note_append, and nobody can answer that here:
         # the person's save, given as this prompt, stands in for it.
         rules["permissions"]["ask"].remove("mcp__exograph__note_append")
-    settings.write_text(json.dumps(rules))
+    before = settings.read_text()
     if earlier:
         first = json.loads((folder / (earlier + ".jsonl")).read_text().splitlines()[0])
         command += ["--resume", first["session_id"]]
     env = {k: os.environ[k] for k in ("HOME", "PATH", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY") if k in os.environ}
     env.update(CLAUDE_CONFIG_DIR=str(folder / "client"), CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
-    out = subprocess.run(command, cwd=folder / "checkout", env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    (folder / (name + ".jsonl")).write_text(out.stdout)
+    try:
+        settings.write_text(json.dumps(rules))
+        out = subprocess.run(command, cwd=folder / "checkout", env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    finally:
+        settings.write_text(before)
+    result.write_text(out.stdout)
     if out.returncode:
         print(out.stderr[-2000:], file=sys.stderr)
     for row in map(json.loads, out.stdout.splitlines()):

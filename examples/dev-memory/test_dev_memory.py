@@ -7,11 +7,13 @@ import json
 import os
 from contextlib import redirect_stdout
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import check
 import links
@@ -29,6 +31,8 @@ FILES = {
     "src/canvas/__init__.py": "\"\"\"Draws the map.\"\"\"\n",
     "docs/architecture.md": "# How it is built\n\n## Lanterns and tides\n\nA lantern is a saved place.\n",
     "README.md": "# Atlas\n",
+    "src/limits.py": "LIMIT = 200\nGAP = 'a  b'\n",
+    "src/wide.py": "WIDE = '" + "x" * 400_000 + "'\n",
 }
 ISSUE = ("# Issue 7\n\nm1 mara: Show every indexed repository in the overview, because a repository "
          "nobody wrote about yet is still worth opening.\n")
@@ -203,9 +207,12 @@ class DevMemory(unittest.TestCase):
 
     def test_what_does_not_support_a_claim_is_refused(self):
         code = lambda **c: self.finding(code=[dict({"target": "src/overview.py#repo_markers", "shows": "a.repo"}, **c)])
-        self.refused("does not hold", code(target="src/palette.py", shows="a.repo for a in anchors"))
+        self.refused("no line of", code(target="src/palette.py", shows="a.repo for a in anchors"))
         self.refused("has no src/nowhere.py", code(target="src/nowhere.py"))
         self.refused("has no src/overview.py#gone", code(target="src/overview.py#gone"))
+        self.refused("no line of", code(target="src/limits.py", shows="LIMIT = 20"))
+        self.refused("no line of", code(target="src/limits.py", shows="GAP = 'a b'"))
+        self.refused("too long to be served whole", code(target="src/wide.py", shows="WIDE"))
         self.refused("whole commit id", code(commit=self.first[:12]))
         self.refused("has no src/overview.py#repo_markers at 000000000000", code(commit="0" * 40))
         self.refused("both cited and not cited", self.finding(), read_not_cited=["src/overview.py"])
@@ -218,6 +225,10 @@ class DevMemory(unittest.TestCase):
         self.refused("full URL", self.finding(related=["#7"]))
         self.refused("out of the text", self.finding(text="It is so #stated"))
         self.refused("takes only", self.finding(confidence="high"))
+        for wrong in ({"provenance": "observed"}, {"category": "Finding"}, {"date": "yesterday"}, {"date": 2026}):
+            self.refused("cannot be", self.finding(**wrong))
+        self.refused("note cannot be", note="decisions/overview.txt")
+        self.refused("same as an earlier claim", self.finding(), self.finding(text=self.finding()["text"] + "."))
 
     def test_repeats_are_dropped_and_neighbours_are_shown(self):
         args, _ = self.run_check(self.proposal())
@@ -260,6 +271,32 @@ class DevMemory(unittest.TestCase):
         self.assertIn("SHARED with everyone", shared.stdout)
         self.assertNotIn(PRIVATE, shared.stdout)
         self.assertEqual(self.files(), before)
+
+    def test_a_shared_preview_shows_nothing_of_a_private_vault(self):
+        secret = self.finding(text="The overview can only draw a repository until Mara leaves the project")
+        self.send(self.run_check(self.proposal(secret, note="secret.md"))[0])
+        self.assertIn("until Mara leaves", self.run_check(self.proposal(self.finding()))[1])
+        for vault_shown in (self.run_check(self.proposal(self.finding()), vault="team/map")[1],
+                            self.cli("check.py", "--share", "team/map", stdin=json.dumps(self.proposal())).stdout):
+            self.assertIn("SHARED", vault_shown)
+            for part in ("Mara leaves", "secret.md", "person/mara /"):
+                self.assertNotIn(part, vault_shown)
+
+    def test_the_preview_names_what_tells_this_memory_from_another(self):
+        other = self.root / "other"
+        shutil.copytree(self.base / "seed", other)
+        with Session(self.config(other), ["person:mara"]) as m:
+            note = m.note(VAULT, "log.md")
+            m.must("note_append", vault=VAULT, note="log.md", expected_checksum=note["checksum"], observations=[
+                {"category": "rule", "text": "We meet on Fridays", "provenance": "stated", "unsourced": "chat"}])
+        shown = self.cli("check.py", stdin=json.dumps(self.proposal())).stdout
+        path, checksum = re.search(r"read person/mara / (\S+) must give the checksum (sha256:\w+)", shown).groups()
+        sums = []
+        for root in (self.root, other):
+            with Session(self.config(root), ["person:mara", "agent:helper"]) as sender:
+                sums.append(sender.note(VAULT, path)["checksum"])
+        self.assertEqual(sums[0], checksum)
+        self.assertNotEqual(sums[1], checksum)
 
     def test_nothing_of_the_memory_lands_in_the_checkout(self):
         status = lambda: subprocess.run(["git", "status", "--porcelain", "--ignored=no"], cwd=REPO, capture_output=True, text=True).stdout
@@ -345,7 +382,7 @@ class DevMemory(unittest.TestCase):
         # The fourth suggestion is ambiguous: accept means nothing there, a correction does.
         _, counts = self.review("", "", "", "correct", "src/overview.py#load_rows", "accept")
         self.assertEqual(counts, {"left": 3, "correct": 1})
-        self.assertIn(b", chosen by the reviewer among several", self.files()["vaults/person/mara/" + REVIEWS])
+        self.assertIn(b", chosen by the reviewer for load_rows", self.files()["vaults/person/mara/" + REVIEWS])
         with Session(self.cfg, ["person:mara"]) as m:
             counted = links.tally(m, VAULT)
         self.assertEqual([counted[k] for k in ("suggestions accepted", "suggestions corrected", "ambiguous, chosen by hand")], [0, 0, 1])
@@ -356,6 +393,52 @@ class DevMemory(unittest.TestCase):
         before = self.files()
         self.assertIn("Already answered at", links.record(self.cfg, item, item["target"], "accept"))
         self.assertEqual(self.files(), before)
+
+    def test_an_ambiguity_answered_with_another_place_stays_answered(self):
+        self.review("", "", "", "correct", "src/overview.py#L6-L7", "accept")
+        self.assertEqual(self.suggested()[1], [])
+
+    def test_a_correction_respects_an_answer_given_meanwhile(self):
+        item = self.suggested()[0][0]
+        links.record(self.cfg, item, item["target"], "reject")
+        self.assertIn("Already answered", links.record(self.cfg, item, "src/overview.py#L1-L3", "correct"))
+        unclear = self.suggested()[1][0]
+        links.record(self.cfg, unclear, "src/overview.py#L6-L7", "correct")
+        self.assertIn("Already answered", links.record(self.cfg, unclear, "src/palette.py#load_rows", "correct"))
+
+    def test_a_match_that_may_not_be_the_only_one_or_cannot_be_shown_is_not_offered(self):
+        found = Session.found
+
+        def more(session, tool, **args):
+            body = found(session, tool, **args)
+            return dict(body, more=True) if tool == "symbol" and body else body
+        with mock.patch.object(Session, "found", more):
+            ask, unclear, _ = self.suggested()
+        self.assertNotIn(OLD["markers"], [memory.claim(i["line"]["text"]) for i in ask])
+        self.assertIn(OLD["markers"], [memory.claim(i["line"]["text"]) for i in unclear])
+        before = self.files()
+        with mock.patch.object(links, "passage", lambda *_: None):
+            shown, _ = self.review("accept", "accept", "accept", "accept")
+        self.assertIn("cannot be linked", shown)
+        self.assertEqual(self.files(), before)
+
+    def test_a_replacement_of_a_decision_counts_as_one(self):
+        with Session(self.cfg, ["person:mara"]) as m:
+            old = m.note(VAULT, "private.md")["lines"][0]["loc"]
+        later = {"category": "decision", "provenance": "stated", "text": "Mara stays", "unsourced": "to myself",
+                 "supersedes": {"note": old["note"], "line_id": old["line_id"]}}
+        self.send(self.run_check(self.proposal(later))[0])
+        with Session(self.cfg, ["person:mara"]) as m:
+            self.assertEqual(links.tally(m, VAULT)["decisions with neither"], 1)
+
+    def test_the_evaluation_keeps_its_results(self):
+        fresh = [sys.executable, str(REPO / "eval/dev_memory/fresh.py"), "ask", str(self.root), "one", "?"]
+        self.assertIn("not made by setup", subprocess.run(fresh, capture_output=True, text=True).stderr)
+        (self.root / "mcp.json").write_text("{}")
+        (self.root / "memory").mkdir()
+        (self.root / "one.jsonl").write_text("kept")
+        self.assertIn("is there already", subprocess.run(fresh, capture_output=True, text=True).stderr)
+        self.assertEqual((self.root / "one.jsonl").read_text(), "kept")
 
     def test_drift_is_reported_and_does_not_replace_a_decision(self):
         self.send(self.run_check(self.proposal())[0])
@@ -370,7 +453,7 @@ class DevMemory(unittest.TestCase):
         with Session(self.cfg, ["person:mara"]) as m:
             self.assertEqual(links.tally(m, VAULT)["anchors that drifted"], 1)
             self.assertTrue(all(memory.standing(l) for l in m.note(VAULT, "decisions/overview.md")["lines"]))
-        self.refused("does not hold", self.finding(text="The overview still reads anchors"))
+        self.refused("no line of", self.finding(text="The overview still reads anchors"))
 
 
 if __name__ == "__main__":

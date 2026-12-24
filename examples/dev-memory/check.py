@@ -12,7 +12,8 @@ import json
 import re
 import sys
 
-from memory import (REVIEWS, Session, Stop, WHOLE_COMMIT, claim, load, place, private, shown, squeeze, standing)
+from memory import (REPO, REVIEWS, Session, Stop, WHOLE_COMMIT, claim, holds, load, place, private, shown, squeeze,
+                    standing)
 
 FIELDS = {"note", "title", "claims", "read_not_cited"}
 CLAIM = {"category", "provenance", "text", "date", "sources", "code", "unsourced", "supersedes", "related"}
@@ -21,6 +22,27 @@ RESERVED = ("supersedes", "superseded", "endorsed", "contradiction", "linked", "
 RELATED = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/(?:(?:issues|pull)/\d+|commit/[0-9a-f]{40})")
 SPARE = re.compile(r"#(?:stated|inferred|hunch)\b|\(by:|src:|code://|@effective|\(unsourced|#\^")
 NEAR = 3
+APPEND = json.loads((REPO / "docs/contract/tools-v2.json").read_text(encoding="utf-8"))
+
+
+def fits(schema, value, name="note_append"):
+    """Stops on what the contract's schema of the call does not take, before anybody approves it."""
+    if "$ref" in schema:
+        schema = APPEND["$defs"][schema["$ref"].rsplit("/", 1)[1]]
+    kind = {"object": dict, "array": list, "string": str}.get(schema.get("type"), object)
+    good = isinstance(value, kind) and value in schema.get("enum", [value])
+    if good and isinstance(value, str):
+        good = (schema.get("minLength", 0) <= len(value) <= schema.get("maxLength", len(value))
+                and re.search(schema.get("pattern", ""), value))
+    if good and isinstance(value, list):
+        good = len(value) <= schema.get("maxItems", len(value))
+    if not good:
+        raise Stop("%s cannot be %s" % (name, json.dumps(value, ensure_ascii=False)[:80]))
+    if isinstance(value, dict):
+        for key, part in value.items():
+            fits(schema["properties"][key], part, key)
+    for part in value if isinstance(value, list) else ():
+        fits(schema["items"], part, name)
 
 
 def take(item, allowed, what):
@@ -55,7 +77,7 @@ def source(memory, vault, cited, what):
         text = [line for line in text if line.startswith("%s " % cited["at"])]
         if len(text) != 1:
             raise Stop("%s: %r has no one message %s" % (what, title, cited["at"]))
-    if quote not in squeeze(" ".join(text)):
+    if not holds(squeeze(" ".join(text)), quote):
         raise Stop("%s: %r does not say %r there" % (what, title, quote))
     return {k: cited[k] for k in ("title", "at") if k in cited}, "%s%s: \u201c%s\u201d" % (
         title, " @" + cited["at"] if "at" in cited else "", quote)
@@ -64,15 +86,16 @@ def source(memory, vault, cited, what):
 def evidence(memory, cited, head, what):
     """The pinned code must exist and hold the passage said to support the claim."""
     take(cited, {"target", "shows", "commit"}, what + ": code")
-    target, passage = words(cited, "target", what), squeeze(words(cited, "shows", what + ": code"))
+    target, passage = words(cited, "target", what), words(cited, "shows", what + ": code")
     commit = cited.get("commit", head)
     if not isinstance(commit, str) or not WHOLE_COMMIT.fullmatch(commit):
         raise Stop("%s: pin %s to a whole commit id" % (what, target))
     code = None if re.search(r"\s", target) else memory.code(target, commit)
     if code is None:
         raise Stop("%s: %s has no %s at %s" % (what, memory.repo, target, commit[:12]))
-    if passage not in squeeze(code["text"]):
-        raise Stop("%s: %s does not hold %r. Cite the code that shows it, or leave it out" % (what, target, passage))
+    if not any(holds(line, passage) for line in code["text"].splitlines()):
+        raise Stop("%s: no line of %s holds %r. Copy it exactly from one line, or leave the code out"
+                   % (what, target, passage))
     return {"anchor": memory.anchor(target, commit), "path": code["loc"]["path"], "passage": passage,
             "lines": code["loc"].get("lines"), "commit": commit, "cited_by": code["cited_by"]}
 
@@ -88,11 +111,13 @@ def replaced(memory, vault, pointer, what):
     return old[0]
 
 
-def recorded(memory, vault, note, item):
-    """The line that already says this in the vault, and lines close enough to compare."""
+def recorded(memory, vault, note, text):
+    """The line that already says this in the vault, and lines close enough to compare. For a
+    shared vault only its own lines are looked at: the preview may be read by others."""
     same, near = None, []
-    mine = claim(item["said"]).casefold()
-    hits = memory.must("search", query=item["said"], scope=["notes"], limit=50, verbosity="detailed")
+    mine = claim(text).casefold()
+    hits = memory.must("search", query=text, scope=["notes"], vault=None if private(vault) else [vault], limit=50,
+                       verbosity="detailed")
     if any(hits.get(k) for k in ("partial", "unindexed", "cut")) or (hits["more"] and hits.get("match") != "partial"):
         raise Stop("Could not look at every line that might say this already. Nothing was checked.")
     # The search can lag behind a write. The destination itself cannot.
@@ -108,6 +133,15 @@ def recorded(memory, vault, note, item):
     return same, near[:NEAR]
 
 
+def witness(memory, vault):
+    """What tells this memory from another with the same names, for a note that does not exist
+    yet: with no checksum to send, the server could not notice that the session is elsewhere."""
+    hits = memory.must("search", query=".", mode="regex", scope=["notes"], vault=[vault], limit=1)["hits"]
+    if not hits:
+        return "search %s for the regex . must find nothing" % vault
+    return "read %s / %s must give the checksum %s" % (vault, hits[0]["loc"]["note"], hits[0]["loc"]["checksum"])
+
+
 def check(memory, proposal, vault):
     """The note_append arguments and the preview, or a Stop that names what does not hold."""
     take(proposal, FIELDS, "A proposal")
@@ -119,7 +153,7 @@ def check(memory, proposal, vault):
     head, note = memory.head(), memory.note(vault, path)
     if note and note["path"] != path:
         raise Stop("%r is a title. Give the path %s" % (path, note["path"]))
-    lines, observations, cited_paths = [], [], set()
+    lines, observations, cited_paths, said, gone = [], [], set(), set(), set()
     for number, item in enumerate(claims, 1):
         what = "Claim %d" % number
         take(item, CLAIM, what)
@@ -142,7 +176,11 @@ def check(memory, proposal, vault):
             raise Stop("%s: related takes the full URL of a GitHub issue, pull request or commit" % what)
         cited_paths |= {c["path"] for c in code}
         old = replaced(memory, vault, item["supersedes"], what) if "supersedes" in item else None
-        same, near = recorded(memory, vault, note, {"said": text})
+        if claim(text).casefold() in said or (old and old["loc"]["line_id"] in gone):
+            raise Stop("%s says or replaces the same as an earlier claim of this proposal" % what)
+        said.add(claim(text).casefold())
+        gone |= {old["loc"]["line_id"]} if old else set()
+        same, near = recorded(memory, vault, note, text)
         if same and not old:
             lines.append("  Already recorded at %s" % place(same["loc"]))
             continue
@@ -162,7 +200,8 @@ def check(memory, proposal, vault):
         for c in code:
             span = ":%d-%d" % tuple(c["lines"]) if c["lines"] else ""
             lines.append("    shows     %s%s at %s: %s" % (c["path"], span, c["commit"][:12], c["passage"]))
-            lines += ["    also cited by " + place(loc) for loc in c["cited_by"][:NEAR]]
+            citing = [loc for loc in c["cited_by"] if private(vault) or loc["vault"] == vault]
+            lines += ["    also cited by " + place(loc) for loc in citing[:NEAR]]
         lines += ["    related   " + r for r in related]
         lines += ["    replaces  %s: %s" % (place(old["loc"]), claim(old["text"]))] if old else []
         lines += ["    compare   %s: %s" % (place(n["loc"]), claim(n["text"])) for n in near]
@@ -177,10 +216,13 @@ def check(memory, proposal, vault):
         args["expected_checksum"] = note["checksum"]
     else:
         args["title"] = words(proposal, "title", "A new note")
-    return (args if observations else None), lines, unused
+    if not observations:
+        return None, lines, unused
+    fits(APPEND["tools"]["note_append"]["inputSchema"], args)
+    return args, lines, unused
 
 
-def preview(config, vault, proposal, args, lines, unused):
+def preview(config, vault, proposal, args, lines, unused, there=None):
     out = ["Save this to development memory?",
            "  Author    %s > %s" % (config["person"], config["agent"]),
            "  Vault     %s (%s)" % (vault, "private" if private(vault) else "SHARED with everyone who reads it"),
@@ -189,8 +231,12 @@ def preview(config, vault, proposal, args, lines, unused):
         out += ["", "  Read, and not cited: " + ", ".join(unused)]
     if args is None:
         return "\n".join(["Nothing new to save."] + lines)
-    return "\n".join(out + ["", "Reply save, say what to change, or dismiss. After save, the assistant sends:", "",
-                            "note_append " + json.dumps(args, ensure_ascii=False)])
+    out += ["", "Reply save, say what to change, or dismiss. After save, the assistant sends:", "",
+            "note_append " + json.dumps(args, ensure_ascii=False)]
+    if there:
+        out += ["", "First, in the session that sends it, %s." % there,
+                "If it does not, that session is connected to another memory: do not send."]
+    return "\n".join(out)
 
 
 def main():
@@ -210,7 +256,9 @@ def main():
         except ValueError as why:
             raise Stop("The proposal is not JSON: %s" % why) from None
         with Session(config, [config["person"], config["agent"]]) as memory:
-            print(shown(preview(config, vault, proposal, *check(memory, proposal, vault))))
+            args, lines, unused = check(memory, proposal, vault)
+            there = witness(memory, vault) if args and "title" in args else None
+            print(shown(preview(config, vault, proposal, args, lines, unused, there)))
     except Stop as why:
         sys.exit("Not saved. %s" % shown(str(why)))
 

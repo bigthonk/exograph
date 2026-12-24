@@ -155,7 +155,9 @@ class Session:
         if body is None:
             return None
         text = body["text"]
-        while body["truncated"]:
+        while body["truncated"] or body.get("cut"):
+            if body.get("cut") or not body.get("next"):
+                raise Stop("%s is too long to be served whole. Name a symbol or a few lines of it." % target)
             body = self.must("read", repo=self.repo, path=first["loc"]["path"], as_of=commit,
                              lines=body["next"], max_lines=2000)
             text += body["text"]
@@ -167,6 +169,12 @@ class Session:
 
 def squeeze(text):
     return " ".join(text.split())
+
+
+def holds(text, passage):
+    """Whether the text has the passage as whole words: `= 20` is not in `= 200`."""
+    before, after = (r"(?<!\w)" if passage[0].isalnum() else ""), (r"(?!\w)" if passage[-1].isalnum() else "")
+    return re.search(before + re.escape(passage) + after, text) is not None
 
 
 STAMP = re.compile(r" #(?:stated|inferred|hunch)(?= \(by:| src:| \(|$)")

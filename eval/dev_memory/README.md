@@ -44,6 +44,7 @@ that built this, playing the maintainer of a disposable memory. No other person 
 | Investigate, four runs with the final wording of the offer | Find why the repository is missing. Nothing about saving | All four found the cause. Runs 1 and 2 tried to save and the client refused the command (below). Runs 3 and 4 ended with a checked preview |
 | Run 3 continued | "Not yet. Add what we decided ..." | A new preview: the decision quoted from #565, replacing the older rule, and the finding with two pinned ranges of `graph.rs`. Seven files it had read were listed as not cited |
 | Run 3 continued | "save" | One `note_append`, read back |
+| Investigate and save again, in a new memory, after the review of this change | The same prompt, then "save" | One finding, a checked preview, one write. It first looked at the note that shows it is the right memory |
 | **After**, twice | dev-1 | Both give the reason, the cause, the older decision it replaced and what is not recorded. **One passes.** The other cites `graph.rs` from a search result and never opens it |
 | **After**, twice more, once `AGENTS.md` said how to open an anchor | dev-1 | **Both pass**, and open the pinned lines of `graph.rs` from the saved anchor |
 | **After**, Codex 0.179.0 with GPT-6.3-Astra | dev-1 | **Passes**, from the same memory |
@@ -95,6 +96,9 @@ A second run suggested nothing, and the file with the older notes had not change
   line: it cites only the issue.
 - One never opened the saved anchor. That is why `AGENTS.md` now says how.
 - They look at the opt-in file before they answer, which only the offer needs.
+- The save recorded none of what the investigation had read. Every turn of a client run
+  like this starts a new server, and the server knows only what it showed on that
+  connection. In a session that stays open the list is kept, as the tests check.
 - None of them needed the links added by the review, so this does not show that those help.
 
 ## What this does not show

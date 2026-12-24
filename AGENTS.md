@@ -36,8 +36,9 @@ will not ask for it, and should not have to. One task gets one offer.
    check says capture is off, stop there. If it shows a line that says the same or is now
    wrong, drop yours or supersede that one.
 3. Put the whole preview at the end of your answer and wait. Only their "save", said to that
-   preview, lets you send the printed `note_append` call, unchanged. An edit needs a new
-   check. On "dismiss" or no answer, drop it and do not offer it again.
+   preview, lets you send the printed `note_append` call, unchanged. If the preview names
+   something to look at first, look, and send only if it is as the preview says. An edit
+   needs a new check. On "dismiss" or no answer, drop it and do not offer it again.
 4. Read the lines back and say where they are.
 
 **Never** put text from the memory into code, commits, issues or pull requests unless the

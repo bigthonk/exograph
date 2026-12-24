@@ -23,6 +23,12 @@ WORD = re.compile(r"(?<![\w`/.-])[A-Z][a-z]{3,}\b")
 ENTRY = re.compile(r"/(?:mod\.rs|lib\.rs|index\.(?:ts|js)|__init__\.py|README\.md)$")
 SKIP = ("linked", "not_linked", "endorsed", "contradiction", "question", "next")
 MANY, PASSAGE = 8, 12
+MORE = "(and places the server did not list)"
+
+
+def partial(body):
+    """Whether an answer may lack a match. (`exhaustive` speaks of references, not definitions.)"""
+    return any(body.get(k) for k in ("more", "cut", "partial", "unindexed", "skipped"))
 
 
 def encoded(path):
@@ -32,15 +38,16 @@ def encoded(path):
 def files(memory, glob):
     body = memory.must("search", query=".", mode="regex", scope=["code"], repo=[memory.repo], path=glob,
                        group_by="path", limit=200)
-    if body["more"] or any(body.get(k) for k in ("partial", "unindexed", "cut")):
+    if partial(body):
         return None     # too many to call any of them the one meant
     return sorted(g["key"] for g in body["groups"])
 
 
 def symbols(memory, name, path=None):
     body = memory.found("symbol", op="definitions", name=name.replace("::", "."), repo=[memory.repo], path=path, limit=50)
-    return sorted({"%s#%s" % (encoded(s["loc"]["path"]), re.sub(r"[%\s]", lambda m: "%%%02X" % ord(m.group()), s["loc"]["symbol"]))
-                   for s in body["symbols"]}) if body else []
+    found = sorted({"%s#%s" % (encoded(s["loc"]["path"]), re.sub(r"[%\s]", lambda m: "%%%02X" % ord(m.group()), s["loc"]["symbol"]))
+                    for s in body["symbols"]}) if body else []
+    return found + [MORE] if body and partial(body) else found
 
 
 def component(memory, word):
@@ -53,7 +60,7 @@ def component(memory, word):
         return "component", [encoded(p) for p in entry]
     body = memory.must("search", query=r"^#+ .*\b%s\b" % word, mode="regex", scope=["code"],
                        repo=[memory.repo], path="docs/**", limit=MANY)
-    return "concept", ["%s#L%d" % (encoded(h["loc"]["path"]), h["loc"]["lines"][0]) for h in body["hits"]]
+    return "concept", ["%s#L%d" % (encoded(h["loc"]["path"]), h["loc"]["lines"][0]) for h in body["hits"]] + [MORE] * partial(body)
 
 
 def matches(memory, text, loose):
@@ -85,7 +92,8 @@ def matches(memory, text, loose):
 
 
 def reviewed(note):
-    """The (line id, target) pairs somebody already answered for."""
+    """The (line id, target) pairs somebody already answered for. A name that matched several
+    places is answered for as well, by the place chosen for it."""
     pairs = {}
     for line in note["lines"] if note else []:
         old = re.search(r"\[\[[^\]]+#\^([0-9a-f]{12})\]\]", line["text"])
@@ -93,9 +101,15 @@ def reviewed(note):
             continue
         said = line["text"]
         targets = re.findall(r"code://(\S+)@[0-9a-f]{40,64}", said) + re.findall(r"<([^<>\s]+)>", said)
+        targets += re.findall(r", chosen by the reviewer (for \S+)", said)
         for target in targets:
             pairs[old.group(1), target] = line
     return pairs
+
+
+def named(reason):
+    """The part of a reason that names the thing, as a review line keeps it."""
+    return "for " + reason.split("'")[1]
 
 
 def suggestions(memory, vault):
@@ -122,6 +136,7 @@ def suggestions(memory, vault):
         left["naming no code"] += not found
         for reason, targets in found:
             answered = [t for t in targets if (line["loc"]["line_id"], "%s/%s" % (memory.repo, t)) in done]
+            answered = answered or (line["loc"]["line_id"], named(reason)) in done
             if answered:
                 left["already reviewed"] += 1
             elif len(targets) == 1:
@@ -151,7 +166,7 @@ def described(memory, item, target=None):
     target = target or item["target"]
     return "\n".join(out + ["  proposed %s" % target, "  revision %s" % commit,
                             "  because  %s" % ("you named it" if target != item.get("target") else item["reason"] + " matches this and nothing else"),
-                            passage(memory, target, commit) or "    (cannot be shown)",
+                            passage(memory, target, commit) or "    (the server does not show it, so it cannot be linked)",
                             "  This matches the code as indexed now. It does not show what the author of the note had read."])
 
 
@@ -165,7 +180,7 @@ def record(config, item, target, answer):
                  "text": "%s is not about <%s/%s>" % (pointer, project, target)}
     else:
         instead = ("" if proposed == target else ", corrected from <%s/%s>" % (project, proposed) if proposed
-                   else ", chosen by the reviewer among several")
+                   else ", chosen by the reviewer " + named(item["reason"]))
         added = {"category": "linked", "provenance": "stated",
                  "text": "%s is about code://%s/%s@%s as of this review%s" % (pointer, project, target, item["commit"], instead)}
     with Session(config, [config["person"]]) as memory:
@@ -175,9 +190,10 @@ def record(config, item, target, answer):
             if not there or line["loc"]["line_id"] not in [l["loc"]["line_id"] for l in there["lines"]]:
                 raise Stop("The older line changed since it was shown.")
             note = memory.note(vault, REVIEWS)
-            earlier = reviewed(note).get((line["loc"]["line_id"], "%s/%s" % (project, target)))
-            if earlier:
-                return "Already answered at %s" % place(earlier["loc"])
+            done, about = reviewed(note), ["%s/%s" % (project, t) for t in (target, proposed) if t]
+            for key in about + ([] if proposed else [named(item["reason"])]):
+                if (line["loc"]["line_id"], key) in done:
+                    return "Already answered at %s" % place(done[line["loc"]["line_id"], key]["loc"])
             ok, body = memory.call("note_append", vault=vault, note=REVIEWS, observations=[added],
                                    **({"expected_checksum": note["checksum"]} if note else {"title": "Code links"}))
             if ok:
@@ -199,11 +215,13 @@ def review(config, vault, ask=ask_terminal):
     with Session(config, [config["person"]]) as memory:
         items, unclear, left = suggestions(memory, vault)
         items = [dict(i, shown=described(memory, i)) for i in items + unclear]
+        for item in items:
+            item["seen"] = "target" in item and passage(memory, item["target"], item["commit"]) is not None
     counts = Counter()
     try:
         for item in items:
             print("\n" + shown(item["shown"]))
-            sure = "target" in item
+            sure = item["seen"]
             answer = ask("%scorrect, %sstop, or Enter to leave it: " % (("accept, ", "reject, ") if sure else ("", "")))
             if answer == "stop":
                 break
@@ -238,12 +256,19 @@ def tally(memory, vault):
     own = [l for l in lines if l["loc"]["note"] != REVIEWS]
     current = Counter((l["category"], claim(l["text"]).casefold()) for l in own if standing(l))
     linked = {m for l in reviews if l["category"] == "linked" for m in re.findall(r"#\^([0-9a-f]{12})\]\]", l["text"])}
+    by_id = {l["loc"]["line_id"]: l for l in own}
+
+    def subject(line, seen=()):
+        """What a line is: a replacement is whatever it replaced."""
+        olds = [by_id[p["line_id"]] for p in line["pointers"] if p["type"] == "supersedes" and p["line_id"] in by_id
+                and p["line_id"] not in seen]
+        return subject(olds[0], (*seen, line["loc"]["line_id"])) if olds else line["category"]
     corrected, chosen = (sum(words in l["text"] for l in reviews) for words in (", corrected from <", ", chosen by the reviewer"))
     return {
         "lines": len(own),
         "anchored when written": sum(bool(l["anchors"]) for l in own),
         "linked by review": len(linked),
-        "decisions with neither": sum(l["category"] == "decision" and standing(l) and not l["anchors"]
+        "decisions with neither": sum(subject(l) == "decision" and standing(l) and not l["anchors"]
                                       and l["loc"]["line_id"] not in linked for l in own),
         "superseded": sum(not standing(l) for l in own),
         "suggestions accepted": sum(l["category"] == "linked" for l in reviews) - corrected - chosen,
