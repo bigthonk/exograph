@@ -78,7 +78,7 @@ export const files = (paths) => ({
 const NO_HOMEPAGE = "the site has no homepage to list";
 
 /** What is wrong with the two files of a copy of the site. */
-export function check(dir) {
+function stale(dir) {
   const paths = pages(dir);
   if (!paths.includes("")) return [NO_HOMEPAGE];
   return Object.entries(files(paths)).flatMap(([name, want]) => {
@@ -92,7 +92,18 @@ export function check(dir) {
   });
 }
 
-/** Where a page's head disagrees with its address. These belong to the page's owner. */
+/** What is wrong with a copy of the site: its two files, and the heads of the listed pages. */
+export const check = (dir) => [
+  ...stale(dir),
+  ...pages(dir).flatMap((path) =>
+    metadata(readFileSync(join(dir, path, "index.html"), "utf8"), path).map(
+      (what) => `${path}index.html: ${what}`,
+    ),
+  ),
+];
+
+/** What a page's head lacks for search results and shared links, and where it names another
+ *  address than the page's own. */
 export function metadata(html, path) {
   const url = BASE + path;
   const canonical = elements(html, "link").filter((tag) => tag.rel?.toLowerCase() === "canonical");
@@ -109,6 +120,7 @@ export function metadata(html, path) {
     ["property", "og:title"],
     ["property", "og:description"],
     ["property", "og:image"],
+    ["name", "twitter:card"],
   ]) {
     if (!meta(html, key, name)) wrong.push(`${name} is missing`);
   }
@@ -117,13 +129,11 @@ export function metadata(html, path) {
   return wrong;
 }
 
-/** Reads the deployed site and compares it with this copy, whose own two files have to be
- *  right first. Returns what is wrong with the files and the listed addresses, and what is
- *  wrong with the heads of the pages. */
+/** Reads the deployed site and compares it with this copy, which has to pass `check` first.
+ *  Returns what is wrong. */
 export async function live(dir, get = fetch) {
   const wrong = check(dir);
-  if (wrong.length) return { wrong, heads: [] };
-  const heads = [];
+  if (wrong.length) return wrong;
   const read = async (url, type) => {
     let reply;
     try {
@@ -150,7 +160,7 @@ export async function live(dir, get = fetch) {
     if (html === undefined) continue;
     try {
       if (hidden(html)) wrong.push(`${BASE}${path} asks not to be indexed`);
-      heads.push(...metadata(html, path).map((what) => `${BASE}${path}: ${what}`));
+      wrong.push(...metadata(html, path).map((what) => `${BASE}${path}: ${what}`));
       const image = meta(html, "property", "og:image");
       if (image?.startsWith(BASE)) images.add(image);
     } catch (error) {
@@ -158,11 +168,11 @@ export async function live(dir, get = fetch) {
     }
   }
   for (const image of images) await read(image, /^image\//);
-  return { wrong, heads };
+  return wrong;
 }
 
 const USAGE = `usage: node scripts/discovery/discovery.mjs write         writes site/robots.txt and site/sitemap.xml
-       node scripts/discovery/discovery.mjs check [DIR]   checks them in site/ or in an export of it
+       node scripts/discovery/discovery.mjs check [DIR]   checks them and the pages' heads, in site/ or an export
        node scripts/discovery/discovery.mjs live          checks ${BASE} against site/`;
 
 async function main([mode, dir, ...rest]) {
@@ -176,21 +186,10 @@ async function main([mode, dir, ...rest]) {
     if (!paths.includes("")) throw new Error(NO_HOMEPAGE);
     for (const [name, text] of Object.entries(files(paths))) writeFileSync(join(SITE, name), text);
   }
-  const { wrong, heads } =
-    mode === "live"
-      ? await live(from)
-      : {
-          wrong: check(from),
-          heads: paths.flatMap((path) =>
-            metadata(readFileSync(join(from, path, "index.html"), "utf8"), path).map(
-              (what) => `${path}index.html: ${what}`,
-            ),
-          ),
-        };
+  const wrong = mode === "live" ? await live(from) : check(from);
   for (const path of paths) console.log(`listed: ${BASE}${path}`);
-  for (const what of heads) console.log(`for the page's owner: ${what}`);
   for (const what of wrong) console.error(`WRONG: ${what}`);
-  if (!dir && check(SITE).length) {
+  if (!dir && stale(SITE).length) {
     console.error("Run `node scripts/discovery/discovery.mjs write` and commit site/.");
   }
   return wrong.length ? 1 : 0;

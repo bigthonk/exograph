@@ -15,6 +15,7 @@ const HEAD = (path) => `<!doctype html><html><head>
 <meta property="og:description" content="Shared memory">
 <meta property="og:url" content="${BASE}${path}">
 <meta property="og:image" content="${BASE}social/card.png">
+<meta name="twitter:card" content="summary_large_image">
 </head><body></body></html>`;
 const NOINDEX = '<meta content="noindex, follow" name="robots">';
 
@@ -29,19 +30,12 @@ function folder(t, contents) {
   return dir;
 }
 
-test("site/robots.txt and site/sitemap.xml match the pages of the site", () => {
+test("site/robots.txt and site/sitemap.xml match the pages, and each page has its tags", () => {
   assert.deepEqual(
     check(SITE),
     [],
-    "run `node scripts/discovery/discovery.mjs write` from the repository root and commit site/",
+    "`node scripts/discovery/discovery.mjs write` writes the two files; scripts/discovery/README.md lists the tags",
   );
-});
-
-test("the demo and the stories name their folder as the address to keep", () => {
-  for (const path of ["demo/", "scenarios/"]) {
-    const wrong = metadata(readFileSync(join(SITE, path, "index.html"), "utf8"), path);
-    assert.deepEqual(wrong.filter((what) => what.startsWith("canonical")), [], path);
-  }
 });
 
 test("the sitemap lists each published page once, by its folder", (t) => {
@@ -116,6 +110,28 @@ test("the command writes nothing without a homepage and checks an export by itse
   assert.equal(run("write", "site")[0], 2);
 });
 
+test("a listed page without a tag fails the check, and a hidden one needs none", (t) => {
+  const dir = folder(t, {
+    "index.html": HEAD(""),
+    "demo/index.html": HEAD("demo/"),
+    "draft/index.html": `${NOINDEX}</head>`,
+    ...files(["", "demo/"]),
+  });
+  const command = fileURLToPath(new URL("discovery.mjs", import.meta.url));
+  const run = () => {
+    const { status, stderr } = spawnSync(process.execPath, [command, "check", dir], { encoding: "utf8" });
+    return [status, stderr];
+  };
+  assert.deepEqual(run(), [0, ""]);
+  const tags = HEAD("demo/").match(/^<(meta|link) .*\n/gm);
+  assert.equal(tags.length, 8);
+  for (const tag of tags) {
+    writeFileSync(join(dir, "demo/index.html"), HEAD("demo/").replace(tag, ""));
+    const name = tag.startsWith("<link") ? "canonical link" : tag.match(/(?:name|property)="([^"]*)"/)[1];
+    assert.deepEqual(run(), [1, `WRONG: demo/index.html: ${name} is missing\n`]);
+  }
+});
+
 test("a missing file, a new page and a page left out of an export are found", (t) => {
   const dir = folder(t, { "index.html": HEAD(""), "demo/index.html": HEAD("demo/") });
   assert.deepEqual(check(dir), ["robots.txt is missing", "sitemap.xml is missing"]);
@@ -165,12 +181,13 @@ test("a head that disagrees with its address is reported", () => {
     "og:title is missing",
     "og:description is missing",
     "og:image is missing",
+    "twitter:card is missing",
   ]);
 });
 
 test("the live check reads both files, every listed page and its card", async (t) => {
   const dir = folder(t, { "index.html": HEAD(""), "demo/index.html": HEAD("demo/") });
-  assert.deepEqual((await live(dir, assert.fail)).wrong, check(dir));
+  assert.deepEqual(await live(dir, assert.fail), check(dir));
   for (const [name, text] of Object.entries(files(pages(dir)))) writeFileSync(join(dir, name), text);
   const served = (changes = {}) => {
     const replies = {
@@ -188,7 +205,7 @@ test("the live check reads both files, every listed page and its card", async (t
       return new Response(body, { status, headers: { "content-type": type } });
     };
   };
-  assert.deepEqual(await live(dir, served()), { wrong: [], heads: [] });
+  assert.deepEqual(await live(dir, served()), []);
 
   const broken = await live(
     dir,
@@ -200,23 +217,20 @@ test("the live check reads both files, every listed page and its card", async (t
       "social/card.png": [200, "text/html", ""],
     }),
   );
-  assert.deepEqual(broken, {
-    wrong: [
-      `${BASE}robots.txt answers 404, not 200`,
-      `${BASE}sitemap.xml is not the one of this copy`,
-      `${BASE} asks not to be indexed`,
-      `${BASE}demo/ answers 301, not 200`,
-      `${BASE}social/card.png is sent as text/html`,
-    ],
-    heads: [],
-  });
+  assert.deepEqual(broken, [
+    `${BASE}robots.txt answers 404, not 200`,
+    `${BASE}sitemap.xml is not the one of this copy`,
+    `${BASE} asks not to be indexed`,
+    `${BASE}demo/ answers 301, not 200`,
+    `${BASE}social/card.png is sent as text/html`,
+  ]);
   const open = `<head>${NOINDEX}<body>Public</body>`;
-  assert.deepEqual((await live(dir, served({ "": [200, "text/html", open] }))).wrong, [
+  assert.deepEqual(await live(dir, served({ "": [200, "text/html", open] })), [
     `${BASE}: close the head with </head>`,
   ]);
 
   const old = HEAD("demo/").replace(`href="${BASE}demo/"`, `href="${BASE}demo/index.html"`);
-  const { wrong, heads } = await live(
+  const wrong = await live(
     dir,
     served({
       "demo/": [200, "text/html", old],
@@ -226,9 +240,7 @@ test("the live check reads both files, every listed page and its card", async (t
   );
   assert.deepEqual(wrong, [
     `${BASE} cannot be read: no route`,
-    `${BASE}social/card.png is empty`,
-  ]);
-  assert.deepEqual(heads, [
     `${BASE}demo/: canonical link is ${BASE}demo/index.html, not ${BASE}demo/`,
+    `${BASE}social/card.png is empty`,
   ]);
 });
