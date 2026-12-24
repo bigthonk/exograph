@@ -89,11 +89,15 @@ that line carries its own later `@effective` end date.
 - It does not understand text. Two matching lines that hold on the day and could both be true are
   reported as `disputed` if each was stated or endorsed, or is an inference that can dispute the
   other (step 4). Narrow the words, or name the project. If the two are in notes with the same
-  title, the answer is `unknown` instead, and lists those projects.
-- It finds a contradiction only when a line says `[contradiction]` and points at the other,
-  or when both lines match your words. An inference that no `[contradiction]` ties to the answer, or
-  to a line that this goes back to, is listed as unconfirmed if its category is that of none of
-  them, even if it says something else than the answer.
+  title, the answer is `unknown` instead. It lists those projects if every note with a match is
+  surely known by its title, and there are no more than 50.
+- It finds a contradiction only when a line says `[contradiction]` and points at the other, or when
+  both lines match your words. An inference that holds disputes the answer in three cases. It
+  matches your words and has the category of the answer or of a line that this goes back to. Or it
+  is a line that the answer goes back to, or that one of these contradicts. Or it is a
+  `[contradiction]` of one of these, or of any other line that was stated or endorsed, even if that
+  one is over and about something else. Any other inference is listed as unconfirmed, even if it
+  says something else than the answer.
 - To settle a dispute, write one `[supersedes]` line that points at both. Replacing only
   the line objected to leaves the objection open, since the client cannot tell whether the
   new line answers it.
@@ -124,12 +128,13 @@ that line carries its own later `@effective` end date.
   words and links were taken from. So an edit made before the question is in the answer, but for the
   next point. One made during it is noticed or comes too late for it, as step 6 says. A call for
   which a file changes just while the server reads it can miss that note; the next call has it.
-- **The rewrite does not see an edit that keeps the length of the file and the time of its last
-  change.** Ordinary saving changes the time. But a tool can set it back, and two saves within one
-  tick of the file system's clock can have the same, if the new text is as long as the old. A
-  running server then goes on with the old text, and a newly started one can leave the note out. The
-  answer can be old or wrong, and no wait helps, until another file in a vault is changed too, or
-  the server is stopped, `exograph sync` run and the server started again.
+- **The rewrite does not see an edit made in place that keeps the length of the file and the time of
+  its last change.** Ordinary saving changes the time. But a tool can set it back, and two saves
+  within one tick of the file system's clock can have the same, if the new text is as long as the
+  old. A running server then goes on with the old text, and a newly started one can leave the note
+  out. The answer can be old or wrong, and no wait helps, until a later change that the server does
+  see, to that file or another in a vault, or until the server is stopped, `exograph sync` run and
+  the server started again.
 - The search finds a line only if it holds at least one of the words itself: one that matches only
   by its note's title is not found. Such a line still counts through its links with a line that is
   found: it can replace or contradict that one.

@@ -75,13 +75,15 @@ class Answers(unittest.TestCase):
                     path = os.path.join(FIXTURE, "vaults", receipt["vault"], receipt["note"])
                     with open(path, encoding="utf-8") as f:
                         rows = f.read().split("\n")
+                    fenced = [sum(x.lstrip(WHITE).startswith("```") for x in rows[:n]) % 2 for n in range(len(rows))]
                     quote = rows[receipt["line"] - 1]
                     self.assertEqual(receipt["quote"], quote)
                     self.assertEqual(receipt["checksum"], checksum(path))
                     self.assertEqual(receipt["id"], "%s:%s#^%s" % (receipt["vault"], receipt["note"], id_of(quote)))
                     self.assertEqual([(x["line"], x["quote"]) for x in [receipt] + receipt["copies"]],
-                                     [(n, row) for n, row in enumerate(rows, 1) if row.lstrip(WHITE).startswith("- ") and id_of(row) == id_of(quote)])
-                    stamp = re.search(r"^- \[(\w+)\].* #(\w+)(?: \(by:(\w+) .*)?$", quote)
+                                     [(n, row) for n, row in enumerate(rows, 1)
+                                      if row.lstrip(WHITE).startswith("- ") and id_of(row) == id_of(quote) and not fenced[n - 1]])
+                    stamp = re.search(r"^\s*- \[(\w+)\].* #(\w+)(?: \(by:(\w+) .*)?$", quote)
                     self.assertEqual((receipt["category"], receipt["provenance"]), stamp.group(1, 2))
                     who = stamp.group(3) or "alice"   # unstamped lines are the note author's
                     by = ("agent:scout", "ai") if who == "scout" else ("person:" + who, "human")
