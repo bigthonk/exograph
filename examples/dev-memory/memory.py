@@ -163,6 +163,9 @@ class Session:
             text += body["text"]
         return {"loc": first["loc"], "text": text, "cited_by": first.get("cited_by") or []}
 
+    def is_file(self, path, commit):
+        return bool(path) and self.found("read", repo=self.repo, path=path, as_of=commit, max_lines=1) is not None
+
     def anchor(self, target, commit):
         return "code://%s/%s@%s" % (self.repo, target, commit)
 
@@ -172,9 +175,11 @@ def squeeze(text):
 
 
 def holds(text, passage):
-    """Whether the text has the passage as whole words: `= 20` is not in `= 200`."""
-    before, after = (r"(?<!\w)" if passage[0].isalnum() else ""), (r"(?!\w)" if passage[-1].isalnum() else "")
-    return re.search(before + re.escape(passage) + after, text) is not None
+    """Whether the text has exactly the passage, as whole words: `= 20` is not in `= 200`. Only a
+    single line break in the text may stand for a space of the passage, where prose was wrapped."""
+    exact = r"(?: |[ \t]*\n[ \t]*)".join(map(re.escape, passage.split(" ")))
+    before, after = (r"(?<!\w)" if re.match(r"\w", passage) else ""), (r"(?!\w)" if re.search(r"\w$", passage) else "")
+    return re.search(before + exact + after, text) is not None
 
 
 STAMP = re.compile(r" #(?:stated|inferred|hunch)(?= \(by:| src:| \(|$)")

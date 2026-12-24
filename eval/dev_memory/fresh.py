@@ -19,9 +19,11 @@ answers a preview with save. Every tool call and answer is kept in <folder>/<nam
 The folder may not be under the system's temporary directory: Claude Code 2.1.354 read no
 AGENTS.md or CLAUDE.md there, and the sessions ran without the instructions."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -77,21 +79,28 @@ def setup(folder, binary, issue):
 
 
 def ask(folder, name, prompt, check, earlier, save):
+    if not all(re.fullmatch(r"[\w-]+", n) for n in (name, earlier or name)):
+        sys.exit("A name is letters, digits, - and _.")
     result, settings = folder / (name + ".jsonl"), folder / "checkout/.claude/settings.json"
     if not (folder / "mcp.json").is_file() or not (folder / "memory").is_dir():
         sys.exit("%s was not made by setup." % folder)
+    lock = open(folder / "lock", "w")     # held until this process ends
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("Another session of this folder is running.")
     if result.exists():
         sys.exit("%s is there already. Take another name." % result.name)
     allowed = READING + ["Read", "Grep", "Glob"] + ([CHECK] if check else []) + (["mcp__exograph__note_append"] if save else [])
     command = ["claude", "-p", prompt, "--model", MODEL, "--output-format", "stream-json", "--verbose",
                "--strict-mcp-config", "--mcp-config", str(folder / "mcp.json"), "--setting-sources", "project",
                "--tools", "Read,Grep,Glob" + (",Bash" if check else ""), "--allowedTools", ",".join(allowed)]
-    rules = json.loads((REPO / ".claude/settings.json").read_text())
+    ours = (REPO / ".claude/settings.json").read_text()
+    rules = json.loads(ours)
     if save:
         # The repository's settings ask before note_append, and nobody can answer that here:
         # the person's save, given as this prompt, stands in for it.
         rules["permissions"]["ask"].remove("mcp__exograph__note_append")
-    before = settings.read_text()
     if earlier:
         first = json.loads((folder / (earlier + ".jsonl")).read_text().splitlines()[0])
         command += ["--resume", first["session_id"]]
@@ -101,7 +110,7 @@ def ask(folder, name, prompt, check, earlier, save):
         settings.write_text(json.dumps(rules))
         out = subprocess.run(command, cwd=folder / "checkout", env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     finally:
-        settings.write_text(before)
+        settings.write_text(ours)
     result.write_text(out.stdout)
     if out.returncode:
         print(out.stderr[-2000:], file=sys.stderr)

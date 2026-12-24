@@ -63,18 +63,22 @@ python3 examples/dev-memory/check.py <<< '{"note": "decisions/line-ids.md", "tit
 
 It refuses an anchor that does not resolve or does not hold the passage, a quote the source
 does not have, a claim with no evidence, a claim labeled `stated` that rests on code alone,
-a claim made twice, a path both cited and listed as not cited, and anything `note_append`
-would not take. It drops a claim the vault already has, and shows the nearest lines and
-those that cite the same code. Then it prints the preview and the exact `note_append` call.
+a claim made twice, a path both cited and listed as not cited, and a call outside the schema
+of `note_append`. The server still has the last word. It drops a claim the vault already has,
+and shows the nearest lines and those that cite the same code. Then it prints the preview and
+the exact `note_append` call.
 
 The assistant sends that call from its own session, so the author is the assistant acting
 for you. What the server had shown on that connection is recorded as `evidence`, apart from
 the anchors. A client that has started the server again since, as after a resume, has an
 empty list there. That connection could also be to another memory with the same names. For
 a new note, where no checksum would show it, the preview names something to look at first.
+That does not tell a memory from a copy of it: the server has no name for a memory. Keep the
+`root` of the opt-in and the one in your client's MCP settings the same.
 
 A shared vault needs `--share team/<name>` each time. The preview says `SHARED`, and compares
-only with lines of that vault, so it shows nothing private.
+only with lines of that vault. It names a file you read only if it is one of the project's.
+The words of the claims themselves are for you to judge.
 
 ## Older notes
 
@@ -121,5 +125,5 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-21 tests in about ten seconds, on invented code and notes, against a real server. CI does not
+25 tests in about fifteen seconds, on invented code and notes, against a real server. CI does not
 run them.

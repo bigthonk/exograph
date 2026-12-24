@@ -11,9 +11,9 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
 
-from memory import (REPO, REVIEWS, Session, Stop, WHOLE_COMMIT, claim, holds, load, place, private, shown, squeeze,
-                    standing)
+from memory import (REPO, REVIEWS, Session, Stop, WHOLE_COMMIT, claim, holds, load, place, private, shown, standing)
 
 FIELDS = {"note", "title", "claims", "read_not_cited"}
 CLAIM = {"category", "provenance", "text", "date", "sources", "code", "unsourced", "supersedes", "related"}
@@ -45,6 +45,15 @@ def fits(schema, value, name="note_append"):
         fits(schema["items"], part, name)
 
 
+def destination(path):
+    """A path note_append may write to. (The server also refuses look-alikes of `sources`.)"""
+    parts = path.split("/")
+    if (unicodedata.normalize("NFKC", parts[0]).casefold() == "sources" and len(parts) > 1
+            or any(part in ("", ".", "..") or part[0] in ".-" for part in parts)):
+        raise Stop("note cannot be %r: notes go in no sources/ or hidden folder" % path)
+    return path
+
+
 def take(item, allowed, what):
     if not isinstance(item, dict) or set(item) - allowed:
         raise Stop("%s takes only: %s" % (what, ", ".join(sorted(allowed))))
@@ -68,7 +77,7 @@ def listed(item, key, what):
 def source(memory, vault, cited, what):
     """The place cited must hold the words taken from it."""
     take(cited, {"title", "at", "quote"}, what + ": a source")
-    title, quote = words(cited, "title", what), squeeze(words(cited, "quote", what + ": a source"))
+    title, quote = words(cited, "title", what), words(cited, "quote", what + ": a source")
     note = memory.note(vault, title)
     if note is None or not note["path"].startswith("sources/"):
         raise Stop("%s: %s has no source %r" % (what, vault, title))
@@ -77,7 +86,7 @@ def source(memory, vault, cited, what):
         text = [line for line in text if line.startswith("%s " % cited["at"])]
         if len(text) != 1:
             raise Stop("%s: %r has no one message %s" % (what, title, cited["at"]))
-    if not holds(squeeze(" ".join(text)), quote):
+    if not holds("\n".join(text), quote):
         raise Stop("%s: %r does not say %r there" % (what, title, quote))
     return {k: cited[k] for k in ("title", "at") if k in cited}, "%s%s: \u201c%s\u201d" % (
         title, " @" + cited["at"] if "at" in cited else "", quote)
@@ -115,7 +124,7 @@ def recorded(memory, vault, note, text):
     """The line that already says this in the vault, and lines close enough to compare. For a
     shared vault only its own lines are looked at: the preview may be read by others."""
     same, near = None, []
-    mine = claim(text).casefold()
+    mine = claim(text)
     hits = memory.must("search", query=text, scope=["notes"], vault=None if private(vault) else [vault], limit=50,
                        verbosity="detailed")
     if any(hits.get(k) for k in ("partial", "unindexed", "cut")) or (hits["more"] and hits.get("match") != "partial"):
@@ -126,7 +135,7 @@ def recorded(memory, vault, note, text):
         # A reviewer's link quotes no claim of its own.
         if not standing(line) or line["loc"]["note"] == REVIEWS:
             continue
-        if line["loc"]["vault"] == vault and claim(line["text"]).casefold() == mine:
+        if line["loc"]["vault"] == vault and claim(line["text"]) == mine:
             same = same or line
         elif line["loc"] not in [n["loc"] for n in near]:
             near.append(line)
@@ -134,8 +143,9 @@ def recorded(memory, vault, note, text):
 
 
 def witness(memory, vault):
-    """What tells this memory from another with the same names, for a note that does not exist
-    yet: with no checksum to send, the server could not notice that the session is elsewhere."""
+    """Something to look at in the session that will write, for a note that does not exist yet:
+    with no checksum to send, the server could not notice that the session is elsewhere. The
+    server has no name for a memory, so a copy that holds the same note looks the same."""
     hits = memory.must("search", query=".", mode="regex", scope=["notes"], vault=[vault], limit=1)["hits"]
     if not hits:
         return "search %s for the regex . must find nothing" % vault
@@ -145,7 +155,7 @@ def witness(memory, vault):
 def check(memory, proposal, vault):
     """The note_append arguments and the preview, or a Stop that names what does not hold."""
     take(proposal, FIELDS, "A proposal")
-    path = words(proposal, "note", "A proposal")
+    path = destination(words(proposal, "note", "A proposal"))
     claims = listed(proposal, "claims", "A proposal")
     if not 1 <= len(claims) <= 10:
         raise Stop("Propose one to ten claims")
@@ -176,11 +186,14 @@ def check(memory, proposal, vault):
             raise Stop("%s: related takes the full URL of a GitHub issue, pull request or commit" % what)
         cited_paths |= {c["path"] for c in code}
         old = replaced(memory, vault, item["supersedes"], what) if "supersedes" in item else None
-        if claim(text).casefold() in said or (old and old["loc"]["line_id"] in gone):
+        if claim(text) in said or (old and old["loc"]["line_id"] in gone):
             raise Stop("%s says or replaces the same as an earlier claim of this proposal" % what)
-        said.add(claim(text).casefold())
+        said.add(claim(text))
         gone |= {old["loc"]["line_id"]} if old else set()
         same, near = recorded(memory, vault, note, text)
+        if same and old and same["loc"] != old["loc"]:
+            raise Stop("%s is recorded already at %s. Say instead why the older line no longer holds"
+                       % (what, place(same["loc"])))
         if same and not old:
             lines.append("  Already recorded at %s" % place(same["loc"]))
             continue
@@ -211,6 +224,10 @@ def check(memory, proposal, vault):
     both = cited_paths & {p.split("#")[0] for p in unused}
     if both:
         raise Stop("%s is both cited and not cited" % ", ".join(sorted(both)))
+    if not private(vault):
+        # What was read may be private. Others see only names of files of the project.
+        named = [p for p in unused if memory.is_file(p.split("#")[0], head)]
+        unused = named + ["and %d not shown here" % (len(unused) - len(named))] * (len(named) < len(unused))
     args = {"vault": vault, "note": path, "observations": observations}
     if note:
         args["expected_checksum"] = note["checksum"]

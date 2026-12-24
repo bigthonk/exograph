@@ -2,6 +2,7 @@
 """Runs both commands against a real `exograph serve` on invented code and notes.
 
     EXOGRAPH_BINARY=... python3 examples/dev-memory/test_dev_memory.py"""
+import fcntl
 import io
 import json
 import os
@@ -31,7 +32,7 @@ FILES = {
     "src/canvas/__init__.py": "\"\"\"Draws the map.\"\"\"\n",
     "docs/architecture.md": "# How it is built\n\n## Lanterns and tides\n\nA lantern is a saved place.\n",
     "README.md": "# Atlas\n",
-    "src/limits.py": "LIMIT = 200\nGAP = 'a  b'\n",
+    "src/limits.py": "LIMIT = 200\nMAX_LIMIT = 300\nGAP = 'a  b'\n",
     "src/wide.py": "WIDE = '" + "x" * 400_000 + "'\n",
 }
 ISSUE = ("# Issue 7\n\nm1 mara: Show every indexed repository in the overview, because a repository "
@@ -211,6 +212,7 @@ class DevMemory(unittest.TestCase):
         self.refused("has no src/nowhere.py", code(target="src/nowhere.py"))
         self.refused("has no src/overview.py#gone", code(target="src/overview.py#gone"))
         self.refused("no line of", code(target="src/limits.py", shows="LIMIT = 20"))
+        self.refused("no line of", code(target="src/limits.py", shows="_LIMIT = 300"))
         self.refused("no line of", code(target="src/limits.py", shows="GAP = 'a b'"))
         self.refused("too long to be served whole", code(target="src/wide.py", shows="WIDE"))
         self.refused("whole commit id", code(commit=self.first[:12]))
@@ -228,6 +230,8 @@ class DevMemory(unittest.TestCase):
         for wrong in ({"provenance": "observed"}, {"category": "Finding"}, {"date": "yesterday"}, {"date": 2026}):
             self.refused("cannot be", self.finding(**wrong))
         self.refused("note cannot be", note="decisions/overview.txt")
+        for path in ("sources/new.md", "Sources/new.md", ".exograph/new.md", "a/../new.md", "/new.md", "-new.md"):
+            self.refused("note cannot be", note=path)
         self.refused("same as an earlier claim", self.finding(), self.finding(text=self.finding()["text"] + "."))
 
     def test_repeats_are_dropped_and_neighbours_are_shown(self):
@@ -281,6 +285,32 @@ class DevMemory(unittest.TestCase):
             self.assertIn("SHARED", vault_shown)
             for part in ("Mara leaves", "secret.md", "person/mara /"):
                 self.assertNotIn(part, vault_shown)
+
+    def test_a_shared_preview_names_only_files_of_the_project(self):
+        read = ["src/palette.py", "vaults/person/mara/layoffs.md"]
+        shared = self.run_check(self.proposal(self.finding(), read_not_cited=read), vault="team/map")[1]
+        self.assertIn("src/palette.py, and 1 not shown here", shared)
+        self.assertNotIn("layoffs", shared)
+        self.assertIn("layoffs", self.run_check(self.proposal(self.finding(), read_not_cited=read))[1])
+
+    def test_words_are_compared_as_they_are_written(self):
+        prose = "The rule is\n  GAP = 'a  b' for all"
+        self.assertTrue(memory.holds(prose, "The rule is GAP"))
+        self.assertFalse(memory.holds(prose, "GAP = 'a b'"))
+        self.assertFalse(memory.holds("One.\n\nTwo.", "One. Two."))
+        upper, lower = (self.finding(text="The variable is " + name) for name in ("HTTP_PROXY", "http_proxy"))
+        self.send(self.run_check(self.proposal(upper))[0])
+        args, shown = self.run_check(self.proposal(lower))
+        self.assertEqual(len(args["observations"]), 1)
+        self.assertIn("compare", shown)
+        self.assertEqual(len(self.run_check(self.proposal(upper, lower, note="both.md"))[0]["observations"]), 1)
+
+    def test_a_replacement_does_not_repeat_a_standing_line(self):
+        with Session(self.cfg, ["person:mara"]) as m:
+            old = m.note(VAULT, "private.md")["lines"][0]["loc"]
+        self.send(self.run_check(self.proposal())[0])
+        again = dict(self.proposal()["claims"][0], supersedes={"note": old["note"], "line_id": old["line_id"]})
+        self.refused("recorded already at", again)
 
     def test_the_preview_names_what_tells_this_memory_from_another(self):
         other = self.root / "other"
@@ -406,6 +436,13 @@ class DevMemory(unittest.TestCase):
         links.record(self.cfg, unclear, "src/overview.py#L6-L7", "correct")
         self.assertIn("Already answered", links.record(self.cfg, unclear, "src/palette.py#load_rows", "correct"))
 
+    def test_a_line_replaced_during_the_review_is_not_linked(self):
+        item = self.suggested()[0][0]
+        old = item["line"]["loc"]
+        self.send(self.run_check(self.proposal(self.finding(supersedes={"note": old["note"], "line_id": old["line_id"]})))[0])
+        with self.assertRaisesRegex(Stop, "was replaced"):
+            links.record(self.cfg, item, item["target"], "accept")
+
     def test_a_match_that_may_not_be_the_only_one_or_cannot_be_shown_is_not_offered(self):
         found = Session.found
 
@@ -430,6 +467,10 @@ class DevMemory(unittest.TestCase):
         self.send(self.run_check(self.proposal(later))[0])
         with Session(self.cfg, ["person:mara"]) as m:
             self.assertEqual(links.tally(m, VAULT)["decisions with neither"], 1)
+            note = m.note(VAULT, "log.md")
+            m.must("note_append", vault=VAULT, note="log.md", expected_checksum=note["checksum"], observations=[
+                {"category": "rule", "text": "Mara stays", "provenance": "stated", "unsourced": "chat"}])
+            self.assertEqual(links.tally(m, VAULT)["lines said twice"], 1)
 
     def test_the_evaluation_keeps_its_results(self):
         fresh = [sys.executable, str(REPO / "eval/dev_memory/fresh.py"), "ask", str(self.root), "one", "?"]
@@ -439,6 +480,13 @@ class DevMemory(unittest.TestCase):
         (self.root / "one.jsonl").write_text("kept")
         self.assertIn("is there already", subprocess.run(fresh, capture_output=True, text=True).stderr)
         self.assertEqual((self.root / "one.jsonl").read_text(), "kept")
+        for name in ("../one", "/one", ""):
+            wrong = subprocess.run(fresh[:-2] + [name, "?"], capture_output=True, text=True)
+            self.assertIn("A name is", wrong.stderr)
+        self.assertIn("A name is", subprocess.run(fresh + ["--after", "../one"], capture_output=True, text=True).stderr)
+        with open(self.root / "lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIn("is running", subprocess.run(fresh, capture_output=True, text=True).stderr)
 
     def test_drift_is_reported_and_does_not_replace_a_decision(self):
         self.send(self.run_check(self.proposal())[0])

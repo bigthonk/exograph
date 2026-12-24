@@ -187,8 +187,9 @@ def record(config, item, target, answer):
         memory.writable(vault)
         for _ in range(2):
             there = memory.note(vault, line["loc"]["note"])
-            if not there or line["loc"]["line_id"] not in [l["loc"]["line_id"] for l in there["lines"]]:
-                raise Stop("The older line changed since it was shown.")
+            now = [l for l in there["lines"] if l["loc"]["line_id"] == line["loc"]["line_id"]] if there else []
+            if not now or not standing(now[0]):
+                raise Stop("The older line changed or was replaced since it was shown.")
             note = memory.note(vault, REVIEWS)
             done, about = reviewed(note), ["%s/%s" % (project, t) for t in (target, proposed) if t]
             for key in about + ([] if proposed else [named(item["reason"])]):
@@ -254,7 +255,7 @@ def tally(memory, vault):
     lines = [dict(h["line"], text=h["text"][0]) for h in hits if h.get("line")]
     reviews = [l for l in lines if l["loc"]["note"] == REVIEWS]
     own = [l for l in lines if l["loc"]["note"] != REVIEWS]
-    current = Counter((l["category"], claim(l["text"]).casefold()) for l in own if standing(l))
+    current = Counter(claim(l["text"]) for l in own if standing(l))
     linked = {m for l in reviews if l["category"] == "linked" for m in re.findall(r"#\^([0-9a-f]{12})\]\]", l["text"])}
     by_id = {l["loc"]["line_id"]: l for l in own}
 
