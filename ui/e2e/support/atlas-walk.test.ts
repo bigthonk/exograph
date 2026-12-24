@@ -10,12 +10,16 @@ it('counts a delayed input even when its frame and a later key are delivered fir
     { startTime: 100, duration: 85 }, // delays the pointer, reported before dispatch
     { startTime: 190, duration: 70 }, // a slow key handler
   ];
+  const pending: typeof entries = [];
   const now = vi.spyOn(performance, 'now').mockReturnValue(10);
   vi.stubGlobal('window', page);
   vi.stubGlobal(
     'PerformanceObserver',
     class {
       static supportedEntryTypes = ['long-animation-frame'];
+      takeRecords() {
+        return pending.splice(0);
+      }
       readonly observe: () => void;
       constructor(report: (list: { getEntries: () => typeof entries }) => void) {
         this.observe = () => {
@@ -33,6 +37,10 @@ it('counts a delayed input even when its frame and a later key are delivered fir
       Object.defineProperty(new Event('pointermove'), 'timeStamp', { value: 120 }),
     );
     expect(read().long).toEqual([85, 70]);
+    page.dispatchEvent(Object.defineProperty(new Event('keydown'), 'timeStamp', { value: 300 }));
+    expect(read().long).toEqual([85, 70]);
+    pending.push({ startTime: 300, duration: 60 });
+    expect(read().long).toEqual([85, 70, 60]);
   } finally {
     vi.unstubAllGlobals();
     now.mockRestore();

@@ -29,17 +29,24 @@ export function startWalk() {
   // Decide at the end: a frame delaying a queued input may be reported before
   // the listener runs. Count it if it overlaps the event's original timestamp.
   const candidates: { startTime: number; duration: number }[] = [];
-  new PerformanceObserver((list) => {
-    for (const { startTime, duration } of list.getEntries()) {
+  const collect = (entries: PerformanceEntry[]) => {
+    for (const { startTime, duration } of entries) {
       if (startTime >= from) candidates.push({ startTime, duration });
     }
-  }).observe({ type: 'long-animation-frame' });
-  return () => ({
-    frames: perf.frames,
-    crisp: perf.crisp,
-    events,
-    long: candidates
-      .filter(({ startTime, duration }) => startTime + duration >= firstInput)
-      .map(({ duration }) => duration),
+  };
+  const observer = new PerformanceObserver((list) => {
+    collect(list.getEntries());
   });
+  observer.observe({ type: 'long-animation-frame' });
+  return () => {
+    collect(observer.takeRecords());
+    return {
+      frames: perf.frames,
+      crisp: perf.crisp,
+      events,
+      long: candidates
+        .filter(({ startTime, duration }) => startTime + duration >= firstInput)
+        .map(({ duration }) => duration),
+    };
+  };
 }
