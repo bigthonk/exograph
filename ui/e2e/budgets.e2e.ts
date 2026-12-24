@@ -316,6 +316,10 @@ test.describe('performance budgets (spec 12)', () => {
       await expect(lines.getByRole('option').nth(row)).toHaveAttribute('aria-selected', 'true');
     }
     await check('select (j, k)', /^keydown [jk]$/, 4);
+    // The panel beside the note follows the line the keys stopped at.
+    await expect(page.getByRole('complementary', { name: 'Why this line' })).toContainText(
+      'A deploy needs one approving review',
+    );
     // Facet toggle: a provenance chip on Search, on and off.
     await page.goto(world.alice.link('/search?q=Kestrelquill'));
     const chip = page.getByRole('button', { name: 'inferred', exact: true });

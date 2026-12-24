@@ -27,6 +27,7 @@ import { WriteTransportContext, type WriteTransport } from '../compose';
 import { fakeTransport } from '../compose/testing';
 import { SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
+import { REST_MS } from './AtRest';
 import { setViewportWidth } from './viewport';
 import { REASON_AS_OF, REASON_READ_ONLY } from './gate';
 
@@ -248,6 +249,54 @@ describe('the inspector', () => {
     expect(await screen.findByRole('heading', { name: AI_HEADLINE })).toBeInTheDocument();
   });
 
+  it('marks the line a key selects at once, and explains only the one it rests on', async () => {
+    const user = userEvent.setup();
+    const asked = new Set<unknown>();
+    const links = (args: Record<string, unknown>) => {
+      asked.add(args['line_id']);
+      return { more: false, edges: [] };
+    };
+    renderApp(server({ links }), HREF);
+    const list = await listbox();
+    const panel = screen.getByRole('complementary', { name: 'Why this line' });
+    const empty = panel.innerHTML;
+    // No frame is painted until the test says so.
+    const frames = new Map<number, FrameRequestCallback>();
+    let last = 0;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((run) => {
+      last += 1;
+      frames.set(last, run);
+      return last;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      frames.delete(id);
+    });
+    const selected = () => within(list).getAllByRole('option', { selected: true });
+    list.focus();
+    await user.keyboard('j');
+    const first = selected();
+    expect(first).toHaveLength(1);
+    expect(panel.innerHTML).toBe(empty);
+    // A next key moves the mark. Until its frame is painted, no wait has begun.
+    await user.keyboard('j');
+    expect(selected()).toHaveLength(1);
+    expect(selected()).not.toEqual(first);
+    await new Promise((resolve) => {
+      window.setTimeout(resolve, REST_MS + 50);
+    });
+    expect(panel.innerHTML).toBe(empty);
+    act(() => {
+      for (const run of frames.values()) run(performance.now());
+    });
+    expect(panel.innerHTML).toBe(empty);
+    expect(await within(panel).findByRole('heading', { name: AI_HEADLINE })).toBeInTheDocument();
+    // The server was not asked about the line passed on the way.
+    expect([...asked]).toEqual(['7eb7bae91f7a']);
+    // With nothing selected there is nothing to wait for.
+    await user.keyboard('{Escape}');
+    expect(panel.innerHTML).toBe(empty);
+  });
+
   it('clears the selection on Escape, from the list or anywhere on the page', async () => {
     const user = userEvent.setup();
     const router = renderApp(server(), `${HREF}&line=d7e2abc9b87a`);
@@ -259,7 +308,7 @@ describe('the inspector', () => {
     // With the focus on an action or the slider, Escape still clears it.
     await user.keyboard('j');
     expect(params(router).get('line')).toBe('d7e2abc9b87a');
-    screen.getByRole('button', { name: /^Correct/ }).focus();
+    (await screen.findByRole('button', { name: /^Correct/ })).focus();
     await user.keyboard('{Escape}');
     expect(params(router).get('line')).toBeNull();
     await user.keyboard('j');
@@ -366,8 +415,11 @@ describe('the inspector', () => {
     await user.click(screen.getByRole('link', { name: 'Open the line that replaced it' }));
     expect(params(router).get('line')).toBe('a1b2c3d4e5f6');
     const panel = screen.getByRole('complementary', { name: 'Why this line' });
+    // Until the panel shows that line the link keeps the focus, then its heading has it.
     expect(panel).toContainElement(document.activeElement as HTMLElement);
-    expect(within(panel).getByRole('heading', { level: 2 })).toHaveFocus();
+    await waitFor(() => {
+      expect(within(panel).getByRole('heading', { level: 2 })).toHaveFocus();
+    });
   });
 
   it('opens the drawer on the first line clicked, with none selected before', async () => {
