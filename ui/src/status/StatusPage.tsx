@@ -70,8 +70,8 @@ function LeftOut({ skipped }: { skipped: StatusResult['vault']['skipped'] }) {
             {unreadable === 1
               ? '1 file or folder'
               : `${unreadable.toLocaleString()} files or folders`}{' '}
-            could not be read or indexed, for example because of a backslash in the name. A folder
-            counts once, whatever it holds.
+            of notes or of the write log could not be read or indexed, for example because of a
+            backslash in the name. A folder counts once, whatever it holds.
           </li>
         ) : null}
       </ul>

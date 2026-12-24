@@ -1240,8 +1240,9 @@ indexed commit and lag. Refresh re-calls `status`.
 (contract 3.2). Above zero it is in the warning colour, and under the
 numbers the card says that Search and the Atlas do not show what is left
 out, with one line for each reason whose count is above zero: notes
-larger than 8 MiB, and files or folders that could not be read or
-indexed. `status` gives counts and no names, and so does the page.
+larger than 8 MiB, and files or folders, of notes or of the write log,
+that could not be read or indexed. `status` gives counts and no names,
+and so does the page.
 
 A ref whose entry has `sync_error` (contract 7.8 row 106) reads "sync
 failing" in the warning colour in place of its lag, whatever the lag is.

@@ -365,7 +365,7 @@
     },
     {
       "file": "status.e2e.ts",
-      "title": "Status says how many notes were left out of the index, and why, at both widths",
+      "title": "Status says how many entries were left out of the index, and why, at every width",
       "areas": ["search", "accessibility"]
     },
     {

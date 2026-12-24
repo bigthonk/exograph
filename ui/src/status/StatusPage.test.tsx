@@ -195,7 +195,7 @@ const reasons = (card: HTMLElement) =>
 
 const LEAD = 'Search and the Atlas do not show what is left out:';
 const NAMES =
-  'could not be read or indexed, for example because of a backslash in the name. A folder counts once, whatever it holds.';
+  'of notes or of the write log could not be read or indexed, for example because of a backslash in the name. A folder counts once, whatever it holds.';
 
 describe('the Notes card of the Status page', () => {
   it('keeps its other numbers, and says nothing of reasons when nothing is left out', async () => {
