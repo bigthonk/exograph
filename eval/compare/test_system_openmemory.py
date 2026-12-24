@@ -43,6 +43,8 @@ def words(text):
 def tool(db, client, name, a):
     if MODE == "down":
         return DOWN
+    if MODE == "names-a-path":
+        return "Error searching memory: [Errno 13] Permission denied: '%s/model.onnx'" % os.getcwd()
     if name == "add_memories":
         # the real server asks OpenAI for categories while it stores a memory
         req = urllib.request.Request(os.environ["OPENAI_BASE_URL"] + "/chat/completions", data=b"{}")
@@ -443,7 +445,8 @@ class Adapter(Fixture):
         self.assertFalse(alive(pid))
 
     def test_a_server_that_cannot_answer_costs_no_model_call_and_leaves_nothing(self):
-        for mode, why in (("down", "currently unavailable"), ("mem0-2", "unexpected keyword"), ("newer", "update_memory"), ("dies", "fastmcp")):
+        for mode, why in (("down", "currently unavailable"), ("mem0-2", "unexpected keyword"), ("newer", "update_memory"),
+                          ("dies", "fastmcp"), ("names-a-path", "Permission denied")):
             type(self).mode = mode
             with self.subTest(mode):
                 stop, err = refused(self.run_dir)
@@ -456,7 +459,7 @@ class Adapter(Fixture):
         shutil.copytree(self.run_dir, run_dir)
         shutil.rmtree(os.path.join(run_dir, "openmemory", "homes"))
         stop, err = refused(run_dir)
-        self.assertEqual(stop, "harness_error: the question's store could not be opened: FileNotFoundError")
+        self.assertEqual(stop, "harness_error: OpenMemory could not be started for the question: FileNotFoundError")
         self.assertIn(run_dir, err)
         type(self).mode = "dies"  # and the server's log, whose traceback names files
         stop, err = refused(self.run_dir)
@@ -466,7 +469,7 @@ class Adapter(Fixture):
     def test_a_failure_after_the_start_is_an_error_to_the_agent_not_an_answer(self):
         s = self.open("ana")
         with mock.patch.object(s.server, "rpc", return_value={"content": [{"type": "text", "text": "Error getting memories: x"}], "isError": False}):
-            with self.assertRaisesRegex(seeder.OpenMemoryError, "Error getting memories"):
+            with self.assertRaisesRegex(seeder.OpenMemoryError, "^Error getting memories: x$"):
                 s.call("list_memories", {})
 
     def test_the_tools_are_asked_for_once_before_the_question(self):

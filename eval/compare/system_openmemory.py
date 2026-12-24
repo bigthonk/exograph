@@ -14,8 +14,8 @@ Each question gets its own server on a throwaway copy of that store, deleted whe
 ends, because reading changes OpenMemory's state (it logs every access). Before the agent sees
 a tool, the copy (which leaves out the server's log) must be, byte for byte, what was seeded for that
 reach, and both tools must answer from it; otherwise no model is called for it,
-and run.py records the question as a `harness_error` with the reason. The server's log and this
-machine's paths go to standard error only, since result files get committed.
+and run.py records the question as a `harness_error` with the reason. What the server
+said, its log and this machine's paths go to standard error only, since result files get committed.
 
 The agent gets the read tools as the server lists them, `search_memory` (the ten nearest
 memories) and `list_memories` (at most a hundred), and not the ones that write: the questions
@@ -28,8 +28,8 @@ Settings (run dir settings.json), both needed:
 """
 import json, os, shutil, sys, tempfile
 import reach
-from seed_openmemory import (EMBEDDER, PACKAGES, SOURCE_COMMIT, OpenMemoryError, Server, absolute, chain_of, check_prerequisites,
-                             home_digest, org_digest, reach_key)
+from seed_openmemory import (EMBEDDER, PACKAGES, SOURCE_COMMIT, OpenMemoryError, Server, ToolFailed, absolute, chain_of,
+                             check_prerequisites, home_digest, org_digest, reach_key)
 
 SYSTEM_NAME = "openmemory"
 
@@ -48,7 +48,7 @@ class OpenMemory:
             if detail:
                 print("openmemory: %s" % detail, file=sys.stderr, flush=True)
             if isinstance(e, OSError):  # its text names the file
-                raise OpenMemoryError("the question's store could not be opened: %s" % type(e).__name__) from e
+                raise OpenMemoryError("OpenMemory could not be started for the question: %s" % type(e).__name__) from e
             raise
 
     def _open(self, user, cfg):
@@ -96,7 +96,10 @@ class OpenMemory:
     def call(self, name, args):
         if name not in self.KEEP:
             raise ValueError("no such tool")
-        return self.server.tool(self.user, name, args)
+        try:
+            return self.server.tool(self.user, name, args)
+        except ToolFailed as e:  # the agent sees the tool's own words, as any client would
+            raise ToolFailed(e.detail or str(e)) from e
 
     def close(self):
         if self.server is not None:
