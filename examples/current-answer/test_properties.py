@@ -323,7 +323,7 @@ class Linked(Model):
         super().__init__([copy.copy(line) for line in lines])
         for line in self.lines:   # the links
             found = [self.meant(name, line_id) for name, line_id in self.pointers(line)]
-            line.targets = [x for at, x in enumerate(found) if x and x not in found[:at]]
+            line.targets = list(dict.fromkeys(filter(None, found)))
         self.now = now or {}
         for note, rows in self.notes.items():
             rows[:] = [line for line in rows if line not in gone] + [line for line in late if line.note == note]
