@@ -2,7 +2,7 @@
 // focus on its heading, the palette and the keyboard map with focus restored, the
 // Character key shortcuts switch, and a visible focus ring on every stop.
 
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { expect, open, test } from './support/test.ts';
 
@@ -21,11 +21,86 @@ function ring(page: Page) {
     const el = document.activeElement as HTMLElement | null;
     if (!el) return null;
     const own = getComputedStyle(el);
-    // Some rows draw the ring on their first child (the atlas tree).
+    // Some rows draw the ring on their first child (the atlas tree), and a search field
+    // with a magnifier on the box around its input.
     const child = el.firstElementChild ? getComputedStyle(el.firstElementChild) : null;
-    const pick =
-      own.outlineStyle !== 'none' ? own : child && child.outlineStyle !== 'none' ? child : own;
+    const box =
+      el.tagName === 'INPUT' && el.parentElement ? getComputedStyle(el.parentElement) : null;
+    const pick = [own, child, box].find((style) => style && style.outlineStyle !== 'none') ?? own;
     return { style: pick.outlineStyle, width: pick.outlineWidth, tag: el.tagName };
+  });
+}
+
+const DRAWN = { style: 'solid', width: '2px' };
+
+/**
+ * The boxes in `form` that draw a ring, each with whether it has a border, holds the
+ * magnifier and the input, and has room for the ring in every box that clips it.
+ */
+function boxesWithRing(form: Locator) {
+  return form.evaluate((root) => {
+    const inside = (a: DOMRect, b: DOMRect, by = 0) =>
+      a.left - by >= b.left &&
+      a.right + by <= b.right &&
+      a.top - by >= b.top &&
+      a.bottom + by <= b.bottom;
+    const input = root.querySelector('input');
+    const icon = root.querySelector('svg');
+    if (!input || !icon) throw new Error('a magnifier and an input');
+    return [root, ...root.querySelectorAll('*')].flatMap((el) => {
+      const style = getComputedStyle(el);
+      if (style.outlineStyle === 'none') return [];
+      const rect = el.getBoundingClientRect();
+      const reach = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      let whole = inside(rect, new DOMRect(0, 0, innerWidth, innerHeight), reach);
+      for (let up = el.parentElement; up; up = up.parentElement) {
+        if (getComputedStyle(up).overflow === 'visible') continue;
+        whole &&= inside(rect, up.getBoundingClientRect(), reach);
+      }
+      return [
+        {
+          style: style.outlineStyle,
+          width: style.outlineWidth,
+          offset: style.outlineOffset,
+          bordered: style.borderStyle === 'solid' && parseFloat(style.borderWidth) > 0,
+          holdsIcon: inside(icon.getBoundingClientRect(), rect),
+          holdsInput: inside(input.getBoundingClientRect(), rect),
+          whole,
+        },
+      ];
+    });
+  });
+}
+
+const ROUND_THE_FIELD = [
+  { ...DRAWN, offset: '2px', bordered: true, holdsIcon: true, holdsInput: true, whole: true },
+];
+
+// Issue 646: the ring was drawn round the input alone, across the field's border.
+for (const [device, viewport] of [
+  ['a laptop', { width: 1440, height: 900 }],
+  ['a phone', { width: 390, height: 844 }],
+] as const) {
+  test(`the ring of a search field goes round its whole box on ${device}`, async ({
+    page,
+    world,
+  }) => {
+    await page.setViewportSize(viewport);
+    await open(page, world.alice, '/atlas');
+    const main = page.getByRole('main');
+    const onMap = main.getByRole('search', { name: 'Search notes on this map' });
+    await expect(onMap).toBeVisible();
+    expect(await boxesWithRing(onMap)).toEqual([]);
+    await onMap.getByRole('textbox').click();
+    await expect(onMap.getByRole('textbox')).toBeFocused();
+    expect(await boxesWithRing(onMap)).toEqual(ROUND_THE_FIELD);
+
+    // Search focuses its field as it opens, here from a click in the navigation.
+    await page.getByRole('link', { name: 'Search', exact: true }).click();
+    const field = page.getByRole('textbox', { name: 'Search notes, code and history' });
+    await expect(field).toBeFocused();
+    const form = main.getByRole('search').filter({ has: field });
+    expect(await boxesWithRing(form)).toEqual(ROUND_THE_FIELD);
   });
 }
 
@@ -66,6 +141,7 @@ test.describe('keyboard only', () => {
         expect(await page.getByRole('main').locator(':focus').count()).toBe(1);
       } else {
         await expect(page.getByRole('heading', { level: 1, name: title })).toBeFocused();
+        expect(await ring(page), `${title}: ring on its heading`).toMatchObject(DRAWN);
       }
       await expect(
         page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: title }),

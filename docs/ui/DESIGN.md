@@ -578,12 +578,18 @@ focuses the search field; elsewhere it opens the palette.
 ## 7. Focus management
 
 - One focus ring: 2px solid `--focus`, offset 2px, on `:focus-visible`.
-  Pointer focus does not draw the ring. Keyboard focus always does.
+  Pointer focus does not draw the ring. Keyboard focus always does. A text
+  field draws it however it got focus, because the next key types there.
+- The ring follows the border of the control. Where the border is on a box
+  around the input, as in the two search fields with a magnifier, the box
+  draws the ring and the input does not.
 - Opening a dialog, the palette, or a drawer moves focus into it. Closing
   restores focus to the control that opened it.
 - Modal dialogs trap Tab. The palette's only tab stop is its input; arrows
   move the list.
-- Route changes move focus to the view's `h1`, which is `tabIndex=-1`.
+- Route changes move focus to the view's `h1`, which is `tabIndex=-1`. It
+  draws no ring until a key has been pressed on the page, so the welcome page
+  of a new memory opens without one.
 - Opening the code reader in Search scrolls it into view and focuses it.
   Close returns focus to the result or field that opened it. If the exact
   result is gone (including a change of commit), or Back removes the focused

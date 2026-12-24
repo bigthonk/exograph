@@ -64,8 +64,12 @@ test('a clean install opens the welcome screen through the usual sign-in link', 
     run(['init', '--root', root, '--name', 'alice', '--no-clients']);
     server = await startUi(root, 'person:alice');
     await open(page, server, '/');
-    await expect(page.getByRole('heading', { name: 'Welcome to Exograph' })).toBeVisible();
+    const heading = page.getByRole('heading', { name: 'Welcome to Exograph' });
+    await expect(heading).toBeVisible();
     await expect(page).toHaveURL(/\/atlas$/);
+    // Issue 646: it has the focus, but nobody has used the keyboard yet, so no ring.
+    await expect(heading).toBeFocused();
+    await expect(heading).toHaveCSS('outline-style', 'none');
     await expect(page.getByRole('button', { name: 'New note' })).toBeVisible();
     await trySample(page);
   } finally {
