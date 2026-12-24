@@ -50,8 +50,10 @@ async function visit(t, url, options) {
 }
 
 // The same files from a real server, for what depends on the browser's cache: a test that
-// answers requests for the page turns it off. Links to GitHub lead to a stand-in, which is
-// another origin too.
+// answers requests for the page turns it off, and then Chromium has to fetch the style
+// sheets again on Back. It loses the place on any page whose address has a fragment when it
+// has to do that, now and then, one with an empty style sheet too. A visitor's browser has
+// kept them. Links to GitHub lead to a stand-in, which is another origin too.
 async function serve(t) {
   const types = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' };
   const refused = [];
@@ -166,11 +168,13 @@ test('Back from a source comes to where the reader was', async t => {
   });
   t.after(() => assert.deepEqual(elsewhere, []));
   await page.goto(story);
-  // The page can run no script and open no connection, so a source is a plain link whatever
-  // address it has, and this stand-in's address does for GitHub's.
+  // The page has no script, may run none and may open no connection. So a source is a plain
+  // link whatever its address, and this stand-in's address does for GitHub's.
+  const html = readFileSync(new URL('index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /<script|<iframe|<object|<embed|<base|\son\w+\s*=|javascript:/i);
   const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
   assert.match(policy, /^default-src 'none';.* connect-src 'none';/);
-  assert.doesNotMatch(policy, /script-src/);
+  assert.doesNotMatch(policy, /script-src|unsafe/i);
   await page.locator('summary').click();
   for (const id of steps.slice(0, -1)) {
     for (const [n, path] of sources[id].entries()) {
