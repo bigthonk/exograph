@@ -39,6 +39,8 @@ class LocalMemory:
         return {"results": [row]}
 
     def search(self, query, *, filters, top_k):
+        if query == "simulate SDK error":
+            raise ValueError("private diagnostic")
         hits = [r for r in self.rows if r["user_id"] == filters["user_id"]
                 and r["metadata"]["vault"] in filters["vault"]["in"]
                 and query in r["memory"]]
@@ -116,11 +118,37 @@ class Mem0Test(unittest.TestCase):
                 system.call("search_memory", args)
         with self.assertRaises(ValueError):
             system.call("delete_all", {})
+        with self.assertRaisesRegex(RuntimeError, "^Mem0 search failed: ValueError$"):
+            system.call("search_memory", {"query": "simulate SDK error"})
         hits = json.loads(system.call("search_memory", {"query": "LARK-263"}))
         event = next(h for h in hits if h["metadata"]["event_id"] == "x288")
         self.assertEqual(event["metadata"]["supersedes"], "x197")
         self.assertNotIn("slot", event["metadata"])
         self.assertNotIn("value", event["metadata"])
+
+    def test_refused_delegation_cannot_fall_back_to_agent_access(self):
+        seed_mem0.seed(self.root)
+        for acting_for, allowed in [(None, True), ("amara", True), ("goran", False)]:
+            system = SYSTEMS["mem0"]("amara-assistant", dict(self.cfg, acting_for=acting_for))
+            try:
+                hits = json.loads(system.call("search_memory", {"query": "LARK-218"}))
+                self.assertEqual(bool(hits), allowed)
+            finally:
+                system.close()
+
+    def test_crashed_worker_can_be_retried_and_closed(self):
+        seed_mem0.seed(self.root)
+        system = SYSTEMS["mem0"]("amara", self.cfg)
+        try:
+            system.process.kill()
+            system.process.wait(timeout=10)
+            for _ in range(2):
+                with self.assertRaisesRegex(RuntimeError, "worker exited"):
+                    system.call("search_memory", {"query": "LARK-218"})
+        finally:
+            system.close()
+        self.assertTrue(system.process.stdout.closed)
+        self.assertTrue(system.process.stdin.closed)
 
     def test_backend_leak_is_rejected(self):
         memory = Mock()

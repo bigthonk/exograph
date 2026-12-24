@@ -1,4 +1,5 @@
 """Read-only local Mem0 search. The harness fixes the readable vaults for each question."""
+from contextlib import suppress
 import hashlib
 import json
 from pathlib import Path
@@ -26,20 +27,23 @@ class Mem0:
         vaults = sorted(reach.reach(json.loads(raw)["org"], chain))
         self.process = worker(root, "search")
         try:
-            reply = self._request({"count": seed["count"], "vaults": vaults})
-            if json.loads(reply) != {"count": seed["count"]}:
+            reply = self._request({"count": seed["count"], "vaults": vaults}, startup=True)
+            if reply != {"count": seed["count"]}:
                 raise RuntimeError("Unexpected Mem0 startup response")
         except BaseException:
             self.close()
             raise
 
-    def _request(self, request):
-        self.process.stdin.write(json.dumps(request) + "\n")
-        self.process.stdin.flush()
-        reply = self.process.stdout.readline()
+    def _request(self, request, startup=False):
+        try:
+            self.process.stdin.write(json.dumps(request) + "\n")
+            self.process.stdin.flush()
+            reply = self.process.stdout.readline()
+        except BrokenPipeError:
+            reply = ""
         if not reply:
-            raise RuntimeError(f"Mem0 worker exited. {SETUP}")
-        return reply.strip()
+            raise RuntimeError(f"Mem0 worker exited. {SETUP}" if startup else "Mem0 worker exited")
+        return json.loads(reply)
 
     def tools(self):
         return [{"name": "search_memory",
@@ -54,16 +58,21 @@ class Mem0:
         if (not isinstance(args, dict) or set(args) != {"query"}
                 or not isinstance(args["query"], str) or not args["query"].strip()):
             raise ValueError("expected only a nonempty query string")
-        return self._request(args["query"])
+        hits = self._request(args["query"])
+        if not isinstance(hits, list):
+            raise RuntimeError(hits["error"])
+        return json.dumps(hits)
 
     def close(self):
-        self.process.stdin.close()
+        with suppress(BrokenPipeError):
+            self.process.stdin.close()
         try:
             self.process.wait(timeout=10)
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
-        self.process.stdout.close()
+        finally:
+            self.process.stdout.close()
 
 
 SYSTEM_CLASS = Mem0

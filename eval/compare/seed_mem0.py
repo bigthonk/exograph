@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Seed set 2 into local Mem0. See docs/landscape/tools/mem0-eligibility.md for setup."""
 import argparse
+from contextlib import redirect_stdout
 import hashlib
 import json
 import os
@@ -9,7 +10,9 @@ import subprocess
 import sys
 import time
 
-PACKAGES = {"mem0ai": "2.2.1", "fastembed": "0.10.0", "qdrant-client": "1.21.0"}
+PACKAGES = {"mem0ai": "2.2.1", "fastembed": "0.10.0", "qdrant-client": "1.21.0",
+            "huggingface-hub": "0.36.2", "onnxruntime": "1.32.0", "numpy": "2.5.5",
+            "tokenizers": "0.23.3"}
 MODEL = "BAAI/bge-small-en-v1.5"
 REVISIONS = {
     "Qdrant/bge-small-en-v1.5-onnx-Q": "aa8f8b060edb00e03bfdd08813a2949946c8ba55",
@@ -105,6 +108,10 @@ def populate(memory, model):
     return count
 
 
+class ScopeError(RuntimeError):
+    """The backend returned a record outside the caller's reach."""
+
+
 def search(memory, vaults, query):
     if not vaults:
         return []
@@ -112,21 +119,35 @@ def search(memory, vaults, query):
     hits = memory.search(query, filters=filters, top_k=10)["results"]
     # Fail closed even if a backend ever ignores the filter.
     if any(h.get("user_id") != "set2" or h["metadata"].get("vault") not in vaults for h in hits):
-        raise RuntimeError("Mem0 returned an out-of-scope record")
+        raise ScopeError("Mem0 returned an out-of-scope record")
     return [{"memory": h["memory"], "metadata": h["metadata"]} for h in hits]
 
 
 def serve(mode):
+    # Keep library chatter out of the line-delimited JSON protocol.
+    output = sys.stdout
+    with redirect_stdout(sys.stderr):
+        run_worker(mode, output)
+
+
+def run_worker(mode, output):
     request = json.loads(sys.stdin.readline())
     memory = open_memory()
     try:
         count = populate(memory, request) if mode == "seed" else request["count"]
         if memory.vector_store.client.count(memory.collection_name).count != count:
             raise RuntimeError("Incomplete Mem0 index. Reset and seed again.")
-        print(json.dumps({"count": count}), flush=True)
+        print(json.dumps({"count": count}), file=output, flush=True)
         if mode == "search":
             for line in sys.stdin:
-                print(json.dumps(search(memory, request["vaults"], json.loads(line))), flush=True)
+                try:
+                    reply = search(memory, request["vaults"], json.loads(line))
+                except ScopeError:
+                    reply = {"error": "Mem0 denied an out-of-scope result"}
+                except Exception as error:
+                    # Do not forward SDK messages containing local paths or raw records.
+                    reply = {"error": "Mem0 search failed: " + type(error).__name__}
+                print(json.dumps(reply), file=output, flush=True)
     finally:
         memory.vector_store.client.close()
 

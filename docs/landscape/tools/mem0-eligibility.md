@@ -40,7 +40,8 @@ cp eval/compare/sets/set2-org.json "$run/org.json"
 cp eval/compare/sets/set2-questions.json "$run/questions.json"
 python3 -m venv "$run/venv"
 py="$run/venv/bin/python"
-"$py" -m pip install mem0ai==2.2.1 qdrant-client==1.21.0 fastembed==0.10.0 huggingface-hub==0.36.2
+"$py" -m pip install mem0ai==2.2.1 qdrant-client==1.21.0 fastembed==0.10.0 \
+  huggingface-hub==0.36.2 onnxruntime==1.32.0 numpy==2.5.5 tokenizers==0.23.3
 "$py" -m pip freeze > "$run/packages.txt"
 "$py" eval/compare/seed_mem0.py "$run" --prepare-models
 "$py" eval/compare/seed_mem0.py "$run"
@@ -81,7 +82,10 @@ They use standard-library stubs and the committed questions and scoring rules.
 For an approved comparison, use the harness system name `mem0`, the same
 question file, answering model, effort, prompt, identities and turn budget as
 the other set 2 systems. Only the answering process needs the harness's
-Anthropic credential. Preserve `packages.txt`, `mem0/seed-summary.json` (pins,
+Anthropic credential. **After spend approval only**, run
+`"$py" eval/compare/run.py "$run" mem0` with the same virtual environment
+as the seeder. The worker inherits the runner's Python interpreter.
+Preserve `packages.txt`, `mem0/seed-summary.json` (pins,
 input digest, counts and seed time), prompts, tool definitions, raw results
 and failures. Measure process startup separately from timed agent calls.
 
