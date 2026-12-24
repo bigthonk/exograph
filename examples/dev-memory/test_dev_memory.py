@@ -122,7 +122,7 @@ class DevMemory(unittest.TestCase):
         config = dict(self.cfg, **config)
         with Session(config, [config["person"], config["agent"]]) as m:
             args, lines, unused = check.check(m, proposal, vault)
-        return args, check.preview(config, vault, proposal, args, lines, unused)
+        return args, check.preview(config, vault, proposal, args, lines, unused, self.first)
 
     def refused(self, saying, *claims, **more):
         with self.assertRaises(Stop) as why:
@@ -299,6 +299,9 @@ class DevMemory(unittest.TestCase):
         self.assertFalse(memory.holds(prose, "GAP = 'a b'"))
         self.assertFalse(memory.holds("One.\n\nTwo.", "One. Two."))
         self.assertFalse(memory.holds("One.\n\nTwo.", "One.  Two."))
+        docs = [self.finding(text="For rollback see https://docs.example.org/v%d" % n) for n in (1, 2)]
+        self.assertEqual(len(self.run_check(self.proposal(*docs))[0]["observations"]), 2)
+        self.refused("related links", self.finding(text="Broken, see https://github.com/example/atlas/issues/7"))
         wide, tight = (self.finding(text="The separator is 'a%sb'" % gap) for gap in ("  ", " "))
         self.send(self.run_check(self.proposal(wide, note="gap.md", title="Gap"))[0])
         self.assertIn("Nothing new", self.run_check(self.proposal(wide))[1])
@@ -334,7 +337,7 @@ class DevMemory(unittest.TestCase):
             m.must("note_append", vault=VAULT, note="log.md", expected_checksum=note["checksum"], observations=[
                 {"category": "rule", "text": "We meet on Fridays", "provenance": "stated", "unsourced": "chat"}])
         shown = self.cli("check.py", stdin=json.dumps(self.proposal())).stdout
-        self.assertIn("status must give the chain person:mara > agent:helper", shown)
+        self.assertIn("status, detailed, must give the chain person:mara > agent:helper\n  and %s indexed at %s" % (PROJECT, self.first), shown)
         path, checksum = re.search(r"read person/mara / (\S+) must give the checksum (sha256:\w+)", shown).groups()
         sums = []
         for root in (self.root, other):
@@ -427,7 +430,7 @@ class DevMemory(unittest.TestCase):
         # The fourth suggestion is ambiguous: accept means nothing there, a correction does.
         _, counts = self.review("", "", "", "correct", "src/overview.py#load_rows", "accept")
         self.assertEqual(counts, {"left": 3, "correct": 1})
-        self.assertIn(b", chosen by the reviewer for load_rows", self.files()["vaults/person/mara/" + REVIEWS])
+        self.assertIn(b" as of this review for load_rows, chosen by the reviewer", self.files()["vaults/person/mara/" + REVIEWS])
         with Session(self.cfg, ["person:mara"]) as m:
             counted = links.tally(m, VAULT)
         self.assertEqual([counted[k] for k in ("suggestions accepted", "suggestions corrected", "ambiguous, chosen by hand")], [0, 0, 1])
@@ -459,6 +462,19 @@ class DevMemory(unittest.TestCase):
         name = one["targets"][0]
         links.record(self.cfg, dict(one, target=name), name, "accept")      # as when it was the only place
         self.assertEqual([i for i in sum(self.suggested()[:2], []) if i["line"]["loc"] == one["line"]["loc"]], [])
+
+    def test_a_linked_name_stays_settled_when_its_code_moves(self):
+        item = self.suggested()[0][0]
+        links.record(self.cfg, item, item["target"], "accept")
+        with mock.patch.object(links, "matches", lambda *_: [(item["reason"], ["src/moved.py#" + item["target"].split("#")[-1]])]):
+            self.assertNotIn(item["line"]["loc"], [i["line"]["loc"] for i in self.suggested()[0]])
+
+    def test_an_older_suggestion_respects_a_name_settled_since(self):
+        unclear = self.suggested()[1][0]
+        first, second = unclear["targets"][:2]
+        links.record(self.cfg, unclear, second, "correct")
+        for answer in ("accept", "reject"):       # shown when `first` was the only place
+            self.assertIn("Already answered", links.record(self.cfg, dict(unclear, target=first), first, answer))
 
     def test_a_correction_respects_an_answer_given_meanwhile(self):
         item = self.suggested()[0][0]

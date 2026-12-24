@@ -178,6 +178,7 @@ def holds(text, passage):
     return re.search(before + exact + after, text) is not None
 
 
+RELATED = r"https://github\.com/[\w.-]+/[\w.-]+/(?:(?:issues|pull)/\d+|commit/[0-9a-f]{40})"
 STAMP = re.compile(r" #(?:stated|inferred|hunch)(?= \(by:| src:| \(|$)")
 
 
@@ -185,7 +186,7 @@ def claim(line):
     """A line's own words, as written: no category, label, stamp, citation, anchor or pointer."""
     text = re.sub(r"^\s*- \[[^\]]+\]\s*(@effective\S*\s*)?", "", line)
     text = STAMP.split(text)[0]
-    text = re.sub(r"\s*(?:code://\S+|;? ?replaces \[\[[^\]]*\]\]|see https://\S+|\[\[[^\]]*#\^[0-9a-f]{12}\]\])", "", text)
+    text = re.sub(r"\s*(?:code://\S+|;? ?replaces \[\[[^\]]*\]\]|see " + RELATED + r"(?!\S)|\[\[[^\]]*#\^[0-9a-f]{12}\]\])", "", text)
     return text.strip().rstrip(" .;,")
 
 

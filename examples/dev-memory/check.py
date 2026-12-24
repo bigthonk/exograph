@@ -13,14 +13,13 @@ import re
 import sys
 import unicodedata
 
-from memory import (REPO, REVIEWS, Session, Stop, WHOLE_COMMIT, claim, holds, load, place, private, shown, standing)
+from memory import (RELATED, REPO, REVIEWS, Session, Stop, WHOLE_COMMIT, claim, holds, load, place, private, shown, standing)
 
 FIELDS = {"note", "title", "claims", "read_not_cited"}
 CLAIM = {"category", "provenance", "text", "date", "sources", "code", "unsourced", "supersedes", "related"}
 OWN_WORD = ("decision", "rule", "reason")
 RESERVED = ("supersedes", "superseded", "endorsed", "contradiction", "linked", "not_linked")
-RELATED = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/(?:(?:issues|pull)/\d+|commit/[0-9a-f]{40})")
-SPARE = re.compile(r"#(?:stated|inferred|hunch)\b|\(by:|src:|code://|@effective|\(unsourced|#\^")
+SPARE = re.compile(r"#(?:stated|inferred|hunch)\b|\(by:|src:|code://|@effective|\(unsourced|#\^|see " + RELATED)
 NEAR = 3
 APPEND = json.loads((REPO / "docs/contract/tools-v2.json").read_text(encoding="utf-8"))
 
@@ -171,7 +170,7 @@ def check(memory, proposal, vault):
         take(item, CLAIM, what)
         text, category, label = (words(item, k, what) for k in ("text", "category", "provenance"))
         if SPARE.search(text):
-            raise Stop("%s: leave labels, stamps, citations and anchors out of the text" % what)
+            raise Stop("%s: leave labels, stamps, citations, anchors and related links out of the text" % what)
         if category in RESERVED:
             raise Stop("%s: %r is for replacing or reviewing a line" % (what, category))
         sources = [source(memory, vault, s, what) for s in listed(item, "sources", what)]
@@ -184,7 +183,7 @@ def check(memory, proposal, vault):
         if label == "stated" and not (sources or own):
             raise Stop("%s: code shows behavior and states nothing. Use inferred" % what)
         related = [r for r in listed(item, "related", what)]
-        if not all(isinstance(r, str) and RELATED.fullmatch(r) for r in related):
+        if not all(isinstance(r, str) and re.fullmatch(RELATED, r) for r in related):
             raise Stop("%s: related takes the full URL of a GitHub issue, pull request or commit" % what)
         cited_paths |= {c["path"] for c in code}
         old = replaced(memory, vault, item["supersedes"], what) if "supersedes" in item else None
@@ -242,7 +241,7 @@ def check(memory, proposal, vault):
     return args, lines, unused
 
 
-def preview(config, vault, proposal, args, lines, unused, there=None):
+def preview(config, vault, proposal, args, lines, unused, head, there=None):
     out = ["Save this to development memory?",
            "  Author    %s > %s" % (config["person"], config["agent"]),
            "  Vault     %s (%s)" % (vault, "private" if private(vault) else "SHARED with everyone who reads it"),
@@ -254,7 +253,8 @@ def preview(config, vault, proposal, args, lines, unused, there=None):
     out += ["", "Reply save, say what to change, or dismiss. After save, the assistant sends:", "",
             "note_append " + json.dumps(args, ensure_ascii=False)]
     out += ["", "First, in the session that sends it:",
-            "  status must give the chain %s > %s" % (config["person"], config["agent"])] + (["  " + there] if there else [])
+            "  status, detailed, must give the chain %s > %s" % (config["person"], config["agent"]),
+            "  and %s indexed at %s" % (config["project"], head)] + (["  " + there] if there else [])
     out += ["If not, that session writes as somebody else or to another memory: do not send."]
     return "\n".join(out)
 
@@ -278,7 +278,7 @@ def main():
         with Session(config, [config["person"], config["agent"]]) as memory:
             args, lines, unused = check(memory, proposal, vault)
             there = witness(memory, vault) if args and "title" in args else None
-            print(shown(preview(config, vault, proposal, args, lines, unused, there)))
+            print(shown(preview(config, vault, proposal, args, lines, unused, memory.head(), there)))
     except Stop as why:
         sys.exit("Not saved. %s" % shown(str(why)))
 

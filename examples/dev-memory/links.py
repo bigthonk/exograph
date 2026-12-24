@@ -92,8 +92,8 @@ def matches(memory, text, loose):
 
 
 def reviewed(note):
-    """The (line id, target) pairs somebody already answered for. A name that matched several
-    places is answered for as well, by the place chosen for it."""
+    """The (line id, target) pairs somebody already answered for. The name in the line that led
+    to a link is answered for as well, wherever the code for it is by now."""
     pairs = {}
     for line in note["lines"] if note else []:
         old = re.search(r"\[\[[^\]]+#\^([0-9a-f]{12})\]\]", line["text"])
@@ -101,7 +101,7 @@ def reviewed(note):
             continue
         said = line["text"]
         targets = re.findall(r"code://(\S+)@[0-9a-f]{40,64}", said) + re.findall(r"<([^<>\s]+)>", said)
-        targets += re.findall(r", chosen by the reviewer (for \S+)", said)
+        targets += re.findall(r" as of this review (for [^\s,]+)", said)
         for target in targets:
             pairs[old.group(1), target] = line
     return pairs
@@ -183,9 +183,10 @@ def record(config, item, target, answer):
                  "text": "%s is not about <%s/%s>" % (pointer, project, target)}
     else:
         instead = ("" if proposed == target else ", corrected from <%s/%s>" % (project, proposed) if proposed
-                   else ", chosen by the reviewer " + named(item["reason"]))
+                   else ", chosen by the reviewer")
         added = {"category": "linked", "provenance": "stated",
-                 "text": "%s is about code://%s/%s@%s as of this review%s" % (pointer, project, target, item["commit"], instead)}
+                 "text": "%s is about code://%s/%s@%s as of this review %s%s"
+                 % (pointer, project, target, item["commit"], named(item["reason"]), instead)}
     with Session(config, [config["person"]]) as memory:
         memory.writable(vault)
         for _ in range(2):
@@ -195,7 +196,7 @@ def record(config, item, target, answer):
                 raise Stop("The older line changed or was replaced since it was shown.")
             note = memory.note(vault, REVIEWS)
             done, about = reviewed(note), ["%s/%s" % (project, t) for t in (target, proposed) if t]
-            for key in about + ([] if proposed else [named(item["reason"])]):
+            for key in about + [named(item["reason"])]:
                 if (line["loc"]["line_id"], key) in done:
                     return "Already answered at %s" % place(done[line["loc"]["line_id"], key]["loc"])
             ok, body = memory.call("note_append", vault=vault, note=REVIEWS, observations=[added],
