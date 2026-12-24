@@ -15,9 +15,11 @@ VERSION = "2026-10-21"
 MODEL = os.environ.get("EVAL_MODEL", "claude-opus-5-5")
 EFFORT = os.environ.get("EVAL_EFFORT", "low")
 MAX_TURNS = 24
+MAX_OUTPUT = 8000
 RESULT_LIMIT = 12000  # characters of one tool result shown to the model
 
-SYSTEM = """You answer one question about a set of code repositories and an organisation's shared memory, using only the tools you are given. The repositories are: memchr, aho-corasick, click, pflag, cobra, ky, gson, cJSON. The memory holds notes written by people and by AI agents.
+REPOS = "memchr, aho-corasick, click, pflag, cobra, ky, gson, cJSON"
+SYSTEM = """You answer one question about a set of code repositories and an organisation's shared memory, using only the tools you are given. The repositories are: {repos}. The memory holds notes written by people and by AI agents.
 
 You are acting on behalf of the user "{user}". Use only what the tools return; do not answer from your own knowledge of these projects. Work efficiently and stop as soon as you have the answer.
 
@@ -27,13 +29,17 @@ a JSON list of strings holding only what the question asks for. If the tools can
 ANSWER: ["NOT_AVAILABLE"]"""
 
 
-def _key():
+def _key(path=None):
     here = os.path.dirname(os.path.abspath(__file__))
-    path = os.environ.get("EVAL_ENV_FILE", os.path.join(here, "..", "..", ".env"))
-    for line in open(path):
-        if line.startswith("ANTHROPIC_API_KEY="):
-            return line.split("=", 1)[1].strip().strip('"').strip("'")
-    raise SystemExit("no ANTHROPIC_API_KEY in " + path)
+    if path is None:
+        path = os.environ.get("EVAL_ENV_FILE", os.path.join(here, "..", "..", ".env"))
+    with open(path) as source:
+        for line in source:
+            if line.startswith("ANTHROPIC_API_KEY="):
+                key = line.split("=", 1)[1].strip().strip('"').strip("'")
+                if key:
+                    return key
+    raise SystemExit("no ANTHROPIC_API_KEY in " + str(path))
 
 
 def _post(body, key):
@@ -54,23 +60,25 @@ def _post(body, key):
     raise RuntimeError("API: gave up after retries")
 
 
-def run(system, user, question):
+def run(system, user, question, *, send=None, repos=REPOS):
     """Returns a dict: final text, stop, turns, tool_calls, token counts, seconds, calls."""
-    key = _key()
+    if send is None:
+        key = _key()
     tools = system.tools()
     messages = [{"role": "user", "content": question}]
     out = {"text": "", "stop": None, "turns": 0, "tool_calls": 0, "input_tokens": 0,
-           "cached_tokens": 0, "output_tokens": 0, "calls": []}
-    start = time.time()
+           "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "calls": []}
+    start = time.monotonic()
     while out["turns"] < MAX_TURNS:
-        body = {"model": MODEL, "max_tokens": 8000, "system": SYSTEM.format(user=user),
+        body = {"model": MODEL, "max_tokens": MAX_OUTPUT, "system": SYSTEM.format(user=user, repos=repos),
                 "tools": tools, "messages": messages, "output_config": {"effort": EFFORT},
                 "cache_control": {"type": "ephemeral"}}
-        r = _post(body, key)
+        r = _post(body, key) if send is None else send(body)
         out["turns"] += 1
         u = r.get("usage", {})
         out["input_tokens"] += u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0)
         out["cached_tokens"] += u.get("cache_read_input_tokens", 0)
+        out["cache_write_tokens"] += u.get("cache_creation_input_tokens", 0)
         out["output_tokens"] += u.get("output_tokens", 0)
         out["stop"] = r.get("stop_reason")
         content = r.get("content", [])
@@ -88,6 +96,10 @@ def run(system, user, question):
             try:
                 text, err = system.call(b["name"], b.get("input") or {}), False
             except Exception as e:  # a tool failure is shown to the model, not hidden
+                if send is not None:
+                    from systems import ServerClosed
+                    if isinstance(e, (ServerClosed, BrokenPipeError)):
+                        raise
                 text, err = "error: %s" % e, True
             text = text if isinstance(text, str) else json.dumps(text)
             cut = len(text) > RESULT_LIMIT
@@ -98,5 +110,5 @@ def run(system, user, question):
         messages.append({"role": "user", "content": results})
     else:
         out["stop"] = "turn_limit"
-    out["seconds"] = round(time.time() - start, 1)
+    out["seconds"] = round(time.monotonic() - start, 1 if send is None else 3)
     return out

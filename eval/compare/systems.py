@@ -3,7 +3,7 @@
 To add a system: a class with `__init__(self, user, cfg)`, `tools()`, `call(name, args)`
 and `close()`, registered in SYSTEMS. `cfg` is the run directory's settings.
 """
-import json, os, re, subprocess
+import json, os, re, subprocess, tempfile
 
 class Baseline:
     """A plain agent: grep, file reads, directory listings and read-only git over the
@@ -77,8 +77,8 @@ class Baseline:
 
 class McpStdio:
     """Any MCP server over stdio: its tools are passed to the agent as they are."""
-    def __init__(self, argv):
-        self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    def __init__(self, argv, stderr=subprocess.DEVNULL):
+        self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr)
         self.n = 0
         self._rq("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "exograph-eval", "version": "0.1"}})
         self.p.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n'); self.p.stdin.flush()
@@ -92,7 +92,7 @@ class McpStdio:
         while True:
             line = self.p.stdout.readline()
             if not line:
-                raise RuntimeError("the server closed its output")
+                raise ServerClosed("the server closed its output")
             f = json.loads(line)
             if f.get("id") == self.n:
                 return f
@@ -117,6 +117,10 @@ class McpStdio:
             self.p.kill()
 
 
+class ServerClosed(RuntimeError):
+    """Transport failure, distinct from a tool returning an error."""
+
+
 class ExographV2(McpStdio):
     """`exograph serve` started as contract version 2 says (section 7.4): `--as` the
     asking identity and `--for` the person an agent acts for. Identities are written
@@ -124,7 +128,8 @@ class ExographV2(McpStdio):
     that implements version 2 and a root seeded by `seed2.py --v2`."""
     HIDE = ("note_append",)
     def __init__(self, user, cfg):
-        org = json.load(open(os.path.join(cfg["run_dir"], "org.json")))["org"]
+        with open(os.path.join(cfg["run_dir"], "org.json")) as f:
+            org = json.load(f)["org"]
         ident = lambda n: ("person:" if n in org["people"] else "agent:") + n
         argv = [cfg["exograph"], "serve", "--root", cfg.get("exograph_root_v2", os.path.join(cfg["run_dir"], "exo-root-v2")),
                 "--as", ident(user)]
@@ -135,13 +140,25 @@ class ExographV2(McpStdio):
         if cfg.get("acts"):
             self.HIDE = ()  # set 3 vault-role questions ask the agent to write
         self.refused = None
-        try:
-            McpStdio.__init__(self, argv)
-        except RuntimeError:
-            # The server refuses to start for a chain that may not act (contract 7.3).
-            # The agent then sees one tool that says so, as a client would see the
-            # connection refused, and can answer that nothing is available.
-            self.refused = "the memory server refused to open a session for this identity"
+        # A refused chain (contract 7.3) can close stdin before the first flush
+        # or stdout before the first reply. A crash or a bad root can do either
+        # too. Only the server's explicit identity refusal gets the status tool.
+        # A file avoids blocking a healthy server on an unread stderr pipe.
+        with tempfile.TemporaryFile() as errors:
+            try:
+                McpStdio.__init__(self, argv, stderr=errors)
+            except (BrokenPipeError, ServerClosed) as exc:
+                try:
+                    self.p.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    self.p.kill()
+                    self.p.communicate()
+                    raise
+                errors.seek(0)
+                prefix = ("exograph: cannot start as %s: " % ident(user)).encode()
+                if self.p.returncode != 1 or not errors.readline(4096).startswith(prefix):
+                    raise RuntimeError("exograph failed to initialize the evaluation session") from exc
+                self.refused = "the memory server refused to open a session for this identity"
 
     def tools(self):
         if self.refused:
