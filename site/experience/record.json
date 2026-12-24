@@ -1,0 +1,120 @@
+{
+  "about": "Public excerpts behind site/experience/index.html. Text in Markdown bold is given without the asterisks.",
+  "read_on": "2026-12-24",
+  "repository": "https://github.com/bigthonk/exograph/",
+  "quotations": [
+    {
+      "step": "claim",
+      "source": "pull/497",
+      "text": "65 rounds with gpt-6.3-astra (high), 520 findings. No round was clean. Rounds 15 to 35 found one to five blockers each, and rounds 36 to 48 none. Rounds 49 and 50 each found one in code older than the commit under review. Rounds 54, 55, 57, 58, 59, 60, 61, 62, 63 and 64 found one or two in the commits under review, and round 56 one there and one outside. All are fixed, except the findings declined below and the faults of the server. Rounds 44 to 48 were done by another Claude session than rounds 1 to 43, and rounds 49 to 65 by a third."
+    },
+    {
+      "step": "question",
+      "source": "blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md?plain=1#L14-L16",
+      "text": "One recorded a summary of a long code review. The other read it in a different application and pointed out that the summary contradicted itself. It said the review had never had a clean round, then listed thirteen rounds with no blockers."
+    },
+    {
+      "step": "source",
+      "source": "pull/497",
+      "text": "Round 47 (no blocker; in the commit three should-fix and a nit, outside it two should-fix), answered in 035f178e0"
+    },
+    {
+      "step": "correction",
+      "source": "blob/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c/docs/WHY.md?plain=1#L14-L20",
+      "text": "One agent summarized a long code review. It said there had never been a clean round. It also described thirteen rounds in a row with no blockers. A second agent read the summary and thought it had found a contradiction. Both statements could be true. A reviewer can flag small problems without finding anything serious enough to hold up a release. The distinction was there in the review history, and we could go back and check it."
+    }
+  ],
+  "rounds": [
+    {
+      "round": 36,
+      "source": "commit/7eb285eb1af2c7c5cde0b311ae58078d745ad490",
+      "says": "From the thirty-sixth Codex review of this branch, the first without a blocker"
+    },
+    {
+      "round": 37,
+      "source": "commit/12402a1159ce35d66631c1dc77e76365e0e70317",
+      "says": "From the thirty-seventh Codex review of this branch, which found no blocker"
+    },
+    {
+      "round": 38,
+      "source": "commit/0ac92b76953a61f0373a6798bb4bcbd3bcac4060",
+      "says": "From the thirty-eighth Codex review of this branch, which found no blocker"
+    },
+    {
+      "round": 39,
+      "source": "commit/cd85450c9557ba4825504679874cb1ada5e59b7c",
+      "says": "From the thirty-ninth Codex review of this branch, which found no blocker"
+    },
+    {
+      "round": 40,
+      "source": "commit/d4fa6964095e1f30a550dd863a363bc3ad005ef1",
+      "says": "From the fortieth Codex review of this branch, which found no blocker"
+    },
+    {
+      "round": 41,
+      "source": "commit/c63bba4d87ebf8fd16d1b86ae8626bb292c80c5f",
+      "says": "From the forty-first Codex review of this branch, which found no blocker"
+    },
+    {
+      "round": 42,
+      "source": "commit/ac2552e579a0b906d303e7f6ade20d1fb8aa853f",
+      "says": "From the forty-second Codex review of this branch, which found no blocker"
+    },
+    {
+      "round": 43,
+      "source": "commit/1a3329f69027ace8ee7055b507d05766b8c10968",
+      "says": "From the forty-third Codex review of this branch, which found no blocker"
+    },
+    {
+      "round": 44,
+      "source": "commit/b428d5427bb71fef060d697a628dcd2033f932da",
+      "says": "From the forty-fourth Codex review of this branch, which found no blocker"
+    },
+    {
+      "round": 45,
+      "source": "commit/df9c645e8f0dd30546e18a2daacd94c363481e8f",
+      "says": "From the forty-fifth Codex review of this branch, which found no blocker"
+    },
+    {
+      "round": 46,
+      "source": "commit/c240536cb15a68d42de46fc7daa8e6d68610e348",
+      "says": "From the forty-sixth Codex review of this branch, which found no blocker"
+    },
+    {
+      "round": 47,
+      "source": "commit/035f178e0b91f4c6bc33305910c8c5f959c9f254",
+      "says": "From the forty-seventh Codex review of this branch, which found no blocker"
+    },
+    {
+      "round": 48,
+      "source": "pull/497",
+      "says": "Round 48 (no blocker; in the commit three should-fix and four nits, outside it three should-fix), answered in 6bad3039d"
+    }
+  ],
+  "sources": {
+    "claim": [
+      "pull/497"
+    ],
+    "question": [
+      "blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md?plain=1#L14-L16",
+      "issues/591"
+    ],
+    "source": [
+      "pull/497",
+      "commit/035f178e0b91f4c6bc33305910c8c5f959c9f254"
+    ],
+    "correction": [
+      "commit/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c",
+      "blob/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c/docs/WHY.md?plain=1#L14-L20"
+    ],
+    "check": [
+      "actions/runs/51512402330",
+      "actions/runs/51512402231",
+      "tree/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c/.github/workflows"
+    ],
+    "decision": [
+      "pull/588",
+      "commit/035f178e0b91f4c6bc33305910c8c5f959c9f254"
+    ]
+  }
+}
