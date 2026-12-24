@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://exograph.ai/sitemap.xml
