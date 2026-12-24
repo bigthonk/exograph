@@ -608,10 +608,10 @@ validation, and the answer or error must print alike, byte for byte, with keys i
 the order each dispatch sorts them to (so the order the tool builds an object in is
 not compared; the answer never shows it).
 When the twin's answer holds a cursor, the call is made again with it, up to four
-pages. The corpus is 17 queries (words, a words query only partly matched, words of
+pages. The corpus is 24 queries (words, a words query only partly matched, words of
 one commit's message beside words of two, literal, case-sensitive literal, regex, a
-bad regex) in 6 scope lists, and 4 queries in all scopes and in the default scopes
-with each of 45 filters: `path`, `lang`, `kind`, `author` (person, kind, id, agent),
+bad regex, and seven with the punctuation of a question) in 6 scope lists, and 4 queries
+in all scopes and in the default scopes with each of 45 filters: `path`, `lang`, `kind`, `author` (person, kind, id, agent),
 `since`, `until` and `as_of` (dates, times, refs, short and long ids, a bad date),
 `ref`, `repo` (a repository, one without a mirror, a glob, an unknown one), `vault`
 (one vault, none, two of three, all three), every `group_by`, and `group_by` `path`
@@ -624,7 +624,7 @@ merges them.
 The harness gives each test a process and a minute, so the corpus is split over tests
 that a busy machine still finishes:
 
-- **`search_answers_as_the_twin_on_a_synced_root`.** The 17 queries with a local caller
+- **`search_answers_as_the_twin_on_a_synced_root`.** The 24 queries, and two past the limits on a query, with a local caller
   `person:alex`. It asserts that hits of each of the four scopes and a partial match
   were among the answers compared, and that both commits holding `pear` and `plum`
   were ranked.

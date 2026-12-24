@@ -1,0 +1,20 @@
+[
+  ["When does Kestrel launch?", ["When", "does", "Kestrel", "launch"]],
+  ["Kestrel?", ["Kestrel"]],
+  ["(Kestrel launch)", ["Kestrel", "launch"]],
+  ["\"Kestrel launch\"", ["Kestrel", "launch"]],
+  ["Kestrel, launch", ["Kestrel", "launch"]],
+  ["Kestrel — launch ?!", ["Kestrel", "launch"]],
+  ["“Kestrel’s ‘launch’.”", ["Kestrel’s", "launch"]],
+  ["¿Cuándo sale Kestrel? 発射？", ["Cuándo", "sale", "Kestrel", "発射"]],
+  ["[[Kestrel launch]]: ((soon))...", ["Kestrel", "launch", "soon"]],
+  ["`queue_url`; kestrel.io.", ["queue_url", "kestrel.io"]],
+  ["Where is .env? In f()? (g()) (h() a[0], #[test]", ["Where", "is", ".env", "In", "f()", "g()", "h()", "a[0]", "#[test]"]],
+  ["(a)(b) ((c) f( )( [x) {y}", ["(a)(b)", "c", "f(", ")(", "x", "y"]],
+  ["C++ C#? @sam: --force 50% a/b", ["C++", "C#", "@sam", "--force", "50%", "a/b"]],
+  ["launch\u0000Kestrel?　now", ["launch", "Kestrel", "now"]],
+  ["alpha\ufeffbeta? gamma", ["alpha\ufeffbeta", "gamma"]],
+  ["? ...", ["?", "..."]],
+  ["\"\"", ["\"\""]],
+  [" \t", []]
+]

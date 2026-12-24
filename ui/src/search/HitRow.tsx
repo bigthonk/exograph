@@ -53,7 +53,7 @@ export function HitRow({
       </div>
       {snippet ? (
         <p className="mt-1 font-mono text-mono text-fg">
-          {markParts(snippet, query, mode).map((part, index) =>
+          {markParts(snippet, query, mode, hit.scope).map((part, index) =>
             part.hit ? (
               <mark key={index} className="rounded-sm bg-mark-bg text-mark-fg">
                 {part.text}

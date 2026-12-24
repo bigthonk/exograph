@@ -1753,6 +1753,7 @@ Guesses made while `src/mcp/tools/search.rs` was written, folded in from `docs/a
 - Guess made: Words are the runs between whitespace and control characters (`char::is_control`), so `wid\u0000get` searches for `wid` and `get`, in every scope. A query of control characters only is empty, `invalid_argument` on `query`. `literal` and `regex` queries are matched as given; their full-text narrowing never puts a control character in a phrase.
 - Why: No line of a note, file or message holds a control character inside a word, and refusing the query would fail a whole search over a character a client may pass through by accident.
 - How to change it: `query_words`.
+- Since: Row 108 of the contract settles what a word is in notes: `docs/decisions/2026-12-24-words-of-a-question.md`. The original in `src/` stays as described here.
 
 # The `read` tool
 

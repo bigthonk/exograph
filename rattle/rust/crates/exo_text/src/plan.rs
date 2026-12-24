@@ -92,6 +92,149 @@ pub fn query_words(query: &str) -> Vec<&str> {
     words
 }
 
+/// Punctuation that ends a word of a sentence, or a part of the sentence.
+fn ends_sentence(c: char) -> bool {
+    matches!(
+        c,
+        '.' | ','
+            | ';'
+            | ':'
+            | '?'
+            | '!'
+            | '…'
+            | '–'
+            | '—'
+            | '。'
+            | '，'
+            | '、'
+            | '；'
+            | '：'
+            | '？'
+            | '！'
+            | '؟'
+            | '،'
+            | '؛'
+    )
+}
+
+/// Quotation marks and the backtick, on either side of what they enclose.
+fn quotes(c: char) -> bool {
+    matches!(
+        c,
+        '"' | '\'' | '`' | '“' | '”' | '„' | '‘' | '’' | '‚' | '«' | '»' | '‹' | '›'
+    )
+}
+
+/// The bracket that closes `c`.
+fn closing_of(c: char) -> Option<char> {
+    match c {
+        '(' => Some(')'),
+        '[' => Some(']'),
+        '{' => Some('}'),
+        '（' => Some('）'),
+        '「' => Some('」'),
+        _ => None,
+    }
+}
+
+/// The bracket that `c` closes.
+fn opening_of(c: char) -> Option<char> {
+    match c {
+        ')' => Some('('),
+        ']' => Some('['),
+        '}' => Some('{'),
+        '）' => Some('（'),
+        '」' => Some('「'),
+        _ => None,
+    }
+}
+
+/// True when the bracket `word` starts with is closed before the last character.
+fn closes_early(word: &str, open: char, close: char) -> bool {
+    let mut depth = 0usize;
+    let mut closed = false;
+    for c in word.chars() {
+        if closed {
+            return true;
+        }
+        if c == open {
+            depth = depth.saturating_add(1);
+        } else if c == close {
+            depth = depth.saturating_sub(1);
+            closed = depth == 0;
+        }
+    }
+    false
+}
+
+/// True when the bracket `word` ends with closes one that is open in it.
+fn closes_one(word: &str, open: char, close: char) -> bool {
+    let mut depth = 0usize;
+    let mut closes = false;
+    for c in word.chars() {
+        closes = false;
+        if c == open {
+            depth = depth.saturating_add(1);
+        } else if c == close {
+            closes = depth > 0;
+            depth = depth.saturating_sub(1);
+        }
+    }
+    closes
+}
+
+/// `word` without the last or else the first character, when that is punctuation of the
+/// sentence. Of a pair around the whole word the first goes, and then the last closes
+/// nothing.
+fn without_one(word: &str) -> Option<&str> {
+    let last = word.chars().next_back()?;
+    let goes = match opening_of(last) {
+        Some(open) => !closes_one(word, open, last),
+        None => quotes(last) || ends_sentence(last),
+    };
+    if goes {
+        return word.strip_suffix(last);
+    }
+    let first = word.chars().next()?;
+    let goes = match closing_of(first) {
+        Some(close) => !closes_early(word, first, close),
+        None => quotes(first) || first == '¿' || first == '¡',
+    };
+    if goes {
+        return word.strip_prefix(first);
+    }
+    None
+}
+
+/// `word` without the punctuation that a sentence puts around it: `launch` for
+/// `launch?`, `"launch",` and `(launch)`. What belongs to a name stays: the dot of
+/// `.env`, a bracket closed in the word (`f()`, `a[0]`), and every other sign. Empty
+/// when nothing else is left.
+///
+/// The result is a piece of `word`, so a text that holds `word` holds it too.
+pub fn bare_word(word: &str) -> &str {
+    let mut rest = word;
+    while let Some(shorter) = without_one(rest) {
+        rest = shorter;
+    }
+    rest
+}
+
+/// The words of a `words` query as notes are searched for them: the [`bare_word`] of
+/// each, without those that are punctuation alone. A query of nothing else is searched
+/// for as it is written.
+pub fn sentence_words(query: &str) -> Vec<&str> {
+    let words = query_words(query);
+    let mut out: Vec<&str> = Vec::with_capacity(words.len());
+    for word in &words {
+        let bare = bare_word(word);
+        if !bare.is_empty() {
+            out.push(bare);
+        }
+    }
+    if out.is_empty() { words } else { out }
+}
+
 /// One expression of a pattern, for whoever compiles it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Expr {
@@ -627,6 +770,72 @@ mod tests {
             pattern("\u{0}", SearchMode::Words).expressions(),
             Err(PatternError::Empty)
         );
+    }
+
+    #[test]
+    fn the_punctuation_of_a_sentence_is_not_part_of_a_word() {
+        for (word, bare) in [
+            ("launch?", "launch"),
+            ("launch?!", "launch"),
+            ("Kestrel,", "Kestrel"),
+            ("(Kestrel", "Kestrel"),
+            ("launch)", "launch"),
+            ("(launch)", "launch"),
+            ("((launch))?", "launch"),
+            ("\"launch\"", "launch"),
+            ("“launch.”", "launch"),
+            ("‘Kestrel’s’", "Kestrel’s"),
+            ("`queue_url`,", "queue_url"),
+            ("[[Kestrel", "Kestrel"),
+            ("launch]]?", "launch"),
+            ("¿cuándo?", "cuándo"),
+            ("發射？", "發射"),
+            // What belongs to a name.
+            (".env", ".env"),
+            (".env?", ".env"),
+            ("f()", "f()"),
+            ("f()?", "f()"),
+            ("(f())", "f()"),
+            ("(f()", "f()"),
+            ("a[0]", "a[0]"),
+            ("(a)(b)", "(a)(b)"),
+            ("((a)", "a"),
+            ("#[test]", "#[test]"),
+            ("kestrel.io", "kestrel.io"),
+            ("Sam's", "Sam's"),
+            ("C++", "C++"),
+            ("C#?", "C#"),
+            ("@sam:", "@sam"),
+            ("--force", "--force"),
+            ("50%", "50%"),
+            ("f(", "f("),
+            (")(", ")("),
+            ("launch", "launch"),
+            // Nothing but punctuation.
+            ("?", ""),
+            ("...", ""),
+            ("()", ""),
+            ("—", ""),
+            ("'", ""),
+            ("", ""),
+        ] {
+            assert_eq!(bare_word(word), bare, "{word}");
+            assert!(word.contains(bare_word(word)));
+            assert_eq!(bare_word(bare), bare, "{word}, twice");
+        }
+    }
+
+    #[test]
+    fn a_question_has_the_words_it_has_without_its_punctuation() {
+        assert_eq!(
+            sentence_words("When does Kestrel launch?"),
+            ["When", "does", "Kestrel", "launch"]
+        );
+        assert_eq!(sentence_words("\"Kestrel launch\""), ["Kestrel", "launch"]);
+        assert_eq!(sentence_words("Kestrel launch ?"), ["Kestrel", "launch"]);
+        // Punctuation alone is looked for as it is written.
+        assert_eq!(sentence_words("? ..."), ["?", "..."]);
+        assert!(sentence_words(" \u{0}").is_empty());
     }
 
     #[test]

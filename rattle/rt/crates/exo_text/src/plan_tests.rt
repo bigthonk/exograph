@@ -54,6 +54,72 @@ fn control_characters_separate_the_words_of_a_query() {
 }
 
 #[test]
+fn the_punctuation_of_a_sentence_is_not_part_of_a_word() {
+    for (word, bare) in [
+        ("launch?", "launch"),
+        ("launch?!", "launch"),
+        ("Kestrel,", "Kestrel"),
+        ("(Kestrel", "Kestrel"),
+        ("launch)", "launch"),
+        ("(launch)", "launch"),
+        ("((launch))?", "launch"),
+        ("\"launch\"", "launch"),
+        ("“launch.”", "launch"),
+        ("‘Kestrel’s’", "Kestrel’s"),
+        ("`queue_url`,", "queue_url"),
+        ("[[Kestrel", "Kestrel"),
+        ("launch]]?", "launch"),
+        ("¿cuándo?", "cuándo"),
+        ("發射？", "發射"),
+        // What belongs to a name.
+        (".env", ".env"),
+        (".env?", ".env"),
+        ("f()", "f()"),
+        ("f()?", "f()"),
+        ("(f())", "f()"),
+        ("(f()", "f()"),
+        ("a[0]", "a[0]"),
+        ("(a)(b)", "(a)(b)"),
+        ("((a)", "a"),
+        ("#[test]", "#[test]"),
+        ("kestrel.io", "kestrel.io"),
+        ("Sam's", "Sam's"),
+        ("C++", "C++"),
+        ("C#?", "C#"),
+        ("@sam:", "@sam"),
+        ("--force", "--force"),
+        ("50%", "50%"),
+        ("f(", "f("),
+        (")(", ")("),
+        ("launch", "launch"),
+        // Nothing but punctuation.
+        ("?", ""),
+        ("...", ""),
+        ("()", ""),
+        ("—", ""),
+        ("'", ""),
+        ("", ""),
+    ] {
+        assert_eq!(bare_word(word), bare, "{word}");
+        assert!(word.contains(bare_word(word)));
+        assert_eq!(bare_word(bare), bare, "{word}, twice");
+    }
+}
+
+#[test]
+fn a_question_has_the_words_it_has_without_its_punctuation() {
+    assert_eq!(
+        sentence_words("When does Kestrel launch?"),
+        ["When", "does", "Kestrel", "launch"]
+    );
+    assert_eq!(sentence_words("\"Kestrel launch\""), ["Kestrel", "launch"]);
+    assert_eq!(sentence_words("Kestrel launch ?"), ["Kestrel", "launch"]);
+    // Punctuation alone is looked for as it is written.
+    assert_eq!(sentence_words("? ..."), ["?", "..."]);
+    assert!(sentence_words(" \u{0}").is_empty());
+}
+
+#[test]
 fn expressions_of_a_pattern() {
     let exprs = |q: &str, mode, case_sensitive| {
         Pattern {

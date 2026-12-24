@@ -21,6 +21,7 @@ import sys
 import time
 import unicodedata
 
+from question_words import words_of, written
 from tool_client import Replay, Session
 
 PAGE = 50          # hits per page: detailed hits of long lines stay under the answer cap
@@ -269,11 +270,6 @@ def plain_pointers(row):
                 yield name, at
             if sure:
                 return
-
-
-def words_of(query):
-    """The words of a query, which whitespace and control characters separate (contract 3.1)."""
-    return "".join(" " if unicodedata.category(c) == "Cc" else c for c in query).split()
 
 
 def key_of(loc):
@@ -578,6 +574,8 @@ class Reader:
         def hits(*asked):
             return [h for h in self.search(*asked) if note in (None, note_of(h["loc"]))]
         words, regex = words_of(query), {**where, "mode": "regex", "case_sensitive": True}
+        if words != written(query):   # the original server would look for them with their punctuation
+            query = " ".join(words)
         if uncased(query):   # nor can its other spelling be looked for
             self.full = True
         every = "|".join("".join(any_spelling(word)) for word in words)

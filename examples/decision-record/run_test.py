@@ -326,9 +326,30 @@ class Texts(unittest.TestCase):
         self.assertEqual((record.holding(apart, "ship thursday"), record.holding(apart, "Ship rollback")), ([1], []))
         note = found("Juniper goes out on Thursday.", "Not Wednesday, please")
         self.assertEqual(record.holding(note, "juniper THURSDAY wednesday"), [1])
+        self.assertEqual(record.holding(note, '"Juniper Thursday, Wednesday?"'), [1])   # as the server finds it
+        self.assertEqual(record.holding(note, "¿Juniper ? [Thursday]\x00…"), [1])
+        self.assertEqual(record.holding(note, "Juniper ? Friday"), [])
+        self.assertEqual(record.holding(note, "?"), [])
+        for name, other in ((".env", "env"), ("f()", "f")):   # what belongs to a name is not of the sentence
+            self.assertEqual(record.holding(found("Read %s." % name), name + "?"), [1])
+            self.assertEqual(record.holding(found("Read %s." % other), name + "?"), [])
+            self.assertEqual(record.holding(found("Read %s." % name), other + "?"), [])
+        self.assertEqual(record.holding(found("Ship\x01Thursday"), "Ship\x01Thursday"), [1])
         self.assertEqual(record.holding(note, "Juniper Thursday-Wednesday"), [])    # one word, as whitespace makes it
         self.assertEqual(record.holding(note, "Juniper Thurs"), [])
         self.assertEqual(record.holding(note, "  "), [])
+
+    def test_a_question_is_asked_without_its_punctuation(self):
+        """The original server looks for `Juniper?` as written, and finds nothing."""
+        class Asked:
+            queries = []
+
+            def must(self, tool, **args):
+                self.queries.append(args["query"])
+                return {"hits": [], "more": False}
+        for query in ("When does (Juniper) launch?", "Juniper  launch", "?"):
+            record.find(Asked(), query)
+        self.assertEqual(Asked.queries, ["When does Juniper launch", "Juniper  launch", "?"])
 
     def test_a_note_too_large_for_one_answer(self):
         """A page comes truncated, with the next span, or cut at the byte cap, to be asked

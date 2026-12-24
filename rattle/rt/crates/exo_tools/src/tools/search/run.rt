@@ -643,10 +643,10 @@ fn finish(
     if entries.is_empty() && !some_partial && ranking.is_some() {
         match notes_scope {
             Some(scope) => {
-                if plan.pattern.mode == SearchMode::Words && plan.terms >= 2 {
+                if plan.pattern.mode == SearchMode::Words && plan.note_terms >= 2 {
                     let ranked = notes::rank(scope.gate, plan, &scope.vaults, true)?;
                     if ranked.len() > 0 {
-                        words = Some(plan.terms);
+                        words = Some(plan.note_terms);
                         note_entries(&ranked, &mut entries);
                         notes_stopped = ranked.stopped();
                         some_partial = notes_stopped;

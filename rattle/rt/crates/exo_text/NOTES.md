@@ -17,7 +17,7 @@ reference: `src/differential.rt` runs both on the same inputs and compares the r
 | `found` | plain Rattle | `#[total]`, how the index combines `And` and `Or` |
 | `digits` | plain Rattle | `#[total]`, the regex reader's repetition counts exactly |
 | `trigram` | plain Rattle | no overflow or bad index; every function `#[total]`, the written-out `Hash` and `Debug` included; `Ord` is a total order; the constructors never lose what holds |
-| `plan` | plain Rattle | no overflow or bad index; every function `#[total]`; `query_words` exactly; `plan` never under-selects in literal and words mode, and in regex mode for a reading of the pattern in `specs/Regex.antt` (exact on ASCII literals; beyond ASCII, as in literal mode, the fold is left open) |
+| `plan` | plain Rattle | no overflow or bad index; every function `#[total]`; `query_words` exactly; `bare_word` gives a piece of the word; `plan` never under-selects in literal and words mode, and in regex mode for a reading of the pattern in `specs/Regex.antt` (exact on ASCII literals; beyond ASCII, as in literal mode, the fold is left open) |
 | `rank` | plain Rattle | every function `#[total]`, no NaN precondition left on the scores |
 | `store` | plain Rattle | no overflow or bad index; `Run::open`'s round trip from the bytes of a valid run, `Table::find`, `Run::postings`, and `Stack::new`/`lookup` against the model of `specs/Stack.antt`, for in-memory sources; the run file name and its order; `#[total]` and confined but for the file system |
 | `index` | plain Rattle | no overflow or bad index; `Batch` and `TrigramIndex` `#[total]` and confined; the generic query evaluation never drops a document whose postings cover it; `TrigramIndex::candidates` is complete for documents the stack's lookups find (`skt.Covered`), for in-memory sources (a `FileSource`'s `holds` is `⊥`); `Batch` against the batch model, and the lemmas by which a stack of batch runs covers each document whose last word is an `add` (composed by hand, for files of at most `2^30` bytes; see "Batches") |
@@ -418,6 +418,12 @@ build checks.
    `words_from` splits at `is_break` (whitespace and control characters, which is
    `is_word_break`'s contract). Its loop over `char_indices` carries `WordsSoFar`: the
    words found so far, and the start of the word being read as a UTF-8 boundary.
+
+7. `bare_word`: the word without the punctuation of a sentence is a piece of the word
+   (`Occurs word result`), so a text that holds the word holds the result. Its loop
+   carries the same, and each step (`without_one`) leaves a shorter text. That is all that
+   is proved: which punctuation goes, and that `sentence_words` drops the empty ones, has no
+   contract. `the_words_of_a_question_agree` compares `bare_word` and `sentence_words` with the twin's on 20,000 texts.
 
 A false `ensures` planted next to `accepts_at`, `and`, `or`, `limited`, `literal_folded`,
 `literal` and the literal and words clauses of `plan` fails, so those contracts are not

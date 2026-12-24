@@ -585,6 +585,11 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
    again until its times are old ("Whether a file changed"), and a starting session
    compares every note with the index. Stamp version 4 has the change time, the device,
    the inode and the digests, so an index of an earlier build is built again.
+18. **Notes are searched for the words of a question without its punctuation** (issue
+   #626, contract row 108, `docs/decisions/2026-12-24-words-of-a-question.md`). For
+   `When does Kestrel launch?` the reference looks for `launch?`, which no line holds.
+   `Plan::note_pattern` has the words for notes and `Plan::pattern` the query as written,
+   for code, commits and diffs.
 
 ## The differential harness
 

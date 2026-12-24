@@ -6,7 +6,7 @@ use exo_history_rt::when::WhenDate;
 use exo_json_rt::{Map, Value};
 use exo_mcp_rt::ToolError;
 use exo_search_rt::Matcher;
-use exo_text_rt::plan::{Pattern, SearchMode};
+use exo_text_rt::plan::{Pattern, SearchMode, sentence_words};
 use exo_vault_rt::NoteDate;
 
 use crate::call::Call;
@@ -201,7 +201,11 @@ pub struct Skipped {
 
 #[derive(Drop)]
 pub struct Plan {
+    /// What code, commit messages and diffs are searched for: the query as written.
     pub pattern: Pattern,
+    /// What notes are searched for: in mode `words`, the words without the punctuation
+    /// of the sentence they were asked in.
+    pub note_pattern: Pattern,
     pub detailed: bool,
     pub limit: usize,
     pub group_by: Option<Grouping>,
@@ -223,8 +227,25 @@ pub struct Plan {
     pub commits: bool,
     pub diffs: bool,
     pub skipped: Vec<Skipped>,
-    /// How many expressions the pattern has: the words of a `words` query.
-    pub terms: usize,
+    /// How many expressions `note_pattern` has: the words of a `words` query.
+    pub note_terms: usize,
+}
+
+/// `pattern` as notes are searched for it: the twin's `in_notes`. In code and in commit
+/// messages (`fix:`) punctuation says something, so those get the query as written.
+fn in_notes(pattern: &Pattern) -> Pattern {
+    let mut out = pattern.clone();
+    if pattern.mode == SearchMode::Words {
+        let mut query = String::new();
+        for word in sentence_words(pattern.query.as_str()).iter() {
+            if !query.is_empty() {
+                query.push(' ');
+            }
+            query.push_str(*word);
+        }
+        out.query = query;
+    }
+    out
 }
 
 fn owned(text: Option<&str>) -> Option<String> {
@@ -260,10 +281,17 @@ impl Plan {
             case_sensitive: call.bool("case_sensitive") == Some(true),
         };
         // Whether the query can be run at all is known before anything is opened.
-        let terms = match Matcher::new(&pattern) {
+        let mut note_terms = match Matcher::new(&pattern) {
             Ok(matcher) => matcher.terms(),
             Err(e) => return Err(err::search(&e)),
         };
+        let note_pattern = in_notes(&pattern);
+        if note_pattern.query != pattern.query {
+            note_terms = match Matcher::new(&note_pattern) {
+                Ok(matcher) => matcher.terms(),
+                Err(e) => return Err(err::search(&e)),
+            };
+        }
 
         let named = match call.strings("scope") {
             Some(named) => named,
@@ -276,6 +304,7 @@ impl Plan {
         };
         let mut plan = Plan {
             pattern,
+            note_pattern,
             detailed: call.detailed(),
             limit: call.limit(),
             group_by,
@@ -297,7 +326,7 @@ impl Plan {
             commits: false,
             diffs: false,
             skipped: Vec::new(),
-            terms,
+            note_terms,
         };
         // In the contract's order of scopes, whatever order the caller wrote.
         for scope in SCOPES.iter() {

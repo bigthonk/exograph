@@ -23,7 +23,7 @@ use exo_history::when::WhenDate;
 use exo_json::{Map, ObjectBuilder, Value};
 use exo_notes::gate::Gate;
 use exo_search::Matcher;
-use exo_text::plan::{Pattern, SearchMode};
+use exo_text::plan::{Pattern, SearchMode, sentence_words};
 use exo_text::rank::{CodeSearch, GroupBy, Ranked, total_cmp};
 use exo_vault::NoteDate;
 
@@ -277,7 +277,11 @@ struct Skipped {
 }
 
 pub(crate) struct Plan {
+    /// What code, commit messages and diffs are searched for: the query as written.
     pub pattern: Pattern,
+    /// What notes are searched for: in mode `words`, the words without the punctuation
+    /// of the sentence they were asked in.
+    pub note_pattern: Pattern,
     pub detailed: bool,
     limit: usize,
     group_by: Option<Grouping>,
@@ -299,8 +303,19 @@ pub(crate) struct Plan {
     commits: bool,
     diffs: bool,
     skipped: Vec<Skipped>,
-    /// How many expressions the pattern has: the words of a `words` query.
-    terms: usize,
+    /// How many expressions `note_pattern` has: the words of a `words` query.
+    note_terms: usize,
+}
+
+/// `pattern` as notes are searched for it. Notes are sentences, so the question mark of
+/// "When does Kestrel launch?" is no part of its last word. In code and in commit
+/// messages (`fix:`) punctuation says something, so those get the query as written.
+fn in_notes(pattern: &Pattern) -> Pattern {
+    let mut out = pattern.clone();
+    if pattern.mode == SearchMode::Words {
+        out.query = sentence_words(&pattern.query).join(" ");
+    }
+    out
 }
 
 fn owned(text: Option<&str>) -> Option<String> {
@@ -325,10 +340,17 @@ impl Plan {
             case_sensitive: call.bool("case_sensitive") == Some(true),
         };
         // Whether the query can be run at all is known before anything is opened.
-        let terms = match Matcher::new(&pattern) {
+        let mut note_terms = match Matcher::new(&pattern) {
             Ok(matcher) => matcher.terms(),
             Err(e) => return Err(err::search(&e)),
         };
+        let note_pattern = in_notes(&pattern);
+        if note_pattern.query != pattern.query {
+            note_terms = match Matcher::new(&note_pattern) {
+                Ok(matcher) => matcher.terms(),
+                Err(e) => return Err(err::search(&e)),
+            };
+        }
 
         let named = match call.strings("scope") {
             Some(named) => named,
@@ -341,6 +363,7 @@ impl Plan {
         };
         let mut plan = Plan {
             pattern,
+            note_pattern,
             detailed: call.detailed(),
             limit: call.limit(),
             group_by,
@@ -362,7 +385,7 @@ impl Plan {
             commits: false,
             diffs: false,
             skipped: Vec::new(),
-            terms,
+            note_terms,
         };
         // In the contract's order of scopes, whatever order the caller wrote.
         for scope in SCOPES {
@@ -1041,10 +1064,10 @@ fn finish(
     let mut some_partial = !partial.is_empty() || notes_stopped;
     if entries.is_empty() && !some_partial && ranking.is_some() {
         if let Some(scope) = notes_scope {
-            if plan.pattern.mode == SearchMode::Words && plan.terms >= 2 {
+            if plan.pattern.mode == SearchMode::Words && plan.note_terms >= 2 {
                 let ranked = notes::rank(scope.gate, plan, &scope.vaults, true)?;
                 if ranked.len() > 0 {
-                    words = Some(plan.terms);
+                    words = Some(plan.note_terms);
                     note_entries(&ranked, &mut entries);
                     notes_stopped = ranked.stopped();
                     some_partial = notes_stopped;
@@ -1225,7 +1248,7 @@ mod tests {
         let plan = plan_of(r#"{"query":"cache"}"#).unwrap();
         assert!(plan.code && plan.notes && !plan.commits && !plan.diffs);
         assert!(plan.skipped.is_empty());
-        assert_eq!(plan.terms, 1);
+        assert_eq!(plan.note_terms, 1);
     }
 
     #[test]
@@ -1248,7 +1271,7 @@ mod tests {
                 ("diffs", "author.id"),
             ]
         );
-        assert_eq!(plan.terms, 2);
+        assert_eq!(plan.note_terms, 2);
     }
 
     #[test]
@@ -1260,6 +1283,18 @@ mod tests {
         let plan = plan_of(r#"{"query":"x","scope":["notes"],"until":"v1"}"#).unwrap();
         assert!(!plan.notes);
         assert_eq!(skipped(&plan), vec![("notes", "until")]);
+    }
+
+    #[test]
+    fn only_notes_are_searched_without_the_punctuation_of_a_sentence() {
+        let plan = plan_of(r#"{"query":"(When does  f() launch, Launch?)"}"#).unwrap();
+        assert_eq!(plan.pattern.query, "(When does  f() launch, Launch?)");
+        assert_eq!(plan.note_pattern.query, "When does f() launch Launch");
+        assert_eq!(plan.note_terms, 4);
+        for mode in ["literal", "regex"] {
+            let plan = plan_of(&format!(r#"{{"query":"launch?","mode":"{mode}"}}"#)).unwrap();
+            assert_eq!(plan.note_pattern, plan.pattern);
+        }
     }
 
     #[test]

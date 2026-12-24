@@ -88,6 +88,16 @@ fn query_bases() -> Vec<String> {
         r#""query":"(","mode":"regex""#,
         r#""query":"hello","mode":"words""#,
         r#""query":"tool""#,
+        // Questions (issue #626): only the notes are searched without the punctuation,
+        // for every word, for some of them and for punctuation alone.
+        r#""query":"(ledger, add)?""#,
+        r#""query":"What is a \"ledger\"?""#,
+        r#""query":"add?""#,
+        r#""query":"? .""#,
+        // Words that are one without it: fewer than in the query as written.
+        r#""query":"ledger ledger? zebra ?""#,
+        r#""query":"ledger ledger?""#,
+        r#""query":"ledger?","mode":"literal""#,
     ];
     let scopes = [
         "",
@@ -102,6 +112,13 @@ fn query_bases() -> Vec<String> {
             out.push(format!("{{{query}{scope}}}"));
         }
     }
+    // Past the limits as written, and not without the punctuation.
+    let mut many = String::new();
+    for n in 0..65 {
+        many.push_str(&format!("x{} ", "?".repeat(n)));
+    }
+    out.push(format!("{{\"query\":\"{many}\",\"scope\":[\"notes\"]}}"));
+    out.push(format!("{{\"query\":\"x{}\",\"scope\":[\"notes\"]}}", "?".repeat(4096)));
     out
 }
 
@@ -312,6 +329,24 @@ fn search_answers_as_the_twin_on_a_synced_root() {
         assert!(report.contains(&hit), "no hit of {scope}");
     }
     assert!(report.contains("\"match\":\"partial\""));
+    let hits = |query: &str, scope: &str| -> bool {
+        let call = format!("same {{\"query\":\"{query}\",\"scope\":[\"{scope}\"]}} page 0: ");
+        let line = report.lines().find(|line| line.starts_with(call.as_str())).unwrap();
+        line.contains(&format!("\"scope\":\"{scope}\",\"score\":"))
+    };
+    assert!(hits("(ledger, add)?", "notes") && hits("add?", "notes"));
+    let repeated = "same {\"query\":\"ledger ledger? zebra ?\",\"scope\":[\"notes\"]} page 0: ";
+    let line = report.lines().find(|line| line.starts_with(repeated)).unwrap();
+    let answer = exo_json::parse(&line[repeated.len()..]).unwrap();
+    assert_eq!(answer.get("match").and_then(Value::as_str), Some("partial"));
+    assert_eq!(answer.get("words").and_then(Value::as_u64), Some(2));
+    let ledgers = answer.get("hits").and_then(Value::as_array).unwrap();
+    assert!(ledgers.len() >= 3);
+    for hit in ledgers.iter() {
+        assert_eq!(hit.get("matched").and_then(Value::as_u64), Some(1));
+    }
+    assert!(report.contains("at most 64 are searched for in one call"));
+    assert!(hits("add", "code") && !hits("add?", "code"));
     // Both commits of `ORCHARD` that hold `pear` and `plum` were ranked.
     let mut ranked = false;
     for line in report.lines() {
