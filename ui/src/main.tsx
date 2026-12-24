@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router';
 
 import { captureTokenFromLocation } from './api/token';
+import { receiveLocalToken } from './app/local-tab';
 import { makeRouter } from './app/router';
 import { SessionProvider } from './app/session';
 import { applyStoredPreferences } from './theme/initial';
@@ -18,12 +19,18 @@ applyStoredPreferences();
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root');
 
-createRoot(root).render(
-  <StrictMode>
-    <ThemeProvider>
-      <SessionProvider>
-        <RouterProvider router={makeRouter()} />
-      </SessionProvider>
-    </ThemeProvider>
-  </StrictMode>,
-);
+const app = createRoot(root);
+function render() {
+  app.render(
+    <StrictMode>
+      <ThemeProvider>
+        <SessionProvider>
+          <RouterProvider router={makeRouter()} />
+        </SessionProvider>
+      </ThemeProvider>
+    </StrictMode>,
+  );
+}
+
+// If the browser disallows the channel, the regular sign-in page still works.
+void receiveLocalToken().then(render, render);

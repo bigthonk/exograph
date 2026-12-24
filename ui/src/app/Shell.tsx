@@ -44,6 +44,7 @@ import { readStored, writeStored } from '../theme/storage';
 import { useTheme } from '../theme/theme-context';
 import type { ThemePreference } from '../theme/theme-context';
 import { FEATURES } from './features';
+import { offerLocalToken } from './local-tab';
 import { useReadySession, useSession } from './session-context';
 import { useViewHref } from './useViewHref';
 
@@ -340,33 +341,15 @@ function useStoredSwitch(key: string): [boolean, (on: boolean) => void] {
   return [on, set];
 }
 
-// A browser's ordinary new tab can start with empty session storage. Opening it
-// here gives it a copy, without putting the local token in any link. Drop the
-// opener before the new page loads. If pop-ups are blocked, leave the click alone.
-function openLocalTab(event: MouseEvent) {
-  if (event.defaultPrevented || event.altKey || event.shiftKey) return;
-  if (event.button !== 1 && !(event.button === 0 && (event.ctrlKey || event.metaKey))) return;
-  if (!(event.target instanceof Element)) return;
-  const link = event.target.closest('a[href]');
-  if (!(link instanceof HTMLAnchorElement) || link.hasAttribute('download')) return;
-  if (link.origin !== window.location.origin || link.protocol !== window.location.protocol) return;
-  const tab = window.open('', '_blank');
-  if (tab) {
-    tab.opener = null;
-    tab.location.replace(link.href);
-    event.preventDefault();
-  }
-}
-
 export function Shell() {
   const { mode } = useReadySession();
   useEffect(() => {
     if (mode !== 'local') return;
-    document.addEventListener('click', openLocalTab);
-    document.addEventListener('auxclick', openLocalTab);
+    document.addEventListener('click', offerLocalToken);
+    document.addEventListener('auxclick', offerLocalToken);
     return () => {
-      document.removeEventListener('click', openLocalTab);
-      document.removeEventListener('auxclick', openLocalTab);
+      document.removeEventListener('click', offerLocalToken);
+      document.removeEventListener('auxclick', offerLocalToken);
     };
   }, [mode]);
   const navigate = useNavigate();

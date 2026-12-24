@@ -1,6 +1,7 @@
 // Issue 34: "Single binary (`exograph ui`) launches and serves the full UI with zero
 // external runtime dependencies." Design spec sections 1, 12 and 14.
 
+import { issue, startHosted } from './support/exograph.ts';
 import { expect, open, test } from './support/test.ts';
 
 test.describe('the single binary', () => {
@@ -85,6 +86,7 @@ test.describe('the single binary', () => {
       const href = await link.evaluate((a: HTMLAnchorElement) => a.href);
       expect(href).not.toContain(world.alice.token);
       for (const middle of [false, true]) {
+        const count = page.context().pages().length;
         const opened = page.context().waitForEvent('page');
         await link.click(middle ? { button: 'middle' } : { modifiers: ['ControlOrMeta'] });
         const tab = await opened;
@@ -96,14 +98,45 @@ test.describe('the single binary', () => {
           }),
         ).toBeVisible();
         await expect(tab).toHaveURL(href);
-        expect(await tab.evaluate(() => (window as NewTab).initial)).toEqual({
-          href,
-          hasOpener: false,
-        });
+        const initial = await tab.evaluate(() => (window as NewTab).initial);
+        expect(initial.hasOpener).toBe(false);
+        expect(initial.href).not.toContain(world.alice.token);
+        expect(initial.href.split('#')[0]).toBe(href);
+        expect(page.context().pages()).toHaveLength(count + 1);
         await tab.close();
+        if (mode === 'local' && heading === 'Status' && middle) {
+          // Even the temporary address cannot sign another tab in a second time.
+          const replay = await page.context().newPage();
+          await replay.goto(initial.href);
+          await expect(
+            replay.getByRole('heading', { name: 'Sign in to the inspector' }),
+          ).toBeVisible();
+          await expect(replay).toHaveURL(href);
+          await replay.close();
+        }
       }
     }
     await expect(page.getByRole('heading', { level: 1, name: 'Search' })).toBeVisible();
+
+    if (mode === 'local') {
+      // A tab can have visited another origin before opening the local inspector.
+      // Its hosted credential must not follow the local link into another tab.
+      const hosted = await startHosted(world.root);
+      try {
+        await page.goto(`${hosted.origin}/status#token=${issue(world.root, 'person:alice')}`);
+        await expect(page.getByRole('heading', { level: 1, name: 'Status' })).toBeVisible();
+        await open(page, world.alice, '/search');
+        const opened = page.context().waitForEvent('page');
+        await status.click({ button: 'middle' });
+        const tab = await opened;
+        await expect(tab.getByRole('heading', { level: 1, name: 'Status' })).toBeVisible();
+        await tab.goto(`${hosted.origin}/status`);
+        await expect(tab.getByRole('heading', { name: 'Sign in to the inspector' })).toBeVisible();
+        await tab.close();
+      } finally {
+        await hosted.stop();
+      }
+    }
   });
 
   test('first load: the shell answers the palette chord within 1.5s, the 1,200-note fit view within 3s', async ({

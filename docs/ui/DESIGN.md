@@ -43,13 +43,18 @@ the address bar with `history.replaceState`. The local token is 32 random
 bytes, valid for the life of the process, compared in constant time, and
 subject to the same `401` and `429` rules as a hosted credential. "One
 time" means the link is printed once; reloads of the same tab keep
-working from session storage. In local mode, Ctrl-click, Command-click and
-middle-click on an internal link open a tab with a copy of that session
-storage. The page drops the opener before the destination loads. Other
-tabs, including those opened from the browser's context menu, may need
-to sign in separately. Hosted mode asks for the credential token in each
-new tab.
-The token is sent only as `Authorization: Bearer`. It is never written to
+working from session storage.
+
+In local mode, Ctrl-click, Command-click and middle-click on a navigation
+link, such as a note result or a sidebar view, let the new tab request the
+local token once. A random fragment names a same-origin `BroadcastChannel`
+for up to ten seconds. The new tab strips that fragment before rendering.
+The browser opens the link normally, without copying session storage from
+other origins. If the exchange fails or the browser opens a tab from its
+context menu, the person can paste the printed link. Hosted mode asks for
+the credential token in each new tab.
+
+The token goes to the server only as `Authorization: Bearer`. It is never written to
 `localStorage`, a cookie, or a query string.
 
 A hosted credential whose chain is not a single person may sign in and

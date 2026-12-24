@@ -463,7 +463,7 @@ shared server adds the same UI, where each person signs in with their own creden
 `rattle/rust/target/release/exograph serve --root <folder> --http <addr> --ui`.
 
 To compare notes in the local inspector, Ctrl-click (Command-click on a Mac) or
-middle-click a link. The new tab opens signed in. If a tab asks you to sign in,
-paste the whole link from the current run of `exograph ui` into **Token** to
-continue on that page. On a shared server, sign in separately in each tab with
-your own credential token.
+middle-click a note result or sidebar link. The new tab opens signed in.
+If a tab asks you to sign in, paste the whole link from the current run of
+`exograph ui` into **Token** to continue on that page. On a shared server, sign
+in separately in each tab with your own credential token.
