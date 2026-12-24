@@ -48,7 +48,7 @@ export function HitRow({
             {names.of(hit.loc.repo)}
           </span>
         ) : (
-          <span className="text-sm text-fg-muted">{hitPlace(hit)}</span>
+          <span className="text-sm wrap-anywhere text-fg-muted">{hitPlace(hit)}</span>
         )}
       </div>
       {snippet ? (
