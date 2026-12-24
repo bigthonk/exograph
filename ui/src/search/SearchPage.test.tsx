@@ -501,6 +501,40 @@ describe('the Search view', () => {
     });
   });
 
+  it('starts at the first hit again on a Back to another entry with the same address', async () => {
+    const user = userEvent.setup();
+    const second: Hit = {
+      ...NOTE,
+      loc: { ...NOTE.loc, note: 'payments.md', line_id: 'cccccccccccc' },
+      text: ['Payments go through refunds'],
+    };
+    const client = fakeClient({ search: result([NOTE, second]) });
+    const router = renderApp(client, '/search?q=beta');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    await act(() => router.navigate('/search?q=beta'));
+    const list = await screen.findByRole('list', { name: 'Search results' });
+    const current = () =>
+      within(list)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('aria-current'));
+    field.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(current()).toEqual([null, 'true']);
+    const move = onArrival(router, 'q=alpha', () => router.navigate(-1));
+    await user.clear(field);
+    await user.type(field, 'alpha');
+    await waitFor(() => {
+      expect(move.made).toBe(true);
+    });
+    await waitFor(() => {
+      expect(field).toHaveValue('beta');
+    });
+    expect(current()).toEqual(['true', null]);
+    await user.keyboard('{Enter}');
+    expect(router.state.location.pathname).toBe('/inspect');
+    expect(router.state.location.search).toContain('refund.md');
+  });
+
   it('does not open a stale hit while the next query is still loading', async () => {
     const user = userEvent.setup();
     const client = fakeClient({ search: result([NOTE]) });

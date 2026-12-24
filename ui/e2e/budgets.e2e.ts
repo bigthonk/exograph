@@ -5,8 +5,9 @@
 // event in live.e2e.ts.
 //
 // The tests share the page's main thread, so their heavy work stays out of the time
-// between an input and its paint: no trace, and no locator is looked up until the probe
-// has seen the paint. Waiting for that reads one array of the probe's a frame.
+// between an input and its paint: there is no trace, and the palette and the local
+// interactions look up no locator until the probe has seen the paint. Waiting for that
+// reads one array of the probe's a frame.
 
 import type { Page } from '@playwright/test';
 
@@ -292,15 +293,16 @@ test.describe('performance budgets (spec 12)', () => {
     await expect(lines).toContainText(HANDBOOK.line);
     await lines.focus();
     await takeInputs(page);
-    for (const [key, nth] of [
-      ['j', 1],
-      ['j', 2],
-      ['k', 1],
-      ['j', 3],
+    for (const [key, nth, row] of [
+      ['j', 1, 0],
+      ['j', 2, 1],
+      ['k', 1, 0],
+      ['j', 3, 1],
     ] as const) {
       await page.keyboard.press(key);
       await painted(page, `keydown ${key}`, nth);
       await expect(lines.getByRole('option', { selected: true })).toHaveCount(1);
+      await expect(lines.getByRole('option').nth(row)).toHaveAttribute('aria-selected', 'true');
     }
     await check('select (j, k)', /^keydown [jk]$/, 4);
     // Facet toggle: a provenance chip on Search, on and off.

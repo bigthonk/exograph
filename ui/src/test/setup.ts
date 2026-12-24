@@ -7,9 +7,9 @@ import { afterEach } from 'vitest';
 // view) in a task of its scheduler, a setImmediate, after the DOM has changed. `findBy`
 // and `waitFor` see the DOM, then wait out a setTimeout(0), which on a busy machine is
 // due before that task: the test goes on, and a moment later the view's heading or the
-// dialog takes the focus from under it. In a browser nobody acts in that gap. So the
-// wait ends once React's task has run: immediates run in the order they were asked for.
-// Taken here, before a test fakes the timers.
+// dialog takes the focus from under it. So here, in Node, the wait ends once React's task
+// has run: immediates run in the order they were asked for. Taken before a test fakes the
+// timers.
 const { setImmediate: immediate } = globalThis as unknown as {
   setImmediate: (run: () => void) => void;
 };

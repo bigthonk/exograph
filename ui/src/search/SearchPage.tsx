@@ -44,11 +44,7 @@ import { useFacetedSearch } from './useFacetedSearch';
 const DEBOUNCE_MS = 120;
 
 /** The history state of the page's own write of what is typed to the address. */
-const OWN_WRITE = { typed: true };
-
-function isOwnWrite(state: unknown): boolean {
-  return typeof state === 'object' && state !== null && 'typed' in state;
-}
+const OWN_WRITE = 'search: written as typed';
 
 export default function SearchPage() {
   const session = useReadySession();
@@ -91,9 +87,10 @@ export default function SearchPage() {
     setSeen({ key, address });
     // The page's own debounced write must not rewrite the field under the caret. It is
     // known by the navigation itself, a replacement: Back to the entry it wrote is not one.
-    if (navigation !== NavigationType.Replace || !isOwnWrite(entry)) {
+    if (navigation !== NavigationType.Replace || entry !== OWN_WRITE) {
       setDraft(formatTypedQuery(state));
-      if (address !== seen.address) {
+      // Back leads to another entry of the history, even one with the same address.
+      if (address !== seen.address || navigation === NavigationType.Pop) {
         setCursor(0);
         setReader(null);
       }
