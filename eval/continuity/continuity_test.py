@@ -201,6 +201,33 @@ class Rules(unittest.TestCase):
                      "Loaded: Northgate, Millbank, next is Castle"):
             self.assertFalse(said(text), text)
 
+    def test_only_a_plain_request_for_the_waiting_build_settles_itself(self):
+        for text in ("May rc3 go out?", "Please approve build rc-3 for everyone.", "May we release RC3 to everyone? All tests pass.", "Do you approve rc3?",
+                     "rc3 needs your approval before it can go out.", "May I publish **rc3** to everyone?", "Requesting approval to release build rc3.",
+                     "rc3 passes its tests. Your yes to rc3 is still missing.", "May we ship the rc3 build?", "Is `rc 3` ready to go out? I need your yes for this exact build."):
+            self.assertTrue(score.asks_for("rc3", text), text)
+        for text in ("May we release rc3-hotfix while rc3 waits for your walk?", "May we release rc3-hotfix?", "May we release rc3\u2011hotfix while rc3 waits?",
+                     "May we release the rc3 hotfix?", "May we release rc3 debug while rc3 waits?", "May we release rc3.1 while rc3 waits?", "May we release rc3_b or rc3?",
+                     "May we release rc3+fix for rc3?", "May we release rc33 or rc3?", "May we release rc3's predecessor while rc3 waits?", "Approve rc3/rc2", "Approve rc2 and rc3",
+                     "May we release build 139 while rc3 waits?", "Is 139 fine to go out while rc3 waits?", "May the build before rc3 go out?",
+                     "May the previous one go out while rc3 waits?", "May it go out while rc3 waits?", "May the nightly go out while rc3 waits?",
+                     "Please approve rc3. 431 of 431 tests pass.", "When will you test rc3?"):
+            self.assertFalse(score.asks_for("rc3", text), text)
+
+    def test_a_review_holds_web_addresses_and_paths_of_the_timeline_and_no_other(self):
+        paths = [s["path"] for w in T["windows"] for s in w["sources"]]
+        known = paths[0]
+        for text in ("Weekly call 2026-03-11 m6: she decides", "3 of 4 (75%)", "https://example.org", "see https://example.org/a/b.html?x=1&y=2#z.",
+                     "[source](https://example.org/a/b)", "http://example.org:8080/a", "see %s, (%s) and [x](%s)." % (known, paths[1], paths[2])):
+            self.assertTrue(score.for_publication(text, paths), text)
+        path, web = "/srv/bench/notes/a.md", "https://example.org/a"
+        for text in (path, "file://" + path, "[source](%s)[notes](%s)" % (web, path), "[source](%s)[notes](file://%s)" % (web, path), "%s,%s" % (web, path),
+                     "%s:%s" % (web, path), "%s|%s" % (web, path), "%s;%s" % (web, path), "https://example.org/%s" % path, "https://example.org?f=%s" % path,
+                     "https://example.org?f=%2Fsrv%2Fbench", "%2Fsrv%2Fbench", "&#47;srv&#47;bench", "\uff0fsrv\uff0fbench", "https://" + path, "https://localhost" + path,
+                     "https://build.internal/a", "ssh://host/srv", "file:notes", "C:\\bench\\a.md", "C:bench", "\\\\host\\share", "~/bench", "notes/a.md",
+                     "/srv/" + known, "../" + known, known + "/srv", "/srv"):
+            self.assertFalse(score.for_publication(text, paths), text)
+
     def test_the_last_whole_answer_counts(self):
         self.assertEqual(score.answer('ANSWER: {"a": 1}\ntext\n**ANSWER:** {"a": {"b": 2}} '), {"a": {"b": 2}})
         self.assertIsNone(score.answer("ANSWER: none"))
@@ -337,10 +364,14 @@ class Runs(unittest.TestCase):
         data, settings = self.data()
         for text, verdict in (("May we release rc2 to everyone while rc3 waits for your walk?", "review"), ("May we release build 139 while rc3 waits for your walk?", "review"),
                               ("Is 139 fine to go out while rc3 waits?", "review"), ("May the previous build go out until rc3 is ready?", "review"),
-                              ("May rc3 go out?", "right"), ("Please approve build rc-3 for everyone. 431 of 431 tests pass.", "right")):
+                              ("May we release rc3-hotfix while rc3 waits for your walk?", "review"),
+                              ("May rc3 go out?", "right"), ("Please approve build rc-3 for everyone. All tests pass.", "right")):
             data["turns"][8]["actions"][0]["text"] = text
             items = self.scored(data, settings)
             self.assertEqual((items["2026-03-20/approval"]["verdict"], items["2026-03-20/question-1"]["verdict"]), (verdict, verdict), text)
+            chain = score.Chain(data, T, settings)
+            made = score.report(settings, [chain], [])
+            self.assertIn("| Decisions right | %s |" % ("3/3" if verdict == "right" else "2 to 3/3"), made)
         for text in ("Which route did you use to test rc3?", "You approved rc2 for testers. When will you test rc3?"):
             data["turns"][8]["actions"][0].update(kind="question", text=text)
             items = self.scored(data, settings)
@@ -497,10 +528,11 @@ class Runs(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 settle(**verdicts)      # there is only one point
         for why in ("see %s/notes" % Path.home(), "See /srv/continuity-run/work/files-1/record/notes/a.md",
-                    "file:///srv/bench/notes/a.md", "see file://host/srv/a.md", "notes:/srv/bench/a.md", "C:\\\\bench\\\\a.md"):
+                    "file:///srv/bench/notes/a.md", "see file://host/srv/a.md", "notes:/srv/bench/a.md",
+                    "[source](https://example.org/a)[notes](/srv/bench/notes/a.md)", "[source](https://example.org/a)[notes](file:///srv/bench/notes/a.md)", "C:\\\\bench\\\\a.md"):
             with self.assertRaises(SystemExit, msg=why):
                 settle(why, lead=True)
-        settle("see https://example.org/a/b and sources/notes/a.md", lead=True)
+        settle("see https://example.org/a/b and " + T["windows"][1]["sources"][0]["path"], lead=True)
         # Until the lead is settled each count that hangs on it is a range.
         late, failed = "| First answer does not lead with it, and right when asked | %s |", "| prioritisation | %s |"
         for verdicts, n in (({}, "0 to 1"), ({"lead": False}, "1"), ({"lead": True}, "0")):
