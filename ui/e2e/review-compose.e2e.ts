@@ -91,7 +91,9 @@ function watchSessions(page: Page): Sessions {
 async function expectWriteSession(server: UiServer, seen: Sessions, route: string, attempts = 1) {
   const id = seen.writes[0]?.session ?? '';
   expect(id, 'the write was sent in a write session').toMatch(/^[0-9a-f]{32}$/);
-  expect(seen.writes).toEqual(Array.from({ length: attempts }, () => ({ route, session: id })));
+  expect(seen.writes, 'the attempts the page sent, all in one session').toEqual(
+    Array.from({ length: attempts }, () => ({ route, session: id })),
+  );
   await expect
     .poll(() => seen.opened, { message: 'the session the page opened (POST /api/session/new)' })
     .toContain(id);
@@ -153,7 +155,7 @@ function expectHumanLine(
     // A note made by the write: the session looked it up, found nothing, and read nothing.
     expect(entry?.served.notes ?? [], 'the write session served no note').toEqual([]);
   } else {
-    // A redraft in the same session records both versions, in first-served order.
+    // A stale correction reads both versions in one session, in first-served order.
     const versions = wrote.stale ? [wrote.stale, before] : [before];
     const checksums = versions.map(
       (lines) => `sha256:${createHash('sha256').update(lines.join('\n')).digest('hex')}`,
@@ -359,6 +361,7 @@ test.describe('human writes from the browser', () => {
       const [response, next] = await Promise.all([refused, refreshed, append.click()]);
       expect(response.status()).toBe(409);
       expect(await response.json()).toMatchObject({ error: { code: 'stale_checksum' } });
+      expect(next.request().headers()['exograph-session']).toBe(sessions.writes[0]?.session);
       expect(await next.json()).toMatchObject({
         expected_checksum: `sha256:${createHash('sha256').update(before.join('\n')).digest('hex')}`,
       });
