@@ -30,8 +30,8 @@ MAX_LINES = 200    # observation lines read for one answer
 MAX_SAME = 50      # notes of one name
 MAX_PROBES = 8    # searches for other spellings of the words, before all is searched for in every one
 MAX_QUERY = 4096   # bytes of a query that the server takes
-RETRY_WAITS = (0.5, 1, 2, 4)   # the index follows a write within about 5 seconds
-SETTLE = 7   # seconds; the server looks for edited files 5 at most after it finished what it did last
+RETRY_WAITS = (0.5, 1, 2, 4)   # the original's index follows a write within about 5 seconds
+SETTLE = 7   # seconds; the original server looks for edited files 5 at most after it finished what it did last
 
 STATES = {
     "current": "One recorded line that was stated, or endorsed by a human, holds.",
@@ -702,6 +702,7 @@ class Reader:
                         and any((loc["vault"], at) in by_id for _, at, _, _ in links_of(row))):
                     self.whole(loc)   # the server says if it is an observation, and what it points at
             # A pointer can mean another line than its links say, or none, by the notes as they are now.
+            # This finds only what the notes that were read show (README, Limits).
             for line in list(self.lines.values()):
                 vault, ends = line.obs["loc"]["vault"], line.replaces + line.contradicts + line.endorses
                 for pointer in line.obs["pointers"]:
@@ -1294,10 +1295,11 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
     two calls do not fit together, all is asked again after each of `waits` seconds; then `Moved` is
     raised, or the error that it has as `why`.
 
-    The server reads the notes as they are, and knows titles, words and links as it last
-    indexed them. Right after an edit the two can differ, both times alike. So `settle` seconds
-    pass between the two: if indexing takes less, an edit made before the question is in the
-    index for the second. The tools do not say whether it is.
+    The original server (src/) reads the notes as they are, and knows titles, words and links as it
+    last indexed them. Until an edit is indexed the two differ, both times alike, and the answer can
+    be old or wrong. So `settle` seconds pass between the two: if indexing takes less, an edit made
+    before the question is in the index for the second. The tools do not say whether it is. The
+    rewrite (rattle/rust/) answers each call from one snapshot of the files and does not need that.
     """
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", on):
         raise ValueError("on must be a day, YYYY-MM-DD: %r" % on)

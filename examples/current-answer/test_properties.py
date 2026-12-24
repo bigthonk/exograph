@@ -310,11 +310,12 @@ def ask(lines, query="apple", again=()):
 
 
 class Linked(Model):
-    """The Rust server just after an edit, for the pointers `[[name#^id]]` of a line that replaces, objects
+    """The original server just after an edit, for the pointers `[[name#^id]]` of a line that replaces, objects
     or endorses. It has the names, the words, the links and what replaces a line from its last look at the
     files (`before`), with the places and checksums of then, and the lines as they are now: with the `late`
     ones, without the `gone` ones, and under the titles that `now` has. By these lines it says whether a
-    pointer is resolved (Resolver::resolve_line() in src/vault/index.rs)."""
+    pointer is resolved (Resolver::resolve_line() in src/vault/index.rs). The tests with it show what the
+    client notices in the seconds until the next look, and not that it notices everything: README, Limits."""
     def __init__(self, lines, titles, now=None, late=(), gone=()):
         self.titles, self.now = titles, {}
         super().__init__([copy.copy(line) for line in lines])
@@ -702,8 +703,8 @@ class Properties(unittest.TestCase):
 
     NOTHING_SURE = "unknown", "incomplete", set()
 
-    def test_the_same_line_just_written_to_a_note_that_a_pointer_can_mean_is_not_passed_over(self):
-        """The Rust server finds the new copy for the pointer while its links still name the old one. A
+    def test_the_same_line_just_written_to_a_note_that_was_read_makes_a_pointer_unsure(self):
+        """The original server finds the new copy for the pointer while its links still name the old one. A
         `read` can take the name, by a title in another case, and a line can point by one name alone."""
         for category, start in (("endorsed", "2026-12-02"), ("supersedes", "2026-12-20")):
             held = Line("fact", "ferry nine", "inferred" if category == "endorsed" else "stated", "ai", "2026-12-01", None, [], note="dir/n.md")
@@ -721,7 +722,7 @@ class Properties(unittest.TestCase):
                     self.assertEqual(after, self.NOTHING_SURE)
                     self.assertEqual(indexed, ("current", None, {new.key}) if len(names) == 1 else ("disputed", "no_replacement", {held.key, new.key}))
 
-    def test_a_pointer_that_an_edited_title_gives_or_takes_away_is_not_passed_over(self):
+    def test_an_edited_title_that_was_read_makes_a_pointer_unsure(self):
         """The edited note is read whole. In the same edit a line is taken away that disputed the answer."""
         nine = Line("fact", "apple nine", "inferred", "ai", "2026-12-01", None, [], note="dir/n.md")
         ten = Line("fact", "fig ten", "inferred", "ai", "2026-12-01", None, [], note="o.md")
@@ -767,7 +768,7 @@ class Properties(unittest.TestCase):
                     if beside != "a.md":   # a `read` takes the title of a.md for the path of n.md, so it is unsure for that
                         self.assertEqual(self.around_an_edit("pear ferry", lines, titles)[0], ("current", None, {held.key}))
 
-    def test_a_line_that_also_points_elsewhere_by_a_title_too_new_for_the_server_is_not_passed_over(self):
+    def test_a_further_pointer_by_a_title_too_new_for_the_server_is_unsure_if_that_was_read(self):
         """At a line that was read and is no match. A change or an objection ties the two lines. An
         endorsement does so only if the client goes on from it to all that it points at."""
         guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
@@ -1210,7 +1211,7 @@ class Properties(unittest.TestCase):
             self.assertEqual((answer["state"], answer["reason"]), (state, reason))
             self.assertEqual(ca.current_answer(Named([nine, ten]), "\u10d0", ON, waits=(), settle=0)["state"], "current")
 
-    def test_a_replacement_by_a_title_too_new_for_the_server_is_not_passed_over(self):
+    def test_a_replacement_by_a_title_too_new_for_the_server_counts_if_it_was_read(self):
         """The line that names it is read, and its pointer is not resolved. Nor is one that means
         another note, or a note there never was, and those do not matter. Neither build leaves the
         path `n` unresolved: that is assumed, to test that the client counts it whatever the reason."""
@@ -1231,7 +1232,7 @@ class Properties(unittest.TestCase):
                         return {**super().observation(at, line), **({"pointers": [pointer]} if line is noon else {})}
                 self.assertEqual(ca.current_answer(Behind([nine, noon, prose]), "apple ferry", ON, waits=(), settle=0)["state"], state)
 
-    def test_an_endorsement_by_a_title_too_new_for_the_server_is_not_passed_over(self):
+    def test_an_endorsement_by_a_title_too_new_for_the_server_counts_if_it_was_read(self):
         """Of two lines, and only the pointer at the first is resolved. Its note is not read whole. That the
         other is unresolved by the title `New` is an assumption, as no build answers: the client counts it
         whatever the reason."""
@@ -1250,7 +1251,7 @@ class Properties(unittest.TestCase):
                     return made
             self.assertEqual(ca.current_answer(Behind([nine, guess, both]), "apple", ON, waits=(), settle=0)["state"], state)
 
-    def test_an_endorsement_that_only_another_project_leads_to_is_not_passed_over(self):
+    def test_an_endorsement_that_only_another_project_leads_to_counts_if_it_was_read(self):
         """Its pointer at `n` is unresolved by assumption, as no build answers: the client counts it
         whatever the reason."""
         nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
@@ -1330,6 +1331,15 @@ class Properties(unittest.TestCase):
             for lines in ([here, plain], [here, there, plain]):
                 answer = ca.current_answer(Behind(lines), "apple", ON, project="n.md", waits=(), settle=0)
                 self.assertEqual(answer["state"], state, row)
+
+    def test_an_answer_that_was_never_right_until_an_edit_is_indexed(self):
+        """The limit that the README names, on the original server only. The edit gives o.md the title `n`, which
+        takes the endorsement away, and removes the line that disputed the answer. The client never reads o.md."""
+        nine = Line("fact", "apple nine", "inferred", "ai", "2026-12-01", None, [], note="dir/n.md")
+        gone = Line("fact", "apple twelve", "stated", "ai", "2026-12-01", None, [], note="o.md")
+        seal = pointing(Line("endorsed", "apple check", "stated", "human", "2026-12-02", None, [], note="m.md"), "n", nine)
+        self.assertEqual(self.around_an_edit("apple", [nine, gone, seal], {"dir/n.md": "North", "m.md": "Review", "o.md": "N"}, {"o.md": "n"}, gone=[gone]),
+                         [("disputed", "no_replacement", {nine.key, gone.key}), ("current", None, {nine.key}), self.NOTHING_SURE])
 
     def test_an_edit_not_yet_indexed_can_be_missed(self):
         """A limit that the README names, for no tool says that the links are older than the text.

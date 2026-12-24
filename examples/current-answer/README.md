@@ -74,11 +74,11 @@ The client calls `search`, `read` and `links` as they are. It never writes.
    it all a second time: another writer can change a note between two calls, so an answer is
    given only if both times agree. If not, ask again, then stop with an error. This covers one
    change while the question is asked, not every series of them (see Limits).
-7. Leave 7 seconds between the two times. The server looks for edited files again after 5 at most,
-   once it has finished what it is doing, and until then it knows the old words, titles and links
-   of an edited note. So an edit made
-   before the question is normally in the index for the second time. If no note was changed
-   just now, `--settle 0` saves the wait.
+7. Leave 7 seconds between the two times. The original server looks for edited files again after 5
+   at most, once it has finished what it is doing, and until then it knows the old words, titles
+   and links of an edited note. So an edit made before the question is normally in the index for
+   the second time. If no note was changed just now, or the server is the rewrite (see Limits),
+   `--settle 0` saves the wait.
 
 A dated search alone is not enough. It finds nothing for `support rota`, because the
 replacement uses other words. For `dogs office` it still gives a replaced line, because
@@ -97,26 +97,39 @@ that line carries its own later `@effective` end date.
   new line answers it.
 - It answers from the notes the server has indexed. `exograph status` counts those it skipped,
   such as notes that are too large, and a line in one of them is not seen.
-- A line in a note with a backslash in its file name is not seen. The Rust build passes over it in
-  a search without saying so, and the other build counts the note as skipped. The Rust build also
-  trims a name, so that a path that starts with a space is another one to it. It then finds the note
-  only if no other has the trimmed path and its title is that name, in any case. If not, a question
-  for which the client has to read the note ends with an error or is `unknown`. `--project` takes a name with a backslash for a title, and refuses
-  an empty one and one with space around it. `--vault` refuses an empty name and one with `*`.
-- **An edit that is indexed late can be missed.** The tools do not say whether an edit is
-  indexed yet, so the client cannot check that. It works each answer out twice, 7 seconds
-  apart, and answers only if both agree. An edit that takes longer than that to index can
-  still be missed. The answer is then the one from before the edit, or one that mixes the new
-  text with the old titles and links and was never right. With `--settle 0` that holds for any
-  edit just made. This limit is accepted: the tools stay as they are.
+- There are two servers: the original in `src/`, and the rewrite in `rattle/rust/`. A line in a
+  note with a backslash in its file name is not seen. The original passes over it in a search
+  without saying so, and the rewrite counts the note as skipped. The original also trims a name,
+  so that a path that starts with a space is another one to it. It then finds the note only if no
+  other has the trimmed path and its title is that name, in any case. If not, a question for which
+  the client has to read the note ends with an error or is `unknown`. `--project` takes a name
+  with a backslash for a title, and refuses an empty one and one with space around it. `--vault`
+  refuses an empty name and one with `*`.
+- **On the original server, an answer can be old or wrong until an edit is indexed.** It reads the
+  text of a note as it is now, and knows titles, words and links as it last indexed them. It looks
+  for edited files at least every 5 seconds, or as soon as it has finished what it is doing if
+  that takes longer. From an edit until that look is done, the client can take a pointer for
+  another line than it means, or miss a line. It can then give the answer from before the edit, or
+  one that was never right: a line as `current` that was replaced, disputed or never confirmed. It
+  notices many such cases, such as a new title in a note that it reads, and not all. No tool says
+  whether an edit is indexed. So the client works each answer out twice, 7 seconds apart, and
+  answers only if both agree. That covers an edit made before the question if it is indexed within
+  those 7 seconds, and does not if indexing takes longer or with `--settle 0`. Once the edit is
+  indexed, a new question is answered from the notes as they are. This limit is accepted, because
+  the original is frozen and will be retired.
+- **The rewrite does not have that limit.** It looks at the files for every call and answers it
+  from one snapshot of them, so the text, titles and links in it always fit together. An edit made
+  before the question is in the answer. One made during it is noticed or comes too late for it, as
+  step 6 says.
 - The search finds a line only if it holds at least one of the words itself: one that matches only
   by its note's title is not found. Such a line still counts through its links with a line that is
   found: it can replace or contradict that one.
-- The search finds a word inside a longer one only in a note that also has a word beginning
-  with it: `apple` finds `pineapple` only beside an `apple`, or in the Rust build an `ápple`. When it searches
-  with `mode: "regex"` (step 1) it finds every one in a line. For titles this limit stays: a question
-  can be `unknown` because one has a word inside a longer one. So a new line with the word, even an inference,
-  can bring to light a stated line that had it only inside a longer word, and with it an answer.
+- The search finds a word inside a longer one only in a note that also has a word beginning with
+  it: `apple` finds `pineapple` only beside an `apple`, or on the original an `ápple`. When it
+  searches with `mode: "regex"` (step 1) it finds every one in a line. For titles this limit
+  stays: a question can be `unknown` because one has a word inside a longer one. So a new line
+  with the word, even an inference, can bring to light a stated line that had it only inside a
+  longer word, and with it an answer.
 - A question of several words can be `unknown` if a note's title has one of them in a spelling
   that the index keeps apart. So is every question with a character newer than this Python's Unicode
   tables, or one that got another case in Unicode 16 or 17, which the server may not know.
@@ -155,14 +168,14 @@ that line carries its own later `@effective` end date.
   even as an example in a code fence, if the client reads it on the way.
 - If a line that the client reads has a pointer that the server did not resolve, at a line that
   bears on the answer and by a name that this line's note has, the answer is `unknown`, unless the
-  client read another note that has the name in a way that goes first, such as its path. The
-  title can be too new for the index. So it is if a line points at one line by two names and `read`
-  does not take one of them, such as `./n` or the file name alone of a note in a directory: it cannot
-  be told that no other line is meant. And so it is if, by the notes as the client read them, a pointer
-  finds another line than its links say, or none: a title was edited, or the same line was written to
-  another note, and that is not indexed yet. A pointer by any other name is no evidence. A line with
-  such a pointer that the client does not come to read, because it holds none of your words and
-  no link leads to it, changes nothing.
+  client read another note that has the name in a way that goes first, such as its path. The title
+  can be too new for the index. So it is if a line points at one line by two names and `read` does
+  not take one of them, such as `./n` or the file name alone of a note in a directory: it cannot
+  be told that no other line is meant. And so it is if, by the notes as the client read them, a
+  pointer finds another line than its links say, or none: a title was edited, or the same line was
+  written to another note, and the original has not indexed that yet. A pointer by any other name
+  is no evidence. A line with such a pointer that the client does not come to read, because it
+  holds none of your words and no link leads to it, changes nothing.
 - A line whose own dates end before they start, or on the same day, never held. If it bears on
   the answer, that is `unknown`. So is a line replaced on its first day if the client cannot
   tell whether it gives that end itself (see above).
