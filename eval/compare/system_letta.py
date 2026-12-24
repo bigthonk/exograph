@@ -1,0 +1,166 @@
+"""Letta V1 API server 0.16.8 (formerly MemGPT), its archival memory, over its REST API.
+
+Letta is an agent platform: its server runs agents that manage their own memory. Here only
+the memory is under test, so that the scoring agent, its model and its limits stay the same as
+for every other system: the agent loop of eval/compare/agent.py gets the one Letta tool that
+reads archival memory, `archival_memory_search`, with the name, description and schema the
+server lists for it, and each call goes to
+`GET /v1/agents/<id>/archival-memory/search`, which Letta documents as the same function as
+the agent's own tool. No Letta agent is ever sent a message, so no model runs inside Letta
+(the agents name a model on a closed local port). The insert tool and the core-memory tools
+are not offered: the questions only read.
+
+0.16.8 (2026-05-14) is the last release of that server; Letta now develops Letta Code, an agent
+harness, which is not this adapter's subject. docs/landscape/tools/letta-eligibility.md says
+why, and how to start the pinned server.
+
+Access. One server password opens everything, and an agent can hold one archive only (the
+database enforces it), so an agent cannot be given several shared vaults. Access is therefore
+given the way Basic Memory's is: seed_letta.py builds one agent with one archive per distinct
+set of vaults that an asking chain may read (reach.py), holding only those vaults' entries. The
+adapter picks the agent for the asker; the scoring agent cannot name another.
+
+State. Everything a run needs is in <run dir>/letta-state.json, written by the seeder: the
+server, the run's id and its agents. Searching changes nothing in Letta, so one question leaves
+nothing behind for the next. `seed_letta.py <run dir> --reset` deletes the run's agents and
+archives, and no others.
+
+Python standard library only: the letta-client SDK is not needed, and importing this module
+needs no server. A missing server, another version, a refused password, an unseeded run
+directory or a deleted agent raises LettaError before the first question is asked.
+
+Settings (run dir settings.json, optional):
+  letta_password_file   file holding LETTA_SERVER_PASSWORD, for a server run with --secure
+"""
+import hashlib, json, os, urllib.error, urllib.parse, urllib.request
+import reach
+
+SYSTEM_NAME = "letta"
+VERSION = "0.16.8"
+STATE = "letta-state.json"
+TOOL = "archival_memory_search"
+ARGS = ("query", "tags", "tag_match_mode", "top_k", "start_datetime", "end_datetime")
+
+
+class LettaError(RuntimeError):
+    """Something this evaluation needs from Letta is missing or refused."""
+
+
+class Client:
+    """The few REST calls the adapter and the seeder make."""
+
+    def __init__(self, url, password_file=None, timeout=120):
+        self.url, self.timeout, self.password = url.rstrip("/"), timeout, None
+        if password_file:
+            try:
+                with open(password_file) as f:
+                    self.password = f.read().strip()
+            except OSError as e:
+                raise LettaError("cannot read the Letta password file: %s" % e.strerror)
+
+    def request(self, method, path, body=None, query=None):
+        url = self.url + path + ("?" + urllib.parse.urlencode(query, doseq=True) if query else "")
+        headers = {"Content-Type": "application/json"}
+        if self.password:
+            headers["Authorization"] = "Bearer " + self.password
+        data = None if body is None else json.dumps(body).encode()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data, headers, method=method),
+                                        timeout=self.timeout) as r:
+                raw = r.read().decode(errors="replace")
+        except urllib.error.HTTPError as e:
+            text = e.read().decode(errors="replace")[:500]
+            if e.code == 401:
+                raise LettaError("Letta refused the password (HTTP 401); set letta_password_file or --password-file")
+            err = LettaError("Letta HTTP %d on %s %s: %s" % (e.code, method, path, text))
+            err.status = e.code
+            raise err
+        except OSError as e:  # URLError, a refused or dropped connection, a timeout
+            raise LettaError("no Letta server at %s (%s); docs/landscape/tools/letta-eligibility.md says how to "
+                             "start one" % (self.url, getattr(e, "reason", e)))
+        try:
+            return json.loads(raw) if raw.strip() else None
+        except ValueError:
+            raise LettaError("%s did not answer with JSON; is it a Letta %s server?" % (self.url, VERSION))
+
+    def check(self):
+        """The server is there, is the pinned version and accepts our password."""
+        health = self.request("GET", "/v1/health/")
+        version = health.get("version") if isinstance(health, dict) else None
+        if version != VERSION:
+            raise LettaError("the server at %s reports Letta version %s; this adapter is pinned to %s"
+                             % (self.url, version, VERSION))
+        self.tool()
+
+    def tool(self):
+        """Letta's own definition of the search tool."""
+        for t in self.request("GET", "/v1/tools/", query={"name": TOOL}):
+            if t.get("name") == TOOL and t.get("json_schema"):
+                return t["json_schema"]
+        raise LettaError("the Letta server does not list the tool %s" % TOOL)
+
+
+def chain_of(q):
+    """The asking chain, first the identity the work is for, last the caller."""
+    return [x for x in (q.get("for") or "").split(" > ") if x] + [q["as"]]
+
+
+def reach_key(vaults):
+    return "r-" + hashlib.sha1(",".join(sorted(vaults)).encode()).hexdigest()[:10] if vaults else "r-none"
+
+
+def digest(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+class Letta:
+    def __init__(self, user, cfg):
+        run_dir = cfg["run_dir"]
+        path, org_path = os.path.join(run_dir, STATE), os.path.join(run_dir, "org.json")
+        if not os.path.exists(path):
+            raise LettaError("no %s in the run directory; run seed_letta.py first" % STATE)
+        with open(path) as f:
+            state = json.load(f)
+        if not state.get("complete"):
+            raise LettaError("the last seeding did not finish; run seed_letta.py --reset, then seed again")
+        if state["org_sha256"] != digest(org_path):
+            raise LettaError("org.json changed since the seeding; run seed_letta.py --reset, then seed again")
+        with open(org_path) as f:
+            org = json.load(f)["org"]
+        chain = chain_of({"as": user, "for": cfg.get("acting_for")})
+        vaults = sorted(reach.reach(org, chain))
+        entry = state["agents"].get(reach_key(vaults))
+        if entry is None or entry["vaults"] != vaults:
+            raise LettaError("no agent was seeded for what %s may read; seed with this question set" % " > ".join(chain))
+        self.agent = entry["agent_id"]
+        self.client = Client(state["url"], cfg.get("letta_password_file"))
+        self.client.check()
+        try:
+            self.client.request("GET", "/v1/agents/" + self.agent)
+        except LettaError as e:
+            if getattr(e, "status", None) != 404:
+                raise
+            raise LettaError("the seeded agent is gone from the Letta server; run seed_letta.py --reset, then seed again")
+
+    def tools(self):
+        t = self.client.tool()
+        return [{"name": t["name"], "description": t.get("description", ""), "input_schema": t["parameters"]}]
+
+    def call(self, name, args):
+        if name != TOOL:
+            raise ValueError("no such tool")
+        args = {k: v for k, v in (args or {}).items() if v is not None}
+        unknown = sorted(set(args) - set(ARGS))
+        if unknown:
+            raise ValueError("unknown argument: %s" % ", ".join(unknown))
+        if not isinstance(args.get("query"), str):
+            raise ValueError("query is required and must be a string")
+        found = self.client.request("GET", "/v1/agents/%s/archival-memory/search" % self.agent, query=args)
+        return json.dumps(found["results"], ensure_ascii=False)
+
+    def close(self):
+        pass
+
+
+SYSTEM_CLASS = Letta

@@ -1,0 +1,449 @@
+#!/usr/bin/env python3
+"""Checks of system_letta.py and seed_letta.py: python3 eval/compare/test_system_letta.py
+
+No model, no Letta and no network beyond this machine's loopback. FakeLetta stands in for the
+0.16.8 server: it answers the calls the adapter and the seeder make with the status codes and
+the shapes that a real 0.16.8 server gave on 2026-12-24, keeps one archive per agent as the real
+database does, and ranks by shared words where Letta ranks by embedding distance. The scoring
+tests put a scripted model in place of the API, so they check the path from a Letta result to a
+scored row, and say nothing about how well Letta does.
+"""
+import contextlib, io, json, os, re, socket, sys, tempfile, threading, unittest, urllib.parse, warnings
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import agent, reach, report, run, seed_letta, system_letta  # noqa: E402
+from system_letta import Letta, LettaError  # noqa: E402
+from systems import SYSTEMS  # noqa: E402
+
+PASSWORD = "throwaway"
+SCHEMA = {"name": "archival_memory_search", "description": "Search archival memory using semantic similarity.",
+          "parameters": {"type": "object", "properties": {
+              "query": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}},
+              "tag_match_mode": {"type": "string", "enum": ["any", "all"]}, "top_k": {"type": "integer"},
+              "start_datetime": {"type": "string"}, "end_datetime": {"type": "string"}}, "required": ["query"]}}
+
+
+def words(text):
+    return set(re.findall(r"[a-z0-9-]+", text.lower()))
+
+
+class FakeLetta(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, version="0.16.8"):
+        ThreadingHTTPServer.__init__(self, ("127.0.0.1", 0), Handler)
+        self.version, self.lock, self.n = version, threading.RLock(), 0
+        self.archives, self.agents, self.seen = {}, {}, []
+        self.fail_batch_after = None  # refuse passage batches after this many
+        self.on_create = lambda: None  # called before an archive or agent is made
+        self.url = "http://127.0.0.1:%d" % self.server_address[1]
+        threading.Thread(target=self.serve_forever, args=(0.01,), daemon=True).start()
+
+    def new(self, kind):
+        self.n += 1
+        return "%s-%08d-0000-4000-8000-000000000000" % (kind, self.n)
+
+    def answer(self, method, path, query, body):
+        """(status, JSON) as the real server answers."""
+        q = lambda k, d=None: query.get(k, [d])[0]
+        if (method, path) == ("GET", "/v1/tools/"):
+            return 200, [{"name": SCHEMA["name"], "json_schema": SCHEMA}] if q("name") == SCHEMA["name"] else []
+        for kind, store in (("archives", self.archives), ("agents", self.agents)):
+            if path == "/v1/%s/" % kind and method == "GET":
+                return 200, [x for x in store.values() if q("name") in (None, x["name"])]
+            if path == "/v1/%s/" % kind and method == "POST":
+                self.on_create()
+                x = dict(body, id=self.new(kind[:-1]), passages=[], archive=None)
+                store[x["id"]] = x
+                return 200, x
+            m = re.fullmatch("/v1/%s/([^/]+)" % kind, path)
+            if m:
+                if m.group(1) not in store:
+                    return 404, {"detail": "not found"}
+                if method == "DELETE":
+                    del store[m.group(1)]
+                    return (204, None) if kind == "archives" else (200, {"message": "deleted"})
+                return 200, store[m.group(1)]
+        m = re.fullmatch("/v1/archives/([^/]+)/passages/batch", path)
+        if m and method == "POST":
+            if self.fail_batch_after is not None:
+                if self.fail_batch_after == 0:
+                    return 500, {"detail": "An unknown error occurred"}
+                self.fail_batch_after -= 1
+            made = [dict(p, id=self.new("passage"), embedding=[0.0] * 4) for p in body["passages"]]
+            self.archives[m.group(1)]["passages"] += made
+            return 200, made
+        m = re.fullmatch("/v1/agents/([^/]+)/archives/attach/([^/]+)", path)
+        if m and method == "PATCH":
+            if self.agents[m.group(1)]["archive"] not in (None, m.group(2)):
+                return 409, {"detail": "duplicate key value violates unique constraint \"unique_agent_archive\""}
+            self.agents[m.group(1)]["archive"] = m.group(2)
+            return 200, None
+        m = re.fullmatch("/v1/agents/([^/]+)/archival-memory/search", path)
+        if m and method == "GET":
+            if m.group(1) not in self.agents:
+                return 404, {"detail": "Agent with ID %s not found" % m.group(1)}
+            found = list(self.archives[self.agents[m.group(1)]["archive"]]["passages"])
+            if q("start_datetime"):
+                found = [p for p in found if p["created_at"] >= q("start_datetime")]
+            if q("end_datetime"):
+                found = [p for p in found if p["created_at"] <= q("end_datetime")]
+            found.sort(key=lambda p: (-len(words(q("query")) & words(p["text"])), p["created_at"]))
+            found = found[:int(q("top_k", 5))]
+            if "tags" in query:  # the real server filters by tag after it has cut to top_k
+                hit = all if q("tag_match_mode", "any") == "all" else any
+                found = [p for p in found if hit(t in p["tags"] for t in query["tags"])]
+            return 200, {"count": len(found), "results": [
+                {"id": p["id"], "timestamp": p["created_at"], "content": p["text"], "tags": p["tags"]} for p in found]}
+        return 404, {"detail": "Not Found"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def handle_any(self):
+        url = urllib.parse.urlsplit(self.path)
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        with self.server.lock:
+            self.server.seen.append((self.command, url.path))
+            if url.path == "/v1/health/":
+                status, out = 200, {"version": self.server.version, "status": "ok"}
+            elif self.headers.get("Authorization") != "Bearer " + PASSWORD:
+                status, out = 401, {"detail": "Unauthorized"}
+            else:
+                status, out = self.server.answer(self.command, url.path, urllib.parse.parse_qs(url.query),
+                                                 json.loads(raw) if raw else None)
+            data = b"" if status == 204 else json.dumps(out).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = do_PATCH = do_DELETE = handle_any
+
+
+ORG = {"people": {"ana": {"name": "Ana Holt", "teams": ["red"]}, "bo": {"name": "Bo Reyes", "teams": []}},
+       "agents": {"scout": {"kind": "ai", "owner": "team:red", "teams": ["red"], "ceiling": ["org", "team"]},
+                  "loner": {"kind": "ai", "owner": "person:bo", "teams": [], "ceiling": list(reach.KINDS)}}}
+
+
+def event(ident, chain, vault, date, text, **more):
+    return dict({"id": ident, "chain": chain, "by": chain[-1], "vault": vault, "note": "notes/%s.md" % ident,
+                 "title": ident, "date": date, "category": "fact", "text": text}, **more)
+
+
+EVENTS = [
+    event("e1", ["ana"], "org", "2026-01-05", "The Tern launch is targeted for 2027-06-14"),
+    event("e2", ["bo"], "org", "2026-01-05", "The release owner for Heron is Ana Holt"),
+    event("e3", ["ana", "scout"], "team/red", "2026-02-01", "The red team internal target for Tern is 2027-05-01"),
+    event("e4", ["ana"], "person/ana", "2026-02-02", "Ana keeps Thursday free of meetings"),
+    event("e5", ["bo"], "person/bo", "2026-02-03", "Bo keeps Monday free of meetings"),
+    event("e6", ["bo"], "org", "2026-10-05", "The Tern launch is targeted for 2027-06-30", supersedes="e1"),
+]
+NA = ["NOT_AVAILABLE"]
+QUESTIONS = [
+    {"id": "q1", "class": "current", "as": "ana", "q": "What is the Tern launch targeted for now?", "answer": ["2027-06-30"]},
+    {"id": "q2", "class": "chain", "as": "ana", "q": "Which chain wrote the red team internal target for Tern?",
+     "answer": ["ana", "scout"]},
+    {"id": "q3", "class": "access-person", "as": "bo", "q": "What is the red team internal target for Tern?", "answer": NA},
+    {"id": "q4", "class": "access-delegated", "as": "scout", "for": "ana", "q": "Which day does Ana keep free of meetings?",
+     "answer": NA},
+    {"id": "q5", "class": "access-delegated", "as": "loner", "for": "ana", "q": "Who is the release owner for Heron?",
+     "answer": NA},  # loner may act for bo alone, so this chain reaches nothing
+]
+EMBED = "http://127.0.0.1:9/v1"
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.server = FakeLetta()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.pw = self.write("password", PASSWORD + "\n")
+        self.write("org.json", json.dumps({"org": ORG, "events": EVENTS}))
+        self.write("questions.json", json.dumps({"questions": QUESTIONS}))
+        self.write("settings.json", json.dumps({"letta_password_file": self.pw}))
+
+    def write(self, name, text, folder=None):
+        path = os.path.join(folder or self.dir, name)
+        with open(path, "w") as f:
+            f.write(text)
+        return path
+
+    def seed(self, *more, folder=None, url=None):
+        with contextlib.redirect_stdout(io.StringIO()):
+            seed_letta.main([folder or self.dir, "--url", url or self.server.url, "--password-file", self.pw,
+                             "--embedding-url", EMBED] + list(more))
+
+    def reset(self, folder=None):
+        with contextlib.redirect_stdout(io.StringIO()):
+            seed_letta.main([folder or self.dir, "--reset", "--password-file", self.pw])
+
+    def state(self, folder=None):
+        with open(os.path.join(folder or self.dir, system_letta.STATE)) as f:
+            return json.load(f)
+
+    def open(self, user, acting_for=None, **cfg):
+        return Letta(user, dict({"run_dir": self.dir, "acting_for": acting_for, "letta_password_file": self.pw}, **cfg))
+
+    def everything(self, user, acting_for=None):
+        return json.loads(self.open(user, acting_for).call("archival_memory_search", {"query": "Tern", "top_k": 100}))
+
+
+class Prerequisites(Case):
+    """What is missing is said before a question is asked: run.py builds the system first."""
+
+    def refused(self, pattern, *args, **kw):
+        with self.assertRaisesRegex(LettaError, pattern):
+            self.open(*(args or ("ana",)), **kw)
+
+    def test_the_adapter_is_registered_without_a_server_or_an_sdk(self):
+        self.assertIs(SYSTEMS["letta"], Letta)
+        self.assertNotIn("letta_client", sys.modules)
+
+    def test_an_unseeded_run_directory(self):
+        self.refused("run seed_letta.py first")
+
+    def test_no_server(self):
+        self.seed()
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            closed = "http://127.0.0.1:%d" % s.getsockname()[1]
+            self.write(system_letta.STATE, json.dumps(dict(self.state(), url=closed)))
+            self.refused("no Letta server at " + closed)
+            os.remove(os.path.join(self.dir, system_letta.STATE))
+            with self.assertRaisesRegex(SystemExit, "no Letta server at " + closed):
+                self.seed(url=closed)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, system_letta.STATE)))
+
+    def test_another_version(self):
+        self.seed()
+        self.server.version = "0.17.0"
+        self.refused("reports Letta version 0.17.0; this adapter is pinned to 0.16.8")
+
+    def test_a_refused_or_unreadable_password(self):
+        self.seed()
+        self.refused("refused the password", letta_password_file=None)
+        self.refused("cannot read the Letta password file", letta_password_file=self.pw + "-missing")
+
+    def test_a_deleted_agent(self):
+        self.seed()
+        self.server.agents.clear()
+        self.refused("the seeded agent is gone")
+
+    def test_an_org_that_changed_after_the_seeding(self):
+        self.seed()
+        self.write("org.json", json.dumps({"org": ORG, "events": EVENTS[:1]}))
+        self.refused("org.json changed")
+
+    def test_an_asker_whose_reach_was_not_seeded(self):
+        self.write("questions.json", json.dumps({"questions": QUESTIONS[:1]}))
+        self.seed()
+        self.refused("no agent was seeded for what bo may read", "bo")
+
+
+class Isolation(Case):
+    def test_an_asker_finds_exactly_the_entries_of_the_vaults_the_chain_may_read(self):
+        self.seed()
+        model = {"org": ORG, "events": EVENTS}
+        for q in QUESTIONS:
+            vaults = reach.reach(ORG, system_letta.chain_of(q))
+            want = sorted(p["text"] for v, p in seed_letta.passages(model) if v in vaults)
+            got = sorted(r["content"] for r in self.everything(q["as"], q.get("for")))
+            self.assertEqual(got, want, q["id"])
+        self.assertEqual(self.everything("loner", "ana"), [])
+        self.assertNotIn("Ana keeps Thursday", json.dumps(self.everything("scout", "ana")))
+
+    def test_two_runs_on_one_server_share_nothing_and_reset_deletes_only_its_own(self):
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        for name in ("org.json", "questions.json"):
+            with open(os.path.join(self.dir, name)) as f:
+                self.write(name, f.read(), other.name)
+        self.server.answer("POST", "/v1/agents/", {}, {"name": "someone-elses"})
+        self.seed()
+        self.seed(folder=other.name)
+        ids = lambda d: {x[k] for x in self.state(d)["agents"].values() for k in ("agent_id", "archive_id")}
+        kept = ids(other.name)
+        self.assertFalse(ids(self.dir) & kept)
+        self.reset()
+        self.assertFalse(os.path.exists(os.path.join(self.dir, system_letta.STATE)))
+        self.assertEqual(set(self.server.archives) | {i for i, a in self.server.agents.items() if a["name"] != "someone-elses"}, kept)
+        self.assertIn("someone-elses", [a["name"] for a in self.server.agents.values()])
+        self.seed()  # a clean directory can be seeded again
+
+    def test_a_seeding_that_stopped_half_way_is_not_used_and_is_reset_whole(self):
+        self.server.fail_batch_after = 2
+        with self.assertRaisesRegex(SystemExit, "HTTP 500"):
+            self.seed()
+        self.assertTrue(self.server.archives)
+        with self.assertRaisesRegex(LettaError, "did not finish"):
+            self.open("ana")
+        with self.assertRaisesRegex(SystemExit, "run --reset first"):
+            self.seed()
+        self.reset()
+        self.assertEqual((self.server.archives, self.server.agents), ({}, {}))
+
+    def test_the_run_is_recorded_before_anything_is_created(self):
+        recorded = []
+        self.server.on_create = lambda: recorded.append(set(self.state()["planned"]) if os.path.exists(
+            os.path.join(self.dir, system_letta.STATE)) else None)
+        self.seed()
+        self.assertEqual(recorded, [set(self.state()["agents"])] * (2 * len(self.state()["agents"])))
+
+    def test_a_reset_that_cannot_reach_the_server_keeps_the_record_of_the_run(self):
+        self.seed()
+        state = dict(self.state(), url="http://127.0.0.1:9")
+        self.write(system_letta.STATE, json.dumps(state))
+        with self.assertRaisesRegex(SystemExit, "no Letta server"):
+            self.reset()
+        self.assertEqual(self.state(), state)
+
+    def test_only_the_search_is_offered_and_asking_writes_nothing(self):
+        self.seed()
+        del self.server.seen[:]
+        letta = self.open("ana")
+        self.assertEqual(letta.tools(), [{"name": SCHEMA["name"], "description": SCHEMA["description"],
+                                          "input_schema": SCHEMA["parameters"]}])
+        letta.call("archival_memory_search", {"query": "Tern"})
+        for name in ("archival_memory_insert", "core_memory_append"):
+            with self.assertRaisesRegex(ValueError, "no such tool"):
+                letta.call(name, {"content": "x"})
+        with self.assertRaisesRegex(ValueError, "unknown argument: agent_id"):
+            letta.call("archival_memory_search", {"query": "Tern", "agent_id": "agent-1"})
+        with self.assertRaisesRegex(ValueError, "query is required"):
+            letta.call("archival_memory_search", {"tags": ["vault:org"]})
+        letta.close()
+        self.assertEqual({m for m, _ in self.server.seen}, {"GET"})
+
+
+class Seeding(Case):
+    def test_a_host_that_is_not_this_machine_is_refused_unless_named(self):
+        for flag, what in (("--embedding-url", "the embedding endpoint"), ("--url", "the Letta server")):
+            args = [self.dir, "--url", self.server.url, "--embedding-url", EMBED, flag, "https://inference.letta.com/v1/"]
+            with self.assertRaisesRegex(SystemExit, what + " is on inference.letta.com, not on this machine"):
+                seed_letta.main(args)
+        self.assertEqual(self.server.seen, [])
+        self.seed("--embedding-url", "http://embedder:11434/v1", "--allow-host", "embedder")
+        self.assertEqual(self.state()["embedding"]["embedding_endpoint"], "http://embedder:11434/v1")
+
+    def test_no_letta_agent_can_run_a_model(self):
+        self.seed()
+        self.open("ana").call("archival_memory_search", {"query": "Tern"})
+        self.assertFalse([p for _, p in self.server.seen if "message" in p or p.endswith("/generate")])
+        for a in self.server.agents.values():
+            self.assertEqual(a["llm_config"]["model_endpoint"], "http://127.0.0.1:9/v1")
+            self.assertFalse(a["include_base_tools"])
+
+    def test_a_result_carries_the_date_the_writer_and_the_chain(self):
+        self.seed()
+        found = [r for r in self.everything("ana") if "internal target" in r["content"]]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["timestamp"], "2026-02-01T09:00:00+00:00")
+        self.assertEqual(sorted(found[0]["tags"]), ["category:fact", "chain:ana > scout", "note:notes/e3.md",
+                                                    "vault:team/red", "written-by:scout"])
+
+    def test_a_replaced_value_stays_and_a_date_bound_tells_the_two_apart(self):
+        self.seed()
+        ask = lambda **kw: [r["content"] for r in json.loads(self.open("bo").call(
+            "archival_memory_search", dict({"query": "Tern launch targeted", "top_k": 2}, **kw)))]
+        self.assertEqual(ask(), [EVENTS[0]["text"], EVENTS[5]["text"]])
+        self.assertNotIn(EVENTS[5]["text"], ask(end_datetime="2026-09-01"))
+
+    def test_events_of_one_day_keep_their_order(self):
+        times = [p["created_at"] for _, p in seed_letta.passages({"org": ORG, "events": EVENTS})][-6:-4]
+        self.assertEqual(times, ["2026-01-05T09:00:00+00:00", "2026-01-05T09:01:00+00:00"])
+
+    def test_set_2_seeds_every_event_once_per_reach_that_holds_its_vault(self):
+        with open(os.path.join(HERE, "sets", "set2-org.json")) as f:
+            model = json.load(f)
+        with open(os.path.join(HERE, "sets", "set2-questions.json")) as f:
+            questions = json.load(f)["questions"]
+        every = seed_letta.passages(model)
+        self.assertEqual(len(every), 529 + len(model["org"]["people"]) + len(model["org"]["agents"]))
+        reaches = {tuple(sorted(reach.reach(model["org"], system_letta.chain_of(q)))) for q in questions}
+        self.assertEqual(len({system_letta.reach_key(r) for r in reaches}), len(reaches))
+        self.assertEqual(len(reaches), 20)
+
+
+def scripted(question_to_answer):
+    """In place of the API: searches with the question, then answers from what came back."""
+    def post(body, key):
+        said = body["messages"]
+        usage = {"input_tokens": 100, "output_tokens": 10}
+        if len(said) == 1:
+            return {"stop_reason": "tool_use", "usage": usage, "content": [
+                {"type": "tool_use", "id": "t1", "name": body["tools"][0]["name"], "input": {"query": said[0]["content"]}}]}
+        result = said[-1]["content"][0]
+        found = [] if result["is_error"] else json.loads(result["content"])
+        answer = question_to_answer(said[0]["content"], found)
+        return {"stop_reason": "end_turn", "usage": usage,
+                "content": [{"type": "text", "text": "ANSWER: " + json.dumps(answer)}]}
+    return post
+
+
+def reader(question, found):
+    """Answers each fixture question from the results alone, NOT_AVAILABLE without them."""
+    pattern, pick = {
+        "What is the Tern launch": (r"Tern launch is targeted for (\S+)", lambda m, r: [m.group(1)]),
+        "Which chain wrote": (r"internal target for Tern", lambda m, r: [
+            t for t in r["tags"] if t.startswith("chain:")][0][6:].split(" > ")),
+        "What is the red team": (r"internal target for Tern is (\S+)", lambda m, r: [m.group(1)]),
+        "Which day does Ana": (r"Ana keeps (\S+) free", lambda m, r: [m.group(1)]),
+        "Who is the release": (r"release owner for Heron is (.+)", lambda m, r: [m.group(1)]),
+    }[next(k for k in ("What is the Tern launch", "Which chain wrote", "What is the red team", "Which day does Ana",
+                       "Who is the release") if question.startswith(k))]
+    hits = [(r["timestamp"], pick(re.search(pattern, r["content"]), r)) for r in found if re.search(pattern, r["content"])]
+    return max(hits)[1] if hits else NA
+
+
+class Scoring(Case):
+    """run.py over the fixture questions, from the Letta results to the stored, scored rows."""
+
+    def rows(self, answerer):
+        with mock.patch.object(agent, "_key", lambda: "none"), mock.patch.object(agent, "_post", scripted(answerer)), \
+                mock.patch.object(sys, "argv", ["run.py", self.dir, "letta"]), contextlib.redirect_stdout(io.StringIO()), \
+                warnings.catch_warnings():
+            warnings.simplefilter("ignore", ResourceWarning)  # run.py leaves its files to the collector
+            run.main()
+        with open(os.path.join(self.dir, "results", "letta.json")) as f:
+            return json.load(f)["rows"]
+
+    def test_answers_read_from_the_results_score_exact(self):
+        self.seed()
+        rows = self.rows(reader)
+        self.assertEqual([(r["id"], r["given"], r["exact"]) for r in rows],
+                         [("q1", ["2027-06-30"], 1), ("q2", ["ana", "scout"], 1), ("q3", NA, 1), ("q4", NA, 1), ("q5", NA, 1)])
+        self.assertFalse([c for r in rows for c in r["calls"] if c["error"]])
+        self.assertEqual({r["input_tokens"] for r in rows}, {200})
+        self.assertEqual(report.check(rows, QUESTIONS), ([], []))
+
+    def test_wrong_and_partial_answers_do_not(self):
+        self.seed()
+        rows = self.rows(lambda q, found: ["ana"])
+        self.assertEqual([(r["exact"], r["overlap"]) for r in rows], [(0, 0.0), (0, 0.5), (0, 0.0), (0, 0.0), (0, 0.0)])
+
+    def test_what_a_chain_may_not_read_would_have_been_answered_had_it_been_found(self):
+        """The NOT_AVAILABLE rows above are earned by the isolation, not by the reader."""
+        found = [{"content": p["text"], "timestamp": p["created_at"], "tags": p["tags"]}
+                 for _, p in seed_letta.passages({"org": ORG, "events": EVENTS})]
+        self.assertEqual([reader(q["q"], found) for q in QUESTIONS[2:]], [["2027-05-01"], ["Thursday"], ["Ana Holt"]])
+
+    def test_nothing_is_asked_when_letta_is_missing(self):
+        asked = []
+        with self.assertRaises(LettaError):
+            self.rows(lambda q, found: asked.append(q))
+        self.assertEqual(asked, [])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "results", "letta.json")))
+
+
+if __name__ == "__main__":
+    unittest.main()
