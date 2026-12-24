@@ -78,6 +78,8 @@ class Answers(unittest.TestCase):
                     quote = rows[receipt["line"] - 1]
                     self.assertEqual(receipt["quote"], quote)
                     self.assertEqual(receipt["checksum"], checksum(path))
+                    line = hashlib.sha256(quote.strip().removeprefix("- ").encode()).hexdigest()[:12]   # contract 4.4
+                    self.assertEqual(receipt["id"], "%s:%s#^%s" % (receipt["vault"], receipt["note"], line))
                     self.assertEqual([(x["line"], x["quote"]) for x in [receipt] + receipt["copies"]],
                                      [(n, row) for n, row in enumerate(rows, 1) if row.strip() == quote.strip()])
                     stamp = re.search(r"^- \[(\w+)\].* #(\w+)(?: \(by:(\w+) .*)?$", quote)

@@ -142,6 +142,7 @@ def said(obs):
             [(a["anchor"], a["drift"]) for a in obs["anchors"]])
 
 
+NOWAY = 9   # after every way to find a note by a name
 SPACE = "".join(c for c in map(chr, range(0x3001)) if c.isspace() and c not in "\x1c\x1d\x1e\x1f")   # to the server
 # The pairs that Python's case mappings do not join, and the letters that got another case in
 # Unicode 16 or 17, which this Python or the server may not know yet.
@@ -419,6 +420,7 @@ class Reader:
         self.known_as = {}
         self.words_in_titles = {}
         self.full = False
+        self.followed = set()   # the lines that led on to all they point at
         self.vaults = None
         # What one reader learns of a note can bear on the answer of another `beside` it.
         for shared in ("checksums", "notes", "seen", "replaced_in_search", "told", "observed", "texts", "written_titles", "asked",
@@ -694,24 +696,19 @@ class Reader:
                 if (re.match(MARKER + r"\[", row) and key_of({**loc, "line_id": line_id(row)}) not in known
                         and any((loc["vault"], at) in by_id for _, at, _, _ in links_of(row))):
                     self.whole(loc)   # the server says if it is an observation, and what it points at
-            # The same line can just have been written to another note, which a pointer then means instead
-            # while the links still name the first. Of a row of text the server has to say if it is a line.
-            holding = {}
-            for key, loc in [(key_of(o["loc"]), o["loc"]) for o in self.observed.values()] + [
-                    (key, dict(zip(("vault", "note"), name.split(":", 1)), checksum=self.checksums[name]))
-                    for (name, _), key in self.ids.items() if key not in known]:
-                holding.setdefault((loc["vault"], key.rpartition("^")[2]), {})[key] = loc
+            # A pointer can mean another line than its links say, or none, by the notes as they are now.
             for line in list(self.lines.values()):
-                linked = {key_of(x) for x in line.replaces + line.contradicts + line.endorses}
+                vault, ends = line.obs["loc"]["vault"], line.replaces + line.contradicts + line.endorses
                 for pointer in line.obs["pointers"]:
-                    if pointer["type"] == "endorses" and not pointer["resolved"]:
+                    if pointer["type"] == "endorses" and not pointer["resolved"] and line.key not in self.followed:
                         continue   # of a further line, by a new name, which does not bear on the others
-                    for key, loc in holding.get((line.obs["loc"]["vault"], pointer["line_id"]), {}).items():
-                        if key not in linked and self.may_mean(pointer["target"], loc):
-                            if key in known:
-                                self.full = True
-                            else:
-                                self.whole(loc)
+                    copies = {o["loc"]["note"]: o["loc"] for o in self.observed.values()
+                              if (o["loc"]["vault"], o["loc"]["line_id"]) == (vault, pointer["line_id"])}
+                    self.full |= self.misled(pointer, vault, [x for x in ends if x["line_id"] == pointer["line_id"]], copies)
+                    for name, key in {(name, key) for (name, _), key in self.ids.items() if key not in known}:
+                        loc = {"vault": vault, "note": name.removeprefix(vault + ":"), "checksum": self.checksums[name]}
+                        if key == key_of({**loc, "line_id": pointer["line_id"]}) and self.may_mean(pointer["target"], loc):
+                            self.whole(loc)   # of a row of text the server says if it is a line
             # A row of text with the id of a line that replaces another can be a copy of it that no list
             # has yet, or stand in a code fence. Its note is read whole: the server says which.
             replacing, written = {key: at for _, _, by in self.replaced for key, at in by}, self.known_places()
@@ -812,18 +809,49 @@ class Reader:
                 note_of(x) for x in ([body["loc"]] if ok else body["error"].get("candidates", []))}
         return self.known_as[vault, name]
 
+    def title_is_read(self, loc):
+        return note_of(loc) in self.written_titles or bool(self.notes.get(note_of(loc)))
+
+    def ways(self, loc, name, ask=True):
+        """How a pointer finds this note by `name`, as a number, the lower the sooner: by its path, title or
+        file name, and then by these without a heading at the end of `name`. NOWAY if it does not. Twice:
+        as it can be at best and is at least, which differ if the title is not settled. Without `ask`, a
+        title that was not read counts for none."""
+        target = name.strip(SPACE).removeprefix("./").removeprefix("/")
+        before = target.split("#")[0].strip(SPACE) if "#" in target else ""   # a link can go on to a heading
+        path = loc["note"].removesuffix(".md")
+        title = self.written_title(loc) if ask or self.title_is_read(loc) else ""
+        least = min((4 * at + way for at, one in enumerate(filter(None, (target, before)))
+                     for way, x in enumerate((loc["note"], path, title, path.rsplit("/", 1)[-1])) if x == one), default=NOWAY)
+        return min(least, 2) if title is None else least, least
+
+    def misled(self, pointer, vault, ends, copies):
+        """Whether the pointer may mean none of `ends`, the lines it is linked with that have its id, by the
+        notes as they were read: `copies` have such a line, by note. The server takes the notes it finds
+        the soonest way, and of these the first that has the line (Resolver::resolve_line())."""
+        name, linked = pointer["target"], {x["note"] for x in ends}
+        others = [(*self.ways({"vault": vault, "note": note, "checksum": checksum}, name, note in copies), note)
+                  for (at, _, note), checksum in [(x.partition(":"), c) for x, c in self.checksums.items()]
+                  if at == vault and note not in linked]
+        others = [(best, least, note) for best, least, note in others if best != NOWAY]
+        if not pointer["resolved"]:   # a copy may be meant if no other note is surely found sooner
+            return any(note in copies and not any(least < best for _, least, _ in others) for best, _, note in others)
+        for end in ends:
+            if not others and not self.title_is_read(end):
+                return False
+            best, least = self.ways(end, name)
+            if best != NOWAY and all(least < way or least == way and (note not in copies or end["note"] < note)
+                                     for way, _, note in others):
+                return False
+        return True
+
     def has_name(self, loc, name):
         """Whether a link can mean this note by `name`: its path, title or file name. None if
         its title is not settled."""
-        target = name.strip(SPACE).removeprefix("./").removeprefix("/")
-        path = loc["note"].removesuffix(".md")
-        before = target.split("#")[0].strip(SPACE) if "#" in target else ""   # a link can go on to a heading
-        if {target, before or target} & {loc["note"], path, path.rsplit("/", 1)[-1]}:
+        if self.ways(loc, name, ask=False)[1] != NOWAY:
             return True   # whatever its title
-        title = self.written_title(loc)
-        if title in (target, before or target):
-            return True
-        return None if title is None else False
+        best, least = self.ways(loc, name)
+        return least != NOWAY or (None if best != NOWAY else False)
 
     def may_mean(self, name, loc):
         """Whether a pointer at a line of this note can mean it by `name`, as the note is now."""
@@ -1007,6 +1035,7 @@ class Answer:
             seen.add((line.key, back))
             out[line.key] = line
             if back:
+                self.reader.followed.add(line.key)
                 todo += [(x, True) for x in self.reader.read_all(
                     line.replaces + line.contradicts + line.endorses)]
             todo += [(x, x.started(self.on)) for x in self.reader.read_all(line.replaced_by + line.contradicted_by)]

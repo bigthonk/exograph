@@ -314,23 +314,39 @@ def ask(lines, query="apple", again=()):
 
 
 class Linked(Model):
-    """The Rust server's, with pointers from the text of a line. It resolves them by the notes as they are
-    now, where `late` lines were written after the last look at the files, and has the links from before
-    (Resolver::resolve_line() in src/vault/index.rs)."""
-    def __init__(self, lines, late=()):
-        super().__init__(lines, late)
+    """The Rust server just after an edit, for the pointers `[[name#^id]]` of a line that replaces, objects
+    or endorses. It has the titles and links from its last look at the files, and the lines as they are now:
+    with the `late` ones, without the `gone` ones, and under the titles that `now` has. By these lines it
+    says whether a pointer is resolved (Resolver::resolve_line() in src/vault/index.rs)."""
+    def __init__(self, lines, titles, now=None, late=(), gone=()):
+        self.titles, self.now = titles, {}
+        super().__init__([copy.copy(line) for line in lines])
+        for line in self.lines:   # the links
+            found = [self.meant(name, line_id) for name, line_id in self.pointers(line)]
+            line.targets = [x for at, x in enumerate(found) if x and x not in found[:at]]
+        self.now = now or {}
+        for note, rows in self.notes.items():
+            rows[:] = [line for line in rows if line not in gone] + [line for line in late if line.note == note]
+            self.checksums[note] = "sha256:" + hashlib.sha256("".join(self.rows(note)).encode()).hexdigest()
+
+    def head(self, note):
+        return ["# " + self.now.get(note, self.titles[note])]
 
     def meant(self, name, line_id):
+        """The line: of the notes found in the first way that finds any, the first that has it."""
         name = name.strip(WHITE).removeprefix("./").removeprefix("/")
         found = ([x for x in (name, name + ".md") if x in self.notes][:1] or [x for x in self.notes if self.titles[x] == name]
                  or [x for x in self.notes if x.rsplit("/", 1)[-1] == name + ".md"])
-        return any(line.id == line_id for note in found for line in self.notes[note])
+        return next((line for note in found for line in self.notes[note] if line.id == line_id), None)
+
+    @staticmethod
+    def pointers(line):
+        return re.findall(r"\[\[([^\[\]#]+)#\^([0-9a-f]{12})\]\]", line.text) if line.category in POINTS else []
 
     def observation(self, at, line):
-        points = POINTS.get(line.category)
         return {**super().observation(at, line), "pointers": [
-            {"type": points, "target": name, "line_id": line_id, "resolved": self.meant(name, line_id)}
-            for name, line_id in re.findall(r"\[\[([^\[\]#]+)#\^([0-9a-f]{12})\]\]", line.text) if points]}
+            {"type": POINTS[line.category], "target": name, "line_id": line_id, "resolved": bool(self.meant(name, line_id))}
+            for name, line_id in self.pointers(line)]}
 
 
 class Truth:
@@ -665,68 +681,124 @@ class Properties(unittest.TestCase):
             if category == "supersedes":
                 self.assertEqual(twice["state"], "current")   # what the plan is to replace holds until then
 
+    def around_an_edit(self, query, lines, titles, now=None, late=(), gone=()):
+        """The state, reason and current lines before an edit, right after it, and once it is indexed."""
+        out = []
+        for model in (Linked(lines, titles), Linked(lines, titles, now, late, gone),
+                      Linked([x for x in lines if x not in gone] + list(late), {**titles, **(now or {})})):
+            answer = ca.current_answer(model, query, ON, waits=(), settle=0)
+            out.append((answer["state"], answer["reason"], {x["id"] for x in answer["current"]}))
+        return out
+
+    NOTHING_SURE = "unknown", "incomplete", set()
+
     def test_the_same_line_just_written_to_a_note_that_a_pointer_can_mean_is_not_passed_over(self):
         """The Rust server finds the new copy for the pointer while its links still name the old one. A
         `read` can take the name, by a title in another case, and a line can point by one name alone."""
         for category, start in (("endorsed", "2026-12-02"), ("supersedes", "2026-12-20")):
-            for title, beside, names, states in (("North", "n.md", ("North", "./n"), ("unknown", "unknown", "disputed")),
-                                                 ("N", "a/n.md", ("dir/n", "n"), ("current", "unknown", "disputed")),
-                                                 ("N", "a/n.md", ("n",), ("current", "unknown", "current"))):
-                held = Line("fact", "ferry nine", "inferred" if category == "endorsed" else "stated", "ai", "2026-12-01", None, [], note="dir/n.md")
+            held = Line("fact", "ferry nine", "inferred" if category == "endorsed" else "stated", "ai", "2026-12-01", None, [], note="dir/n.md")
+            for title, beside, names in (("North", "n.md", ("North", "./n")), ("N", "a/n.md", ("dir/n", "n")), ("N", "a/n.md", ("n",))):
                 said = Line("fact", "pear ferry", "stated", "ai", "2026-12-01", "2026-12-05", [], note=beside)   # its note is read whole
-                copy_of = copy.copy(held)
-                copy_of.note = beside
-                both = Line(category, "pear ferry", "stated", "human", start, None, [held], note="m.md")
-                both = with_text(both, both.text.replace("[[d#^%s]]" % held.id, " ".join("[[%s#^%s]]" % (name, held.id) for name in names)))
+                new = copy.copy(held)
+                new.note = beside
+                both = Line(category, "pear ferry", "stated", "human", start, None, [], note="m.md")
+                for name in names:
+                    both = pointing(both, name, held)
+                before, after, indexed = self.around_an_edit(
+                    "pear ferry", [said, held, both], {"dir/n.md": title, "m.md": "Review", beside: "South"}, late=[new])
+                with self.subTest(category=category, names=names):
+                    self.assertEqual(before, self.NOTHING_SURE if "./n" in names else ("current", None, {held.key}))
+                    self.assertEqual(after, self.NOTHING_SURE)
+                    self.assertEqual(indexed, ("current", None, {new.key}) if len(names) == 1 else ("disputed", "no_replacement", {held.key, new.key}))
 
-                class Late(Linked):
-                    titles = {"dir/n.md": title, "m.md": "Review", beside: "South"}
-                after = copy.copy(both)   # as the links name them once the copy is indexed
-                after.targets = [held, copy_of] if len(names) == 2 else [copy_of]
-                for model, state in zip((Late([said, held, both]), Late([said, held, both], [copy_of]), Late([said, held, copy_of, after])), states):
-                    answer = ca.current_answer(model, "pear ferry", ON, waits=(), settle=0)
-                    with self.subTest(category=category, names=names, state=state):
-                        self.assertEqual(answer["state"], state)
-                        self.assertEqual(answer["current"] == [], state == "unknown")
+    def test_a_pointer_that_an_edited_title_gives_or_takes_away_is_not_passed_over(self):
+        """The edited note is read whole. In the same edit a line is taken away that disputed the answer."""
+        nine = Line("fact", "apple nine", "inferred", "ai", "2026-12-01", None, [], note="dir/n.md")
+        ten = Line("fact", "fig ten", "inferred", "ai", "2026-12-01", None, [], note="o.md")
+        over = Line("fact", "apple eleven", "stated", "ai", "2026-12-01", "2026-12-05", [], note="o.md")
+        gone = Line("fact", "apple twelve", "stated", "ai", "2026-12-01", None, [], note="o.md")
+        for what, words, name, old, new, more, last in (
+                ("a second line of an endorsement that matches", "apple check", "North", "new", "New", True, ("disputed", "no_replacement", {nine.key, ten.key})),
+                ("one that its own objection leads back to", "fig check", "North", "new", "New", True, ("disputed", "no_replacement", {nine.key, ten.key})),
+                ("a title before a file name", "apple check", "n", "N", "n", False, ("unknown", "incomplete", set()))):
+            seal = pointing(Line("endorsed", words, "stated", "human", "2026-12-02", None, [], note="m.md"), name, nine)
+            if more:
+                seal = pointing(seal, "New", ten)
+            objection = pointing(Line("contradiction", "fig", "stated", "human", "2026-12-02", "2026-12-05", [], note="m.md"), "m", seal)
+            lines = [nine, ten, over, gone, seal] + [objection] * (words == "fig check")
+            before, after, indexed = self.around_an_edit("apple", lines, {"dir/n.md": "North", "m.md": "Review", "o.md": old}, {"o.md": new}, gone=[gone])
+            with self.subTest(what):
+                self.assertEqual(before, ("disputed", "no_replacement", {nine.key, gone.key}))
+                self.assertEqual(after, self.NOTHING_SURE)
+                self.assertEqual(indexed, last)
+
+    def misled(self, model, line, beside, followed=False):
+        """Whether the client takes a pointer of `line` for unsure when it has also read a note whole."""
+        reader = ca.Reader(model)
+        reader.line(model.loc(line))
+        reader.whole(model.loc(beside))
+        reader.followed.update([line.key] * followed)
+        reader.check_ends()
+        return reader.full
+
+    def test_a_note_that_a_pointer_finds_first_is_the_one_it_means(self):
+        """Another note with the same line has the name in a later way, or after it by its path."""
+        for category, start in (("endorsed", "2026-12-02"), ("supersedes", "2026-12-20")):
+            for note, title, beside, other in (("n.md", "North", "dir/n.md", "South"), ("n.md", "North", "a.md", "n"),
+                                               ("z.md", "n", "dir/n.md", "South"), ("a.md", "n", "dir/n.md", "n")):
+                held = Line("fact", "ferry nine", "inferred" if category == "endorsed" else "stated", "ai", "2026-12-01", None, [], note=note)
+                twin = copy.copy(held)
+                twin.note = beside
+                said = Line("fact", "pear ferry", "stated", "ai", "2026-12-01", "2026-12-05", [], note=beside)
+                seal = pointing(Line(category, "pear ferry", "stated", "human", start, None, [], note="m.md"), "n", held)
+                lines, titles = [held, twin, said, seal], {note: title, beside: other, "m.md": "Review"}
+                with self.subTest(category=category, note=note, beside=beside):
+                    self.assertFalse(self.misled(Linked(lines, titles), seal, twin))
+                    if beside != "a.md":   # a `read` takes the title of a.md for the path of n.md, so it is unsure for that
+                        self.assertEqual(self.around_an_edit("pear ferry", lines, titles)[0], ("current", None, {held.key}))
 
     def test_a_line_that_also_points_elsewhere_by_a_title_too_new_for_the_server_is_not_passed_over(self):
-        """At a line that was read and is no match. A change or an objection ties the two lines, and an
-        endorsement does not."""
-        for category, target, state in (("supersedes", "New", "unknown"), ("supersedes", "Newer", "current"),
-                                        ("contradiction", "New", "unknown"), ("contradiction", "Newer", "disputed"),
-                                        ("endorsed", "New", "current"), ("endorsed", "Newer", "current")):
-            guess = Line("fact", "apple", "inferred" if category == "endorsed" else "stated", "ai", "2026-12-01", None, [])
-            other = Line("fact", "fig", "inferred", "ai", "2026-12-01", None, [], note="o.md")
-            prose = Line("fact", "apple", "stated", "ai", "2026-12-01", "2026-12-05", [], note="o.md")   # so o.md is read whole
-            both = pointing(Line(category, "pear", "stated", "human", "2026-12-02", None, [guess], note="m.md"), target, other)
+        """At a line that was read and is no match. A change or an objection ties the two lines. An
+        endorsement does so only if the client goes on from it to all that it points at."""
+        guess = Line("fact", "apple", "inferred", "ai", "2026-12-01", None, [])
+        other = Line("fact", "fig", "inferred", "ai", "2026-12-01", None, [], note="o.md")
+        for category in POINTS:
+            for target in ("New", "Newer"):
+                both = pointing(pointing(Line(category, "pear", "stated", "human", "2026-12-02", None, [], note="m.md"), "n", guess), target, other)
+                model = Linked([guess, other, both], {"n.md": "n", "m.md": "m", "o.md": "o"}, {"o.md": "New"})
+                for followed in (False, True):
+                    with self.subTest(category=category, target=target, followed=followed):
+                        self.assertEqual(self.misled(model, both, other, followed), target == "New" and (followed or category != "endorsed"))
 
-            class Behind(Linked):
-                titles = {"n.md": "n", "m.md": "m", "o.md": "New"}
-
-                def meant(self, name, line_id):   # as it was indexed
-                    return name != "New" and super().meant(name, line_id)
-            with self.subTest(category=category, target=target):
-                self.assertEqual(ca.current_answer(Behind([guess, other, prose, both]), "apple", ON, waits=(), settle=0)["state"], state)
+    def test_a_pointer_by_a_name_that_only_the_index_still_has_is_unsure(self):
+        """And one that is not resolved means no line of a note that another hides: the path n.md."""
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
+        ten = Line("fact", "fig", "stated", "ai", "2026-12-01", None, [], note="dir/n.md")
+        for name, now, unsure in (("Old", {}, False), ("Old", {"dir/n.md": "New"}, True), ("n", {}, False), ("n", {"dir/n.md": "New"}, False)):
+            both = pointing(pointing(Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, [], note="m.md"), "n", nine), name, ten)
+            model = Linked([nine, ten, both], {"n.md": "North", "m.md": "m", "dir/n.md": "Old"}, now)
+            self.assertEqual(len(model.lines[2].targets), 2 if name == "Old" else 1)
+            with self.subTest(name=name, now=now):
+                self.assertEqual(self.misled(model, both, ten), unsure)
 
     def test_a_row_of_text_like_a_line_pointed_at_is_looked_up(self):
         """Only the first rows of m.md were read, for its title, and these have no observations. A row
         in a code fence is none, and only the server says so."""
-        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
-        twin = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [], note="m.md")
-        seal = Line("endorsed", "fig", "stated", "human", "2026-12-02", None, [nine], note="o.md")
-        for late, fenced, full in (([twin], False, True), ([twin], True, False), ([], False, False)):
-            for name in ("n", "same"):
-                class Late(Linked):
-                    titles = {"n.md": "same", "m.md": "same", "o.md": "o"}
+        nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [], note="z.md")
+        twin = copy.copy(nine)
+        twin.note = "m.md"
 
-                    def read(self, args):
-                        out = super().read(args)
-                        return {**out, "lines": []} if fenced and out["loc"]["note"] == "m.md" and "lines" in out else out
-                by = with_text(copy.copy(seal), seal.text.replace("[[n#", "[[%s#" % name))
-                model = Late([nine, by], late)
+        class Fenced(Linked):
+            def head(self, note):
+                return super().head(note) + ["```", twin.text, "```"] * (note == "m.md")
+        for made, late, full in ((Linked, [twin], True), (Fenced, [], False), (Linked, [], False)):
+            for name in ("z", "same"):
+                by = pointing(Line("endorsed", "fig", "stated", "human", "2026-12-02", None, [], note="o.md"), name, nine)
+                model = made([nine, by], {"z.md": "same", "m.md": "same", "o.md": "o"}, late=late)
                 reader = ca.Reader(model)
                 reader.line(model.loc(by))
-                reader.known("read", {"vault": "org", "note": "m.md", "max_lines": 100})
+                text = reader.known("read", {"vault": "org", "note": "m.md", "max_lines": 100})["text"]
+                self.assertEqual(twin.text in text, made is Fenced or late != [])
                 reader.check_ends()
                 self.assertEqual(reader.full, full and name == "same")
 
@@ -1067,7 +1139,8 @@ class Properties(unittest.TestCase):
 
     def test_a_replacement_by_a_title_too_new_for_the_server_is_not_passed_over(self):
         """The line that names it is read, and its pointer is not resolved. Nor is one that means
-        another note, or a note there never was, and those do not matter."""
+        another note, or a note there never was, and those do not matter. Neither build leaves the
+        path `n` unresolved: that is assumed, to test that the client counts it whatever the reason."""
         nine = Line("fact", "apple ferry", "stated", "ai", "2026-12-01", None, [])
         for note, words in (("n.md", "pear"), ("m.md", "apple")):   # seen in the whole note, and in a search hit
             for target, state in (("New", "unknown"), ("Newer", "current"), ("n", "unknown"), (" New\x85", "unknown"), ("New\x1c", "current")):
@@ -1103,6 +1176,8 @@ class Properties(unittest.TestCase):
             self.assertEqual(ca.current_answer(Behind([nine, guess, both]), "apple", ON, waits=(), settle=0)["state"], state)
 
     def test_an_endorsement_that_only_another_project_leads_to_is_not_passed_over(self):
+        """Its pointer at `n` is unresolved by assumption, as no build answers: the client counts it
+        whatever the reason."""
         nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
         guess = Line("reason", "apple pie", "inferred", "ai", "2026-12-01", None, [])
         ten = Line("fact", "apple ten", "stated", "ai", "2026-12-01", None, [], note="m.md")
@@ -1346,7 +1421,8 @@ class Properties(unittest.TestCase):
             self.assertEqual((cites, known), (before != "a", sure))
 
     def test_what_was_read_of_a_note_too_long_to_read_counts(self):
-        """In the answer of another project of the same name."""
+        """In the answer of another project of the same name. That the pointer at `same` is unresolved
+        is an assumption, as no build answers: the client counts it whatever the reason."""
         nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
         ten = Line("fact", "apple ten", "stated", "ai", "2026-12-01", None, [], note="m.md")
         typed = pointing(Line("supersedes", "pear", "stated", "ai", "2026-12-02", None, []), "same", ten)
@@ -1398,7 +1474,8 @@ class Properties(unittest.TestCase):
             ca.NOTE_LINES, ca.MAX_PAGES = size, pages
 
     def test_a_replacement_shown_without_its_details_counts(self):
-        """The title of m.md is read, and it holds no match. The server takes `same` for another note."""
+        """The title of m.md is read, and it holds no match. The server is assumed not to find the line
+        by `same`, which no build answers: the client counts it whatever the reason."""
         nine = Line("fact", "apple nine", "stated", "ai", "2026-12-01", None, [])
         for target, words, state in (("same", "", "unknown"), ("other", "", "current"), ("same", "`code` ", "unknown")):
             noon = with_text(Line("supersedes", "", "stated", "ai", "2026-12-02", None, [], note="m.md"),

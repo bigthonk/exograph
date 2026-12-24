@@ -87,7 +87,8 @@ that line carries its own later `@effective` end date.
 ## Limits
 
 - It does not understand text. Two matching lines that could both be true are reported as
-  `disputed`. Narrow the words, or name the project.
+  `disputed` if each was stated or endorsed, or is an inference that can dispute the other (step
+  4). Narrow the words, or name the project.
 - It finds a contradiction only when a line says `[contradiction]` and points at the other,
   or when both lines match your words. An inference of another category is listed as
   unconfirmed, even if it says something else than the answer.
@@ -157,9 +158,9 @@ that line carries its own later `@effective` end date.
   bears on the answer and by a name that this line's note has, the answer is `unknown`. The
   title can be too new for the index. So it is if a line points at one line by two names and `read`
   does not take one of them, such as `./n` or the file name alone of a note in a directory: it cannot
-  be told that no other line is meant. And so it is if the client also read the same line in another
-  note that the pointer can mean by its name: which of the two is meant can have changed with an
-  edit that is not indexed yet. A pointer by any other name is no evidence. A line with
+  be told that no other line is meant. And so it is if, by the notes as the client read them, a pointer
+  finds another line than its links say, or none: a title was edited, or the same line was written to
+  another note, and that is not indexed yet. A pointer by any other name is no evidence. A line with
   such a pointer that the client does not come to read, because it holds none of your words and
   no link leads to it, changes nothing.
 - A line whose own dates end before they start, or on the same day, never held. If it bears on
