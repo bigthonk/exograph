@@ -61,6 +61,11 @@ test('text can be read on its ground, for each pair of colours in the README', (
   }
 });
 
+test('the shared rules and the specimen use every step', () => {
+  const css = ['style.css', 'design/tests/specimen.css'].map(sheet => plain(read(sheet))).join('');
+  assert.deepEqual([...steps.keys()].filter(name => !css.includes(`var(${name})`)), []);
+});
+
 test('the README names the steps that each page uses', () => {
   const list = rows('Who uses what');
   assert.ok(list.length >= 2);
@@ -158,9 +163,9 @@ async function open(t, path, options = {}, prepare = () => {}) {
 // Text that cannot be read whole: hidden, past the sides of the screen or of its block, or cut
 // off by a box that does not show what overflows. The style sheet clips the body, so the page's
 // scroll width alone would not show it.
-const spills = page => page.evaluate(() => {
+const spills = (page, within = 'body') => page.evaluate(within => {
   const out = [];
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(document.querySelector(within), NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const element = walker.currentNode.parentElement;
     if (!walker.currentNode.data.trim() || element.closest('.skip')) continue;
@@ -172,16 +177,19 @@ const spills = page => page.evaluate(() => {
     let cut = !element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || !lines.length
       || lines.some(r => r.left < left - 1 || r.right > right + 1);
     for (let box = element; box !== document.body; box = box.parentElement) {
-      if (getComputedStyle(box).overflow === 'visible') continue;
-      const { top, bottom } = box.getBoundingClientRect();
-      cut ||= lines.some(r => r.top < top - 1 || r.bottom > bottom + 1);
+      const { overflowX, overflowY, clipPath } = getComputedStyle(box);
+      const shown = box.getBoundingClientRect();
+      if (overflowX !== 'visible') cut ||= lines.some(r => r.left < shown.left - 1 || r.right > shown.right + 1);
+      if (overflowY !== 'visible') cut ||= lines.some(r => r.top < shown.top - 1 || r.bottom > shown.bottom + 1);
+      // The homepage hides the head of its table of clients this way, for readers who listen.
+      if (clipPath !== 'none' && !box.matches('.sun thead')) cut = true;
     }
-    if (cut) {
+    if (cut && !element.closest('.sun thead')) {
       out.push(`${element.tagName}: ${walker.currentNode.data.trim().slice(0, 40)}`);
     }
   }
   return out;
-});
+}, within);
 
 for (const path of pages) {
   for (const colorScheme of themes) {
@@ -199,6 +207,10 @@ for (const path of pages) {
           assert.deepEqual(await spills(page), [], `at ${width}, text ${text}`);
         }
       }
+      // Larger again, because the link is taller then than any fixed distance.
+      await page.evaluate(() => { document.documentElement.style.fontSize = '300%'; });
+      const skip = await page.locator('.skip').boundingBox();
+      assert.ok(skip.y + skip.height <= 0, 'the skip link shows before it has the focus');
     });
 
     test(`${path} is accessible in the ${colorScheme} theme`, async t => {
@@ -229,7 +241,8 @@ for (const path of pages) {
           const [low, high] = [light(outlineColor), light(ground())].sort((x, y) => x - y);
           return {
             name: `${el.className} ${el.textContent.trim().slice(0, 40)}`,
-            width: outlineStyle === 'solid' ? parseFloat(outlineWidth) : 0,
+            // An opaque colour is rgb(); one that lets the ground through is rgba().
+            width: outlineStyle === 'solid' && outlineColor.startsWith('rgb(') ? parseFloat(outlineWidth) : 0,
             contrast: (high + 0.05) / (low + 0.05),
             inView: box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth,
           };
@@ -271,45 +284,68 @@ const copies = answer => page => page.addInitScript(answer => {
   } });
 }, answer);
 
-test('commands have one size on a phone, and hold their Copy button', async t => {
-  const page = await open(t, specimen, {}, copies('accept'));
-  const blocks = page.locator('#install pre');
-  assert.equal(await blocks.count(), 3);
-  const sizes = await page.locator('#install pre code').evaluateAll(all => all.map(el => getComputedStyle(el).fontSize));
-  assert.deepEqual(new Set(sizes), new Set(['15.04px']));
-  assert.ok((await blocks.allInnerTexts()).includes('exograph init'));
-  for (const [i, block] of (await blocks.all()).entries()) {
-    const row = page.locator('#install .copy').nth(i);
-    const [above, below] = [await block.boundingBox(), await row.boundingBox()];
-    assert.ok(Math.abs(above.y + above.height - below.y) < 1, 'a gap between the block and its row');
-    assert.deepEqual([above.x, above.width], [below.x, below.width]);
-    const ground = locator => locator.evaluate(el => getComputedStyle(el).backgroundColor);
-    assert.equal(await ground(row), await ground(block));
-    await row.getByRole('button').focus();
-    await page.keyboard.press('Enter');
-    await row.getByRole('status').filter({ hasText: /^Copied$/ }).waitFor();
-  }
-  assert.deepEqual(await page.evaluate(() => window.copied), await blocks.allInnerTexts());
-  assert.deepEqual(await spills(page), []);
-});
+// The specimen, and the page whose commands it stands for.
+for (const path of [specimen, 'index.html']) {
+  const commands = async (t, options, prepare) => {
+    const page = await open(t, path, options, prepare);
+    await page.locator('#install details').evaluateAll(all => all.forEach(el => { el.open = true; }));
+    const blocks = page.locator('#install pre');
+    assert.ok(await blocks.count() >= 3);
+    assert.ok((await blocks.allInnerTexts()).includes('exograph init'));
+    return { page, blocks: await blocks.all(), rows: page.locator('#install .copy') };
+  };
 
-test('a copy that fails says so, and the message can be read', async t => {
-  for (const width of [320, 1280]) {
-    const page = await open(t, specimen, { viewport: { width, height: 844 } }, copies('refuse'));
-    const row = page.locator('#install .copy').last();
-    await row.getByRole('button').click();
-    await row.getByText('Select the text to copy it').waitFor();
-    assert.deepEqual(await spills(page), []);
-    const { violations } = await new AxeBuilder({ page }).include('#install').analyze();
-    assert.deepEqual(violations.map(v => v.id), []);
-  }
-});
+  test(`${path}: commands have one size on a phone, in both themes and with the text at 200%`, async t => {
+    for (const colorScheme of themes) {
+      const { page } = await commands(t, { colorScheme });
+      for (const [text, wanted] of [['100%', '15.04px'], ['200%', '30.08px']]) {
+        await page.evaluate(size => { document.documentElement.style.fontSize = size; }, text);
+        const fonts = await page.locator('#install pre code').evaluateAll(all => all.map(el => getComputedStyle(el).fontSize));
+        assert.deepEqual(new Set(fonts), new Set([wanted]));
+        assert.deepEqual(await spills(page, '#install'), []);
+      }
+    }
+  });
 
-test('without JavaScript a command stands alone, with all its corners', async t => {
-  const page = await open(t, specimen, { javaScriptEnabled: false });
-  assert.equal(await page.locator('.copy').count(), 0);
-  for (const block of await page.locator('#install pre').all()) {
-    assert.ok(await block.isVisible());
-    assert.equal(await block.evaluate(el => getComputedStyle(el).borderRadius), '10px');
-  }
-});
+  test(`${path}: each command holds its Copy button`, async t => {
+    const { page, blocks, rows } = await commands(t, {}, copies('accept'));
+    assert.equal(await rows.count(), blocks.length);
+    const texts = [];
+    for (const [i, block] of blocks.entries()) {
+      const row = rows.nth(i);
+      const [above, below] = [await block.boundingBox(), await row.boundingBox()];
+      assert.ok(Math.abs(above.y + above.height - below.y) < 1, 'a gap between the block and its row');
+      assert.ok(Math.abs(above.x - below.x) < 1 && Math.abs(above.width - below.width) < 1, 'the row is as wide as its block');
+      const ground = locator => locator.evaluate(el => getComputedStyle(el).backgroundColor);
+      assert.equal(await ground(row), await ground(block));
+      await row.getByRole('button').focus();
+      await page.keyboard.press('Enter');
+      await row.getByRole('status').filter({ hasText: /^Copied$/ }).waitFor();
+      const ring = await row.getByRole('button').evaluate(el => getComputedStyle(el).outlineColor);
+      assert.notEqual(ring, await ground(row), 'the focus ring is as dark as the block');
+      texts.push(await block.evaluate(el => el.textContent.trim()));
+    }
+    assert.deepEqual(await page.evaluate(() => window.copied), texts);
+    assert.deepEqual(await spills(page, '#install'), []);
+  });
+
+  test(`${path}: a copy that fails says so, and the message can be read`, async t => {
+    for (const width of [320, 1280]) {
+      const { page, rows } = await commands(t, { viewport: { width, height: 844 } }, copies('refuse'));
+      for (const row of await rows.all()) await row.getByRole('button').click();
+      await rows.last().getByText('Select the text to copy it').waitFor();
+      assert.deepEqual(await spills(page, '#install'), []);
+      const { violations } = await new AxeBuilder({ page }).include('#install').analyze();
+      assert.deepEqual(violations.map(v => v.id), []);
+    }
+  });
+
+  test(`${path}: without JavaScript a command stands alone, with all its corners`, async t => {
+    const { blocks, rows } = await commands(t, { javaScriptEnabled: false });
+    assert.equal(await rows.count(), 0);
+    for (const block of blocks) {
+      assert.ok(await block.isVisible());
+      assert.equal(await block.evaluate(el => getComputedStyle(el).borderRadius), '10px');
+    }
+  });
+}

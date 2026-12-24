@@ -76,7 +76,7 @@ Each is in the specimen, with its CSS in `style.css` unless the table says other
 
 | Pattern | Markup | Focus, wrapping and no JavaScript |
 |---|---|---|
-| Navigation | `header > .band.top` with `.name` and `nav` | Links are 42 px high and wrap as whole links |
+| Navigation | `header > .band.top` with `.name` and `nav` | Links are at least 42 px high and wrap as whole links |
 | Link, button | `a`, `.button`, `.button.quiet` | The ring stands 3 px outside. Long names wrap |
 | Command | `pre > code`, one command each | See below |
 | Table | `caption`, `th scope`, and a rule under each row (`#lists` in `specimen.css`) | Words wrap, numbers do not |
@@ -86,7 +86,7 @@ Each is in the specimen, with its CSS in `style.css` unless the table says other
 one wraps inside its block. [`copy.js`](../copy.js) adds the Copy button on the homepage, and
 [#590](https://github.com/bigthonk/exograph/issues/590) owns it: do not write a second one. It puts a row
 `p.copy` with the button after the `pre`, and says "Copied" or "Select the text to copy it"
-in that row for four seconds. The rules at the end of `specimen.css` join the row to its block.
+in that row for four seconds. The rules for `.copy` in `style.css` join the row to its block.
 Without JavaScript there is no row, and the block stands alone with all its corners.
 
 ## Using a step
@@ -116,7 +116,7 @@ that its lines break less often. "It looks better on this page" is a reason to d
 | All | `0.92em` in `pre` (15.6 px) | `--text-code` (15 px) |
 | All | `4px` corners on a `mark` | `--radius-small` |
 | Homepage | `h1`, `h2`, `h3`, `.lead` | `--text-display`, `--text-section`, `--text-subheading`, `--text-lead`: the same size |
-| Homepage | `pre.big` at `1.5rem` | `--text-code`, not changed yet: #590 owns the section |
+| Homepage | `exograph init` at `1.5rem`, and Copy under each command | `--text-code`, and Copy inside the block |
 | Agents | `h1`, `h2`, `900px`, `14px` and `10px` corners | `--text-title`, `--text-heading`, `--width-page`, `--radius-large`, `--radius`: the same size |
 | Agents | `0.8rem` above a list item, `20px` and `16px` in a quotation | `--space-2`, `--space-4`, `--space-3` |
 | Engineering | `1rem`, `2rem` | `--space-3`, `--space-5`: the same size |

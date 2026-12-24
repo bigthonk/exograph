@@ -47,6 +47,10 @@
 .edges .tight { border-radius: var(--radius-small); }
 .edges .large { border-radius: var(--radius-large); }
 
+#lists {
+  max-width: var(--width-page);
+}
+
 /* The pattern for a table of a word and a number. */
 #lists :is(th, td) {
   padding-block: var(--space-2);
@@ -78,35 +82,4 @@
 .resources a {
   display: block;
   font-weight: 600;
-}
-
-/* The pattern for a command block that holds its Copy button. copy.js puts the row with the
-   button after the block; joined to it, the two read as one. Without the row, the block
-   keeps its corners. */
-pre.big {
-  display: block;
-  font-size: var(--text-code);
-}
-
-.sun pre:has(+ .copy) {
-  padding-bottom: 6px;
-  border-radius: var(--radius) var(--radius) 0 0;
-}
-
-.sun .copy {
-  max-width: none;
-  margin: 0;
-  padding: 0 18px 14px;
-  border-radius: 0 0 var(--radius) var(--radius);
-  background: var(--on-thread);
-  color: var(--paper);
-  font-size: var(--text-caption);
-}
-
-.sun .copy button {
-  border: 1px solid var(--paper);
-}
-
-.sun .copy :focus-visible {
-  outline-color: var(--paper);
 }
