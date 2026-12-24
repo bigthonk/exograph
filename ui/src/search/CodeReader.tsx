@@ -1,5 +1,6 @@
 // The code reader pane of the Search view (design spec 8.2 and 13.15).
 
+import type { Ref } from 'react';
 import { Link } from 'react-router';
 
 import type { Hit, Loc, ReadArgs } from '../api/generated';
@@ -12,10 +13,12 @@ import { LoadingState } from '../components/states';
 import { isCodeLoc, isCommitLoc } from './loc';
 
 export function CodeReader({
+  ref,
   hit,
   names,
   onClose,
 }: {
+  ref: Ref<HTMLElement>;
   hit: Hit;
   names: RepositoryNames;
   onClose: () => void;
@@ -27,6 +30,8 @@ export function CodeReader({
 
   return (
     <aside
+      ref={ref}
+      tabIndex={-1}
       id="code-reader"
       aria-label="Code reader"
       className="mt-6 rounded-lg border border-line bg-surface p-4 shadow-sm"

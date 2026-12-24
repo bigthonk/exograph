@@ -1,7 +1,7 @@
 // Faceted search (design spec 8.2 and 13.3). The field carries data-search-field so /
 // focuses it. Facets live in the URL. Up, Down and Enter move and open hits.
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Link,
   NavigationType,
@@ -52,7 +52,8 @@ export default function SearchPage() {
   const state = useMemo(() => parseSearchParams(params), [params]);
   const [draft, setDraft] = useState(() => formatTypedQuery(state));
   const [cursor, setCursor] = useState(0);
-  const [reader, setReader] = useState<Hit | null>(null);
+  const [reader, setReader] = useState<{ hit: Hit; opener: HTMLElement } | null>(null);
+  const pane = useRef<HTMLElement>(null);
   const address = params.toString();
   const { key, state: entry } = useLocation() as { key: string; state: unknown };
   const navigation = useNavigationType();
@@ -63,7 +64,10 @@ export default function SearchPage() {
   const search = useFacetedSearch(searching ? state : null);
   const hits = search.hits;
   const names = useNamesAmongAll(
-    useMemo(() => repositoriesIn(hits, search.result, reader), [hits, search.result, reader]),
+    useMemo(
+      () => repositoriesIn(hits, search.result, reader?.hit ?? null),
+      [hits, search.result, reader],
+    ),
     search.error !== undefined,
   );
   // A write made elsewhere while the results are open: the search is run again and the
@@ -122,18 +126,12 @@ export default function SearchPage() {
     };
   }, [draft, params, setParams, state]);
 
-  const openHit = (hit: Hit | undefined) => {
-    if (!hit) return;
-    if (isNoteLoc(hit.loc)) {
-      rememberNote({
-        vault: hit.loc.vault,
-        note: hit.loc.note,
-        title: hit.loc.note.split('/').pop()?.replace(/\.md$/i, '') ?? hit.loc.note,
-      });
-      return;
-    }
-    if (isReadableHit(hit)) setReader(hit);
-  };
+  // Move on each opening, even of the same hit, but never steal focus when a read finishes.
+  useLayoutEffect(() => {
+    if (!reader) return;
+    pane.current?.focus({ preventScroll: true });
+    pane.current?.scrollIntoView({ block: 'start' });
+  }, [reader]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -168,9 +166,9 @@ export default function SearchPage() {
           event.preventDefault();
           const link = document.getElementById(`${listId}-${String(focusedIndex)}`);
           link?.click();
-        } else if (!isNoteLoc(hit.loc)) {
+        } else if (isReadableHit(hit) && target instanceof HTMLElement) {
           event.preventDefault();
-          openHit(hit);
+          setReader({ hit, opener: target });
         }
       }
     };
@@ -299,7 +297,9 @@ export default function SearchPage() {
                 active={index === selected}
                 id={`${listId}-${String(index)}`}
                 names={names}
-                onOpenCode={setReader}
+                onOpenCode={(hit, opener) => {
+                  setReader({ hit, opener });
+                }}
                 onOpenNote={(opened) => {
                   if (!isNoteLoc(opened.loc)) return;
                   rememberNote({
@@ -331,11 +331,14 @@ export default function SearchPage() {
 
       {reader ? (
         <CodeReader
-          key={JSON.stringify(reader.loc)}
-          hit={reader}
+          key={JSON.stringify(reader.hit.loc)}
+          ref={pane}
+          hit={reader.hit}
           names={names}
           onClose={() => {
             setReader(null);
+            const opener = reader.opener.isConnected ? reader.opener : field.current;
+            opener?.focus();
           }}
         />
       ) : null}
