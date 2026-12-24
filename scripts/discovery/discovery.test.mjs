@@ -37,6 +37,13 @@ test("site/robots.txt and site/sitemap.xml match the pages of the site", () => {
   );
 });
 
+test("the demo and the stories name their folder as the address to keep", () => {
+  for (const path of ["demo/", "scenarios/"]) {
+    const wrong = metadata(readFileSync(join(SITE, path, "index.html"), "utf8"), path);
+    assert.deepEqual(wrong.filter((what) => what.startsWith("canonical")), [], path);
+  }
+});
+
 test("the sitemap lists each published page once, by its folder", (t) => {
   const dir = folder(t, {
     "index.html": HEAD(""),
