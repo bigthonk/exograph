@@ -16,14 +16,17 @@ const [details] = install.match(/<details>.*?<\/details>/s);
 const [oneLine] = commands(install);
 const [download, check, show, run, ...more] = commands(details);
 
+const base = 'https://github.com/bigthonk/exograph/releases/latest/download/';
+
 const published = { script: read('v0.1.0/install.sh'), sums: read('v0.1.0/SHA256SUMS') };
 const template = read('../../install.sh');
 const release = version => template.replace('__EXOGRAPH_VERSION__', version);
 const sumsFor = script =>
   `${'0'.repeat(64)}  other.tar.gz\n${createHash('sha256').update(script).digest('hex')}  install.sh\n`;
 
-/** Runs the page's check in a folder with these two files. */
+/** Runs the page's check in a folder with these two files. Nothing else from the page is run. */
 function checked(t, { script, sums }) {
+  assert.equal(check, "grep ' install.sh$' SHA256SUMS | sha256sum -c -");
   const folder = mkdtempSync(join(tmpdir(), 'exograph-check-'));
   t.after(() => rmSync(folder, { recursive: true }));
   writeFileSync(join(folder, 'install.sh'), script);
@@ -36,10 +39,10 @@ function checked(t, { script, sums }) {
 }
 
 test('the files to read come from the release that the one-line command installs', () => {
-  const [, from] = oneLine.match(/^curl -fsSL (https:\S+\/)install\.sh \| sh$/);
-  assert.equal(from, 'https://github.com/bigthonk/exograph/releases/latest/download/');
-  const files = [from + 'install.sh', from + 'SHA256SUMS'];
-  assert.deepEqual(download.match(/https:\S+/g), files);
+  const files = [base + 'install.sh', base + 'SHA256SUMS'];
+  assert.equal(oneLine, `curl -fsSL ${files[0]} | sh`);
+  assert.equal(download, 'mkdir exograph-installer && cd exograph-installer &&\n' +
+    `curl -fsSL -O ${files[0]} -O ${files[1]}`);
   assert.deepEqual([...details.matchAll(/href="([^"]*)"/g)].map(([, href]) => href), files);
   // What was read is run: nothing is fetched a second time.
   assert.deepEqual([show, run, more], ['less install.sh', 'sh install.sh', []]);

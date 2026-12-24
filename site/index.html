@@ -223,7 +223,8 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
       <pre><code>grep ' install.sh$' SHA256SUMS | sha256sum -c -</code></pre>
       <p>Go on only if it prints <code>install.sh: OK</code>. The file is then the one that the
         release lists; who made the release, a checksum cannot say. Read it.
-        <code>SCRIPT_VERSION</code> is the release it installs:</p>
+        <code>SCRIPT_VERSION</code> is the release it installs, unless you have set
+        <code>EXOGRAPH_VERSION</code>:</p>
       <pre><code>less install.sh</code></pre>
       <p>Then run the file you read:</p>
       <pre><code>sh install.sh</code></pre>
@@ -262,8 +263,9 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
   <h3>Check that it remembers</h3>
   <p>Once your assistant says the launch is saved, start a new session, in the same client or
     another that <code>init</code> registered, and ask: <q>When does Kestrel launch? Check
-    Exograph.</q> The answer should be Thursday 2027-06-03, from a note in your memory. If the
-    new session has to ask you, it did not read Exograph.</p>
+    Exograph.</q> The answer should be Thursday 2027-06-03, from a note in your memory. If it
+    finds nothing, ask the first session which Exograph note it wrote: it may have used a
+    memory of its own.</p>
   <p>One assistant is enough: a new chat in the same client reads the same memory. For any other
     MCP client, <code>exograph init --no-clients</code> prints the command it should run.</p>
  </div>

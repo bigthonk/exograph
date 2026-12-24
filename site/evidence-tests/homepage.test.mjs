@@ -44,7 +44,10 @@ test('"real output" shows the Markdown, and again after closing it', async t => 
 
 test('the keyboard opens the Markdown and can close it', async t => {
   const page = await visit(t, home);
-  await realOutput(page).press('Enter');
+  const focused = () => realOutput(page).evaluate(link => link === document.activeElement);
+  for (let stops = 0; stops < 40 && !await focused(); stops++) await page.keyboard.press('Tab');
+  await expect(realOutput(page)).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(lines(page)).toBeVisible();
   // The next stop after the link is the heading of the lines.
   await page.keyboard.press('Tab');
@@ -80,6 +83,13 @@ test('without JavaScript the link leads to the heading, which opens the lines', 
     await heading(page).click();
     await expect(lines(page)).toBeVisible();
   }
+});
+
+test('server users are sent to how hosted mode works', async t => {
+  const page = await visit(t, home);
+  const server = page.locator('#data li').filter({ hasText: 'On a server you run' });
+  await expect(server.getByRole('link')).toHaveAttribute('href',
+    'https://github.com/bigthonk/exograph/blob/main/docs/CONTRACT.md#74-credentials-and-transports');
 });
 
 for (const colorScheme of ['light', 'dark']) {
