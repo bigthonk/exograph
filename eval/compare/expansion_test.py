@@ -1021,8 +1021,7 @@ class Runs(Fixture):
         self.assertEqual((self.code, self.result()["rows"]), (1, first["rows"]))
         self.assertEqual(attempt(self.result()), [("q2", "harness_error: no server", 0)])
         # The full set again: the others are replaced, the failed one keeps its answer and what it cost.
-        # An earlier attempt at a question that is answered anew goes with its old answer.
-        run.write(os.path.join(self.run_dir, "results", "vector.json"), dict(first, unfinished=[dict(first["rows"][0], id="q1")]))
+        run.write(os.path.join(self.run_dir, "results", "vector.json"), first)
         self.rerun(["vector"], ["q1", "q2", "q3"], ["q2"], [say(["other"]), say(["pflag/flag.go"])])
         got = self.result()
         self.assertEqual((self.code, got["rows"][0]["given"], got["rows"][1]), (1, ["other"], first["rows"][1]))
@@ -1098,6 +1097,86 @@ class Runs(Fixture):
         paid = self.result()["rows"]
         self.rerun(["vector", "q2"], ["q2"], ["q2"], [])
         self.assertEqual((self.code, paid[0]["input_tokens"], self.result()["rows"]), (1, 1100, paid))
+
+    def test_no_way_of_running_again_loses_or_doubles_what_an_attempt_cost(self):
+        """Stops, failures and answers, many of them equal, through a full set, a subset,
+        --resume and a check that fails; after each the files hold what the replies cost."""
+        results, price = os.path.join(self.run_dir, "results"), measures.read("prices.json")["models"][agent.MODEL]
+        budgets, charged, real = [], [], agent.Budget
+        some = dict(input_tokens=500, cache_creation_input_tokens=0, output_tokens=500)
+        tool = reply("tool_use", {"type": "tool_use", "id": "t1", "name": "search", "input": {"query": "Heron"}}, **some)
+        broken = reply("tool_use", {"type": "tool_use", "name": "search", "input": {"query": "x"}}, **dict(some, input_tokens=0))  # no id: a harness error
+        full, answers = ["q1", "q2", "q3"], [say(["B1"]), say(["B2"]), say(["B3"])]
+
+        def budget(*args):
+            budgets.append(real(*args))
+            return budgets[-1]
+
+        def do(args, replies, todo=None, failing=(), code=0):
+            charged.extend(r for r in replies if isinstance(r, dict))
+            with mock.patch.object(agent, "Budget", budget):
+                self.rerun(["vector"] + args, todo, failing, replies) if todo else self.go(["vector"] + args, replies)
+            self.assertEqual(self.code, code)
+            check()
+
+        def check():
+            files = [self.result(end=end) for end in (".json", ".json.partial") if os.path.exists(os.path.join(results, "vector" + end))]
+            for f in files:
+                ids = [x["attempt"] for k in ("rows", "unfinished", "replaced") for x in f.get(k, [])]
+                self.assertEqual(len(set(ids)), len(ids))
+            held = {x["attempt"]: x for f in files for k in ("rows", "unfinished", "replaced") for x in f.get(k, [])}.values()
+            self.assertEqual(sum(x["input_tokens"] + x["output_tokens"] for x in held), sum(sum(r["usage"].values()) for r in charged))
+            self.assertAlmostEqual(sum(measures.usd(x, price)[1] for x in held), sum(b.spent for b in budgets))
+
+        capped = ["--max-usd", "0.18"]  # enough for one request
+        do(capped, [tool], code=1)
+        do(["--resume"], answers)
+        do(capped, [tool], code=1)  # the same again, by the same numbers
+        do(["--resume"], answers[1:], full, ["q1"], code=1)
+        got = self.result()
+        self.assertEqual([x["given"] for x in got["rows"]], [["B1"], ["B2"], ["B3"]])
+        self.assertEqual([(x["id"], x["output_tokens"]) for x in got["unfinished"]], [("q1", 500), ("q1", 500), ("q1", 0)])
+        self.assertEqual([x["id"] for x in got["replaced"]], ["q2", "q3"])
+        # The cost of the answers: three of 1,150 tokens and the two attempts, not the two that were replaced.
+        line = [x for x in measures.tables([("vector", got)], QUESTIONS, MODEL, {}, {agent.MODEL: price}) if x.startswith("vector")][-1].split()
+        self.assertEqual(line[3], "5450")
+        do(["q2"], [broken], code=1)  # paid by its output alone, beside an answer
+        do(["q2", "q3"], [broken, broken], code=1)
+        do(["q3"], [], ["q3"], ["q3"], code=1)
+        do(["q3"] + capped, [tool], code=1)
+        do(["--resume"], [say(["C3"])])
+        do([], [KeyboardInterrupt()], code=1)  # a request that may have been billed
+        do(["--resume"], [broken] + answers[1:], code=1)
+        do([], answers)
+        before = self.result()
+        with mock.patch.dict(SYSTEMS, vector=mock.Mock(spec=[], side_effect=RuntimeError("no server"))):
+            for args in ([], ["q2"]):
+                self.assertRaisesRegex(SystemExit, "another configuration", self.go, ["vector"] + args, [])
+            self.assertIn("nothing left to ask", self.go(["vector", "--resume"], []))
+        self.assertEqual(self.result(), before)
+        check()
+        # And where no answer was saved: a failure paid by its output alone is no empty one.
+        shutil.rmtree(results)
+        del charged[:], budgets[:]
+        do([], [broken, broken, say(["B3"])])
+        do(["q1"], [], ["q1"], ["q1"], code=1)
+        self.assertEqual(self.result()["rows"][0]["output_tokens"], 500)
+        do([], answers[1:], full, ["q1"], code=1)
+        do(["q1"], answers[:1])
+        self.assertEqual([x["output_tokens"] for x in self.result()["unfinished"] if x["output_tokens"]], [500, 500])
+
+    def test_an_attempt_is_paid_when_any_count_or_cost_is_there(self):
+        self.go(["vector"], [reply("tool_use", {"type": "tool_use"})] + self.ALL[2:])
+        path, first = os.path.join(self.run_dir, "results", "vector.json"), self.result()
+        nothing = {k: 0 for k in ("input_tokens", "cached_tokens", "cache_write_tokens", "output_tokens", "lost_requests", "lost_usd")}
+        for field in nothing:
+            row = dict(first["rows"][0], **dict(nothing, **{field: 1}))
+            run.write(path, dict(first, rows=[row] + first["rows"][1:]))
+            self.rerun(["vector", "q1"], ["q1"], ["q1"], [])
+            self.assertEqual((self.code, self.result()["rows"][0]), (1, row))
+            self.go(["vector", "q1"], [say(["B1"])])
+            got = self.result()
+            self.assertEqual((self.code, got["rows"][0]["given"], [x for x in got["unfinished"] if x["attempt"] == row["attempt"]]), (0, ["B1"], [row]))
 
     def test_a_limit_needs_a_price(self):
         with mock.patch.object(agent, "MODEL", "a-model-without-a-price"), self.assertRaises(SystemExit):

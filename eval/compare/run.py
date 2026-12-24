@@ -42,13 +42,18 @@ place of a saved answer: the answer stays, what the attempt used goes to `unfini
 the run exits with 1. When the answer is of another configuration, so that it cannot stand
 beside the new rows, <system>.json stays as it was and the question is left for --resume.
 
+Every attempt at a question gets an id of its own (`attempt`), and a file holds each attempt
+of its configuration that used anything once: as a row, in `unfinished` when it gave no
+answer, or in `replaced` when it did and the question was asked anew. measures.py counts the
+first two as the cost of the answers. Only a finished run of another configuration starts anew.
+
 Besides the rows, a result file holds what the run was: the model and effort, the system
 prompt, the tools as the first question's agent was given them, and what the adapter says
 of itself (`about()`: versions, set-up time and cost). An adapter with `answer(who,
 question, budget)` is an assistant that brings its own loop; it is asked directly and agent.py's
 loop is not used, which its file records as `"loop": "its own"`.
 """
-import argparse, collections, contextlib, hashlib, json, math, os, signal, sys, time
+import argparse, collections, contextlib, hashlib, json, math, os, signal, sys, time, uuid
 import agent, gitenv, measures, report, score
 from systems import SYSTEMS
 
@@ -111,11 +116,19 @@ def failed(e):
             "cache_write_tokens": 0, "output_tokens": 0, "calls": [], "seconds": 0}
 
 
+def paid(attempt):
+    """Whether it used anything, or may have."""
+    return any((attempt.get(k) or 0) > 0 for k in ("input_tokens", "cached_tokens", "cache_write_tokens", "output_tokens", "lost_requests", "lost_usd"))
+
+
+def errored(attempt):
+    return (attempt.get("stop") or "").startswith("harness_error")
+
+
 def answered(result):
     """The rows of a result file that a failure of the harness may not replace, by question:
     the answers, and failures that cost something."""
-    return {x["id"]: x for x in result["rows"]
-            if not (x.get("stop") or "").startswith("harness_error") or x.get("input_tokens") or x.get("lost_usd")}
+    return {x["id"]: x for x in result["rows"] if not errored(x) or paid(x)}
 
 
 def write(path, result):
@@ -313,17 +326,21 @@ def go(a, run_dir, names, price):
             if other:
                 sys.exit("%s: the rows of %s come from another configuration (%s); run the whole set, or use another run directory" % (
                     name, partial if a.resume else path, ", ".join(other)))
-            about.update({k: old[k] for k in ("setup", "when", "unfinished") if k in old})
+            about.update({k: old[k] for k in ("setup", "when") if k in old})
         # The answers that are there: `same` may stand beside the rows of this run, `others` may not.
-        same, others, spent = answered(old) if old else {}, set(), []
+        same, others, files = answered(old) if old else {}, set(), [old] if old else []
         if os.path.exists(path):
             with open(path) as f:
                 saved = json.load(f)
             if all(saved.get(k) == about[k] for k in SAME):
-                same, spent = dict(answered(saved), **same), saved.get("unfinished", [])
+                same = dict(answered(saved), **same)
+                files.append(saved)
             else:
                 others = set(answered(saved)) - set(same)
-        kept[name] = same, others, spent  # and what unfinished attempts had used
+        # Both files may hold an attempt; by its id it is one.
+        history = {k: {x["attempt"]: x for f in files for x in f.get(k, [])} for k in ("unfinished", "replaced")}
+        about.update({k: list(v.values()) for k, v in history.items() if v})
+        kept[name] = same, others, history, [x for f in files for x in f["rows"]]
         jobs.append((name, about, old["rows"] if old else [], [q for q in every if q["id"] in old["left"]] if a.resume else questions))
     if jobs:  # so that --resume knows what was asked for, also of a system not reached
         start(os.path.join(run_dir, "results"), {name: dict(about, left=[q["id"] for q in todo], rows=before) for name, about, before, todo in jobs})
@@ -332,9 +349,13 @@ def go(a, run_dir, names, price):
     for name, about, before, todo in jobs:
         path, partial = paths[name], paths[name] + ".partial"
         rows, stored, merged, again = [], {}, before, []
-        same, others, spent = kept[name]
+        same, others, history, earlier = kept[name]
+
+        def keep(kind, x):
+            history[kind][x["attempt"]] = x
+            about[kind] = list(history[kind].values())
         for at, q in enumerate(todo):
-            system = None
+            system, attempt = None, uuid.uuid4().hex
             who = q["as"] + (" (an AI agent acting for the user \"%s\")" % q["for"] if q.get("for") else "")
             try:
                 try:
@@ -347,7 +368,7 @@ def go(a, run_dir, names, price):
                     agent.interrupts.hold()
                     halted = True
                     if getattr(e, "out", None) and (e.out["turns"] or e.out["lost_requests"]):
-                        about.setdefault("unfinished", []).append(dict(e.out, id=q["id"]))
+                        keep("unfinished", dict(e.out, id=q["id"], attempt=attempt))
                     write(partial, dict(about, left=again + [x["id"] for x in todo[at:]], rows=merged))
                     print("%s: stopped at %s: %s; go on with --resume" % (name, q["id"], str(e) or "interrupted"), flush=True)
                     break
@@ -356,20 +377,21 @@ def go(a, run_dir, names, price):
                     r = failed(e)
                 given = score.parse(r["text"])
                 exact, overlap = score.score(q, given)
-                rows.append(dict(r, id=q["id"], **{"class": q["class"], "as": q["as"], "for": q.get("for"), "want": q["answer"],
+                rows.append(dict(r, id=q["id"], attempt=attempt, **{"class": q["class"], "as": q["as"], "for": q.get("for"), "want": q["answer"],
                                                    "given": given, "exact": exact, "overlap": round(overlap, 3)}))
                 stored[q["id"]] = rows[-1]
-                stays = (r["stop"] or "").startswith("harness_error") and (q["id"] in same or q["id"] in others)
+                stays = errored(r) and (q["id"] in same or q["id"] in others)
                 if stays:
                     spoiled = True
-                    unfinished = about.setdefault("unfinished", [])
-                    unfinished.extend([x for x in spent if x["id"] == q["id"] and x not in unfinished])
-                    unfinished.append(dict(r, id=q["id"]))
+                    keep("unfinished", rows[-1])
                     if q["id"] in same:
                         stored[q["id"]] = same[q["id"]]
                     else:
                         del stored[q["id"]]
                         again.append(q["id"])
+                for x in earlier:
+                    if x["id"] == q["id"] and paid(x) and x["attempt"] != stored.get(q["id"], {}).get("attempt"):
+                        keep("unfinished" if errored(x) else "replaced", x)
                 order = [q["id"] for q in every]
                 merged = sorted([x for x in before if x["id"] not in stored] + list(stored.values()), key=lambda x: order.index(x["id"]))
                 about["when"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

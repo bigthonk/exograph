@@ -28,7 +28,8 @@ The cost is the
 scoring agent's only, from the token counts and prices.json: what a result file does not
 say (how many uncached tokens were written to the cache) makes a range, and so does a
 request that got no reply, which may or may not be billed. The tokens and cost of the row of a file
-include what a stopped run had used on the question it stopped in. A file still in progress
+include what attempts that gave no answer had used (`unfinished`), and not the answers that
+were asked for again (`replaced`), which report.py names. A file still in progress
 (<system>.json.partial) is named and not measured. Tokens a tool
 spends on a model of its own are not in it; candidates.json names the tools that do so.
 Set-up is what the seeder recorded (`setup` in the file), and never part of the cost.

@@ -177,8 +177,8 @@ def main():
             questions = json.load(f)["questions"]
     results, stopped = load(a.results_dir), unfinished(a.results_dir)
     code, lines = report(results, questions, a.check, a.sample)
-    lines += ["%s: %d input tokens of questions a stopped run asked again are not in the tables" % (
-        n, sum(x["input_tokens"] for x in r["unfinished"])) for n, r in results if r.get("unfinished")]
+    lines += ["%s: %d input and %d output tokens of %s are not in the tables" % (n, sum(x["input_tokens"] for x in r[k]), sum(x["output_tokens"] for x in r[k]), what)
+              for n, r in results for k, what in (("unfinished", "attempts that gave no answer"), ("replaced", "answers that were asked for again")) if r.get(k)]
     lines += ["UNFINISHED, not in the tables: " + n for n in stopped] + ([] if results else ["no result file in " + a.results_dir])
     if a.check and (stopped or not results):
         code = 1
