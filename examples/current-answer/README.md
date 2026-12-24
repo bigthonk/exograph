@@ -120,7 +120,8 @@ that line carries its own later `@effective` end date.
 - **The rewrite does not have that limit.** It looks at the files for every call and answers it
   from one snapshot of them, so the text, titles and links in it always fit together. An edit made
   before the question is in the answer. One made during it is noticed or comes too late for it, as
-  step 6 says.
+  step 6 says. The server knows an edited file by its length and the time it was changed, so an
+  edit that keeps both, as some copying tools do, is not seen.
 - The search finds a line only if it holds at least one of the words itself: one that matches only
   by its note's title is not found. Such a line still counts through its links with a line that is
   found: it can replace or contradict that one.
