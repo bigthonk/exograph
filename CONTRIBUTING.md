@@ -89,8 +89,9 @@ ui/scripts/check-web.sh
 
 The script checks the website's [sitemap](scripts/discovery/README.md), runs `npm run check`,
 tests the demo and the stories, then builds the portable Rust binary with that UI and
-runs the journeys in strict mode. On Linux, add `--with-deps` to the Playwright install command if Chromium needs system libraries. Keep
-`target/ui-e2e/` private, including `run.log`. Failures can include sign-in links.
+runs the journeys in strict mode. On Linux, add `--with-deps` to the Playwright install
+command if Chromium needs system libraries. Keep `target/ui-e2e/` private, including
+`run.log`. Failures can include sign-in links.
 
 The audit's reproducers of findings still open are `#[ignore]`d tests in
 `tests/audit_p0_*.rs` and `tests/audit_p1_*.rs`. `cargo test --locked --test

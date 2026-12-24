@@ -23,7 +23,8 @@ The sitemap lists a page once, by its folder (`https://exograph.ai/scenarios/`),
 - a page with `<meta name="robots" content="noindex">` in its head;
 - HTML files with another name, such as `404.html`;
 - folders named `test`, `tests` or `fixtures`, or ending in `-test`, `-tests` or
-  `-fixtures`, which hold tests and aren't published.
+  `-fixtures`. Leaving them out of the sitemap doesn't keep them off the website. That is up
+  to whatever publishes `site/`.
 
 The same page also answers at `…/index.html`. Its canonical link tells search engines which
 address to keep, so give each page one with the address in the sitemap. `robots.txt` doesn't
@@ -39,9 +40,9 @@ node --test scripts/discovery/discovery.test.mjs
 ```
 
 `check` compares the two files with the pages beside them, so a page that didn't make it into
-an export is found there. `live` only reads. It compares the deployed files with your copy and
-expects each listed page and its social card to answer without a redirect. GitHub Pages
-can serve an old copy for up to ten minutes after a deployment.
+an export is found there. `live` only reads. It runs `check` on your copy, compares the
+deployed files with it, and expects each listed page and its social card to answer without
+a redirect. GitHub Pages can serve an old copy for up to ten minutes after a deployment.
 
 Lines that start with `for the page's owner:` report a canonical link, description or Open
 Graph tag that is missing or names another address. They don't fail the check.

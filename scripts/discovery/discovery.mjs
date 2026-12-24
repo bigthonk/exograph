@@ -1,17 +1,17 @@
 // robots.txt and sitemap.xml of the project website. README.md, beside this file, says how
 // to use it and which pages the sitemap lists. Node's standard library only.
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const BASE = "https://exograph.ai/";
 export const SITE = fileURLToPath(new URL("../../site/", import.meta.url));
 
-/** The attributes of every `<name ...>` in a page, comments left out. */
+/** The attributes of every `<name ...>` in the head of a page, comments left out. */
 function elements(html, name) {
+  const [head] = html.replace(/<!--[^]*?-->/g, "").split(/<\/head\s*>|<body[\s>]/i);
   const tag = new RegExp(`<${name}\\s((?:"[^"]*"|'[^']*'|[^>"'])*)>`, "gi");
-  const tags = html.replace(/<!--[^]*?-->/g, "").matchAll(tag);
-  return [...tags].map(([, text]) =>
+  return [...head.matchAll(tag)].map(([, text]) =>
     Object.fromEntries(
       [...text.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)].map(
         ([, key, double, single, bare]) => [key.toLowerCase(), double ?? single ?? bare],
@@ -23,16 +23,19 @@ function elements(html, name) {
 const meta = (html, key, value) =>
   elements(html, "meta").find((tag) => tag[key]?.toLowerCase() === value)?.content;
 
-/** Whether the page asks search engines to leave it out. */
+/** Whether a robots tag of the page asks search engines to leave it out. */
 export const hidden = (html) =>
-  /\b(noindex|none)\b/i.test(meta(html, "name", "robots") ?? "");
+  elements(html, "meta")
+    .filter((tag) => tag.name?.toLowerCase() === "robots")
+    .flatMap((tag) => (tag.content ?? "").toLowerCase().split(","))
+    .some((directive) => ["noindex", "none"].includes(directive.trim()));
 
 /** The folders of `dir` that hold a page to list, as paths of the site: "", "demo/". */
 export function pages(dir, path = "") {
   const found = [];
   for (const entry of readdirSync(join(dir, path), { withFileTypes: true })) {
     if (entry.isDirectory()) {
-      // Test folders stay out of the published site.
+      // Test folders are not pages for readers.
       if (/^\.|^node_modules$|^(.*-)?(tests?|fixtures)$/.test(entry.name)) continue;
       found.push(...pages(dir, `${path}${entry.name}/`));
     } else if (entry.name === "index.html") {
@@ -61,7 +64,9 @@ export const files = (paths) => ({
 
 /** What is wrong with the two files of a copy of the site. */
 export function check(dir) {
-  return Object.entries(files(pages(dir))).flatMap(([name, want]) => {
+  const paths = pages(dir);
+  if (!paths.includes("")) return ["the site has no homepage to list"];
+  return Object.entries(files(paths)).flatMap(([name, want]) => {
     let have;
     try {
       have = readFileSync(join(dir, name), "utf8");
@@ -85,6 +90,7 @@ export function metadata(html, path) {
     .map(([what, value]) => (value ? `${what} is ${value}, not ${url}` : `${what} is missing`));
   for (const [key, name] of [
     ["name", "description"],
+    ["property", "og:type"],
     ["property", "og:title"],
     ["property", "og:description"],
     ["property", "og:image"],
@@ -96,10 +102,12 @@ export function metadata(html, path) {
   return wrong;
 }
 
-/** Reads the deployed site and compares it with this copy. Returns what is wrong with the
- *  two files and the listed addresses, and what is wrong with the heads of the pages. */
+/** Reads the deployed site and compares it with this copy, whose own two files have to be
+ *  right first. Returns what is wrong with the files and the listed addresses, and what is
+ *  wrong with the heads of the pages. */
 export async function live(dir, get = fetch) {
-  const wrong = [];
+  const wrong = check(dir);
+  if (wrong.length) return { wrong, heads: [] };
   const heads = [];
   const read = async (url, type) => {
     let reply;
@@ -109,6 +117,7 @@ export async function live(dir, get = fetch) {
       const sent = reply.headers.get("content-type") ?? "no content type";
       if (reply.status !== 200) wrong.push(`${url} answers ${reply.status}, not 200`);
       else if (!type.test(sent)) wrong.push(`${url} is sent as ${sent}`);
+      else if (!body) wrong.push(`${url} is empty`);
       else return body;
     } catch (error) {
       wrong.push(`${url} cannot be read: ${error.cause?.message ?? error.message}`);
@@ -144,7 +153,6 @@ async function main([mode, dir, ...rest]) {
   }
   const from = dir ?? SITE;
   const paths = pages(from);
-  if (!paths.includes("")) throw new Error(`${from} has no homepage`);
   if (mode === "write") {
     for (const [name, text] of Object.entries(files(paths))) writeFileSync(join(SITE, name), text);
   }
@@ -162,12 +170,12 @@ async function main([mode, dir, ...rest]) {
   for (const path of paths) console.log(`listed: ${BASE}${path}`);
   for (const what of heads) console.log(`for the page's owner: ${what}`);
   for (const what of wrong) console.error(`WRONG: ${what}`);
-  if (wrong.length && mode === "check" && !dir) {
+  if (check(SITE).length && !dir) {
     console.error("Run `node scripts/discovery/discovery.mjs write` and commit site/.");
   }
   return wrong.length ? 1 : 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2));
 }

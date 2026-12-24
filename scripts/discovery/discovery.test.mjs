@@ -8,6 +8,7 @@ import { BASE, check, files, hidden, live, metadata, pages, SITE } from "./disco
 const HEAD = (path) => `<!doctype html><html><head>
 <meta name="description" content="Shared memory -> for people">
 <link rel="canonical" href="${BASE}${path}">
+<meta property="og:type" content="website">
 <meta property="og:title" content="Exograph">
 <meta property="og:description" content="Shared memory">
 <meta property="og:url" content="${BASE}${path}">
@@ -70,6 +71,9 @@ test("a missing file, a new page and a page left out of an export are found", (t
   assert.deepEqual(check(dir), ["robots.txt is missing", "sitemap.xml is missing"]);
   for (const [name, text] of Object.entries(files(pages(dir)))) writeFileSync(join(dir, name), text);
   assert.deepEqual(check(dir), []);
+  assert.deepEqual(check(folder(t, { "demo/index.html": HEAD("demo/") })), [
+    "the site has no homepage to list",
+  ]);
   const stale = ["sitemap.xml does not match the pages of the site"];
   const exported = folder(t, {});
   cpSync(dir, exported, { recursive: true });
@@ -84,7 +88,9 @@ test("a page is hidden only by its own robots tag", () => {
   assert.equal(hidden(NOINDEX), true);
   assert.equal(hidden("<meta name='robots' content='none'>"), true);
   assert.equal(hidden(`<!-- ${NOINDEX} -->`), false);
-  assert.equal(hidden('<meta name="robots" content="index, max-snippet:-1">'), false);
+  assert.equal(hidden('<meta name="robots" content="index, max-image-preview:none">'), false);
+  assert.equal(hidden(`<meta name="robots" content="max-snippet:-1">${NOINDEX}`), true);
+  assert.equal(hidden(`<head></head><body><template>${NOINDEX}</template></body>`), false);
   assert.equal(hidden('<meta name="description" content="What noindex means">'), false);
 });
 
@@ -100,10 +106,12 @@ test("a head that disagrees with its address is reported", () => {
   assert.deepEqual(metadata(twice, "demo/"), [
     `canonical link is ${BASE} and ${BASE}demo/, not ${BASE}demo/`,
   ]);
-  assert.deepEqual(metadata("<title>Exograph</title>", ""), [
+  // Nothing in the body counts, so a head moved there is missing whole.
+  assert.deepEqual(metadata(HEAD("").replace("<head>", "<head></head><body>"), ""), [
     "canonical link is missing",
     "og:url is missing",
     "description is missing",
+    "og:type is missing",
     "og:title is missing",
     "og:description is missing",
     "og:image is missing",
@@ -112,13 +120,15 @@ test("a head that disagrees with its address is reported", () => {
 
 test("the live check reads both files, every listed page and its card", async (t) => {
   const dir = folder(t, { "index.html": HEAD(""), "demo/index.html": HEAD("demo/") });
+  assert.deepEqual((await live(dir, assert.fail)).wrong, check(dir));
+  for (const [name, text] of Object.entries(files(pages(dir)))) writeFileSync(join(dir, name), text);
   const served = (changes = {}) => {
     const replies = {
       "robots.txt": [200, "text/plain; charset=utf-8", files([])["robots.txt"]],
       "sitemap.xml": [200, "application/xml", files(pages(dir))["sitemap.xml"]],
       "": [200, "text/html; charset=utf-8", HEAD("")],
       "demo/": [200, "text/html; charset=utf-8", HEAD("demo/")],
-      "social/card.png": [200, "image/png", ""],
+      "social/card.png": [200, "image/png", "PNG"],
       ...changes,
     };
     return async (url) => {
@@ -154,9 +164,16 @@ test("the live check reads both files, every listed page and its card", async (t
   const old = HEAD("demo/").replace(`href="${BASE}demo/"`, `href="${BASE}demo/index.html"`);
   const { wrong, heads } = await live(
     dir,
-    served({ "demo/": [200, "text/html", old], "": undefined }),
+    served({
+      "demo/": [200, "text/html", old],
+      "": undefined,
+      "social/card.png": [200, "image/png", ""],
+    }),
   );
-  assert.deepEqual(wrong, [`${BASE} cannot be read: no route`]);
+  assert.deepEqual(wrong, [
+    `${BASE} cannot be read: no route`,
+    `${BASE}social/card.png is empty`,
+  ]);
   assert.deepEqual(heads, [
     `${BASE}demo/: canonical link is ${BASE}demo/index.html, not ${BASE}demo/`,
   ]);
