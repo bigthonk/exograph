@@ -813,6 +813,9 @@ fn every_kind_of_entry_left_out_of_a_vault_is_accounted_for() {
     let people = dir.join("vaults/person");
     let target = dir.join("people");
     std::fs::rename(&people, &target).unwrap();
+    // This hidden sibling is not a vault. Its depth would invalidate
+    // every stamp if the linked parent were traversed indiscriminately.
+    std::fs::create_dir_all(target.join(".other").join("d/".repeat(65))).unwrap();
     symlink(&target, &people).unwrap();
     std::fs::set_permissions(dir.join("vaults"), std::fs::Permissions::from_mode(0o111)).unwrap();
     let mut ours = exo_cli_rt::ToolSource::open(&crate::Source::new(), &dir, &native);
@@ -883,17 +886,22 @@ fn every_kind_of_entry_left_out_of_a_vault_is_accounted_for() {
         if kind.starts_with("locked") {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
         }
-        for synced in [false, true] {
-            if synced {
+        let mut rust_report = Value::Null;
+        for stage in ["session", "Rust", "native"] {
+            if stage == "Rust" {
                 let twin = exo_tools::sync::sync(&dir, &config, &exo_tools::sync::SyncOptions::default()).unwrap();
                 assert_eq!(from_disk(), (true, true), "after Rust sync: {kind}");
+                assert_eq!(twin.vault.skipped_unreadable, unreadable + 2, "{kind}");
+                rust_report = twin.to_json();
+            }
+            if stage == "native" {
                 let done = exo_cli_rt::ToolSource::sync(&crate::Source::new(), &dir, &native, false, None).unwrap().ok().unwrap();
                 assert_eq!(from_disk(), (true, true), "after native sync: {kind}");
                 let report = twin_value(&done.report);
-                assert_eq!(report.get("vault"), twin.to_json().get("vault"), "{kind}");
+                assert_eq!(report.get("vault"), rust_report.get("vault"), "{kind}");
                 assert_eq!(report.pointer("/vault/skipped/unreadable").and_then(Value::as_u64), Some(unreadable + 2), "{kind}");
             }
-            let text = if synced {
+            let text = if stage != "session" {
                 served_by_both(&dir, &config, &native, "{}")
             } else {
                 served_in_sessions(&dir, &config, &native, "{}", &mut ours, &mut theirs)

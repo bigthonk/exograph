@@ -285,7 +285,10 @@ pub fn read_vault(
     };
     let mut log = Log::default();
     let mut records = Records::default();
-    if vault_listable {
+    let walk = walk_notes(dir);
+    // A link at .exograph is already counted, even if its canonical
+    // path is too long for the internal directory metadata check.
+    if vault_listable && !walk.internal_link {
         if internal_listable {
             log = match read_log(&narrowed, budget) {
                 Ok(log) => log,
@@ -303,7 +306,6 @@ pub fn read_vault(
             unreadable = add_count(unreadable, 1, UNREADABLE)?;
         }
     }
-    let walk = walk_notes(dir);
     unreadable = add_count(unreadable, walk.unreadable, UNREADABLE)?;
     let mut notes: Vec<(String, FileRead)> = Vec::with_capacity(walk.files.len());
     for file in &walk.files {

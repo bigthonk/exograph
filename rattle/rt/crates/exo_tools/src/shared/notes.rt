@@ -50,7 +50,19 @@ pub fn vault_stamp(root_dir: &Path) -> String {
         // A linked parent can be retargeted to a tree with identical names
         // and file times. A directory change time can also reveal an entry
         // added and removed between the stamp and the next check.
-        let info = if depth == 1 && rel != "org" {
+        let parent = depth == 1 && rel != "org";
+        let info = if parent {
+            // Keep the entry itself as well as the directory it resolves to.
+            // A switch away and back need not change the target directory.
+            if let Ok(meta) = std::fs::symlink_metadata(&dir) {
+                lines.push(format!(
+                    "parent/{rel} {}:{}:{}:{}",
+                    meta.dev(),
+                    meta.ino(),
+                    meta.ctime(),
+                    meta.ctime_nsec()
+                ));
+            }
             std::fs::metadata(&dir)
         } else {
             std::fs::symlink_metadata(&dir)
@@ -79,6 +91,19 @@ pub fn vault_stamp(root_dir: &Path) -> String {
             listed = listed.saturating_add(1);
             if listed > STAMP_MAX_ENTRIES {
                 return String::from(INCOMPLETE);
+            }
+            // As in vaults_on_disk, only plain vault directories under
+            // the kind parent contribute. A linked parent may also contain
+            // unrelated trees, including the root's own index.
+            if parent {
+                let raw = entry.file_name();
+                let valid = match raw.to_str() {
+                    Some(name) => exo_access_rt::is_name(name),
+                    None => false,
+                };
+                if !valid || !is_plain_dir(&entry.path()) {
+                    continue;
+                }
             }
             let name = exo_hash_rt::hex_encode(entry.file_name().as_os_str().as_encoded_bytes());
             let child = format!("{rel}/{name}");

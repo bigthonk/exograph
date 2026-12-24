@@ -118,7 +118,10 @@ pub fn load_root(root: &Root<'_>, world: &mut World<'_>) -> Result<LoadReport, L
         };
         let mut log = Log::default();
         let mut records = Records::default();
-        if vault_listable {
+        let walk = walk_notes(&dir);
+        // A link at .exograph is already counted, even if its canonical
+        // path is too long for the internal directory metadata check.
+        if vault_listable && !walk.internal_link {
             if internal_listable {
                 log = match read_log(&narrowed, &mut budget) {
                     Ok(log) => log,
@@ -137,7 +140,6 @@ pub fn load_root(root: &Root<'_>, world: &mut World<'_>) -> Result<LoadReport, L
             }
         }
         unreadable += log.unreadable;
-        let walk = walk_notes(&dir);
         unreadable += walk.unreadable;
         if let Err(e) = world.add_vault(&name) {
             return Err(LoadError::Build(e));
