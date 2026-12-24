@@ -649,12 +649,16 @@ describe('the focus a button moves on', () => {
     const frame = vi
       .spyOn(window, 'requestAnimationFrame')
       .mockImplementation((run) => frames.push(run));
-    await user.click(button);
-    const moved = document.activeElement;
     const form = screen.getByRole('search', { name: 'Find code' });
     const field = within(form).getByRole('searchbox');
-    await user.click(field);
-    frame.mockRestore();
+    let moved: Element | null;
+    try {
+      await user.click(button);
+      moved = document.activeElement;
+      await user.click(field);
+    } finally {
+      frame.mockRestore();
+    }
     act(() => {
       for (const run of frames) run(performance.now());
     });

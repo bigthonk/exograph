@@ -35,8 +35,10 @@ main section {
   border-top: 1px solid var(--line);
 }
 
-/* A shared link to a step shows which step it means. */
+/* A shared link to a step shows which step it means. The padding gives back what the
+   border takes, so nothing below it moves. */
 main section:target {
+  padding-top: 25px;
   border-top: 4px solid var(--link);
 }
 

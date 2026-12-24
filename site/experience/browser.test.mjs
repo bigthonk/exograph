@@ -54,8 +54,8 @@ async function visit(t, url, options) {
 async function serve(t) {
   const types = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' };
   const refused = [];
-  const server = createServer(({ url }, response) => {
-    if (url.startsWith('/github/')) {
+  const server = createServer(({ url, headers }, response) => {
+    if (url.startsWith('/github/') && headers['sec-fetch-mode'] === 'navigate') {
       response.setHeader('Content-Type', 'text/html');
       return response.end('<title>GitHub</title>');
     }
@@ -116,7 +116,7 @@ test('each step has a link of its own that opens at that step', async t => {
   }
 });
 
-test('every step says who, and links to its sources', async t => {
+test('every step says who, and each source opens and comes back to its step', async t => {
   const page = await visit(t, story, { viewport: { width: 390, height: 844 } });
   for (const id of steps.slice(0, -1)) {
     const step = page.locator('#' + id);
@@ -127,18 +127,28 @@ test('every step says who, and links to its sources', async t => {
   await page.locator('summary').click();
   const links = await page.locator('main a[href^="https:"]').evaluateAll(all => all.map(a => a.href));
   assert.ok(links.every(href => href.startsWith(github)), links.join('\n'));
+  for (const id of steps.slice(0, -1)) {
+    for (const [n, path] of sources[id].entries()) {
+      await page.goto(`${story}#${id}`);
+      await page.locator(`#${id} .sources a`).nth(n).press('Enter');
+      await page.waitForURL(url => url.href === github + path);
+      await page.goBack();
+      assert.equal(page.url(), `${story}#${id}`);
+    }
+  }
 });
 
-test('Back from each source comes to where the reader was', async t => {
+test('Back from a source comes to where the reader was', async t => {
   const { origin, story, github } = await serve(t);
-  const browser = await chromium.launch();
+  // No other host can be reached.
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
   t.after(() => browser.close());
   const context = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   const elsewhere = [];
-  page.on('pageerror', e => elsewhere.push(e.message));
-  page.on('request', request => { if (!request.url().startsWith(origin + '/')) elsewhere.push(request.url()); });
+  context.on('weberror', e => elsewhere.push(e.error().message));
+  context.on('request', request => { if (!request.url().startsWith(origin + '/')) elsewhere.push(request.url()); });
   t.after(() => assert.deepEqual(elsewhere, []));
   for (const id of steps.slice(0, -1)) {
     for (const [n, path] of sources[id].entries()) {
