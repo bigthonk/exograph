@@ -1436,8 +1436,8 @@ yet" is only a ref with a `null` lag and no `sync_error`.
 
 Sign-in: the product mark, one heading, one paragraph, a token field, and
 Sign in. The field accepts the whole link `exograph ui` printed for this
-origin or a credential token. Signing in keeps the requested page. A
-rejected token says so and keeps the field.
+origin or a credential token. Signing in keeps the requested page. If
+the server rejects the token, the form shows an error and an empty field.
 
 Starting: the mark and "Opening the inspector".
 
@@ -1885,7 +1885,8 @@ Searched:
 +--------------------------------------+
 | Exograph                             |
 | Sign in to the inspector             |
-| Open the link exograph ui printed,   |
+| Each tab has its own sign-in. Paste  |
+| the whole link exograph ui printed,  |
 | or paste your credential token.      |
 | Token  [                          ]  |
 |                        [ Sign in ]   |

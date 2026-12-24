@@ -11,15 +11,20 @@ const KEY = 'exograph.token';
 
 /** Accept the printed link without navigating away or sending another server's token. */
 export function tokenFromInput(input: string): string | null {
-  const value = input.trim();
-  if (!value.includes('://') && !value.includes('#')) return value || null;
-  try {
-    const url = new URL(value);
-    if (url.origin !== window.location.origin) return null;
-    return new URLSearchParams(url.hash.slice(1)).get('token')?.trim() || null;
-  } catch {
-    return null;
+  let token = input.trim();
+  if (token.includes('://') || token.includes('#')) {
+    try {
+      const url = new URL(token);
+      if (url.origin !== window.location.origin || url.protocol !== window.location.protocol)
+        return null;
+      token = new URLSearchParams(url.hash.slice(1)).get('token')?.trim() ?? '';
+    } catch {
+      return null;
+    }
   }
+  // Check bearer syntax before storage. A decoded newline, for example, makes
+  // fetch reject the header before the server can return a 401 and clear it.
+  return /^[A-Za-z0-9._~+/-]+=*$/.test(token) ? token : null;
 }
 
 /** Takes a token from the address bar's `#token=...`, if there is one, and stores it. */

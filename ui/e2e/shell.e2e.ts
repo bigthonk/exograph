@@ -69,6 +69,11 @@ test.describe('the single binary', () => {
 
   test('links open signed in only on the local server', async ({ page, world, mode }) => {
     await open(page, world.alice, '/search?q=Kestrelquill');
+    // Observe the destination before the app can remove a token from its address.
+    type NewTab = typeof window & { initial: { href: string; hasOpener: boolean } };
+    await page.context().addInitScript(() => {
+      (window as NewTab).initial = { href: location.href, hasOpener: window.opener !== null };
+    });
     const hit = page.getByRole('link', { name: /Vendor shortlist|vendor-shortlist/ }).first();
     const status = page
       .getByRole('navigation', { name: 'Views' })
@@ -91,7 +96,10 @@ test.describe('the single binary', () => {
           }),
         ).toBeVisible();
         await expect(tab).toHaveURL(href);
-        expect(await tab.evaluate(() => window.opener === null)).toBe(true);
+        expect(await tab.evaluate(() => (window as NewTab).initial)).toEqual({
+          href,
+          hasOpener: false,
+        });
         await tab.close();
       }
     }

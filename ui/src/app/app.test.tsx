@@ -458,7 +458,10 @@ describe('signing in', () => {
     expect(window.localStorage.getItem('exograph.token')).toBeNull();
   });
 
-  it('accepts a whole sign-in link only for this server and keeps the requested page', async () => {
+  it.each([
+    'https://other.example/#token=exgui_other',
+    `${window.location.origin}/#token=exgui_bad%0Avalue`,
+  ])('allows a fresh paste after rejecting %s and keeps the requested page', async (invalid) => {
     const user = userEvent.setup();
     const router = renderApp(
       fakeClient({}, new ApiError(401, 'refused', 'unauthorized')),
@@ -466,7 +469,7 @@ describe('signing in', () => {
     );
     const field = await screen.findByLabelText('Token');
     await user.click(field);
-    await user.paste('https://other.example/#token=exgui_other');
+    await user.paste(invalid);
     await user.keyboard('{Enter}');
     expect(window.sessionStorage.getItem('exograph.token')).toBeNull();
     expect(screen.getByRole('alert')).toHaveTextContent('this server');

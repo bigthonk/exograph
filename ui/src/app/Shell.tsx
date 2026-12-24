@@ -350,9 +350,10 @@ function openLocalTab(event: MouseEvent) {
   const link = event.target.closest('a[href]');
   if (!(link instanceof HTMLAnchorElement) || link.hasAttribute('download')) return;
   if (link.origin !== window.location.origin || link.protocol !== window.location.protocol) return;
-  const tab = window.open(link.href, '_blank');
+  const tab = window.open('', '_blank');
   if (tab) {
     tab.opener = null;
+    tab.location.replace(link.href);
     event.preventDefault();
   }
 }
