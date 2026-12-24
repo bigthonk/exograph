@@ -1229,7 +1229,7 @@ fn bare_repositories_alternates_and_what_is_refused() {
         .unwrap()
         .path();
     assert!(
-        !Repo::open(&linked_dir).is_ok(),
+        Repo::open(&linked_dir).is_err(),
         "a worktree's git directory is not a repository"
     );
 }

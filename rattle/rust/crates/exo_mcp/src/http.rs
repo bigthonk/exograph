@@ -991,9 +991,9 @@ impl<H: Host> Hosted<H> {
             && lock(&self.attempts).failed(key, started)
         {
             self.host.log(&format!(
-                    "{key}: {} refused tokens for this source and credential id; refusing them for {seconds} seconds",
-                    self.settings.failed_attempts
-                ));
+                "{key}: {} refused tokens for this source and credential id; refusing them for {seconds} seconds",
+                self.settings.failed_attempts
+            ));
         }
         self.sleep_to_floor(started);
         match locked {
