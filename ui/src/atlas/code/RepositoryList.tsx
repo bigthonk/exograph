@@ -175,9 +175,7 @@ export function RepositoryList({
         </p>
       ) : null}
       {list.length > MAX_REEFS ? (
-        <p className="px-4 py-1 text-sm text-fg-muted">
-          The map has room for some of them; all are listed here.
-        </p>
+        <p className="px-4 py-1 text-sm text-fg-muted">The map has room for only some of these.</p>
       ) : null}
     </section>
   );

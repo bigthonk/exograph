@@ -928,8 +928,9 @@ function LiveAtlas({ restored }: { restored: Restored | null }) {
     openedAt !== location.key && !location.search && filterCount === 0,
     readyEmpty,
   );
-  // First asked for after the vaults, or without them when the graph failed, and not while the first run asks the same question: a
-  // server that wants time, or cannot answer, is told of once and asked once.
+  // First asked for after the vaults, or without them when the graph failed, and not while
+  // the first run asks the same question: a server that wants time, or cannot answer, is
+  // told of once and asked once.
   const graphFailed = overview === null && snapshot.status === 'error';
   const mayAsk =
     (overview !== null || (graphFailed && waitOf(snapshot.error) === 0)) &&

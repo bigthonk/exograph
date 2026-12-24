@@ -43,7 +43,6 @@ export function FindCode({
   const [text, setText] = useState('');
   const [ask, setAsk] = useState<Ask | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const box = useRef<HTMLUListElement>(null);
   const repo = place?.repo ?? null;
   const here = place === null ? null : placeKey(place);
   // The address holds every choice made on the Atlas: a note, a vault, a date, code.
@@ -89,7 +88,6 @@ export function FindCode({
   };
   const settled = outcome !== null && outcome.ask === ask ? outcome : null;
   const found = settled && 'answer' in settled ? settled.answer.found : [];
-  const roving = useRoving(box, found.length);
   return (
     <form role="search" aria-label="Find code" onSubmit={submit} className="px-3 pt-3">
       <label htmlFor={id} className="mb-1 block text-xs text-fg-subtle uppercase">
@@ -145,43 +143,70 @@ export function FindCode({
             : `${String(found.length)}${settled.answer.more ? ' or more' : ''} ${found.length === 1 ? 'place' : 'places'} for “${settled.ask.text}”`
           : ''}
       </p>
+      {settled && 'answer' in settled && settled.answer.more && settled.ask.repo === null ? (
+        <p className="text-xs text-fg-muted">Open a repository to look in it alone.</p>
+      ) : null}
       {found.length > 0 ? (
-        <ul ref={box} role="list" aria-label="Code found" {...roving.list} className="mt-1">
-          {found.map((item, i) => (
-            <li key={placeKey(item.place)}>
-              <button
-                type="button"
-                {...roving.item(i)}
-                aria-current={here === placeKey(item.place) ? 'true' : undefined}
-                onClick={() => {
-                  onOpen(item.place);
-                }}
-                className={`flex w-full items-start gap-2 rounded-md px-2 py-1 text-left ${
-                  here === placeKey(item.place)
-                    ? 'bg-accent-soft text-accent-soft-fg'
-                    : 'text-fg hover:bg-surface-2'
-                }`}
-              >
-                <span className="grid h-5 place-items-center">
-                  <KindIcon kind={item.place.symbol === null ? 'file' : 'symbol'} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-mono text-mono break-all">{item.name}</span>{' '}
-                  <span className="block text-xs break-all text-fg-muted">{describe(item)}</span>
-                  {settled?.ask.repo === null ? (
-                    <>
-                      {' '}
-                      <span className="block text-xs break-all text-fg-muted">
-                        {item.place.repo}
-                      </span>
-                    </>
-                  ) : null}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        // Mounted for each answer, so its tab stop is the first row.
+        <Results
+          found={found}
+          here={here}
+          everywhere={settled?.ask.repo === null}
+          onOpen={onOpen}
+        />
       ) : null}
     </form>
+  );
+}
+
+function Results({
+  found,
+  here,
+  everywhere,
+  onOpen,
+}: {
+  found: readonly Found[];
+  /** The key of the place shown now. */
+  here: string | null;
+  /** They are from any repository, so each row names its own. */
+  everywhere: boolean;
+  onOpen: (place: CodePlace) => void;
+}) {
+  const box = useRef<HTMLUListElement>(null);
+  const roving = useRoving(box, found.length);
+  return (
+    <ul ref={box} role="list" aria-label="Code found" {...roving.list} className="mt-1">
+      {found.map((item, i) => (
+        <li key={placeKey(item.place)}>
+          <button
+            type="button"
+            {...roving.item(i)}
+            aria-current={here === placeKey(item.place) ? 'true' : undefined}
+            onClick={() => {
+              onOpen(item.place);
+            }}
+            className={`flex w-full items-start gap-2 rounded-md px-2 py-1 text-left ${
+              here === placeKey(item.place)
+                ? 'bg-accent-soft text-accent-soft-fg'
+                : 'text-fg hover:bg-surface-2'
+            }`}
+          >
+            <span className="grid h-5 place-items-center">
+              <KindIcon kind={item.place.symbol === null ? 'file' : 'symbol'} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-mono text-mono break-all">{item.name}</span>{' '}
+              <span className="block text-xs break-all text-fg-muted">{describe(item)}</span>
+              {everywhere ? (
+                <>
+                  {' '}
+                  <span className="block text-xs break-all text-fg-muted">{item.place.repo}</span>
+                </>
+              ) : null}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }

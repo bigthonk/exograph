@@ -578,8 +578,9 @@ focuses the search field; elsewhere it opens the palette.
   `[` and `]` move to the previous or next note. Pan and zoom buttons
   sit in the atlas toolbar and are ordinary tab stops.
 - While code is open on the atlas, the map and its toolbar are `inert`. Opening another
-  level moves focus to its name in the breadcrumb; choosing a symbol of the file shown leaves it on the tile. Going up puts it on the tile just left, and leaving the
-  code on the repository in the list. Each list of tiles is one tab stop.
+  level moves focus to its name in the breadcrumb; choosing a symbol of the file shown
+  leaves it on the tile. Going up puts it on the tile just left, and leaving the code on
+  the repository in the list. Each list of tiles is one tab stop.
 - Focused controls are never covered by the scrubber or the trace drawer.
   The view uses `scroll-padding-bottom` equal to the scrubber height plus
   the drawer height when the drawer is open.
@@ -695,9 +696,11 @@ map stays where it was underneath.
   the symbol or to lines of it. With none, the panel says "No linked notes yet."
   and the code is shown just the same. What could not be read is not called none.
 - A symbol shows where it is defined, its lines at the indexed commit, its
-  references, and the evidence `read` gives.
+  references, and "Read before writing": lines whose author had been served this code,
+  told apart by the commit it was served at.
 - Find code looks for a symbol, a text or part of a path in the repository that is
-  open, or in all of them. It asks for code alone, so notes are never among the
+  open, or in all of them; then paths are listed from the first four repositories that
+  hold one, and the page says there is more. It asks for code alone, so notes are never among the
   results. A name with one definition opens at once, unless something else was
   chosen while it was looked for. A file without text has no line to find; it is
   reached through its directory.
@@ -705,6 +708,7 @@ map stays where it was underneath.
   caller, as the contract says, and linked notes, their counts and their evidence
   come only from vaults the caller can read. A repository that is not configured,
   or a path that is not there, gives one answer: "Not in the code index".
+- A code hit opened in Search has "Show on the Atlas", which opens the same place.
 - Code is shown as it is indexed now. While the map is at a past date, the page
   says so.
 

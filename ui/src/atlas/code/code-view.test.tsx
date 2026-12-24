@@ -9,7 +9,7 @@ import { ApiError } from '../../api/client';
 import { publishMemoryChange } from '../../live/changes';
 import { graphClient, quietCanvas, renderApp } from '../test-helpers';
 import type { Graph } from '../types';
-import { anchor, codeServer, REPO, type CodeServer } from './test-server';
+import { anchor, codeServer, HEAD, REPO, type CodeServer } from './test-server';
 import { TILES } from './Tiles';
 
 const NO_NOTES: Graph = {
@@ -182,6 +182,24 @@ describe('finding code from the Atlas', () => {
     release();
     expect(await within(form).findByRole('list', { name: 'Code found' })).toBeVisible();
     expect(await heading(REPO)).toBeVisible();
+  });
+});
+
+describe('the list of what was found', () => {
+  it('starts each answer at its first row', async () => {
+    const { user } = open();
+    const form = await screen.findByRole('search', { name: 'Find code' });
+    const field = within(form).getByRole('searchbox');
+    await user.type(field, 'discount{Enter}');
+    const rows = () => within(form).getAllByRole('button', { name: /line|\.rs/ });
+    await waitFor(() => expect(rows().length).toBeGreaterThan(1));
+    act(() => rows()[0]?.focus());
+    await user.keyboard('{End}');
+    expect(rows()[0]).toHaveAttribute('tabindex', '-1');
+    await user.clear(field);
+    await user.type(field, 'src{Enter}');
+    await waitFor(() => expect(rows().length).toBeGreaterThan(1));
+    expect(rows()[0]).toHaveAttribute('tabindex', '0');
   });
 });
 
@@ -358,8 +376,10 @@ describe('notes linked to the code', () => {
     expect(within(list).getByRole('button', { name: /^last/ })).not.toHaveTextContent('linked');
   });
 
-  it('are not said to be none while, or when, the notes citing its lines are unknown', async () => {
+  it('are not said to be none while, or when, it is unknown whether some are', async () => {
     const server = codeServer();
+    // To the whole file: only `read` says that it is about these lines too.
+    server.links = [anchor('whole.md', DISCOUNT)];
     let fail = () => {};
     const held = new Promise((_, reject) => {
       fail = () => reject(new ApiError(500, 'internal', 'No text'));
@@ -370,9 +390,58 @@ describe('notes linked to the code', () => {
     await screen.findByRole('button', { name: 'place_order' });
     expect(within(linked).queryByText(/No linked notes/)).toBeNull();
     fail();
+    expect(await within(linked).findByText(/could not be read/)).toBeVisible();
+    expect(within(linked).queryByText(/No linked notes/)).toBeNull();
+  });
+
+  it('say that others may be to the lines not shown, beside those that are known', async () => {
+    const server = codeServer();
+    const moved = anchor('moved.md', DISCOUNT, [90, 95]);
+    if (moved.drift) moved.drift.drift = 'changed';
+    server.links = [anchor('named.md', DISCOUNT, 'bulk_discount'), moved];
+    const cut = (tool: string) =>
+      tool === 'read'
+        ? {
+            loc: { repo: REPO, path: DISCOUNT, commit: HEAD, lines: [7, 8] },
+            text: 'x\n',
+            truncated: true,
+            cited_by: [],
+          }
+        : undefined;
+    server.instead = cut;
+    open(q({ repo: REPO, path: DISCOUNT, symbol: 'bulk_discount' }), server);
+    const linked = await within(await details()).findByRole('region', { name: 'Linked notes' });
+    expect(await within(linked).findByRole('link', { name: 'named' })).toBeVisible();
+    expect(await within(linked).findByText(/perhaps to those not shown here/)).toBeVisible();
+  });
+
+  it('are apart from what an author had read, which is told by its commit', async () => {
+    const server = codeServer();
+    const read = (note: string, commit: string, lines: [number, number]) => ({
+      ...anchor(note, DISCOUNT),
+      kind: 'evidence',
+      to: { repo: REPO, path: DISCOUNT, commit, lines },
+    });
+    const evidence = [
+      read('now.md', HEAD, [1, 9]),
+      read('above.md', HEAD, [1, 3]),
+      read('before.md', '9'.repeat(40), [7, 9]),
+    ];
+    server.instead = (tool, args) =>
+      tool === 'links' && String(args['kind']) === 'evidence'
+        ? { edges: evidence, more: false, vaults: ['eng'] }
+        : undefined;
+    open(q({ repo: REPO, path: DISCOUNT, symbol: 'bulk_discount' }), server);
+    const section = await within(await details()).findByRole('region', {
+      name: 'Read before writing',
+    });
     expect(
-      await within(linked).findByText('The notes that cite these lines could not be read.'),
-    ).toBeVisible();
+      within(section)
+        .getAllByRole('link')
+        .map((a) => a.textContent),
+    ).toEqual(['now']);
+    expect(section).toHaveTextContent('Other sessions had read this file at another commit');
+    expect(within(await details()).getByText('No linked notes yet.')).toBeVisible();
   });
 
   it('do not take the code with them when they cannot be read', async () => {
@@ -525,6 +594,46 @@ describe('a large index', () => {
     await waitFor(() => expect(count(symbols)).toBe(TILES * 2));
   });
 
+  const many = () => {
+    const server = codeServer();
+    server.files['many.rs'] = {
+      text: 'x\n',
+      symbols: Array.from({ length: 130 }, (_, i) => ({
+        name: `s${String(i)}`,
+        kind: 'function',
+        lines: [i + 1, i + 1] as [number, number],
+      })),
+    };
+    return server;
+  };
+
+  it('says that a listing restarted, and keeps the focus in it', async () => {
+    const server = many();
+    const { user } = open(q({ repo: REPO, path: 'many.rs' }), server);
+    await tiles('Symbols in many.rs');
+    await user.click(screen.getByRole('button', { name: 'Show 40 more of 100' }));
+    server.instead = (tool, args) =>
+      tool === 'symbol' && args['cursor']
+        ? new ApiError(400, 'cursor_expired', 'The index changed')
+        : undefined;
+    await user.click(await screen.findByRole('button', { name: 'Load more symbols' }));
+    const notice = await screen.findByText(/The listing restarted from the first page/);
+    expect(notice).toBeVisible();
+    expect(notice).toHaveFocus();
+    expect(await tiles('Symbols in many.rs')).toBeVisible();
+  });
+
+  it('goes up from a symbol the outline has not come to, to its tile', async () => {
+    const { user } = open('/atlas', many());
+    const form = await screen.findByRole('search', { name: 'Find code' });
+    await user.type(within(form).getByRole('searchbox'), 's120{Enter}');
+    expect(await heading('s120')).toHaveFocus();
+    await screen.findByTitle('s120');
+    await user.keyboard('{Escape}');
+    expect(await heading('many.rs')).toBeVisible();
+    await waitFor(() => expect(screen.getByTitle('s120')).toHaveFocus());
+  });
+
   it('draws the tile of the symbol a link names, however far down its file', async () => {
     const server = codeServer();
     server.files['many.rs'] = {
@@ -545,7 +654,7 @@ describe('a large index', () => {
     const { user } = open('/atlas', server);
     const list = await repositories();
     expect(within(list).getAllByRole('button')).toHaveLength(6);
-    expect(screen.getByText(/The map has room for some of them/)).toBeVisible();
+    expect(screen.getByText(/The map has room for only some of these/)).toBeVisible();
     await user.type(screen.getByRole('searchbox', { name: 'Filter repositories by name' }), 'tide');
     expect(
       within(list)

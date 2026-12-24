@@ -82,6 +82,17 @@ export function linesOfSymbol(
   return [...lines.values()];
 }
 
+/** Whether some anchor outside `lines` does not itself say which symbol it is to. */
+export function openAnchors(anchors: readonly Anchor[], lines: readonly LinkedLine[]): boolean {
+  const known = new Set(lines.map(({ loc }) => lineKey(loc)));
+  return anchors.some(
+    ({ from, to, link }) =>
+      to.symbol === undefined &&
+      (!to.lines || link.drift?.drift !== 'none') &&
+      !known.has(lineKey(from)),
+  );
+}
+
 /** The definitions of exactly this name in this file: `name` matches a tail as well. */
 export function definitionsOf(
   symbols: readonly SymbolInfo[] | undefined,

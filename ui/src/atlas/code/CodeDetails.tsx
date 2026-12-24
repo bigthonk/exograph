@@ -25,9 +25,17 @@ import {
   shortOid,
   textParts,
 } from '../../provenance';
-import { anchorsOf, definitionsOf, lineKey, linesOfSymbol, type LinkedLine } from './anchors';
+import {
+  anchorsOf,
+  definitionsOf,
+  lineKey,
+  linesOfSymbol,
+  openAnchors,
+  type LinkedLine,
+} from './anchors';
 import { CodeText } from './CodeText';
 import { placeOfLoc, type CodePlace } from './place';
+import { Restarted } from './Restarted';
 
 /** Lines of text the panel shows; the code reader has the rest. */
 const TEXT_LINES = 120;
@@ -109,24 +117,25 @@ function NoteLines({ lines }: { lines: readonly LinkedLine[] }) {
   );
 }
 
+type Unsure = 'loading' | 'failed' | 'cut';
+
+const UNSURE = {
+  failed: 'Other notes link to this file. Whether they are about these lines could not be read.',
+  cut: 'Other notes link to lines of this file that have moved, perhaps to those not shown here.',
+};
+
 /** The notes that link here, in a section that also says when there are none. */
 export function LinkedNotes({
   links,
   lines,
-  citing,
+  unsure = null,
 }: {
   links: ToolQuery<{ more: boolean; edges?: Link[] }>;
   lines: readonly LinkedLine[];
-  /** The reading that also names the notes citing a symbol's lines, for a symbol. */
-  citing?: Pick<ToolQuery<{ truncated: boolean }>, 'data' | 'error'>;
+  /** Why it is not known whether some links to the file are to the symbol shown. */
+  unsure?: Unsure | null;
 }) {
-  const waiting = links.loading || (citing !== undefined && !citing.data && !citing.error);
-  // None is said only when every question was answered in full.
-  const none = citing?.error
-    ? 'The notes that cite these lines could not be read.'
-    : links.data?.more || citing?.data?.truncated
-      ? 'No linked notes in the part the server listed.'
-      : 'No linked notes yet.';
+  const waiting = links.loading || unsure === 'loading';
   return (
     <Section title="Linked notes">
       {links.error ? <ServerError error={links.error} onRetry={links.reload} /> : null}
@@ -134,9 +143,16 @@ export function LinkedNotes({
         <NoteLines lines={lines} />
       ) : links.error ? null : waiting ? (
         <LoadingState label="Loading the linked notes" lines={2} />
-      ) : (
-        <p className="text-md text-fg-muted">{none}</p>
+      ) : unsure !== null ? null : (
+        <p className="text-md text-fg-muted">
+          {links.data?.more
+            ? 'No linked notes in the part the server listed.'
+            : 'No linked notes yet.'}
+        </p>
       )}
+      {unsure === 'failed' || unsure === 'cut' ? (
+        <p className="text-sm text-fg-muted">{UNSURE[unsure]}</p>
+      ) : null}
       {links.data?.more ? (
         <p className="text-sm text-fg-muted">
           More notes link to this code than the server listed at once. Open a file or a symbol to
@@ -148,7 +164,7 @@ export function LinkedNotes({
 }
 
 /** Lines whose author was served this code before writing them: evidence, not a link. */
-function ReadBefore({ place, lines }: { place: CodePlace; lines: CodeLoc['lines'] | null }) {
+function ReadBefore({ place, symbol }: { place: CodePlace; symbol: CodeLoc | null }) {
   const evidence = useToolQuery('links', {
     repo: place.repo,
     ...(place.path === null ? {} : { path: place.path }),
@@ -157,32 +173,46 @@ function ReadBefore({ place, lines }: { place: CodePlace; lines: CodeLoc['lines'
     verbosity: 'detailed',
   });
   useMemoryRefresh(evidence.refresh);
-  const read = useMemo(() => {
+  const [read, earlier] = useMemo(() => {
+    let other = false;
     const seen = new Map<string, LinkedLine & { anchor: null; link: Link }>();
     for (const link of evidence.data?.edges ?? []) {
       if (!('note' in link.from) || !('path' in link.to)) continue;
-      if (lines) {
-        const at = link.to.lines;
-        // Of a symbol: only what was served of its own lines.
-        if (at && (at[1] < lines[0] || at[0] > lines[1])) continue;
+      // Of a symbol: only what was served of its own lines, which can be told while the
+      // file is as it was then.
+      const at = link.to.lines;
+      if (symbol?.lines && at) {
+        if (link.to.commit !== symbol.commit) {
+          other = true;
+          continue;
+        }
+        if (at[1] < symbol.lines[0] || at[0] > symbol.lines[1]) continue;
       }
       seen.set(lineKey(link.from), { loc: link.from, anchor: null, link });
     }
-    return [...seen.values()];
-  }, [evidence.data, lines]);
+    return [[...seen.values()], other] as const;
+  }, [evidence.data, symbol]);
   // What could not be read, or was not listed, is not the same as none.
-  const unlisted = lines !== null && evidence.data?.more === true;
-  if (read.length === 0 && !evidence.error && !unlisted) return null;
+  const unlisted = symbol !== null && evidence.data?.more === true;
+  if (read.length === 0 && !evidence.error && !unlisted && !earlier) return null;
   return (
     <Section title="Read before writing">
       {evidence.error ? <ServerError error={evidence.error} onRetry={evidence.reload} /> : null}
-      <p className="text-sm text-fg-muted">
-        {read.length > 0
-          ? 'Lines written in a session that had read this code. They do not link to it.'
-          : evidence.error
-            ? null
-            : 'None in the part of this file’s evidence the server listed.'}
-      </p>
+      {read.length > 0 ? (
+        <p className="text-sm text-fg-muted">
+          Lines written in a session that had read this code. They do not link to it.
+        </p>
+      ) : unlisted ? (
+        <p className="text-sm text-fg-muted">
+          None in the part of this file’s evidence the server listed.
+        </p>
+      ) : null}
+      {earlier ? (
+        <p className="text-sm text-fg-muted">
+          Other sessions had read this file at another commit, where these lines may have been
+          elsewhere.
+        </p>
+      ) : null}
       <ul role="list" className="flex flex-col divide-y divide-line empty:hidden">
         {read.slice(0, NOTES).map(({ loc, link }) => (
           <NoteLine key={lineKey(loc)} loc={loc} link={link} />
@@ -246,11 +276,13 @@ function References({
     <Section title="References in the code">
       {list.error ? <ServerError error={list.error} onRetry={list.reload} /> : null}
       {list.loading ? <LoadingState label="Loading the references" lines={2} /> : null}
+      {list.restarted && !list.loading ? <Restarted /> : null}
       {mine.length > 0 ? (
         <ul role="list" className="flex flex-col divide-y divide-line">
-          {mine.map((edge) => (
+          {mine.map((edge, i) => (
             <li
-              key={JSON.stringify([edge.from, edge.kind])}
+              // One line can refer to it twice.
+              key={JSON.stringify([edge.from, edge.kind, i])}
               className="flex flex-col gap-1 py-2 text-sm text-fg-muted"
             >
               <span>
@@ -285,11 +317,6 @@ function References({
         <Button className="self-start" onClick={list.loadMore} aria-disabled={list.loadingMore}>
           {list.loadingMore ? 'Loading more…' : 'Show more references'}
         </Button>
-      ) : null}
-      {list.restarted ? (
-        <p role="status" className="text-sm text-fg-muted">
-          The index changed. The listing restarted from the first page.
-        </p>
       ) : null}
       {mine.length > 0 && !list.more ? (
         <p className="text-sm text-fg-muted">
@@ -405,7 +432,7 @@ export function FileDetails({
           <LoadingState label="Reading the file" lines={4} />
         )}
       </Section>
-      <ReadBefore place={place} lines={null} />
+      <ReadBefore place={place} symbol={null} />
     </Panel>
   );
 }
@@ -487,6 +514,18 @@ function Definition({
     () => linesOfSymbol(anchorsOf(edges), definition.loc, citedBy ?? []),
     [edges, definition.loc, citedBy],
   );
+  // `read` says of the lines it gave which notes cite them: the only word on an anchor to
+  // the whole file, or to lines that moved.
+  const open = useMemo(() => openAnchors(anchorsOf(edges), lines), [edges, lines]);
+  const unsure = !open
+    ? null
+    : read.error
+      ? 'failed'
+      : !read.data
+        ? 'loading'
+        : read.data.truncated
+          ? 'cut'
+          : null;
   return (
     <>
       <Section title="Definition">
@@ -514,9 +553,9 @@ function Definition({
           </p>
         ) : null}
       </Section>
-      <LinkedNotes links={links} lines={lines} citing={read} />
+      <LinkedNotes links={links} lines={lines} unsure={unsure} />
       <References place={place} definition={definition} onOpen={onOpen} />
-      <ReadBefore place={place} lines={span ?? null} />
+      <ReadBefore place={place} symbol={definition.loc} />
     </>
   );
 }

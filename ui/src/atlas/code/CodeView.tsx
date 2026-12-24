@@ -26,6 +26,7 @@ import {
   placeOfDefinition,
   type CodePlace,
 } from './place';
+import { Restarted } from './Restarted';
 import { Tiles, type Tile } from './Tiles';
 
 /** What `map` may answer with at first, in tokens (four bytes each), and at most. */
@@ -357,13 +358,16 @@ function FileLevel({
   const api = useApi();
   const fetch = useMemo(() => outline(api), [api]);
   const list = usePagedList({ repo: container.repo, path }, fetch, { pageSize: OUTLINE_PAGE });
+  // The symbol shown or, on the way up from one, the tile to go back to.
+  const named = place.symbol === null ? from : place;
+  const name = named?.symbol ?? null;
   const definitions = useToolQuery(
     'symbol',
-    place.symbol === null
+    name === null
       ? null
       : {
           op: 'definitions',
-          name: place.symbol,
+          name,
           repo: [place.repo],
           path,
           limit: 50,
@@ -376,12 +380,13 @@ function FileLevel({
   });
   const shown = list.items;
   const found = definitions.data?.symbols;
-  // The symbol chosen has its tile even when the outline has not come to it.
+  // That symbol has its tile even when the outline has not come to it.
   const symbols = useMemo(() => {
     const placeOf = (s: SymbolInfo) => placeKey(placeOfDefinition(s.loc));
     const listed = new Set(shown.map(placeOf));
-    return [...definitionsOf(found, place).filter((s) => !listed.has(placeOf(s))), ...shown];
-  }, [shown, found, place]);
+    const own = named === null ? [] : definitionsOf(found, named);
+    return [...own.filter((s) => !listed.has(placeOf(s))), ...shown];
+  }, [shown, found, named]);
   const tiles = useMemo(() => symbols.map((s) => symbolTile(s, anchors)), [symbols, anchors]);
 
   const details = useRef<HTMLHeadingElement>(null);
@@ -403,11 +408,14 @@ function FileLevel({
   if (list.error && list.items.length === 0) {
     return <Failure error={list.error} onRetry={list.reload} onClose={onClose} />;
   }
-  if (list.loading) return <Waiting />;
+  if (list.loading && !list.restarted) return <Waiting />;
   return (
     <Frame
+      notice={list.restarted && !list.loading ? <Restarted /> : null}
       canvas={
-        tiles.length === 0 ? (
+        list.loading ? (
+          <Waiting />
+        ) : tiles.length === 0 ? (
           <EmptyState icon={<KindIcon kind="file" />} title="No symbols in this file">
             The index found no function, type or other definition in it. Its text is in the details.
           </EmptyState>
@@ -426,20 +434,13 @@ function FileLevel({
               list.error ? (
                 <ServerError error={list.error} onRetry={list.reload} />
               ) : list.more ? (
-                <>
-                  {list.restarted ? (
-                    <p role="status" className="text-sm text-fg-muted">
-                      The index changed. The listing restarted from the first page.
-                    </p>
-                  ) : null}
-                  <Button
-                    className="self-start"
-                    aria-disabled={list.loadingMore || undefined}
-                    onClick={list.loadMore}
-                  >
-                    {list.loadingMore ? 'Loading more…' : 'Load more symbols'}
-                  </Button>
-                </>
+                <Button
+                  className="self-start"
+                  aria-disabled={list.loadingMore || undefined}
+                  onClick={list.loadMore}
+                >
+                  {list.loadingMore ? 'Loading more…' : 'Load more symbols'}
+                </Button>
               ) : null
             }
           />
@@ -465,10 +466,13 @@ function FileLevel({
 
 /** The tiles, and the details beside them, or under them where there is less room. */
 function Frame({
+  notice,
   canvas,
   details,
   status = '',
 }: {
+  /** Said over the tiles, however many of them are drawn. */
+  notice?: ReactNode;
   canvas: ReactNode;
   details: ReactNode;
   status?: string;
@@ -476,6 +480,7 @@ function Frame({
   return (
     <div className="relative flex min-h-0 flex-1 max-[1100px]:flex-col max-[1100px]:overflow-y-auto">
       <div className="min-w-0 flex-1 overflow-y-auto max-[1100px]:flex-none max-[1100px]:overflow-visible">
+        {notice ? <div className="px-4 pt-4">{notice}</div> : null}
         {canvas}
       </div>
       <aside
