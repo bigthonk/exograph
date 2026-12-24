@@ -78,7 +78,7 @@ describe('finding code', () => {
     expect(call.mock.calls.some(([, args]) => 'path' in (args as object))).toBe(false);
   });
 
-  it.each(['///', '***', '//ab', '*/*a'])(
+  it.each(['///', '***', '//ab', '*/*a', '*/**/**/'])(
     'lists no file by %s, which nearly every path has',
     async (text) => {
       const { api, call } = client();

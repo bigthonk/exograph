@@ -649,9 +649,35 @@ describe('words that no note holds', () => {
     expect(address(router)).not.toBe(there);
   });
 
-  it('are looked for as far as the field of Find code holds them', async () => {
-    const { memory } = open(`/atlas?q=${'z'.repeat(300)}`);
-    const held = 'z'.repeat(200);
+  it('leave what was last looked for in place when a note comes and goes', async () => {
+    const { memory, user } = open('/atlas?q=retry_budget');
+    memory.code.push(BUDGET);
+    const field = async () => within(await form()).findByRole('searchbox');
+    await user.clear(await field());
+    await user.type(await field(), 'zebra{Enter}');
+    await screen.findByText('No code found for “zebra”.');
+    memory.add({ path: 'new.md', title: 'New', lines: [{ text: 'retry_budget' }] });
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await section(/^Matching notes \(1\)/);
+    expect(screen.queryByRole('search', { name: 'Find code' })).toBeNull();
+    memory.remove('New');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 1100)));
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await screen.findByText('No notes match “retry_budget”.', {}, PATIENT);
+    expect(await field()).toHaveValue('zebra');
+    expect(await screen.findByText('No code found for “zebra”.')).toBeVisible();
+  });
+
+  it.each([
+    ['z'.repeat(300), 'z'.repeat(200)],
+    // The last character takes two units, of which only one has room.
+    [`${'z'.repeat(199)}😀`, 'z'.repeat(199)],
+  ])('are looked for as far as the field of Find code holds them', async (words, held) => {
+    const { memory } = open(`/atlas?q=${encodeURIComponent(words)}`);
     const code = await form();
     expect(await within(code).findByText(`No code found for “${held}”.`)).toBeVisible();
     expect(within(code).getByRole('searchbox')).toHaveValue(held);

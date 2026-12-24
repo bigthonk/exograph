@@ -65,9 +65,9 @@ async function findFiles(
   options: { signal: AbortSignal },
 ): Promise<FindAnswer> {
   const part = text.replace(/^\/+/, '');
-  // A shorter text is in nearly every path, and would have the server read every file. A
-  // `*` stands for any text, so it narrows nothing.
-  if (part.replaceAll('*', '').length < 3) return { found: [], more: false };
+  // A shorter text is in nearly every path, and would have the server read every file.
+  // Slashes are in most, and a `*` stands for any text, so neither counts.
+  if (part.replace(/[*/]/g, '').length < 3) return { found: [], more: false };
   // Any line of a file whose path holds the text; the groups are then those files.
   const args = {
     query: '.',

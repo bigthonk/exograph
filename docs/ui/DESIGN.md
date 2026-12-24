@@ -735,7 +735,8 @@ the card chosen, else the first one, if it is in view, stays where it
 was on the screen as far as the map scrolls.
 
 The field searches notes only. When none match, the page says so and has
-Find code below, already looking for the same words in every repository.
+Find code below, already looking for the same words in every repository, or
+for as much of them as its field holds (200 characters).
 What it finds is listed and not opened, also when it is one definition, so
 Back from the code shows the list again, or that of what was last looked for
 in Find code there. Code opened from there covers the

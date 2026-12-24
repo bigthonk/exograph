@@ -362,7 +362,8 @@ function Results({
             <section aria-label="In the code" className="mx-auto -mt-4 max-w-md px-3 pb-8">
               <FindCode
                 place={null}
-                offer={start.code ?? state.q}
+                // As it is now: the form may have come and gone as the memory changed.
+                offer={memoryOf(api).placeOf(run).code ?? state.q}
                 onAsk={(code) => {
                   onPlace({ code });
                 }}

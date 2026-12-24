@@ -52,7 +52,8 @@ export function FindCode({
   const api = useApi();
   const id = useId();
   const repo = place?.repo ?? null;
-  const [text, setText] = useState(offer?.slice(0, LONGEST) ?? '');
+  // Cut to what the field holds, and not in the middle of a character of two units.
+  const [text, setText] = useState(offer?.slice(0, LONGEST).replace(/[\uD800-\uDBFF]$/, '') ?? '');
   // The offer is `text` until the person types.
   const [ask, setAsk] = useState<Ask | null>(
     offer === null ? null : { text, repo, n: 0, offered: true },
