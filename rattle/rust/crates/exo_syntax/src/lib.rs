@@ -129,10 +129,7 @@ pub fn extract_capped(
     max_syms: usize,
     max_refs: usize,
 ) -> Result<Extracted, Error> {
-    let lang = match known_language(language) {
-        Ok(lang) => lang,
-        Err(error) => return Err(error),
-    };
+    let lang = known_language(language)?;
     let mut supported = false;
     for name in SUPPORTED {
         if name == lang {
@@ -252,6 +249,6 @@ pub fn has_very_long_lines(src: &[u8]) -> bool {
     src.len() >= MEAN_LINE_MIN_BYTES && src.len() / lines >= MAX_MEAN_LINE_BYTES && {
         // `len > mean * lines`, without a product that could overflow.
         let whole = src.len() / lines;
-        whole > MAX_MEAN_LINE_BYTES || src.len() % lines > 0
+        whole > MAX_MEAN_LINE_BYTES || !src.len().is_multiple_of(lines)
     }
 }

@@ -73,10 +73,10 @@ pub fn query_words(query: &str) -> Vec<&str> {
     let mut at = 0;
     for c in query.chars() {
         if is_word_break(c) {
-            if let Some(s) = start {
-                if let Some(word) = query.get(s..at) {
-                    words.push(word);
-                }
+            if let Some(s) = start
+                && let Some(word) = query.get(s..at)
+            {
+                words.push(word);
             }
             start = None;
         } else if start.is_none() {
@@ -84,10 +84,10 @@ pub fn query_words(query: &str) -> Vec<&str> {
         }
         at += c.len_utf8();
     }
-    if let Some(s) = start {
-        if let Some(word) = query.get(s..) {
-            words.push(word);
-        }
+    if let Some(s) = start
+        && let Some(word) = query.get(s..)
+    {
+        words.push(word);
     }
     words
 }
@@ -357,11 +357,7 @@ impl Parser<'_> {
     fn concat(&mut self) -> Option<TrigramQuery> {
         let mut parts: Vec<TrigramQuery> = Vec::new();
         let mut run = String::new();
-        loop {
-            let c = match self.peek() {
-                Some(c) => c,
-                None => break,
-            };
+        while let Some(c) = self.peek() {
             let atom = match c {
                 '|' | ')' => break,
                 '(' => self.group()?,

@@ -592,14 +592,14 @@ impl<'a, 'o> R<'a, 'o> {
         let depth = self.frames.len();
         self.end_pending(depth, false, false);
         let mut header = H_NONE;
-        if let Some(frame) = self.frames.last_mut() {
-            if frame.kind == K_KW {
-                header = frame.header;
-                frame.cond = false;
-                if frame.clause {
-                    frame.clause = false;
-                    frame.first = true;
-                }
+        if let Some(frame) = self.frames.last_mut()
+            && frame.kind == K_KW
+        {
+            header = frame.header;
+            frame.cond = false;
+            if frame.clause {
+                frame.clause = false;
+                frame.first = true;
             }
         }
         if header == H_OPEN {
@@ -751,12 +751,11 @@ impl<'a, 'o> R<'a, 'o> {
             Some(frame) => frame,
             None => return,
         };
-        if frame.kind == K_KW {
-            if let Some(sym) = frame.sym {
-                if lost {
-                    self.set_end(sym, self.last_end);
-                }
-            }
+        if frame.kind == K_KW
+            && let Some(sym) = frame.sym
+            && lost
+        {
+            self.set_end(sym, self.last_end);
         }
         if lost && frame.kind == K_PARAMS && frame.def_params {
             // A method whose parameters never closed.
@@ -804,11 +803,8 @@ impl<'a, 'o> R<'a, 'o> {
     /// `and` follows, and the statement is more than the symbol. `only_defs`: at a `,`
     /// that a constant's value may hold.
     fn end_pending(&mut self, depth: usize, wrapped: bool, only_defs: bool) {
-        loop {
-            let (kind, sym, at_depth, start, doc) = match self.pend.last() {
-                Some(p) => (p.kind, p.sym, p.depth, p.start, p.doc),
-                None => break,
-            };
+        while let Some(p) = self.pend.last() {
+            let (kind, sym, at_depth, start, doc) = (p.kind, p.sym, p.depth, p.start, p.doc);
             if at_depth < depth || (only_defs && kind != P_DEF) {
                 break;
             }
@@ -819,10 +815,8 @@ impl<'a, 'o> R<'a, 'o> {
             } else {
                 self.out.pop_scope();
             }
-            if !wrapped {
-                if let Some((a, b)) = doc {
-                    self.out.set_doc(sym, a, b);
-                }
+            if !wrapped && let Some((a, b)) = doc {
+                self.out.set_doc(sym, a, b);
             }
         }
     }
@@ -942,31 +936,32 @@ impl<'a, 'o> R<'a, 'o> {
             return;
         }
         if special == S_ROUTE {
-            if let Some(path) = &literal {
-                if path.starts_with('/') {
-                    if is_route(path.as_bytes()) {
-                        self.add_ref(RefKind::Route, path.as_bytes(), arg_start, arg_end);
-                    }
-                    let method = http_method(sub(self.out.src, name_start as usize, name_end as usize));
-                    self.out.add_route(path.as_bytes(), method, arg_start as u32, Handler::None);
-                    return;
+            if let Some(path) = &literal
+                && path.starts_with('/')
+            {
+                if is_route(path.as_bytes()) {
+                    self.add_ref(RefKind::Route, path.as_bytes(), arg_start, arg_end);
                 }
+                let method = http_method(sub(self.out.src, name_start as usize, name_end as usize));
+                self.out
+                    .add_route(path.as_bytes(), method, arg_start, Handler::None);
+                return;
             }
             self.add_ref(RefKind::Call, full.as_bytes(), name_start, name_end);
         }
-        if let Some(text) = literal {
-            if is_client_call(full.as_bytes(), text.as_bytes()) {
-                self.add_ref(RefKind::ClientUrl, text.as_bytes(), arg_start, arg_end);
-            }
+        if let Some(text) = literal
+            && is_client_call(full.as_bytes(), text.as_bytes())
+        {
+            self.add_ref(RefKind::ClientUrl, text.as_bytes(), arg_start, arg_end);
         }
     }
 
     /// The token that ends at `end` is all of the argument it started, so far.
     fn arg_token(&mut self, start: usize, end: usize) {
-        if let Some(f) = self.frames.last_mut() {
-            if f.arg_start == start as u32 {
-                f.arg_end = end as u32;
-            }
+        if let Some(f) = self.frames.last_mut()
+            && f.arg_start == start as u32
+        {
+            f.arg_end = end as u32;
         }
     }
 
@@ -1513,12 +1508,12 @@ impl<'a, 'o> R<'a, 'o> {
         let p = self.pos;
         let d = at(src, p + 1);
         if d == b'<' {
-            if self.val {
-                if let Some((lit, end)) = heredoc(src, p) {
-                    self.heredocs.push(lit);
-                    self.operand(p, end, A_OTHER);
-                    return;
-                }
+            if self.val
+                && let Some((lit, end)) = heredoc(src, p)
+            {
+                self.heredocs.push(lit);
+                self.operand(p, end, A_OTHER);
+                return;
             }
             self.arith(p, 2);
             return;
@@ -1670,23 +1665,23 @@ impl<'a, 'o> R<'a, 'o> {
         self.stmt = false;
         if lit.string {
             let len = end - start;
-            if len >= 8 && len <= MAX_NAME_BYTES {
-                if let Some(text) = string_literal(sub(src, start, end)) {
-                    if is_grpc_method(text.as_bytes()) {
-                        self.add_ref(RefKind::ClientUrl, text.as_bytes(), lit.start, end as u32);
-                    }
-                }
+            if (8..=MAX_NAME_BYTES).contains(&len)
+                && let Some(text) = string_literal(sub(src, start, end))
+                && is_grpc_method(text.as_bytes())
+            {
+                self.add_ref(RefKind::ClientUrl, text.as_bytes(), lit.start, end as u32);
             }
         }
         if lit.quoted && at(src, end) == b':' && at(src, end + 1) != b':' {
             let kind = self.top_kind();
             let mut is_arg = false;
-            if let Some(f) = self.frames.last_mut() {
-                if f.arg_start == lit.start && (is_list(kind) || kind == K_HASH) {
-                    // `"key": value`.
-                    f.arg_kind = A_OTHER;
-                    is_arg = true;
-                }
+            if let Some(f) = self.frames.last_mut()
+                && f.arg_start == lit.start
+                && (is_list(kind) || kind == K_HASH)
+            {
+                // `"key": value`.
+                f.arg_kind = A_OTHER;
+                is_arg = true;
             }
             if is_arg {
                 self.pos = end + 1;
@@ -1700,11 +1695,9 @@ impl<'a, 'o> R<'a, 'o> {
     fn here_body(&mut self, lit: Lit, from: usize, resumed: bool) {
         let src = self.src;
         let mut p = from;
-        if resumed {
-            if let Some(end) = heredoc_ends(src, &lit, p) {
-                self.end_here(end);
-                return;
-            }
+        if resumed && let Some(end) = heredoc_ends(src, &lit, p) {
+            self.end_here(end);
+            return;
         }
         loop {
             if p >= src.len() {
@@ -1718,20 +1711,20 @@ impl<'a, 'o> R<'a, 'o> {
                 while at(src, q) == b' ' || at(src, q) == b'\t' {
                     q += 1;
                 }
-                if q == p || lit.indent {
-                    if let Some(end) = heredoc_ends(src, &lit, q) {
-                        self.end_here(end);
-                        return;
-                    }
+                if (q == p || lit.indent)
+                    && let Some(end) = heredoc_ends(src, &lit, q)
+                {
+                    self.end_here(end);
+                    return;
                 }
                 p = q;
             } else if lit.interp && c == b'\\' {
                 p += 2;
-                if let Some(end) = heredoc_ends(src, &lit, p) {
-                    if at(src, p - 1) != b'\n' {
-                        self.end_here(end);
-                        return;
-                    }
+                if let Some(end) = heredoc_ends(src, &lit, p)
+                    && at(src, p - 1) != b'\n'
+                {
+                    self.end_here(end);
+                    return;
                 }
             } else if lit.interp && c == b'#' && at(src, p + 1) == b'{' {
                 let mut frame = new_frame(K_INTERP, p as u32);
@@ -1766,7 +1759,7 @@ impl<'a, 'o> R<'a, 'o> {
         let start = self.pos;
         let mut end = ident_end(src, start);
         let first = src[start];
-        let upper = first >= b'A' && first <= b'Z';
+        let upper = first.is_ascii_uppercase();
         let dot = self.dot;
         let kind = self.top_kind();
         let keyed = is_list(kind) || !allows_cmd(kind);
@@ -1951,13 +1944,13 @@ impl<'a, 'o> R<'a, 'o> {
         if named && recv_end > recv_start {
             if (recv_end - recv_start) as usize > 4 * MAX_NAME_BYTES {
                 // Too long to be a row.
-                full.push_str("?");
+                full.push('?');
             } else {
                 push_compact(&mut full, self.out.text(recv_start, recv_end));
             }
         }
         let too_long = full.as_str() == "?";
-        full.push_str(".");
+        full.push('.');
         push_bytes(&mut full, name);
         if !too_long {
             self.add_ref(RefKind::Call, full.as_bytes(), start as u32, end as u32);
@@ -2317,10 +2310,10 @@ impl<'a, 'o> R<'a, 'o> {
         }
         if is_ident_start(c) {
             let mut e = ident_end(src, p);
-            if at(src, e) == b'?' || at(src, e) == b'!' {
-                if at(src, e + 1) != b'=' || at(src, e) == b'?' {
-                    return e + 1;
-                }
+            if (at(src, e) == b'?' || at(src, e) == b'!')
+                && (at(src, e + 1) != b'=' || at(src, e) == b'?')
+            {
+                return e + 1;
             }
             let after = at(src, e + 1);
             if at(src, e) == b'=' && (after == b'(' || is_space(after) || e + 1 >= src.len()) {

@@ -108,18 +108,12 @@ pub struct Sym {
 impl Sym {
     /// The `doc_start` column.
     pub fn doc_start(&self) -> Option<u32> {
-        match self.doc {
-            Some((start, _)) => Some(start),
-            None => None,
-        }
+        self.doc.map(|(start, _)| start)
     }
 
     /// The `doc_end` column.
     pub fn doc_end(&self) -> Option<u32> {
-        match self.doc {
-            Some((_, end)) => Some(end),
-            None => None,
-        }
+        self.doc.map(|(_, end)| end)
     }
 }
 

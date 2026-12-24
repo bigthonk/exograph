@@ -394,12 +394,12 @@ pub fn encode_head(
     } else if options.version == Version::Http10 {
         out.extend_from_slice(b"connection: keep-alive\r\n");
     }
-    if let Some(date) = options.date {
-        if valid_value(date) {
-            out.extend_from_slice(b"date: ");
-            out.extend_from_slice(date.as_bytes());
-            out.extend_from_slice(b"\r\n");
-        }
+    if let Some(date) = options.date
+        && valid_value(date)
+    {
+        out.extend_from_slice(b"date: ");
+        out.extend_from_slice(date.as_bytes());
+        out.extend_from_slice(b"\r\n");
     }
     out.extend_from_slice(b"\r\n");
     Ok(out)
@@ -457,19 +457,14 @@ pub fn http_date(unix_seconds: u64) -> String {
     out.push(b':');
     push_padded(in_day % 60, 2, &mut out);
     out.extend_from_slice(b" GMT");
-    match String::from_utf8(out) {
-        Ok(text) => text,
-        Err(_) => String::new(),
-    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 fn name_at(names: &[&'static str], index: u64) -> &'static str {
-    let mut i = 0u64;
-    for name in names {
-        if i == index {
+    for (i, name) in names.iter().enumerate() {
+        if i as u64 == index {
             return name;
         }
-        i += 1;
     }
     "???"
 }

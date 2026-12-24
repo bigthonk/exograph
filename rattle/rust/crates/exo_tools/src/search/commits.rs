@@ -497,15 +497,10 @@ pub(crate) fn scan(view: &mut RepoView, head: usize, query: &Query<'_>) -> Resul
         let words = query.pattern.mode == SearchMode::Words;
         // The commits to check, in order, each with its bm25 when the table ranked it.
         let mut candidates: Vec<(u32, Option<f64>)> = Vec::new();
-        let narrowed = match &corpus {
-            Some(corpus) => {
-                if on_chain && head == asked {
-                    Some(corpus)
-                } else {
-                    None
-                }
-            }
-            None => None,
+        let narrowed = if on_chain && head == asked {
+            corpus.as_ref()
+        } else {
+            None
         };
         while let Some(seq) = walk.next(index, lookup) {
             match narrowed {

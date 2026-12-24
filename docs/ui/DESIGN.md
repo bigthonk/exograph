@@ -1233,8 +1233,16 @@ Status calls `status` at `verbosity: "detailed"`, because concise lists
 only repositories that are behind. It shows: actor and chain, mode,
 identity trust, vaults read, vaults write, server version, schema,
 indexer role, organisation, note counts, defects, drifted anchors,
-rejected authors, and each repository's indexed commit and lag. Refresh
-re-calls `status`.
+rejected authors, entries left out of the index, and each repository's
+indexed commit and lag. Refresh re-calls `status`.
+
+"Left out" is `vault.skipped.oversize` plus `vault.skipped.unreadable`
+(contract 3.2). Above zero it is in the warning colour, and under the
+numbers the card says that Search and the Atlas do not show what is left
+out, with one line for each reason whose count is above zero: notes
+larger than 8 MiB, and files or folders, of notes or of the write log,
+that could not be read or indexed. `status` gives counts and no names,
+and so does the page.
 
 A ref whose entry has `sync_error` (contract 7.8 row 106) reads "sync
 failing" in the warning colour in place of its lag, whatever the lag is.
@@ -1641,6 +1649,9 @@ once a second except for the event stream.
 |        | Vaults you write    person/ada  team/platform  org       |
 |        |                                                          |
 |        | Notes 128   Lines 540   Defects 3   Drifted 2            |
+|        | Rejected authors 0   Left out 1                          |
+|        | Search and the Atlas do not show what is left out:       |
+|        | - 1 note is larger than 8 MiB, the most the server reads.|
 |        |                                                          |
 |        | Repository                 Ref   Indexed    Freshness    |
 |        | example.test/acme/payments HEAD  3c9d0e1f2a up to date   |

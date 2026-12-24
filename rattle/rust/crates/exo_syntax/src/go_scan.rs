@@ -520,9 +520,7 @@ impl<'o, 'a> Go<'o, 'a> {
         if top.chain_parts == 1 && matches!(self.t.text(start), b"new" | b"make") {
             return None;
         }
-        let Some(shape) = self.bracket_shape(open, 0) else {
-            return None;
-        };
+        let shape = self.bracket_shape(open, 0)?;
         let weight = shape.generics + shape.qualified;
         if self.t.is_open(after, b'(') && !self.t.nl(after) {
             if named && self.one_argument(after) {
@@ -550,9 +548,7 @@ impl<'o, 'a> Go<'o, 'a> {
             return Some(after);
         }
         if self.t.is_open(after, b'[') && !self.t.nl(after) {
-            let Some(second) = self.bracket_shape(after, 0) else {
-                return None;
-            };
+            let second = self.bracket_shape(after, 0)?;
             let generics = 1 + shape.generics + second.generics;
             let qualified = shape.qualified + second.qualified;
             let generic = shape.sure || second.sure || generics >= 2 || qualified >= 2;
@@ -729,12 +725,12 @@ impl<'o, 'a> Go<'o, 'a> {
                     q += 2;
                     shape.qualified += 1;
                 }
-                if self.t.is_open(q, b'[') {
-                    if let Some(inner) = self.bracket_shape(q, depth + 1) {
-                        shape.generics += 1 + inner.generics;
-                        shape.qualified += inner.qualified;
-                        q = self.t.after_group(q);
-                    }
+                if self.t.is_open(q, b'[')
+                    && let Some(inner) = self.bracket_shape(q, depth + 1)
+                {
+                    shape.generics += 1 + inner.generics;
+                    shape.qualified += inner.qualified;
+                    q = self.t.after_group(q);
                 }
                 Some(q)
             }
@@ -768,12 +764,12 @@ impl<'o, 'a> Go<'o, 'a> {
         let field = top.last_field as usize;
         let direct = end + 1 == open || top.call_at as usize == open;
         let after_field = field + 1 == open || top.call_at as usize == open;
-        if parts >= 1 && parts <= 4 && direct {
+        if (1..=4).contains(&parts) && direct {
             push_compact(name, self.out.text(self.t.start(start), self.t.end(end)));
             self.out
                 .add_ref(RefKind::Call, name.as_bytes(), self.t.start(start), self.t.end(end));
         } else if top.last_field != NO && after_field {
-            name.push_str(".");
+            name.push('.');
             push_compact(name, self.t.text(field));
             self.out
                 .add_ref(RefKind::Call, name.as_bytes(), self.t.start(field), self.t.end(field));
@@ -877,15 +873,15 @@ impl<'o, 'a> Go<'o, 'a> {
         if text.len() < 8 || text.len() > MAX_NAME_BYTES {
             return;
         }
-        if let Some(literal) = string_literal(text) {
-            if is_grpc_method(literal.as_bytes()) {
-                self.out.add_ref(
-                    RefKind::ClientUrl,
-                    literal.as_bytes(),
-                    self.t.start(i),
-                    self.t.end(i),
-                );
-            }
+        if let Some(literal) = string_literal(text)
+            && is_grpc_method(literal.as_bytes())
+        {
+            self.out.add_ref(
+                RefKind::ClientUrl,
+                literal.as_bytes(),
+                self.t.start(i),
+                self.t.end(i),
+            );
         }
     }
 
@@ -1074,10 +1070,10 @@ impl<'o, 'a> Go<'o, 'a> {
                     }
                 }
                 Some(Kind::Punct) => {
-                    if let Some(byte) = separator {
-                        if self.t.byte(q) == byte {
-                            return q;
-                        }
+                    if let Some(byte) = separator
+                        && self.t.byte(q) == byte
+                    {
+                        return q;
                     }
                 }
                 _ => {}
@@ -1642,12 +1638,13 @@ impl<'o, 'a> Go<'o, 'a> {
         let body = self.t.is_open(p, b'{') && !unclosed;
         let end = if body { self.t.group_end(p) } else { self.t.end(p.max(1) - 1) };
         let mut pops = 0u8;
-        if let Some(open) = receiver {
-            if let Some(ty) = self.receiver_type(open) {
-                if self.out.push_virtual_scope(ScopeKind::Type, self.t.text(ty)) {
-                    pops += 1;
-                }
-            }
+        if let Some(open) = receiver
+            && let Some(ty) = self.receiver_type(open)
+            && self
+                .out
+                .push_virtual_scope(ScopeKind::Type, self.t.text(ty))
+        {
+            pops += 1;
         }
         let doc = self.t.doc_for(self.out, i);
         let id = self.out.add_sym(Decl {

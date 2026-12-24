@@ -136,10 +136,7 @@ fn symbol_around(symbols: &[SymSpan], line: u32) -> Option<usize> {
 fn position(used: &[usize], i: Option<usize>) -> Option<u32> {
     let i = i?;
     match used.binary_search(&i) {
-        Ok(place) => match u32::try_from(place) {
-            Ok(place) => Some(place),
-            Err(_) => None,
-        },
+        Ok(place) => u32::try_from(place).ok(),
         Err(_) => None,
     }
 }

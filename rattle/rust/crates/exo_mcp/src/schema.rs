@@ -188,10 +188,10 @@ impl Catalog {
                 }
             }
         }
-        if let Some(extra) = map.get("additionalProperties") {
-            if !extra.is_bool() {
-                return Err(bad("additionalProperties must be true or false".to_string()));
-            }
+        if let Some(extra) = map.get("additionalProperties")
+            && !extra.is_bool()
+        {
+            return Err(bad("additionalProperties must be true or false".to_string()));
         }
         if let Some(items) = map.get("items") {
             self.lint_at(items, &format!("{at}[]"), depth.saturating_add(1))?;
@@ -204,10 +204,10 @@ impl Catalog {
                 self.lint_at(child, &format!("{at}.{name}"), depth.saturating_add(1))?;
             }
         }
-        if let Some(default) = map.get("default") {
-            if let Err(e) = self.validate(schema, default) {
-                return Err(bad(format!("default does not validate: {}", e.message)));
-            }
+        if let Some(default) = map.get("default")
+            && let Err(e) = self.validate(schema, default)
+        {
+            return Err(bad(format!("default does not validate: {}", e.message)));
         }
         Ok(())
     }
@@ -231,23 +231,25 @@ impl Catalog {
                 };
                 // JSON Schema counts characters, not bytes.
                 let length = text.chars().count() as u64;
-                if let Some(min) = limit("minLength") {
-                    if length < min {
-                        if min == 1 {
-                            return Err(fail("must not be empty"));
-                        }
-                        return Err(fail(&format!("must be at least {min} characters long")));
+                if let Some(min) = limit("minLength")
+                    && length < min
+                {
+                    if min == 1 {
+                        return Err(fail("must not be empty"));
                     }
+                    return Err(fail(&format!("must be at least {min} characters long")));
                 }
-                if let Some(max) = limit("maxLength") {
-                    if length > max {
-                        return Err(fail(&format!("must be at most {max} characters long, and is {length}")));
-                    }
+                if let Some(max) = limit("maxLength")
+                    && length > max
+                {
+                    return Err(fail(&format!(
+                        "must be at most {max} characters long, and is {length}"
+                    )));
                 }
-                if let Some(pattern) = schema.get("pattern").and_then(Value::as_str) {
-                    if !self.compiled(pattern)?.is_match(text) {
-                        return Err(fail(&format!("must match the pattern {pattern}")));
-                    }
+                if let Some(pattern) = schema.get("pattern").and_then(Value::as_str)
+                    && !self.compiled(pattern)?.is_match(text)
+                {
+                    return Err(fail(&format!("must match the pattern {pattern}")));
                 }
                 value.clone()
             }
@@ -258,15 +260,15 @@ impl Catalog {
                     }
                     return Err(fail("must be an integer"));
                 };
-                if let Some(min) = schema.get("minimum").and_then(Value::as_i64) {
-                    if n < min {
-                        return Err(fail(&format!("must be at least {min}")));
-                    }
+                if let Some(min) = schema.get("minimum").and_then(Value::as_i64)
+                    && n < min
+                {
+                    return Err(fail(&format!("must be at least {min}")));
                 }
-                if let Some(max) = schema.get("maximum").and_then(Value::as_i64) {
-                    if n > max {
-                        return Err(fail(&format!("must be at most {max}")));
-                    }
+                if let Some(max) = schema.get("maximum").and_then(Value::as_i64)
+                    && n > max
+                {
+                    return Err(fail(&format!("must be at most {max}")));
                 }
                 Value::from(n)
             }
@@ -274,15 +276,15 @@ impl Catalog {
                 let Some(n) = value.as_f64() else {
                     return Err(fail("must be a number"));
                 };
-                if let Some(min) = schema.get("minimum").and_then(Value::as_f64) {
-                    if n < min {
-                        return Err(fail(&format!("must be at least {min}")));
-                    }
+                if let Some(min) = schema.get("minimum").and_then(Value::as_f64)
+                    && n < min
+                {
+                    return Err(fail(&format!("must be at least {min}")));
                 }
-                if let Some(max) = schema.get("maximum").and_then(Value::as_f64) {
-                    if n > max {
-                        return Err(fail(&format!("must be at most {max}")));
-                    }
+                if let Some(max) = schema.get("maximum").and_then(Value::as_f64)
+                    && n > max
+                {
+                    return Err(fail(&format!("must be at most {max}")));
                 }
                 value.clone()
             }
@@ -297,15 +299,17 @@ impl Catalog {
                     return Err(fail("must be an array"));
                 };
                 let count = items.len() as u64;
-                if let Some(min) = limit("minItems") {
-                    if count < min {
-                        return Err(fail(&format!("must have at least {min} item(s)")));
-                    }
+                if let Some(min) = limit("minItems")
+                    && count < min
+                {
+                    return Err(fail(&format!("must have at least {min} item(s)")));
                 }
-                if let Some(max) = limit("maxItems") {
-                    if count > max {
-                        return Err(fail(&format!("must have at most {max} item(s), and has {count}")));
-                    }
+                if let Some(max) = limit("maxItems")
+                    && count > max
+                {
+                    return Err(fail(&format!(
+                        "must have at most {max} item(s), and has {count}"
+                    )));
                 }
                 let mut out = Vec::with_capacity(items.len());
                 for (i, item) in items.iter().enumerate() {
@@ -317,10 +321,10 @@ impl Catalog {
                         None => out.push(item.clone()),
                     }
                 }
-                if schema.get("uniqueItems").and_then(Value::as_bool) == Some(true) {
-                    if let Some(repeated) = first_repeat(&out) {
-                        return Err(fail(&format!("must not repeat an item: {repeated}")));
-                    }
+                if schema.get("uniqueItems").and_then(Value::as_bool) == Some(true)
+                    && let Some(repeated) = first_repeat(&out)
+                {
+                    return Err(fail(&format!("must not repeat an item: {repeated}")));
                 }
                 Value::Array(out)
             }
@@ -333,10 +337,10 @@ impl Catalog {
                     schema.get("properties").and_then(Value::as_object).unwrap_or(&no_properties);
                 if let Some(required) = schema.get("required").and_then(Value::as_array) {
                     for name in required {
-                        if let Some(name) = name.as_str() {
-                            if !map.contains_key(name) {
-                                return Err(ToolError::invalid(&child_path(path, name), "is required"));
-                            }
+                        if let Some(name) = name.as_str()
+                            && !map.contains_key(name)
+                        {
+                            return Err(ToolError::invalid(&child_path(path, name), "is required"));
                         }
                     }
                 }
@@ -369,16 +373,16 @@ impl Catalog {
                         }
                     }
                 }
-                if let Some(min) = limit("minProperties") {
-                    if (map.len() as u64) < min {
-                        return Err(fail(&format!("must have at least {min} field(s)")));
-                    }
+                if let Some(min) = limit("minProperties")
+                    && (map.len() as u64) < min
+                {
+                    return Err(fail(&format!("must have at least {min} field(s)")));
                 }
                 for (name, child_schema) in properties.entries() {
-                    if !out.contains_key(name) {
-                        if let Some(default) = child_schema.get("default") {
-                            out.insert(name.clone(), default.clone());
-                        }
+                    if !out.contains_key(name)
+                        && let Some(default) = child_schema.get("default")
+                    {
+                        out.insert(name.clone(), default.clone());
                     }
                 }
                 out.sort_keys();
@@ -389,17 +393,17 @@ impl Catalog {
             }
         };
 
-        if let Some(allowed) = schema.get("enum").and_then(Value::as_array) {
-            if !allowed.contains(&out) {
-                let mut listed = String::new();
-                for (i, value) in allowed.iter().enumerate() {
-                    if i > 0 {
-                        listed.push_str(", ");
-                    }
-                    exo_json::write_compact(&mut listed, value);
+        if let Some(allowed) = schema.get("enum").and_then(Value::as_array)
+            && !allowed.contains(&out)
+        {
+            let mut listed = String::new();
+            for (i, value) in allowed.iter().enumerate() {
+                if i > 0 {
+                    listed.push_str(", ");
                 }
-                return Err(fail(&format!("must be one of {listed}")));
+                exo_json::write_compact(&mut listed, value);
             }
+            return Err(fail(&format!("must be one of {listed}")));
         }
         Ok(out)
     }
@@ -512,13 +516,16 @@ fn announced(def: &ToolDef) -> Result<Value, ToolError> {
             return Err(internal(format!("the annotations of {} are not an object", def.name)));
         };
         let mut hints = Map::new();
-        if let Some(title) = given.get("title") {
-            if !title.is_null() {
-                if !title.is_string() {
-                    return Err(internal(format!("the title of {} is not a string", def.name)));
-                }
-                hints.insert("title", title.clone());
+        if let Some(title) = given.get("title")
+            && !title.is_null()
+        {
+            if !title.is_string() {
+                return Err(internal(format!(
+                    "the title of {} is not a string",
+                    def.name
+                )));
             }
+            hints.insert("title", title.clone());
         }
         for key in ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] {
             match given.get(key) {
@@ -615,14 +622,14 @@ fn first_repeat(items: &[Value]) -> Option<&Value> {
     let mut best: Option<usize> = None;
     let mut i = 1usize;
     while i < order.len() {
-        if let (Some(prev), Some(this)) = (order.get(i.saturating_sub(1)), order.get(i)) {
-            if seen.get(*prev) == seen.get(*this) {
-                let earlier = match best {
-                    Some(found) => found.min(*this),
-                    None => *this,
-                };
-                best = Some(earlier);
-            }
+        if let (Some(prev), Some(this)) = (order.get(i.saturating_sub(1)), order.get(i))
+            && seen.get(*prev) == seen.get(*this)
+        {
+            let earlier = match best {
+                Some(found) => found.min(*this),
+                None => *this,
+            };
+            best = Some(earlier);
         }
         i = i.saturating_add(1);
     }

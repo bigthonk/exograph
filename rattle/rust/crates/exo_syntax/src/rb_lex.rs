@@ -94,7 +94,7 @@ pub(crate) fn is_ident_byte(b: u8) -> bool {
 
 /// A byte a name can start with.
 pub(crate) fn is_ident_start(b: u8) -> bool {
-    is_ident_byte(b) && !(b >= b'0' && b <= b'9')
+    is_ident_byte(b) && !b.is_ascii_digit()
 }
 
 /// The end of the run of name bytes that starts at `i`.
@@ -115,7 +115,7 @@ pub(crate) fn is_space(b: u8) -> bool {
 }
 
 fn is_alnum(b: u8) -> bool {
-    (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || b >= 0x80
+    b.is_ascii_digit() || b.is_ascii_lowercase() || b.is_ascii_uppercase() || b >= 0x80
 }
 
 /// The end of an operator that can be a method name or a symbol (`<=>`, `[]=`, `+@`),

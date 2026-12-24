@@ -104,10 +104,12 @@ pub fn classify(lines: &[&str]) -> (Frontmatter, Vec<LineKind>) {
                 None => kinds.push(LineKind::Text),
             },
             Some((c, len)) => {
-                if let Some((c2, len2, info)) = fence {
-                    if c == c2 && len2 >= len && !info {
-                        open = None;
-                    }
+                if let Some((c2, len2, info)) = fence
+                    && c == c2
+                    && len2 >= len
+                    && !info
+                {
+                    open = None;
                 }
                 kinds.push(LineKind::Fence);
             }
@@ -155,10 +157,10 @@ pub fn title_of(path: &str, front: &Frontmatter, lines: &[&str], kinds: &[LineKi
         if kinds.get(i) != Some(&LineKind::Text) {
             continue;
         }
-        if let Some((_, text)) = heading_of(line) {
-            if !text.is_empty() {
-                return text.to_string();
-            }
+        if let Some((_, text)) = heading_of(line)
+            && !text.is_empty()
+        {
+            return text.to_string();
         }
     }
     file_stem(path).to_string()
@@ -262,10 +264,10 @@ fn read_anchors(line: &str, repo_ids: &[&str], anchors: &mut Vec<Anchor>) -> Vec
         from = pos + SCHEME.len();
         // Every earlier anchor starts before `pos` and ends at or before the start of
         // the last one, so only the last can hold `pos`.
-        if let Some((_, end)) = spans.last() {
-            if pos < *end {
-                continue;
-            }
+        if let Some((_, end)) = spans.last()
+            && pos < *end
+        {
+            continue;
         }
         let glued = match char_before(line, pos) {
             Some(c) => c.is_alphanumeric(),
@@ -297,10 +299,11 @@ fn link_target(inner: &str) -> (&str, Option<&str>) {
         None => inner,
     };
     let target = target.trim();
-    if let Some((title, id)) = target.rsplit_once("#^") {
-        if id.len() == 12 && exo_hash::is_lower_hex(id) {
-            return (title.trim(), Some(id));
-        }
+    if let Some((title, id)) = target.rsplit_once("#^")
+        && id.len() == 12
+        && exo_hash::is_lower_hex(id)
+    {
+        return (title.trim(), Some(id));
     }
     (target, None)
 }

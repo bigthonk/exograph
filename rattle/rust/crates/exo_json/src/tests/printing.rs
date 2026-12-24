@@ -74,6 +74,10 @@ fn floats_with_an_exponent() {
 }
 
 #[test]
+#[allow(
+    clippy::excessive_precision,
+    reason = "keep the exact halfway inputs shared with the native rounding tests"
+)]
 fn floats_half_way_between_two_shortest_forms_take_the_even_one() {
     // Each is exactly ....25 or ....75 with 16 digits to print; Ryu rounds to even.
     assert_eq!(float(644379870255761.25), "644379870255761.2");

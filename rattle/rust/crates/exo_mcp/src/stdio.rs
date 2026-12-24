@@ -134,6 +134,10 @@ impl<R: Read> LineReader<R> {
     }
 
     /// The next line.
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "the native reader returns Line, including its own EOF case"
+    )]
     pub fn next(&mut self) -> Line {
         let mut line: Vec<u8> = Vec::new();
         let mut too_long = false;
@@ -215,10 +219,10 @@ pub fn serve_with<R: Read, W: Write, L: Write, T: Tools>(
                 return End::Io(e);
             }
         }
-        if !step.out.is_empty() {
-            if let Err(e) = output.flush() {
-                return End::Io(e);
-            }
+        if !step.out.is_empty()
+            && let Err(e) = output.flush()
+        {
+            return End::Io(e);
         }
         if let Some(why) = step.fatal {
             return End::Fatal(why);

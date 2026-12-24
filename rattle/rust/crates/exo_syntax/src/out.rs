@@ -116,8 +116,8 @@ impl<'a> Out<'a> {
     pub fn new(src: &'a [u8]) -> Out<'a> {
         let mut line_starts: Vec<u32> = Vec::new();
         line_starts.push(0);
-        for i in 0..src.len() {
-            if src[i] == b'\n' {
+        for (i, &byte) in src.iter().enumerate() {
+            if byte == b'\n' {
                 line_starts.push(i as u32 + 1);
             }
         }
@@ -156,10 +156,7 @@ impl<'a> Out<'a> {
     }
 
     fn scope_kind(&self) -> Option<ScopeKind> {
-        match self.scopes.last() {
-            Some(scope) => Some(scope.kind),
-            None => None,
-        }
+        self.scopes.last().map(|scope| scope.kind)
     }
 
     pub fn in_type(&self) -> bool {
@@ -188,11 +185,11 @@ impl<'a> Out<'a> {
 
     fn qualify(&self, name: &[u8]) -> String {
         let mut qname = String::new();
-        if let Some(scope) = self.scopes.last() {
-            if !scope.qname.is_empty() {
-                qname.push_str(scope.qname.as_str());
-                qname.push_str(".");
-            }
+        if let Some(scope) = self.scopes.last()
+            && !scope.qname.is_empty()
+        {
+            qname.push_str(scope.qname.as_str());
+            qname.push('.');
         }
         push_bytes(&mut qname, name);
         qname
@@ -274,10 +271,8 @@ impl<'a> Out<'a> {
         self.virt_parent.push(virt);
         let handles = matches!(decl.kind, SymKind::Function | SymKind::Method);
         for api in pending {
-            if handles {
-                if let Some(row) = self.apis.get_mut(api) {
-                    row.sym = Some(id);
-                }
+            if handles && let Some(row) = self.apis.get_mut(api) {
+                row.sym = Some(id);
             }
         }
         if let Some(kind) = decl.scope {
@@ -299,10 +294,11 @@ impl<'a> Out<'a> {
     pub fn set_end(&mut self, id: u32, end: u32) {
         let limit = self.src.len() as u32;
         let mut end_line = 0;
-        if let Some(sym) = self.syms.get(id as usize) {
-            if end > sym.start_byte && end <= limit {
-                end_line = self.end_line_of(sym.start_byte, end);
-            }
+        if let Some(sym) = self.syms.get(id as usize)
+            && end > sym.start_byte
+            && end <= limit
+        {
+            end_line = self.end_line_of(sym.start_byte, end);
         }
         if end_line == 0 {
             return;
@@ -488,17 +484,17 @@ impl<'a> Out<'a> {
                 }
                 None => None,
             };
-            if let Some(name) = named {
-                if self.apis[i].sym.is_none() {
-                    let mut k = 0;
-                    while k < self.syms.len() {
-                        let sym = &self.syms[k];
-                        if sym.name == name && matches!(sym.kind, SymKind::Function | SymKind::Method) {
-                            self.apis[i].sym = Some(k as u32);
-                            break;
-                        }
-                        k += 1;
+            if let Some(name) = named
+                && self.apis[i].sym.is_none()
+            {
+                let mut k = 0;
+                while k < self.syms.len() {
+                    let sym = &self.syms[k];
+                    if sym.name == name && matches!(sym.kind, SymKind::Function | SymKind::Method) {
+                        self.apis[i].sym = Some(k as u32);
+                        break;
                     }
+                    k += 1;
                 }
             }
             i += 1;
@@ -519,8 +515,8 @@ impl<'a> Out<'a> {
     /// in file order wins.
     fn resolve_virtual_parents(&mut self) {
         let mut containers: Vec<u32> = Vec::new();
-        for id in 0..self.syms.len() {
-            if self.syms[id].kind.is_container() {
+        for (id, sym) in self.syms.iter().enumerate() {
+            if sym.kind.is_container() {
                 containers.push(id as u32);
             }
         }
@@ -547,10 +543,11 @@ impl<'a> Out<'a> {
                 }
             }
             let mut parent = None;
-            if let Some(found) = containers.get(lo) {
-                if self.syms[*found as usize].qname == wanted && *found as usize != id {
-                    parent = Some(*found);
-                }
+            if let Some(found) = containers.get(lo)
+                && self.syms[*found as usize].qname == wanted
+                && *found as usize != id
+            {
+                parent = Some(*found);
             }
             self.syms[id].parent = parent;
         }

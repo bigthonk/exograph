@@ -93,12 +93,7 @@ impl RemoteState {
     }
 
     pub fn find(&self, ref_name: &str) -> Option<&RemoteRef> {
-        for r in &self.refs {
-            if r.ref_name == ref_name {
-                return Some(r);
-            }
-        }
-        None
+        self.refs.iter().find(|&r| r.ref_name == ref_name)
     }
 
     /// Records a failure seen at `now`: the time of the first failure in a row is
@@ -108,10 +103,7 @@ impl RemoteState {
             Some((since, _)) => *since,
             None => now,
         };
-        let line = match message.lines().next() {
-            Some(line) => line,
-            None => "",
-        };
+        let line = message.lines().next().unwrap_or_default();
         self.error = Some((since, line.to_string()));
     }
 
@@ -260,10 +252,7 @@ fn path(root_dir: &Path, repo_id: &str) -> std::path::PathBuf {
 /// not have).
 pub fn read(root_dir: &Path, repo_id: &str) -> RemoteState {
     match std::fs::read_to_string(path(root_dir, repo_id)) {
-        Ok(text) => match decode(&text) {
-            Some(state) => state,
-            None => RemoteState::default(),
-        },
+        Ok(text) => decode(&text).unwrap_or_default(),
         Err(_) => RemoteState::default(),
     }
 }
@@ -425,17 +414,12 @@ pub const SYNC_ERROR_MAX_CHARS: usize = 500;
 pub fn shown_message(message: &str, roots: &[String]) -> String {
     let said = exo_cli::tools::without_root(message, roots);
     let mut out = String::new();
-    let mut taken = 0usize;
-    for c in said.chars() {
-        if taken >= SYNC_ERROR_MAX_CHARS {
-            break;
-        }
+    for c in said.chars().take(SYNC_ERROR_MAX_CHARS) {
         if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
             out.push(' ');
         } else {
             out.push(c);
         }
-        taken += 1;
     }
     out
 }

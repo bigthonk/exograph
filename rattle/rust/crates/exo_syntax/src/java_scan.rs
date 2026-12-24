@@ -381,12 +381,12 @@ impl<'o, 'a> Java<'o, 'a> {
             b'.' => {
                 if self.t.is_punct(i + 1, b'<') {
                     // `x.<T>name(..)`.
-                    if let Some(after) = self.type_args(i + 1, false, 0) {
-                        if self.t.is_ident(after) {
-                            self.type_args(i + 1, true, 0);
-                            self.dot_name = after as u32;
-                            return after;
-                        }
+                    if let Some(after) = self.type_args(i + 1, false, 0)
+                        && self.t.is_ident(after)
+                    {
+                        self.type_args(i + 1, true, 0);
+                        self.dot_name = after as u32;
+                        return after;
                     }
                 }
                 i + 1
@@ -436,12 +436,13 @@ impl<'o, 'a> Java<'o, 'a> {
             }
             if self.t.is_punct(next, b'<') {
                 // `a.<T>name(..)`.
-                if let Some(after) = self.type_args(next, false, 0) {
-                    if self.t.is_ident(after) && self.t.is_open(after + 1, b'(') {
-                        self.type_args(next, true, 0);
-                        self.call_chain(i, last, parts, after);
-                        return after + 1;
-                    }
+                if let Some(after) = self.type_args(next, false, 0)
+                    && self.t.is_ident(after)
+                    && self.t.is_open(after + 1, b'(')
+                {
+                    self.type_args(next, true, 0);
+                    self.call_chain(i, last, parts, after);
+                    return after + 1;
                 }
             }
             break;
@@ -474,12 +475,12 @@ impl<'o, 'a> Java<'o, 'a> {
         }
         if self.t.is_punct(last + 1, b'<') {
             // `Name<A>::new`.
-            if let Some(after) = self.type_args(last + 1, false, 0) {
-                if self.t.is_pair(after, b':', b':') {
-                    self.type_ref(i, last);
-                    self.type_args(last + 1, true, 0);
-                    return after;
-                }
+            if let Some(after) = self.type_args(last + 1, false, 0)
+                && self.t.is_pair(after, b':', b':')
+            {
+                self.type_ref(i, last);
+                self.type_args(last + 1, true, 0);
+                return after;
             }
         }
         last + 1
@@ -492,7 +493,7 @@ impl<'o, 'a> Java<'o, 'a> {
         if parts <= 3 {
             push_compact(&mut full, self.out.text(self.t.start(first), self.t.end(last)));
         }
-        full.push_str(".");
+        full.push('.');
         push_bytes(&mut full, self.t.text(name));
         self.call(full.as_bytes(), name);
     }
@@ -509,15 +510,15 @@ impl<'o, 'a> Java<'o, 'a> {
         if !alone {
             return;
         }
-        if let Some(literal) = string_literal(self.t.text(first)) {
-            if is_client_call(name, literal.as_bytes()) {
-                self.out.add_ref(
-                    RefKind::ClientUrl,
-                    literal.as_bytes(),
-                    self.t.start(first),
-                    self.t.end(first),
-                );
-            }
+        if let Some(literal) = string_literal(self.t.text(first))
+            && is_client_call(name, literal.as_bytes())
+        {
+            self.out.add_ref(
+                RefKind::ClientUrl,
+                literal.as_bytes(),
+                self.t.start(first),
+                self.t.end(first),
+            );
         }
     }
 
@@ -528,15 +529,15 @@ impl<'o, 'a> Java<'o, 'a> {
         if text.len() < 8 || text.len() > MAX_NAME_BYTES {
             return;
         }
-        if let Some(literal) = string_literal(text) {
-            if is_grpc_method(literal.as_bytes()) {
-                self.out.add_ref(
-                    RefKind::ClientUrl,
-                    literal.as_bytes(),
-                    self.t.start(i),
-                    self.t.end(i),
-                );
-            }
+        if let Some(literal) = string_literal(text)
+            && is_grpc_method(literal.as_bytes())
+        {
+            self.out.add_ref(
+                RefKind::ClientUrl,
+                literal.as_bytes(),
+                self.t.start(i),
+                self.t.end(i),
+            );
         }
     }
 
@@ -660,11 +661,11 @@ impl<'o, 'a> Java<'o, 'a> {
         }
         let mut after = last + 1;
         let mut args = NO;
-        if self.t.is_punct(after, b'<') {
-            if let Some(end) = self.type_args(after, false, 0) {
-                args = after as u32;
-                after = end;
-            }
+        if self.t.is_punct(after, b'<')
+            && let Some(end) = self.type_args(after, false, 0)
+        {
+            args = after as u32;
+            after = end;
         }
         if self.t.is_open(after, b'(') {
             let mut name = String::new();
@@ -773,10 +774,11 @@ impl<'o, 'a> Java<'o, 'a> {
             self.push(i, FrameKind::Group);
             return i + 1;
         }
-        if self.t.is_closed(i) && self.value_due(i) {
-            if let Some(next) = self.cast(i, close) {
-                return next;
-            }
+        if self.t.is_closed(i)
+            && self.value_due(i)
+            && let Some(next) = self.cast(i, close)
+        {
+            return next;
         }
         self.push(i, FrameKind::Group);
         i + 1
@@ -907,16 +909,19 @@ impl<'o, 'a> Java<'o, 'a> {
                         continue;
                     }
                 }
-                if self.t.is_punct(next, b'<') {
-                    if let Some(end) = self.type_args(next, false, depth + 1) {
-                        if self.t.is_punct(end, b'.') && self.t.is_ident(end + 1) && !is_keyword(self.t.text(end + 1)) {
-                            // `Outer<A>.Inner`: one name to the reference, arguments and all.
-                            last = end + 1;
-                            continue;
-                        }
-                        args = next as u32;
-                        args_end = end as u32;
+                if self.t.is_punct(next, b'<')
+                    && let Some(end) = self.type_args(next, false, depth + 1)
+                {
+                    if self.t.is_punct(end, b'.')
+                        && self.t.is_ident(end + 1)
+                        && !is_keyword(self.t.text(end + 1))
+                    {
+                        // `Outer<A>.Inner`: one name to the reference, arguments and all.
+                        last = end + 1;
+                        continue;
                     }
+                    args = next as u32;
+                    args_end = end as u32;
                 }
                 break;
             }
@@ -1319,10 +1324,10 @@ impl<'o, 'a> Java<'o, 'a> {
         });
         if id.is_some() {
             let mut end = self.t.after_group(body);
-            if let Some((outer, _)) = self.ends.last() {
-                if (*outer as usize) < end {
-                    end = *outer as usize;
-                }
+            if let Some((outer, _)) = self.ends.last()
+                && (*outer as usize) < end
+            {
+                end = *outer as usize;
             }
             self.ends.push((end as u32, true));
             let prefix = if kind == SymKind::Class {
@@ -1364,10 +1369,8 @@ impl<'o, 'a> Java<'o, 'a> {
     /// The path of the first Spring mapping among `annotations`, and the token of its
     /// literal.
     fn mapping(&self, annotations: &[Annotation]) -> Option<(String, usize)> {
-        match self.mapping_method(annotations) {
-            Some((path, literal, _)) => Some((path, literal)),
-            None => None,
-        }
+        self.mapping_method(annotations)
+            .map(|(path, literal, _)| (path, literal))
     }
 
     /// [`Self::mapping`], with the HTTP method the annotation names: by its name
@@ -1450,7 +1453,7 @@ impl<'o, 'a> Java<'o, 'a> {
                 }
                 push_bytes(&mut full, sub(prefix.as_bytes(), 0, end));
             }
-            full.push_str("/");
+            full.push('/');
             let mut from = 0;
             while from < path.len() && path.as_bytes()[from] == b'/' {
                 from += 1;
@@ -1535,10 +1538,10 @@ impl<'o, 'a> Java<'o, 'a> {
         });
         if let Some(id) = id {
             let mut end_tok = end_tok;
-            if let Some((outer, _)) = self.ends.last() {
-                if (*outer as usize) < end_tok {
-                    end_tok = *outer as usize;
-                }
+            if let Some((outer, _)) = self.ends.last()
+                && (*outer as usize) < end_tok
+            {
+                end_tok = *outer as usize;
             }
             self.ends.push((end_tok as u32, false));
             self.routes(annotations, id);
@@ -1584,11 +1587,11 @@ impl<'o, 'a> Java<'o, 'a> {
                 }
                 Some(Kind::Punct) => {
                     let b = self.t.byte(e);
-                    if b == b'<' {
-                        if let Some(after) = self.type_args(e, false, 0) {
-                            e = after;
-                            continue;
-                        }
+                    if b == b'<'
+                        && let Some(after) = self.type_args(e, false, 0)
+                    {
+                        e = after;
+                        continue;
                     }
                     if b == b',' && self.t.is_ident(e + 1) {
                         let after = e + 2;
@@ -1716,10 +1719,10 @@ impl<'o, 'a> Java<'o, 'a> {
         }
         let mut annotations: Vec<Annotation> = Vec::new();
         let p = self.modifiers(i, &mut annotations);
-        if top.kind == FrameKind::Block {
-            if let Some((kind, name, interface)) = self.type_keyword(p) {
-                return self.type_decl(i, p, kind, name, interface, &annotations);
-            }
+        if top.kind == FrameKind::Block
+            && let Some((kind, name, interface)) = self.type_keyword(p)
+        {
+            return self.type_decl(i, p, kind, name, interface, &annotations);
         }
         if !self.t.is_ident(p) {
             return None;

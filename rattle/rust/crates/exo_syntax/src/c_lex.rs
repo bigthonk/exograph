@@ -117,17 +117,17 @@ fn lex_with(src: &[u8], cpp: bool) -> Lexed {
 }
 
 fn is_prefix(src: &[u8], start: usize, end: usize) -> bool {
-    match crate::text::sub(src, start, end) {
-        b"L" | b"u" | b"U" | b"u8" => true,
-        _ => false,
-    }
+    matches!(
+        crate::text::sub(src, start, end),
+        b"L" | b"u" | b"U" | b"u8"
+    )
 }
 
 fn is_raw_prefix(src: &[u8], start: usize, end: usize) -> bool {
-    match crate::text::sub(src, start, end) {
-        b"R" | b"LR" | b"uR" | b"UR" | b"u8R" => true,
-        _ => false,
-    }
+    matches!(
+        crate::text::sub(src, start, end),
+        b"R" | b"LR" | b"uR" | b"UR" | b"u8R"
+    )
 }
 
 /// True when a `*/` follows `from`. Without one the grammar has no comment at

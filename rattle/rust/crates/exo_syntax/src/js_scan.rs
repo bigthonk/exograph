@@ -281,10 +281,10 @@ impl<'o, 'a> Js<'o, 'a> {
         }
         // A scope cannot outlive the one around it.
         let mut until = until as u32;
-        if let Some(outer) = self.ends.last() {
-            if outer.0 < until {
-                until = outer.0;
-            }
+        if let Some(outer) = self.ends.last()
+            && outer.0 < until
+        {
+            until = outer.0;
         }
         self.ends.push((until, count));
     }
@@ -295,15 +295,15 @@ impl<'o, 'a> Js<'o, 'a> {
             decl.doc = carried;
         }
         // In damaged source a member can seem to run past what it stands in.
-        if let Some(parent) = self.out.enclosing() {
-            if let Some(sym) = self.out.syms.get(parent as usize) {
-                let limit = sym.end_byte;
-                if decl.end > limit {
-                    decl.end = limit;
-                }
-                if decl.sig_end > limit {
-                    decl.sig_end = limit;
-                }
+        if let Some(parent) = self.out.enclosing()
+            && let Some(sym) = self.out.syms.get(parent as usize)
+        {
+            let limit = sym.end_byte;
+            if decl.end > limit {
+                decl.end = limit;
+            }
+            if decl.sig_end > limit {
+                decl.sig_end = limit;
             }
         }
         self.out.add_sym(decl)
@@ -319,7 +319,7 @@ impl<'o, 'a> Js<'o, 'a> {
         let parts = top.chain_parts;
         let start = top.chain_start as usize;
         let end = top.chain_end as usize;
-        if parts >= 1 && parts <= 4 {
+        if (1..=4).contains(&parts) {
             self.chain_ref(RefKind::Call, start, end);
         }
     }
@@ -563,10 +563,11 @@ impl<'o, 'a> Js<'o, 'a> {
             }
         }
         let top = self.top();
-        if top.kind == FrameKind::Enum && top.at_start {
-            if kind == Some(Kind::Ident) || kind == Some(Kind::Str) {
-                return self.enum_member(i);
-            }
+        if top.kind == FrameKind::Enum
+            && top.at_start
+            && (kind == Some(Kind::Ident) || kind == Some(Kind::Str))
+        {
+            return self.enum_member(i);
         }
         match kind {
             Some(Kind::Semi) => {
@@ -618,10 +619,12 @@ impl<'o, 'a> Js<'o, 'a> {
             // A comment inside the group documents nothing after it.
             self.carry = None;
         }
-        if self.ts && frame.kind == FrameKind::Group && self.t.is_close(i, b')') {
-            if let Some(next) = self.return_type(i, frame.control) {
-                return next;
-            }
+        if self.ts
+            && frame.kind == FrameKind::Group
+            && self.t.is_close(i, b')')
+            && let Some(next) = self.return_type(i, frame.control)
+        {
+            return next;
         }
         let statement = (frame.kind == FrameKind::Block && !frame.value)
             || frame.kind == FrameKind::Class && !frame.value
@@ -647,17 +650,17 @@ impl<'o, 'a> Js<'o, 'a> {
 
     pub(crate) fn string(&mut self, i: usize) -> usize {
         let text = self.t.text(i);
-        if text.len() >= 8 && text.len() <= MAX_NAME_BYTES {
-            if let Some(literal) = self.literal(i) {
-                if is_grpc_method(literal.as_bytes()) {
-                    self.out.add_ref(
-                        RefKind::ClientUrl,
-                        literal.as_bytes(),
-                        self.t.start(i),
-                        self.t.end(i),
-                    );
-                }
-            }
+        if text.len() >= 8
+            && text.len() <= MAX_NAME_BYTES
+            && let Some(literal) = self.literal(i)
+            && is_grpc_method(literal.as_bytes())
+        {
+            self.out.add_ref(
+                RefKind::ClientUrl,
+                literal.as_bytes(),
+                self.t.start(i),
+                self.t.end(i),
+            );
         }
         if self.t.byte(i) == b'`' && self.top().operand {
             // A tagged template calls its tag.
@@ -795,10 +798,11 @@ impl<'o, 'a> Js<'o, 'a> {
                 return i + 1;
             }
         }
-        if byte == b'<' && self.ts {
-            if let Some(next) = self.angle(i) {
-                return next;
-            }
+        if byte == b'<'
+            && self.ts
+            && let Some(next) = self.angle(i)
+        {
+            return next;
         }
         if byte == b'@' && self.t.is_ident(i + 1) {
             // A decorator: its name is no call.
@@ -839,7 +843,7 @@ impl<'o, 'a> Js<'o, 'a> {
         let parts = top.chain_parts;
         let start = top.chain_start as usize;
         let end = top.chain_end as usize;
-        if self.out.in_func() || parts < 2 || parts > 5 || end + 1 != i || end < 2 {
+        if self.out.in_func() || !(2..=5).contains(&parts) || end + 1 != i || end < 2 {
             return i + 1;
         }
         let mut object = String::new();
@@ -868,10 +872,10 @@ impl<'o, 'a> Js<'o, 'a> {
             None => span_end,
         };
         let mut pops = 0u8;
-        if let Some(owner) = owner {
-            if self.out.push_virtual_scope(ScopeKind::Type, owner) {
-                pops += 1;
-            }
+        if let Some(owner) = owner
+            && self.out.push_virtual_scope(ScopeKind::Type, owner)
+        {
+            pops += 1;
         }
         let id = self.add(Decl {
             kind: if owner.is_some() { SymKind::Method } else { SymKind::Function },
@@ -926,10 +930,10 @@ impl<'o, 'a> Js<'o, 'a> {
                 return next;
             }
         }
-        if self.ts {
-            if let Some(next) = self.ts_word(i, word) {
-                return next;
-            }
+        if self.ts
+            && let Some(next) = self.ts_word(i, word)
+        {
+            return next;
         }
         if (word == b"import" || word == b"new")
             && self.t.is_punct(i + 1, b'.')
@@ -1118,9 +1122,7 @@ impl<'o, 'a> Js<'o, 'a> {
         }
         let after_paren = i > 0 && self.t.is_close(i - 1, b')');
         let top = self.top();
-        let block = if top.kind == FrameKind::Block && top.at_start {
-            Some(false)
-        } else if i == 0 {
+        let block = if (top.kind == FrameKind::Block && top.at_start) || i == 0 {
             Some(false)
         } else if after_paren {
             // The body of a function in an expression, or of `if (..)`.
@@ -1176,7 +1178,7 @@ impl<'o, 'a> Js<'o, 'a> {
         } else if field != NO && field as usize + 1 == open && !new {
             let field = field as usize;
             let at = if self.t.is_ident(field) { field } else { field.max(2) - 2 };
-            name.push_str(".");
+            name.push('.');
             push_bytes(name, self.t.text(at));
             self.out
                 .add_ref(RefKind::Call, name.as_bytes(), self.t.start(at), self.t.end(at));
@@ -1315,11 +1317,13 @@ impl<'o, 'a> Js<'o, 'a> {
                             }
                         } else if byte == b'<' {
                             jump = self.try_angle(q, operand);
-                        } else if byte == b'!' && operand && !self.t.nl(q) {
-                            if !(self.t.adjacent(q) && self.t.is_punct(q + 1, b'=')) {
-                                q += 1;
-                                continue;
-                            }
+                        } else if byte == b'!'
+                            && operand
+                            && !self.t.nl(q)
+                            && !(self.t.adjacent(q) && self.t.is_punct(q + 1, b'='))
+                        {
+                            q += 1;
+                            continue;
                         }
                         if let Some(next) = jump {
                             q = if next > q { next } else { q + 1 };
@@ -1363,11 +1367,13 @@ impl<'o, 'a> Js<'o, 'a> {
                         q = self.after_string(q);
                         continue;
                     }
-                    if self.ts && self.t.kind(q) == Some(Kind::Tag) && self.t.is_punct(q + 1, b'<') {
-                        if let Some(after) = self.try_type_args(q + 1) {
-                            q = after;
-                            continue;
-                        }
+                    if self.ts
+                        && self.t.kind(q) == Some(Kind::Tag)
+                        && self.t.is_punct(q + 1, b'<')
+                        && let Some(after) = self.try_type_args(q + 1)
+                    {
+                        q = after;
+                        continue;
                     }
                 }
                 None => return q,
@@ -1403,18 +1409,19 @@ impl<'o, 'a> Js<'o, 'a> {
             if self.t.is_ident(params) {
                 params += 1;
             }
-            if self.ts && self.t.is_punct(params, b'<') {
-                if let Some(after) = self.try_type_params(params) {
-                    params = after;
-                }
+            if self.ts
+                && self.t.is_punct(params, b'<')
+                && let Some(after) = self.try_type_params(params)
+            {
+                params = after;
             }
             if self.t.is_open(params, b'(') {
                 let after = self.t.after_group(params);
                 let body = self.body_after(after, q);
-                if let Some(body) = body {
-                    if self.t.after_group(body) == q {
-                        return Value::Function(Some(body));
-                    }
+                if let Some(body) = body
+                    && self.t.after_group(body) == q
+                {
+                    return Value::Function(Some(body));
                 }
             }
             return Value::Other;
@@ -1424,10 +1431,10 @@ impl<'o, 'a> Js<'o, 'a> {
             if self.t.is_ident(b) && !matches!(self.t.text(b), b"extends" | b"implements") {
                 b += 1;
             }
-            if let Some(body) = self.class_body(b, q) {
-                if self.t.after_group(body) == q {
-                    return Value::Class(body);
-                }
+            if let Some(body) = self.class_body(b, q)
+                && self.t.after_group(body) == q
+            {
+                return Value::Class(body);
             }
             return Value::Other;
         }
@@ -1446,10 +1453,11 @@ impl<'o, 'a> Js<'o, 'a> {
         }
         // An arrow: `x =>`, `(a, b) =>`.
         let mut arrow = NO as usize;
-        if self.ts && self.t.is_punct(v, b'<') {
-            if let Some(after) = self.try_type_params(v) {
-                v = after;
-            }
+        if self.ts
+            && self.t.is_punct(v, b'<')
+            && let Some(after) = self.try_type_params(v)
+        {
+            v = after;
         }
         if self.t.is_ident(v) && !is_keyword(self.t.text(v)) {
             arrow = v + 1;
@@ -1474,10 +1482,11 @@ impl<'o, 'a> Js<'o, 'a> {
     /// The token after the return type that starts at `p` with a `:`; `p` when there
     /// is none, as always in JavaScript.
     pub(crate) fn returns_end(&mut self, p: usize) -> usize {
-        if self.ts && self.t.is_punct(p, b':') {
-            if let Some(after) = self.try_type(p + 1) {
-                return after;
-            }
+        if self.ts
+            && self.t.is_punct(p, b':')
+            && let Some(after) = self.try_type(p + 1)
+        {
+            return after;
         }
         p
     }
@@ -1560,10 +1569,11 @@ impl<'o, 'a> Js<'o, 'a> {
                 name += 1;
             }
             let mut params = name + 1;
-            if self.ts && self.t.is_punct(params, b'<') {
-                if let Some(after) = self.try_type_params(params) {
-                    params = after;
-                }
+            if self.ts
+                && self.t.is_punct(params, b'<')
+                && let Some(after) = self.try_type_params(params)
+            {
+                params = after;
             }
             if !self.t.is_ident(name) || !self.t.is_open(params, b'(') {
                 return None;
@@ -1899,7 +1909,7 @@ impl<'o, 'a> Js<'o, 'a> {
             }
             if self.t.is_ident(e) && end == e + 1 {
                 let mut name = String::from(module);
-                name.push_str("#");
+                name.push('#');
                 push_bytes(&mut name, self.t.text(e));
                 self.out
                     .add_ref(RefKind::Import, name.as_bytes(), self.t.start(e), self.t.end(e));
@@ -1907,7 +1917,7 @@ impl<'o, 'a> Js<'o, 'a> {
                 // `key: alias`; the alias as written, a pattern too.
                 let stop = self.end_before(end);
                 let mut name = String::from(module);
-                name.push_str("#");
+                name.push('#');
                 push_bytes(&mut name, self.t.text(e));
                 name.push_str(" as ");
                 push_bytes(&mut name, self.out.text(self.t.start(e + 2), stop));
@@ -2034,7 +2044,7 @@ impl<'o, 'a> Js<'o, 'a> {
             return false;
         }
         let mut name = String::from(module);
-        name.push_str("#");
+        name.push('#');
         push_bytes(&mut name, self.t.text(e));
         if alias && end == e + 3 && self.t.is_word(e + 1, b"as") {
             name.push_str(" as ");
@@ -2103,10 +2113,10 @@ impl<'o, 'a> Js<'o, 'a> {
             // `export = class Name { .. }`.
             return self.class(p + 1, first, true);
         }
-        if self.t.is_ident(p) {
-            if let Some(next) = self.statement(p, first) {
-                return next;
-            }
+        if self.t.is_ident(p)
+            && let Some(next) = self.statement(p, first)
+        {
+            return next;
         }
         p
     }

@@ -202,10 +202,7 @@ impl<'a> Toks<'a> {
     }
 
     pub fn kind(&self, i: usize) -> Option<Kind> {
-        match self.toks.get(i) {
-            Some(tok) => Some(tok.kind),
-            None => None,
-        }
+        self.toks.get(i).map(|tok| tok.kind)
     }
 
     /// Where token `i` starts; the end of the source past the last token.
@@ -402,10 +399,7 @@ impl<'a> Toks<'a> {
     ///   is inside.
     pub fn trailing_comment(&self, tok: usize, same_line: bool) -> Option<u32> {
         let first = self.first_comment_at(tok);
-        let comment = match self.comments.get(first) {
-            Some(comment) => comment,
-            None => return None,
-        };
+        let comment = self.comments.get(first)?;
         if comment.before_tok as usize != tok || comment.line_start || tok == 0 {
             return None;
         }

@@ -142,10 +142,7 @@ fn answer(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
                 // The remote could not be asked or fetched since then, so the index
                 // may be that far behind it.
                 let unknown_for = crate::remote::seconds_since(since, now);
-                let known = match lag {
-                    Some(lag) => lag,
-                    None => 0,
-                };
+                let known = lag.unwrap_or_default();
                 lag = Some(known.max(unknown_for));
             }
             if let Some(lag) = lag {

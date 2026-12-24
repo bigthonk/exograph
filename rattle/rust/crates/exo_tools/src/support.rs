@@ -364,10 +364,7 @@ pub fn history_resolve_when(
         Ok(commit) => commit,
         Err(_) => return Err(exo_history::Error::NotIndexed(why)),
     };
-    let elsewhere = match view.commit_indexed(&commit) {
-        Ok(found) => found,
-        Err(_) => false,
-    };
+    let elsewhere = view.commit_indexed(&commit).unwrap_or_default();
     if !elsewhere {
         return Err(exo_history::Error::NotIndexed(why));
     }

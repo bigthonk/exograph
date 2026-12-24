@@ -266,10 +266,10 @@ impl<'o, 'a> Cs<'o, 'a> {
         let doc = self.out.doc_span(run, start);
         if let Some((_, end)) = doc {
             let at = self.directives.partition_point(|d| d.0 < end);
-            if let Some(next) = self.directives.get(at) {
-                if next.0 < start {
-                    return (start, None);
-                }
+            if let Some(next) = self.directives.get(at)
+                && next.0 < start
+            {
+                return (start, None);
             }
         }
         (start, doc)
@@ -293,10 +293,10 @@ impl<'o, 'a> Cs<'o, 'a> {
     /// Opens the scope of a symbol just added, to end before token `end`.
     fn open_scope(&mut self, end: usize) {
         let mut end = end;
-        if let Some(outer) = self.ends.last() {
-            if (*outer as usize) < end {
-                end = *outer as usize;
-            }
+        if let Some(outer) = self.ends.last()
+            && (*outer as usize) < end
+        {
+            end = *outer as usize;
         }
         self.ends.push(end as u32);
     }
@@ -536,10 +536,15 @@ impl<'o, 'a> Cs<'o, 'a> {
         if text.len() < 8 || text.len() > MAX_NAME_BYTES {
             return;
         }
-        if let Some(literal) = string_literal(text) {
-            if is_grpc_method(literal.as_bytes()) {
-                self.out.add_ref(RefKind::ClientUrl, literal.as_bytes(), self.t.start(i), self.t.end(i));
-            }
+        if let Some(literal) = string_literal(text)
+            && is_grpc_method(literal.as_bytes())
+        {
+            self.out.add_ref(
+                RefKind::ClientUrl,
+                literal.as_bytes(),
+                self.t.start(i),
+                self.t.end(i),
+            );
         }
     }
 
@@ -556,10 +561,15 @@ impl<'o, 'a> Cs<'o, 'a> {
         if !alone {
             return;
         }
-        if let Some(literal) = string_literal(self.t.text(first)) {
-            if is_client_call(name, literal.as_bytes()) {
-                self.out.add_ref(RefKind::ClientUrl, literal.as_bytes(), self.t.start(first), self.t.end(first));
-            }
+        if let Some(literal) = string_literal(self.t.text(first))
+            && is_client_call(name, literal.as_bytes())
+        {
+            self.out.add_ref(
+                RefKind::ClientUrl,
+                literal.as_bytes(),
+                self.t.start(first),
+                self.t.end(first),
+            );
         }
     }
 
@@ -622,10 +632,7 @@ impl<'o, 'a> Cs<'o, 'a> {
         if !self.t.is_punct(p, b'<') {
             return None;
         }
-        let after = match self.type_args(p, Mode::Quiet, 0) {
-            Some(after) => after,
-            None => return None,
-        };
+        let after = self.type_args(p, Mode::Quiet, 0)?;
         // `<(A a, B b)>`: one tuple that could be a value makes the reference grammar
         // read comparisons.
         let valued = self.t.is_open(after, b'(') && !self.t.is_close(after + 1, b')');
@@ -835,11 +842,11 @@ impl<'o, 'a> Cs<'o, 'a> {
                 let mut name = String::new();
                 if parts <= 4 && !aliased && receiver_end > 0 {
                     push_compact(&mut name, self.out.text(self.t.start(i), self.t.end(receiver_end - 1)));
-                    name.push_str(".");
+                    name.push('.');
                     push_bytes(&mut name, self.t.text(last));
                     self.call(name.as_bytes(), self.t.start(i), end, after);
                 } else {
-                    name.push_str(".");
+                    name.push('.');
                     push_bytes(&mut name, self.t.text(last));
                     self.call(name.as_bytes(), self.t.start(last), end, after);
                 }
@@ -1020,10 +1027,10 @@ impl<'o, 'a> Cs<'o, 'a> {
                 return lt;
             }
         }
-        if core.args != NO || core.qualified {
-            if let Some(next) = self.compared_creation(p, after) {
-                return next;
-            }
+        if (core.args != NO || core.qualified)
+            && let Some(next) = self.compared_creation(p, after)
+        {
+            return next;
         }
         if self.t.is_open(after, b'(') || self.t.is_open(after, b'{') {
             // The constructor is called.
@@ -1208,10 +1215,11 @@ impl<'o, 'a> Cs<'o, 'a> {
         }
         let called = self.call_open == i as u32;
         let due = !called && self.value_due(i);
-        if self.t.is_closed(i) && due {
-            if let Some(next) = self.cast(i, close) {
-                return next;
-            }
+        if self.t.is_closed(i)
+            && due
+            && let Some(next) = self.cast(i, close)
+        {
+            return next;
         }
         let args = !due || self.has_comma(i);
         self.push(i, FrameKind::Group);
@@ -1752,11 +1760,11 @@ impl<'o, 'a> Cs<'o, 'a> {
                         q += 1;
                     }
                     self.skip(start, q);
-                    if self.t.is_punct(q, b'<') {
-                        if let Some(after) = self.type_args(q, Mode::Full, 0) {
-                            self.skip(q, after);
-                            q = after;
-                        }
+                    if self.t.is_punct(q, b'<')
+                        && let Some(after) = self.type_args(q, Mode::Full, 0)
+                    {
+                        self.skip(q, after);
+                        q = after;
                     }
                     while q < close && !self.t.is_punct(q, b',') {
                         q = if self.t.kind(q) == Some(Kind::Open) { self.t.after_group(q) } else { q + 1 };
@@ -1948,10 +1956,11 @@ impl<'o, 'a> Cs<'o, 'a> {
                 if self.t.is_open(p + 1, b'(') {
                     return None;
                 }
-                if in_file && attributed == i {
-                    if let Some(next) = self.using_directive(i, p) {
-                        return Some(next);
-                    }
+                if in_file
+                    && attributed == i
+                    && let Some(next) = self.using_directive(i, p)
+                {
+                    return Some(next);
                 }
                 // `using var x = ..;`
                 p += 1;
@@ -1969,10 +1978,12 @@ impl<'o, 'a> Cs<'o, 'a> {
                 } else {
                     None
                 };
-            } else if word == b"global" && self.t.is_word(p + 1, b"using") && in_file {
-                if let Some(next) = self.using_directive(i, p + 1) {
-                    return Some(next);
-                }
+            } else if word == b"global"
+                && self.t.is_word(p + 1, b"using")
+                && in_file
+                && let Some(next) = self.using_directive(i, p + 1)
+            {
+                return Some(next);
             }
         }
         if !in_group {
@@ -2409,16 +2420,17 @@ impl<'o, 'a> Cs<'o, 'a> {
         let mut after = p + 1;
         loop {
             if self.t.is_punct(after, b'<') {
-                if let Some(end) = self.type_args(after, Mode::Quiet, 0) {
-                    if self.t.is_punct(end, b'.') && self.t.is_ident(end + 1) {
-                        // The type arguments of an interface.
-                        if emit {
-                            self.type_args(after, Mode::Full, 0);
-                        }
-                        name = end + 1;
-                        after = end + 2;
-                        continue;
+                if let Some(end) = self.type_args(after, Mode::Quiet, 0)
+                    && self.t.is_punct(end, b'.')
+                    && self.t.is_ident(end + 1)
+                {
+                    // The type arguments of an interface.
+                    if emit {
+                        self.type_args(after, Mode::Full, 0);
                     }
+                    name = end + 1;
+                    after = end + 2;
+                    continue;
                 }
                 let params = self.type_params(after);
                 if params > after {
@@ -2481,10 +2493,7 @@ impl<'o, 'a> Cs<'o, 'a> {
             }
             return None;
         }
-        let (name, after) = match self.member_name(named, false) {
-            Some(found) => found,
-            None => return None,
-        };
+        let (name, after) = self.member_name(named, false)?;
         if after > limit {
             return None;
         }
@@ -2626,11 +2635,11 @@ impl<'o, 'a> Cs<'o, 'a> {
                 }
                 Some(Kind::Punct) => {
                     let b = self.t.byte(e);
-                    if b == b'<' {
-                        if let Some(after) = self.type_args(e, Mode::Quiet, 0) {
-                            e = after;
-                            continue;
-                        }
+                    if b == b'<'
+                        && let Some(after) = self.type_args(e, Mode::Quiet, 0)
+                    {
+                        e = after;
+                        continue;
                     }
                     if b == b',' && self.t.is_ident(e + 1) {
                         let after = e + 2;

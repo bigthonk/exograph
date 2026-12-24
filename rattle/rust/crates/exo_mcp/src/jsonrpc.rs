@@ -124,10 +124,10 @@ pub fn decode(bytes: &[u8]) -> Result<Incoming, DecodeError> {
         Err(error) => {
             if error.kind == exo_json::ErrorKind::TrailingData {
                 let first = bytes.get(..error.offset).unwrap_or(&[]);
-                if let Ok(value) = exo_json::parse_bytes(first) {
-                    if from_value(&value, first).is_none() {
-                        return Err(DecodeError::ShapeThenMore);
-                    }
+                if let Ok(value) = exo_json::parse_bytes(first)
+                    && from_value(&value, first).is_none()
+                {
+                    return Err(DecodeError::ShapeThenMore);
                 }
             }
             return Err(DecodeError::Syntax(error));
@@ -499,10 +499,7 @@ impl Outgoing {
                 .field("result", result.clone())
                 .build(),
             Outgoing::Error { id, error } => {
-                let id = match id {
-                    Some(id) => Some(id.to_value()),
-                    None => None,
-                };
+                let id = id.as_ref().map(|id| id.to_value());
                 ObjectBuilder::new()
                     .field("jsonrpc", "2.0")
                     .field_opt("id", id)

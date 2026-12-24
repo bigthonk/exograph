@@ -387,10 +387,8 @@ impl Parser<'_> {
             self.digits()?;
             integer = false;
         }
-        if integer {
-            if let Some(number) = self.integer(digits_start, digits_end, negative) {
-                return Ok(number);
-            }
+        if integer && let Some(number) = self.integer(digits_start, digits_end, negative) {
+            return Ok(number);
         }
         self.float(start)
     }

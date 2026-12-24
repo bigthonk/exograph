@@ -130,10 +130,10 @@ impl Reader<'_> {
         }
         // The grammar holds; what is left to refuse is a size no float has.
         let token = self.text.get(start..self.at).unwrap_or(&[]);
-        if let Err(error) = exo_json::parse_bytes(token) {
-            if error.kind == exo_json::ErrorKind::NumberOutOfRange {
-                return Scan::Bad(self.here("number out of range"));
-            }
+        if let Err(error) = exo_json::parse_bytes(token)
+            && error.kind == exo_json::ErrorKind::NumberOutOfRange
+        {
+            return Scan::Bad(self.here("number out of range"));
         }
         Scan::Good
     }
@@ -177,7 +177,7 @@ impl Reader<'_> {
                 if !(0xD800..=0xDBFF).contains(&first) {
                     return Scan::Good;
                 }
-                for expected in [b'\\', b'u'] {
+                for expected in *b"\\u" {
                     match self.peek() {
                         None => return Scan::Bad(self.here(EOF_STRING)),
                         Some(found) => {
@@ -307,10 +307,9 @@ pub fn error_text(text: &[u8]) -> Option<String> {
         // next key, or the ends of the containers that are finished.
         loop {
             let Some(top) = open.last().copied() else {
-                return match reader.skip_space() {
-                    Some(_) => Some(reader.ahead("trailing characters")),
-                    None => None,
-                };
+                return reader
+                    .skip_space()
+                    .map(|_| reader.ahead("trailing characters"));
             };
             let peek = reader.skip_space();
             if top.object {

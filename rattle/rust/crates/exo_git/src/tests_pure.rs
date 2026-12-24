@@ -820,7 +820,7 @@ fn tags_parse() {
         String::new(),
         format!("object {c}\ntype commit\n\nm"),
         format!("object {c}\ntag v\n\nm"),
-        format!("type commit\ntag v\n\nm"),
+        "type commit\ntag v\n\nm".to_string(),
         format!("object {c}\ntype branch\ntag v\n\nm"),
         format!("object {}\ntype commit\ntag v\n\nm", &c[..10]),
     ];

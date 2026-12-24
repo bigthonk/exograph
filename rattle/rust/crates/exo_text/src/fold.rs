@@ -120,11 +120,12 @@ mod tests {
     fn single_character_case_pairs_share_a_key() {
         let mut pairs = 0;
         for c in '\0'..=char::MAX {
-            if let Some(u) = single(c.to_uppercase()) {
-                if u != c && single(u.to_lowercase()) == Some(c) {
-                    assert_eq!(fold_char(u), fold_char(c), "{c:?} {u:?}");
-                    pairs += 1;
-                }
+            if let Some(u) = single(c.to_uppercase())
+                && u != c
+                && single(u.to_lowercase()) == Some(c)
+            {
+                assert_eq!(fold_char(u), fold_char(c), "{c:?} {u:?}");
+                pairs += 1;
             }
         }
         assert!(pairs > 1000, "{pairs}");

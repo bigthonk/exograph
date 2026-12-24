@@ -166,5 +166,8 @@ fn flg(level: u8) -> u8 {
 
 /// Deflate, a window of at most 32 KiB, a check that holds, and no preset dictionary.
 fn is_header(cmf: u8, flg: u8) -> bool {
-    cmf % 16 == 8 && cmf / 16 <= 7 && (cmf as u32 * 256 + flg as u32) % 31 == 0 && flg / 32 % 2 == 0
+    cmf % 16 == 8
+        && cmf / 16 <= 7
+        && (cmf as u32 * 256 + flg as u32).is_multiple_of(31)
+        && (flg / 32).is_multiple_of(2)
 }

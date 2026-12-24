@@ -1,8 +1,10 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
-import type { RepoStatus } from '../api/generated';
+import type { ApiClient } from '../api/client';
+import type { RepoStatus, StatusResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
 import { STATUS, fakeClient } from '../test/fixtures';
@@ -12,6 +14,18 @@ const WHY =
   'git: git ls-remote failed (exit status: 128): authentication failed (check Git credentials)';
 const SINCE = '2026-12-23T19:04:11Z';
 
+/** The Status page over `client`. */
+function show(client: ApiClient) {
+  const router = createMemoryRouter(ROUTES, { initialEntries: ['/status'] });
+  render(
+    <ThemeProvider>
+      <SessionProvider client={client}>
+        <RouterProvider router={router} />
+      </SessionProvider>
+    </ThemeProvider>,
+  );
+}
+
 /**
  * The rows of the Repositories table for a `status` that lists `repos`, each under its
  * repository and ref (`acme/pay main`): two repositories may track a ref of one name.
@@ -19,14 +33,7 @@ const SINCE = '2026-12-23T19:04:11Z';
  */
 async function rows(repos: RepoStatus[]): Promise<Map<string, HTMLElement>> {
   const status = { ...STATUS, totals: { ...STATUS.totals, repos: repos.length }, repos };
-  const router = createMemoryRouter(ROUTES, { initialEntries: ['/status'] });
-  render(
-    <ThemeProvider>
-      <SessionProvider client={fakeClient({ status })}>
-        <RouterProvider router={router} />
-      </SessionProvider>
-    </ThemeProvider>,
-  );
+  show(fakeClient({ status }));
   const table = await screen.findByRole('table');
   const shown = within(table).getAllByRole('row').slice(1);
   expect(shown).toHaveLength(repos.length);
@@ -158,5 +165,111 @@ describe('the Repositories table of the Status page', () => {
     const said = since.parentElement?.parentElement;
     expect(said).toHaveTextContent(/^Failing since soon$/);
     expect(said?.querySelectorAll('p')).toHaveLength(1);
+  });
+});
+
+/** A `status` whose vaults left these entries out. */
+function skipping(skipped: { oversize: number; unreadable: number }): StatusResult {
+  return { ...STATUS, vault: { ...STATUS.vault, skipped } };
+}
+
+/** The Notes card, once its counts are there. */
+async function notesCard(): Promise<HTMLElement> {
+  const card = (await screen.findByRole('heading', { level: 2, name: 'Notes' })).closest('section');
+  if (!card) throw new Error('no Notes card');
+  return card;
+}
+
+/** The number under a label of the Notes card. */
+function stat(card: HTMLElement, label: string): Element {
+  const value = within(card).getByText(label, { selector: 'dt' }).nextElementSibling;
+  if (!value) throw new Error(`no number for ${label}`);
+  return value;
+}
+
+/** The reasons the Notes card gives, as a person reads them. */
+const reasons = (card: HTMLElement) =>
+  within(card)
+    .queryAllByRole('listitem')
+    .map((item) => item.textContent);
+
+const LEAD = 'Search and the Atlas do not show what is left out:';
+const NAMES =
+  'of notes or of the write log could not be read or indexed, for example because of a backslash in the name. A folder counts once, whatever it holds.';
+
+describe('the Notes card of the Status page', () => {
+  it('keeps its other numbers, and says nothing of reasons when nothing is left out', async () => {
+    show(fakeClient({ status: STATUS }));
+    const card = await notesCard();
+    const numbers = within(card)
+      .getAllByRole('term')
+      .map((term) => [term.textContent, term.nextElementSibling?.textContent]);
+    expect(numbers).toEqual([
+      ['Notes', '7'],
+      ['Lines', '120'],
+      ['Defects', '0'],
+      ['Drifted anchors', '1'],
+      ['Rejected authors', '0'],
+      ['Left out', '0'],
+    ]);
+    expect(stat(card, 'Left out')).toHaveClass('text-fg');
+    expect(stat(card, 'Left out')).not.toHaveClass('text-warning');
+    expect(within(card).queryByText(LEAD)).not.toBeInTheDocument();
+    expect(reasons(card)).toEqual([]);
+  });
+
+  it.each([
+    {
+      what: 'one note over the size limit',
+      skipped: { oversize: 1, unreadable: 0 },
+      sum: 1,
+      said: ['1 note is larger than 8 MiB, the most the server reads.'],
+    },
+    {
+      what: 'one entry the server could not read',
+      skipped: { oversize: 0, unreadable: 1 },
+      sum: 1,
+      said: [`1 file or folder ${NAMES}`],
+    },
+    {
+      what: 'both, as the issue has them',
+      skipped: { oversize: 1, unreadable: 2 },
+      sum: 3,
+      said: [
+        '1 note is larger than 8 MiB, the most the server reads.',
+        `2 files or folders ${NAMES}`,
+      ],
+    },
+    {
+      what: 'thousands of each',
+      skipped: { oversize: 1200, unreadable: 3400 },
+      sum: 4600,
+      said: [
+        `${(1200).toLocaleString()} notes are larger than 8 MiB, the most the server reads.`,
+        `${(3400).toLocaleString()} files or folders ${NAMES}`,
+      ],
+    },
+  ])('says how many entries are left out, and why: $what', async ({ skipped, sum, said }) => {
+    show(fakeClient({ status: skipping(skipped) }));
+    const card = await notesCard();
+    expect(stat(card, 'Left out').textContent).toBe(sum.toLocaleString());
+    expect(stat(card, 'Left out')).toHaveClass('text-warning');
+    expect(within(card).getByText(LEAD)).toBeInTheDocument();
+    expect(reasons(card)).toEqual(said);
+    // The other numbers do not take them in.
+    expect(stat(card, 'Notes').textContent).toBe('7');
+    expect(stat(card, 'Defects').textContent).toBe('0');
+  });
+
+  it('follows the counts when they are read again', async () => {
+    const answers: Record<string, unknown> = { status: skipping({ oversize: 1, unreadable: 0 }) };
+    show(fakeClient(answers));
+    expect(reasons(await notesCard())).toHaveLength(1);
+    answers['status'] = STATUS;
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(async () => {
+      expect(stat(await notesCard(), 'Left out').textContent).toBe('0');
+    });
+    expect(reasons(await notesCard())).toEqual([]);
   });
 });

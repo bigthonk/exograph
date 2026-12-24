@@ -94,10 +94,7 @@ impl<'o, 'a> Py<'o, 'a> {
     }
 
     pub fn kind(&self, i: usize) -> Option<Kind> {
-        match self.toks.get(i) {
-            Some(tok) => Some(tok.kind),
-            None => None,
-        }
+        self.toks.get(i).map(|tok| tok.kind)
     }
 
     pub fn start(&self, i: usize) -> u32 {
@@ -391,10 +388,10 @@ impl<'o, 'a> Py<'o, 'a> {
             None => decl_start,
         };
         let mut doc = self.out.doc_span(run, decl_start);
-        if doc.is_none() {
-            if let Some(d) = decorated {
-                doc = d.outer;
-            }
+        if doc.is_none()
+            && let Some(d) = decorated
+        {
+            doc = d.outer;
         }
         // Where the body starts: on this line, or in the block below.
         let indent = match self.lines.get(li) {

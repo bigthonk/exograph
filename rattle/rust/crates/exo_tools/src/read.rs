@@ -921,10 +921,7 @@ fn read_diff(
     let repo = view.repo_id.clone();
     let max_text_bytes = view.max_text_bytes;
     // The history of the tracked ref that reaches the commit describes it.
-    let head = match tracked_ref_reaching(view, 0, &commit)? {
-        Some(head) => head,
-        None => 0,
-    };
+    let head = tracked_ref_reaching(view, 0, &commit)?.unwrap_or_default();
     let parts = view.history_parts(head)?;
     let mut source = exo_history::RepoSource::new(parts.repo);
     let (text, capped) =

@@ -699,7 +699,7 @@ impl<'o, 'a> Rs<'o, 'a> {
                 if path.is_empty() {
                     path_start = p;
                 }
-                path.push_str("*");
+                path.push('*');
                 path_last = p;
                 p += 1;
                 continue;

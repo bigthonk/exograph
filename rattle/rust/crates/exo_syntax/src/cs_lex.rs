@@ -92,12 +92,11 @@ pub(crate) fn lex(src: &[u8]) -> (Lexed, Vec<(u32, u8)>) {
             last = tok.end;
         }
         for mode in &modes {
-            if let Mode::Text(tok, _, _, _) = mode {
-                if let Some(tok) = lexed.toks.get_mut(*tok as usize) {
-                    if last > tok.end {
-                        tok.end = last;
-                    }
-                }
+            if let Mode::Text(tok, _, _, _) = mode
+                && let Some(tok) = lexed.toks.get_mut(*tok as usize)
+                && last > tok.end
+            {
+                tok.end = last;
             }
         }
     }
@@ -297,15 +296,13 @@ fn token(src: &[u8], i: usize, nl: bool, modes: &mut Vec<Mode>, lexed: &mut Lexe
                 }
                 modes[last] = Mode::Hole(braces - 1, groups, extra);
             }
-            b':' => {
-                if braces == 0 && groups == 0 && at(src, i + 1) != b':' {
-                    // `{value:format}`: the format is text, to the `}`.
-                    let mut end = i + 1;
-                    while end < src.len() && src[end] != b'}' && src[end] != b'"' && src[end] != b'\n' {
-                        end += 1;
-                    }
-                    return end;
+            b':' if braces == 0 && groups == 0 && at(src, i + 1) != b':' => {
+                // `{value:format}`: the format is text, to the `}`.
+                let mut end = i + 1;
+                while end < src.len() && src[end] != b'}' && src[end] != b'"' && src[end] != b'\n' {
+                    end += 1;
                 }
+                return end;
             }
             _ => {}
         }
