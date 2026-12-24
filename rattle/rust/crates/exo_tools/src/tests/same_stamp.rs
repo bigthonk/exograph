@@ -356,6 +356,34 @@ fn only_a_note_that_was_closed_all_along_is_left_out() {
         }
         assert_eq!(files.are_unchanged(&root.dir, &found), closed_before || is_open);
     }
+
+    // An old note whose folder was closed for less than a tick, or that was gone as long.
+    let file = std::fs::File::options().write(true).open(ledger(&root)).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000)).unwrap();
+    std::thread::sleep(Duration::from_millis(4100));
+    let found = look(&root.dir);
+    let folder = ledger(&root).parent().unwrap().to_path_buf();
+    let aside = root.dir.join("aside.md");
+    for is_gone in [false, true] {
+        let mode = |mode: u32| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        let mut files = Files::found(&root.dir, &found);
+        if is_gone {
+            std::fs::rename(ledger(&root), &aside).unwrap();
+        } else {
+            mode(0o000);
+        }
+        let loaded = load(&root.dir, &config).unwrap();
+        files.take_notes(&root.dir, &found, &loaded.index);
+        let is_open = loaded.index.notes().len() == 1;
+        assert!(!is_gone || !is_open);
+        assert_eq!(files.are_unchanged(&root.dir, &found), !is_gone);
+        if is_gone {
+            std::fs::rename(&aside, ledger(&root)).unwrap();
+        } else {
+            mode(0o755);
+        }
+        assert_eq!(files.are_unchanged(&root.dir, &found), is_open);
+    }
 }
 
 /// A file that grew since the look is read no further than it takes to tell.

@@ -411,6 +411,40 @@ fn only_a_note_that_was_closed_all_along_is_left_out() {
         assert_eq!(mine.are_unchanged(&f.dir, &found.0), closed_before || is_open);
         assert_eq!(twin.are_unchanged(&f.dir, &found.1), closed_before || is_open);
     }
+
+    // An old note whose folder was closed for less than a tick, or that was gone as long.
+    let file = std::fs::File::options().write(true).open(&ledger).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000)).unwrap();
+    drop(file);
+    std::thread::sleep(Duration::from_millis(4100));
+    let found = (crate::shared::notes::look(&f.dir), exo_tools::notes::look(&f.dir));
+    let folder = ledger.parent().unwrap().to_path_buf();
+    let aside = f.dir.join("aside.md");
+    for is_gone in [false, true] {
+        let mode = |mode: u32| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        let mut mine = crate::shared::notes::Files::found(&f.dir, &found.0);
+        let mut twin = exo_tools::notes::Files::found(&f.dir, &found.1);
+        if is_gone {
+            std::fs::rename(&ledger, &aside).unwrap();
+        } else {
+            mode(0o000);
+        }
+        let ours = crate::shared::notes::load(&f.dir, &f.rt_config).ok().unwrap();
+        let theirs = exo_tools::notes::load(&f.dir, &f.config).unwrap();
+        mine.take_notes(&f.dir, &found.0, &ours.index);
+        twin.take_notes(&f.dir, &found.1, &theirs.index);
+        let is_open = ours.index.notes().len() == 2;
+        assert!(!is_gone || !is_open);
+        assert_eq!(mine.are_unchanged(&f.dir, &found.0), !is_gone);
+        assert_eq!(twin.are_unchanged(&f.dir, &found.1), !is_gone);
+        if is_gone {
+            std::fs::rename(&aside, &ledger).unwrap();
+        } else {
+            mode(0o755);
+        }
+        assert_eq!(mine.are_unchanged(&f.dir, &found.0), is_open);
+        assert_eq!(twin.are_unchanged(&f.dir, &found.1), is_open);
+    }
     let _ = std::fs::remove_dir_all(&f.dir);
 }
 

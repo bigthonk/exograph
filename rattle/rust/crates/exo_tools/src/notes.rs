@@ -385,12 +385,13 @@ impl Files {
     /// these files. A note that changed twice since can hold again what it held then, and
     /// the index what it held in between. When the index has a note that the look did not
     /// find, or lacks one, it is of no files, and the next look has it built again. Only a
-    /// note that may not be opened, and could not be when it was found, is rightly left
-    /// out.
+    /// note that may not be opened is rightly left out, and only while that is so: its
+    /// folder can have been closed for less than a tick, so it is tried again.
     pub fn take_notes(&mut self, root_dir: &Path, look: &Look, index: &Index) {
         let mut sums = BTreeMap::new();
         let mut indexed = 0usize;
         let mut is_whole = true;
+        let mut closed = Vec::new();
         for file in &look.read {
             if !file.is_note {
                 continue;
@@ -398,7 +399,13 @@ impl Files {
             let sum = sum_of(index, file.name.as_str());
             match sum {
                 Some(_) => indexed = indexed.saturating_add(1),
-                None => is_whole = is_whole && is_closed(root_dir, file.name.as_str()),
+                None => {
+                    if !is_closed(root_dir, file.name.as_str()) {
+                        is_whole = false;
+                    } else if file.settled {
+                        closed.push(Held { name: file.name.clone(), len: file.len, sum: String::from("-") });
+                    }
+                }
             }
             if !file.settled {
                 sums.insert(file.name.as_str(), sum);
@@ -411,6 +418,7 @@ impl Files {
                 None => {}
             }
         }
+        self.unsettled.append(&mut closed);
         if !is_whole || indexed != index.notes().len() {
             self.stamp = String::from(INCOMPLETE);
         }
@@ -418,7 +426,8 @@ impl Files {
 
     /// Whether the files `look` found are these, unchanged. Only those whose stamp was
     /// not settled are read again, each for the last time at a look that finds it settled,
-    /// or that began long enough after the first look at the stamp ([`has_waited`]).
+    /// or that began long enough after the first look at the stamp ([`has_waited`]). One
+    /// that could not be read is tried again until the latter.
     pub fn are_unchanged(&mut self, root_dir: &Path, look: &Look) -> bool {
         if look.stamp.as_str() == INCOMPLETE || look.stamp.as_str() != self.stamp.as_str() {
             return false;
@@ -441,7 +450,7 @@ impl Files {
                 }
             }
             for held in std::mem::take(&mut self.unsettled) {
-                if young.contains(held.name.as_str()) {
+                if held.sum == "-" || young.contains(held.name.as_str()) {
                     left.push(held);
                 }
             }

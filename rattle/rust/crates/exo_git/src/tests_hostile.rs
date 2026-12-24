@@ -47,7 +47,9 @@ fn a_packed_ref_that_moved_is_seen_when_the_file_keeps_its_length_and_time() {
     let id = |digit: char| Some(RefValue::Direct(Oid::from_hex(&digit.to_string().repeat(40)).unwrap()));
     let was = "21505f082884c309fef63152ec6ab4d01c126c98";
     // Ahead of the clock, so that the stamp is not settled however long the test takes.
-    let time = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(ahead).unwrap();
+    let time = std::fs::metadata(&path).unwrap().modified().unwrap();
     let edit = |digit: char| {
         let text = git_bytes::PACKED_REFS.replace(was, &digit.to_string().repeat(40));
         assert_eq!(text.len(), git_bytes::PACKED_REFS.len());
