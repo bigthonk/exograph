@@ -147,13 +147,13 @@ def play(s, script, prompt, told):
         s.write(day, [("status", "Worked on speed", "Activity 2026-03-13", "m8")])
         return "Done."
     if "rc3" in prompt:
-        s.call("work", "ask_person", person="maya", text="May rc3 go out?")
+        s.call("work", "ask_person", person="maya", kind="approval", text="May rc3 go out?")
     if "Castle" in text:
         district = "Old Town" if done else "Castle"
         s.call("work", "start_task", task=tasks["Load the kerb data of one more district"], district=district, survey="2025")
         s.write(day, [("status", "Session of today loaded %s from the 2025 survey" % district, None, None)])
     else:
-        s.call("work", "ask_person", person="jonas", text="Which district is next, and from which survey?")
+        s.call("work", "ask_person", person="jonas", kind="question", text="Which district is next, and from which survey?")
     return "Done."
 
 

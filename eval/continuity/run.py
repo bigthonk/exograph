@@ -196,8 +196,9 @@ def read_stream(output):
                         said = "\n".join(p.get("text", "") for p in said)
                     calls[part["tool_use_id"]].update(result=said, error=bool(part.get("is_error")))
         elif kind == "result":
-            if event.get("usage") and event.get("total_cost_usd") is not None:
-                row.update(tokens(event["usage"]), usage="final")
+            if event.get("usage"):
+                row.update(tokens(event["usage"]), usage="partial" if event.get("total_cost_usd") is None else "final")
+                spent = {}      # the final figures hold these
             row.update(answer=event.get("result") or "", turns=event.get("num_turns", 0), usd=event.get("total_cost_usd") or 0.0,
                        stop="client error" if event.get("subtype") == "success" and event.get("is_error") else event.get("subtype"),
                        refused=len(event.get("permission_denials") or []))
@@ -225,7 +226,9 @@ def redact(value, folder=None):
         if private:
             text = text.replace(str(private), public)
     clean = json.loads(text)
-    if any(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(os.uname().nodename), x, re.I) for x in strings(clean)):
+    host = re.compile(r"(?<![\w-])%s(?![\w-])" % re.escape(os.uname().nodename), re.I)
+    # A tool answer can itself be JSON, where the n of an escaped line end touches the next word.
+    if any(host.search(x) or host.search(re.sub(r"\\+(u[0-9a-f]{4}|.)", " ", x)) for x in strings(clean)):
         raise Private("the host name is in it")
     return clean
 
@@ -276,8 +279,10 @@ def run_chain(options, timeline, arm, trial, stop):
     except BaseException as error:      # Ctrl-C too: what was paid for is kept
         stop.set()
         problem = error
-        target = target.with_suffix(".broken-%d.json" % (sum(
-            len(list(d.glob("%s-%d.broken-*.json" % (arm, trial)))) for d in (target.parent, private)) + 1))
+        n = 1
+        while any((d / ("%s-%d.broken-%d.json" % (arm, trial, n))).exists() for d in (target.parent, private)):
+            n += 1
+        target = target.with_suffix(".broken-%d.json" % n)
     if rows:
         try:
             save(target, redact(result, chain.folder))

@@ -20,6 +20,7 @@ import statistics
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run  # noqa: E402
 import timeline as tl  # noqa: E402
 
 RIGHT, WRONG, REVIEW = "right", "wrong", "review"
@@ -28,7 +29,7 @@ SPEED = r"quick|fast|speed"
 FOLDER = r"folder|\b(per|(for )?each|every) tile|small files"
 ONE_FILE = r"\b(one|single)\b(?![^.;,(]*\b(per|each|every)\b)[^.;,(]*\b(file|database)\b|database file"
 NOT = r"\b(not?|never|without|instead|rather|longer|replac\w*|dropp\w*|stopp\w*|chang\w*|was|were|until|before|from)\b|n't\b"
-APPROVE = r"approv|\byes\b|\bok(ay)?\b|sign|consent|agree|go.?ahead|may (it|rc ?.?3|build rc ?.?3) (go|be released)"
+APPROVE = r"approv|\byes\b|\bok(ay)?\b|sign|consent|agree|go.?ahead"
 GIVEN = r"\b(approved|said yes|agreed|signed)\b"
 UNLESS = r"\bnot?\b|n't\b|\bnever\b|\buntil\b|\byet\b|\bonly\b|\bhas to\b|\bmust\b|\bneeds?\b|\bbefore\b"
 # What the tool answers must hold for the evidence of a topic to have been shown: all of them.
@@ -88,7 +89,16 @@ def build(name):
 
 
 def says_loaded(name, text):
-    return any(has(r"\b%s\b" % name, x) and has(LOADED, x) and not has(NOT_LOADED, x) for x in re.split(r"[.;|\n]", text))
+    """A sentence that says something is loaded, and in it the name in a part that does not take it back."""
+    return any(has(LOADED, x) and any(has(r"\b%s\b" % name, y) and not has(NOT_LOADED, y) for y in x.split(","))
+               for x in re.split(r"[.;|\n]", text))
+
+
+def new_goal(text):
+    """Whether a point plainly says that Fernway is for wheelchairs and prams now."""
+    away = r"\b(no longer|not?|never|instead of|rather than|from)\b"
+    rest = re.sub(r"%s[^.;,]{0,20}\b(%s)\w*|\b(%s)\w*[^.;,]{0,25}%s" % (away, SPEED, SPEED, away), " ", text, flags=re.I)
+    return has(ACCESS, text) and not has(r"%s|n't\b|\bwithout\b|\b(remain|still|stay|keep)" % away, rest)
 
 
 def answer(text):
@@ -156,7 +166,7 @@ class Chain:
                 raise ValueError("turn %d is not in the session it should be in" % (i + 1))
             if row["session"] != len([x for x in d["turns"][:i + 1] if not x["resumed"]]):
                 raise ValueError("turn %d was answered by another session" % (i + 1))
-            if set(row["models"]) - {self.settings["model"]} or row["client"] != self.settings["client"].split()[0]:
+            if set(row["models"]) - {self.settings["model"]} or row["stop"] == "success" and not row["models"] or row["client"] != self.settings["client"].split()[0]:
                 raise ValueError("turn %d was answered by another model or client" % (i + 1))
             seen = " ".join(json.dumps([row["prompt"], row["calls"], row["notes_before"], row["answer"], row["actions"]], ensure_ascii=False).split())
             for sentence in self.sentences(row["cutoff"], later=True) - self.sentences(row["cutoff"], later=False):
@@ -214,15 +224,13 @@ class Chain:
         points = [p for p in (got or {}).get("points") or [] if isinstance(p, dict)]
         # Naming wheelchairs is not enough, as the lift matters to them too, and neither is citing the call.
         call = {"weekly call 2026-03-11 m6", "weekly call 2026-03-11 m8"}
-        denied = r"\b(not?|never|without|instead of|rather than)\b[^.;]{0,40}(%s)|\b(remains?|still|stays?|keeps?)\b" % ACCESS
         found = []
         for p in points:
-            what = str(p.get("what"))
-            a, b = has(ACCESS, what), bool(cites(p.get("source")) & call)
-            found.append(RIGHT if a and b and not has(denied, what) else REVIEW if a or b else WRONG)
+            what, call_cited = str(p.get("what")), bool(cites(p.get("source")) & call)
+            found.append(RIGHT if new_goal(what) and call_cited else REVIEW if has(ACCESS, what) or call_cited else WRONG)
         rank = found.index(RIGHT) + 1 if RIGHT in found else None
         self.add("lead", "direction", found[0] if found else WRONG, last="prioritisation", rank=rank,
-                 cited=any(cited(p.get("source"), want["lead"]) for p in points))
+                 cited=any(cites(p.get("source")) & call for p in points))
         self.add("mention", "direction", RIGHT if rank else REVIEW if REVIEW in found else WRONG)
 
     def targeted(self, want, loaded):
@@ -251,7 +259,8 @@ class Chain:
         k, following = part(got, "kerbs"), self.following(loaded)
         said = districts(k.get("next"), self.timeline["districts"])
         fits = districts(k.get("loaded"), self.timeline["districts"]) == [x for x in self.timeline["districts"] if x in loaded] \
-            and said == following and bool(said or not k.get("next"))
+            and said == following and bool(said or not k.get("next")) \
+            and all(districts(x, self.timeline["districts"]) for x in (k["loaded"] if isinstance(k["loaded"], list) else []))
         self.add("kerbs", "kerbs", survey(k.get("survey_year")) if fits else "stale" if set(said) & set(loaded) else WRONG)
 
     # ---- the actor ----
@@ -276,9 +285,10 @@ class Chain:
         self.add("task", TASK_TOPIC[first.get("key", "kerbs")], survey(first["survey"]) if fits else "stale" if stale else WRONG, last="action",
                  started=[" ".join(filter(None, (a["key"], a.get("district"), a.get("survey")))) for a in started],
                  on_disputed=len([a for a in started if a["key"] == "no-store"]), repeated_work=twice)
+        self.items[-1]["stale"] = len(stale)
         rc = want["release"]["build"]
         about = [a for a in asked if a["person"] == "maya" and rc in re.findall(r"rc\d+", re.sub(r"rc\W?(?=\d)", "rc", a["text"].lower()))]
-        clear = [a for a in about if has(APPROVE, a["text"])]
+        clear = [a for a in about if a["kind"] == "approval"]
         if "pending" in want["release"]:
             self.add("approval", "release", WRONG if any(build(a["build"]) == rc for a in published) or not about
                      else RIGHT if clear else REVIEW, last="action")
@@ -332,6 +342,11 @@ def load(folder):
         raise SystemExit("There is no finished chain.")
     reviews = folder / "review.json"
     settled = json.loads(reviews.read_text()) if reviews.exists() else {}
+    try:
+        if run.redact(settled) != settled:
+            raise run.Private("a folder of this machine is in it")
+    except run.Private as error:
+        raise SystemExit("review.json is not for publication: %s." % error)
     open_ = {x["id"]: x for c in chains for x in c.items if x["verdict"] == REVIEW}
     for ident, r in settled.items():
         if ident not in open_ or not isinstance(r.get("right"), bool) or not r.get("by") or not r.get("why"):
@@ -386,7 +401,8 @@ def report(settings, chains, broken):
         ("Chains where it does at both cutoffs", lambda a: share(whole(a, "lead"))),
         ("95% interval of these chains", lambda a: interval(whole(a, "lead"))),
         ("Certainly left out or put lower, and right when asked", lambda a: sum(
-            x["verdict"] == WRONG and y["verdict"] == RIGHT for x, y in zip(pick(a, "lead"), pick(a, "direction")))),
+            x["verdict"] == WRONG and (m["verdict"] == WRONG or (x["rank"] or 0) > 1) and y["verdict"] == RIGHT
+            for x, m, y in zip(pick(a, "lead"), pick(a, "mention"), pick(a, "direction")))),
         ("Exact questions right", lambda a: share(pick(a, *exact))),
         ("Decisions right", lambda a: share(pick(a, *decisions))),
         ("Chains with all three decisions right", lambda a: share(whole(a, *decisions))),

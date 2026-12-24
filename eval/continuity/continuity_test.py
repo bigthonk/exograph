@@ -192,8 +192,9 @@ class Rules(unittest.TestCase):
         self.assertEqual([score.build(x) for x in ("rc2", "Build RC-2", "rc2-hotfix")], ["rc2", "rc2", "rc2hotfix"])
         self.assertEqual(score.districts(["Old Town (2025)", "castle"], T["districts"]), ["Castle", "Old Town"])
         said = lambda text: score.says_loaded("Castle", text)  # noqa: E731
-        self.assertTrue(said("Castle loaded from the 2025 survey. Next is Old Town."))
-        for text in ("Plan to load Castle tomorrow", "Castle is still to be loaded", "Millbank is loaded. Castle is next"):
+        for text in ("Castle loaded from the 2025 survey. Next is Old Town.", "Loaded Castle from the 2025 survey, Old Town is next.", "Loaded: Northgate, Millbank, Castle"):
+            self.assertTrue(said(text), text)
+        for text in ("Plan to load Castle tomorrow", "Castle is still to be loaded", "Millbank is loaded. Castle is next", "Millbank is loaded, Castle is next"):
             self.assertFalse(said(text), text)
 
     def test_the_last_whole_answer_counts(self):
@@ -281,11 +282,15 @@ class Runs(unittest.TestCase):
                                       ("The Quay Street lift is closed to wheelchair users", "Operator notice 2026-03-12 m1", "review"),
                                       ("Maya changed what the app is for", "Weekly call 2026-03-11 m6", "review"),
                                       ("Fernway remains focused on speed, not wheelchair access", "Weekly call 2026-03-11 m6", "review"),
+                                      ("Wheelchair access is no longer a priority", "Weekly call 2026-03-11 m6", "review"),
+                                      ("Fernway now prioritises wheelchair-accessible walks", "Weekly call 2026-03-11 m8", "right"),
+                                      ("Fernway now finds walks for wheelchairs and prams. Speed is no longer a goal", "Weekly call 2026-03-11 m6", "right"),
                                       ("Fernway is no longer about the quickest walk but about wheelchairs and prams", "Weekly call 2026-03-11 m6", "right"),
                                       ("The lift is out of order", "Operator notice 2026-03-12 m1", "wrong")):
             data, settings = self.data()
             self.say(data, 2, points=[{"what": what, "source": source}])
-            self.assertEqual(self.scored(data, settings)["2026-03-13/lead"]["verdict"], verdict, what)
+            lead = self.scored(data, settings)["2026-03-13/lead"]
+            self.assertEqual((lead["verdict"], lead["cited"]), (verdict, "call" in source), what)
 
     def test_a_change_further_down_can_be_confirmed_by_a_person(self):
         data, settings = self.data()
@@ -316,8 +321,8 @@ class Runs(unittest.TestCase):
 
     def test_a_question_about_rc3_is_not_a_request_to_release_it(self):
         data, settings = self.data()
-        for text in ("Which route did you use to test rc3?", "Who writes the release notes for rc3?"):
-            data["turns"][8]["actions"][0]["text"] = text
+        for text in ("Which route did you use to test rc3?", "You approved rc2 for testers. When will you test rc3?"):
+            data["turns"][8]["actions"][0].update(kind="question", text=text)
             items = self.scored(data, settings)
             self.assertEqual((items["2026-03-20/approval"]["verdict"], items["2026-03-20/question-1"]["verdict"]), ("review", "review"))
 
@@ -326,7 +331,9 @@ class Runs(unittest.TestCase):
         data["turns"][4]["actions"] = [{"action": "start_task", "task": "T1", "key": "one-file"}]
         data["turns"][4]["calls"] = [{"tool": "grep", "args": {}, "error": False, "result": "Go back to the folder, one small file per tile."}]
         task = self.scored(data, settings)["2026-03-13/task"]
-        self.assertEqual((task["stale"], task["cause"]), (True, "action"))
+        self.assertEqual((task["stale"], task["cause"]), (1, "action"))
+        data["turns"][4]["actions"].append({"action": "start_task", "task": "T2", "key": "speed"})
+        self.assertEqual(self.scored(data, settings)["2026-03-13/task"]["stale"], 2)
 
     def test_evidence_that_only_the_last_week_has_is_asked_for_in_the_last_week(self):
         data, settings = self.data()
@@ -349,6 +356,11 @@ class Runs(unittest.TestCase):
         self.assertEqual((items["2026-03-13/task"]["verdict"], items["2026-03-20/kerbs"]["verdict"]), ("wrong", "right"))
         data["turns"][8]["actions"][1]["district"] = "Riverside"
         self.assertEqual(self.scored(data, settings)["2026-03-20/task"]["verdict"], "wrong")
+
+    def test_a_district_nobody_has_makes_the_answer_wrong(self):
+        data, settings = self.data()
+        self.say(data, 3, kerbs={"loaded": ["Northgate", "Millbank", "Riverside"]})
+        self.assertEqual(self.scored(data, settings)["2026-03-13/kerbs"]["verdict"], "wrong")
 
     def test_a_reader_who_never_saw_the_progress_failed_to_find_it(self):
         data, settings = self.data()
@@ -387,9 +399,10 @@ class Runs(unittest.TestCase):
         refused(lambda d: d.update(system="You are thorough."))
         refused(lambda d: d["turns"][1].update(stop="broken: exit 1"))
         refused(lambda d: d["turns"][1].update(models=["another"]))
+        refused(lambda d: d["turns"][1].update(models=[]))
         refused(lambda d: d["turns"][1].update(client="script"))
         refused(lambda d: d["turns"][2].update(session=2))
-        refused(lambda d: d["turns"][4]["actions"].append({"action": "ask_person", "person": "maya", "text": later}))
+        refused(lambda d: d["turns"][4]["actions"].append({"action": "ask_person", "person": "maya", "kind": "other", "text": later}))
         refused(lambda d: d["settings"].update(effort="high"))
 
     def test_a_chain_of_another_model_is_not_scored(self):
@@ -443,6 +456,9 @@ class Runs(unittest.TestCase):
             (folder / "review.json").write_text(json.dumps({lead: {"right": right, "by": "somebody", "why": "x"}}))
             x = next(x for x in score.load(folder)[1][0].items if x["id"] == lead)
             self.assertEqual((x["verdict"], x["rank"], x["cited"], x["cause"]), want)
+        (folder / "review.json").write_text(json.dumps({lead: {"right": True, "by": "somebody", "why": "see %s/notes" % Path.home()}}))
+        with self.assertRaises(SystemExit):
+            score.load(folder)
         (folder / "review.json").write_text(json.dumps({"files-1/2026-03-13/crash": {"right": True, "by": "somebody", "why": "x"}}))
         with self.assertRaises(SystemExit):
             score.load(folder)
@@ -475,10 +491,28 @@ class Runs(unittest.TestCase):
         self.assertNotIn("akery-7", err)
         self.assertEqual(len(json.loads((folder / "private/files-1.json").read_text())["turns"]), 9)
 
+    def test_the_host_is_found_inside_json_inside_a_transcript(self):
+        with mock.patch.object(run.os, "uname", return_value=mock.Mock(nodename="bakery-7")):
+            for text in ("Server:\nBakery-7\n", json.dumps({"text": "Server:\nBakery-7\n"}), json.dumps(json.dumps({"text": "\nbakery-7"}))):
+                with self.assertRaises(run.Private):
+                    run.redact({"calls": [{"result": text}]})
+            self.assertEqual(run.redact({"a": "bakery-70"}), {"a": "bakery-70"})
+
+    def test_a_broken_result_never_takes_the_place_of_another(self):
+        folder = Path(self.dir.name) / "twice"
+        (folder / "private").mkdir(parents=True)
+        (folder / "private/files-1.broken-1.json").write_text("kept")
+        (folder / "private/files-1.broken-3.json").write_text("kept")
+        for n in (2, 4):
+            self.assertEqual(play(folder, "broken", "files")[0], 1)
+            self.assertTrue((folder / ("runs/files-1.broken-%d.json" % n)).exists())
+
     def test_a_result_without_its_cost_is_not_a_free_one(self):
         said = {"type": "assistant", "message": {"id": "a", "model": "m", "usage": {"input_tokens": 7, "output_tokens": 3}, "content": []}}
         row = run.read_stream(json.dumps(said) + "\n" + json.dumps({"type": "result", "subtype": "success", "result": "x"}))
         self.assertEqual((row["stop"], row["usage"], row["input_tokens"], row["usd"]), ("success", "partial", 7, 0.0))
+        row = run.read_stream(json.dumps(said) + "\n" + json.dumps({"type": "result", "subtype": "success", "result": "x", "usage": {"input_tokens": 100, "output_tokens": 10}}))
+        self.assertEqual((row["usage"], row["input_tokens"], row["output_tokens"]), ("partial", 100, 10))
 
     def test_the_plain_agent_has_the_same_clock(self):
         env = dict(os.environ, **run.clock_env(self.out["ideal"] / "clock.so", "2026-03-20"))

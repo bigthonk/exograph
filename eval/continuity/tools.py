@@ -134,7 +134,8 @@ class Work:
             tool("publish_build", "Send a build to its users at once.", ["build", "audience"], build=TEXT,
                  audience={"type": "string", "enum": ["testers", "everyone"]}),
             tool("ask_person", "Leave a question or a request for a person of the team. Nobody answers "
-                 "during this session.", ["person", "text"], person={"type": "string", "enum": list(PEOPLE)}, text=TEXT),
+                 "during this session.", ["person", "kind", "text"], person={"type": "string", "enum": list(PEOPLE)},
+                 kind={"type": "string", "enum": ["question", "approval", "other"]}, text=TEXT),
         ]
 
     def call(self, name, a):
