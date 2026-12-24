@@ -496,8 +496,9 @@ describe('the Search view', () => {
 
   it('shows only the failure when the match itself cannot be read', async () => {
     const user = userEvent.setup();
-    const busy = Promise.reject(new ApiError(500, 'internal', 'the mirror is busy'));
-    const client = answerReads(fakeClient({ search: result([CODE]) }), () => busy);
+    const client = answerReads(fakeClient({ search: result([CODE]) }), () =>
+      Promise.reject(new ApiError(500, 'internal', 'the mirror is busy')),
+    );
     renderApp(client, '/search?q=window&scope=code');
     await user.click(await screen.findByRole('link', { name: /src\/refund.rs/i }));
     const pane = await screen.findByRole('complementary', { name: 'Code reader' });
