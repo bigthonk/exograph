@@ -32,8 +32,28 @@ release's `SHA256SUMS`, puts the binary in `~/.local/bin` and changes no shell p
 [install.sh](../install.sh) lists its settings. Exograph runs `git`, so that must be
 installed. Windows is not supported yet.
 
-With Rust 1.100 or later and a C compiler, `cargo install exograph` builds it instead,
-and `cargo binstall exograph` fetches the prebuilt binary.
+With Rust 1.100 or later and a C compiler, `cargo install exograph` builds 0.1.0 instead,
+and `cargo binstall exograph` fetches its prebuilt binary. crates.io has no other version
+yet.
+
+Releases after 0.1.0 are built from the rewrite in `rattle/rust/`, with the
+[web UI](#browse-your-memory-source-build) inside, for the same platforms. To build that
+program from a checkout, you need Rust 1.100 or later, a linker (such as the one that comes
+with a C compiler) and Node 22.12 or later:
+
+```sh
+packaging/build-ui.sh --release
+```
+
+The binary is `rattle/rust/target/release/exograph`, and it runs without the checkout or
+Node. To do without Node and the UI, run
+`cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph`
+instead.
+
+**To upgrade from 0.1.0,** install the newer release the same way, over the old one, and
+restart your clients. Your memory is used as it is. The newer program keeps an index of its
+own: notes are found at once, and a repository once a server has indexed it, or you run
+`exograph sync`. The old index stays, so 0.1.0 still works if you go back.
 
 To see a handoff before you install anything, open `site/demo/index.html` from a copy of
 this repository ([how](../README.md#try-a-handoff-without-installing)).
@@ -105,10 +125,10 @@ When some clients run a source build and any runs 0.1.0, restart them all as wel
 is left as it is, so it may point at another memory: to connect it to this one, remove that
 server in the client and run `init` again. Codex is the exception in 0.1.0: that `init`
 replaces the entry without asking (seen with Codex 0.179.0), so run
-`codex mcp get exograph` first. The rewrite in `rattle/rust`, which releases do not build
-yet, leaves Codex's entry too, and says for each client what the server that is there runs
-and how to replace it. Running `init` again only registers clients: it never rewrites
-`exograph.toml`. `exograph init --help` lists the options.
+`codex mcp get exograph` first. The rewrite in `rattle/rust`, which later releases
+are built from, leaves Codex's entry too, and says for each client what the server that is
+there runs and how to replace it. Running `init` again only registers clients: it never
+rewrites `exograph.toml`. `exograph init --help` lists the options.
 
 What an assistant should do with the memory when a task starts and ends is one page of
 instructions for any client, with steps for registering by hand:
@@ -340,12 +360,11 @@ The Brain Inspector is a web UI for your own memory. It is a preview and is **no
 0.1.0**: build it from a checkout, with Node 22.12 or later (`ui/README.md`):
 
 ```sh
-(cd ui && npm ci && npm run build)
-cargo build --release --features ui
-target/release/exograph ui --root ~/exograph --open   # or the folder `init` printed
+packaging/build-ui.sh --release
+rattle/rust/target/release/exograph ui --root ~/exograph --open   # or the folder `init` printed
 ```
 
 It serves on `127.0.0.1` to you alone and prints a link to open (`--open` opens it). It
 shows what you may read and nothing more, through the same checks as every MCP client. A
 shared server adds the same UI, where each person signs in with their own credential:
-`target/release/exograph serve --root <folder> --http <addr> --ui`.
+`rattle/rust/target/release/exograph serve --root <folder> --http <addr> --ui`.

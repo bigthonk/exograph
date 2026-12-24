@@ -1,7 +1,11 @@
 # The project website
 
-One static page, `index.html`, with its style sheet, a Copy button script and a social
-card. There is no build step and no dependency. Nothing here is deployed yet. Until it is,
+The homepage asks how people, deterministic software and AI agents can learn
+from one another. Exograph today provides shared memory for people and agents,
+locally or in a self-hosted preview.
+Its fictional release example distinguishes a passing test from a person's approval.
+The three perspectives are readable in sequence without JavaScript. With JavaScript,
+`copy.js` adds the participant controls and command copying. There is no build step and no dependency. Nothing here is deployed yet. Until it is,
 the repository's README tells visitors to open `site/demo/index.html` and
 `site/scenarios/index.html` from a copy of the repository.
 
@@ -33,7 +37,7 @@ the page without a network or a browser. The tests verify that
 - the prompt it gives after `exograph init` is the README's first prompt, which names
   Exograph;
 - every link to a section, a file here or a file in the repository leads somewhere, and
-  the page links to `demo/` and to `scenarios/index.html`;
+  the homepage links to `scenarios/index.html` and leaves the standalone demo unlisted;
 - its policy lets it load only its own files and connect to nothing, so it cannot reach an
   Exograph on the visitor's machine;
 - its text has WCAG 2.2 AA contrast in both themes, and the first visit is at most 40 KiB;
@@ -62,5 +66,5 @@ the page without a network or a browser. The tests verify that
 - **The social card.** `social/card.svg` is the source. After an edit, render it with
   Chrome (its text uses Inter when installed, else the system's font):
   `chrome --headless --hide-scrollbars --window-size=1200,630 --screenshot=site/social/card.png "file://$PWD/site/social/card.svg"`
-- **The headline** has not been tested with readers. The mark and the colours are the ones
-  the app uses now, until an identity is chosen (issue 370).
+- **The headline** has not been tested with readers. Keep the example fictional and distinguish
+  it from the recorded launch demo. Never imply automatic access to private conversations.

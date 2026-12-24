@@ -1,8 +1,21 @@
 [package]
 name = "exograph"
 version.workspace = true
-edition = "2024"
-publish = false
+edition.workspace = true
+description = "Memory server for AI assistants: Markdown notes in git, served over MCP"
+readme = "../../../../README.md"
+keywords = ["mcp", "memory", "ai", "markdown", "git"]
+categories = ["command-line-utilities", "development-tools"]
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# `cargo binstall exograph` downloads the archive of the GitHub release instead of
+# building (packaging/build.sh names the archives this way).
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/exograph-v{ version }-{ target }.tar.gz"
+bin-dir = "exograph-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
 
 # The program cargo builds has the platform seams filled in (NOTES.md, "The two mains").
 [[bin]]
@@ -28,10 +41,10 @@ name = "revision"
 required-features = ["revision"]
 
 [dependencies]
-exo_cli = { path = "../exo_cli", default-features = false }
+exo_cli.workspace = true
 # Cargo only, and used by cargo/main.rs alone: not in BUILD.bazel.
-exo_platform = { path = "../../platform" }
-exo_tools = { path = "../exo_tools" }
+exo_platform.workspace = true
+exo_tools.workspace = true
 
 # For the files of tests/ alone, which only cargo builds.
 [dev-dependencies]

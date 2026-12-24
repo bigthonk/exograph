@@ -70,40 +70,23 @@ const SHIFT_PAN: Record<string, [number, number]> = {
   ArrowDown: [0, -1],
 };
 
-export function AtlasToolbar(props: AtlasToolbarProps) {
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+type MapMoves = Pick<AtlasToolbarProps, 'zoom' | 'onPan' | 'onZoom' | 'onFit'>;
+
+const divider = <span aria-hidden="true" className="mx-1 h-5 w-px bg-line" />;
+
+function panKeys(onPan: MapMoves['onPan']) {
+  return (event: KeyboardEvent<HTMLDivElement>) => {
     const pan = SHIFT_PAN[event.key];
     if (event.shiftKey && pan && !event.altKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
-      props.onPan(pan[0] * PAN_STEP, pan[1] * PAN_STEP);
+      onPan(pan[0] * PAN_STEP, pan[1] * PAN_STEP);
     }
   };
-  const divider = <span aria-hidden="true" className="mx-1 h-5 w-px bg-line" />;
+}
+
+function MapControls(props: MapMoves) {
   return (
-    <div
-      role="group"
-      aria-label="Atlas controls"
-      data-atlas-keys=""
-      onKeyDown={onKeyDown}
-      className="flex items-center gap-1"
-    >
-      <ToolButton
-        label="Atlas filters"
-        expanded={props.filtersOpen}
-        controls="atlas-side-panel"
-        onClick={props.onToggleFilters}
-      >
-        <FilterIcon />
-        {props.filterCount > 0 ? (
-          <span
-            aria-hidden="true"
-            className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-xs text-accent-fg tabular-nums"
-          >
-            {props.filterCount}
-          </span>
-        ) : null}
-      </ToolButton>
-      {divider}
+    <>
       <ToolButton label="Pan left" keys="Shift+ArrowLeft" onClick={() => props.onPan(PAN_STEP, 0)}>
         <ArrowIcon direction="left" />
       </ToolButton>
@@ -133,6 +116,52 @@ export function AtlasToolbar(props: AtlasToolbarProps) {
       <ToolButton label="Fit the atlas" keys="0" onClick={props.onFit}>
         <FitIcon />
       </ToolButton>
+    </>
+  );
+}
+
+/** The controls of a map that shows a search's results: it only pans, zooms and fits. */
+export function ResultsToolbar(props: MapMoves) {
+  return (
+    <div
+      role="group"
+      aria-label="Map controls"
+      data-atlas-keys=""
+      onKeyDown={panKeys(props.onPan)}
+      className="flex items-center gap-1"
+    >
+      <MapControls {...props} />
+    </div>
+  );
+}
+
+export function AtlasToolbar(props: AtlasToolbarProps) {
+  return (
+    <div
+      role="group"
+      aria-label="Atlas controls"
+      data-atlas-keys=""
+      onKeyDown={panKeys(props.onPan)}
+      className="flex items-center gap-1"
+    >
+      <ToolButton
+        label="Atlas filters"
+        expanded={props.filtersOpen}
+        controls="atlas-side-panel"
+        onClick={props.onToggleFilters}
+      >
+        <FilterIcon />
+        {props.filterCount > 0 ? (
+          <span
+            aria-hidden="true"
+            className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-xs text-accent-fg tabular-nums"
+          >
+            {props.filterCount}
+          </span>
+        ) : null}
+      </ToolButton>
+      {divider}
+      <MapControls {...props} />
       {divider}
       <ToolButton
         label="Focus the selected note's neighbourhood"

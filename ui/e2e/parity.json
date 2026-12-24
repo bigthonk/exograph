@@ -34,6 +34,41 @@
       "areas": ["attribution", "access"]
     },
     {
+      "file": "atlas-search.e2e.ts",
+      "title": "search on the map of one vault › opens on named groups, with the sources behind a button",
+      "areas": ["graph", "accessibility"]
+    },
+    {
+      "file": "atlas-search.e2e.ts",
+      "title": "search on the map of one vault › draws no citation of another day when a vault cannot be listed",
+      "areas": ["graph"]
+    },
+    {
+      "file": "atlas-search.e2e.ts",
+      "title": "search on the map of one vault › shows the same three notes from Atlas and from Search",
+      "areas": ["graph", "search", "accessibility"]
+    },
+    {
+      "file": "atlas-search.e2e.ts",
+      "title": "search on the map of one vault › by keyboard alone, without motion: the shared source, back to it, and Clear",
+      "areas": ["search", "keyboard"]
+    },
+    {
+      "file": "atlas-search.e2e.ts",
+      "title": "search on the map of one vault › gives the overview back where it was panned and zoomed to",
+      "areas": ["graph", "search"]
+    },
+    {
+      "file": "atlas-search.e2e.ts",
+      "title": "search on the map of one vault › on a phone, and on a day before one of the notes",
+      "areas": ["search", "accessibility"]
+    },
+    {
+      "file": "atlas-search.e2e.ts",
+      "title": "search on the map of one vault › says how many of a broad search it shows, and that a search found nothing",
+      "areas": ["search"]
+    },
+    {
       "file": "atlas.e2e.ts",
       "title": "the atlas at 1,200 notes › lists every readable vault with its count, and loads the big vault in full",
       "areas": ["graph"]
