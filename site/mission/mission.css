@@ -1,0 +1,42 @@
+article {
+  margin-inline: auto;
+  max-width: 64ch;
+  font-size: clamp(1.0625rem, 1.5vw, 1.2rem);
+  line-height: 1.7;
+}
+
+article .intro {
+  max-width: none;
+  font-size: 1.16em;
+}
+
+h1, h2 {
+  scroll-margin-top: 2rem;
+  text-wrap: balance;
+}
+
+h2 {
+  margin-top: 2.5em;
+  font-size: clamp(1.65rem, 3vw, 2.25rem);
+}
+
+:is(h1, h2) a {
+  text-decoration: none;
+}
+
+:is(h1, h2) a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+
+.observation {
+  margin-block: 1.3em;
+  padding-inline-start: 1em;
+  border-inline-start: 3px solid var(--ink);
+  font: italic 1.6em/1.2 Georgia, serif;
+}
+
+article .small {
+  margin-top: 3rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}

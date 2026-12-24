@@ -1,13 +1,14 @@
 # Guide
 
 How to install Exograph, set it up for one person or a team, write to it, and bring notes
-in. The commands were run with 0.1.0 on x86-64 Linux, installed by the script. The
-Homebrew and cargo routes were not run for this page, and "source build" marks what 0.1.0
-does not have.
+in. The current release is [0.1.0](https://github.com/bigthonk/exograph/releases/tag/v0.1.0).
+“Source build” marks features available from a checkout of the portable Rust rewrite
+that 0.1.0 lacks.
 
 - [Install](#install)
 - [Set up for one person](#set-up-for-one-person)
 - [Read a line](#read-a-line)
+- [Self-hosted quickstart](#self-hosted-quickstart)
 - [Teams and access, by hand](#teams-and-access-by-hand)
 - [Writing as a person](#writing-as-a-person)
 - [Bringing existing notes in](#bringing-existing-notes-in)
@@ -36,10 +37,10 @@ With Rust 1.100 or later and a C compiler, `cargo install exograph` builds 0.1.0
 and `cargo binstall exograph` fetches its prebuilt binary. crates.io has no other version
 yet.
 
-Releases after 0.1.0 are built from the rewrite in `rattle/rust/`, with the
-[web UI](#browse-your-memory-source-build) inside, for the same platforms. To build that
-program from a checkout, you need Rust 1.100 or later, a linker (such as the one that comes
-with a C compiler) and Node 22.12 or later:
+The next release will use the portable Rust rewrite in `rattle/rust/` with the
+[web UI](#browse-your-memory-source-build) included. To build that program now
+from a checkout, you need Rust 1.100 or later, a linker (such as the one that
+comes with a C compiler) and Node 22.12 or later.
 
 ```sh
 packaging/build-ui.sh --release
@@ -50,13 +51,14 @@ Node. To do without Node and the UI, run
 `cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph`
 instead.
 
-**To upgrade from 0.1.0,** install the newer release the same way, over the old one, and
-restart your clients. Your memory is used as it is. The newer program keeps an index of its
-own: notes are found at once, and a repository once a server has indexed it, or you run
+**When the next release ships**, install it over 0.1.0 using the same method and
+restart your clients. The rewrite uses the same memory and keeps its own index.
+It finds notes at once and repositories once the server indexes them or you run
 `exograph sync`. The old index stays, so 0.1.0 still works if you go back.
 
-To see a handoff before you install anything, open `site/demo/index.html` from a copy of
-this repository ([how](../README.md#try-a-handoff-without-installing)).
+Before installing, try the [simulated replay](https://exograph.ai/demo/) or
+[trace a decision](https://exograph.ai/scenarios/). Both also work
+[offline](../README.md#try-a-handoff-without-installing).
 
 ## Set up for one person
 
@@ -168,15 +170,109 @@ From lines like these, Exograph can answer questions a folder of notes can't:
 Exograph never rewrites a line. It only appends to notes, so unwinding a bad idea
 means finding its line and the lines that cite it, not reconstructing a rewritten file.
 
+## Self-hosted quickstart
+
+**Preview in 0.1.0 and the portable Rust build.** You run the server and provide
+HTTPS. The public website serves examples only. Start with invented data and
+review the [open audit findings](../README.md#limits) before sharing real notes.
+To add the web UI with `serve --http <addr> --ui`, you need a
+[source build with the UI](#browse-your-memory-source-build).
+
+**1. Create a private root.** On the server, [install Exograph](#install) and Git.
+Use a dedicated account. Follow the installer's `PATH` instructions for that
+account and check `exograph --version` works in the shell you'll use. Run
+`mkdir -m 700 shared` in a private directory.
+Save this as `shared/exograph.toml` (skip `init`, which sets up local clients).
+
+```toml
+schema = 2
+organisation = "acme"
+
+[people.alice]
+teams = ["platform"]
+
+[people.bob]
+```
+
+Alice can use the platform team's vault. Bob cannot. These rules protect **notes**.
+Every authenticated caller can read all indexed code, commits and diffs in this
+root. Use separate roots for repositories with different audiences. Keep the
+files private too, since local file access bypasses HTTP credentials.
+
+**2. Issue a separate credential for each client.** Run these commands on the
+server in a private terminal. Each prints a JSON object with a one-time display
+of the `token` value. Give each person only their own token via a secret manager.
+Keep it out of logs, URLs and chat. These credentials expire after one hour.
+Without `--expires`, they last until revoked.
+
+```sh
+exograph credential issue --root shared --as person:alice --expires 1h
+exograph credential issue --root shared --as person:bob --expires 1h
+```
+
+These test clients act as the people themselves. For an assistant with its own
+attribution, configure an [agent](#teams-and-access-by-hand) and issue its
+credential with `--as agent:alice-assistant --for person:alice`.
+
+**3. Start the server behind a TLS proxy.** Replace `memory.example.org` with
+your own DNS name here and on the clients.
+
+```sh
+exograph serve --root shared --http localhost:8080 --allowed-host memory.example.org
+```
+
+Keep this process running. Terminate HTTPS at a reverse proxy on the same
+machine with a valid certificate for that name. Forward `/mcp` to
+`http://localhost:8080/mcp` over loopback. Preserve the public `Host`,
+`Authorization` and MCP headers in transit, including `Mcp-Session-Id` on
+responses and requests. Allow streaming responses. Exograph serves plain HTTP.
+Keep its port private and leave `--allow-remote` off. Repeat `--allowed-host` for
+additional names. A name alone accepts any port, while `name:port` requires
+that explicit port. With a valid token, an unlisted external host or any
+`Origin` on `/mcp` gets HTTP 403.
+
+**4. Connect two clients.** In separate client profiles, choose Streamable HTTP
+at `https://memory.example.org/mcp`. Send `Authorization: Bearer <token>` on
+every request. For example, in each [Codex configuration](https://developers.openai.com/codex/mcp/),
+add this table and start the client with its token in `EXOGRAPH_TOKEN`.
+
+```toml
+[mcp_servers.exograph_shared]
+url = "https://memory.example.org/mcp"
+bearer_token_env_var = "EXOGRAPH_TOKEN"
+```
+
+**5. Check both sides of the boundary.** Use the hosted tools in separate
+sessions. Call `status` with `{}` in each. Check `server.identity_trust` is
+`credential` and `server.chain` names the expected person. In Alice's session,
+call `note_append` once with these arguments.
+
+```json
+{
+  "vault": "team/platform", "note": "rota.md", "title": "Rota",
+  "observations": [{"category": "fact", "text": "Handoff is Monday",
+                    "provenance": "stated", "unsourced": "smoke test"}]
+}
+```
+
+Call `read` with `{"vault":"team/platform","note":"rota.md"}` in both sessions.
+Alice should see “Handoff is Monday”. Bob should get `not_found`, so the answer
+doesn't disclose whether the note exists. A missing or revoked token normally
+gets HTTP 401. Repeated failures can trigger rate limiting (HTTP 429).
+The server commits writes to each vault's Git history. To
+retire a test credential, find its ID with `exograph credential list --root shared`
+and run `exograph credential revoke --root shared <id>`. See the
+[transport contract](CONTRACT.md#74-credentials-and-transports) for details.
+
 ## Teams and access, by hand
 
 `exograph init` makes a root for one person. The steps below build one by hand, with two
 people, a team and an agent, to show what the access rules do.
 [examples/team](../examples/team/README.md) is a script that adds a person and a team to
 one person's memory, lets one of them leave, and checks what each identity sees; it also
-says what to add to a memory that `init` made. To build from a checkout
-instead of installing, you need Rust 1.100 or later, a C compiler (the build compiles
-SQLite and the tree-sitter grammars) and `git`:
+says what to add to a memory that `init` made. To build the original Rust
+implementation from a checkout instead of installing, you need Rust 1.100 or later,
+a C compiler (the build compiles SQLite and the tree-sitter grammars) and `git`:
 
 ```sh
 cargo build --release          # the binary is target/release/exograph
@@ -348,11 +444,8 @@ Answers give locations, and the exact text from `read` or with
 answer is capped at 256 KiB. The contract is `docs/CONTRACT.md`, and the tool schemas
 are in `docs/contract/tools-v2.json`.
 
-Hosted mode, `exograph serve --http`, is a preview: each client has its own credential,
-and writes are committed to each vault's git. It has no TLS of its own, so run it behind
-a proxy, and name the host clients use with `--allowed-host`: the server answers only
-its loopback names and its own address otherwise. The details are in
-`docs/CONTRACT.md` section 7.4.
+To use these tools over HTTPS, follow the
+[self-hosted quickstart](#self-hosted-quickstart).
 
 ## Browse your memory: source build
 

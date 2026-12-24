@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 export CI=true
 
 npm run check
-node --test ../site/demo/*.test.mjs ../site/scenarios/*.test.mjs ../site/experience/*.test.mjs
+node --test ../site/*/*.test.mjs
 
 # Embed the bundle that passed the checks above. Supplying the binary keeps the
 # journey setup from building the original Rust implementation instead.
@@ -19,6 +19,8 @@ if [ ! -x "$EXOGRAPH_BIN" ]; then
     echo "Cargo did not produce an executable for the browser journeys." >&2
     exit 1
 fi
+# With the binary, this also compares the answers printed in the agents' guide.
+node --test ../site/agents/guide.test.mjs
 export E2E_STRICT=1
 
 # Even Playwright's terminal diagnostics may contain a sign-in link. Keep them

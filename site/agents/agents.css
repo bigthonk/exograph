@@ -1,0 +1,60 @@
+.band {
+  max-width: 900px;
+  padding-block: clamp(32px, 5vw, 56px);
+}
+
+.top {
+  padding-block: 12px;
+}
+
+.top .button {
+  min-height: 42px;
+  padding-inline: 16px;
+  color: var(--on-action);
+}
+
+.top .button:hover {
+  color: var(--on-field);
+}
+
+.foot {
+  padding-block: 28px;
+}
+
+h1 {
+  font-size: clamp(2.3rem, 6vw, 3.6rem);
+}
+
+h2 {
+  font-size: clamp(1.7rem, 3.6vw, 2.3rem);
+}
+
+section li {
+  margin-top: 0.8rem;
+  max-width: 66ch;
+}
+
+section ul {
+  margin: 1.2rem 0 0;
+  padding-left: 1.2rem;
+}
+
+pre {
+  font-size: 0.84rem;
+  line-height: 1.65;
+}
+
+/* What the assistant sends, apart from what comes back. */
+.call {
+  border-left: 4px solid var(--link);
+  border-radius: 0 10px 10px 0;
+}
+
+blockquote {
+  max-width: 66ch;
+  margin: 1.2rem 0 0;
+  padding: 2px 20px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--sheet);
+}

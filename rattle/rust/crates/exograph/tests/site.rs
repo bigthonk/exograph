@@ -11,9 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Where the site is to be served from. Social cards and the canonical link need a full
+/// Where the site is served. Social cards and the canonical link need a full
 /// address, so it is written in the page; `site/README.md` says how to change it.
-const BASE: &str = "https://bigthonk.github.io/exograph/";
+const BASE: &str = "https://exograph.ai/";
 const REPO: &str = "https://github.com/bigthonk/exograph";
 
 fn root() -> PathBuf {
@@ -467,13 +467,19 @@ fn links_that_lead_somewhere(rel: &str) -> Vec<String> {
 }
 
 /// The pages that send a reader to the browser demo.
-const GUIDES: [&str; 3] = ["README.md", "docs/GUIDE.md", "demo/README.md"];
+const GUIDES: [&str; 6] = [
+    "README.md",
+    "docs/GUIDE.md",
+    "demo/README.md",
+    "site/README.md",
+    "site/demo/README.md",
+    "site/scenarios/README.md",
+];
 
 /// The site's pages beside the landing page: the folder of each in `site/`, the link the
 /// landing page has to it, and what the failures below call it. The link to the stories
 /// names the file, so that it also opens from a copy on disk, where a link to a folder
-/// shows the folder's listing. The links to the demo are older and name the folder; the
-/// original's `tests/site.rs` asks for one of that form.
+/// shows the folder's listing. The demo remains unlisted on the homepage.
 const PAGES: [(&str, &str, &str); 2] = [
     ("demo", "demo/", "the demo that needs no install"),
     ("scenarios", "scenarios/index.html", "the decision stories"),
@@ -484,21 +490,32 @@ const PAGES: [(&str, &str, &str); 2] = [
 /// bracket that opens its words in the same paragraph, and with no `!` before that
 /// bracket, which makes a picture. It has words or a picture to select, and no link
 /// inside its words: GitHub follows the inner one and shows the outer as text. A code span
-/// is what stands between two backticks.
+/// is delimited by matching runs of backticks.
 fn links_and_code(prose: &str) -> (BTreeSet<String>, BTreeSet<String>) {
     let (mut links, mut code) = (BTreeSet::new(), BTreeSet::new());
     // Where the words of each link found so far begin.
     let mut found: Vec<usize> = Vec::new();
     // The prose with a lone backtick where each code span stood.
     let mut plain = String::new();
-    for (n, part) in prose.split('`').enumerate() {
-        if n % 2 == 1 {
-            code.insert(part.to_string());
+    let mut rest = prose;
+    while let Some(start) = rest.find('`') {
+        plain.push_str(&rest[..start]);
+        let span = &rest[start..];
+        rest = span.trim_start_matches('`');
+        let marker = &span[..span.len() - rest.len()];
+        let close = rest.match_indices(marker).find(|&(at, _)| {
+            !rest[..at].ends_with('`') && !rest[at + marker.len()..].starts_with('`')
+        });
+        if let Some((at, _)) = close {
+            code.insert(rest[..at].to_string());
             plain.push('`');
+            rest = &rest[at + marker.len()..];
         } else {
-            plain.push_str(part);
+            plain.push_str(marker);
         }
     }
+    plain.push_str(rest);
+    let replay = format!("{BASE}demo/");
     let mut from = 0;
     while let Some(at) = plain[from..].find("](") {
         let close = from + at;
@@ -528,7 +545,22 @@ fn links_and_code(prose: &str) -> (BTreeSet<String>, BTreeSet<String>) {
         {
             // With nothing to select it leads nowhere, and is still a link inside another.
             found.push(open);
-            if !plain[open + 1..close].trim().is_empty() {
+            let label = plain[open + 1..close].trim();
+            if !label.is_empty() {
+                // Check labels even on additional links with titles. Keep the
+                // exact destination check for the required links below.
+                let target = plain[from..from + len]
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .trim_matches(['<', '>']);
+                if target == replay {
+                    let words = label.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert!(
+                        words.to_lowercase().contains("simulated replay"),
+                        "unlabelled replay: {label}"
+                    );
+                }
                 links.insert(plain[from..from + len].to_string());
             }
         }
@@ -536,82 +568,66 @@ fn links_and_code(prose: &str) -> (BTreeSet<String>, BTreeSet<String>) {
     (links, code)
 }
 
-/// The sentence of `site/README.md` that says the site is not served anywhere. The tests
-/// below take the site for deployed when it is gone, and quote it in the failures that
-/// turn on that.
-const NOT_DEPLOYED: &str = "Nothing here is deployed yet.";
-
-fn nothing_is_deployed() -> bool {
-    let about = read("site/README.md");
-    let folded = about.split_whitespace().collect::<Vec<_>>().join(" ");
-    folded.contains(NOT_DEPLOYED)
-}
-
 #[test]
 fn the_links_of_the_readme_and_the_guides_lead_somewhere() {
     for rel in GUIDES {
-        let links = links_that_lead_somewhere(rel);
-        assert!(!links.is_empty(), "{rel}: no links found");
-        // The address the site is to have answers nothing until the site is served there.
-        let site = BASE.trim_end_matches('/');
         assert!(
-            !nothing_is_deployed() || !read(rel).contains(site),
-            "{rel} links to {site}, and site/README.md says \"{NOT_DEPLOYED}\""
+            !links_that_lead_somewhere(rel).is_empty(),
+            "{rel}: no links found"
         );
+        let markdown = read(rel);
+        let (links, _) = links_and_code(&prose(&markdown).join("\n"));
+        assert!(
+            links.contains(&format!("{BASE}demo/")),
+            "{rel}: missing replay"
+        );
+        let text = markdown
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        for stale in [
+            "nothing here is deployed yet",
+            "not hosted",
+            "bigthonk.github.io/exograph",
+        ] {
+            assert!(
+                !text.contains(stale),
+                "{rel}: stale site information: {stale}"
+            );
+        }
     }
 }
 
-/// Most visitors arrive at the repository's README, not at this site. It offers the browser
-/// demo and the decision stories only as they can be reached, in its opening lines or in a
-/// section that those link to. While `site/README.md` says that nothing is deployed, that
-/// is `site/demo/index.html` and `site/scenarios/index.html` in a copy of the repository,
-/// each as a code span or as the target of a link. Once the site is served, it is a link to
-/// `demo/` and one to `scenarios/` there, and the README no longer says that a page is not
-/// hosted. `links_and_code` says what a link is. What the sentences around a path or a
-/// link say, and markup that would hide them, are not looked for.
+/// Keep the live routes and setup guide in the introduction and the offline copies
+/// available to readers who download the repository.
 #[test]
-fn the_readme_leads_to_the_demo_and_the_stories_as_they_can_be_reached() {
+fn the_readme_links_to_the_live_site_and_self_hosted_quickstart() {
     let readme = read("README.md");
     let lines = prose(&readme);
-    let heads: Vec<usize> = (0..lines.len())
-        .filter(|&i| lines[i].starts_with("## "))
-        .collect();
-    // The opening lines, and each section that a link in them leads to.
-    let mut reach: Vec<&str> = lines[..heads[0]].to_vec();
-    let (opening, _) = links_and_code(&reach.join("\n"));
-    for (n, &at) in heads.iter().enumerate() {
-        let end = heads.get(n + 1).copied().unwrap_or(lines.len());
-        if opening.contains(&format!("#{}", slug(&lines[at][3..]))) {
-            reach.extend(&lines[at..end]);
-        }
+    let opening = lines
+        .iter()
+        .take_while(|line| !line.starts_with("## "))
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (links, _) = links_and_code(&opening);
+    let (_, code) = links_and_code(&lines.join("\n"));
+    for target in [
+        BASE,
+        &format!("{BASE}scenarios/"),
+        &format!("{BASE}demo/"),
+        "docs/GUIDE.md#self-hosted-quickstart",
+    ] {
+        assert!(
+            links.contains(target),
+            "README opening: missing link to {target}"
+        );
     }
-    let (links, code) = links_and_code(&reach.join("\n"));
-    for (dir, _, what) in PAGES {
+    for dir in ["demo", "scenarios"] {
         let file = format!("site/{dir}/index.html");
-        if nothing_is_deployed() {
-            assert!(root().join(&file).is_file(), "{file} is missing");
-            assert!(
-                code.contains(&file) || links.contains(&file),
-                "neither the README's opening lines nor a section they link to names \
-                 {file}, {what}, as `{file}` or as the target of a link"
-            );
-        } else {
-            assert!(
-                links.contains(&format!("{BASE}{dir}/")),
-                "site/README.md no longer says \"{NOT_DEPLOYED}\", and neither the README's \
-                 opening lines nor a section they link to has a link to {BASE}{dir}/, {what}"
-            );
-        }
-    }
-    if !nothing_is_deployed() {
-        let folded = readme.split_whitespace().collect::<Vec<_>>().join(" ");
-        for stale in ["not hosted anywhere yet", "not hosted either"] {
-            assert!(
-                !folded.contains(stale),
-                "site/README.md no longer says \"{NOT_DEPLOYED}\", and the README says \
-                 \"{stale}\""
-            );
-        }
+        assert!(root().join(&file).is_file(), "{file} is missing");
+        assert!(code.contains(&file), "README: missing offline path {file}");
     }
 }
 
@@ -705,6 +721,13 @@ fn search_and_social_previews_are_filled_in() {
         "{}",
         description.len()
     );
+    let tags = tags(&html);
+    let canonical: Vec<_> = tags
+        .iter()
+        .filter(|tag| tag.starts_with("link ") && attr(tag, "rel") == Some("canonical"))
+        .map(|tag| attr(tag, "href"))
+        .collect();
+    assert_eq!(canonical, [Some(BASE)]);
     assert_eq!(meta(&html, "property", "og:url"), BASE);
     assert_eq!(meta(&html, "name", "twitter:card"), "summary_large_image");
     for name in ["og:title", "og:description", "og:image:alt", "og:type"] {
