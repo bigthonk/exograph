@@ -467,7 +467,7 @@ class Runs(unittest.TestCase):
             return items[lead]["verdict"], items[lead]["cause"], items[mention]["verdict"], score.report(settings, chains, broken)
 
         self.assertEqual(settle(lead=True)[:3], ("right", None, "right"))
-        self.assertEqual(settle(lead=False)[:3], ("wrong", "prioritisation", "review"))
+        self.assertEqual(settle(lead=False)[:3], ("wrong", "prioritisation", "wrong"))
         for verdicts in ({"lead": False, "mention": True}, {"lead": True, "mention": False}):
             with self.assertRaises(SystemExit):
                 settle(**verdicts)      # there is only one point

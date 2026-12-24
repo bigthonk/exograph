@@ -363,6 +363,8 @@ def load(folder):
         for lead, mention in zip([x for x in c.items if x["name"] == "lead"], [x for x in c.items if x["name"] == "mention"]):
             if "reviewed" in lead and lead["verdict"] == RIGHT and mention["verdict"] == REVIEW:
                 mention.update(verdict=RIGHT, reviewed=lead["reviewed"])
+            if "reviewed" in lead and lead["verdict"] == WRONG and mention["verdict"] == REVIEW and mention["only_first"]:
+                mention.update(verdict=WRONG, reviewed=lead["reviewed"], cause=mention["if_wrong"])
             if lead["verdict"] == RIGHT and mention["verdict"] == WRONG or \
                     lead["verdict"] == WRONG and mention["verdict"] == RIGHT and mention["only_first"] and "reviewed" in lead:
                 raise SystemExit("review.json: %s and %s do not agree." % (lead["id"], mention["id"]))
