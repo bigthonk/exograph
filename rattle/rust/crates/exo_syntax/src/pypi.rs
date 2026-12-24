@@ -6,7 +6,7 @@
 //! `pyproject.toml` goes through the TOML reader of `manifest.rs`; the other two are
 //! read line by line, as the reference reads them.
 
-use crate::manifest::{dep, read_toml, too_nested, Entry, Value};
+use crate::manifest::{Entry, Value, dep, read_toml, too_nested};
 use crate::model::Dep;
 use crate::text::{at, string_of, sub, trim, ws_len};
 
@@ -125,7 +125,11 @@ pub(crate) fn parse_requirement(raw: &[u8]) -> Option<(String, Option<String>)> 
         end -= 1;
     }
     version = trim(sub(version, start, end));
-    let version = if version.is_empty() { None } else { Some(string_of(version)) };
+    let version = if version.is_empty() {
+        None
+    } else {
+        Some(string_of(version))
+    };
     Some((string_of(name), version))
 }
 
@@ -160,7 +164,14 @@ pub(crate) fn requirements(text: &[u8], file_name: &[u8], out: &mut Vec<Dep>) {
             continue;
         }
         if let Some((name, version)) = parse_requirement(line) {
-            out.push(dep("pypi", "requires", &name, version.as_deref(), Some(scope), number));
+            out.push(dep(
+                "pypi",
+                "requires",
+                &name,
+                version.as_deref(),
+                Some(scope),
+                number,
+            ));
         }
     }
 }
@@ -255,7 +266,14 @@ pub(crate) fn setup_cfg(text: &[u8], out: &mut Vec<Dep>) {
     if let Some((name, line)) = name {
         // `attr:` and `file:` versions are computed elsewhere.
         let version = version.filter(|v| !contains(v.as_bytes(), b":"));
-        out.push(dep("pypi", "provides", &name, version.as_deref(), None, line));
+        out.push(dep(
+            "pypi",
+            "provides",
+            &name,
+            version.as_deref(),
+            None,
+            line,
+        ));
     }
     out.extend(requires);
 }
@@ -333,7 +351,14 @@ fn requirement_array(entries: &[Entry], path: &[&str], scope: &str, out: &mut Ve
         if let Value::Array(items) = &entry.value {
             for (text, line) in items {
                 if let Some((name, version)) = parse_requirement(text.as_bytes()) {
-                    out.push(dep("pypi", "requires", &name, version.as_deref(), Some(scope), *line));
+                    out.push(dep(
+                        "pypi",
+                        "requires",
+                        &name,
+                        version.as_deref(),
+                        Some(scope),
+                        *line,
+                    ));
                 }
             }
         }
@@ -417,9 +442,20 @@ fn poetry_table(entries: &[Entry], path: &[&str], scope: &str, out: &mut Vec<Dep
             continue;
         }
         if let Some(version) = string {
-            out.push(dep("pypi", "requires", &name, Some(version), Some(scope), line));
+            out.push(dep(
+                "pypi",
+                "requires",
+                &name,
+                Some(version),
+                Some(scope),
+                line,
+            ));
         } else if table {
-            let scope = if optional && scope == "runtime" { "optional" } else { scope };
+            let scope = if optional && scope == "runtime" {
+                "optional"
+            } else {
+                scope
+            };
             out.push(dep("pypi", "requires", &name, version, Some(scope), line));
         }
     }
@@ -449,7 +485,12 @@ pub(crate) fn pyproject(text: &[u8], out: &mut Vec<Dep>) {
     if has_project {
         requirement_array(&entries, &["project", "dependencies"], "runtime", out);
         for extra in keys_under(&entries, &["project", "optional-dependencies"]) {
-            requirement_array(&entries, &["project", "optional-dependencies", extra.as_str()], "optional", out);
+            requirement_array(
+                &entries,
+                &["project", "optional-dependencies", extra.as_str()],
+                "optional",
+                out,
+            );
         }
     }
     requirement_array(&entries, &["build-system", "requires"], "build", out);
@@ -457,10 +498,25 @@ pub(crate) fn pyproject(text: &[u8], out: &mut Vec<Dep>) {
         requirement_array(&entries, &["dependency-groups", group.as_str()], "dev", out);
     }
     if has_poetry {
-        poetry_table(&entries, &["tool", "poetry", "dependencies"], "runtime", out);
-        poetry_table(&entries, &["tool", "poetry", "dev-dependencies"], "dev", out);
+        poetry_table(
+            &entries,
+            &["tool", "poetry", "dependencies"],
+            "runtime",
+            out,
+        );
+        poetry_table(
+            &entries,
+            &["tool", "poetry", "dev-dependencies"],
+            "dev",
+            out,
+        );
         for group in keys_under(&entries, &["tool", "poetry", "group"]) {
-            poetry_table(&entries, &["tool", "poetry", "group", group.as_str(), "dependencies"], "dev", out);
+            poetry_table(
+                &entries,
+                &["tool", "poetry", "group", group.as_str(), "dependencies"],
+                "dev",
+                out,
+            );
         }
     }
 }

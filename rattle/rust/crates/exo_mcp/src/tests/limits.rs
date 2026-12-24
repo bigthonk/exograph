@@ -14,12 +14,25 @@ fn ten_failures_lock_a_key_for_the_rest_of_its_window() {
         assert!(!attempts.failed("k", after(start, i)));
         assert_eq!(attempts.blocked("k", after(start, i)), None);
     }
-    assert!(attempts.failed("k", after(start, 9)), "the tenth says so, once");
-    assert_eq!(attempts.blocked("k", after(start, 10)), Some(Duration::from_secs(50)));
+    assert!(
+        attempts.failed("k", after(start, 9)),
+        "the tenth says so, once"
+    );
+    assert_eq!(
+        attempts.blocked("k", after(start, 10)),
+        Some(Duration::from_secs(50))
+    );
     assert!(!attempts.failed("k", after(start, 11)));
     assert_eq!(attempts.blocked("other", after(start, 10)), None);
-    assert_eq!(attempts.blocked("k", after(start, 60)), None, "the window is over");
-    assert!(!attempts.failed("k", after(start, 61)), "and a new one starts at one");
+    assert_eq!(
+        attempts.blocked("k", after(start, 60)),
+        None,
+        "the window is over"
+    );
+    assert!(
+        !attempts.failed("k", after(start, 61)),
+        "and a new one starts at one"
+    );
     assert_eq!(attempts.blocked("k", after(start, 62)), None);
 }
 
@@ -46,7 +59,10 @@ fn a_full_counter_evicts_the_oldest_key_that_is_not_locked() {
     assert_eq!(attempts.len(), 3);
     attempts.failed("fourth", after(start, 3));
     assert_eq!(attempts.len(), 3);
-    assert!(attempts.blocked("locked", after(start, 3)).is_some(), "a flood does not unlock");
+    assert!(
+        attempts.blocked("locked", after(start, 3)).is_some(),
+        "a flood does not unlock"
+    );
     // "old" gave way: its next failure is a first one again.
     attempts.failed("new", after(start, 4));
     assert!(attempts.blocked("new", after(start, 4)).is_some());
@@ -84,7 +100,11 @@ fn a_line_holds_so_many_live_exchanged_credentials() {
     // One was made and expires sooner than reserved.
     lines.settle("top", 3702, Some(200));
     assert_eq!(lines.reserve("top", 150, 3750), Err(50));
-    assert_eq!(lines.reserve("top", 200, 3800), Ok(()), "expired ones are dropped");
+    assert_eq!(
+        lines.reserve("top", 200, 3800),
+        Ok(()),
+        "expired ones are dropped"
+    );
     lines.settle("nobody", 1, None);
     lines.settle("other", 3701, None);
     assert_eq!(lines.count("other"), 0);
@@ -94,23 +114,57 @@ fn a_line_holds_so_many_live_exchanged_credentials() {
     assert_eq!(one.reserve("t", 49, 9), Err(1));
     one.clear();
     assert_eq!(one.count("t"), 0);
-    assert_eq!(Lines::with_limit(0).reserve("t", i64::MAX, i64::MIN), Err(1));
+    assert_eq!(
+        Lines::with_limit(0).reserve("t", i64::MAX, i64::MIN),
+        Err(1)
+    );
 }
 
 #[test]
 fn session_caps_follow_the_free_descriptors() {
-    assert_eq!(SessionCaps::for_free_descriptors(0), SessionCaps { total: 2, per_line: 1 });
-    assert_eq!(SessionCaps::for_free_descriptors(40), SessionCaps { total: 10, per_line: 5 });
-    assert_eq!(SessionCaps::for_free_descriptors(512), SessionCaps { total: 128, per_line: 32 });
-    assert_eq!(SessionCaps::for_free_descriptors(usize::MAX), SessionCaps::contract());
-    let caps = SessionCaps { total: 4, per_line: 2 };
+    assert_eq!(
+        SessionCaps::for_free_descriptors(0),
+        SessionCaps {
+            total: 2,
+            per_line: 1
+        }
+    );
+    assert_eq!(
+        SessionCaps::for_free_descriptors(40),
+        SessionCaps {
+            total: 10,
+            per_line: 5
+        }
+    );
+    assert_eq!(
+        SessionCaps::for_free_descriptors(512),
+        SessionCaps {
+            total: 128,
+            per_line: 32
+        }
+    );
+    assert_eq!(
+        SessionCaps::for_free_descriptors(usize::MAX),
+        SessionCaps::contract()
+    );
+    let caps = SessionCaps {
+        total: 4,
+        per_line: 2,
+    };
     assert_eq!(no_room(0, 0, caps), None);
     assert_eq!(no_room(1, 3, caps), None);
     assert_eq!(no_room(2, 2, caps), Some(NoRoom::Line(2)));
     assert_eq!(no_room(1, 4, caps), Some(NoRoom::Server(4)));
-    assert_eq!(no_room(2, 4, caps), Some(NoRoom::Line(2)), "the line's cap is said first");
+    assert_eq!(
+        no_room(2, 4, caps),
+        Some(NoRoom::Line(2)),
+        "the line's cap is said first"
+    );
     assert_eq!(NoRoom::Line(2).status(), 429);
     assert_eq!(NoRoom::Server(4).status(), 503);
-    assert_eq!(NoRoom::Server(4).message(), "the server has 4 sessions open (MCP sessions and the web UI's write sessions together), the most it serves at once; try again later");
+    assert_eq!(
+        NoRoom::Server(4).message(),
+        "the server has 4 sessions open (MCP sessions and the web UI's write sessions together), the most it serves at once; try again later"
+    );
     assert!(NoRoom::Line(32).message().starts_with("this credential, and those exchanged from the same issued credential, have 32 sessions open (MCP sessions and the web UI's write sessions together)"));
 }

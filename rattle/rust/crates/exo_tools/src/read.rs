@@ -33,13 +33,13 @@ use exo_vault::model::Fragment;
 use crate::Ctx;
 use crate::call::Call;
 use crate::drift::{DriftEngine, drift_json};
-use crate::noteline::{note_locs, obs_line_json};
 use crate::err::{self, Result, ambiguous, internal, invalid, not_found, not_indexed};
+use crate::noteline::{note_locs, obs_line_json};
 use crate::out;
 use crate::store::RepoView;
 use crate::support::{
-    Resolved, ResolvedSet, WHEN_AS_OF, WHEN_COMMIT, WHEN_REF, history_resolve_when, resolved_ref, resolved_rev,
-    tracked_ref_reaching, untracked,
+    Resolved, ResolvedSet, WHEN_AS_OF, WHEN_COMMIT, WHEN_REF, history_resolve_when, resolved_ref,
+    resolved_rev, tracked_ref_reaching, untracked,
 };
 
 /// `max_lines` when the call gives none (tools-v2.json).
@@ -80,7 +80,11 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
             let view = ctx.repo(&target.repo)?;
             let commit = match view.git.repo.resolve_rev(&target.commit) {
                 Ok(commit) => commit,
-                Err(exo_git::Error::NotFound(_) | exo_git::Error::Ambiguous(_) | exo_git::Error::Unsupported(_)) => {
+                Err(
+                    exo_git::Error::NotFound(_)
+                    | exo_git::Error::Ambiguous(_)
+                    | exo_git::Error::Unsupported(_),
+                ) => {
                     return Err(not_found(&format!(
                         "commit {} of the anchor is not in the mirror of {}",
                         target.commit, target.repo
@@ -94,8 +98,13 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
                 return Err(untracked(&target.commit, &target.repo));
             }
             let (answer, citing) = match &target.want {
-                None => (read_diff(view, commit, None, asked, max_lines, detailed)?, None),
-                Some(want) => read_code(view, &target.path, commit, want, asked, max_lines, detailed)?,
+                None => (
+                    read_diff(view, commit, None, asked, max_lines, detailed)?,
+                    None,
+                ),
+                Some(want) => {
+                    read_code(view, &target.path, commit, want, asked, max_lines, detailed)?
+                }
             };
             (target.repo, answer, citing)
         }
@@ -115,7 +124,10 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
                     let at = resolve_point(view, 0, rev, false)?;
                     let commit = at.commit;
                     resolved.add(WHEN_COMMIT, at);
-                    (read_diff(view, commit, call.str("path"), asked, max_lines, detailed)?, None)
+                    (
+                        read_diff(view, commit, call.str("path"), asked, max_lines, detailed)?,
+                        None,
+                    )
                 }
                 None => {
                     let path = match call.str("path") {
@@ -221,16 +233,33 @@ struct Span {
 
 /// Narrows `target` (inclusive lines of a text of `total` lines) by the caller's
 /// `lines` and cuts it to `max_lines`.
-fn cut(target: [u32; 2], total: u32, asked: Option<[u32; 2]>, max_lines: u32, what: &str) -> Result<Span> {
+fn cut(
+    target: [u32; 2],
+    total: u32,
+    asked: Option<[u32; 2]>,
+    max_lines: u32,
+    what: &str,
+) -> Result<Span> {
     let [target_first, target_last] = target;
     let (first, wanted_last) = match asked {
         None => (target_first, target_last),
         Some([first, last]) => {
             if first > total {
-                return Err(invalid("lines", &format!("{what} has {total} lines; line {first} is past its end")));
+                return Err(invalid(
+                    "lines",
+                    &format!("{what} has {total} lines; line {first} is past its end"),
+                ));
             }
-            let from = if first > target_first { first } else { target_first };
-            let to = if last < target_last { last } else { target_last };
+            let from = if first > target_first {
+                first
+            } else {
+                target_first
+            };
+            let to = if last < target_last {
+                last
+            } else {
+                target_last
+            };
             if from > to {
                 return Err(invalid(
                     "lines",
@@ -250,7 +279,11 @@ fn cut(target: [u32; 2], total: u32, asked: Option<[u32; 2]>, max_lines: u32, wh
         first,
         last,
         truncated,
-        next: if truncated { Some([last.saturating_add(1), wanted_last]) } else { None },
+        next: if truncated {
+            Some([last.saturating_add(1), wanted_last])
+        } else {
+            None
+        },
     })
 }
 
@@ -299,11 +332,17 @@ fn anchor_target(ctx: &Ctx<'_>, text: &str) -> Result<AnchorTarget> {
     if parsed.raw != text {
         return Err(invalid(
             "anchor",
-            &format!("the anchor ends at its commit ({}); remove what follows it", parsed.raw),
+            &format!(
+                "the anchor ends at its commit ({}); remove what follows it",
+                parsed.raw
+            ),
         ));
     }
     if !parsed.repo_known {
-        return Err(not_found(&format!("no such repository: {} (from the anchor)", parsed.repo)));
+        return Err(not_found(&format!(
+            "no such repository: {} (from the anchor)",
+            parsed.repo
+        )));
     }
     let want = if parsed.path.is_empty() {
         None
@@ -314,7 +353,12 @@ fn anchor_target(ctx: &Ctx<'_>, text: &str) -> Result<AnchorTarget> {
             Some(Fragment::Symbol(name)) => Want::AnchoredSymbol(name),
         })
     };
-    Ok(AnchorTarget { repo: parsed.repo, path: parsed.path, commit: parsed.commit, want })
+    Ok(AnchorTarget {
+        repo: parsed.repo,
+        path: parsed.path,
+        commit: parsed.commit,
+        want,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -363,7 +407,10 @@ struct SymbolInfo {
 
 fn symbol_json(repo: &str, path: &str, commit: &Oid, symbol: &SymbolInfo) -> Value {
     let mut out = ObjectBuilder::new()
-        .field("loc", out::code_loc(repo, path, commit, Some(symbol.lines), Some(&symbol.qname)))
+        .field(
+            "loc",
+            out::code_loc(repo, path, commit, Some(symbol.lines), Some(&symbol.qname)),
+        )
         .field("kind", symbol.kind.as_str())
         .field("name", symbol.name.as_str());
     if let Some(signature) = &symbol.signature {
@@ -415,7 +462,12 @@ fn as_text(bytes: Vec<u8>, what: &str) -> Result<String> {
 
 /// The symbols of the file in the index of a head whose commit is `commit`; `None`
 /// when no head is at that commit or the head's tree has no such path.
-fn indexed_symbols(view: &mut RepoView, path: &str, commit: &Oid, detailed: bool) -> Result<Option<Vec<SymbolInfo>>> {
+fn indexed_symbols(
+    view: &mut RepoView,
+    path: &str,
+    commit: &Oid,
+    detailed: bool,
+) -> Result<Option<Vec<SymbolInfo>>> {
     let mut head = None;
     for (at, h) in view.heads.iter().enumerate() {
         if h.commit == *commit {
@@ -465,7 +517,13 @@ fn indexed_symbols(view: &mut RepoView, path: &str, commit: &Oid, detailed: bool
 
 /// The symbols of a file at a commit, in file order: from the index when `commit` is
 /// an indexed head and it has rows for the file, else from parsing the text.
-fn file_symbols(view: &mut RepoView, path: &str, commit: &Oid, text: &str, detailed: bool) -> Result<Vec<SymbolInfo>> {
+fn file_symbols(
+    view: &mut RepoView,
+    path: &str,
+    commit: &Oid,
+    text: &str,
+    detailed: bool,
+) -> Result<Vec<SymbolInfo>> {
     if let Some(symbols) = indexed_symbols(view, path, commit, detailed)? {
         if !symbols.is_empty() {
             return Ok(symbols);
@@ -481,7 +539,11 @@ fn file_symbols(view: &mut RepoView, path: &str, commit: &Oid, text: &str, detai
     };
     let mut out = Vec::with_capacity(extracted.syms.len());
     for sym in &extracted.syms {
-        let end = if sym.end_line > sym.start_line { sym.end_line } else { sym.start_line };
+        let end = if sym.end_line > sym.start_line {
+            sym.end_line
+        } else {
+            sym.start_line
+        };
         let mut info = SymbolInfo {
             qname: sym.qname.clone(),
             kind: sym.kind.as_str().to_string(),
@@ -507,7 +569,14 @@ fn file_symbols(view: &mut RepoView, path: &str, commit: &Oid, text: &str, detai
 }
 
 /// The symbol a read names, among the symbols of its file.
-fn find_symbol(symbols: &[SymbolInfo], want: &Want, what: &str, repo: &str, path: &str, commit: &Oid) -> Result<usize> {
+fn find_symbol(
+    symbols: &[SymbolInfo],
+    want: &Want,
+    what: &str,
+    repo: &str,
+    path: &str,
+    commit: &Oid,
+) -> Result<usize> {
     let why = if symbols.is_empty() {
         " (no symbols were found in the file: no parser for it, or it did not parse)"
     } else {
@@ -549,7 +618,13 @@ fn find_symbol(symbols: &[SymbolInfo], want: &Want, what: &str, repo: &str, path
                     let mut candidates = Vec::with_capacity(many);
                     for at in &found {
                         if let Some(s) = symbols.get(*at) {
-                            candidates.push(out::code_loc(repo, path, commit, Some(s.lines), Some(&s.qname)));
+                            candidates.push(out::code_loc(
+                                repo,
+                                path,
+                                commit,
+                                Some(s.lines),
+                                Some(&s.qname),
+                            ));
                         }
                     }
                     Err(ambiguous(
@@ -630,7 +705,11 @@ fn read_code(
         Want::AnchoredSymbol(_) | Want::NamedSymbol(_) => true,
         Want::File | Want::Lines(..) => false,
     };
-    let symbols = if named || detailed { file_symbols(view, path, &commit, &text, detailed)? } else { Vec::new() };
+    let symbols = if named || detailed {
+        file_symbols(view, path, &commit, &text, detailed)?
+    } else {
+        Vec::new()
+    };
 
     // The span the target names, and the symbol when it is one.
     let mut symbol: Option<usize> = None;
@@ -672,12 +751,18 @@ fn read_code(
     let (span, body) = match target {
         Some(target) => {
             let span = cut(target, total, asked, max_lines, &what)?;
-            (Some((target, span)), slice_lines(&text, &starts, span.first, span.last).to_string())
+            (
+                Some((target, span)),
+                slice_lines(&text, &starts, span.first, span.last).to_string(),
+            )
         }
         // An empty file has no line to return, and none to ask for.
         None => {
             if let Some([first, _]) = asked {
-                return Err(invalid("lines", &format!("{what} has 0 lines; line {first} is past its end")));
+                return Err(invalid(
+                    "lines",
+                    &format!("{what} has 0 lines; line {first} is past its end"),
+                ));
             }
             (None, String::new())
         }
@@ -715,7 +800,10 @@ fn read_code(
     }
 
     let mut answer = Map::new();
-    answer.insert("loc", out::code_loc(&repo, path, &commit, lines, served_symbol.as_deref()));
+    answer.insert(
+        "loc",
+        out::code_loc(&repo, path, &commit, lines, served_symbol.as_deref()),
+    );
     answer.insert("text", body);
     answer.insert(
         "truncated",
@@ -740,13 +828,21 @@ fn read_code(
             }
         }
         answer.insert("outline", Value::Array(outline));
-        citing = Some(Citing { path: path.to_string(), span: lines, symbols });
+        citing = Some(Citing {
+            path: path.to_string(),
+            span: lines,
+            symbols,
+        });
     }
     Ok((answer, citing))
 }
 
 /// Whether an anchor with `fragment` points into the span of a file that was served.
-fn points_into(fragment: Option<&Fragment>, span: Option<[u32; 2]>, symbols: &[SymbolInfo]) -> bool {
+fn points_into(
+    fragment: Option<&Fragment>,
+    span: Option<[u32; 2]>,
+    symbols: &[SymbolInfo],
+) -> bool {
     let span = match span {
         Some(span) => span,
         // The whole file was served: every anchor to it points into it.
@@ -808,9 +904,10 @@ fn cut_diff(
     let total = u32::try_from(starts.len()).unwrap_or(u32::MAX);
     if total == 0 {
         return match asked {
-            Some([first, _]) => {
-                Err(invalid("lines", &format!("{what} has 0 lines; line {first} is past its end")))
-            }
+            Some([first, _]) => Err(invalid(
+                "lines",
+                &format!("{what} has 0 lines; line {first} is past its end"),
+            )),
             None => Ok((String::new(), false, None)),
         };
     }
@@ -845,7 +942,10 @@ fn commit_json(repo: &str, commit: &exo_history::query::Commit) -> Value {
     if let Some((name, email)) = &commit.author {
         out = out.field(
             "author",
-            ObjectBuilder::new().field("name", name.as_str()).field("email", email.as_str()).build(),
+            ObjectBuilder::new()
+                .field("name", name.as_str())
+                .field("email", email.as_str())
+                .build(),
         );
     }
     if let Some(parents) = &commit.parents {
@@ -861,8 +961,9 @@ fn commit_json(repo: &str, commit: &exo_history::query::Commit) -> Value {
     if let Some(files) = &commit.files {
         let mut list = Vec::with_capacity(files.len());
         for file in files {
-            let mut item =
-                ObjectBuilder::new().field("path", file.path.as_str()).field("status", file.status.letter());
+            let mut item = ObjectBuilder::new()
+                .field("path", file.path.as_str())
+                .field("status", file.status.letter());
             if let Some(added) = file.added {
                 item = item.field("added", added);
             }
@@ -899,7 +1000,11 @@ fn commit_json(repo: &str, commit: &exo_history::query::Commit) -> Value {
             if let Some(model) = &c.model {
                 item = item.field("model", model.as_str());
             }
-            list.push(item.field("signal", c.signal).field("tier", u64::from(c.tier)).build());
+            list.push(
+                item.field("signal", c.signal)
+                    .field("tier", u64::from(c.tier))
+                    .build(),
+            );
         }
         out = out.field("contrib", Value::Array(list));
     }
@@ -924,11 +1029,16 @@ fn read_diff(
     let head = tracked_ref_reaching(view, 0, &commit)?.unwrap_or_default();
     let parts = view.history_parts(head)?;
     let mut source = exo_history::RepoSource::new(parts.repo);
-    let (text, capped) =
-        match diff::diff_text_limited(&mut source, &commit, path, max_text_bytes, diff::DIFF_TEXT_MAX_LINES) {
-            Ok(done) => done,
-            Err(e) => return Err(err::history(&e)),
-        };
+    let (text, capped) = match diff::diff_text_limited(
+        &mut source,
+        &commit,
+        path,
+        max_text_bytes,
+        diff::DIFF_TEXT_MAX_LINES,
+    ) {
+        Ok(done) => done,
+        Err(e) => return Err(err::history(&e)),
+    };
     let what = match path {
         Some(path) => format!("the diff of {commit} in {repo} under {path}"),
         None => format!("the diff of {commit} in {repo}"),
@@ -995,7 +1105,11 @@ fn read_note(
     };
     // A whole note is named as a whole file is: without lines. A span is kept, and a
     // cut note keeps its first part.
-    let loc = if asked.is_none() && !result.truncated { result.loc.clone().with_lines(None) } else { result.loc.clone() };
+    let loc = if asked.is_none() && !result.truncated {
+        result.loc.clone().with_lines(None)
+    } else {
+        result.loc.clone()
+    };
     let mut answer = ObjectBuilder::new()
         .field("loc", out::note_loc(&loc))
         .field("text", result.text.as_str())
@@ -1018,7 +1132,12 @@ fn read_note(
     if !result.superseded.is_empty() {
         let mut list = Vec::with_capacity(result.superseded.len());
         for s in &result.superseded {
-            list.push(ObjectBuilder::new().field("line", s.line).field("by", note_locs(&s.by)).build());
+            list.push(
+                ObjectBuilder::new()
+                    .field("line", s.line)
+                    .field("by", note_locs(&s.by))
+                    .build(),
+            );
         }
         answer = answer.field("superseded", Value::Array(list));
     }
@@ -1055,31 +1174,96 @@ mod tests {
     #[test]
     fn a_span_is_narrowed_then_cut() {
         let whole = cut([1, 10], 10, None, 400, "f").unwrap();
-        assert_eq!(whole, Span { first: 1, last: 10, truncated: false, next: None });
+        assert_eq!(
+            whole,
+            Span {
+                first: 1,
+                last: 10,
+                truncated: false,
+                next: None
+            }
+        );
         let capped = cut([1, 10], 10, None, 4, "f").unwrap();
-        assert_eq!(capped, Span { first: 1, last: 4, truncated: true, next: Some([5, 10]) });
+        assert_eq!(
+            capped,
+            Span {
+                first: 1,
+                last: 4,
+                truncated: true,
+                next: Some([5, 10])
+            }
+        );
         let asked = cut([3, 8], 10, Some([1, 5]), 2, "f").unwrap();
-        assert_eq!(asked, Span { first: 3, last: 4, truncated: true, next: Some([5, 5]) });
+        assert_eq!(
+            asked,
+            Span {
+                first: 3,
+                last: 4,
+                truncated: true,
+                next: Some([5, 5])
+            }
+        );
         let past = cut([1, 10], 10, Some([11, 12]), 5, "f").unwrap_err();
-        assert_eq!(past.message, "lines: f has 10 lines; line 11 is past its end");
+        assert_eq!(
+            past.message,
+            "lines: f has 10 lines; line 11 is past its end"
+        );
         let outside = cut([3, 4], 10, Some([6, 7]), 5, "f").unwrap_err();
-        assert_eq!(outside.message, "lines: lines 6 to 7 lie outside the span read, lines 3 to 4 of f");
+        assert_eq!(
+            outside.message,
+            "lines: lines 6 to 7 lie outside the span read, lines 3 to 4 of f"
+        );
         // max_lines 0 is one line, and a huge one does not overflow.
         assert_eq!(cut([1, 10], 10, None, 0, "f").unwrap().last, 1);
-        assert_eq!(cut([u32::MAX - 1, u32::MAX], u32::MAX, None, u32::MAX, "f").unwrap().last, u32::MAX);
+        assert_eq!(
+            cut([u32::MAX - 1, u32::MAX], u32::MAX, None, u32::MAX, "f")
+                .unwrap()
+                .last,
+            u32::MAX
+        );
     }
 
     #[test]
     fn a_capped_diff_says_truncated_at_its_end_and_refuses_what_is_past_it() {
         let text = "a\nb\nc\n";
-        assert_eq!(cut_diff(text, false, None, 10, "d").unwrap(), ("a\nb\nc\n".to_string(), false, None));
-        assert_eq!(cut_diff(text, true, None, 10, "d").unwrap(), ("a\nb\nc\n".to_string(), true, None));
-        assert_eq!(cut_diff(text, true, Some([2, 3]), 10, "d").unwrap(), ("b\nc\n".to_string(), true, None));
-        assert_eq!(cut_diff(text, true, None, 2, "d").unwrap(), ("a\nb\n".to_string(), true, Some([3, 3])));
-        assert_eq!(cut_diff(text, true, Some([4, 9]), 10, "d").unwrap_err().code, "not_indexed");
-        assert_eq!(cut_diff(text, false, Some([4, 9]), 10, "d").unwrap_err().code, "invalid_argument");
-        assert_eq!(cut_diff("", false, None, 10, "d").unwrap(), (String::new(), false, None));
-        assert_eq!(cut_diff("", false, Some([1, 1]), 10, "d").unwrap_err().field(), Some("lines"));
+        assert_eq!(
+            cut_diff(text, false, None, 10, "d").unwrap(),
+            ("a\nb\nc\n".to_string(), false, None)
+        );
+        assert_eq!(
+            cut_diff(text, true, None, 10, "d").unwrap(),
+            ("a\nb\nc\n".to_string(), true, None)
+        );
+        assert_eq!(
+            cut_diff(text, true, Some([2, 3]), 10, "d").unwrap(),
+            ("b\nc\n".to_string(), true, None)
+        );
+        assert_eq!(
+            cut_diff(text, true, None, 2, "d").unwrap(),
+            ("a\nb\n".to_string(), true, Some([3, 3]))
+        );
+        assert_eq!(
+            cut_diff(text, true, Some([4, 9]), 10, "d")
+                .unwrap_err()
+                .code,
+            "not_indexed"
+        );
+        assert_eq!(
+            cut_diff(text, false, Some([4, 9]), 10, "d")
+                .unwrap_err()
+                .code,
+            "invalid_argument"
+        );
+        assert_eq!(
+            cut_diff("", false, None, 10, "d").unwrap(),
+            (String::new(), false, None)
+        );
+        assert_eq!(
+            cut_diff("", false, Some([1, 1]), 10, "d")
+                .unwrap_err()
+                .field(),
+            Some("lines")
+        );
     }
 
     fn sym(qname: &str, name: &str, lines: [u32; 2]) -> SymbolInfo {
@@ -1097,17 +1281,38 @@ mod tests {
     #[test]
     fn a_symbol_is_found_by_qualified_name_then_by_bare_name() {
         let c = Oid::from_hex("a70eb0895e30dc63b738ec01d29e48dbf32fcd96").unwrap();
-        let symbols = [sym("A", "A", [1, 9]), sym("A.run", "run", [2, 3]), sym("B.run", "run", [5, 6]), sym("go", "go", [8, 8])];
+        let symbols = [
+            sym("A", "A", [1, 9]),
+            sym("A.run", "run", [2, 3]),
+            sym("B.run", "run", [5, 6]),
+            sym("go", "go", [8, 8]),
+        ];
         let find = |want: &Want| find_symbol(&symbols, want, "f", "r", "p", &c);
         assert_eq!(find(&Want::NamedSymbol("A::run".to_string())).unwrap(), 1);
         assert_eq!(find(&Want::NamedSymbol(" go ".to_string())).unwrap(), 3);
         let many = find(&Want::NamedSymbol("run".to_string())).unwrap_err();
         assert_eq!(many.code, "ambiguous");
-        assert_eq!(many.extra.get("candidates").and_then(Value::as_array).map(|c| c.len()), Some(2));
+        assert_eq!(
+            many.extra
+                .get("candidates")
+                .and_then(Value::as_array)
+                .map(|c| c.len()),
+            Some(2)
+        );
         assert_eq!(find(&Want::AnchoredSymbol("B.run".to_string())).unwrap(), 2);
-        assert_eq!(find(&Want::AnchoredSymbol("run".to_string())).unwrap_err().message, "no symbol run in f");
-        let none = find_symbol(&[], &Want::NamedSymbol("x".to_string()), "f", "r", "p", &c).unwrap_err();
-        assert!(none.message.ends_with("or it did not parse)"), "{}", none.message);
+        assert_eq!(
+            find(&Want::AnchoredSymbol("run".to_string()))
+                .unwrap_err()
+                .message,
+            "no symbol run in f"
+        );
+        let none =
+            find_symbol(&[], &Want::NamedSymbol("x".to_string()), "f", "r", "p", &c).unwrap_err();
+        assert!(
+            none.message.ends_with("or it did not parse)"),
+            "{}",
+            none.message
+        );
     }
 
     #[test]
@@ -1115,12 +1320,36 @@ mod tests {
         let symbols = [sym("A.run", "run", [2, 3])];
         assert!(points_into(None, Some([5, 6]), &symbols));
         assert!(points_into(Some(&Fragment::Lines(1, 2)), None, &symbols));
-        assert!(points_into(Some(&Fragment::Lines(6, 9)), Some([5, 6]), &symbols));
-        assert!(!points_into(Some(&Fragment::Lines(7, 9)), Some([5, 6]), &symbols));
-        assert!(points_into(Some(&Fragment::Symbol("A.run".to_string())), Some([3, 4]), &symbols));
-        assert!(!points_into(Some(&Fragment::Symbol("A.run".to_string())), Some([4, 4]), &symbols));
-        assert!(!points_into(Some(&Fragment::Symbol("gone".to_string())), Some([1, 9]), &symbols));
-        assert!(points_into(Some(&Fragment::Symbol("gone".to_string())), Some([1, 9]), &[]));
+        assert!(points_into(
+            Some(&Fragment::Lines(6, 9)),
+            Some([5, 6]),
+            &symbols
+        ));
+        assert!(!points_into(
+            Some(&Fragment::Lines(7, 9)),
+            Some([5, 6]),
+            &symbols
+        ));
+        assert!(points_into(
+            Some(&Fragment::Symbol("A.run".to_string())),
+            Some([3, 4]),
+            &symbols
+        ));
+        assert!(!points_into(
+            Some(&Fragment::Symbol("A.run".to_string())),
+            Some([4, 4]),
+            &symbols
+        ));
+        assert!(!points_into(
+            Some(&Fragment::Symbol("gone".to_string())),
+            Some([1, 9]),
+            &symbols
+        ));
+        assert!(points_into(
+            Some(&Fragment::Symbol("gone".to_string())),
+            Some([1, 9]),
+            &[]
+        ));
         assert_eq!(tree_path("/a//b/"), "a/b");
     }
 }

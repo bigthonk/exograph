@@ -221,9 +221,7 @@ impl Config {
             Ok(raw) => raw,
             Err(e) => {
                 return Err(match declared_schema(text) {
-                    Some(2) | None => {
-                        Error::config(format!("exograph.toml: {}", e.render(text)))
-                    }
+                    Some(2) | None => Error::config(format!("exograph.toml: {}", e.render(text))),
                     Some(schema) => other_schema(schema),
                 });
             }
@@ -484,14 +482,20 @@ fn teams_of_tables(
         // Every key passed the name rule when the tables were read.
         if let Ok(identity) = Identity::person(name) {
             for team in &person.teams {
-                teams.entry(team.clone()).or_default().push(identity.clone());
+                teams
+                    .entry(team.clone())
+                    .or_default()
+                    .push(identity.clone());
             }
         }
     }
     for (name, agent) in agents {
         if let Ok(identity) = Identity::agent(name) {
             for team in &agent.teams {
-                teams.entry(team.clone()).or_default().push(identity.clone());
+                teams
+                    .entry(team.clone())
+                    .or_default()
+                    .push(identity.clone());
             }
         }
     }
@@ -711,7 +715,7 @@ fn no_id(why: &str) -> Error {
 /// trailing `.git` or a trailing slash. The host is lowercased; the path is kept. A
 /// local path gets the host `localhost`.
 pub fn repo_id_from_url(url: &str) -> Result<String> {
-        let trimmed = url.trim();
+    let trimmed = url.trim();
     if trimmed.is_empty() {
         return Err(no_id("the url is empty"));
     }

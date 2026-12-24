@@ -114,7 +114,13 @@ fn groups_flags_and_names() {
     }
     // A group name is letters, digits and `_ . [ ]`, not starting with a digit.
     assert!(parse("(?P<é1>a)").is_ok());
-    for pattern in ["(?P<1a>a)", "(?P<a-b>a)", "(?P<a b>a)", "(?P<>a)", "(?P<a>a)(?<a>b)"] {
+    for pattern in [
+        "(?P<1a>a)",
+        "(?P<a-b>a)",
+        "(?P<a b>a)",
+        "(?P<>a)",
+        "(?P<a>a)(?<a>b)",
+    ] {
         assert!(parse(pattern).is_err(), "{pattern}");
     }
 }
@@ -190,17 +196,26 @@ fn classes_in_the_tree() {
             match class.set {
                 ClassSetNode::BinaryOp { kind, lhs, rhs } => {
                     assert_eq!(kind, ClassSetOpKind::Difference);
-                    assert!(matches!(*rhs, ClassSetNode::Item(ClassSetItem::Literal(l)) if l.c == 'z'));
+                    assert!(
+                        matches!(*rhs, ClassSetNode::Item(ClassSetItem::Literal(l)) if l.c == 'z')
+                    );
                     match *lhs {
                         ClassSetNode::BinaryOp { kind, lhs, .. } => {
                             assert_eq!(kind, ClassSetOpKind::Intersection);
                             match *lhs {
                                 ClassSetNode::Item(ClassSetItem::Union(items)) => {
                                     assert_eq!(items.len(), 5);
-                                    assert!(matches!(&items[0], ClassSetItem::Range(a, c) if a.c == 'a' && c.c == 'c'));
+                                    assert!(
+                                        matches!(&items[0], ClassSetItem::Range(a, c) if a.c == 'a' && c.c == 'c')
+                                    );
                                     assert!(matches!(&items[1], ClassSetItem::Perl(_)));
-                                    assert!(matches!(&items[2], ClassSetItem::Ascii { negated: false, .. }));
-                                    assert!(matches!(&items[3], ClassSetItem::Unicode(u) if u.kind == ClassUnicodeKind::OneLetter('L')));
+                                    assert!(matches!(
+                                        &items[2],
+                                        ClassSetItem::Ascii { negated: false, .. }
+                                    ));
+                                    assert!(
+                                        matches!(&items[3], ClassSetItem::Unicode(u) if u.kind == ClassUnicodeKind::OneLetter('L'))
+                                    );
                                     assert!(matches!(&items[4], ClassSetItem::Bracketed(_)));
                                 }
                                 other => panic!("{other:?}"),
@@ -232,7 +247,10 @@ fn classes_in_the_tree() {
     match parse(r"\p{gc:Lu}").unwrap() {
         Ast::ClassUnicode(class) => assert!(matches!(
             class.kind,
-            ClassUnicodeKind::NamedValue { not_equal: false, .. }
+            ClassUnicodeKind::NamedValue {
+                not_equal: false,
+                ..
+            }
         )),
         other => panic!("{other:?}"),
     }
@@ -248,7 +266,10 @@ fn the_x_flag_changes_how_a_pattern_is_read() {
         lower_with("a b\n# note\n c", &verbose).unwrap(),
         lower("abc").unwrap()
     );
-    assert_eq!(parse_with(r"a\ b", &verbose).map(|a| format!("{a:?}").contains("' '")), Ok(true));
+    assert_eq!(
+        parse_with(r"a\ b", &verbose).map(|a| format!("{a:?}").contains("' '")),
+        Ok(true)
+    );
     assert_ne!(parse("a b").unwrap(), parse("ab").unwrap());
     // Set and unset inside the pattern; a group restores what was before it.
     let regex = Regex::new("(?x) a (?-x: b) c (?x:d e) f").unwrap();
@@ -258,7 +279,10 @@ fn the_x_flag_changes_how_a_pattern_is_read() {
     assert!(regex.is_match("abcd e"));
     assert!(!regex.is_match("abcde"));
     // In a class too, and a comment runs to the end of the line.
-    assert_eq!(spans(&Regex::new("(?x)[a b]+ # [c]\n d").unwrap(), "abd a d"), [(0, 3)]);
+    assert_eq!(
+        spans(&Regex::new("(?x)[a b]+ # [c]\n d").unwrap(), "abd a d"),
+        [(0, 3)]
+    );
     assert!(Regex::new("(?x)a{ 2 , 3 }").unwrap().is_match("aa"));
     assert!(Regex::new("(?x)a # (").is_ok());
 }
@@ -302,7 +326,9 @@ fn lowering_applies_the_flags() {
             other => panic!("{other:?}"),
         }
     );
-    assert!(matches!(&lower("(?:(?i)a)b").unwrap().hir, Hir::Concat(parts) if parts[1] == Hir::Char('b')));
+    assert!(
+        matches!(&lower("(?:(?i)a)b").unwrap().hir, Hir::Concat(parts) if parts[1] == Hir::Char('b'))
+    );
 
     // Assertions by flag.
     let multi_line = Config {
@@ -311,11 +337,26 @@ fn lowering_applies_the_flags() {
     };
     assert_eq!(lower("^").unwrap().hir, Hir::Look(Look::Start));
     assert_eq!(lower("$").unwrap().hir, Hir::Look(Look::End));
-    assert_eq!(lower_with("^", &multi_line).unwrap().hir, Hir::Look(Look::StartLf));
-    assert_eq!(lower_with("$", &multi_line).unwrap().hir, Hir::Look(Look::EndLf));
-    assert_eq!(lower_with(r"\A", &multi_line).unwrap().hir, Hir::Look(Look::Start));
-    assert_eq!(lower("(?mR)^").unwrap().hir, Hir::Concat(vec![Hir::Look(Look::StartCrlf)]).clone_first());
-    assert_eq!(lower(r"\b").unwrap().hir, Hir::Look(Look::Word { unicode: true }));
+    assert_eq!(
+        lower_with("^", &multi_line).unwrap().hir,
+        Hir::Look(Look::StartLf)
+    );
+    assert_eq!(
+        lower_with("$", &multi_line).unwrap().hir,
+        Hir::Look(Look::EndLf)
+    );
+    assert_eq!(
+        lower_with(r"\A", &multi_line).unwrap().hir,
+        Hir::Look(Look::Start)
+    );
+    assert_eq!(
+        lower("(?mR)^").unwrap().hir,
+        Hir::Concat(vec![Hir::Look(Look::StartCrlf)]).clone_first()
+    );
+    assert_eq!(
+        lower(r"\b").unwrap().hir,
+        Hir::Look(Look::Word { unicode: true })
+    );
     assert_eq!(
         lower(r"(?-u:\b)").unwrap().hir,
         Hir::Look(Look::Word { unicode: false })
@@ -331,8 +372,19 @@ fn lowering_applies_the_flags() {
             sub: Box::new(Hir::Char('a'))
         }
     );
-    assert!(matches!(lower("(?U)a*?").unwrap().hir, Hir::Repeat { greedy: true, .. }));
-    assert!(matches!(lower("(?U)a{2,3}").unwrap().hir, Hir::Repeat { min: 2, max: Some(3), greedy: false, .. }));
+    assert!(matches!(
+        lower("(?U)a*?").unwrap().hir,
+        Hir::Repeat { greedy: true, .. }
+    ));
+    assert!(matches!(
+        lower("(?U)a{2,3}").unwrap().hir,
+        Hir::Repeat {
+            min: 2,
+            max: Some(3),
+            greedy: false,
+            ..
+        }
+    ));
     assert_eq!(
         lower("(?P<n>a)").unwrap().hir,
         Hir::Capture {
@@ -353,11 +405,24 @@ fn lowering_applies_the_flags() {
         lower("(?R).").unwrap().classes[0].ranges(),
         [(0, 9), (11, 12), (14, 0x10FFFF)]
     );
-    assert_eq!(lower("[a]").unwrap().hir, Hir::Char('a'), "a class of one is a character");
+    assert_eq!(
+        lower("[a]").unwrap().hir,
+        Hir::Char('a'),
+        "a class of one is a character"
+    );
     let empty = lower("[a&&b]").unwrap();
     assert!(matches!(empty.hir, Hir::Class(i) if empty.classes[i].is_empty()));
-    assert!(!Regex::new("[a&&b]").unwrap().is_match("ab"), "an empty class matches nothing");
-    assert!(!Regex::new("x[a&&b]*").unwrap().find("xab").map(|m| m.end()).is_none());
+    assert!(
+        !Regex::new("[a&&b]").unwrap().is_match("ab"),
+        "an empty class matches nothing"
+    );
+    assert!(
+        !Regex::new("x[a&&b]*")
+            .unwrap()
+            .find("xab")
+            .map(|m| m.end())
+            .is_none()
+    );
 }
 
 trait CloneFirst {
@@ -413,7 +478,10 @@ fn without_unicode_only_what_stays_valid_utf8_is_accepted() {
     // ASCII only: the Kelvin sign is not `k`, `é` is not a word character.
     assert!(!Regex::new(r"(?i-u:k)").unwrap().is_match("\u{212A}"));
     assert!(Regex::new(r"(?i)k").unwrap().is_match("\u{212A}"));
-    assert_eq!(spans(&Regex::new(r"(?-u:\w+)").unwrap(), "héllo"), [(0, 1), (3, 6)]);
+    assert_eq!(
+        spans(&Regex::new(r"(?-u:\w+)").unwrap(), "héllo"),
+        [(0, 1), (3, 6)]
+    );
     assert_eq!(spans(&Regex::new(r"(?-u:\b)\w").unwrap(), "éa"), [(2, 3)]);
     assert_eq!(spans(&Regex::new(r"\b\w").unwrap(), "éa"), [(0, 2)]);
 }
@@ -424,11 +492,17 @@ fn error_positions_and_multi_line_patterns() {
     assert_eq!(*e.kind(), ErrorKind::GroupUnclosed);
     assert_eq!(e.span(), (2, 3));
     assert_eq!(e.message(), "unclosed group");
-    assert_eq!(e.to_string(), "regex parse error:\n    ab(cd\n      ^\nerror: unclosed group");
+    assert_eq!(
+        e.to_string(),
+        "regex parse error:\n    ab(cd\n      ^\nerror: unclosed group"
+    );
     // A span after a character of several bytes is counted in characters.
     let e = parse("é語(").unwrap_err();
     assert_eq!(e.span(), (5, 6));
-    assert_eq!(e.to_string(), "regex parse error:\n    é語(\n      ^\nerror: unclosed group");
+    assert_eq!(
+        e.to_string(),
+        "regex parse error:\n    é語(\n      ^\nerror: unclosed group"
+    );
     // Two places: the duplicate and the original.
     let e = parse("(?P<n>a)(?P<n>b)").unwrap_err();
     assert_eq!(*e.kind(), ErrorKind::GroupNameDuplicate);
@@ -441,7 +515,9 @@ fn error_positions_and_multi_line_patterns() {
     let divider = "~".repeat(79);
     assert_eq!(
         e.to_string(),
-        format!("regex parse error:\n{divider}\n1: a\n2: b(\n    ^\n3: c\n{divider}\nerror: unclosed group")
+        format!(
+            "regex parse error:\n{divider}\n1: a\n2: b(\n    ^\n3: c\n{divider}\nerror: unclosed group"
+        )
     );
     let dyn_error: &dyn std::error::Error = &e;
     assert!(dyn_error.to_string().contains("unclosed group"));

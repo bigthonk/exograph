@@ -123,12 +123,15 @@ pub struct Headers {
 
 impl Headers {
     pub fn new() -> Headers {
-        Headers { entries: Vec::new() }
+        Headers {
+            entries: Vec::new(),
+        }
     }
 
     /// Adds a line. `name` is stored in lower case.
     pub fn push(&mut self, name: &str, value: &[u8]) {
-        self.entries.push((name.to_ascii_lowercase(), value.to_vec()));
+        self.entries
+            .push((name.to_ascii_lowercase(), value.to_vec()));
     }
 
     pub fn entries(&self) -> &[(String, Vec<u8>)] {
@@ -296,7 +299,13 @@ impl Head {
             None => &self.target,
             Some(after) => {
                 let rest = after.get(authority_end(after)..).unwrap_or("");
-                if rest.starts_with('/') { rest } else if rest.is_empty() { "/" } else { rest }
+                if rest.starts_with('/') {
+                    rest
+                } else if rest.is_empty() {
+                    "/"
+                } else {
+                    rest
+                }
             }
         }
     }
@@ -356,8 +365,20 @@ pub fn is_token_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric()
         || matches!(
             b,
-            b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_'
-                | b'`' | b'|' | b'~'
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
         )
 }
 
@@ -394,10 +415,14 @@ fn find_byte(bytes: &[u8], needle: u8) -> Option<usize> {
 pub fn parse_request_line(line: &[u8]) -> Result<(String, String, Version), ParseError> {
     let first = find_byte(line, b' ').ok_or(ParseError::BadRequestLine)?;
     let method = line.get(..first).ok_or(ParseError::BadRequestLine)?;
-    let rest = line.get(first.saturating_add(1)..).ok_or(ParseError::BadRequestLine)?;
+    let rest = line
+        .get(first.saturating_add(1)..)
+        .ok_or(ParseError::BadRequestLine)?;
     let second = find_byte(rest, b' ').ok_or(ParseError::BadRequestLine)?;
     let target = rest.get(..second).ok_or(ParseError::BadRequestLine)?;
-    let version = rest.get(second.saturating_add(1)..).ok_or(ParseError::BadRequestLine)?;
+    let version = rest
+        .get(second.saturating_add(1)..)
+        .ok_or(ParseError::BadRequestLine)?;
     if find_byte(version, b' ').is_some() {
         return Err(ParseError::BadRequestLine);
     }
@@ -448,7 +473,11 @@ fn is_target(target: &[u8]) -> bool {
 
 fn strip_prefix_ignore_case<'a>(bytes: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
     let head = bytes.get(..prefix.len())?;
-    if head.eq_ignore_ascii_case(prefix) { bytes.get(prefix.len()..) } else { None }
+    if head.eq_ignore_ascii_case(prefix) {
+        bytes.get(prefix.len()..)
+    } else {
+        None
+    }
 }
 
 /// A header line without its CRLF, as its name in lower case and its trimmed value.
@@ -458,7 +487,9 @@ pub fn parse_header_line(line: &[u8]) -> Result<(String, Vec<u8>), ParseError> {
     }
     let colon = find_byte(line, b':').ok_or(ParseError::BadHeaderLine)?;
     let name = line.get(..colon).ok_or(ParseError::BadHeaderLine)?;
-    let value = line.get(colon.saturating_add(1)..).ok_or(ParseError::BadHeaderLine)?;
+    let value = line
+        .get(colon.saturating_add(1)..)
+        .ok_or(ParseError::BadHeaderLine)?;
     if !is_token(name) {
         return Err(ParseError::BadHeaderName);
     }
@@ -546,7 +577,9 @@ enum Line {
     /// No LF yet, and not too long yet.
     Partial,
     /// `len` bytes of content, then CRLF.
-    Whole { len: usize },
+    Whole {
+        len: usize,
+    },
     /// Refused: too long, a bare LF or a bare CR.
     TooLong,
     BareLf,
@@ -568,7 +601,11 @@ fn scan_line(bytes: &[u8], scanned: usize, max: usize) -> Line {
         i += 1;
     }
     let Some(lf) = lf else {
-        return if bytes.len() > max.saturating_add(1) { Line::TooLong } else { Line::Partial };
+        return if bytes.len() > max.saturating_add(1) {
+            Line::TooLong
+        } else {
+            Line::Partial
+        };
     };
     let has_cr = lf > 0 && bytes.get(lf - 1) == Some(&b'\r');
     let len = if has_cr { lf - 1 } else { lf };
@@ -579,7 +616,11 @@ fn scan_line(bytes: &[u8], scanned: usize, max: usize) -> Line {
         return Line::BareLf;
     }
     let content = bytes.get(..len).unwrap_or(&[]);
-    if find_byte(content, b'\r').is_some() { Line::BareCr } else { Line::Whole { len } }
+    if find_byte(content, b'\r').is_some() {
+        Line::BareCr
+    } else {
+        Line::Whole { len }
+    }
 }
 
 // ---- the parser ------------------------------------------------------------------------
@@ -591,9 +632,13 @@ enum State {
     Headers,
     /// The head is out; the body has not been asked for.
     BodyStart,
-    Fixed { remaining: usize },
+    Fixed {
+        remaining: usize,
+    },
     ChunkSize,
-    ChunkData { remaining: usize },
+    ChunkData {
+        remaining: usize,
+    },
     ChunkEnd,
     Trailer,
 }
@@ -707,7 +752,11 @@ impl Parser {
 
     /// The next line of at most `max` bytes, copied out and consumed; `Ok(None)` when it
     /// is not all there. `too_long` is the error of a longer one.
-    fn take_line(&mut self, max: usize, too_long: ParseError) -> Result<Option<Vec<u8>>, ParseError> {
+    fn take_line(
+        &mut self,
+        max: usize,
+        too_long: ParseError,
+    ) -> Result<Option<Vec<u8>>, ParseError> {
         match scan_line(self.rest(), self.scanned, max) {
             Line::Partial => {
                 self.scanned = self.buffered();
@@ -725,7 +774,11 @@ impl Parser {
     }
 
     /// A line of the head, counted against the head's size.
-    fn take_head_line(&mut self, max: usize, too_long: ParseError) -> Result<Option<Vec<u8>>, ParseError> {
+    fn take_head_line(
+        &mut self,
+        max: usize,
+        too_long: ParseError,
+    ) -> Result<Option<Vec<u8>>, ParseError> {
         let Some(line) = self.take_line(max, too_long)? else {
             return Ok(None);
         };
@@ -752,7 +805,8 @@ impl Parser {
             match self.state {
                 State::RequestLine => {
                     let max = self.limits.max_request_line;
-                    let Some(line) = self.take_head_line(max, ParseError::RequestLineTooLong)? else {
+                    let Some(line) = self.take_head_line(max, ParseError::RequestLineTooLong)?
+                    else {
                         return Ok(None);
                     };
                     if line.is_empty() {
@@ -767,7 +821,8 @@ impl Parser {
                 }
                 State::Headers => {
                     let max = self.limits.max_header_line;
-                    let Some(line) = self.take_head_line(max, ParseError::HeaderLineTooLong)? else {
+                    let Some(line) = self.take_head_line(max, ParseError::HeaderLineTooLong)?
+                    else {
                         return Ok(None);
                     };
                     if line.is_empty() {
@@ -833,7 +888,8 @@ impl Parser {
                     return Ok(Some(self.finish_body()));
                 }
                 State::ChunkSize => {
-                    let Some(line) = self.take_line(MAX_CHUNK_LINE, ParseError::BadChunkSize)? else {
+                    let Some(line) = self.take_line(MAX_CHUNK_LINE, ParseError::BadChunkSize)?
+                    else {
                         return Ok(None);
                     };
                     let size = parse_chunk_size(&line)?;

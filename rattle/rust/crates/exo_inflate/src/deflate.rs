@@ -48,7 +48,11 @@ pub fn deflate(data: &[u8], level: u8, out: &mut [u8]) -> usize {
 // ---- Stored blocks (3.2.4)
 
 fn stored_blocks(len: usize) -> usize {
-    if len == 0 { 1 } else { (len - 1) / STORED_MAX + 1 }
+    if len == 0 {
+        1
+    } else {
+        (len - 1) / STORED_MAX + 1
+    }
 }
 
 /// The caller checked that `out` has room.
@@ -120,7 +124,13 @@ impl Sink<'_> {
 
 /// The stream's length, or `None` if it doesn't fit in `out`.
 fn fixed(data: &[u8], level: u8, out: &mut [u8]) -> Option<usize> {
-    let mut sink = Sink { out, at: 0, word: 0, count: 0, full: false };
+    let mut sink = Sink {
+        out,
+        at: 0,
+        word: 0,
+        count: 0,
+        full: false,
+    };
     // BFINAL, then BTYPE 01.
     sink.put(1, 1);
     sink.put(1, 2);
@@ -223,7 +233,11 @@ struct Chains {
 
 impl Chains {
     fn new(tries: usize) -> Chains {
-        Chains { head: vec![0; HASH_SIZE], before: vec![0; WINDOW], tries }
+        Chains {
+            head: vec![0; HASH_SIZE],
+            before: vec![0; WINDOW],
+            tries,
+        }
     }
 
     /// The hash of the three bytes at `at`, if the data has them.

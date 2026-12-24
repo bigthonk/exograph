@@ -108,10 +108,18 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
                 )));
             }
         }
-        Subject::Note { vault, note, line_id } => {
+        Subject::Note {
+            vault,
+            note,
+            line_id,
+        } => {
             // `not_found`, `ambiguous` and `not_indexed` for the note and its line,
             // whatever kinds and direction were asked for.
-            let subject = LinkSubject::Note { vault: vault.clone(), note: note.clone(), line_id: line_id.clone() };
+            let subject = LinkSubject::Note {
+                vault: vault.clone(),
+                note: note.clone(),
+                line_id: line_id.clone(),
+            };
             if let Err(e) = exo_notes::links::links(&gate, &subject, false, false, false) {
                 return Err(err::notes(&e));
             }
@@ -128,11 +136,12 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
     };
     let limit = call.limit();
 
-    let (xedges, derived) = if request.wants_any(&REPO_KINDS) && matches!(request.subject, Subject::Code { .. }) {
-        repository_edges(ctx.root_dir, ctx.config, &mut *ctx.views)?
-    } else {
-        (Vec::new(), BTreeMap::new())
-    };
+    let (xedges, derived) =
+        if request.wants_any(&REPO_KINDS) && matches!(request.subject, Subject::Code { .. }) {
+            repository_edges(ctx.root_dir, ctx.config, &mut *ctx.views)?
+        } else {
+            (Vec::new(), BTreeMap::new())
+        };
     let mut engine = DriftEngine::new(ctx.root_dir, ctx.config, &mut *ctx.views, &mut *ctx.drift);
     let found = Walk::new(&gate, &request, &mut engine, &xedges, &derived).run()?;
     let mut result = ObjectBuilder::new();
@@ -159,7 +168,9 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
                         match f.edge {
                             Edge::Vault(link) => {
                                 states.push(match (&link.kind, &link.anchor) {
-                                    (LinkKind::Anchor, Some(anchor)) => Some(engine.of(anchor).state),
+                                    (LinkKind::Anchor, Some(anchor)) => {
+                                        Some(engine.of(anchor).state)
+                                    }
                                     _ => None,
                                 });
                                 links.push(link);
@@ -203,11 +214,19 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
             let (page, more) = support::page(groups, start, limit);
             result = result.field("more", more);
             if more {
-                result = result.field("cursor", scope.encode(&Position::at(start.saturating_add(page.len()) as u64)));
+                result = result.field(
+                    "cursor",
+                    scope.encode(&Position::at(start.saturating_add(page.len()) as u64)),
+                );
             }
             let mut list = Vec::with_capacity(page.len());
             for (key, count) in page {
-                list.push(ObjectBuilder::new().field("key", key).field("count", count).build());
+                list.push(
+                    ObjectBuilder::new()
+                        .field("key", key)
+                        .field("count", count)
+                        .build(),
+                );
             }
             result = result.field("groups", Value::Array(list));
         }
@@ -215,7 +234,10 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
             let (page, more) = support::page(found, start, limit);
             result = result.field("more", more);
             if more {
-                result = result.field("cursor", scope.encode(&Position::at(start.saturating_add(page.len()) as u64)));
+                result = result.field(
+                    "cursor",
+                    scope.encode(&Position::at(start.saturating_add(page.len()) as u64)),
+                );
             }
             // The line that states a vault edge is the line it starts at: read now,
             // for the edges of this page only.
@@ -251,7 +273,9 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
                             None => None,
                         };
                         let drift = match (&link.kind, &link.anchor) {
-                            (LinkKind::Anchor, Some(anchor)) => Some(drift_json(anchor, &engine.of(anchor))),
+                            (LinkKind::Anchor, Some(anchor)) => {
+                                Some(drift_json(anchor, &engine.of(anchor)))
+                            }
                             _ => None,
                         };
                         shown.push(Some(link_json(link, text, drift)));
@@ -289,8 +313,16 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Subject {
-    Code { repo: String, path: Option<String>, symbol: Option<String> },
-    Note { vault: Option<String>, note: String, line_id: Option<String> },
+    Code {
+        repo: String,
+        path: Option<String>,
+        symbol: Option<String>,
+    },
+    Note {
+        vault: Option<String>,
+        note: String,
+        line_id: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -304,7 +336,9 @@ struct Request {
     group_by: Option<&'static str>,
 }
 
-const ALL_KINDS: [&str; 6] = ["package", "schema", "route", "anchor", "relation", "evidence"];
+const ALL_KINDS: [&str; 6] = [
+    "package", "schema", "route", "anchor", "relation", "evidence",
+];
 
 impl Request {
     fn read(call: &Call<'_>) -> Result<Request> {
@@ -314,7 +348,11 @@ impl Request {
                 let path = match call.str("path") {
                     Some(path) => {
                         let trimmed = path.trim_matches('/');
-                        if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
+                        if trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(trimmed.to_string())
+                        }
                     }
                     None => None,
                 };
@@ -345,7 +383,12 @@ impl Request {
                 }
             }
             // The rules refuse this before a tool runs.
-            (None, None) => return Err(invalid("repo|note", "give exactly one subject: repo, or note")),
+            (None, None) => {
+                return Err(invalid(
+                    "repo|note",
+                    "give exactly one subject: repo, or note",
+                ));
+            }
         };
         let (outgoing, incoming) = match call.str("direction") {
             Some("out") => (true, false),
@@ -375,9 +418,11 @@ impl Request {
             Subject::Note { .. } => Some(
                 "run between repositories, and the subject is a note: give repo, or ask for kind anchor, relation and evidence",
             ),
-            Subject::Code { symbol: Some(_), .. } => {
-                Some("are recorded for files, not symbols: leave symbol out, or ask for kind anchor and evidence")
-            }
+            Subject::Code {
+                symbol: Some(_), ..
+            } => Some(
+                "are recorded for files, not symbols: leave symbol out, or ask for kind anchor and evidence",
+            ),
             Subject::Code { symbol: None, .. } => None,
         };
         if let Some(why) = no_repo_edges {
@@ -402,7 +447,9 @@ impl Request {
             Some(other) => {
                 return Err(invalid(
                     "group_by",
-                    &format!("links are grouped by kind, repo, tier, drift or author, not by {other:?}"),
+                    &format!(
+                        "links are grouped by kind, repo, tier, drift or author, not by {other:?}"
+                    ),
                 ));
             }
         };
@@ -410,7 +457,14 @@ impl Request {
             Some(depth) => depth.clamp(1, 5),
             None => 1,
         };
-        Ok(Request { subject, outgoing, incoming, kinds, depth, group_by })
+        Ok(Request {
+            subject,
+            outgoing,
+            incoming,
+            kinds,
+            depth,
+            group_by,
+        })
     }
 
     fn wants_any(&self, kinds: &[&str]) -> bool {
@@ -453,37 +507,85 @@ fn vault_digest(gate: &Gate<'_>) -> Option<Oid> {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Node {
     /// A repository, or a directory or file of it.
-    Repo { repo: String, path: Option<String> },
+    Repo {
+        repo: String,
+        path: Option<String>,
+    },
     /// A file or a symbol, reached through an anchor or a read-set entry.
-    Code { repo: String, path: Option<String>, symbol: Option<String> },
-    Note { vault: Option<String>, note: String },
-    Line { vault: Option<String>, note: String, line_id: String },
+    Code {
+        repo: String,
+        path: Option<String>,
+        symbol: Option<String>,
+    },
+    Note {
+        vault: Option<String>,
+        note: String,
+    },
+    Line {
+        vault: Option<String>,
+        note: String,
+        line_id: String,
+    },
 }
 
 impl Node {
     fn of_subject(subject: &Subject) -> Node {
         match subject {
             Subject::Code { repo, path, symbol } => match symbol {
-                None => Node::Repo { repo: repo.clone(), path: path.clone() },
-                Some(_) => Node::Code { repo: repo.clone(), path: path.clone(), symbol: symbol.clone() },
+                None => Node::Repo {
+                    repo: repo.clone(),
+                    path: path.clone(),
+                },
+                Some(_) => Node::Code {
+                    repo: repo.clone(),
+                    path: path.clone(),
+                    symbol: symbol.clone(),
+                },
             },
-            Subject::Note { vault, note, line_id } => match line_id {
-                None => Node::Note { vault: vault.clone(), note: note.clone() },
-                Some(line_id) => Node::Line { vault: vault.clone(), note: note.clone(), line_id: line_id.clone() },
+            Subject::Note {
+                vault,
+                note,
+                line_id,
+            } => match line_id {
+                None => Node::Note {
+                    vault: vault.clone(),
+                    note: note.clone(),
+                },
+                Some(line_id) => Node::Line {
+                    vault: vault.clone(),
+                    note: note.clone(),
+                    line_id: line_id.clone(),
+                },
             },
         }
     }
 
     fn vault_subject(&self) -> LinkSubject {
         match self {
-            Node::Repo { repo, path } => LinkSubject::Code { repo: repo.clone(), path: path.clone(), symbol: None },
-            Node::Code { repo, path, symbol } => {
-                LinkSubject::Code { repo: repo.clone(), path: path.clone(), symbol: symbol.clone() }
-            }
-            Node::Note { vault, note } => LinkSubject::Note { vault: vault.clone(), note: note.clone(), line_id: None },
-            Node::Line { vault, note, line_id } => {
-                LinkSubject::Note { vault: vault.clone(), note: note.clone(), line_id: Some(line_id.clone()) }
-            }
+            Node::Repo { repo, path } => LinkSubject::Code {
+                repo: repo.clone(),
+                path: path.clone(),
+                symbol: None,
+            },
+            Node::Code { repo, path, symbol } => LinkSubject::Code {
+                repo: repo.clone(),
+                path: path.clone(),
+                symbol: symbol.clone(),
+            },
+            Node::Note { vault, note } => LinkSubject::Note {
+                vault: vault.clone(),
+                note: note.clone(),
+                line_id: None,
+            },
+            Node::Line {
+                vault,
+                note,
+                line_id,
+            } => LinkSubject::Note {
+                vault: vault.clone(),
+                note: note.clone(),
+                line_id: Some(line_id.clone()),
+            },
         }
     }
 
@@ -516,7 +618,12 @@ fn end_key(end: &LinkEnd) -> EndKey {
 }
 
 fn note_key(n: &NoteLoc) -> EndKey {
-    (String::new(), n.vault().to_string(), n.note().to_string(), n.first_line())
+    (
+        String::new(),
+        n.vault().to_string(),
+        n.note().to_string(),
+        n.first_line(),
+    )
 }
 
 fn debug_lines(lines: Option<[u32; 2]>) -> String {
@@ -601,7 +708,14 @@ struct RepoLink {
 }
 
 fn repo_identity(link: &RepoLink) -> Identity {
-    (link.kind, end_key(&link.from), end_debug(&link.from), end_debug(&link.to), link.name.clone(), String::new())
+    (
+        link.kind,
+        end_key(&link.from),
+        end_debug(&link.from),
+        end_debug(&link.to),
+        link.name.clone(),
+        String::new(),
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -827,7 +941,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 // A note that is expanded whole covers each of its lines.
                 if let Node::Line { vault, note, .. } = node {
-                    let whole = Node::Note { vault: vault.clone(), note: note.clone() };
+                    let whole = Node::Note {
+                        vault: vault.clone(),
+                        note: note.clone(),
+                    };
                     if self.visited.contains(&whole) || reached.contains(&whole) {
                         continue;
                     }
@@ -857,7 +974,13 @@ impl<'a, 'e> Walk<'a, 'e> {
             if outgoing && node.is_code() {
                 continue;
             }
-            let links = match exo_notes::links::links(self.gate, &node.vault_subject(), outgoing, !outgoing, false) {
+            let links = match exo_notes::links::links(
+                self.gate,
+                &node.vault_subject(),
+                outgoing,
+                !outgoing,
+                false,
+            ) {
                 Ok(links) => links,
                 Err(e) => {
                     // A place an edge names and the index does not hold, such as a
@@ -904,7 +1027,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 let reached = if outgoing {
                     self.landing_end(&link.to)
                 } else {
-                    Some(Node::Note { vault: Some(link.from.vault().to_string()), note: link.from.note().to_string() })
+                    Some(Node::Note {
+                        vault: Some(link.from.vault().to_string()),
+                        note: link.from.note().to_string(),
+                    })
                 };
                 if let Some(reached) = reached {
                     self.next.insert(reached);
@@ -918,7 +1044,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 link.text = None;
                 let id = identity(&link);
                 if self.reported.insert(id) {
-                    self.found.push(Found { edge: Edge::Vault(link), far_repo });
+                    self.found.push(Found {
+                        edge: Edge::Vault(link),
+                        far_repo,
+                    });
                 }
             }
         }
@@ -929,7 +1058,11 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// files at or below `path` on the way out and to the provider's on the way in.
     fn repo_edges(&mut self, repo: &str, path: Option<&str>, hop: u32) {
         for outgoing in [true, false] {
-            let wanted = if outgoing { self.request.outgoing } else { self.request.incoming };
+            let wanted = if outgoing {
+                self.request.outgoing
+            } else {
+                self.request.incoming
+            };
             if !wanted {
                 continue;
             }
@@ -942,7 +1075,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                     continue;
                 }
                 if let Some(at) = path {
-                    let near = if outgoing { x.src_path.as_str() } else { x.dst_path.as_str() };
+                    let near = if outgoing {
+                        x.src_path.as_str()
+                    } else {
+                        x.dst_path.as_str()
+                    };
                     if !at_or_below(near, at) {
                         continue;
                     }
@@ -951,13 +1088,22 @@ impl<'a, 'e> Walk<'a, 'e> {
                 let to = xedge_end(&x.dst, self.derived.get(&x.dst), &x.dst_path, x.dst_line);
                 let source = match &from {
                     LinkEnd::Code(c) => match (c.lines, self.derived.get(&x.src)) {
-                        (Some([line, _]), Some(commit)) => Some((c.repo.clone(), *commit, c.path.clone(), line)),
+                        (Some([line, _]), Some(commit)) => {
+                            Some((c.repo.clone(), *commit, c.path.clone(), line))
+                        }
                         _ => None,
                     },
                     _ => None,
                 };
-                let far = if outgoing { x.dst.clone() } else { x.src.clone() };
-                self.next.insert(Node::Repo { repo: far.clone(), path: None });
+                let far = if outgoing {
+                    x.dst.clone()
+                } else {
+                    x.src.clone()
+                };
+                self.next.insert(Node::Repo {
+                    repo: far.clone(),
+                    path: None,
+                });
                 let link = RepoLink {
                     kind: x.kind,
                     from,
@@ -969,7 +1115,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     source,
                 };
                 if self.reported.insert(repo_identity(&link)) {
-                    self.found.push(Found { edge: Edge::Repo(link), far_repo: far });
+                    self.found.push(Found {
+                        edge: Edge::Repo(link),
+                        far_repo: far,
+                    });
                 }
             }
         }
@@ -980,7 +1129,10 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn name_the_subject(&mut self, subject: &Node, near: &NoteLoc) {
         match subject {
             Node::Note { .. } => {
-                self.visited.insert(Node::Note { vault: Some(near.vault().to_string()), note: near.note().to_string() });
+                self.visited.insert(Node::Note {
+                    vault: Some(near.vault().to_string()),
+                    note: near.note().to_string(),
+                });
             }
             Node::Line { line_id, .. } => {
                 self.visited.insert(Node::Line {
@@ -1004,7 +1156,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     note: loc.note().to_string(),
                     line_id: line_id.to_string(),
                 },
-                None => Node::Note { vault: Some(loc.vault().to_string()), note: loc.note().to_string() },
+                None => Node::Note {
+                    vault: Some(loc.vault().to_string()),
+                    note: loc.note().to_string(),
+                },
             }),
             // Code has no edges out, so it is a place to go on from only when edges
             // in are taken too.
@@ -1034,9 +1189,10 @@ fn end_json(end: &LinkEnd) -> Value {
     match end {
         LinkEnd::Note(loc) => out::note_loc(loc),
         LinkEnd::Repo(repo) => ObjectBuilder::new().field("repo", repo.as_str()).build(),
-        LinkEnd::Commit { repo, commit } => {
-            ObjectBuilder::new().field("repo", repo.as_str()).field("commit", commit.as_str()).build()
-        }
+        LinkEnd::Commit { repo, commit } => ObjectBuilder::new()
+            .field("repo", repo.as_str())
+            .field("commit", commit.as_str())
+            .build(),
         LinkEnd::Code(c) => {
             let mut o = ObjectBuilder::new()
                 .field("repo", c.repo.as_str())
@@ -1087,7 +1243,11 @@ struct SourceReader {
 impl SourceReader {
     /// The line, without its line break. `None` when the repository, the commit, the
     /// file or the line is not there to read, or the file is over the text size limit.
-    fn line(&mut self, ctx: &mut Ctx<'_>, source: &(String, Oid, String, u32)) -> Result<Option<String>> {
+    fn line(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        source: &(String, Oid, String, u32),
+    ) -> Result<Option<String>> {
         let (repo, commit, path, line) = source;
         let key = (repo.clone(), *commit, path.clone());
         if !self.files.contains_key(&key) {
@@ -1159,7 +1319,10 @@ fn link_json(link: &Link, text: Option<&str>, drift: Option<Value>) -> Value {
     if let Some(by) = &link.by {
         o = o.field(
             "by",
-            ObjectBuilder::new().field("actor", by.actor.as_str()).field("kind", by.kind.as_str()).build(),
+            ObjectBuilder::new()
+                .field("actor", by.actor.as_str())
+                .field("kind", by.kind.as_str())
+                .build(),
         );
     }
     if let Some(text) = text {
@@ -1183,19 +1346,37 @@ mod tests {
 
     fn request(text: &str) -> Result<Request> {
         let map = args(text);
-        Request::read(&Call { tool: "links", args: &map, given: &map })
+        Request::read(&Call {
+            tool: "links",
+            args: &map,
+            given: &map,
+        })
     }
 
     #[test]
     fn the_subject_and_its_kinds() {
         let r = request(r#"{"repo":"r/a","path":"/src/","direction":"in","depth":9}"#).unwrap();
-        assert_eq!(r.subject, Subject::Code { repo: "r/a".to_string(), path: Some("src".to_string()), symbol: None });
+        assert_eq!(
+            r.subject,
+            Subject::Code {
+                repo: "r/a".to_string(),
+                path: Some("src".to_string()),
+                symbol: None
+            }
+        );
         assert_eq!((r.outgoing, r.incoming, r.depth), (false, true, 5));
         assert_eq!(r.kinds.len(), 6);
         assert!(r.wants_any(&REPO_KINDS));
         // "/" is the repository.
         let root = request(r#"{"repo":"r/a","path":"/"}"#).unwrap();
-        assert_eq!(root.subject, Subject::Code { repo: "r/a".to_string(), path: None, symbol: None });
+        assert_eq!(
+            root.subject,
+            Subject::Code {
+                repo: "r/a".to_string(),
+                path: None,
+                symbol: None
+            }
+        );
         // A note, or a symbol, has no repository edges: left out when not named.
         let note = request(r#"{"note":"a.md","vault":"org"}"#).unwrap();
         assert!(!note.wants_any(&REPO_KINDS) && note.wants_any(&VAULT_KINDS));
@@ -1207,19 +1388,40 @@ mod tests {
     fn a_repository_kind_named_where_none_can_be_is_an_error_on_kind() {
         let e = request(r#"{"note":"a.md","kind":["anchor","route","package"]}"#).unwrap_err();
         assert_eq!(e.field(), Some("kind"));
-        assert!(e.message.starts_with("kind: package edges run between repositories"), "{}", e.message);
+        assert!(
+            e.message
+                .starts_with("kind: package edges run between repositories"),
+            "{}",
+            e.message
+        );
         let e = request(r#"{"repo":"r/a","symbol":"f","kind":["schema"]}"#).unwrap_err();
-        assert!(e.message.starts_with("kind: schema edges are recorded for files, not symbols"), "{}", e.message);
-        assert_eq!(request(r#"{"note":"a.md","vault":"no such kind/x"}"#).unwrap_err().code, "invalid_argument");
+        assert!(
+            e.message
+                .starts_with("kind: schema edges are recorded for files, not symbols"),
+            "{}",
+            e.message
+        );
+        assert_eq!(
+            request(r#"{"note":"a.md","vault":"no such kind/x"}"#)
+                .unwrap_err()
+                .code,
+            "invalid_argument"
+        );
         assert_eq!(request("{}").unwrap_err().field(), Some("repo|note"));
     }
 
     #[test]
     fn the_far_end_reads_as_the_references_debug_text() {
         let commit = "3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d".to_string();
-        assert_eq!(end_debug(&LinkEnd::Repo("r/a".to_string())), "Repo(RepoRef { repo: \"r/a\" })");
         assert_eq!(
-            end_debug(&LinkEnd::Commit { repo: "r".to_string(), commit: commit.clone() }),
+            end_debug(&LinkEnd::Repo("r/a".to_string())),
+            "Repo(RepoRef { repo: \"r/a\" })"
+        );
+        assert_eq!(
+            end_debug(&LinkEnd::Commit {
+                repo: "r".to_string(),
+                commit: commit.clone()
+            }),
             format!("Loc(Commit(CommitLoc {{ repo: \"r\", commit: Oid({commit}) }}))")
         );
         let code = LinkEnd::Code(CodeLoc {
@@ -1231,26 +1433,47 @@ mod tests {
         });
         assert_eq!(
             end_debug(&code),
-            format!("Loc(Code(CodeLoc {{ repo: \"r\", path: \"a \\\"b\\\".rs\", commit: Oid({commit}), lines: Some([3, 9]), symbol: None }}))")
+            format!(
+                "Loc(Code(CodeLoc {{ repo: \"r\", path: \"a \\\"b\\\".rs\", commit: Oid({commit}), lines: Some([3, 9]), symbol: None }}))"
+            )
         );
         // A file sorts before the commit, the commit before the bare repository.
-        let commit_end = end_debug(&LinkEnd::Commit { repo: "r".to_string(), commit });
+        let commit_end = end_debug(&LinkEnd::Commit {
+            repo: "r".to_string(),
+            commit,
+        });
         assert!(end_debug(&code) < commit_end);
         assert!(commit_end < end_debug(&LinkEnd::Repo("r".to_string())));
     }
 
     #[test]
     fn nodes_of_subjects() {
-        let line = Subject::Note { vault: None, note: "T".to_string(), line_id: Some("0123456789ab".to_string()) };
+        let line = Subject::Note {
+            vault: None,
+            note: "T".to_string(),
+            line_id: Some("0123456789ab".to_string()),
+        };
         let node = Node::of_subject(&line);
         assert!(!node.is_code());
         assert_eq!(
             node.vault_subject(),
-            LinkSubject::Note { vault: None, note: "T".to_string(), line_id: Some("0123456789ab".to_string()) }
+            LinkSubject::Note {
+                vault: None,
+                note: "T".to_string(),
+                line_id: Some("0123456789ab".to_string())
+            }
         );
-        let symbol = Subject::Code { repo: "r".to_string(), path: None, symbol: Some("f".to_string()) };
+        let symbol = Subject::Code {
+            repo: "r".to_string(),
+            path: None,
+            symbol: Some("f".to_string()),
+        };
         assert!(matches!(Node::of_subject(&symbol), Node::Code { .. }));
-        let repo = Subject::Code { repo: "r".to_string(), path: None, symbol: None };
+        let repo = Subject::Code {
+            repo: "r".to_string(),
+            path: None,
+            symbol: None,
+        };
         assert!(matches!(Node::of_subject(&repo), Node::Repo { .. }));
     }
 }

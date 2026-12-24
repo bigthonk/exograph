@@ -624,7 +624,12 @@ mod tests {
             vec![
                 file("zero.rs", 0, &[5], vec![line(1, 1)]),
                 file("none.rs", 3, &[], vec![line(1, 0)]),
-                file("huge.rs", u64::MAX, &[u32::MAX, u32::MAX], vec![line(1, u32::MAX)]),
+                file(
+                    "huge.rs",
+                    u64::MAX,
+                    &[u32::MAX, u32::MAX],
+                    vec![line(1, u32::MAX)],
+                ),
             ],
         );
         let ranked = rank(&[s]);

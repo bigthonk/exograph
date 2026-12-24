@@ -15,7 +15,7 @@
 use crate::brace::{Kind, Toks};
 use crate::c_lex::lex_cpp;
 use crate::model::{RefKind, SymKind};
-use crate::out::{Decl, Out, ScopeKind, MAX_NAME_BYTES};
+use crate::out::{Decl, MAX_NAME_BYTES, Out, ScopeKind};
 use crate::route::{is_client_call, is_grpc_method};
 use crate::text::{at, is_name_byte, is_name_start, push_bytes, push_compact, string_literal, sub};
 
@@ -82,22 +82,36 @@ const MAX_TARGS: u32 = 256;
 
 fn word_class(text: &[u8]) -> u8 {
     match text {
-        b"extern" | b"static" | b"register" | b"inline" | b"__inline" | b"__inline__" | b"__forceinline" | b"thread_local" | b"__thread" => W_STORAGE,
-        b"virtual" | b"explicit" | b"friend" | b"mutable" | b"constexpr" | b"consteval" | b"constinit" => W_STORAGE,
-        b"const" | b"volatile" | b"restrict" | b"__restrict__" | b"__extension__" | b"_Atomic" | b"_Noreturn" | b"noreturn" | b"_Nonnull" => W_QUAL,
+        b"extern" | b"static" | b"register" | b"inline" | b"__inline" | b"__inline__"
+        | b"__forceinline" | b"thread_local" | b"__thread" => W_STORAGE,
+        b"virtual" | b"explicit" | b"friend" | b"mutable" | b"constexpr" | b"consteval"
+        | b"constinit" => W_STORAGE,
+        b"const" | b"volatile" | b"restrict" | b"__restrict__" | b"__extension__" | b"_Atomic"
+        | b"_Noreturn" | b"noreturn" | b"_Nonnull" => W_QUAL,
         b"signed" | b"unsigned" | b"long" | b"short" => W_SIZED,
-        b"bool" | b"char" | b"int" | b"float" | b"double" | b"void" | b"size_t" | b"ssize_t" | b"ptrdiff_t" | b"intptr_t" | b"uintptr_t" | b"charptr_t" | b"nullptr_t" | b"max_align_t" => W_PRIM,
-        b"int8_t" | b"int16_t" | b"int32_t" | b"int64_t" | b"uint8_t" | b"uint16_t" | b"uint32_t" | b"uint64_t" | b"char8_t" | b"char16_t" | b"char32_t" | b"char64_t" | b"auto" => W_PRIM,
+        b"bool" | b"char" | b"int" | b"float" | b"double" | b"void" | b"size_t" | b"ssize_t"
+        | b"ptrdiff_t" | b"intptr_t" | b"uintptr_t" | b"charptr_t" | b"nullptr_t"
+        | b"max_align_t" => W_PRIM,
+        b"int8_t" | b"int16_t" | b"int32_t" | b"int64_t" | b"uint8_t" | b"uint16_t"
+        | b"uint32_t" | b"uint64_t" | b"char8_t" | b"char16_t" | b"char32_t" | b"char64_t"
+        | b"auto" => W_PRIM,
         b"struct" | b"union" | b"enum" | b"class" => W_TAG,
-        b"__attribute__" | b"__attribute" | b"__declspec" | b"alignas" | b"_Alignas" | b"__based" => W_ATTR,
+        b"__attribute__" | b"__attribute" | b"__declspec" | b"alignas" | b"_Alignas"
+        | b"__based" => W_ATTR,
         b"typedef" => W_TYPEDEF,
-        b"__cdecl" | b"__clrcall" | b"__stdcall" | b"__fastcall" | b"__thiscall" | b"__vectorcall" => W_CALLMOD,
+        b"__cdecl" | b"__clrcall" | b"__stdcall" | b"__fastcall" | b"__thiscall"
+        | b"__vectorcall" => W_CALLMOD,
         b"__restrict" | b"__uptr" | b"__sptr" | b"_unaligned" | b"__unaligned" => W_PTRMOD,
-        b"if" | b"else" | b"while" | b"do" | b"for" | b"switch" | b"case" | b"default" | b"return" | b"break" | b"continue" | b"goto" | b"__try" | b"__except" | b"__finally" | b"__leave" => W_STMT,
+        b"if" | b"else" | b"while" | b"do" | b"for" | b"switch" | b"case" | b"default"
+        | b"return" | b"break" | b"continue" | b"goto" | b"__try" | b"__except" | b"__finally"
+        | b"__leave" => W_STMT,
         b"try" | b"catch" | b"throw" | b"co_return" | b"co_yield" => W_STMT,
-        b"sizeof" | b"offsetof" | b"_Generic" | b"__alignof__" | b"__alignof" | b"_alignof" | b"alignof" | b"_Alignof" | b"asm" | b"__asm__" | b"__asm" | b"defined" => W_EXPR,
+        b"sizeof" | b"offsetof" | b"_Generic" | b"__alignof__" | b"__alignof" | b"_alignof"
+        | b"alignof" | b"_Alignof" | b"asm" | b"__asm__" | b"__asm" | b"defined" => W_EXPR,
         b"NULL" | b"nullptr" | b"true" | b"false" | b"TRUE" | b"FALSE" | b"this" => W_LIT,
-        b"namespace" | b"using" | b"template" | b"public" | b"private" | b"protected" | b"operator" | b"new" | b"delete" | b"typename" | b"decltype" | b"noexcept" | b"requires" | b"concept" | b"static_assert" | b"co_await" => W_CPP,
+        b"namespace" | b"using" | b"template" | b"public" | b"private" | b"protected"
+        | b"operator" | b"new" | b"delete" | b"typename" | b"decltype" | b"noexcept"
+        | b"requires" | b"concept" | b"static_assert" | b"co_await" => W_CPP,
         _ => W_NONE,
     }
 }
@@ -366,7 +380,11 @@ impl<'a, 'o> C<'a, 'o> {
                 Kind::Close => self.close(i),
                 Kind::Semi => {
                     let skipped = self.role_of(i) & ROLE == R_SKIP;
-                    if !skipped && (top_kind == FrameKind::File || top_kind == FrameKind::Block || top_kind == FrameKind::Fields) {
+                    if !skipped
+                        && (top_kind == FrameKind::File
+                            || top_kind == FrameKind::Block
+                            || top_kind == FrameKind::Fields)
+                    {
                         self.set_start(true);
                     }
                 }
@@ -457,7 +475,11 @@ impl<'a, 'o> C<'a, 'o> {
     }
 
     fn class(&self, i: usize) -> u8 {
-        if self.t.is_ident(i) { word_class(self.t.text(i)) } else { W_NONE }
+        if self.t.is_ident(i) {
+            word_class(self.t.text(i))
+        } else {
+            W_NONE
+        }
     }
 
     /// A name that is no keyword.
@@ -499,7 +521,11 @@ impl<'a, 'o> C<'a, 'o> {
             match self.t.kind(j) {
                 Some(Kind::Open) => {
                     // The body of a lambda may stand in them, and `Name{1}`.
-                    let body = j > open && (self.t.is_close(j - 1, b']') || self.t.is_close(j - 1, b')') || self.is_name(j - 1) || self.t.is_punct(j - 1, b'>'));
+                    let body = j > open
+                        && (self.t.is_close(j - 1, b']')
+                            || self.t.is_close(j - 1, b')')
+                            || self.is_name(j - 1)
+                            || self.t.is_punct(j - 1, b'>'));
                     if (self.t.byte(j) == b'{' && !body) || !self.t.is_closed(j) {
                         return None;
                     }
@@ -523,12 +549,21 @@ impl<'a, 'o> C<'a, 'o> {
                         }
                     } else if b == b'=' {
                         // `!=` and `==` compare, in a type's arguments too.
-                        let compares = (j > open && self.t.is_punct(j - 1, b'!') && self.t.adjacent(j - 1)) || (self.t.is_punct(j + 1, b'=') && self.t.adjacent(j)) || (j > open && self.t.is_punct(j - 1, b'=') && self.t.adjacent(j - 1));
+                        let compares = (j > open
+                            && self.t.is_punct(j - 1, b'!')
+                            && self.t.adjacent(j - 1))
+                            || (self.t.is_punct(j + 1, b'=') && self.t.adjacent(j))
+                            || (j > open && self.t.is_punct(j - 1, b'=') && self.t.adjacent(j - 1));
                         if mode != 2 && (mode == 1 || !compares) {
                             return None;
                         }
                     } else if b == b'&' {
-                        if mode == 1 && self.t.is_pair(j, b'&', b'&') && !self.t.is_punct(j + 2, b'>') && !self.t.is_punct(j + 2, b',') && !self.t.is_punct(j + 2, b'.') {
+                        if mode == 1
+                            && self.t.is_pair(j, b'&', b'&')
+                            && !self.t.is_punct(j + 2, b'>')
+                            && !self.t.is_punct(j + 2, b',')
+                            && !self.t.is_punct(j + 2, b'.')
+                        {
                             return None;
                         }
                     } else if matches!(b, b'|' | b'?' | b'!') && mode == 1 {
@@ -602,7 +637,10 @@ impl<'a, 'o> C<'a, 'o> {
             if e > a && self.type_class(a, e) > 0 {
                 self.mark_type(a, e);
                 // `long(int)`: a type here, no call.
-                if self.class(a) == W_SIZED && self.t.is_open(a + 1, b'(') && self.role_of(a) & ROLE == R_NONE {
+                if self.class(a) == W_SIZED
+                    && self.t.is_open(a + 1, b'(')
+                    && self.role_of(a) & ROLE == R_NONE
+                {
                     self.set_role(a, R_SKIP);
                 }
             }
@@ -681,18 +719,29 @@ impl<'a, 'o> C<'a, 'o> {
         if self.t.is_open(k, b'[') && self.t.is_close(k + 1, b']') {
             return (k + 2, false);
         }
-        if self.t.is_word(k, b"new") || self.t.is_word(k, b"delete") || self.t.is_word(k, b"co_await") {
+        if self.t.is_word(k, b"new")
+            || self.t.is_word(k, b"delete")
+            || self.t.is_word(k, b"co_await")
+        {
             if self.t.is_open(k + 1, b'[') && self.t.is_close(k + 2, b']') {
                 return (k + 3, false);
             }
             return (k + 1, false);
         }
         if self.t.kind(k) == Some(Kind::Str) {
-            return if self.t.is_ident(k + 1) { (k + 2, false) } else { (k + 1, false) };
+            return if self.t.is_ident(k + 1) {
+                (k + 2, false)
+            } else {
+                (k + 1, false)
+            };
         }
         if self.t.kind(k) == Some(Kind::Punct) && !self.is_scope(k) {
             let mut e = k;
-            while e < limit && e < k + 3 && self.t.kind(e) == Some(Kind::Punct) && (e == k || self.t.adjacent(e - 1)) {
+            while e < limit
+                && e < k + 3
+                && self.t.kind(e) == Some(Kind::Punct)
+                && (e == k || self.t.adjacent(e - 1))
+            {
                 e += 1;
             }
             return (e, false);
@@ -700,7 +749,8 @@ impl<'a, 'o> C<'a, 'o> {
         let mut e = k;
         while e < limit && e < k + 32 {
             match self.t.kind(e) {
-                Some(Kind::Open) | Some(Kind::Close) | Some(Kind::Semi) | Some(Kind::Tag) | None => break,
+                Some(Kind::Open) | Some(Kind::Close) | Some(Kind::Semi) | Some(Kind::Tag)
+                | None => break,
                 _ => e += 1,
             }
         }
@@ -710,7 +760,14 @@ impl<'a, 'o> C<'a, 'o> {
     /// Reads a name with its scopes and template arguments from `k`. `mode` says
     /// what to mark; `strict` that it stands in an expression; `declares` that a
     /// destructor or an operator may be named.
-    fn path(&mut self, k: usize, limit: usize, mode: u8, strict: bool, declares: bool) -> Option<Path> {
+    fn path(
+        &mut self,
+        k: usize,
+        limit: usize,
+        mode: u8,
+        strict: bool,
+        declares: bool,
+    ) -> Option<Path> {
         if self.depth >= MAX_DEPTH {
             return None;
         }
@@ -753,7 +810,9 @@ impl<'a, 'o> C<'a, 'o> {
                 break;
             }
             // After `::` the names of the primitive types are names like any other.
-            let plain = scoped && self.t.is_ident(j) && (self.class(j) == W_PRIM || self.class(j) == W_SIZED);
+            let plain = scoped
+                && self.t.is_ident(j)
+                && (self.class(j) == W_PRIM || self.class(j) == W_SIZED);
             if !self.is_name(j) && !plain {
                 return None;
             }
@@ -771,8 +830,15 @@ impl<'a, 'o> C<'a, 'o> {
             }
             let next = if close > 0 { close + 1 } else { j };
             let after = next + 2;
-            let prim = self.t.is_ident(after) && (self.class(after) == W_PRIM || self.class(after) == W_SIZED);
-            let more = self.is_scope(next) && after < limit && (self.is_name(after) || prim || self.t.is_word(after, b"template") || (declares && (self.t.is_punct(after, b'~') || self.t.is_word(after, b"operator"))));
+            let prim = self.t.is_ident(after)
+                && (self.class(after) == W_PRIM || self.class(after) == W_SIZED);
+            let more = self.is_scope(next)
+                && after < limit
+                && (self.is_name(after)
+                    || prim
+                    || self.t.is_word(after, b"template")
+                    || (declares
+                        && (self.t.is_punct(after, b'~') || self.t.is_word(after, b"operator"))));
             if more {
                 segs.push((seg, open, close));
                 j = after;
@@ -877,7 +943,9 @@ impl<'a, 'o> C<'a, 'o> {
         if p.special == 0 {
             push_bytes(&mut name, self.t.text(p.last));
         } else if p.name_end > p.last {
-            let text = self.out.text(self.t.start(p.last), self.t.end(p.name_end - 1));
+            let text = self
+                .out
+                .text(self.t.start(p.last), self.t.end(p.name_end - 1));
             push_compact(&mut name, text);
         }
         name
@@ -928,7 +996,11 @@ impl<'a, 'o> C<'a, 'o> {
         }
         // In a class the grammar has no node for an inclusion.
         let unread: &[u8] = b"";
-        let word = if top_kind == FrameKind::Fields && word == b"include" { unread } else { word };
+        let word = if top_kind == FrameKind::Fields && word == b"include" {
+            unread
+        } else {
+            word
+        };
         match word {
             b"define" => {
                 // In an enum the grammar has no node for a definition.
@@ -966,7 +1038,12 @@ impl<'a, 'o> C<'a, 'o> {
                         q += 1;
                     }
                     if at(text, q) == b'>' {
-                        self.out.add_ref(RefKind::Import, sub(text, p, q + 1), (base + p) as u32, (base + q + 1) as u32);
+                        self.out.add_ref(
+                            RefKind::Import,
+                            sub(text, p, q + 1),
+                            (base + p) as u32,
+                            (base + q + 1) as u32,
+                        );
                     }
                 } else {
                     self.condition(i, p);
@@ -1036,7 +1113,12 @@ impl<'a, 'o> C<'a, 'o> {
                     q += 1;
                 }
                 if at(text, q) == b'(' && sub(text, start, p) != b"defined" {
-                    self.out.add_ref(RefKind::Call, sub(text, start, p), (base + start) as u32, (base + p) as u32);
+                    self.out.add_ref(
+                        RefKind::Call,
+                        sub(text, start, p),
+                        (base + start) as u32,
+                        (base + p) as u32,
+                    );
                 }
             } else if b.is_ascii_digit() {
                 while is_name_byte(at(text, p)) {
@@ -1067,7 +1149,13 @@ impl<'a, 'o> C<'a, 'o> {
         let name_end = p;
         let mut sig_end = name_end;
         if at(text, p) == b'(' {
-            while p < text.len() && text[p] != b')' && (text[p] != b'\n' || (p > 0 && (text[p - 1] == b'\\' || (text[p - 1] == b'\r' && p > 1 && text[p - 2] == b'\\')))) {
+            while p < text.len()
+                && text[p] != b')'
+                && (text[p] != b'\n'
+                    || (p > 0
+                        && (text[p - 1] == b'\\'
+                            || (text[p - 1] == b'\r' && p > 1 && text[p - 2] == b'\\'))))
+            {
                 p += 1;
             }
             if at(text, p) != b')' {
@@ -1144,7 +1232,10 @@ impl<'a, 'o> C<'a, 'o> {
                     let class = self.class(after);
                     if class == W_STMT || class == W_CPP || !self.t.is_ident(after) {
                         self.flag(after, if declares { F_DECL } else { F_STMT });
-                    } else if declares || top_kind == FrameKind::File || top_kind == FrameKind::Fields {
+                    } else if declares
+                        || top_kind == FrameKind::File
+                        || top_kind == FrameKind::Fields
+                    {
                         self.declaration(i, top_kind);
                     }
                 }
@@ -1154,8 +1245,12 @@ impl<'a, 'o> C<'a, 'o> {
             Some(Kind::Punct) => {
                 // `::name x;`, and `~Name();` in a class.
                 let scoped = self.is_scope(i) && self.is_name(i + 2);
-                let destructor = self.t.is_punct(i, b'~') && self.is_name(i + 1) && top_kind == FrameKind::Fields;
-                if (scoped || destructor) && (declares || top_kind == FrameKind::File || top_kind == FrameKind::Fields) {
+                let destructor = self.t.is_punct(i, b'~')
+                    && self.is_name(i + 1)
+                    && top_kind == FrameKind::Fields;
+                if (scoped || destructor)
+                    && (declares || top_kind == FrameKind::File || top_kind == FrameKind::Fields)
+                {
                     self.declaration(i, top_kind);
                 }
                 return;
@@ -1204,7 +1299,10 @@ impl<'a, 'o> C<'a, 'o> {
                     }
                 }
                 b"else" | b"do" | b"__try" | b"__finally" => {
-                    let named = self.is_name(i + 1) || (self.t.is_word(i + 1, b"if") && self.t.is_open(i + 2, b'(') && self.t.is_open(self.t.after_group(i + 2), b'{'));
+                    let named = self.is_name(i + 1)
+                        || (self.t.is_word(i + 1, b"if")
+                            && self.t.is_open(i + 2, b'(')
+                            && self.t.is_open(self.t.after_group(i + 2), b'{'));
                     if text == b"else" && i > 0 && self.t.kind(i - 1) == Some(Kind::Tag) && named {
                         // `#if X` then `else name = 1;`: no `if` stands before it
                         // in the branch, and the grammar reads a declaration of
@@ -1308,7 +1406,13 @@ impl<'a, 'o> C<'a, 'o> {
             }
             return;
         }
-        if class == W_NONE && self.t.is_punct(i + 1, b':') && !self.t.is_punct(i + 2, b':') && (top_kind == FrameKind::Block || top_kind == FrameKind::Group || top_kind == FrameKind::File) {
+        if class == W_NONE
+            && self.t.is_punct(i + 1, b':')
+            && !self.t.is_punct(i + 2, b':')
+            && (top_kind == FrameKind::Block
+                || top_kind == FrameKind::Group
+                || top_kind == FrameKind::File)
+        {
             // A label.
             self.set_role(i, R_SKIP);
             self.flag(i + 2, F_DECL);
@@ -1353,7 +1457,11 @@ impl<'a, 'o> C<'a, 'o> {
                 }
                 let first = match self.tmpl {
                     Some((first, _, at)) => {
-                        if at == i { first } else { i }
+                        if at == i {
+                            first
+                        } else {
+                            i
+                        }
                     }
                     None => i,
                 };
@@ -1368,12 +1476,19 @@ impl<'a, 'o> C<'a, 'o> {
                 }
                 let mut k = kw + 1;
                 let mut steps = 0u32;
-                while steps < 8 && k < limit && self.class(k) == W_ATTR && self.t.is_open(k + 1, b'(') {
+                while steps < 8
+                    && k < limit
+                    && self.class(k) == W_ATTR
+                    && self.t.is_open(k + 1, b'(')
+                {
                     k = self.t.after_group(k + 1);
                     steps += 1;
                 }
                 let from = k;
-                while k < limit && steps < 64 && (self.is_name(k) || self.is_scope(k) || self.t.is_word(k, b"inline")) {
+                while k < limit
+                    && steps < 64
+                    && (self.is_name(k) || self.is_scope(k) || self.t.is_word(k, b"inline"))
+                {
                     if self.t.is_ident(k) {
                         self.set_role(k, R_SKIP);
                         k += 1;
@@ -1386,7 +1501,10 @@ impl<'a, 'o> C<'a, 'o> {
                     self.set_role(k, R_FILE);
                     if k > from {
                         let mut compact = String::new();
-                        push_compact(&mut compact, self.out.text(self.t.start(from), self.t.end(k - 1)));
+                        push_compact(
+                            &mut compact,
+                            self.out.text(self.t.start(from), self.t.end(k - 1)),
+                        );
                         let name = compact.replace("::", ".");
                         let own = self.t.doc_for(self.out, i);
                         let doc = self.take_doc(own);
@@ -1428,12 +1546,20 @@ impl<'a, 'o> C<'a, 'o> {
                     }
                     let (start, doc_tok) = match self.tmpl {
                         Some((first, start, at)) => {
-                            if at == i { (start, first) } else { (self.t.start(i), i) }
+                            if at == i {
+                                (start, first)
+                            } else {
+                                (self.t.start(i), i)
+                            }
                         }
                         None => (self.t.start(i), i),
                     };
                     self.tmpl = None;
-                    let end = if closed { self.t.end(end_tok) } else { self.t.end(end_tok.saturating_sub(1)) };
+                    let end = if closed {
+                        self.t.end(end_tok)
+                    } else {
+                        self.t.end(end_tok.saturating_sub(1))
+                    };
                     let mut own = self.t.doc_for(self.out, i);
                     if own.is_none() {
                         own = self.t.doc_for(self.out, doc_tok);
@@ -1474,7 +1600,11 @@ impl<'a, 'o> C<'a, 'o> {
             b"friend" => {
                 self.friend_tmpl = match self.tmpl {
                     Some((first, _, at)) => {
-                        if at == i { Some(first) } else { None }
+                        if at == i {
+                            Some(first)
+                        } else {
+                            None
+                        }
                     }
                     None => None,
                 };
@@ -1487,7 +1617,8 @@ impl<'a, 'o> C<'a, 'o> {
                     self.set_role(i + 1, R_PLAIN);
                     if i > 0 && self.t.is_word(i - 1, b"else") {
                         // After `else` a call by that name, to the grammar.
-                        self.out.add_ref(RefKind::Call, text, self.t.start(i), self.t.end(i));
+                        self.out
+                            .add_ref(RefKind::Call, text, self.t.start(i), self.t.end(i));
                     }
                 }
                 true
@@ -1505,9 +1636,7 @@ impl<'a, 'o> C<'a, 'o> {
                 }
                 true
             }
-            b"new" | b"delete" | b"noexcept" | b"co_await" => {
-                true
-            }
+            b"new" | b"delete" | b"noexcept" | b"co_await" => true,
             _ => false,
         }
     }
@@ -1570,7 +1699,11 @@ impl<'a, 'o> C<'a, 'o> {
             if class == W_STORAGE || class == W_QUAL {
                 s += 1;
             } else if class == W_ATTR {
-                s = if self.t.is_open(s + 1, b'(') { self.t.after_group(s + 1) } else { s + 1 };
+                s = if self.t.is_open(s + 1, b'(') {
+                    self.t.after_group(s + 1)
+                } else {
+                    s + 1
+                };
             } else if self.t.is_open(s, b'[') && self.t.is_open(s + 1, b'[') && self.t.adjacent(s) {
                 s = self.t.after_group(s);
             } else {
@@ -1587,7 +1720,11 @@ impl<'a, 'o> C<'a, 'o> {
         if ctx == FrameKind::Fields {
             // `Name(..)` declares a constructor; `T (*name)(..)` a field.
             let first = p.end + 1;
-            if p.scoped || self.t.is_punct(first, b'*') || self.t.is_punct(first, b'&') || self.t.is_open(first, b'(') {
+            if p.scoped
+                || self.t.is_punct(first, b'*')
+                || self.t.is_punct(first, b'&')
+                || self.t.is_open(first, b'(')
+            {
                 return None;
             }
             return Some(s);
@@ -1598,15 +1735,23 @@ impl<'a, 'o> C<'a, 'o> {
         while e < limit && more < 16 {
             more += 1;
             if self.t.is_word(e, b"noexcept") || self.t.is_word(e, b"throw") {
-                e = if self.t.is_open(e + 1, b'(') { self.t.after_group(e + 1) } else { e + 1 };
-            } else if self.class(e) == W_QUAL || self.t.is_word(e, b"override") || self.t.is_word(e, b"final") {
+                e = if self.t.is_open(e + 1, b'(') {
+                    self.t.after_group(e + 1)
+                } else {
+                    e + 1
+                };
+            } else if self.class(e) == W_QUAL
+                || self.t.is_word(e, b"override")
+                || self.t.is_word(e, b"final")
+            {
                 e += 1;
             } else {
                 break;
             }
         }
         let init = self.t.is_punct(e, b':') && !self.is_scope(e);
-        let preset = self.t.is_punct(e, b'=') && (self.t.is_word(e + 1, b"default") || self.t.is_word(e + 1, b"delete"));
+        let preset = self.t.is_punct(e, b'=')
+            && (self.t.is_word(e + 1, b"default") || self.t.is_word(e + 1, b"delete"));
         if e < limit && (self.t.is_open(e, b'{') || init || preset || self.t.is_word(e, b"try")) {
             return Some(s);
         }
@@ -1719,7 +1864,11 @@ impl<'a, 'o> C<'a, 'o> {
         self.instance_at = usize::MAX;
         let tmpl = match self.tmpl {
             Some((first, start, at)) => {
-                if at == i { Some((first, start)) } else { None }
+                if at == i {
+                    Some((first, start))
+                } else {
+                    None
+                }
             }
             None => None,
         };
@@ -1727,7 +1876,11 @@ impl<'a, 'o> C<'a, 'o> {
             self.tmpl = None;
         }
         self.guide_ok = tmpl.is_some();
-        let typeless = if in_block { None } else { self.typeless(i, limit, ctx) };
+        let typeless = if in_block {
+            None
+        } else {
+            self.typeless(i, limit, ctx)
+        };
         self.guide_ok = false;
         let mut spec = Spec {
             end: i,
@@ -1759,19 +1912,39 @@ impl<'a, 'o> C<'a, 'o> {
                     let n = j + 1;
                     let assigns = self.t.is_punct(n, b'=') && !self.t.is_pair(n, b'=', b'=');
                     let ranges = self.t.is_punct(n, b':') && !self.is_scope(n);
-                    let loose = !in_cond && (n >= limit || self.t.is_punct(n, b',') || self.t.kind(n) == Some(Kind::Open));
-                    self.class(j) == W_NONE && (loose || self.t.is_semi(n) || self.t.is_open(n, b'{') || assigns || ranges)
+                    let loose = !in_cond
+                        && (n >= limit
+                            || self.t.is_punct(n, b',')
+                            || self.t.kind(n) == Some(Kind::Open));
+                    self.class(j) == W_NONE
+                        && (loose
+                            || self.t.is_semi(n)
+                            || self.t.is_open(n, b'{')
+                            || assigns
+                            || ranges)
                 } else {
-                    self.t.is_punct(j, b'*') || self.t.is_punct(j, b'&') || self.t.kind(j) == Some(Kind::Open) || self.is_scope(j) || self.is_dots(j)
+                    self.t.is_punct(j, b'*')
+                        || self.t.is_punct(j, b'&')
+                        || self.t.kind(j) == Some(Kind::Open)
+                        || self.is_scope(j)
+                        || self.is_dots(j)
                 };
                 if !follows {
                     return;
                 }
             }
-            if j == i + 1 && self.class(i) == W_PRIM && self.t.is_open(j, b'(') && j < limit && ctx != FrameKind::Fields && tmpl.is_none() {
+            if j == i + 1
+                && self.class(i) == W_PRIM
+                && self.t.is_open(j, b'(')
+                && j < limit
+                && ctx != FrameKind::Fields
+                && tmpl.is_none()
+            {
                 // `void (*name)(a * b);` reads as an expression where it can.
                 let d = self.declarator(j, limit, false, false, false, 0);
-                let ends = self.t.is_semi(d.end) || self.t.is_punct(d.end, b',') || self.t.is_punct(d.end, b'=');
+                let ends = self.t.is_semi(d.end)
+                    || self.t.is_punct(d.end, b',')
+                    || self.t.is_punct(d.end, b'=');
                 let typed = d.typed || self.has_prim(self.t.after_group(j));
                 if d.name.is_some() && ends && d.parens > 0 && !typed && !d.func {
                     return;
@@ -1790,11 +1963,13 @@ impl<'a, 'o> C<'a, 'o> {
                 let next = self.t.kind(j);
                 if self.t.is_ident(j) && j < limit {
                     // `a b`: a declaration.
-                    if self.class(j) == W_LIT || self.class(j) == W_EXPR || self.class(j) == W_STMT {
+                    if self.class(j) == W_LIT || self.class(j) == W_EXPR || self.class(j) == W_STMT
+                    {
                         return;
                     }
                 } else if (self.t.is_punct(j, b'*') || self.t.is_punct(j, b'&')) && j < limit {
-                    if !in_block && !spec.definite && ctx == FrameKind::File && self.out.in_module() {
+                    if !in_block && !spec.definite && ctx == FrameKind::File && self.out.in_module()
+                    {
                         // `a* (*b)(c * d) = e;` in a namespace multiplies.
                         let d = self.declarator(j, limit, false, false, false, 0);
                         if d.name.is_some() && d.parens > 0 && !d.typed && !d.func {
@@ -1803,7 +1978,10 @@ impl<'a, 'o> C<'a, 'o> {
                     }
                     if in_block && !spec.definite {
                         let d = self.declarator(j, limit, false, false, false, 0);
-                        let mut ends = self.t.is_semi(d.end) || self.t.is_punct(d.end, b',') || (self.t.is_punct(d.end, b'=') && !self.t.is_punct(d.end + 1, b'=')) || self.t.is_open(d.end, b'{');
+                        let mut ends = self.t.is_semi(d.end)
+                            || self.t.is_punct(d.end, b',')
+                            || (self.t.is_punct(d.end, b'=') && !self.t.is_punct(d.end + 1, b'='))
+                            || self.t.is_open(d.end, b'{');
                         if in_cond && self.t.is_punct(d.end, b':') && !self.is_scope(d.end) {
                             ends = true;
                         }
@@ -1812,7 +1990,11 @@ impl<'a, 'o> C<'a, 'o> {
                             ends = false;
                         }
                         // `a * b(1);` multiplies by the result of a call.
-                        if d.name.is_none() || !ends || d.init || d.ptrs <= d.parens.saturating_mul(10) {
+                        if d.name.is_none()
+                            || !ends
+                            || d.init
+                            || d.ptrs <= d.parens.saturating_mul(10)
+                        {
                             return;
                         }
                     }
@@ -1825,7 +2007,13 @@ impl<'a, 'o> C<'a, 'o> {
                         // `a (*b)(c);` calls `a`, unless the parameters can only be
                         // types.
                         let body = self.t.after_group(j);
-                        if !in_cond && self.t.is_open(body, b'{') && body < limit && self.t.is_closed(j) && self.t.mate_of(j) > j + 1 && self.params_ok(j, 0) {
+                        if !in_cond
+                            && self.t.is_open(body, b'{')
+                            && body < limit
+                            && self.t.is_closed(j)
+                            && self.t.mate_of(j) > j + 1
+                            && self.params_ok(j, 0)
+                        {
                             // `FOREACH (a, b) { .. }`: the definition of a function,
                             // to the grammar.
                             self.set_role(i, R_SKIP);
@@ -1848,7 +2036,9 @@ impl<'a, 'o> C<'a, 'o> {
                             return;
                         }
                         let d = self.declarator(j, limit, false, false, false, 0);
-                        let ends = self.t.is_semi(d.end) || self.t.is_punct(d.end, b',') || self.t.is_punct(d.end, b'=');
+                        let ends = self.t.is_semi(d.end)
+                            || self.t.is_punct(d.end, b',')
+                            || self.t.is_punct(d.end, b'=');
                         let typed = d.typed || self.has_prim(self.t.after_group(j));
                         if d.name.is_none() || !(ends && typed) || d.parens == 0 {
                             return;
@@ -1858,11 +2048,18 @@ impl<'a, 'o> C<'a, 'o> {
                         // can only be types; anything else is a call, and an error
                         // when no `;` ends it.
                         let d = self.declarator(j, limit, false, false, false, 0);
-                        let ends = self.t.is_semi(d.end) || self.t.is_punct(d.end, b',') || self.t.is_punct(d.end, b'=');
+                        let ends = self.t.is_semi(d.end)
+                            || self.t.is_punct(d.end, b',')
+                            || self.t.is_punct(d.end, b'=');
                         // `NAME(A, B)(T x) { .. }`: two lists of parameters and no
                         // symbol.
                         let second = self.t.after_group(j);
-                        if self.t.is_open(second, b'(') && self.t.is_open(self.t.after_group(second), b'{') && self.params_ok(j, 0) && self.params_ok(second, 0) && self.t.after_group(second) < limit {
+                        if self.t.is_open(second, b'(')
+                            && self.t.is_open(self.t.after_group(second), b'{')
+                            && self.params_ok(j, 0)
+                            && self.params_ok(second, 0)
+                            && self.t.after_group(second) < limit
+                        {
                             self.set_role(i, R_SKIP);
                             self.params(j, false, 0);
                             self.params(second, false, 0);
@@ -1884,7 +2081,10 @@ impl<'a, 'o> C<'a, 'o> {
                     }
                 } else if self.t.is_open(j, b'[') && j < limit && self.t.is_word(i, b"auto") {
                     // `auto [a, b] = ..`
-                } else if !(ctx == FrameKind::Fields && self.t.is_punct(j, b':') && !self.is_scope(j)) {
+                } else if !(ctx == FrameKind::Fields
+                    && self.t.is_punct(j, b':')
+                    && !self.is_scope(j))
+                {
                     return;
                 }
             }
@@ -1914,11 +2114,16 @@ impl<'a, 'o> C<'a, 'o> {
                 }
             }
         }
-        let statement = ctx == FrameKind::File || ctx == FrameKind::Block || ctx == FrameKind::Fields;
+        let statement =
+            ctx == FrameKind::File || ctx == FrameKind::Block || ctx == FrameKind::Fields;
         let doc_tok = match tmpl {
             Some((first, _)) => first,
             None => {
-                if friend && i > 0 { i - 1 } else { i }
+                if friend && i > 0 {
+                    i - 1
+                } else {
+                    i
+                }
             }
         };
         // `constexpr friend T f();`
@@ -1943,8 +2148,16 @@ impl<'a, 'o> C<'a, 'o> {
                 None => {
                     // The comment before the declaration, else the one before
                     // its `template <..>`.
-                    let near = if friend { None } else { self.t.doc_for(self.out, i) };
-                    if near.is_some() { near } else { self.t.doc_for(self.out, doc_tok) }
+                    let near = if friend {
+                        None
+                    } else {
+                        self.t.doc_for(self.out, i)
+                    };
+                    if near.is_some() {
+                        near
+                    } else {
+                        self.t.doc_for(self.out, doc_tok)
+                    }
                 }
             }
         };
@@ -1995,7 +2208,10 @@ impl<'a, 'o> C<'a, 'o> {
                     k = self.t.after_group(k + 1);
                 } else if class == W_EXPR && self.t.is_ident(k + 1) && self.t.is_open(k + 2, b'(') {
                     k = self.t.after_group(k + 2);
-                } else if self.t.is_open(k, b'[') && self.t.is_open(k + 1, b'[') && self.t.adjacent(k) {
+                } else if self.t.is_open(k, b'[')
+                    && self.t.is_open(k + 1, b'[')
+                    && self.t.adjacent(k)
+                {
                     self.set_role(k, R_PLAIN);
                     k = self.t.after_group(k);
                 } else {
@@ -2008,7 +2224,11 @@ impl<'a, 'o> C<'a, 'o> {
             } else if colon && ctx == FrameKind::Fields {
                 k = self.skip_value(k + 1, limit);
             }
-            if first && d.func && self.t.is_punct(k, b'=') && (self.t.is_word(k + 1, b"default") || self.t.is_word(k + 1, b"delete")) {
+            if first
+                && d.func
+                && self.t.is_punct(k, b'=')
+                && (self.t.is_word(k + 1, b"default") || self.t.is_word(k + 1, b"delete"))
+            {
                 // `T A::f() = default;` with a type is a declaration to the
                 // grammar, and one of a qualified name gives nothing.
                 let scoped = match d.path {
@@ -2022,7 +2242,12 @@ impl<'a, 'o> C<'a, 'o> {
             }
             if self.t.is_punct(k, b'=') {
                 k = self.skip_value(k + 1, limit);
-            } else if first && !d.callable && self.t.is_open(k, b'{') && k < limit && self.only_lines(k) {
+            } else if first
+                && !d.callable
+                && self.t.is_open(k, b'{')
+                && k < limit
+                && self.only_lines(k)
+            {
                 // `T name[] {` and nothing but preprocessor lines in the braces: a
                 // function body to the grammar, of a function without a name.
                 self.set_role(k, R_BLOCK);
@@ -2110,7 +2335,11 @@ impl<'a, 'o> C<'a, 'o> {
         let in_func = self.out.in_func();
         let in_type = self.out.in_type();
         // Behind `friend` or `template <..>` the declaration is no direct member.
-        let in_class = in_type && ctx == FrameKind::Fields && self.field_conds() == 0 && !friend && tmpl.is_none();
+        let in_class = in_type
+            && ctx == FrameKind::Fields
+            && self.field_conds() == 0
+            && !friend
+            && tmpl.is_none();
         let mut doc = own;
         let mut any = false;
         let mut at_name = 0;
@@ -2131,7 +2360,11 @@ impl<'a, 'o> C<'a, 'o> {
                     continue;
                 }
                 let by_ref = name > 0 && self.t.is_punct(name - 1, b'&');
-                if by_ref || (name > 0 && self.t.is_open(name - 1, b'(') && self.t.is_close(name + 1, b')')) {
+                if by_ref
+                    || (name > 0
+                        && self.t.is_open(name - 1, b'(')
+                        && self.t.is_close(name + 1, b')'))
+                {
                     // `typedef void (name)(int)`: the reference takes the name in
                     // parentheses as a use of the type as well.
                     self.set_role(name, R_TYPE);
@@ -2142,13 +2375,21 @@ impl<'a, 'o> C<'a, 'o> {
                     continue;
                 }
                 from = fstart;
-                if in_type || scoped { SymKind::Method } else { SymKind::Function }
+                if in_type || scoped {
+                    SymKind::Method
+                } else {
+                    SymKind::Function
+                }
             } else if d.func {
                 if in_func || scoped || special == 3 {
                     continue;
                 }
                 from = fstart;
-                if in_class { SymKind::Method } else { SymKind::Function }
+                if in_class {
+                    SymKind::Method
+                } else {
+                    SymKind::Function
+                }
             } else if scoped && special == 0 && self.templated_scope(&d) && !in_func && !in_type {
                 // `int S<float>::p = 5;`: a variable named `S` to the reference.
                 SymKind::Var
@@ -2209,7 +2450,11 @@ impl<'a, 'o> C<'a, 'o> {
                 sig_start: from,
                 sig_end: end,
                 doc: taken,
-                scope: if is_preset { Some(ScopeKind::Func) } else { None },
+                scope: if is_preset {
+                    Some(ScopeKind::Func)
+                } else {
+                    None
+                },
             });
             if is_preset && id.is_some() {
                 pushed += 1;
@@ -2294,7 +2539,13 @@ impl<'a, 'o> C<'a, 'o> {
     }
 
     /// The symbol of a function with a body.
-    fn define_function(&mut self, d: &Declarator, start: u32, body: usize, own: Option<(u32, u32)>) {
+    fn define_function(
+        &mut self,
+        d: &Declarator,
+        start: u32,
+        body: usize,
+        own: Option<(u32, u32)>,
+    ) {
         if !d.func {
             return;
         }
@@ -2315,7 +2566,11 @@ impl<'a, 'o> C<'a, 'o> {
             }
             None => push_bytes(&mut name, self.t.text(name_tok)),
         }
-        let kind = if self.out.in_type() || !scopes.is_empty() { SymKind::Method } else { SymKind::Function };
+        let kind = if self.out.in_type() || !scopes.is_empty() {
+            SymKind::Method
+        } else {
+            SymKind::Function
+        };
         let mut after = self.t.after_group(body);
         let mut end = self.t.group_end(body);
         let mut sig_end = self.t.start(body);
@@ -2323,7 +2578,11 @@ impl<'a, 'o> C<'a, 'o> {
             // `void f() try { .. } catch (..) { .. }`: the handlers belong to it.
             let limit = self.limit();
             let mut handlers = 0;
-            while handlers < 64 && self.t.is_word(after, b"catch") && self.t.is_open(after + 1, b'(') && after + 1 < limit {
+            while handlers < 64
+                && self.t.is_word(after, b"catch")
+                && self.t.is_open(after + 1, b'(')
+                && after + 1 < limit
+            {
                 let block = self.t.after_group(after + 1);
                 if !self.t.is_open(block, b'{') || block >= limit {
                     break;
@@ -2337,7 +2596,10 @@ impl<'a, 'o> C<'a, 'o> {
         self.try_tok = None;
         let mut at_scope = 0;
         while at_scope < scopes.len() {
-            if self.out.push_virtual_scope(ScopeKind::Type, self.t.text(scopes[at_scope])) {
+            if self
+                .out
+                .push_virtual_scope(ScopeKind::Type, self.t.text(scopes[at_scope]))
+            {
                 self.pops.push(after);
             }
             at_scope += 1;
@@ -2404,7 +2666,8 @@ impl<'a, 'o> C<'a, 'o> {
             match self.t.kind(k) {
                 Some(Kind::Open) => {
                     // The body of a lambda is no end.
-                    let body = k > from && (self.t.is_close(k - 1, b']') || self.t.is_close(k - 1, b')'));
+                    let body =
+                        k > from && (self.t.is_close(k - 1, b']') || self.t.is_close(k - 1, b')'));
                     if self.t.byte(k) == b'{' && !body {
                         break;
                     }
@@ -2449,7 +2712,12 @@ impl<'a, 'o> C<'a, 'o> {
                 spec.definite = true;
                 continue;
             }
-            if spec.type_tok.is_some() && self.t.is_word(j, b"auto") && self.is_name(j + 1) && self.t.is_open(j + 2, b'(') && j + 2 < limit {
+            if spec.type_tok.is_some()
+                && self.t.is_word(j, b"auto")
+                && self.is_name(j + 1)
+                && self.t.is_open(j + 2, b'(')
+                && j + 2 < limit
+            {
                 // `MACRO auto name(..)`
                 j += 1;
                 continue;
@@ -2458,7 +2726,11 @@ impl<'a, 'o> C<'a, 'o> {
             if !self.t.is_ident(j) && !global {
                 break;
             }
-            let mut class = if global { W_NONE } else { word_class(self.t.text(j)) };
+            let mut class = if global {
+                W_NONE
+            } else {
+                word_class(self.t.text(j))
+            };
             if word_types && !spec.has_type && (class == W_LIT || class == W_EXPR) {
                 spec.has_type = true;
                 spec.type_tok = Some(j);
@@ -2487,7 +2759,8 @@ impl<'a, 'o> C<'a, 'o> {
                         j = self.t.after_group(j + 1);
                         // `decltype(x)::type`
                         let mut parts = 0;
-                        while parts < 16 && self.is_scope(j) && self.is_name(j + 2) && j + 2 < limit {
+                        while parts < 16 && self.is_scope(j) && self.is_name(j + 2) && j + 2 < limit
+                        {
                             parts += 1;
                             if mark {
                                 let last = !self.is_scope(j + 3);
@@ -2501,7 +2774,11 @@ impl<'a, 'o> C<'a, 'o> {
                 }
                 W_STORAGE | W_QUAL => {
                     spec.definite = true;
-                    if self.t.text(j) == b"_Atomic" && self.t.is_open(j + 1, b'(') && self.t.is_closed(j + 1) && !spec.has_type {
+                    if self.t.text(j) == b"_Atomic"
+                        && self.t.is_open(j + 1, b'(')
+                        && self.t.is_closed(j + 1)
+                        && !spec.has_type
+                    {
                         // `_Atomic(type)`: read, though an error to the grammar.
                         spec.bad = true;
                         let close = self.t.mate_of(j + 1);
@@ -2553,7 +2830,12 @@ impl<'a, 'o> C<'a, 'o> {
                 }
                 W_PRIM => {
                     if spec.has_type && !sized_only {
-                        let names = self.t.is_open(j + 1, b'(') || self.t.is_semi(j + 1) || self.t.is_punct(j + 1, b',') || self.t.is_punct(j + 1, b'=') || self.t.is_open(j + 1, b'[') || j + 1 >= limit;
+                        let names = self.t.is_open(j + 1, b'(')
+                            || self.t.is_semi(j + 1)
+                            || self.t.is_punct(j + 1, b',')
+                            || self.t.is_punct(j + 1, b'=')
+                            || self.t.is_open(j + 1, b'[')
+                            || j + 1 >= limit;
                         if spec.type_tok.is_some() && !abstract_ && names {
                             // `API int (name)(int x);`: where no type can stand,
                             // `int` is a name to the grammar, here the declared one.
@@ -2573,7 +2855,11 @@ impl<'a, 'o> C<'a, 'o> {
                         // `typedef unsigned long size_t;` declares a name that is a
                         // primitive type to the grammar.
                         let next = j + 1;
-                        if self.t.is_semi(next) || self.t.is_punct(next, b',') || self.t.is_punct(next, b'=') || self.t.is_open(next, b'[') {
+                        if self.t.is_semi(next)
+                            || self.t.is_punct(next, b',')
+                            || self.t.is_punct(next, b'=')
+                            || self.t.is_open(next, b'[')
+                        {
                             break;
                         }
                     }
@@ -2589,7 +2875,8 @@ impl<'a, 'o> C<'a, 'o> {
                     if spec.has_type {
                         if sized_only {
                             let next = j + 1;
-                            let more = next < limit && (self.t.is_ident(next) || self.t.is_punct(next, b'*'));
+                            let more = next < limit
+                                && (self.t.is_ident(next) || self.t.is_punct(next, b'*'));
                             if abstract_ || more {
                                 if mark {
                                     self.set_role(j, R_TYPE);
@@ -2616,12 +2903,21 @@ impl<'a, 'o> C<'a, 'o> {
                         // `NAME(type) declarator`: a type written with a macro.
                         let close = self.t.mate_of(j + 1);
                         let after = close + 1;
-                        let mut follows = after < limit && (self.t.is_ident(after) || (self.t.is_punct(after, b'*') && !in_block)) && self.class(after) != W_STMT && self.class(after) != W_EXPR && self.class(after) != W_LIT;
+                        let mut follows = after < limit
+                            && (self.t.is_ident(after)
+                                || (self.t.is_punct(after, b'*') && !in_block))
+                            && self.class(after) != W_STMT
+                            && self.class(after) != W_EXPR
+                            && self.class(after) != W_LIT;
                         if in_fields && self.t.is_semi(after) {
                             // `BIT(name);` in a struct is a type and no field.
                             follows = true;
                         }
-                        if follows && close > j + 2 && !self.has_comma(j + 1) && (spec.definite || self.type_class(j + 2, close) > 0) {
+                        if follows
+                            && close > j + 2
+                            && !self.has_comma(j + 1)
+                            && (spec.definite || self.type_class(j + 2, close) > 0)
+                        {
                             if mark {
                                 self.set_role(j, R_SKIP);
                                 self.set_role(j + 1, R_PLAIN);
@@ -2649,7 +2945,15 @@ impl<'a, 'o> C<'a, 'o> {
         if spec.type_tok.is_some() && spec.definite && !abstract_ {
             // `__extension__ x = 1`: the name is a value unless a declarator follows.
             let next = j;
-            let declarator = next >= limit || self.t.is_ident(next) || self.t.is_punct(next, b'*') || self.t.is_punct(next, b'&') || self.t.is_open(next, b'(') || self.t.is_semi(next) || self.t.is_punct(next, b':') || self.is_dots(next) || self.t.is_punct(next, b'~');
+            let declarator = next >= limit
+                || self.t.is_ident(next)
+                || self.t.is_punct(next, b'*')
+                || self.t.is_punct(next, b'&')
+                || self.t.is_open(next, b'(')
+                || self.t.is_semi(next)
+                || self.t.is_punct(next, b':')
+                || self.is_dots(next)
+                || self.t.is_punct(next, b'~');
             if !declarator {
                 spec.has_type = false;
             }
@@ -2674,7 +2978,11 @@ impl<'a, 'o> C<'a, 'o> {
         }
         let after = k + 1;
         if stars {
-            return self.t.is_open(after, b'(') || self.t.is_open(after, b'[') || self.t.is_semi(after) || self.t.is_punct(after, b'=') || self.t.is_punct(after, b',');
+            return self.t.is_open(after, b'(')
+                || self.t.is_open(after, b'[')
+                || self.t.is_semi(after)
+                || self.t.is_punct(after, b'=')
+                || self.t.is_punct(after, b',');
         }
         // `A B C D` is `A B` and then `C D`.
         !(self.t.is_ident(after) || self.t.is_punct(after, b'*'))
@@ -2768,7 +3076,11 @@ impl<'a, 'o> C<'a, 'o> {
                         if self.t.byte(m) == b'{' {
                             // `: a<b<c>{} && d>`: a value among the arguments
                             // of a base, not the body.
-                            let value = after < limit && (self.t.is_punct(after, b'&') || self.t.is_punct(after, b'|') || self.t.is_punct(after, b'>') || self.t.is_punct(after, b','));
+                            let value = after < limit
+                                && (self.t.is_punct(after, b'&')
+                                    || self.t.is_punct(after, b'|')
+                                    || self.t.is_punct(after, b'>')
+                                    || self.t.is_punct(after, b','));
                             if !value {
                                 break;
                             }
@@ -2829,7 +3141,10 @@ impl<'a, 'o> C<'a, 'o> {
                 }
             }
             let mut end = self.t.after_group(k);
-            if end < limit && (self.t.is_word(end, b"__attribute__") || self.t.is_word(end, b"__attribute")) && self.t.is_open(end + 1, b'(') {
+            if end < limit
+                && (self.t.is_word(end, b"__attribute__") || self.t.is_word(end, b"__attribute"))
+                && self.t.is_open(end + 1, b'(')
+            {
                 end = self.t.after_group(end + 1);
             }
             return if end > limit { limit } else { end };
@@ -2846,7 +3161,12 @@ impl<'a, 'o> C<'a, 'o> {
         let mut steps = 0u32;
         while k < b && steps < 256 {
             steps += 1;
-            while k < b && (self.t.is_word(k, b"public") || self.t.is_word(k, b"private") || self.t.is_word(k, b"protected") || self.t.is_word(k, b"virtual")) {
+            while k < b
+                && (self.t.is_word(k, b"public")
+                    || self.t.is_word(k, b"private")
+                    || self.t.is_word(k, b"protected")
+                    || self.t.is_word(k, b"virtual"))
+            {
                 k += 1;
             }
             if let Some(p) = self.path(k, b, P_TYPE, false, false) {
@@ -2877,7 +3197,9 @@ impl<'a, 'o> C<'a, 'o> {
         let body = def.body;
         let mut end_tok = self.t.after_group(body);
         let mut end = self.t.group_end(body);
-        if (self.t.is_word(end_tok, b"__attribute__") || self.t.is_word(end_tok, b"__attribute")) && self.t.is_open(end_tok + 1, b'(') {
+        if (self.t.is_word(end_tok, b"__attribute__") || self.t.is_word(end_tok, b"__attribute"))
+            && self.t.is_open(end_tok + 1, b'(')
+        {
             end = self.t.group_end(end_tok + 1);
             end_tok = self.t.after_group(end_tok + 1);
         }
@@ -2907,7 +3229,15 @@ impl<'a, 'o> C<'a, 'o> {
     /// Reads a declarator from `k`. With `mark`, sets the roles of its tokens.
     /// `abstract_` says it has no name; `old_style` that the parameters directly
     /// after its name are names, not types.
-    fn declarator(&mut self, k: usize, limit: usize, mark: bool, abstract_: bool, old_style: bool, depth: u32) -> Declarator {
+    fn declarator(
+        &mut self,
+        k: usize,
+        limit: usize,
+        mark: bool,
+        abstract_: bool,
+        old_style: bool,
+        depth: u32,
+    ) -> Declarator {
         let d = Declarator {
             end: k,
             name: None,
@@ -2932,7 +3262,15 @@ impl<'a, 'o> C<'a, 'o> {
         d
     }
 
-    fn declarator_in(&mut self, start: Declarator, limit: usize, mark: bool, abstract_: bool, old_style: bool, depth: u32) -> Declarator {
+    fn declarator_in(
+        &mut self,
+        start: Declarator,
+        limit: usize,
+        mark: bool,
+        abstract_: bool,
+        old_style: bool,
+        depth: u32,
+    ) -> Declarator {
         let mut d = start;
         let k = d.end;
         let of_param = self.of_param;
@@ -2982,13 +3320,22 @@ impl<'a, 'o> C<'a, 'o> {
                     self.set_role(j, R_SKIP);
                 }
                 j += 1;
-            } else if let Some(p) = self.path(j, limit, if mark { P_NAME } else { P_PROBE }, false, true) {
+            } else if let Some(p) =
+                self.path(j, limit, if mark { P_NAME } else { P_PROBE }, false, true)
+            {
                 d.name = Some(p.last);
                 d.path = Some(p);
                 direct_name = true;
                 j = p.end;
             }
-        } else if j < limit && !abstract_ && depth == 0 && self.t.is_open(j, b'[') && self.t.is_closed(j) && self.is_name(j + 1) && !self.t.is_open(j + 1, b'[') {
+        } else if j < limit
+            && !abstract_
+            && depth == 0
+            && self.t.is_open(j, b'[')
+            && self.t.is_closed(j)
+            && self.is_name(j + 1)
+            && !self.t.is_open(j + 1, b'[')
+        {
             // `auto [a, b]`: the reference takes the first name.
             let close = self.t.mate_of(j);
             d.name = Some(j + 1);
@@ -3008,14 +3355,22 @@ impl<'a, 'o> C<'a, 'o> {
             let close = self.t.mate_of(j);
             let first = j + 1;
             let modified = self.class(first) == W_CALLMOD;
-            let member = self.is_name(first) && self.is_scope(first + 1) && self.t.is_punct(first + 3, b'*');
-            let wraps = if self.t.is_punct(first, b'*') || self.t.is_punct(first, b'&') || self.t.is_open(first, b'(') || modified || member {
+            let member =
+                self.is_name(first) && self.is_scope(first + 1) && self.t.is_punct(first + 3, b'*');
+            let wraps = if self.t.is_punct(first, b'*')
+                || self.t.is_punct(first, b'&')
+                || self.t.is_open(first, b'(')
+                || modified
+                || member
+            {
                 first < close
             } else if abstract_ || of_param {
                 false
             } else {
                 match self.path(first, close, P_PROBE, false, true) {
-                    Some(p) => p.end == close || self.t.is_open(p.end, b'[') || self.t.is_open(p.end, b'('),
+                    Some(p) => {
+                        p.end == close || self.t.is_open(p.end, b'[') || self.t.is_open(p.end, b'(')
+                    }
                     None => false,
                 }
             };
@@ -3131,7 +3486,14 @@ impl<'a, 'o> C<'a, 'o> {
 
     /// What may follow the parameters of a function: `const`, `noexcept`, `&`,
     /// `override`, `-> type`. Gives the first token after it.
-    fn func_suffix(&mut self, j: usize, limit: usize, mark: bool, depth: u32, arrow: bool) -> usize {
+    fn func_suffix(
+        &mut self,
+        j: usize,
+        limit: usize,
+        mark: bool,
+        depth: u32,
+        arrow: bool,
+    ) -> usize {
         let mut j = j;
         let mut steps = 0u32;
         while j < limit && steps < 16 {
@@ -3145,7 +3507,13 @@ impl<'a, 'o> C<'a, 'o> {
                 } else {
                     j += 1;
                 }
-            } else if self.t.is_word(j, b"const") || self.t.is_word(j, b"volatile") || self.t.is_word(j, b"override") || self.t.is_word(j, b"final") || self.t.is_word(j, b"mutable") || self.t.is_word(j, b"constexpr") {
+            } else if self.t.is_word(j, b"const")
+                || self.t.is_word(j, b"volatile")
+                || self.t.is_word(j, b"override")
+                || self.t.is_word(j, b"final")
+                || self.t.is_word(j, b"mutable")
+                || self.t.is_word(j, b"constexpr")
+            {
                 if mark && self.class(j) == W_NONE {
                     self.set_role(j, R_SKIP);
                 }
@@ -3258,7 +3626,11 @@ impl<'a, 'o> C<'a, 'o> {
                     end = d.end;
                 }
                 let mut attrs = 0;
-                while attrs < 8 && end < value && self.t.is_word(end, b"__attribute__") && self.t.is_open(end + 1, b'(') {
+                while attrs < 8
+                    && end < value
+                    && self.t.is_word(end, b"__attribute__")
+                    && self.t.is_open(end + 1, b'(')
+                {
                     attrs += 1;
                     end = self.t.after_group(end + 1);
                 }
@@ -3290,7 +3662,8 @@ impl<'a, 'o> C<'a, 'o> {
             let word = class == W_NONE || class == W_PRIM || class == W_SIZED;
             if self.t.is_ident(a) && word && b > a + 1 {
                 let next = self.class(a + 1);
-                let second = self.t.is_ident(a + 1) && (next == W_NONE || next == W_PRIM || next == W_SIZED || next == W_QUAL);
+                let second = self.t.is_ident(a + 1)
+                    && (next == W_NONE || next == W_PRIM || next == W_SIZED || next == W_QUAL);
                 if second || self.t.is_punct(b - 1, b'*') {
                     return true;
                 }
@@ -3347,7 +3720,12 @@ impl<'a, 'o> C<'a, 'o> {
                 let spec = self.specifiers(a, value, false, false);
                 if !spec.has_type {
                     ok = false;
-                } else if spec.end < value && self.t.is_open(spec.end, b'(') && !spec.definite && self.out.in_func() && !self.params_ok(spec.end, depth + 1) {
+                } else if spec.end < value
+                    && self.t.is_open(spec.end, b'(')
+                    && !spec.definite
+                    && self.out.in_func()
+                    && !self.params_ok(spec.end, depth + 1)
+                {
                     // `a(*b)`, `a(&b)`: a call.
                     ok = false;
                 } else if spec.end < value {
@@ -3420,7 +3798,10 @@ impl<'a, 'o> C<'a, 'o> {
             }
             let close = self.t.mate_of(cur);
             let first = self.class(cur + 1);
-            if (first == W_PRIM || first == W_SIZED) && self.t.is_open(cur + 2, b'(') && self.t.after_group(cur + 2) == close {
+            if (first == W_PRIM || first == W_SIZED)
+                && self.t.is_open(cur + 2, b'(')
+                && self.t.after_group(cur + 2) == close
+            {
                 // `(int(a))`: a value in parentheses.
                 break;
             }
@@ -3430,9 +3811,12 @@ impl<'a, 'o> C<'a, 'o> {
             }
             chain.push(cur);
             // `(a::b)(c)` casts to the grammar, `(a)(c)` calls.
-            let scoped = self.is_scope(cur + 1) || (self.t.is_ident(cur + 1) && self.is_scope(cur + 2));
+            let scoped =
+                self.is_scope(cur + 1) || (self.t.is_ident(cur + 1) && self.is_scope(cur + 2));
             // `(a::b)()` and `(a::b)(c)(d)` call.
-            let callish = self.t.is_open(close + 1, b'(') && (self.t.is_close(close + 2, b')') || self.t.is_open(self.t.after_group(close + 1), b'('));
+            let callish = self.t.is_open(close + 1, b'(')
+                && (self.t.is_close(close + 2, b')')
+                    || self.t.is_open(self.t.after_group(close + 1), b'('));
             let named = self.t.is_ident(close - 1) || self.t.is_punct(close - 1, b'>');
             if callish && named && (scoped || self.t.is_punct(cur + 2, b'<')) {
                 break;
@@ -3467,15 +3851,27 @@ impl<'a, 'o> C<'a, 'o> {
                     let b = self.t.byte(after);
                     // `(a)++b` casts; `(a)++;` does not.
                     let operand = match self.t.kind(after + 2) {
-                        Some(Kind::Ident) | Some(Kind::Num) | Some(Kind::Str) | Some(Kind::Char) | Some(Kind::Open) => true,
+                        Some(Kind::Ident) | Some(Kind::Num) | Some(Kind::Str)
+                        | Some(Kind::Char) | Some(Kind::Open) => true,
                         Some(Kind::Punct) => {
                             let c = self.t.byte(after + 2);
-                            c == b'*' || c == b'&' || c == b'-' || c == b'+' || c == b'!' || c == b'~'
+                            c == b'*'
+                                || c == b'&'
+                                || c == b'-'
+                                || c == b'+'
+                                || c == b'!'
+                                || c == b'~'
                         }
                         _ => false,
                     };
-                    let unequal = b == b'!' && self.t.is_punct(after + 1, b'=') && self.t.adjacent(after);
-                    b == b'~' || (b == b'!' && !unequal) || ((b == b'+' || b == b'-') && self.t.is_punct(after + 1, b) && self.t.adjacent(after) && operand)
+                    let unequal =
+                        b == b'!' && self.t.is_punct(after + 1, b'=') && self.t.adjacent(after);
+                    b == b'~'
+                        || (b == b'!' && !unequal)
+                        || ((b == b'+' || b == b'-')
+                            && self.t.is_punct(after + 1, b)
+                            && self.t.adjacent(after)
+                            && operand)
                 }
                 _ => false,
             };
@@ -3508,8 +3904,14 @@ impl<'a, 'o> C<'a, 'o> {
             if self.t.kind(k) == Some(Kind::Open) {
                 let end = self.t.after_group(k);
                 let sign = self.t.is_punct(end, b'-') || self.t.is_punct(end, b'+');
-                if self.t.byte(k) == b'(' && self.t.is_closed(k) && sign && self.t.kind(end + 1) == Some(Kind::Num) && self.t.adjacent(end) {
-                    let called = k > 0 && (self.is_name(k - 1) || self.t.kind(k - 1) == Some(Kind::Close));
+                if self.t.byte(k) == b'('
+                    && self.t.is_closed(k)
+                    && sign
+                    && self.t.kind(end + 1) == Some(Kind::Num)
+                    && self.t.adjacent(end)
+                {
+                    let called =
+                        k > 0 && (self.is_name(k - 1) || self.t.kind(k - 1) == Some(Kind::Close));
                     if !called && self.type_class(k + 1, end - 1) == 1 {
                         return Some(k);
                     }
@@ -3525,7 +3927,10 @@ impl<'a, 'o> C<'a, 'o> {
     // ---- tokens ----
 
     fn push(&mut self, kind: FrameKind, i: usize, args: bool) {
-        let start = kind == FrameKind::File || kind == FrameKind::Block || kind == FrameKind::Fields || kind == FrameKind::Enum;
+        let start = kind == FrameKind::File
+            || kind == FrameKind::Block
+            || kind == FrameKind::Fields
+            || kind == FrameKind::Enum;
         self.frames.push(Frame {
             kind,
             start,
@@ -3571,14 +3976,20 @@ impl<'a, 'o> C<'a, 'o> {
                     let after_call = i > 0 && self.t.is_close(i - 1, b')');
                     // `MACRO({ T x; })`: statements, as a `;` ends one.
                     let argument = in_args && (after_paren || after_comma) && self.has_semi(i);
-                    if (statements && !value && after_call) || argument { FrameKind::Block } else { FrameKind::Init }
+                    if (statements && !value && after_call) || argument {
+                        FrameKind::Block
+                    } else {
+                        FrameKind::Init
+                    }
                 }
             };
             self.push(kind, i, false);
             return;
         }
         if byte == b'[' {
-            let indexes = i > 0 && (self.t.is_ident(i - 1) || self.t.kind(i - 1) == Some(Kind::Close)) && self.class(i - 1) != W_STMT;
+            let indexes = i > 0
+                && (self.t.is_ident(i - 1) || self.t.kind(i - 1) == Some(Kind::Close))
+                && self.class(i - 1) != W_STMT;
             if self.t.is_open(i + 1, b'[') && self.t.adjacent(i) && (!indexes || role != R_NONE) {
                 self.attribute(i);
             } else if role == R_NONE {
@@ -3601,7 +4012,10 @@ impl<'a, 'o> C<'a, 'o> {
                     if class == W_NONE && prole == R_NONE {
                         self.call(p);
                         args = true;
-                    } else if class == W_STMT || self.t.text(p) == b"__extension__" || self.t.text(p) == b"delete" {
+                    } else if class == W_STMT
+                        || self.t.text(p) == b"__extension__"
+                        || self.t.text(p) == b"delete"
+                    {
                         self.cast(i);
                     }
                 }
@@ -3611,8 +4025,13 @@ impl<'a, 'o> C<'a, 'o> {
                         Some(m) => *m as usize,
                         None => self.t.n(),
                     };
-                    let deletes = self.t.is_close(p, b']') && p >= 2 && self.t.is_open(p - 1, b'[') && self.t.is_word(p - 2, b"delete");
-                    if (self.t.is_close(p, b')') && self.role_of(before) & ROLE == R_CAST) || deletes {
+                    let deletes = self.t.is_close(p, b']')
+                        && p >= 2
+                        && self.t.is_open(p - 1, b'[')
+                        && self.t.is_word(p - 2, b"delete");
+                    if (self.t.is_close(p, b')') && self.role_of(before) & ROLE == R_CAST)
+                        || deletes
+                    {
                         self.cast(i);
                     } else {
                         args = true;
@@ -3686,9 +4105,15 @@ impl<'a, 'o> C<'a, 'o> {
             // A comma between template arguments.
             return;
         }
-        if self.t.kind(p) == Some(Kind::Punct) && !self.t.is_punct(p, b'>') && !self.t.is_punct(p, b'.') {
+        if self.t.kind(p) == Some(Kind::Punct)
+            && !self.t.is_punct(p, b'>')
+            && !self.t.is_punct(p, b'.')
+        {
             let b = self.t.byte(p);
-            let doubled = (b == b'+' || b == b'-') && p > 0 && self.t.is_punct(p - 1, b) && self.t.adjacent(p - 1);
+            let doubled = (b == b'+' || b == b'-')
+                && p > 0
+                && self.t.is_punct(p - 1, b)
+                && self.t.adjacent(p - 1);
             if !doubled {
                 self.bad();
             }
@@ -3724,7 +4149,9 @@ impl<'a, 'o> C<'a, 'o> {
         if was_args {
             self.check_argument(i);
             // `FOREACH(a, b) statement`: the grammar misses a `;`.
-            if (self.t.is_ident(i + 1) || self.t.is_open(i + 1, b'{')) && self.role_of(i) & ROLE != R_SKIP {
+            if (self.t.is_ident(i + 1) || self.t.is_open(i + 1, b'{'))
+                && self.role_of(i) & ROLE != R_SKIP
+            {
                 let (kind, _) = self.top();
                 if kind == FrameKind::Block || kind == FrameKind::File {
                     self.bad();
@@ -3755,7 +4182,12 @@ impl<'a, 'o> C<'a, 'o> {
     /// A call whose name is the token `p`, before `(`: the fallback for a name that
     /// was not read as a path.
     fn call(&mut self, p: usize) {
-        self.out.add_ref(RefKind::Call, self.t.text(p), self.t.start(p), self.t.end(p));
+        self.out.add_ref(
+            RefKind::Call,
+            self.t.text(p),
+            self.t.start(p),
+            self.t.end(p),
+        );
         self.client_url(self.t.text(p), p + 1);
     }
 
@@ -3763,9 +4195,13 @@ impl<'a, 'o> C<'a, 'o> {
     /// follows, and the template arguments it has.
     fn expr_path(&mut self, i: usize) {
         // `a.template name<T>()`: the reference names the call as it is written.
-        let keyword = i >= 2 && self.t.is_word(i - 1, b"template") && (self.t.is_punct(i - 2, b'.') || (i >= 3 && self.is_arrow(i - 3)));
+        let keyword = i >= 2
+            && self.t.is_word(i - 1, b"template")
+            && (self.t.is_punct(i - 2, b'.') || (i >= 3 && self.is_arrow(i - 3)));
         // `p->~Name()`
-        let destroys = i >= 2 && self.t.is_punct(i - 1, b'~') && (self.t.is_punct(i - 2, b'.') || (i >= 3 && self.is_arrow(i - 3)));
+        let destroys = i >= 2
+            && self.t.is_punct(i - 1, b'~')
+            && (self.t.is_punct(i - 2, b'.') || (i >= 3 && self.is_arrow(i - 3)));
         let base = if keyword || destroys { i - 1 } else { i };
         let dot = base >= 1 && self.t.is_punct(base - 1, b'.');
         let arrow = base >= 2 && self.is_arrow(base - 2);
@@ -3774,7 +4210,8 @@ impl<'a, 'o> C<'a, 'o> {
         if !member && i >= 2 && self.is_scope(i - 2) {
             // `::name`: the name of the whole.
             let before = if i >= 3 { self.t.kind(i - 3) } else { None };
-            let named = before == Some(Kind::Ident) && (self.class(i - 3) == W_NONE || self.class(i - 3) == W_PRIM);
+            let named = before == Some(Kind::Ident)
+                && (self.class(i - 3) == W_NONE || self.class(i - 3) == W_PRIM);
             if named || (i >= 3 && self.t.is_punct(i - 3, b'>')) {
                 return;
             }
@@ -3801,17 +4238,32 @@ impl<'a, 'o> C<'a, 'o> {
         if p.targs && p.end > self.targs_until {
             self.targs_until = p.end;
         }
-        if member && !keyword && p.end == i + 4 && self.t.is_punct(i + 1, b'<') && self.t.kind(i + 2) == Some(Kind::Num) && self.t.is_open(p.end, b'(') {
+        if member
+            && !keyword
+            && p.end == i + 4
+            && self.t.is_punct(i + 1, b'<')
+            && self.t.kind(i + 2) == Some(Kind::Num)
+            && self.t.is_open(p.end, b'(')
+        {
             // `x = a.b<0>(c);` compares, to the grammar; `a.b<0>()` and
             // `s << a.b<0>(c) << t` call.
             let close = self.t.mate_of(p.end);
             let after = close + 1;
-            let ends = self.t.is_semi(after) || self.t.kind(after) == Some(Kind::Close) || self.t.is_punct(after, b',');
+            let ends = self.t.is_semi(after)
+                || self.t.kind(after) == Some(Kind::Close)
+                || self.t.is_punct(after, b',');
             if close > p.end + 1 && ends {
                 return;
             }
         }
-        if !member && !p.targs && !p.scoped && i > 0 && self.t.is_open(i - 1, b'(') && self.role_of(i - 1) & ROLE == R_ARGS && self.less_scope(i) {
+        if !member
+            && !p.targs
+            && !p.scoped
+            && i > 0
+            && self.t.is_open(i - 1, b'(')
+            && self.role_of(i - 1) & ROLE == R_ARGS
+            && self.less_scope(i)
+        {
             return;
         }
         let after = p.end;
@@ -3836,7 +4288,8 @@ impl<'a, 'o> C<'a, 'o> {
                 if i >= 1 && self.t.kind(i - 1) == Some(Kind::Str) && !p.scoped {
                     return;
                 }
-                self.out.add_ref(RefKind::Call, text.as_bytes(), self.t.start(start_tok), end);
+                self.out
+                    .add_ref(RefKind::Call, text.as_bytes(), self.t.start(start_tok), end);
                 self.client_url(text.as_bytes(), after);
                 return;
             }
@@ -3845,10 +4298,17 @@ impl<'a, 'o> C<'a, 'o> {
             if op >= 1 {
                 let q = op - 1;
                 // `"text"_suffix.name()`: the suffix is part of the literal.
-                let suffix = q >= 1 && self.t.adjacent(q - 1) && (self.t.kind(q - 1) == Some(Kind::Str) || self.t.kind(q - 1) == Some(Kind::Char));
-                let named = self.t.is_ident(q) && !suffix && (word_class(self.t.text(q)) == W_NONE || self.t.text(q) == b"this");
+                let suffix = q >= 1
+                    && self.t.adjacent(q - 1)
+                    && (self.t.kind(q - 1) == Some(Kind::Str)
+                        || self.t.kind(q - 1) == Some(Kind::Char));
+                let named = self.t.is_ident(q)
+                    && !suffix
+                    && (word_class(self.t.text(q)) == W_NONE || self.t.text(q) == b"this");
                 if named {
-                    let chained = (q >= 1 && self.t.is_punct(q - 1, b'.')) || (q >= 2 && self.is_arrow(q - 2)) || (q >= 2 && self.is_scope(q - 2));
+                    let chained = (q >= 1 && self.t.is_punct(q - 1, b'.'))
+                        || (q >= 2 && self.is_arrow(q - 2))
+                        || (q >= 2 && self.is_scope(q - 2));
                     whole = !chained;
                 }
             }
@@ -3857,16 +4317,22 @@ impl<'a, 'o> C<'a, 'o> {
                 push_bytes(&mut name, self.t.text(op - 1));
                 name.push_str(if arrow { "->" } else { "." });
                 name.push_str(&text);
-                self.out.add_ref(RefKind::Call, name.as_bytes(), self.t.start(op - 1), end);
+                self.out
+                    .add_ref(RefKind::Call, name.as_bytes(), self.t.start(op - 1), end);
             } else {
                 name.push('.');
                 name.push_str(&text);
-                self.out.add_ref(RefKind::Call, name.as_bytes(), self.t.start(base), end);
+                self.out
+                    .add_ref(RefKind::Call, name.as_bytes(), self.t.start(base), end);
             }
             self.client_url(name.as_bytes(), after);
             return;
         }
-        if after < limit && self.t.is_open(after, b'{') && !member && self.role_of(after) & ROLE == R_NONE {
+        if after < limit
+            && self.t.is_open(after, b'{')
+            && !member
+            && self.role_of(after) & ROLE == R_NONE
+        {
             // `Name{1, 2}`: a value of the type.
             self.path(i, limit, P_TYPE, true, false);
             self.set_role(after, R_INIT);
@@ -3972,7 +4438,10 @@ impl<'a, 'o> C<'a, 'o> {
     /// member. True when that reading was taken and recorded.
     fn less_scope(&mut self, i: usize) -> bool {
         let open = i + 1;
-        if !self.t.is_punct(open, b'<') || self.t.is_punct(open + 1, b'<') || self.t.is_punct(open + 1, b'=') {
+        if !self.t.is_punct(open, b'<')
+            || self.t.is_punct(open + 1, b'<')
+            || self.t.is_punct(open + 1, b'=')
+        {
             return false;
         }
         let limit = self.limit();
@@ -3990,11 +4459,17 @@ impl<'a, 'o> C<'a, 'o> {
                 Some(Kind::Close) | Some(Kind::Semi) | Some(Kind::Tag) | None => break,
                 Some(Kind::Punct) => {
                     let b = self.t.byte(k);
-                    if b == b',' || b == b'?' || b == b'|' || b == b'=' || self.t.is_pair(k, b'&', b'&') {
+                    if b == b','
+                        || b == b'?'
+                        || b == b'|'
+                        || b == b'='
+                        || self.t.is_pair(k, b'&', b'&')
+                    {
                         break;
                     }
                     let scope = self.is_scope(k + 1) && self.is_name(k + 3);
-                    if b == b'>' && (scope || self.t.is_open(k + 1, b'(')) && !self.is_arrow(k - 1) {
+                    if b == b'>' && (scope || self.t.is_open(k + 1, b'(')) && !self.is_arrow(k - 1)
+                    {
                         closer = k;
                     }
                 }
@@ -4035,7 +4510,9 @@ impl<'a, 'o> C<'a, 'o> {
             arg += 1;
         }
         let mut head = inner;
-        while head > open + 1 && (self.t.is_ident(head - 1) || self.is_scope(head - 2) || self.is_scope(head - 1)) {
+        while head > open + 1
+            && (self.t.is_ident(head - 1) || self.is_scope(head - 2) || self.is_scope(head - 1))
+        {
             head -= 1;
         }
         let mut q = head;
@@ -4047,11 +4524,21 @@ impl<'a, 'o> C<'a, 'o> {
         }
         if self.t.is_open(closer + 1, b'(') {
             // `g(e < b<T>(1))`: a call of the template `e`.
-            self.out.add_ref(RefKind::Call, self.t.text(i), self.t.start(i), self.t.end(closer));
+            self.out.add_ref(
+                RefKind::Call,
+                self.t.text(i),
+                self.t.start(i),
+                self.t.end(closer),
+            );
             self.set_role(closer + 1, R_ARGS);
             return true;
         }
-        self.out.add_ref(RefKind::Type, self.t.text(i), self.t.start(i), self.t.end(i));
+        self.out.add_ref(
+            RefKind::Type,
+            self.t.text(i),
+            self.t.start(i),
+            self.t.end(i),
+        );
         let mut name = String::new();
         push_bytes(&mut name, self.t.text(i));
         let mut last = closer;
@@ -4066,7 +4553,12 @@ impl<'a, 'o> C<'a, 'o> {
             n += 3;
         }
         if self.t.is_open(n, b'(') && n < limit {
-            self.out.add_ref(RefKind::Call, name.as_bytes(), self.t.start(i), self.t.end(last));
+            self.out.add_ref(
+                RefKind::Call,
+                name.as_bytes(),
+                self.t.start(i),
+                self.t.end(last),
+            );
             self.set_role(n, R_ARGS);
         }
         true
@@ -4075,7 +4567,12 @@ impl<'a, 'o> C<'a, 'o> {
     /// The name at `i` was just marked, after the loop met it: its reference.
     fn own_type(&mut self, i: usize) {
         if self.role_of(i) & ROLE == R_TYPE {
-            self.out.add_ref(RefKind::Type, self.t.text(i), self.t.start(i), self.t.end(i));
+            self.out.add_ref(
+                RefKind::Type,
+                self.t.text(i),
+                self.t.start(i),
+                self.t.end(i),
+            );
         }
     }
 
@@ -4103,7 +4600,12 @@ impl<'a, 'o> C<'a, 'o> {
             None => return,
         };
         let text = self.path_text(&p);
-        self.out.add_ref(RefKind::Call, text.as_bytes(), self.t.start(k), self.t.end(p.end - 1));
+        self.out.add_ref(
+            RefKind::Call,
+            text.as_bytes(),
+            self.t.start(k),
+            self.t.end(p.end - 1),
+        );
         if p.scoped || p.targs {
             self.path(k, limit, P_TYPE, false, false);
         } else {
@@ -4177,7 +4679,12 @@ impl<'a, 'o> C<'a, 'o> {
         let role = self.role_of(i) & ROLE;
         match role {
             R_TYPE => {
-                self.out.add_ref(RefKind::Type, self.t.text(i), self.t.start(i), self.t.end(i));
+                self.out.add_ref(
+                    RefKind::Type,
+                    self.t.text(i),
+                    self.t.start(i),
+                    self.t.end(i),
+                );
                 return;
             }
             R_DEF => {
@@ -4201,7 +4708,8 @@ impl<'a, 'o> C<'a, 'o> {
         }
         if class == W_SIZED && self.t.is_open(i + 1, b'{') && self.role_of(i + 1) & ROLE == R_NONE {
             // `unsigned{x}`: a type by that name, to the reference.
-            self.out.add_ref(RefKind::Type, text, self.t.start(i), self.t.end(i));
+            self.out
+                .add_ref(RefKind::Type, text, self.t.start(i), self.t.end(i));
             self.set_role(i + 1, R_INIT);
             return;
         }
@@ -4220,7 +4728,11 @@ impl<'a, 'o> C<'a, 'o> {
                             let limit = self.limit();
                             let mut k = self.t.after_group(i + 1);
                             let mut parts = 0;
-                            while parts < 16 && self.is_scope(k) && self.is_name(k + 2) && k + 2 < limit {
+                            while parts < 16
+                                && self.is_scope(k)
+                                && self.is_name(k + 2)
+                                && k + 2 < limit
+                            {
                                 parts += 1;
                                 k += 3;
                             }
@@ -4233,15 +4745,27 @@ impl<'a, 'o> C<'a, 'o> {
                                     m += 1;
                                 }
                                 let mut name = String::new();
-                                push_compact(&mut name, self.out.text(self.t.start(i), self.t.end(k - 1)));
-                                self.out.add_ref(RefKind::Call, name.as_bytes(), self.t.start(i), self.t.end(k - 1));
+                                push_compact(
+                                    &mut name,
+                                    self.out.text(self.t.start(i), self.t.end(k - 1)),
+                                );
+                                self.out.add_ref(
+                                    RefKind::Call,
+                                    name.as_bytes(),
+                                    self.t.start(i),
+                                    self.t.end(k - 1),
+                                );
                                 self.set_role(k, R_ARGS);
                             }
                         }
                         // `noexcept(x)` as a value is a call to the reference.
-                        let value = i > 0 && (self.t.kind(i - 1) == Some(Kind::Punct) || self.t.kind(i - 1) == Some(Kind::Open) || self.t.is_word(i - 1, b"return"));
+                        let value = i > 0
+                            && (self.t.kind(i - 1) == Some(Kind::Punct)
+                                || self.t.kind(i - 1) == Some(Kind::Open)
+                                || self.t.is_word(i - 1, b"return"));
                         if text == b"noexcept" && value {
-                            self.out.add_ref(RefKind::Call, text, self.t.start(i), self.t.end(i));
+                            self.out
+                                .add_ref(RefKind::Call, text, self.t.start(i), self.t.end(i));
                         }
                     }
                 }
@@ -4256,10 +4780,14 @@ impl<'a, 'o> C<'a, 'o> {
                     }
                     if self.t.is_open(end, b'(') {
                         self.set_role(end, R_PLAIN);
-                        let member = i > 0 && (self.t.is_punct(i - 1, b'.') || self.t.is_punct(i - 1, b'>') || self.t.is_punct(i - 1, b':'));
+                        let member = i > 0
+                            && (self.t.is_punct(i - 1, b'.')
+                                || self.t.is_punct(i - 1, b'>')
+                                || self.t.is_punct(i - 1, b':'));
                         if end == i + 3 && self.t.is_open(i + 1, b'(') && !member {
                             // `operator()(a)` in a member: a call of `operator`.
-                            self.out.add_ref(RefKind::Call, text, self.t.start(i), self.t.end(i));
+                            self.out
+                                .add_ref(RefKind::Call, text, self.t.start(i), self.t.end(i));
                         }
                     }
                 }
@@ -4296,8 +4824,12 @@ impl<'a, 'o> C<'a, 'o> {
                 let after = close + 1;
                 // `sizeof(a::b)` measures a type to the grammar, `sizeof(a)` a value.
                 let global = self.is_scope(open + 1);
-                let scoped = class == 1 && (global || (self.is_name(open + 1) && self.is_scope(open + 2))) && !self.t.is_punct(close - 1, b'>');
-                let is_type = class == 2 || scoped || (class == 1 && (self.t.is_open(after, b'(') || self.t.is_open(after, b'{')));
+                let scoped = class == 1
+                    && (global || (self.is_name(open + 1) && self.is_scope(open + 2)))
+                    && !self.t.is_punct(close - 1, b'>');
+                let is_type = class == 2
+                    || scoped
+                    || (class == 1 && (self.t.is_open(after, b'(') || self.t.is_open(after, b'{')));
                 if is_type {
                     self.mark_type(open + 1, close);
                     self.set_role(open, R_CAST);
@@ -4331,7 +4863,12 @@ impl<'a, 'o> C<'a, 'o> {
                     if colon == a + 1 && self.t.is_word(a, b"default") {
                         // A name like any other to the grammar.
                         self.set_role(a, R_TYPE);
-                        self.out.add_ref(RefKind::Type, self.t.text(a), self.t.start(a), self.t.end(a));
+                        self.out.add_ref(
+                            RefKind::Type,
+                            self.t.text(a),
+                            self.t.start(a),
+                            self.t.end(a),
+                        );
                         self.set_role(a, R_SKIP);
                     } else if colon < b {
                         self.mark_type(a, colon);
@@ -4378,13 +4915,20 @@ impl<'a, 'o> C<'a, 'o> {
                 a = b + 1;
             }
             return;
-        } else if !(self.t.is_punct(i + 1, b',') || self.t.kind(i + 1) == Some(Kind::Close) || self.t.kind(i + 1) == Some(Kind::Tag)) {
+        } else if !(self.t.is_punct(i + 1, b',')
+            || self.t.kind(i + 1) == Some(Kind::Close)
+            || self.t.kind(i + 1) == Some(Kind::Tag))
+        {
             // `NAME MACRO(..) = 1`: the grammar's enumerator ends at the name.
             self.bad();
         }
         self.set_role(i, R_SKIP);
         let start = self.t.start(i);
-        let end = if end_tok > i + 1 { self.t.end(end_tok - 1) } else { self.t.end(i) };
+        let end = if end_tok > i + 1 {
+            self.t.end(end_tok - 1)
+        } else {
+            self.t.end(i)
+        };
         let own = self.t.doc_for(self.out, i);
         let doc = self.take_doc(own);
         self.out.add_sym(Decl {

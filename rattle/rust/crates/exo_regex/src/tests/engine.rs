@@ -13,12 +13,19 @@ fn reference_patterns_per_mode() {
     let text = "struct Quote;\nFn Price(a.b) {}\n";
     let literal = search_regex(&escape("price(a.b)"), false);
     assert_eq!(literal.as_str(), r"price\(a\.b\)");
-    assert!(literal.is_match(text), "the dot and the brackets are literal, the case is folded");
+    assert!(
+        literal.is_match(text),
+        "the dot and the brackets are literal, the case is folded"
+    );
     assert!(!literal.is_match("price(aXb)"));
     assert!(!search_regex(&escape("price(a.b)"), true).is_match(text));
 
     let regex = search_regex("^fn price", false);
-    assert_eq!(regex.find(text).map(|m| m.start()), Some(14), "^ matches at a line start");
+    assert_eq!(
+        regex.find(text).map(|m| m.start()),
+        Some(14),
+        "^ matches at a line start"
+    );
     assert!(build("(unclosed", 3).is_err());
 
     for word in ["quote", "price"] {
@@ -44,17 +51,35 @@ fn matching_lines(regex: &Regex, text: &str) -> Vec<u32> {
 #[test]
 fn reference_line_matching() {
     let text = "fn price() {}\r\n\nstruct Quote;\n  let price = quote(price);\nlast price";
-    assert_eq!(matching_lines(&search_regex("price", true), text), [1, 4, 5]);
+    assert_eq!(
+        matching_lines(&search_regex("price", true), text),
+        [1, 4, 5]
+    );
     assert_eq!(matching_lines(&search_regex("QUOTE", false), text), [3, 4]);
-    assert_eq!(matching_lines(&search_regex("QUOTE", true), text), [] as [u32; 0]);
-    assert_eq!(matching_lines(&search_regex(r"Quote;\s+let", true), text), [] as [u32; 0]);
-    assert_eq!(matching_lines(&search_regex(r"[^x]+", true), "ab\ncd\n"), [1, 2]);
+    assert_eq!(
+        matching_lines(&search_regex("QUOTE", true), text),
+        [] as [u32; 0]
+    );
+    assert_eq!(
+        matching_lines(&search_regex(r"Quote;\s+let", true), text),
+        [] as [u32; 0]
+    );
+    assert_eq!(
+        matching_lines(&search_regex(r"[^x]+", true), "ab\ncd\n"),
+        [1, 2]
+    );
     assert_eq!(matching_lines(&search_regex(r"\{\}$", true), text), [1]);
     assert_eq!(matching_lines(&search_regex(r"^$", true), text), [2]);
     assert_eq!(matching_lines(&search_regex(r"^\s+let", true), text), [4]);
     assert_eq!(matching_lines(&search_regex(r"\Alast", true), text), [5]);
-    assert_eq!(matching_lines(&search_regex("x*", true), "a\n\nb"), [1, 2, 3]);
-    assert_eq!(matching_lines(&search_regex("x*", true), ""), [] as [u32; 0]);
+    assert_eq!(
+        matching_lines(&search_regex("x*", true), "a\n\nb"),
+        [1, 2, 3]
+    );
+    assert_eq!(
+        matching_lines(&search_regex("x*", true), ""),
+        [] as [u32; 0]
+    );
     assert_eq!(
         matching_lines(&search_regex(&escape("a\rb"), true), "a\rb\nab\r\n"),
         [1]
@@ -121,12 +146,28 @@ fn reference_search_patterns() {
         (".*", "", "\n"),
         (r"pri\x63e", "price", "pri\\x63e"),
         (r"pri\u{63}e", "price", "prie"),
-        ("(?x) round _to _cents", "round_to_cents", "round _to _cents"),
+        (
+            "(?x) round _to _cents",
+            "round_to_cents",
+            "round _to _cents",
+        ),
         (r"[[:alpha:]]+_to_cents", "round_to_cents", "1_to_cents"),
-        (r"\b{start}round_to_cents\b{end}", "x round_to_cents y", "xround_to_cents"),
+        (
+            r"\b{start}round_to_cents\b{end}",
+            "x round_to_cents y",
+            "xround_to_cents",
+        ),
         (r"(?i)ROUND_TO_CENTS", "round_to_cents", "round to cents"),
-        (r"(?:round|square)_to_(?P<unit>cents)", "square_to_cents", "cube_to_cents"),
-        ("round_to_c(?-u:\\x65)nts", "round_to_cents", "round_to_c\\x65nts"),
+        (
+            r"(?:round|square)_to_(?P<unit>cents)",
+            "square_to_cents",
+            "cube_to_cents",
+        ),
+        (
+            "round_to_c(?-u:\\x65)nts",
+            "round_to_cents",
+            "round_to_c\\x65nts",
+        ),
         ("\u{212A}ELVIN", "kelvin", "elvin"),
     ];
     for (pattern, yes, no) in cases {
@@ -150,15 +191,26 @@ fn reference_schema_patterns() {
             &["org", "team/core", "agent/a-1"],
             &["orgs", "team/", "team/-a", "Team/core", "org\n"],
         ),
-        ("^[0-9a-f]{8}$", &["0123abcd"], &["0123abc", "0123abcde", "0123ABCD"]),
+        (
+            "^[0-9a-f]{8}$",
+            &["0123abcd"],
+            &["0123abc", "0123abcde", "0123ABCD"],
+        ),
         ("^[0-9a-f]{12}$", &["0123456789ab"], &["0123456789a"]),
         (r"\.md$", &["a.md", "x/y.md"], &["a.md ", "amd", "a.md\n"]),
         (
             "^sha256:[0-9a-f]{64}$",
             &["sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"],
-            &["sha256:0123", "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg"],
+            &[
+                "sha256:0123",
+                "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg",
+            ],
         ),
-        ("^[a-z][a-z0-9_-]*$", &["decision", "a_b-1"], &["1a", "A", ""]),
+        (
+            "^[a-z][a-z0-9_-]*$",
+            &["decision", "a_b-1"],
+            &["1a", "A", ""],
+        ),
         (
             r"^(m[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}|p\.[0-9]+)$",
             &["m4", "2026-11-28", "p.12"],
@@ -175,7 +227,11 @@ fn reference_schema_patterns() {
             &["anthropic/claude-fable-5-2", "a/B:1"],
             &["a", "/b", "A/b"],
         ),
-        ("^code://", &["code://github.com/x"], &["xcode://", " code://"]),
+        (
+            "^code://",
+            &["code://github.com/x"],
+            &["xcode://", " code://"],
+        ),
     ];
     for (pattern, yes, no) in cases {
         let regex = match Regex::new(pattern) {
@@ -189,7 +245,10 @@ fn reference_schema_patterns() {
             assert!(!regex.is_match(text), "{pattern} on {text:?}");
         }
     }
-    assert!(Regex::new("(").is_err(), "a schema pattern that does not compile");
+    assert!(
+        Regex::new("(").is_err(),
+        "a schema pattern that does not compile"
+    );
 }
 
 /// tests/audit_p1_10b.rs, `malformed_and_extreme_regexes_are_refused_or_answered_quickly`:
@@ -305,7 +364,10 @@ fn limits_are_errors() {
     match Regex::new(&long) {
         Ok(_) => panic!("a pattern over the limit compiled"),
         Err(e) => {
-            assert_eq!(*e.kind(), ErrorKind::PatternTooLong(crate::DEFAULT_PATTERN_LIMIT));
+            assert_eq!(
+                *e.kind(),
+                ErrorKind::PatternTooLong(crate::DEFAULT_PATTERN_LIMIT)
+            );
             assert!(e.to_string().len() < 100, "the pattern is not repeated");
         }
     }
@@ -328,7 +390,10 @@ fn limits_are_errors() {
     assert!(RegexBuilder::new("((a))").nest_limit(1).build().is_err());
     assert!(RegexBuilder::new("(a)").nest_limit(1).build().is_ok());
     assert!(RegexBuilder::new("a").nest_limit(0).build().is_ok());
-    assert!(RegexBuilder::new("ab").nest_limit(0).build().is_err(), "a concatenation nests");
+    assert!(
+        RegexBuilder::new("ab").nest_limit(0).build().is_err(),
+        "a concatenation nests"
+    );
 
     // Repetition counts and the size of the program.
     for pattern in [
@@ -345,7 +410,10 @@ fn limits_are_errors() {
         match Regex::new(pattern) {
             Ok(_) => panic!("{pattern} compiled"),
             Err(e) => {
-                assert_eq!(*e.kind(), ErrorKind::ProgramTooBig(crate::DEFAULT_PROGRAM_LIMIT));
+                assert_eq!(
+                    *e.kind(),
+                    ErrorKind::ProgramTooBig(crate::DEFAULT_PROGRAM_LIMIT)
+                );
                 assert_eq!(
                     e.to_string(),
                     "Compiled regex exceeds size limit of 20000 instructions."
@@ -357,18 +425,28 @@ fn limits_are_errors() {
     assert!(Regex::new("a{4294967296}").is_err(), "a count over 32 bits");
     assert!(RegexBuilder::new("abc").program_limit(3).build().is_err());
     assert!(RegexBuilder::new("abc").program_limit(4).build().is_ok());
-    let big = RegexBuilder::new("a{100000}").program_limit(200_000).build();
+    let big = RegexBuilder::new("a{100000}")
+        .program_limit(200_000)
+        .build();
     assert!(big.is_ok(), "the limit can be raised");
 
     // Repeating nothing costs nothing, however often.
-    for pattern in ["(){1000}{1000}{1000}{1000}", "(?:){4294967295}", "(?:(?:)*)+{9999}", "(?i){3}x"] {
+    for pattern in [
+        "(){1000}{1000}{1000}{1000}",
+        "(?:){4294967295}",
+        "(?:(?:)*)+{9999}",
+        "(?i){3}x",
+    ] {
         let started = Instant::now();
         if let Ok(regex) = Regex::new(pattern) {
             assert!(regex.program_len() < 10, "{pattern}");
         }
         assert!(started.elapsed() < Duration::from_secs(2), "{pattern}");
     }
-    assert_eq!(spans(&Regex::new("(){1000}{1000}").unwrap(), "ab"), [(0, 0), (1, 1), (2, 2)]);
+    assert_eq!(
+        spans(&Regex::new("(){1000}{1000}").unwrap(), "ab"),
+        [(0, 0), (1, 1), (2, 2)]
+    );
 }
 
 /// The server's own bound is 4,096 bytes. Whatever fits in the engine's bound and is
@@ -376,7 +454,10 @@ fn limits_are_errors() {
 #[test]
 fn hostile_patterns_do_not_panic() {
     let started = Instant::now();
-    for piece in ["(a|", "[", "\\", "a{", "(", "(?:", "[^", "(?i", "\\p{", "a|", "[a&&", "(?x: #", "*", "\\b{", "[[:", "(?P<a"] {
+    for piece in [
+        "(a|", "[", "\\", "a{", "(", "(?:", "[^", "(?i", "\\p{", "a|", "[a&&", "(?x: #", "*",
+        "\\b{", "[[:", "(?P<a",
+    ] {
         for count in [1usize, 2, 250, 251, 5000, 12_000] {
             let pattern = piece.repeat(count);
             if pattern.len() > crate::DEFAULT_PATTERN_LIMIT {
@@ -391,8 +472,15 @@ fn hostile_patterns_do_not_panic() {
     assert!(Regex::new(&nested).is_err());
     let alternatives = "a|".repeat(30_000);
     assert!(crate::parse(&alternatives).is_ok(), "wide is not deep");
-    assert!(Regex::new(&alternatives).is_err(), "and too large a program");
-    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+    assert!(
+        Regex::new(&alternatives).is_err(),
+        "and too large a program"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 /// Noise: strings of the characters that mean something in the syntax. None may
@@ -402,7 +490,18 @@ fn noise_does_not_panic() {
     let alphabet: Vec<char> = r"aabbc(|)[]{}*+?\.^$-,:<>!=#&~ 0123PpxiUusmRdwSbBAzté"
         .chars()
         .collect();
-    let lines = ["", "a", "ab c", "a.b", "aab bc", "é", "tab\tc", "a-b,c", "<a>", "a{2}\n[b]"];
+    let lines = [
+        "",
+        "a",
+        "ab c",
+        "a.b",
+        "aab bc",
+        "é",
+        "tab\tc",
+        "a-b,c",
+        "<a>",
+        "a{2}\n[b]",
+    ];
     let mut rng = Rng(0xDEAD_BEEF_0BAD_F00D);
     let mut compiled = 0usize;
     let mut scratch = Scratch::new();
@@ -415,14 +514,21 @@ fn noise_does_not_panic() {
         let regex = match build(&pattern, flags) {
             Ok(regex) => regex,
             Err(e) => {
-                assert!(e.to_string().starts_with("regex parse error:"), "{pattern:?}: {e}");
+                assert!(
+                    e.to_string().starts_with("regex parse error:"),
+                    "{pattern:?}: {e}"
+                );
                 continue;
             }
         };
         compiled += 1;
         for line in lines {
             let found = regex.find(line);
-            assert_eq!(found.is_some(), regex.is_match_with(&mut scratch, line), "{pattern:?}");
+            assert_eq!(
+                found.is_some(),
+                regex.is_match_with(&mut scratch, line),
+                "{pattern:?}"
+            );
             if let Some(m) = found {
                 assert!(m.start() <= m.end() && m.end() <= line.len());
                 assert!(line.is_char_boundary(m.start()) && line.is_char_boundary(m.end()));
@@ -445,15 +551,33 @@ fn find_at_keeps_the_text_before_the_start_in_view() {
     let word = Regex::new(r"\bprice\b").unwrap();
     assert_eq!(word.find_at(text, 0).map(|m| m.start()), Some(0));
     assert_eq!(word.find_at(text, 1).map(|m| m.start()), Some(14));
-    assert_eq!(word.find_at(text, 8).map(|m| m.start()), Some(14), "not the one inside reprice");
+    assert_eq!(
+        word.find_at(text, 8).map(|m| m.start()),
+        Some(14),
+        "not the one inside reprice"
+    );
     assert_eq!(word.find_at(text, 15), None);
     assert_eq!(word.find_at(text, text.len()), None);
-    assert_eq!(word.find_at(text, text.len() + 1), None, "past the end is no match, not a panic");
+    assert_eq!(
+        word.find_at(text, text.len() + 1),
+        None,
+        "past the end is no match, not a panic"
+    );
     assert_eq!(word.find_at(text, usize::MAX), None);
 
     let start = Regex::new("^price").unwrap();
-    assert_eq!(start.find_at(text, 14), None, "^ is the start of the text, not of the search");
-    assert_eq!(Regex::new(r"\Aprice").unwrap().find_at(text, 0).map(|m| m.end()), Some(5));
+    assert_eq!(
+        start.find_at(text, 14),
+        None,
+        "^ is the start of the text, not of the search"
+    );
+    assert_eq!(
+        Regex::new(r"\Aprice")
+            .unwrap()
+            .find_at(text, 0)
+            .map(|m| m.end()),
+        Some(5)
+    );
     let line_start = search_regex("^b", true);
     assert_eq!(line_start.find_at("a\nb", 2).map(|m| m.start()), Some(2));
     assert_eq!(line_start.find_at("ab", 1), None);
@@ -462,9 +586,15 @@ fn find_at_keeps_the_text_before_the_start_in_view() {
     let any = Regex::new(".").unwrap();
     let text = "é語";
     assert_eq!(any.find_at(text, 1), None);
-    assert_eq!(any.find_at(text, 2).map(|m| (m.start(), m.end())), Some((2, 5)));
+    assert_eq!(
+        any.find_at(text, 2).map(|m| (m.start(), m.end())),
+        Some((2, 5))
+    );
     assert_eq!(any.find_at(text, 3), None);
-    assert_eq!(Regex::new("").unwrap().find_at(text, 5).map(|m| m.start()), Some(5));
+    assert_eq!(
+        Regex::new("").unwrap().find_at(text, 5).map(|m| m.start()),
+        Some(5)
+    );
 }
 
 #[test]
@@ -472,9 +602,18 @@ fn find_iter_and_empty_matches() {
     let star = Regex::new("a*").unwrap();
     assert_eq!(spans(&star, "baaa"), [(0, 0), (1, 4)]);
     assert_eq!(spans(&star, ""), [(0, 0)]);
-    assert_eq!(spans(&Regex::new("").unwrap(), "aé"), [(0, 0), (1, 1), (3, 3)]);
-    assert_eq!(spans(&Regex::new(r"\b").unwrap(), "ab cd"), [(0, 0), (2, 2), (3, 3), (5, 5)]);
-    assert_eq!(spans(&Regex::new("a|").unwrap(), "bab"), [(0, 0), (1, 2), (3, 3)]);
+    assert_eq!(
+        spans(&Regex::new("").unwrap(), "aé"),
+        [(0, 0), (1, 1), (3, 3)]
+    );
+    assert_eq!(
+        spans(&Regex::new(r"\b").unwrap(), "ab cd"),
+        [(0, 0), (2, 2), (3, 3), (5, 5)]
+    );
+    assert_eq!(
+        spans(&Regex::new("a|").unwrap(), "bab"),
+        [(0, 0), (1, 2), (3, 3)]
+    );
     assert_eq!(spans(&Regex::new("$").unwrap(), "ab"), [(2, 2)]);
     let mut iter = Regex::new("x").unwrap();
     iter = iter.clone();
@@ -517,7 +656,10 @@ fn leftmost_first_not_leftmost_longest() {
 #[test]
 fn escape_quotes_exactly_the_meta_characters() {
     assert_eq!(escape(r"a.b*c"), r"a\.b\*c");
-    assert_eq!(escape(r"\.+*?()|[]{}^$#&-~"), r"\\\.\+\*\?\(\)\|\[\]\{\}\^\$\#\&\-\~");
+    assert_eq!(
+        escape(r"\.+*?()|[]{}^$#&-~"),
+        r"\\\.\+\*\?\(\)\|\[\]\{\}\^\$\#\&\-\~"
+    );
     assert_eq!(escape("plain text_1 é 語 \t\n"), "plain text_1 é 語 \t\n");
     // An escaped text matches itself and only itself, with any flags.
     let mut rng = Rng(42);
@@ -548,23 +690,95 @@ fn builder_flags() {
         set(&mut builder);
         builder.build().unwrap()
     };
-    assert!(build("price", |b| { b.case_insensitive(true); }).is_match("PRICE"));
-    assert!(!build("price", |b| { b.case_insensitive(false); }).is_match("PRICE"));
-    assert!(build("^b$", |b| { b.multi_line(true); }).is_match("a\nb\nc"));
+    assert!(
+        build("price", |b| {
+            b.case_insensitive(true);
+        })
+        .is_match("PRICE")
+    );
+    assert!(
+        !build("price", |b| {
+            b.case_insensitive(false);
+        })
+        .is_match("PRICE")
+    );
+    assert!(
+        build("^b$", |b| {
+            b.multi_line(true);
+        })
+        .is_match("a\nb\nc")
+    );
     assert!(!build("^b$", |_| {}).is_match("a\nb\nc"));
-    assert!(build("a.b", |b| { b.dot_matches_new_line(true); }).is_match("a\nb"));
+    assert!(
+        build("a.b", |b| {
+            b.dot_matches_new_line(true);
+        })
+        .is_match("a\nb")
+    );
     assert!(!build("a.b", |_| {}).is_match("a\nb"));
-    assert_eq!(spans(&build("a+", |b| { b.swap_greed(true); }), "aa"), [(0, 1), (1, 2)]);
-    assert!(build("a b # c", |b| { b.ignore_whitespace(true); }).is_match("ab"));
-    assert!(build(r"\w", |b| { b.unicode(false); }).is_match("a"));
-    assert!(!build(r"\w", |b| { b.unicode(false); }).is_match("é"));
+    assert_eq!(
+        spans(
+            &build("a+", |b| {
+                b.swap_greed(true);
+            }),
+            "aa"
+        ),
+        [(0, 1), (1, 2)]
+    );
+    assert!(
+        build("a b # c", |b| {
+            b.ignore_whitespace(true);
+        })
+        .is_match("ab")
+    );
+    assert!(
+        build(r"\w", |b| {
+            b.unicode(false);
+        })
+        .is_match("a")
+    );
+    assert!(
+        !build(r"\w", |b| {
+            b.unicode(false);
+        })
+        .is_match("é")
+    );
     assert!(build(r"\w", |_| {}).is_match("é"));
-    assert!(RegexBuilder::new(".").unicode(false).build().is_err(), "could match half a character");
-    assert_eq!(spans(&build("^a$", |b| { b.multi_line(true).crlf(true); }), "a\r\na\ra"), [(0, 1), (3, 4), (5, 6)]);
-    assert_eq!(spans(&build("^a$", |b| { b.multi_line(true); }), "a\r\na\na"), [(3, 4), (5, 6)]);
+    assert!(
+        RegexBuilder::new(".").unicode(false).build().is_err(),
+        "could match half a character"
+    );
+    assert_eq!(
+        spans(
+            &build("^a$", |b| {
+                b.multi_line(true).crlf(true);
+            }),
+            "a\r\na\ra"
+        ),
+        [(0, 1), (3, 4), (5, 6)]
+    );
+    assert_eq!(
+        spans(
+            &build("^a$", |b| {
+                b.multi_line(true);
+            }),
+            "a\r\na\na"
+        ),
+        [(3, 4), (5, 6)]
+    );
     // An inline flag overrides the builder.
-    assert!(!build("(?-i)price", |b| { b.case_insensitive(true); }).is_match("PRICE"));
-    assert!(!build("(?-m)^b", |b| { b.multi_line(true); }).is_match("a\nb"));
+    assert!(
+        !build("(?-i)price", |b| {
+            b.case_insensitive(true);
+        })
+        .is_match("PRICE")
+    );
+    assert!(
+        !build("(?-m)^b", |b| {
+            b.multi_line(true);
+        })
+        .is_match("a\nb")
+    );
     let regex = Regex::new("a|b").unwrap();
     assert_eq!(regex.as_str(), "a|b");
     assert!(format!("{regex:?}").contains("a|b"));
@@ -580,7 +794,9 @@ fn scratch_is_reusable_across_patterns_and_texts() {
         assert!(!large.is_match_with(&mut scratch, "abcabdabc"));
         assert!(large.is_match_with(&mut scratch, "abcabdz"));
         assert_eq!(
-            large.find_at_with(&mut scratch, "..abcabdz", 1).map(|m| (m.start(), m.end())),
+            large
+                .find_at_with(&mut scratch, "..abcabdz", 1)
+                .map(|m| (m.start(), m.end())),
             Some((2, 9))
         );
         assert!(!small.is_match_with(&mut scratch, ""));
@@ -591,14 +807,30 @@ fn scratch_is_reusable_across_patterns_and_texts() {
 fn a_search_skips_to_where_a_match_can_start() {
     // The same answers with and without a known first character.
     let text = "x".repeat(5000) + "né語 needle" + &"y".repeat(100);
-    for pattern in ["needle", "(?i)NEEDLE", "語 n", "é語", r"\bneedle", "[n語]e", "(?i)É語", "n?eedle", "^x+n"] {
+    for pattern in [
+        "needle",
+        "(?i)NEEDLE",
+        "語 n",
+        "é語",
+        r"\bneedle",
+        "[n語]e",
+        "(?i)É語",
+        "n?eedle",
+        "^x+n",
+    ] {
         let regex = Regex::new(pattern).unwrap();
         let found = regex.find(&text).map(|m| m.as_str().to_lowercase());
         assert!(found.is_some(), "{pattern}");
         assert!(regex.is_match(&text));
     }
-    assert_eq!(Regex::new("needle").unwrap().find(&text).map(|m| m.start()), Some(5007));
+    assert_eq!(
+        Regex::new("needle").unwrap().find(&text).map(|m| m.start()),
+        Some(5007)
+    );
     assert_eq!(Regex::new("zzz").unwrap().find(&text), None);
     assert_eq!(Regex::new("^needle").unwrap().find(&text), None);
-    assert_eq!(Regex::new(r"\Ax").unwrap().find(&text).map(|m| m.start()), Some(0));
+    assert_eq!(
+        Regex::new(r"\Ax").unwrap().find(&text).map(|m| m.start()),
+        Some(0)
+    );
 }

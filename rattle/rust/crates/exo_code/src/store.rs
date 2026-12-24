@@ -64,13 +64,19 @@ impl CacheDir {
     pub fn disk_usage(&self) -> (u64, u64) {
         let mut files: u64 = 0;
         let mut bytes: u64 = 0;
-        let Ok(fans) = fs::read_dir(&self.dir) else { return (0, 0) };
+        let Ok(fans) = fs::read_dir(&self.dir) else {
+            return (0, 0);
+        };
         for fan in fans {
             let Ok(fan) = fan else { continue };
-            let Ok(records) = fs::read_dir(fan.path()) else { continue };
+            let Ok(records) = fs::read_dir(fan.path()) else {
+                continue;
+            };
             for record in records {
                 let Ok(record) = record else { continue };
-                let Ok(meta) = record.metadata() else { continue };
+                let Ok(meta) = record.metadata() else {
+                    continue;
+                };
                 if meta.is_file() {
                     files += 1;
                     bytes += meta.len();
@@ -131,7 +137,9 @@ impl RecordCache for CacheDir {
     }
 
     fn save(&mut self, oid: &Oid, record: &Record) {
-        let Some((dir, file)) = self.place(oid) else { return };
+        let Some((dir, file)) = self.place(oid) else {
+            return;
+        };
         let bytes = encode_record(&oid.to_hex(), record);
         let mut temporary = file.clone().into_os_string();
         temporary.push(".tmp");

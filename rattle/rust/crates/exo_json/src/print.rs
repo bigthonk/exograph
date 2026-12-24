@@ -54,14 +54,22 @@ impl<'a> Frame<'a> {
                 let value = all.get(*done)?;
                 let first = *done == 0;
                 *done += 1;
-                Some(Step { first, key: None, value })
+                Some(Step {
+                    first,
+                    key: None,
+                    value,
+                })
             }
             Frame::Object(entries, done) => {
                 let all: &'a [(String, Value)] = entries;
                 let (key, value) = all.get(*done)?;
                 let first = *done == 0;
                 *done += 1;
-                Some(Step { first, key: Some(key.as_str()), value })
+                Some(Step {
+                    first,
+                    key: Some(key.as_str()),
+                    value,
+                })
             }
         }
     }
@@ -258,7 +266,11 @@ fn even_neighbour(value: f64, digits: &str, exponent: i64) -> Option<String> {
         return None;
     }
     let reads_back = format!("{}e{}", text, scale).parse::<f64>().ok()?;
-    if reads_back == value.abs() { Some(text) } else { None }
+    if reads_back == value.abs() {
+        Some(text)
+    } else {
+        None
+    }
 }
 
 /// Whether |`value`| is exactly `odd` × 10^`scale` / 2, for an odd `odd`.
@@ -267,7 +279,11 @@ fn is_half(value: f64, odd: u64, scale: i64) -> bool {
     let bits = value.to_bits();
     let fraction = bits & ((1u64 << 52) - 1);
     let biased = ((bits >> 52) & 0x7FF) as i64;
-    let (mantissa, power) = if biased == 0 { (fraction, -1074) } else { (fraction | (1u64 << 52), biased - 1075) };
+    let (mantissa, power) = if biased == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | (1u64 << 52), biased - 1075)
+    };
     if mantissa == 0 {
         return false;
     }
@@ -278,7 +294,11 @@ fn is_half(value: f64, odd: u64, scale: i64) -> bool {
     if power + i64::from(zeros) + 1 != scale {
         return false;
     }
-    let (mut small, large) = if scale >= 0 { (odd, odd_mantissa) } else { (odd_mantissa, odd) };
+    let (mut small, large) = if scale >= 0 {
+        (odd, odd_mantissa)
+    } else {
+        (odd_mantissa, odd)
+    };
     let mut fives = scale.unsigned_abs();
     while fives > 0 {
         small = match small.checked_mul(5) {

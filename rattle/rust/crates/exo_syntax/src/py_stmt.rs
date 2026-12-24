@@ -8,7 +8,7 @@
 use crate::model::{RefKind, SymKind};
 use crate::out::{Decl, Handler, MAX_NAME_BYTES};
 use crate::py_lex::Kind;
-use crate::py_scan::{is_keyword, Py};
+use crate::py_scan::{Py, is_keyword};
 use crate::route::{http_method, is_client_call, is_grpc_method, normalize_route};
 use crate::text::{at, push_bytes, push_compact, string_literal};
 
@@ -61,11 +61,7 @@ impl<'o, 'a> Py<'o, 'a> {
         }
         let annotated = colon < eq;
         let target_end = if annotated { colon } else { eq };
-        if target_end == from + 1
-            && target_end < to
-            && self.is_ident(from)
-            && !self.out.in_func()
-        {
+        if target_end == from + 1 && target_end < to && self.is_ident(from) && !self.out.in_func() {
             let name = self.text(from);
             let kind = if self.out.in_type() {
                 SymKind::Field
@@ -430,8 +426,12 @@ impl<'o, 'a> Py<'o, 'a> {
             if last < to {
                 let mut name = String::new();
                 push_compact(&mut name, self.out.text(self.start(p), self.end(last)));
-                self.out
-                    .add_ref(RefKind::Type, name.as_bytes(), self.start(p), self.end(last));
+                self.out.add_ref(
+                    RefKind::Type,
+                    name.as_bytes(),
+                    self.start(p),
+                    self.end(last),
+                );
                 p = last + 1;
                 continue;
             }
@@ -522,7 +522,8 @@ impl<'o, 'a> Py<'o, 'a> {
         );
         let start = self.start(open + 1);
         if let Some(method) = http_method(verb) {
-            self.out.add_route(path.as_bytes(), Some(method), start, Handler::Next);
+            self.out
+                .add_route(path.as_bytes(), Some(method), start, Handler::Next);
             return;
         }
         // `methods=[...]`; Flask's default is GET.
@@ -531,7 +532,11 @@ impl<'o, 'a> Py<'o, 'a> {
         let mut p = open + 1;
         while p < close {
             let end = self.argument_end(p, close);
-            if end > p + 2 && self.is_name(p) && self.text(p) == b"methods" && self.is_op(p + 1, b"=") {
+            if end > p + 2
+                && self.is_name(p)
+                && self.text(p) == b"methods"
+                && self.is_op(p + 1, b"=")
+            {
                 self.methods_in(p + 2, end, &mut methods);
             }
             p = end + 1;
@@ -540,7 +545,8 @@ impl<'o, 'a> Py<'o, 'a> {
             methods.push("GET");
         }
         for method in methods {
-            self.out.add_route(path.as_bytes(), Some(method), start, Handler::Next);
+            self.out
+                .add_route(path.as_bytes(), Some(method), start, Handler::Next);
         }
     }
 
@@ -548,7 +554,11 @@ impl<'o, 'a> Py<'o, 'a> {
     fn argument_end(&self, p: usize, close: usize) -> usize {
         let mut q = p;
         while q < close && !self.is_op(q, b",") {
-            q = if self.kind(q) == Some(Kind::Open) { self.close_of(q, close) + 1 } else { q + 1 };
+            q = if self.kind(q) == Some(Kind::Open) {
+                self.close_of(q, close) + 1
+            } else {
+                q + 1
+            };
         }
         if q > close { close } else { q }
     }

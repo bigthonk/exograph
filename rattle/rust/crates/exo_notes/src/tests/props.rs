@@ -30,7 +30,11 @@ fn the_index_is_the_same_for_any_order_of_its_input() {
                 // file order, so they stay.
                 shuffle(&mut rng, &mut input.log.entries);
             }
-            assert_eq!(encode(&build(&config, &other).unwrap()), bytes, "seed {seed}");
+            assert_eq!(
+                encode(&build(&config, &other).unwrap()),
+                bytes,
+                "seed {seed}"
+            );
         }
         // And twice from the same input.
         assert_eq!(encode(&build(&config, &inputs).unwrap()), bytes);
@@ -45,7 +49,10 @@ fn an_index_updated_note_by_note_is_the_index_built_anew() {
         let other = generated(&config, seed + 1000);
         let mut world = World::new(&config);
         load(&mut world, &inputs).unwrap();
-        assert_eq!(encode(&world.index().unwrap()), encode(&build(&config, &inputs).unwrap()));
+        assert_eq!(
+            encode(&world.index().unwrap()),
+            encode(&build(&config, &inputs).unwrap())
+        );
         let mut rng = Rng(seed * 31 + 5);
         for step in 0..40 {
             let v = rng.below(inputs.len());
@@ -56,7 +63,9 @@ fn an_index_updated_note_by_note_is_the_index_built_anew() {
                     let n = rng.below(inputs[v].notes.len());
                     let mut bytes = inputs[v].notes[n].1.clone();
                     bytes.extend_from_slice(format!("- [fact] added at step {step} #stated (by:alex 2026-12-01) (unsourced - owner fiat, test)\n").as_bytes());
-                    world.set_note(&vault, &inputs[v].notes[n].0, bytes.clone()).unwrap();
+                    world
+                        .set_note(&vault, &inputs[v].notes[n].0, bytes.clone())
+                        .unwrap();
                     inputs[v].notes[n].1 = bytes;
                 }
                 1 => {
@@ -65,7 +74,9 @@ fn an_index_updated_note_by_note_is_the_index_built_anew() {
                     let n = rng.below(inputs[v].notes.len());
                     let from = &other[rng.below(other.len())];
                     let bytes = from.notes[rng.below(from.notes.len())].1.clone();
-                    world.set_note(&vault, &inputs[v].notes[n].0, bytes.clone()).unwrap();
+                    world
+                        .set_note(&vault, &inputs[v].notes[n].0, bytes.clone())
+                        .unwrap();
                     inputs[v].notes[n].1 = bytes;
                 }
                 2 => {
@@ -92,18 +103,26 @@ fn an_index_updated_note_by_note_is_the_index_built_anew() {
                     // A note over the size limit is listed, not indexed.
                     let n = rng.below(inputs[v].notes.len());
                     let big = vec![b'x'; crate::build::MAX_NOTE_BYTES as usize + 1];
-                    world.set_note(&vault, &inputs[v].notes[n].0, big.clone()).unwrap();
+                    world
+                        .set_note(&vault, &inputs[v].notes[n].0, big.clone())
+                        .unwrap();
                     inputs[v].notes[n].1 = big;
                 }
             }
             let updated = encode(&world.index().unwrap());
             let rebuilt = encode(&build(&config, &inputs).unwrap());
-            assert!(updated == rebuilt, "seed {seed} step {step}: the updated index is not the rebuilt one");
+            assert!(
+                updated == rebuilt,
+                "seed {seed} step {step}: the updated index is not the rebuilt one"
+            );
         }
         // A vault that goes is gone.
         let gone = inputs.remove(0);
         world.remove_vault(&gone.vault);
-        assert_eq!(encode(&world.index().unwrap()), encode(&build(&config, &inputs).unwrap()));
+        assert_eq!(
+            encode(&world.index().unwrap()),
+            encode(&build(&config, &inputs).unwrap())
+        );
     }
 }
 
@@ -115,7 +134,9 @@ fn the_fixture_updated_is_the_fixture_rebuilt() {
     let path = "decisions/retry-policy.md";
     let old = world.note_bytes("person/alex", path).unwrap().to_vec();
     let mut new = old.clone();
-    new.extend_from_slice(b"- [fact] one more #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)\n");
+    new.extend_from_slice(
+        b"- [fact] one more #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)\n",
+    );
     world.set_note("person/alex", path, new).unwrap();
     let changed = encode(&world.index().unwrap());
     assert_ne!(changed, before);
@@ -132,10 +153,23 @@ fn build_refuses_what_is_not_a_vault_or_a_path() {
     assert!(world.add_vault("nope").is_err());
     assert!(world.set_note("org", "", Vec::new()).is_err());
     assert!(world.set_note("org", "a\0b.md", Vec::new()).is_err());
-    let twice = vec![VaultInput { vault: "org".to_string(), ..VaultInput::default() }, VaultInput { vault: "org".to_string(), ..VaultInput::default() }];
+    let twice = vec![
+        VaultInput {
+            vault: "org".to_string(),
+            ..VaultInput::default()
+        },
+        VaultInput {
+            vault: "org".to_string(),
+            ..VaultInput::default()
+        },
+    ];
     assert!(build(&config, &twice).is_err());
     let note = ("a.md".to_string(), b"# A\n".to_vec());
-    let twice = vec![VaultInput { vault: "org".to_string(), notes: vec![note.clone(), note], ..VaultInput::default() }];
+    let twice = vec![VaultInput {
+        vault: "org".to_string(),
+        notes: vec![note.clone(), note],
+        ..VaultInput::default()
+    }];
     assert!(build(&config, &twice).is_err());
     // An empty world is an index.
     let empty = World::new(&config).index().unwrap();
@@ -310,10 +344,18 @@ fn an_author_that_shares_an_id_with_a_record_is_kept_beside_it() {
     input.log.records.insert(record.id.clone(), record.clone());
     let index = build(&config, std::slice::from_ref(&input)).unwrap();
     let t = index.tables();
-    let rows: Vec<(String, u8, String)> = t.authors.iter().map(|a| (a.id.clone(), a.shadow, a.actor.clone())).collect();
+    let rows: Vec<(String, u8, String)> = t
+        .authors
+        .iter()
+        .map(|a| (a.id.clone(), a.shadow, a.actor.clone()))
+        .collect();
     assert!(rows.contains(&(implicit.id.clone(), 0, "agent:claude-code".to_string())));
     assert!(rows.contains(&(implicit.id.clone(), 1, "agent:old-bot".to_string())));
-    assert!(t.obs.iter().all(|o| o.author_id == implicit.id && o.author_shadow == 1));
+    assert!(
+        t.obs
+            .iter()
+            .all(|o| o.author_id == implicit.id && o.author_shadow == 1)
+    );
     assert_eq!(decode(&encode(&index)).unwrap(), index);
     let docs: Vec<(&str, &str, &[u8])> = vec![("org", "notes/a.md", &input.notes[0].1)];
     let snapshot = Snapshot::bind(index, &docs, &config.repo_id_refs());
@@ -321,7 +363,11 @@ fn an_author_that_shares_an_id_with_a_record_is_kept_beside_it() {
     let reach = exo_access::reach(&config.org, &caller.chain).unwrap();
     let gate = Gate::new(&snapshot, &reach);
     let read = crate::read::read(&gate, None, "A", None, 10, true).unwrap();
-    assert_eq!(read.lines.unwrap()[0].author.actor, "agent:old-bot", "the line's own author");
+    assert_eq!(
+        read.lines.unwrap()[0].author.actor,
+        "agent:old-bot",
+        "the line's own author"
+    );
 }
 
 #[test]
@@ -329,10 +375,20 @@ fn a_note_over_the_limit_or_without_its_text_is_not_served() {
     use crate::gate::{Gate, Snapshot};
     let config = org_config();
     let mut world = World::new(&config);
-    world.set_note("org", "a.md", b"# A\n\n- [fact] small #stated (by:alex 2026-03-02) (unsourced - owner fiat, x)\n".to_vec()).unwrap();
+    world
+        .set_note(
+            "org",
+            "a.md",
+            b"# A\n\n- [fact] small #stated (by:alex 2026-03-02) (unsourced - owner fiat, x)\n"
+                .to_vec(),
+        )
+        .unwrap();
     world.set_oversize("org", "big/huge.md").unwrap();
     let index = world.index().unwrap();
-    assert_eq!(index.tables().oversize, [("org".to_string(), "big/huge.md".to_string())]);
+    assert_eq!(
+        index.tables().oversize,
+        [("org".to_string(), "big/huge.md".to_string())]
+    );
     assert_eq!(decode(&encode(&index)).unwrap(), index);
     let caller = exo_access::caller_from_flags(&config.org, "person:casey", None).unwrap();
     let reach = exo_access::reach(&config.org, &caller.chain).unwrap();
@@ -349,8 +405,19 @@ fn a_note_over_the_limit_or_without_its_text_is_not_served() {
         "the note \"big/huge\" in vault org is larger than 8 MiB, the most the server reads: it is not indexed or served (status counts it under vault.skipped.oversize)"
     );
     let err = crate::read::read(&gate, None, "a.md", None, 10, false).unwrap_err();
-    assert_eq!((err.code(), err.message()), ("not_found", "note \"a.md\" cannot be read"));
+    assert_eq!(
+        (err.code(), err.message()),
+        ("not_found", "note \"a.md\" cannot be read")
+    );
     // The rows are still served: they are the index's.
-    let page = crate::lines::observations(&gate, None, None, &crate::lines::LineFilter::default(), 0, 10).unwrap();
+    let page = crate::lines::observations(
+        &gate,
+        None,
+        None,
+        &crate::lines::LineFilter::default(),
+        0,
+        10,
+    )
+    .unwrap();
     assert_eq!(page.lines.len(), 1);
 }

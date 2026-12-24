@@ -214,7 +214,10 @@ fn cut_top_list(answer: &mut Value, cap: usize) -> bool {
         None => return false,
     };
     if let Some(Value::Array(items)) = fields.get_mut(&key) {
-        drop_tail(items, size.saturating_add(CUT_MARK_BYTES).saturating_sub(cap));
+        drop_tail(
+            items,
+            size.saturating_add(CUT_MARK_BYTES).saturating_sub(cap),
+        );
     }
     mark_cut(answer);
     true
@@ -265,7 +268,10 @@ fn cut_longest_list(answer: &mut Value, cap: usize) -> bool {
             };
         }
         if let Some(Value::Array(items)) = child(holder, last) {
-            drop_tail(items, size.saturating_add(2 * CUT_MARK_BYTES).saturating_sub(cap));
+            drop_tail(
+                items,
+                size.saturating_add(2 * CUT_MARK_BYTES).saturating_sub(cap),
+            );
         }
         mark_cut(holder);
     }
@@ -276,7 +282,12 @@ fn cut_longest_list(answer: &mut Value, cap: usize) -> bool {
 /// Walks `value` once and keeps in `best` the biggest list with more than one item,
 /// with the path to it. Returns the bytes of `value` as compact JSON, near enough to
 /// compare lists.
-fn longest_list(value: &Value, at: &mut Vec<Step>, best: &mut Option<(usize, Vec<Step>)>, depth: usize) -> usize {
+fn longest_list(
+    value: &Value,
+    at: &mut Vec<Step>,
+    best: &mut Option<(usize, Vec<Step>)>,
+    depth: usize,
+) -> usize {
     if depth >= MAX_DEPTH {
         return json_len(value);
     }
@@ -286,7 +297,10 @@ fn longest_list(value: &Value, at: &mut Vec<Step>, best: &mut Option<(usize, Vec
             for (key, item) in map.entries() {
                 at.push(Step::Key(key.clone()));
                 let inner = longest_list(item, at, best, depth + 1);
-                size = size.saturating_add(key.len()).saturating_add(3).saturating_add(inner);
+                size = size
+                    .saturating_add(key.len())
+                    .saturating_add(3)
+                    .saturating_add(inner);
                 at.pop();
             }
             size
@@ -389,5 +403,9 @@ fn shorten(value: &mut Value, keep: usize, wanted: bool, which: Strings, depth: 
 pub fn fit_or_size(answer: &mut Value) -> Result<(), usize> {
     fit_answer(answer, ANSWER_MAX_BYTES);
     let size = json_len(answer);
-    if size > ANSWER_MAX_BYTES { Err(size) } else { Ok(()) }
+    if size > ANSWER_MAX_BYTES {
+        Err(size)
+    } else {
+        Ok(())
+    }
 }

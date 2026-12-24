@@ -425,12 +425,19 @@ fn read_strings(ends: &[u8], bytes: &[u8]) -> Result<Strings> {
     if start != bytes.len() {
         return bad("bytes after the last string");
     }
-    Ok(Strings { bytes: bytes.to_vec(), ends })
+    Ok(Strings {
+        bytes: bytes.to_vec(),
+        ends,
+    })
 }
 
 fn opt_id(present: bool, id: u32, strings: usize) -> Result<Option<u32>> {
     if present {
-        if (id as usize) < strings { Ok(Some(id)) } else { bad("a string id out of range") }
+        if (id as usize) < strings {
+            Ok(Some(id))
+        } else {
+            bad("a string id out of range")
+        }
     } else if id == 0 {
         Ok(None)
     } else {
@@ -463,7 +470,9 @@ fn read_contribs(
         if (commit as usize) >= commits {
             return bad("a contrib row of a commit that does not exist");
         }
-        if crate::contrib::signal_from_code(signal).is_none() || (signal == note_signal) != from_notes {
+        if crate::contrib::signal_from_code(signal).is_none()
+            || (signal == note_signal) != from_notes
+        {
             return bad("a signal in the wrong place");
         }
         if !(1..=3).contains(&tier) || present > 15 {
@@ -478,7 +487,11 @@ fn read_contribs(
                 if last.commit > commit {
                     return bad("contrib rows out of order");
                 }
-                if last.commit == commit { last.ord.checked_add(1) } else { None }
+                if last.commit == commit {
+                    last.ord.checked_add(1)
+                } else {
+                    None
+                }
             }
             None => None,
         };
@@ -497,7 +510,17 @@ fn read_contribs(
         if ord != expected {
             return bad("contrib rows that do not count up");
         }
-        out.push(ContribRow { commit, ord, kind, name, email, tool, model, signal, tier });
+        out.push(ContribRow {
+            commit,
+            ord,
+            kind,
+            name,
+            email,
+            tool,
+            model,
+            signal,
+            tier,
+        });
     }
     Ok(out)
 }
@@ -601,7 +624,13 @@ pub fn decode(bytes: &[u8]) -> Result<Index> {
             return bad("parent offsets that run backwards or past the end");
         }
         parents_end = row.parents_end;
-        for id in [row.author_name, row.author_email, row.committer_name, row.committer_email, row.subject] {
+        for id in [
+            row.author_name,
+            row.author_email,
+            row.committer_name,
+            row.committer_email,
+            row.subject,
+        ] {
             if (id as usize) >= n_strings {
                 return bad("a string id out of range");
             }
@@ -619,7 +648,11 @@ pub fn decode(bytes: &[u8]) -> Result<Index> {
 
     // by_oid: every commit once, ids strictly ascending
     let by_oid = read_u32s(sections[4])?;
-    check_permutation("an id lookup that is not one entry per commit", &by_oid, n_commits)?;
+    check_permutation(
+        "an id lookup that is not one entry per commit",
+        &by_oid,
+        n_commits,
+    )?;
     for i in 1..by_oid.len() {
         if commits[by_oid[i - 1] as usize].oid >= commits[by_oid[i] as usize].oid {
             return bad("an id lookup out of order, or a commit stored twice");
@@ -706,12 +739,20 @@ pub fn decode(bytes: &[u8]) -> Result<Index> {
         }
         if let Some(last) = changes.last() {
             let in_order = last.commit < commit
-                || (last.commit == commit && index.strings.get(last.path) < index.strings.get(path));
+                || (last.commit == commit
+                    && index.strings.get(last.path) < index.strings.get(path));
             if !in_order {
                 return bad("change rows out of order");
             }
         }
-        changes.push(ChangeRow { commit, path, status, old, new, lines });
+        changes.push(ChangeRow {
+            commit,
+            path,
+            status,
+            old,
+            new,
+            lines,
+        });
     }
     index.changes = changes;
 
@@ -720,7 +761,11 @@ pub fn decode(bytes: &[u8]) -> Result<Index> {
     let mut reader = Reader::new(sections[7]);
     let mut symkeys: Vec<SymKey> = Vec::with_capacity(n_keys);
     for _ in 0..n_keys {
-        let key = SymKey { path: reader.u32()?, qname: reader.u32()?, kind: reader.u32()? };
+        let key = SymKey {
+            path: reader.u32()?,
+            qname: reader.u32()?,
+            kind: reader.u32()?,
+        };
         for id in [key.path, key.qname, key.kind] {
             if (id as usize) >= n_strings {
                 return bad("a string id out of range");
@@ -730,7 +775,11 @@ pub fn decode(bytes: &[u8]) -> Result<Index> {
     }
     index.symkeys = symkeys;
     let sorted = read_u32s(sections[8])?;
-    check_permutation("a symbol lookup that is not one entry per key", &sorted, n_keys)?;
+    check_permutation(
+        "a symbol lookup that is not one entry per key",
+        &sorted,
+        n_keys,
+    )?;
     for i in 1..sorted.len() {
         let a = &index.symkeys[sorted[i - 1] as usize];
         let b = &index.symkeys[sorted[i] as usize];
@@ -799,8 +848,13 @@ pub fn decode(bytes: &[u8]) -> Result<Index> {
     let head = reader.opt_oid(h, flags & 1 != 0)?;
     let skipped_notes = reader.opt_oid(h, flags & 2 != 0)?;
     let note_strings = read_strings(sections[13], sections[14])?;
-    let note_contribs =
-        read_contribs(sections[15], n_commits, note_strings.len(), true, &index.contribs)?;
+    let note_contribs = read_contribs(
+        sections[15],
+        n_commits,
+        note_strings.len(),
+        true,
+        &index.contribs,
+    )?;
     let n_attrs = rows(sections[16], 20)?;
     let mut reader = Reader::new(sections[16]);
     let mut attrs: Vec<AttrRow> = Vec::with_capacity(n_attrs);
@@ -843,6 +897,12 @@ pub fn decode(bytes: &[u8]) -> Result<Index> {
     if head.is_none() && (!note_contribs.is_empty() || !note_strings.is_empty()) {
         return bad("note rows without the notes commit they describe");
     }
-    index.notes = NoteRows { head, skipped: skipped_notes, strings: note_strings, contribs: note_contribs, attrs };
+    index.notes = NoteRows {
+        head,
+        skipped: skipped_notes,
+        strings: note_strings,
+        contribs: note_contribs,
+        attrs,
+    };
     Ok(index)
 }

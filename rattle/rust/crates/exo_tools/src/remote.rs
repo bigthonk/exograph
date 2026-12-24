@@ -175,7 +175,12 @@ pub fn encode(state: &RemoteState) -> String {
             Some(since) => since.to_string(),
             None => "-".to_string(),
         };
-        out.push_str(&format!("ref {} {since} {} {}\n", r.checked_at, r.remote.to_hex(), r.ref_name));
+        out.push_str(&format!(
+            "ref {} {since} {} {}\n",
+            r.checked_at,
+            r.remote.to_hex(),
+            r.ref_name
+        ));
     }
     out.push_str("end\n");
     out
@@ -453,7 +458,11 @@ pub trait Lister {
     /// The refs of the repository at `url` under `prefixes` (full ref names or their
     /// beginnings), and its `HEAD`. `Ok(None)` when this build cannot ask a remote at
     /// such a URL (a local path, ssh); `Err` with the message when asking failed.
-    fn list(&mut self, url: &str, prefixes: &[&str]) -> core::result::Result<Option<Listing>, String>;
+    fn list(
+        &mut self,
+        url: &str,
+        prefixes: &[&str],
+    ) -> core::result::Result<Option<Listing>, String>;
 
     /// What clones and fetches mirrors in a sync, when this lister can; `None` (the
     /// default) indexes the mirrors as they are on disk.
@@ -464,7 +473,11 @@ pub trait Lister {
 
 impl Lister for Fetcher {
     /// Ask through the same transport as the next fetch.
-    fn list(&mut self, url: &str, prefixes: &[&str]) -> core::result::Result<Option<Listing>, String> {
+    fn list(
+        &mut self,
+        url: &str,
+        prefixes: &[&str],
+    ) -> core::result::Result<Option<Listing>, String> {
         if let Some(git) = self.git {
             let listed = git
                 .list(url, prefixes, false, Some(&|| self.stopped()))
@@ -601,7 +614,13 @@ pub struct Polled {
 /// A repository is also behind when its mirror's tracked refs are not the indexed
 /// heads (another program fetched it), which is all that can be checked for a
 /// repository whose remote this build cannot ask.
-pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &[String], lister: &mut L) -> Polled {
+pub fn poll<L: Lister>(
+    root_dir: &Path,
+    config: &Config,
+    _lease: &Lease,
+    skip: &[String],
+    lister: &mut L,
+) -> Polled {
     let mut polled = Polled::default();
     for repo in &config.repos {
         if skip.contains(&repo.id) {
@@ -810,9 +829,15 @@ mod tests {
         let state = sample();
         let text = encode(&state);
         assert_eq!(decode(&text), Some(state.clone()));
-        assert_eq!(decode(&encode(&RemoteState::default())), Some(RemoteState::default()));
+        assert_eq!(
+            decode(&encode(&RemoteState::default())),
+            Some(RemoteState::default())
+        );
         // A file of a build that recorded no URL is read as before.
-        let unmarked = RemoteState { source: None, ..state.clone() };
+        let unmarked = RemoteState {
+            source: None,
+            ..state.clone()
+        };
         let plain = encode(&unmarked);
         assert!(!plain.contains("source"));
         assert_eq!(decode(&plain), Some(unmarked));
@@ -838,7 +863,10 @@ mod tests {
             "exo_tools remote 1\nsource\nend\n",
             &format!("exo_tools remote 1\nsource {}\nend\n", "A".repeat(64)),
             &format!("exo_tools remote 1\nsource {}\nend\n", "a".repeat(65)),
-            &format!("exo_tools remote 1\nsource {m}\nsource {m}\nend\n", m = "a".repeat(64)),
+            &format!(
+                "exo_tools remote 1\nsource {m}\nsource {m}\nend\n",
+                m = "a".repeat(64)
+            ),
             "exo_tools remote 1\nend\nmore\n",
         ] {
             assert_eq!(decode(bad), None, "{bad:?}");
@@ -873,27 +901,48 @@ mod tests {
             behind_since: None,
         };
         assert_eq!(lag_seconds(&head, Some(&stale), 100), Some(10));
-        assert_eq!(seconds_since(i64::MIN, i64::MAX), u64::try_from(i64::MAX).unwrap());
+        assert_eq!(
+            seconds_since(i64::MIN, i64::MAX),
+            u64::try_from(i64::MAX).unwrap()
+        );
     }
 
     #[test]
     fn a_failure_is_shown_on_one_line_without_the_root_and_cut_at_the_cap() {
         let roots = vec!["/srv/exograph/root".to_string(), "/data".to_string()];
-        assert_eq!(shown_message("git: HTTP 503: unavailable", &roots), "git: HTTP 503: unavailable");
         assert_eq!(
-            shown_message("read /srv/exograph/root/index/a: no; /data/mirrors/b too", &roots),
+            shown_message("git: HTTP 503: unavailable", &roots),
+            "git: HTTP 503: unavailable"
+        );
+        assert_eq!(
+            shown_message(
+                "read /srv/exograph/root/index/a: no; /data/mirrors/b too",
+                &roots
+            ),
             "read <root>/index/a: no; <root>/mirrors/b too"
         );
-        assert_eq!(shown_message("read /srv/exograph/root/index/a", &[]), "read /srv/exograph/root/index/a");
-        assert_eq!(shown_message("a\tb\rc\u{0}d\u{7f}e\u{85}f\u{2028}g\u{2029}h\ni", &[]), "a b c d e f g h i");
+        assert_eq!(
+            shown_message("read /srv/exograph/root/index/a", &[]),
+            "read /srv/exograph/root/index/a"
+        );
+        assert_eq!(
+            shown_message("a\tb\rc\u{0}d\u{7f}e\u{85}f\u{2028}g\u{2029}h\ni", &[]),
+            "a b c d e f g h i"
+        );
         assert_eq!(shown_message("", &roots), "");
         // The cap counts characters, and the root is taken out before it is applied.
         assert_eq!(SYNC_ERROR_MAX_CHARS, 500);
         assert_eq!(shown_message(&"x".repeat(500), &[]), "x".repeat(500));
         assert_eq!(shown_message(&"x".repeat(501), &[]), "x".repeat(500));
-        assert_eq!(shown_message(&"\u{1f600}".repeat(600), &[]), "\u{1f600}".repeat(500));
+        assert_eq!(
+            shown_message(&"\u{1f600}".repeat(600), &[]),
+            "\u{1f600}".repeat(500)
+        );
         let long = format!("{}/data", "y".repeat(494));
-        assert_eq!(shown_message(&long, &roots), format!("{}<root>", "y".repeat(494)));
+        assert_eq!(
+            shown_message(&long, &roots),
+            format!("{}<root>", "y".repeat(494))
+        );
 
         assert_eq!(
             exo_json::to_string(&sync_error(1_000, "git: refused in /data/x", &roots)),
@@ -902,7 +951,13 @@ mod tests {
         // A time no clock gives is still written, as `checked_at` is.
         for since in [i64::MIN, -1, 0, i64::MAX] {
             let shown = sync_error(since, "", &[]);
-            assert!(shown.get("since").and_then(exo_json::Value::as_str).is_some_and(|when| when.ends_with('Z')), "{since}");
+            assert!(
+                shown
+                    .get("since")
+                    .and_then(exo_json::Value::as_str)
+                    .is_some_and(|when| when.ends_with('Z')),
+                "{since}"
+            );
         }
     }
 
@@ -910,10 +965,16 @@ mod tests {
     fn a_check_keeps_the_time_the_remote_first_moved_ahead() {
         let mut state = RemoteState::default();
         state.saw("refs/heads/main", oid(2), oid(1), 100);
-        assert_eq!(state.find("refs/heads/main").unwrap().behind_since, Some(100));
+        assert_eq!(
+            state.find("refs/heads/main").unwrap().behind_since,
+            Some(100)
+        );
         state.saw("refs/heads/main", oid(3), oid(1), 150);
         let seen = state.find("refs/heads/main").unwrap();
-        assert_eq!((seen.remote, seen.checked_at, seen.behind_since), (oid(3), 150, Some(100)));
+        assert_eq!(
+            (seen.remote, seen.checked_at, seen.behind_since),
+            (oid(3), 150, Some(100))
+        );
         state.saw("refs/heads/main", oid(1), oid(1), 200);
         assert_eq!(state.find("refs/heads/main").unwrap().behind_since, None);
         assert_eq!(state.refs.len(), 1);
@@ -954,11 +1015,13 @@ mod tests {
 
     #[test]
     fn a_listing_peels_tags_and_names_the_default_branch() {
-        let r = |name: &str, oid: Option<&str>, symref: Option<&str>, peeled: Option<&str>| exo_smart::RemoteRef {
-            name: name.to_string(),
-            oid: oid.map(str::to_string),
-            symref_target: symref.map(str::to_string),
-            peeled: peeled.map(str::to_string),
+        let r = |name: &str, oid: Option<&str>, symref: Option<&str>, peeled: Option<&str>| {
+            exo_smart::RemoteRef {
+                name: name.to_string(),
+                oid: oid.map(str::to_string),
+                symref_target: symref.map(str::to_string),
+                peeled: peeled.map(str::to_string),
+            }
         };
         let one = "01".repeat(20);
         let two = "02".repeat(20);

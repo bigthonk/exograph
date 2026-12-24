@@ -10,23 +10,45 @@ fn the_words_of_serde_json() {
     for (text, words) in PARSE_ERRORS {
         // A whole value that is no message, then more text: the session layer's case.
         if *words == "unrecognized JSON-RPC message" {
-            assert!(matches!(crate::jsonrpc::decode(text), Err(crate::jsonrpc::DecodeError::ShapeThenMore)));
+            assert!(matches!(
+                crate::jsonrpc::decode(text),
+                Err(crate::jsonrpc::DecodeError::ShapeThenMore)
+            ));
             continue;
         }
-        assert_eq!(error_text(text).as_deref(), Some(*words), "{:?}", String::from_utf8_lossy(text));
+        assert_eq!(
+            error_text(text).as_deref(),
+            Some(*words),
+            "{:?}",
+            String::from_utf8_lossy(text)
+        );
         checked += 1;
     }
     assert!(checked > 60);
     let deep = "[".repeat(128);
-    assert_eq!(error_text(deep.as_bytes()).as_deref(), Some("recursion limit exceeded at line 1 column 128"));
+    assert_eq!(
+        error_text(deep.as_bytes()).as_deref(),
+        Some("recursion limit exceeded at line 1 column 128")
+    );
     let long = "1".repeat(400);
-    assert_eq!(error_text(long.as_bytes()).as_deref(), Some("number out of range at line 1 column 400"));
+    assert_eq!(
+        error_text(long.as_bytes()).as_deref(),
+        Some("number out of range at line 1 column 400")
+    );
 }
 
 #[test]
 fn good_json_has_no_words() {
     let deep = format!("{}{}", "[".repeat(127), "]".repeat(127));
-    for text in ["1", " null ", "[]", "{}", r#"{"a":[1,2,{"b":"\ud83d\ude00\n"}],"c":-0.5e+3}"#, "\"\"", &deep] {
+    for text in [
+        "1",
+        " null ",
+        "[]",
+        "{}",
+        r#"{"a":[1,2,{"b":"\ud83d\ude00\n"}],"c":-0.5e+3}"#,
+        "\"\"",
+        &deep,
+    ] {
         assert_eq!(error_text(text.as_bytes()), None, "{text}");
     }
 }
@@ -34,7 +56,11 @@ fn good_json_has_no_words() {
 /// It agrees with the parser on which bytes are JSON, for any bytes, and stops.
 #[test]
 fn it_refuses_what_the_parser_refuses() {
-    let seeds: &[&[u8]] = &[b"{\"a\":[1,2.5e3,\"x\\u00e9\",null,true],\"b\":{}}", b"[\"\\ud83d\\ude00\",-0,1e5]", b" [ ] "];
+    let seeds: &[&[u8]] = &[
+        b"{\"a\":[1,2.5e3,\"x\\u00e9\",null,true],\"b\":{}}",
+        b"[\"\\ud83d\\ude00\",-0,1e5]",
+        b" [ ] ",
+    ];
     let noise = b"{}[]\",:\\u0123456789eE+-.ntf \n\x00\xff";
     let mut state = 0x2545_f491_4f6c_dd1du64;
     let mut checked = 0;
@@ -62,7 +88,12 @@ fn it_refuses_what_the_parser_refuses() {
                 }
             }
             let parsed = exo_json::parse_bytes(&text).is_ok();
-            assert_eq!(error_text(&text).is_none(), parsed, "{:?}", String::from_utf8_lossy(&text));
+            assert_eq!(
+                error_text(&text).is_none(),
+                parsed,
+                "{:?}",
+                String::from_utf8_lossy(&text)
+            );
             checked += 1;
         }
     }

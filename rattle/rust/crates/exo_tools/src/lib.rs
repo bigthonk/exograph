@@ -27,32 +27,32 @@
 #![allow(clippy::too_many_arguments)]
 
 pub mod activity;
-pub mod graph;
-pub mod review;
-pub mod triage;
 pub mod call;
 pub mod commits;
 pub mod cursor;
 pub mod drift;
 pub mod err;
+pub mod graph;
 pub mod history;
 pub mod indexer;
 pub mod links;
 pub mod localtime;
-pub mod noteline;
 pub mod map;
 pub mod note_append;
+pub mod noteline;
 pub mod notes;
 pub mod out;
 pub mod read;
 pub mod readset;
 pub mod remote;
+pub mod review;
 pub mod search;
 pub mod status;
 pub mod store;
 pub mod support;
 pub mod symbol;
 pub mod sync;
+pub mod triage;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -295,7 +295,11 @@ impl Tools {
         root_dir: &Path,
         config: &Config,
     ) -> Option<ToolResult> {
-        let call = Call { tool: name, args, given };
+        let call = Call {
+            tool: name,
+            args,
+            given,
+        };
         let role = self.role();
         // A repository the config stopped listing is closed: its files may be deleted.
         self.views.keep_listed(config);
@@ -322,8 +326,9 @@ impl Tools {
             "graph" => return Some(graph::answer(&mut ctx, args)),
             "activity" => return Some(activity::answer(&mut ctx, args)),
             "review" => return Some(review::answer(&mut ctx, args)),
-            "review/draft" | "review/accept" | "review/correct" | "review/dismiss" =>
-                return Some(triage::answer(&mut ctx, name, args)),
+            "review/draft" | "review/accept" | "review/correct" | "review/dismiss" => {
+                return Some(triage::answer(&mut ctx, name, args));
+            }
             "status" => status::run(&mut ctx, &call),
             "read" => read::run(&mut ctx, &call),
             "symbol" => symbol::run(&mut ctx, &call),
@@ -367,7 +372,15 @@ impl exo_cli::ToolSet for Tools {
             None => None,
         };
         self.refused_config(session.config_error);
-        self.run(name, args, context.given, caller, client, session.root_dir, session.config)
+        self.run(
+            name,
+            args,
+            context.given,
+            caller,
+            client,
+            session.root_dir,
+            session.config,
+        )
     }
 
     fn session_id(&self) -> Option<&str> {
@@ -393,12 +406,23 @@ impl exo_cli::ToolSource for Source {
     }
 
     fn end_writes(&self, root_dir: &Path, config: &Config) {
-        commits::end_writes(root_dir, &config.write_config(), &self.root_state, commits::WRITE_GRACE, indexer::log_stderr);
+        commits::end_writes(
+            root_dir,
+            &config.write_config(),
+            &self.root_state,
+            commits::WRITE_GRACE,
+            indexer::log_stderr,
+        );
     }
 
     /// Starts committing hosted writes ([`commits::start`]).
     fn start_hosting(&self, root_dir: &Path, config: &Config) {
-        let started = Arc::new(commits::start(root_dir, config, self.vault_git, indexer::log_stderr));
+        let started = Arc::new(commits::start(
+            root_dir,
+            config,
+            self.vault_git,
+            indexer::log_stderr,
+        ));
         let earlier = self.hosting().replace(started);
         if let Some(earlier) = earlier {
             earlier.stop(commits::WRITE_GRACE);
@@ -417,7 +441,12 @@ impl exo_cli::ToolSource for Source {
     /// Takes the indexer lease when it is free and starts the indexer thread
     /// ([`indexer::start`]), which follows `follow` as the server's sessions do.
     fn start_serving(&self, root_dir: &Path, config: &Config, follow: &Arc<exo_cli::Follow>) {
-        let started = indexer::start_with(root_dir, config, sync::Fetcher::with_git(self.git), follow.clone());
+        let started = indexer::start_with(
+            root_dir,
+            config,
+            sync::Fetcher::with_git(self.git),
+            follow.clone(),
+        );
         if let Some(earlier) = self.replace(Some(started)) {
             earlier.stop(indexer::SHUTDOWN_GRACE);
         }
@@ -441,7 +470,10 @@ impl exo_cli::ToolSource for Source {
         fetch: bool,
         repo: Option<&str>,
     ) -> Option<core::result::Result<exo_cli::SyncDone, ToolError>> {
-        let options = SyncOptions { repo: repo.map(str::to_string), fetch };
+        let options = SyncOptions {
+            repo: repo.map(str::to_string),
+            fetch,
+        };
         let report = match sync::sync_with(
             root_dir,
             config,
@@ -457,7 +489,10 @@ impl exo_cli::ToolSource for Source {
                 notes.push(note.clone());
             }
         }
-        Some(Ok(exo_cli::SyncDone { report: report.to_json(), notes }))
+        Some(Ok(exo_cli::SyncDone {
+            report: report.to_json(),
+            notes,
+        }))
     }
 
     /// Asks the remote as a sync would fetch from it: with system git when the source

@@ -118,11 +118,7 @@ impl Strings {
 
     /// The string of a column that may be empty.
     pub fn opt(&self, id: StrId) -> Option<&str> {
-        if id == NONE {
-            None
-        } else {
-            Some(self.get(id))
-        }
+        if id == NONE { None } else { Some(self.get(id)) }
     }
 
     /// The number of strings below `s`: the id of `s` when it is in the table, and

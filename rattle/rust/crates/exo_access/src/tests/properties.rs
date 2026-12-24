@@ -113,7 +113,10 @@ fn what_a_chain_reaches() {
         // An agent's vault is written only by a chain that starts with that agent.
         for v in r.write() {
             if v.kind() == VaultKind::Agent {
-                assert!(first.is_agent() && Some(first.name()) == v.name(), "{chain}");
+                assert!(
+                    first.is_agent() && Some(first.name()) == v.name(),
+                    "{chain}"
+                );
             }
         }
         // Reach never grows along a chain.

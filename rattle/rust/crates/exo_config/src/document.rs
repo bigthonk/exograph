@@ -52,7 +52,11 @@ fn new_implicit(dotted: bool, inline: bool, key: &Key) -> Entry {
 
 /// The table `path` leads to from `table`, made on the way where it is missing. For
 /// headers and the key-value lines of a document.
-fn descend_path<'t>(mut table: &'t mut Table, path: &[Key], dotted: bool) -> Result<&'t mut Table, TomlError> {
+fn descend_path<'t>(
+    mut table: &'t mut Table,
+    path: &[Key],
+    dotted: bool,
+) -> Result<&'t mut Table, TomlError> {
     for key in path {
         if !table.entries.contains_key(&key.text) {
             table
@@ -156,7 +160,12 @@ impl<'a> Builder<'a> {
                 && self.kind_ahead(1) == Some(EventKind::KeySep))
     }
 
-    fn close_key(&self, current: &mut Option<Event>, path: &mut Vec<Key>, last: &mut Option<Key>) -> Result<(), TomlError> {
+    fn close_key(
+        &self,
+        current: &mut Option<Event>,
+        path: &mut Vec<Key>,
+        last: &mut Option<Key>,
+    ) -> Result<(), TomlError> {
         let event = match current.take() {
             Some(event) => event,
             None => return Ok(()),

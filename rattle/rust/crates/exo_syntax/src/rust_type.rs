@@ -12,7 +12,7 @@
 
 use crate::model::RefKind;
 use crate::rust_lex::Kind;
-use crate::rust_scan::{is_primitive, Rs, MAX_DEPTH};
+use crate::rust_scan::{MAX_DEPTH, Rs, is_primitive};
 use crate::text::push_bytes;
 
 /// A path read in an expression or a pattern.
@@ -347,10 +347,7 @@ impl<'o, 'a> Rs<'o, 'a> {
                 p += 2;
                 continue;
             }
-            if params
-                && self.is_word(p, b"_")
-                && (p + 1 == close || self.is_punct(p + 1, b','))
-            {
+            if params && self.is_word(p, b"_") && (p + 1 == close || self.is_punct(p + 1, b',')) {
                 // A parameter nobody names or types.
                 p += 1;
                 continue;
@@ -431,8 +428,12 @@ impl<'o, 'a> Rs<'o, 'a> {
         if self.is_punct(after, b'!') && self.kind(after + 1) == Some(Kind::Open) {
             // A macro in a type's place.
             name.push('!');
-            self.out
-                .add_ref(RefKind::Call, name.as_bytes(), self.start(i), self.end(last));
+            self.out.add_ref(
+                RefKind::Call,
+                name.as_bytes(),
+                self.start(i),
+                self.end(last),
+            );
             self.token_tree(after + 1);
             return self.after_group(after + 1);
         }
@@ -551,7 +552,11 @@ impl<'o, 'a> Rs<'o, 'a> {
             }
             Some(Kind::Num) | Some(Kind::Str) | Some(Kind::Char) => i + 1,
             Some(Kind::Punct) if self.byte(i) == b'-' => {
-                if self.kind(i + 1) == Some(Kind::Num) { i + 2 } else { i + 1 }
+                if self.kind(i + 1) == Some(Kind::Num) {
+                    i + 2
+                } else {
+                    i + 1
+                }
             }
             _ => self.type_at(i, 0, true),
         }

@@ -31,16 +31,16 @@
 //! is done, what differs from the tree-sitter output, and what the other languages need.
 
 mod brace;
-mod gem;
-mod go_lex;
-mod go_scan;
-mod gomod;
-mod iface;
 mod c_lex;
 mod c_scan;
 mod cpp_scan;
 mod cs_lex;
 mod cs_scan;
+mod gem;
+mod go_lex;
+mod go_scan;
+mod gomod;
+mod iface;
 mod java_lex;
 mod java_scan;
 mod js_lex;
@@ -50,9 +50,9 @@ mod model;
 mod npm;
 mod out;
 mod py_lex;
-mod pypi;
 mod py_scan;
 mod py_stmt;
+mod pypi;
 mod rb_lex;
 mod rb_scan;
 mod route;
@@ -68,14 +68,14 @@ mod xmlman;
 mod tests;
 
 pub use iface::iface;
-pub use route::{grpc_method, normalized_route, route_is_specific, routes_match};
 pub use manifest::{
-    manifest, manifest_kind, MAX_DEPS_PER_FILE, MAX_FIELD_BYTES, MAX_MANIFEST_NESTING,
+    MAX_DEPS_PER_FILE, MAX_FIELD_BYTES, MAX_MANIFEST_NESTING, manifest, manifest_kind,
 };
 pub use model::{Api, Dep, Error, Extracted, Ref, RefKind, Sym, SymKind};
 pub use out::{
     MAX_NAME_BYTES, MAX_QNAME_BYTES, MAX_REFS_PER_FILE, MAX_SIGNATURE_BYTES, MAX_SYMS_PER_FILE,
 };
+pub use route::{grpc_method, normalized_route, route_is_specific, routes_match};
 pub use text::signature_text;
 
 /// Parser names of the reference (`blob.lang`), in its order.
@@ -94,7 +94,19 @@ pub const LANGUAGES: [&str; 11] = [
 ];
 
 /// The languages this crate extracts today.
-pub const SUPPORTED: [&str; 11] = ["c", "c_sharp", "cpp", "go", "java", "javascript", "python", "ruby", "rust", "tsx", "typescript"];
+pub const SUPPORTED: [&str; 11] = [
+    "c",
+    "c_sharp",
+    "cpp",
+    "go",
+    "java",
+    "javascript",
+    "python",
+    "ruby",
+    "rust",
+    "tsx",
+    "typescript",
+];
 
 /// Larger contents are not read at all.
 pub const MAX_PARSE_BYTES: usize = 4 * 1024 * 1024;
@@ -152,8 +164,16 @@ pub fn extract_capped(
         return Err(Error::LongLines);
     }
     let mut out = out::Out::new(source);
-    out.max_syms = if max_syms < MAX_SYMS_PER_FILE { max_syms } else { MAX_SYMS_PER_FILE };
-    out.max_refs = if max_refs < MAX_REFS_PER_FILE { max_refs } else { MAX_REFS_PER_FILE };
+    out.max_syms = if max_syms < MAX_SYMS_PER_FILE {
+        max_syms
+    } else {
+        MAX_SYMS_PER_FILE
+    };
+    out.max_refs = if max_refs < MAX_REFS_PER_FILE {
+        max_refs
+    } else {
+        MAX_REFS_PER_FILE
+    };
     if lang == "rust" {
         rust_scan::scan(&mut out);
     } else if lang == "go" {

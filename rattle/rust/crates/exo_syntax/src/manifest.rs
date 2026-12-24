@@ -417,7 +417,11 @@ impl<'a> Toml<'a> {
         let Some(frame) = inline.pop() else {
             return;
         };
-        let keep = if frame.keep { frame.mark + 1 } else { frame.mark };
+        let keep = if frame.keep {
+            frame.mark + 1
+        } else {
+            frame.mark
+        };
         if empty || !frame.keep {
             while self.entries.len() > keep {
                 self.entries.pop();
@@ -863,7 +867,8 @@ fn cargo(text: &[u8], out: &mut Vec<Dep>) {
                             if version.is_none() {
                                 version = Some(text.as_str());
                             }
-                        } else if rest == 1 && entry.path[at + 1] == "package" && package.is_none() {
+                        } else if rest == 1 && entry.path[at + 1] == "package" && package.is_none()
+                        {
                             package = Some(text.as_str());
                         }
                     }
@@ -887,7 +892,14 @@ fn cargo(text: &[u8], out: &mut Vec<Dep>) {
         }
         k = end;
         if let Some(version) = string {
-            out.push(dep("cargo", "requires", name, Some(version), Some(scope), line));
+            out.push(dep(
+                "cargo",
+                "requires",
+                name,
+                Some(version),
+                Some(scope),
+                line,
+            ));
         } else if table {
             // `package = "real-name"` renames; `optional = true` is a scope.
             let scope = if optional && scope == "runtime" {
@@ -899,7 +911,14 @@ fn cargo(text: &[u8], out: &mut Vec<Dep>) {
                 Some(package) => package,
                 None => name,
             };
-            out.push(dep("cargo", "requires", package, version, Some(scope), line));
+            out.push(dep(
+                "cargo",
+                "requires",
+                package,
+                version,
+                Some(scope),
+                line,
+            ));
         }
     }
 }
