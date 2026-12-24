@@ -664,7 +664,8 @@ fn the_real_story_quotes_the_history() {
             continue;
         };
         let (commit, file) = place.split_once('/').unwrap();
-        let (file, lines) = file.split_once("#L").unwrap();
+        // GitHub shows the lines of a Markdown file only as plain text.
+        let (file, lines) = file.split_once("?plain=1#L").unwrap();
         let (first, last) = lines.split_once("-L").unwrap();
         let (first, last): (usize, usize) = (first.parse().unwrap(), last.parse().unwrap());
         let Some(text) = from_history(&[&format!("{commit}:{file}")]) else {

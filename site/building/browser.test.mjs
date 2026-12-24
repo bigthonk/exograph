@@ -24,7 +24,7 @@ const sources = {
     'pull/497',
   ],
   question: [
-    'blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md#L14-L16',
+    'blob/e91a856eaad37faf3fd31110b0cad1e451332466/docs/WHY.md?plain=1#L14-L16',
     'issues/591',
   ],
   source: [
@@ -33,7 +33,7 @@ const sources = {
   ],
   correction: [
     'commit/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c',
-    'blob/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c/docs/WHY.md#L14-L20',
+    'blob/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c/docs/WHY.md?plain=1#L14-L20',
   ],
   check: [
     'actions/runs/51512402330',
@@ -153,8 +153,11 @@ test('every step says who, and each source opens and comes back to its step', as
 test('a keyboard reaches everything in reading order, without JavaScript', async t => {
   const page = await visit(t, story, { viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
   const focused = () => page.locator(':focus');
-  await page.keyboard.press('Tab');
-  assert.equal(await focused().innerText(), 'Skip to content');
+  for (const name of ['Skip to content', 'Exograph', '← Back to the homepage']) {
+    await page.keyboard.press('Tab');
+    assert.equal(await focused().innerText(), name);
+  }
+  for (let i = 0; i < 2; i += 1) await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Enter');
   assert.equal(page.url(), story + '#main');
   // From the main part on, Tab goes through its links and the list of rounds as they stand.
