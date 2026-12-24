@@ -2,6 +2,7 @@
 """Runs both commands against a real `exograph serve` on invented code and notes.
 
     EXOGRAPH_BINARY=... python3 examples/dev-memory/test_dev_memory.py"""
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import io
 import json
@@ -13,18 +14,21 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 import check
 import links
 import memory
+import save
 from memory import Session, Stop, REPO, REVIEWS
 
 HERE = Path(__file__).resolve().parent
 BINARY = os.environ.get("EXOGRAPH_BINARY") or str(REPO / "rattle/rust/target/release/exograph")
 PROJECT = "example.test/lantern/atlas"
 VAULT = "person/mara"
+NOTE = "vaults/person/mara/decisions/overview.md"
 FILES = {
     "src/overview.py": "def repo_markers(anchors):\n    \"\"\"The repositories the overview draws.\"\"\"\n"
                        "    return sorted({a.repo for a in anchors})\n\n\ndef load_rows(path):\n    return open(path)\n",
@@ -44,6 +48,18 @@ OLD = {
     "tides": "Tides are recomputed at midnight",
     "none": "We meet on Mondays",
 }
+# Stands in for the server: passes every call on, and says when it passed on a write.
+RELAY = """#!%s
+import subprocess, sys
+server = subprocess.Popen([%r] + sys.argv[1:], stdin=subprocess.PIPE)
+for line in sys.stdin.buffer:
+    server.stdin.write(line)
+    server.stdin.flush()
+    if b'"note_append"' in line:
+        open(%r, "w").close()
+server.stdin.close()
+sys.exit(server.wait())
+"""
 PRIVATE = "Mara is leaving the project in March"
 
 
@@ -144,6 +160,10 @@ class DevMemory(unittest.TestCase):
         root = root or self.root
         return {str(p.relative_to(root)): p.read_bytes()
                 for p in sorted((root / "vaults").rglob("*")) if p.is_file() and ".git" not in p.parts}
+
+    def names(self, *roots):
+        """What lies at the top of these memories."""
+        return {name for root in roots for name in os.listdir(root)}
 
     def review(self, *answers, config=None):
         """A review with the answers typed in order. Returns what was printed and counted."""
@@ -375,8 +395,93 @@ class DevMemory(unittest.TestCase):
         (self.root / "aside").rename(one)
         right = self.cli("save.py", code, stdin=json.dumps(mine), config=self.config(one))
         self.assertEqual((right.returncode, right.stderr), (0, ""))
-        self.assertIn("vaults/person/mara/decisions/overview.md", self.files(one))
+        self.assertIn(NOTE, self.files(one))
         self.assertEqual(self.files(two), seen[1][2])
+
+    def save_held_at_the_lock(self, config, held, change):
+        """An approved save that waits for the write lock of `held` while `change` happens."""
+        mine = json.dumps(self.proposal(self.finding()))
+        asked, relay = self.root / "asked", self.root / "relay"
+        relay.write_text(RELAY % (sys.executable, BINARY, str(asked)))
+        relay.chmod(0o755)
+        config = dict(config, binary=str(relay))
+        code = re.search(r"save\.py ([0-9a-f]{16})", self.cli("check.py", stdin=mine, config=config).stdout).group(1)
+        with open(held / ".lock", "w") as lock, ThreadPoolExecutor(1) as other:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            saving = other.submit(self.cli, "save.py", code, stdin=mine, config=config)
+            while not asked.exists() and not saving.done():
+                time.sleep(0.01)
+            time.sleep(0.5)             # the server has the call, and gets to the lock
+            self.assertFalse(saving.done(), "the save waits")
+            change()
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            return saving.result()
+
+    def two_alike(self):
+        """Pairs of memories that look the same: with no vault yet, and with notes."""
+        yield self.empty_root("one"), self.empty_root("two")
+        yield tuple(Path(shutil.copytree(self.base / "seed", self.root / name)) for name in ("three", "four"))
+
+    def test_a_link_switched_while_a_save_waits_does_not_move_it(self):
+        for one, two in self.two_alike():
+            with self.subTest(one.name):
+                link, before = self.root / ("to-" + one.name), self.files(two)
+                link.symlink_to(one)
+
+                def switch():
+                    link.unlink()
+                    link.symlink_to(two)
+                saved = self.save_held_at_the_lock(self.config(link), one, switch)
+                self.assertEqual(self.files(two), before, "nothing reaches the other memory")
+                self.assertEqual((saved.returncode, saved.stderr), (0, ""))
+                self.assertIn("Saved, and read back:", saved.stdout)
+                self.assertIn(NOTE, self.files(one))
+
+    def test_a_directory_replaced_while_a_save_waits_gets_nothing(self):
+        for one, two in self.two_alike():
+            with self.subTest(one.name):
+                aside = self.root / ("was-" + one.name)
+                before, there = self.files(one), self.names(one, two)
+                self.assertEqual(self.files(two), before)
+
+                def replace():
+                    one.rename(aside)
+                    two.rename(one)
+                saved = self.save_held_at_the_lock(self.config(one), one, replace)
+                self.assertEqual(self.files(one), before, "nothing reaches the other memory")
+                self.assertEqual(self.files(aside), before)
+                self.assertEqual((saved.returncode, saved.stdout), (1, ""))
+                self.assertIn("Not saved. The directory at root was replaced", saved.stderr)
+                self.assertLessEqual(self.names(one, aside), there | {".lock"}, "nothing is left behind")
+
+    def test_a_save_goes_through_a_link_that_stays(self):
+        for one, _ in self.two_alike():
+            with self.subTest(one.name):
+                link, there = self.root / ("to-" + one.name), self.names(one)
+                link.symlink_to(one)
+                saved = self.save(self.proposal(self.finding()), config=self.config(link))[1]
+                self.assertEqual((saved.returncode, saved.stderr), (0, ""))
+                self.assertIn(NOTE, self.files(one))
+                self.assertLessEqual(self.names(one), there | {".lock", "vaults"}, "nothing is left behind")
+
+    def test_a_directory_replaced_as_the_server_answers_is_not_called_saved(self):
+        """What the server had begun when the directory went is claimed for neither place."""
+        one, call = self.empty_root("one"), Session.call
+        mine = json.dumps(self.proposal(self.finding()))
+        code = re.search(r"save\.py ([0-9a-f]{16})", self.cli("check.py", stdin=mine, config=self.config(one)).stdout).group(1)
+
+        def late(session, tool, **args):
+            answer = call(session, tool, **args)
+            if tool == "note_append":
+                one.rename(self.root / "aside")
+                self.empty_root("one")
+            return answer
+        given = {"argv": ["save.py", code, "--config", str(self.root / "opt-in.json")], "stdin": io.StringIO(mine)}
+        out = io.StringIO()
+        with mock.patch.object(Session, "call", late), mock.patch.multiple(sys, **given), redirect_stdout(out):
+            with self.assertRaisesRegex(SystemExit, "was replaced during the save"):
+                save.main()
+        self.assertEqual(out.getvalue(), "")
 
     def test_only_what_was_shown_is_saved(self):
         mine = self.proposal(self.finding())

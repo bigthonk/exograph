@@ -75,8 +75,14 @@ python3 examples/dev-memory/save.py <code> <<< '<the same proposal>'
 `save.py` checks the proposal again and writes over that same connection, to the memory at the
 `root` of your opt-in. The code stands for the exact lines, the author and that one memory. If
 the proposal, the note, the indexed commit or the memory at `root` is no longer what the
-preview showed, it refuses. So a save cannot land in another memory, even a copy, whatever
+preview showed, it refuses. So a save does not land in another memory, even a copy, whatever
 your client's own connection is set to. The author is the assistant acting for you.
+
+It also holds on to that directory. A link switched during the save changes nothing, and if
+another directory takes its place, the save stops. One gap is left: the few milliseconds in
+which the server puts the note in place. Whoever can rename the memory, or a folder above it,
+could swap it just then. `save.py` then says that it was replaced, not that it saved. For the
+length of a save the memory has an empty `.save-...` folder. If one stays behind, delete it.
 
 The server records as `evidence` what it showed the connection that writes, which here is only
 what the check looked at. What the assistant read before is in the preview and is not saved.
@@ -130,5 +136,5 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-31 tests in about twenty seconds, on invented code and notes, against a real server. CI does not
+35 tests in about twenty seconds, on invented code and notes, against a real server. CI does not
 run them.

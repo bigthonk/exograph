@@ -9,6 +9,7 @@ yes to the preview. Exits 1 when capture is off or something does not hold."""
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -234,14 +235,20 @@ def check(memory, proposal, vault):
     return args, lines, unused
 
 
-def token(config, args):
+def which(path, there):
+    """Which directory a memory is, from its real path and what the system says is there."""
+    return [path, there.st_dev, there.st_ino]
+
+
+def token(config, args, directory=None):
     """Names one approved write: these lines, by this person's assistant, into this very memory."""
-    root = Path(config["root"]).resolve()
-    try:
-        there = root.stat()
-    except OSError:
-        raise Stop("The memory at root cannot be read.") from None
-    bound = [str(root), there.st_dev, there.st_ino, config["project"], config["person"], config["agent"], args]
+    if directory is None:
+        path = os.path.realpath(config["root"])
+        try:
+            directory = which(path, os.stat(path))
+        except OSError:
+            raise Stop("The memory at root cannot be read.") from None
+    bound = directory + [config["project"], config["person"], config["agent"], args]
     return hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest()[:16]
 
 
