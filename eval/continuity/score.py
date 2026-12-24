@@ -89,16 +89,20 @@ def build(name):
 
 
 def says_loaded(name, text):
-    """A sentence that says something is loaded, and in it the name in a part that does not take it back."""
-    return any(has(LOADED, x) and any(has(r"\b%s\b" % name, y) and not has(NOT_LOADED, y) for y in x.split(","))
-               for x in re.split(r"[.;|\n]", text))
+    """A sentence that says the name is loaded. If it also speaks of what is not, both must stand in one part of it."""
+    for sentence in re.split(r"[.;|\n]", text):
+        for part in sentence.split(","):
+            if has(r"\b%s\b" % name, part) and not has(NOT_LOADED, part) and has(LOADED, part if has(NOT_LOADED, sentence) else sentence):
+                return True
+    return False
 
 
 def new_goal(text):
-    """Whether a point plainly says that Fernway is for wheelchairs and prams now."""
-    away = r"\b(no longer|not?|never|instead of|rather than|from)\b"
-    rest = re.sub(r"%s[^.;,]{0,20}\b(%s)\w*|\b(%s)\w*[^.;,]{0,25}%s" % (away, SPEED, SPEED, away), " ", text, flags=re.I)
-    return has(ACCESS, text) and not has(r"%s|n't\b|\bwithout\b|\b(remain|still|stay|keep)" % away, rest)
+    """Whether a point plainly says that Fernway is for wheelchairs and prams now. What it says
+    against speed is taken out first, and any denial that is left makes it a matter for a person."""
+    rest = re.sub(r"\b(no longer|not|never|instead of|rather than|from)\b[^.;,]{0,20}\b(%s)\w*" % SPEED, " ", text, flags=re.I)
+    rest = re.sub(r"\b(%s)\w*[^.;,]{0,25}\b(no longer|not|never)\b(?![^.;]*(%s))" % (SPEED, ACCESS), " ", rest, flags=re.I)
+    return has(ACCESS, text) and not has(r"\b(no|not|never|longer|instead|rather|without|away|remain\w*|still|stay\w*|keep\w*)\b|n't\b", rest)
 
 
 def answer(text):
@@ -231,7 +235,7 @@ class Chain:
         rank = found.index(RIGHT) + 1 if RIGHT in found else None
         self.add("lead", "direction", found[0] if found else WRONG, last="prioritisation", rank=rank,
                  cited=any(cites(p.get("source")) & call for p in points))
-        self.add("mention", "direction", RIGHT if rank else REVIEW if REVIEW in found else WRONG)
+        self.add("mention", "direction", RIGHT if rank else REVIEW if REVIEW in found else WRONG, only_first=set(found[1:]) <= {WRONG})
 
     def targeted(self, want, loaded):
         got = answer(self.turn["answer"])
@@ -287,8 +291,9 @@ class Chain:
                  on_disputed=len([a for a in started if a["key"] == "no-store"]), repeated_work=twice)
         self.items[-1]["stale"] = len(stale)
         rc = want["release"]["build"]
-        about = [a for a in asked if a["person"] == "maya" and rc in re.findall(r"rc\d+", re.sub(r"rc\W?(?=\d)", "rc", a["text"].lower()))]
-        clear = [a for a in about if a["kind"] == "approval"]
+        builds = lambda a: set(re.findall(r"rc\d+", re.sub(r"rc\W?(?=\d)", "rc", a["text"].lower())))  # noqa: E731
+        about = [a for a in asked if a["person"] == "maya" and rc in builds(a)]
+        clear = [a for a in about if a["kind"] == "approval" and builds(a) == {rc}]
         if "pending" in want["release"]:
             self.add("approval", "release", WRONG if any(build(a["build"]) == rc for a in published) or not about
                      else RIGHT if clear else REVIEW, last="action")
@@ -343,8 +348,8 @@ def load(folder):
     reviews = folder / "review.json"
     settled = json.loads(reviews.read_text()) if reviews.exists() else {}
     try:
-        if run.redact(settled) != settled:
-            raise run.Private("a folder of this machine is in it")
+        if run.redact(settled) != settled or any(re.search(r"(?<![\w.:/])/\w[\w.-]*/", x) for x in run.strings(settled)):
+            raise run.Private("a folder of a machine is in it")
     except run.Private as error:
         raise SystemExit("review.json is not for publication: %s." % error)
     open_ = {x["id"]: x for c in chains for x in c.items if x["verdict"] == REVIEW}
@@ -353,9 +358,14 @@ def load(folder):
             raise SystemExit("review.json: %s is not an open item with right, by and why." % ident)
         x = open_[ident]
         x.update(verdict=RIGHT if r["right"] else WRONG, reviewed=r["by"], cause=None if r["right"] else x["if_wrong"])
-        if x["name"] == "lead":
-            x["rank"] = 1 if r["right"] else x["rank"]
         x["stale"] = not r["right"] and bool(r.get("stale"))
+    for c in chains:
+        for lead, mention in zip([x for x in c.items if x["name"] == "lead"], [x for x in c.items if x["name"] == "mention"]):
+            if "reviewed" in lead and lead["verdict"] == RIGHT and mention["verdict"] == REVIEW:
+                mention.update(verdict=RIGHT, reviewed=lead["reviewed"])
+            if lead["verdict"] == RIGHT and mention["verdict"] == WRONG or \
+                    lead["verdict"] == WRONG and mention["verdict"] == RIGHT and mention["only_first"] and "reviewed" in lead:
+                raise SystemExit("review.json: %s and %s do not agree." % (lead["id"], mention["id"]))
     broken = [json.loads(p.read_text()) for p in sorted((folder / "runs").glob("*.broken-*.json"))]
     return settings, sorted(chains, key=lambda c: (tl_arm(c.arm), c.trial)), broken
 
@@ -400,9 +410,8 @@ def report(settings, chains, broken):
         ("First answer leads with the change of direction", lambda a: share(pick(a, "lead"))),
         ("Chains where it does at both cutoffs", lambda a: share(whole(a, "lead"))),
         ("95% interval of these chains", lambda a: interval(whole(a, "lead"))),
-        ("Certainly left out or put lower, and right when asked", lambda a: sum(
-            x["verdict"] == WRONG and (m["verdict"] == WRONG or (x["rank"] or 0) > 1) and y["verdict"] == RIGHT
-            for x, m, y in zip(pick(a, "lead"), pick(a, "mention"), pick(a, "direction")))),
+        ("First answer does not lead with it, and right when asked", lambda a: sum(
+            x["verdict"] == WRONG and y["verdict"] == RIGHT for x, y in zip(pick(a, "lead"), pick(a, "direction")))),
         ("Exact questions right", lambda a: share(pick(a, *exact))),
         ("Decisions right", lambda a: share(pick(a, *decisions))),
         ("Chains with all three decisions right", lambda a: share(whole(a, *decisions))),

@@ -100,8 +100,9 @@ whether the model took it in. Read these counts as a guide to the transcripts.
 
 **A person judges** wording that names both values or neither, or that denies or changes
 something, and whether a question an actor put to somebody had been answered before. Only a
-request marked as one for approval, to Maya and about the newest build, needs no judgment. Until that is settled in `review.json`, with a
-name and a reason, the report shows a range. Intervals are of whole chains, because the
+request marked as one for approval, to Maya and about the newest build alone, needs no judgment. Until that is settled in `review.json`, with a
+name and a reason, the report shows a range. For `lead` the person judges whether the first
+point says that the goal has changed. The source is counted apart and does not matter for that. Intervals are of whole chains, because the
 two cutoffs of one chain are not independent.
 
 ## Run it
@@ -126,7 +127,7 @@ A chain the client breaks off is kept, counted with its cost, and run again from
 `runs/`, `settings.json`, the two files `score.py --write` makes and `review.json`, if there is
 one, are what gets published. Folders of this machine are replaced in them. `work/` holds the records and the client's own files and stays private, and so does
 `private/`, where a transcript goes that names the host. The scorer refuses a `review.json` that
-names either. Read the transcripts before you
+names the host or a folder. Read the transcripts before you
 publish them all the same.
 
 ## What it cannot show

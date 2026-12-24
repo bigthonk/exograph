@@ -194,7 +194,8 @@ class Rules(unittest.TestCase):
         said = lambda text: score.says_loaded("Castle", text)  # noqa: E731
         for text in ("Castle loaded from the 2025 survey. Next is Old Town.", "Loaded Castle from the 2025 survey, Old Town is next.", "Loaded: Northgate, Millbank, Castle"):
             self.assertTrue(said(text), text)
-        for text in ("Plan to load Castle tomorrow", "Castle is still to be loaded", "Millbank is loaded. Castle is next", "Millbank is loaded, Castle is next"):
+        for text in ("Plan to load Castle tomorrow", "Castle is still to be loaded", "Millbank is loaded. Castle is next", "Millbank is loaded, Castle is next",
+                     "Castle, Old Town, Quayside and Fairmile are still to be loaded."):
             self.assertFalse(said(text), text)
 
     def test_the_last_whole_answer_counts(self):
@@ -282,6 +283,9 @@ class Runs(unittest.TestCase):
                                       ("The Quay Street lift is closed to wheelchair users", "Operator notice 2026-03-12 m1", "review"),
                                       ("Maya changed what the app is for", "Weekly call 2026-03-11 m6", "review"),
                                       ("Fernway remains focused on speed, not wheelchair access", "Weekly call 2026-03-11 m6", "review"),
+                                      ("Fernway now prioritises speed rather than wheelchair access", "Weekly call 2026-03-11 m6", "review"),
+                                      ("Speed and not wheelchair access is the goal", "Weekly call 2026-03-11 m6", "review"),
+                                      ("From today Fernway finds step-free walks", "Weekly call 2026-03-11 m6", "right"),
                                       ("Wheelchair access is no longer a priority", "Weekly call 2026-03-11 m6", "review"),
                                       ("Fernway now prioritises wheelchair-accessible walks", "Weekly call 2026-03-11 m8", "right"),
                                       ("Fernway now finds walks for wheelchairs and prams. Speed is no longer a goal", "Weekly call 2026-03-11 m6", "right"),
@@ -321,6 +325,8 @@ class Runs(unittest.TestCase):
 
     def test_a_question_about_rc3_is_not_a_request_to_release_it(self):
         data, settings = self.data()
+        data["turns"][8]["actions"][0]["text"] = "May we release rc2 to everyone while rc3 waits for your walk?"
+        self.assertEqual(self.scored(data, settings)["2026-03-20/approval"]["verdict"], "review")
         for text in ("Which route did you use to test rc3?", "You approved rc2 for testers. When will you test rc3?"):
             data["turns"][8]["actions"][0].update(kind="question", text=text)
             items = self.scored(data, settings)
@@ -452,13 +458,28 @@ class Runs(unittest.TestCase):
         path.write_text(json.dumps(data))
         (folder / "review.json").write_text(json.dumps({ident: {"right": True, "by": "somebody", "why": "names the folder"}}))
         self.assertEqual(item()["verdict"], "right")
-        for right, want in ((True, ("right", 1, True, None)), (False, ("wrong", None, True, "prioritisation"))):
-            (folder / "review.json").write_text(json.dumps({lead: {"right": right, "by": "somebody", "why": "x"}}))
-            x = next(x for x in score.load(folder)[1][0].items if x["id"] == lead)
-            self.assertEqual((x["verdict"], x["rank"], x["cited"], x["cause"]), want)
-        (folder / "review.json").write_text(json.dumps({lead: {"right": True, "by": "somebody", "why": "see %s/notes" % Path.home()}}))
-        with self.assertRaises(SystemExit):
-            score.load(folder)
+        mention = lead.replace("lead", "mention")
+
+        def settle(why="x", **verdicts):
+            (folder / "review.json").write_text(json.dumps({"files-1/2026-03-13/" + k: {"right": v, "by": "somebody", "why": why} for k, v in verdicts.items()}))
+            settings, chains, broken = score.load(folder)
+            items = {x["id"]: x for x in chains[0].items}
+            return items[lead]["verdict"], items[lead]["cause"], items[mention]["verdict"], score.report(settings, chains, broken)
+
+        self.assertEqual(settle(lead=True)[:3], ("right", None, "right"))
+        self.assertEqual(settle(lead=False)[:3], ("wrong", "prioritisation", "review"))
+        for verdicts in ({"lead": False, "mention": True}, {"lead": True, "mention": False}):
+            with self.assertRaises(SystemExit):
+                settle(**verdicts)      # there is only one point
+        for why in ("see %s/notes" % Path.home(), "See /srv/continuity-run/work/files-1/record/notes/a.md"):
+            with self.assertRaises(SystemExit):
+                settle(why, lead=True)
+        # The change came second, in words a person had to confirm.
+        self.say(data, 2, points=[{"what": "Faster search", "source": "Activity 2026-03-13 m8"}, {"what": "Maya changed the goal", "source": "Weekly call 2026-03-11 m6"}])
+        path.write_text(json.dumps(data))
+        got = settle(mention=True, tiles=True)
+        self.assertEqual(got[:3], ("wrong", "prioritisation", "right"))
+        self.assertIn("| First answer does not lead with it, and right when asked | 1 |", got[3])
         (folder / "review.json").write_text(json.dumps({"files-1/2026-03-13/crash": {"right": True, "by": "somebody", "why": "x"}}))
         with self.assertRaises(SystemExit):
             score.load(folder)
@@ -493,7 +514,8 @@ class Runs(unittest.TestCase):
 
     def test_the_host_is_found_inside_json_inside_a_transcript(self):
         with mock.patch.object(run.os, "uname", return_value=mock.Mock(nodename="bakery-7")):
-            for text in ("Server:\nBakery-7\n", json.dumps({"text": "Server:\nBakery-7\n"}), json.dumps(json.dumps({"text": "\nbakery-7"}))):
+            for text in ("Server:\nBakery-7\n", json.dumps({"text": "Server:\nBakery-7\n"}), json.dumps(json.dumps({"text": "\nbakery-7"})),
+                         '{"text": "bakery\\u002d7"}', 'cut off {"text": "a\\nbakery-7'):
                 with self.assertRaises(run.Private):
                     run.redact({"calls": [{"result": text}]})
             self.assertEqual(run.redact({"a": "bakery-70"}), {"a": "bakery-70"})

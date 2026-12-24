@@ -18,6 +18,7 @@ does them again from the start. Finished chains are not asked again.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import datetime
 import hashlib
 import json
@@ -227,14 +228,14 @@ def redact(value, folder=None):
             text = text.replace(str(private), public)
     clean = json.loads(text)
     host = re.compile(r"(?<![\w-])%s(?![\w-])" % re.escape(os.uname().nodename), re.I)
-    # A tool answer can itself be JSON, where the n of an escaped line end touches the next word.
+    # Text cut out of JSON keeps its escapes, and the n of a line end then touches the next word.
     if any(host.search(x) or host.search(re.sub(r"\\+(u[0-9a-f]{4}|.)", " ", x)) for x in strings(clean)):
         raise Private("the host name is in it")
     return clean
 
 
 def strings(value):
-    """Every string in it, keys too, as it reads and not as JSON escapes it."""
+    """Every string in it, keys too, as it reads. A tool answer can itself be JSON, so that is opened as well."""
     if isinstance(value, dict):
         for key, x in value.items():
             yield from strings(key)
@@ -244,6 +245,9 @@ def strings(value):
             yield from strings(x)
     elif isinstance(value, str):
         yield value
+        if value.lstrip()[:1] in ("{", "[", '"'):
+            with contextlib.suppress(ValueError, RecursionError):
+                yield from strings(json.loads(value))
 
 
 def save(path, value):
