@@ -535,6 +535,8 @@ describe('what is said', () => {
     const search = async (notes: FakeNote[], q = 'osprey+review') => {
       const opened = open('/atlas', notes);
       opened.memory.extra = { vaults: ['org', 'person/alice'] };
+      // The counts are known: before that, no vault is left out.
+      await screen.findByRole('treeitem', { name: /^org, / }, PATIENT);
       await act(() => opened.router.navigate(`/atlas?q=${q}`));
       return opened;
     };
