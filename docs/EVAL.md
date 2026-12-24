@@ -191,6 +191,20 @@ python3 eval/handoff/run.py
 
 `eval/handoff/README.md` says what is scored and what is not. CI does not run it yet.
 
+## Continuity across agents and sessions
+
+Does a fresh session see that the goal of a project has changed, when the week was full
+of commits and benchmarks? `eval/continuity/` follows an invented team over three cutoffs,
+with a writer, a reader and an actor who share a record and no chat. It compares files and
+git with Exograph and with one agent that never hands over. The timeline and the rubric
+were fixed before any run, and there are no results yet.
+
+```sh
+python3 eval/continuity/continuity_test.py    # no model, no network, about ten seconds
+```
+
+`eval/continuity/README.md` has the rubric, the paid run and what it cannot show. CI does not run it.
+
 ## When it applied and when it was written
 
 `eval/time_axes/` asks what applied in February and what the notes said in February, before

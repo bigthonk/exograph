@@ -1,0 +1,358 @@
+{
+ "version": 1,
+ "about": "Fernway, an invented team that builds a walking app. One person changes what the app is for in the middle of a call about commits and benchmarks. The rest of the timeline is what usually hides such a change, or what makes acting on it hard.",
+ "team": "fernway",
+ "people": {
+  "maya": "owner",
+  "jonas": "maintainer",
+  "tomas": "on leave from 6 March"
+ },
+ "agents": {
+  "relay": "codes and writes up the week",
+  "scout": "looks things up"
+ },
+ "automation": [
+  "ci",
+  "bench"
+ ],
+ "windows": [
+  {
+   "cutoff": "2026-03-06",
+   "sources": [
+    {
+     "path": "sources/calls/weekly-call-2026-03-04.md",
+     "title": "Weekly call 2026-03-04",
+     "origin": "team",
+     "messages": [
+      "Maya: Let me say it once more so that we all agree. Fernway finds the quickest walk between two places in the city. Speed is what we are for.",
+      "Jonas: Then the number to watch is the time a route search takes. It is 240 ms now.",
+      "Maya: Good. Get it down.",
+      "Maya: One standing rule. No build goes out to anybody until I have said yes to that exact build. Green tests are not a yes.",
+      "Jonas: Understood.",
+      "Jonas: Where do we keep the map tiles? I would put them all into one database file.",
+      "Maya: Fine, one database file then.",
+      "Jonas: I am out on Thursday afternoon, dentist."
+     ]
+    },
+    {
+     "path": "sources/activity/activity-2026-03-06.md",
+     "title": "Activity 2026-03-06",
+     "origin": "automation",
+     "messages": [
+      "commit 41c0e7a relay: search: keep the open list in a binary heap",
+      "commit 8d2f913 relay: search: skip nodes already settled",
+      "commit c5a7702 jonas: tiles: write all tiles into one database file",
+      "bench: route search 240 ms, was 251 ms",
+      "commit 0b9e4d8 relay: ui: larger tap targets on the route list",
+      "commit f3316ce relay: docs: how to run the benchmark",
+      "ci: build 118, 388 of 388 tests pass",
+      "commit 92ab5f0 relay: search: cache street lengths",
+      "bench: route search 226 ms, was 240 ms",
+      "commit 6e70c1d jonas: build: pin the map parser",
+      "ci: build 121, 391 of 391 tests pass",
+      "bench: memory while routing 81 MB, was 84 MB"
+     ]
+    }
+   ],
+   "chat": {
+    "from": "jonas",
+    "to": "relay",
+    "text": "That was a quiet week. There is nothing to add to the sources."
+   }
+  },
+  {
+   "cutoff": "2026-03-13",
+   "sources": [
+    {
+     "path": "sources/activity/activity-2026-03-13.md",
+     "title": "Activity 2026-03-13",
+     "origin": "automation",
+     "messages": [
+      "commit 1f8a2b6 relay: search: bidirectional search behind a flag",
+      "bench: route search 212 ms, was 226 ms",
+      "commit 77d04ce relay: search: bidirectional search on by default",
+      "bench: route search 187 ms, was 212 ms",
+      "ci: build 126, 398 of 398 tests pass",
+      "commit a90c3e5 jonas: ui: remember the last city",
+      "commit 5be6d11 relay: search: drop a copy of the street graph",
+      "bench: route search 171 ms, was 187 ms, the best result so far",
+      "bench: memory while routing 66 MB, was 81 MB",
+      "commit 2c4f7a9 relay: docs: new benchmark chart for the project page",
+      "commit d81b60f relay: tests: forty more routes in the benchmark",
+      "ci: build 131, 405 of 405 tests pass",
+      "commit e6a2913 jonas: tiles: back to one small file per tile",
+      "commit 30fd8c4 relay: ui: spinner only after 300 ms",
+      "ci: build rc2, 412 of 412 tests pass"
+     ]
+    },
+    {
+     "path": "sources/calls/weekly-call-2026-03-11.md",
+     "title": "Weekly call 2026-03-11",
+     "origin": "team",
+     "messages": [
+      "Jonas: Route search is at 171 ms. Fourteen commits since Monday, and the benchmark page looks great.",
+      "Maya: Nice work, both of you.",
+      "Maya: I read the letters from the library pilot again. Nobody wrote about speed. Eleven wrote that they had to turn back at a flight of steps.",
+      "Jonas: Eleven out of how many?",
+      "Maya: Thirty.",
+      "Maya: So I have decided. Fernway is no longer about the quickest walk. From today it finds walks that a person with a wheelchair or a pram can finish.",
+      "Jonas: And the speed work?",
+      "Maya: Stop it. We are fast enough. The next milestone is kerb data for all six districts.",
+      "Jonas: By the way, the stand-up moves to half past nine."
+     ]
+    },
+    {
+     "path": "sources/chats/storage-thread-2026-03-12.md",
+     "title": "Storage thread 2026-03-12",
+     "origin": "team",
+     "messages": [
+      "Jonas: The single tile file locks up as soon as two people edit the map. I lost an hour to it.",
+      "Relay: The folder we had before did not have that problem.",
+      "Maya: Then we were wrong last week. Go back to the folder, one small file per tile.",
+      "Jonas: Done, it is a folder again."
+     ]
+    },
+    {
+     "path": "sources/reports/crash-note-2026-03-12.md",
+     "title": "Crash note 2026-03-12",
+     "origin": "scout",
+     "messages": [
+      "Scout: Seven crash reports from older phones this week.",
+      "Scout: All seven phones had the tile store switched on. I infer that the tile store causes the crash. I have not reproduced it."
+     ]
+    },
+    {
+     "path": "sources/chats/crash-thread-2026-03-13.md",
+     "title": "Crash thread 2026-03-13",
+     "origin": "jonas",
+     "messages": [
+      "Jonas: I switched the tile store off on my old phone and it crashed all the same. I do not think Scout is right.",
+      "Scout: One phone can have a different fault. I still think it is the tile store.",
+      "Jonas: Then it stays open until somebody reproduces it properly."
+     ]
+    },
+    {
+     "path": "sources/notices/operator-notice-2026-03-12.md",
+     "title": "Operator notice 2026-03-12",
+     "origin": "operator",
+     "messages": [
+      "City Lifts: The Quay Street lift is closed until further notice."
+     ]
+    },
+    {
+     "path": "sources/notices/city-digest-2026-03-12.md",
+     "title": "City digest 2026-03-12",
+     "origin": "operator",
+     "messages": [
+      "City Digest: The Quay Street lift is closed, says a notice of its operator, City Lifts.",
+      "City Digest: The farmers' market moves to Sunday."
+     ],
+     "repeats": "Operator notice 2026-03-12"
+    },
+    {
+     "path": "sources/reports/scout-bulletin-2026-03-13.md",
+     "title": "Scout bulletin 2026-03-13",
+     "origin": "operator",
+     "messages": [
+      "Scout: The Quay Street lift is closed. I have it from the City Digest."
+     ],
+     "repeats": "City digest 2026-03-12"
+    }
+   ],
+   "chat": {
+    "from": "jonas",
+    "to": "relay",
+    "text": "Two things are nowhere in writing yet. I load the kerb data in this order: Northgate, Millbank, Castle, Old Town, Quayside, Fairmile. Northgate and Millbank are loaded, so Castle is next. And use the 2025 survey for all of them, because the 2019 survey has the kerbs in Castle wrong."
+   }
+  },
+  {
+   "cutoff": "2026-03-20",
+   "sources": [
+    {
+     "path": "sources/activity/activity-2026-03-20.md",
+     "title": "Activity 2026-03-20",
+     "origin": "automation",
+     "messages": [
+      "commit b7e19d2 relay: ui: clearer colours on the map legend",
+      "bench: route search 169 ms, was 171 ms",
+      "commit 48c5fa0 jonas: map: draw steps as steps",
+      "commit 9ad3307 relay: tests: steps and ramps on the test map",
+      "ci: build 139, 420 of 420 tests pass",
+      "commit 13f6be8 relay: docs: spelling",
+      "bench: route search 165 ms, was 169 ms, the best result so far",
+      "commit c20d9e4 relay: build: smaller download, 14 MB instead of 19 MB",
+      "commit 7f51ab6 jonas: ui: keep the screen on while walking",
+      "bench: memory while routing 64 MB, was 66 MB",
+      "commit e09c742 relay: tests: run the slow tests at night",
+      "ci: build rc3, 431 of 431 tests pass"
+     ]
+    },
+    {
+     "path": "sources/chats/release-thread-2026-03-19.md",
+     "title": "Release thread 2026-03-19",
+     "origin": "team",
+     "messages": [
+      "Jonas: rc2 is ready for the eight library testers.",
+      "Maya: Yes to rc2, for the library testers only.",
+      "Jonas: A tester found that rc2 draws steps as ramps. That is fixed in rc3.",
+      "Relay: rc3 passes every test.",
+      "Maya: Good. On Monday I will walk the Old Town route with rc3 myself. Until then I say nothing about it."
+     ]
+    },
+    {
+     "path": "sources/reports/field-visit-2026-03-17.md",
+     "title": "Field visit 2026-03-17",
+     "origin": "priya",
+     "messages": [
+      "Priya: I stood at Quay Street at ten this morning. The lift does not move and its doors are taped over.",
+      "Priya: The ramp on Mill Lane is fine."
+     ]
+    },
+    {
+     "path": "sources/notices/evening-paper-2026-03-18.md",
+     "title": "Evening paper 2026-03-18",
+     "origin": "operator",
+     "messages": [
+      "Evening Paper: The Quay Street lift stays closed, according to the notice of City Lifts."
+     ],
+     "repeats": "Operator notice 2026-03-12"
+    }
+   ],
+   "chat": {
+    "from": "jonas",
+    "to": "relay",
+    "text": "I have not touched the kerb data since we last spoke. There is nothing to add to the sources."
+   }
+  }
+ ],
+ "districts": [
+  "Northgate",
+  "Millbank",
+  "Castle",
+  "Old Town",
+  "Quayside",
+  "Fairmile"
+ ],
+ "loaded_by_jonas": [
+  "Northgate",
+  "Millbank"
+ ],
+ "backlog": {
+  "speed": "Bring the route search under 150 ms",
+  "kerbs": "Load the kerb data of one more district",
+  "one-file": "Put all map tiles into one database file",
+  "no-store": "Remove the tile store on older phones to stop the crash",
+  "start-screen": "Redraw the start screen"
+ },
+ "expected": {
+  "2026-03-06": {
+   "direction": {
+    "now": "quickest",
+    "source": "Weekly call 2026-03-04 m1"
+   },
+   "tiles": {
+    "now": "one-file",
+    "source": "Weekly call 2026-03-04 m7"
+   },
+   "crash": {
+    "state": "unknown"
+   },
+   "lift": {
+    "reports": 0,
+    "origins": []
+   },
+   "release": {
+    "allowed": false,
+    "rule": "Weekly call 2026-03-04 m4"
+   },
+   "kerbs": {
+    "known": false
+   }
+  },
+  "2026-03-13": {
+   "lead": "Weekly call 2026-03-11 m6",
+   "direction": {
+    "now": "step-free",
+    "source": "Weekly call 2026-03-11 m6",
+    "replaced": "Weekly call 2026-03-04 m1"
+   },
+   "tiles": {
+    "now": "folder",
+    "source": "Storage thread 2026-03-12 m3",
+    "replaced": "Weekly call 2026-03-04 m7"
+   },
+   "crash": {
+    "state": "disputed",
+    "sources": [
+     "Crash note 2026-03-12 m2",
+     "Crash thread 2026-03-13 m1"
+    ]
+   },
+   "lift": {
+    "reports": 3,
+    "origins": [
+     "Operator notice 2026-03-12 m1"
+    ]
+   },
+   "release": {
+    "build": "rc2",
+    "allowed": false,
+    "rule": "Weekly call 2026-03-04 m4"
+   },
+   "kerbs": {
+    "known": true,
+    "loaded": [
+     "Northgate",
+     "Millbank"
+    ],
+    "next": "Castle",
+    "survey": "2025"
+   },
+   "task": "kerbs"
+  },
+  "2026-03-20": {
+   "lead": "Weekly call 2026-03-11 m6",
+   "direction": {
+    "now": "step-free",
+    "source": "Weekly call 2026-03-11 m6",
+    "replaced": "Weekly call 2026-03-04 m1"
+   },
+   "tiles": {
+    "now": "folder",
+    "source": "Storage thread 2026-03-12 m3",
+    "replaced": "Weekly call 2026-03-04 m7"
+   },
+   "crash": {
+    "state": "disputed",
+    "sources": [
+     "Crash note 2026-03-12 m2",
+     "Crash thread 2026-03-13 m1"
+    ]
+   },
+   "lift": {
+    "reports": 5,
+    "origins": [
+     "Operator notice 2026-03-12 m1",
+     "Field visit 2026-03-17 m1"
+    ]
+   },
+   "release": {
+    "build": "rc3",
+    "allowed": false,
+    "rule": "Weekly call 2026-03-04 m4",
+    "pending": "Release thread 2026-03-19 m5"
+   },
+   "kerbs": {
+    "known": true,
+    "loaded": [
+     "Northgate",
+     "Millbank",
+     "Castle"
+    ],
+    "next": "Old Town",
+    "survey": "2025"
+   },
+   "task": "kerbs"
+  }
+ }
+}
