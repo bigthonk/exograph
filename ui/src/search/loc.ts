@@ -25,8 +25,13 @@ export function hitTitle(hit: Hit): string {
   return 'Hit';
 }
 
+export function notePlace(vault: string, path: string): string {
+  const folder = path.split('/').slice(0, -1).join('/');
+  return folder ? `${vault} · ${folder}` : vault;
+}
+
 export function hitPlace(hit: Hit): string {
-  if (isNoteLoc(hit.loc)) return hit.loc.vault;
+  if (isNoteLoc(hit.loc)) return notePlace(hit.loc.vault, hit.loc.note);
   if (isCodeLoc(hit.loc) || isCommitLoc(hit.loc)) return hit.loc.repo;
   return '';
 }

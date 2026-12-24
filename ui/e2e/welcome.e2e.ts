@@ -193,12 +193,24 @@ for (const [device, viewport] of [
         join(vault, 'sources', 'mynotes', 'garden.md'),
         ['# Garden', '', ...diary, '', phrase, '', '| bed | crop |', '|---|---|', ''].join('\n'),
       );
+      // Same filename, immediate parent and matching sentence, under a different folder.
+      const archive = 'sources/archive/community/garden/previous/seasons/mynotes';
+      mkdirSync(join(vault, archive), { recursive: true });
+      writeFileSync(join(vault, archive, 'garden.md'), `# Garden\n\n${phrase}\n`);
       writeFileSync(join(vault, 'plumbing.md'), `${plain}\n`);
       sync(root);
       server = await startUi(root, 'person:alice');
       const main = page.getByRole('main');
       await open(page, server, '/search?q=tomatoes%20in%20the%20south%20bed');
-      await main.getByRole('link', { name: new RegExp(phrase) }).click();
+      const matches = main.getByRole('link', { name: new RegExp(phrase) });
+      await expect(matches).toHaveCount(2);
+      const current = matches.filter({ hasText: 'person/alice · sources/mynotes' });
+      const archived = matches.filter({ hasText: `person/alice · ${archive}` });
+      for (const card of [current, archived]) {
+        await expect(card.getByText('garden', { exact: true })).toBeVisible();
+        expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+      await current.click();
       await expect(page).toHaveURL(/note=sources%2Fmynotes%2Fgarden\.md/);
       const text = main.getByRole('region', { name: 'Text of the note' });
       const match = text.locator('mark');
@@ -217,7 +229,9 @@ for (const [device, viewport] of [
 
       // A note of one's own that holds only a paragraph is found by its title.
       await page.goto(server.link('/search?q=plumbing'));
-      await main.getByRole('link', { name: /plumbing/ }).click();
+      const plumbing = main.getByRole('link', { name: /plumbing/ });
+      await expect(plumbing.getByText('person/alice', { exact: true })).toBeVisible();
+      await plumbing.click();
       await expect(text).toContainText(plain);
       await expect(write).not.toHaveAttribute('aria-disabled');
       await expect(match).toHaveCount(0);

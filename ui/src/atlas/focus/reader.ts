@@ -17,7 +17,7 @@ import type {
 import { anchorFor, noteTitle, textByLine, textPlace, type DriftState } from '../../provenance';
 import { filterHits } from '../../search/filters';
 import { toSearchArgs, type SearchState } from '../../search/grammar';
-import { isNoteLoc } from '../../search/loc';
+import { isNoteLoc, notePlace } from '../../search/loc';
 import { noteKey } from '../layout';
 import { asksOfLines, linePasses, linesOn, narrows, notePasses, placePasses } from './facets';
 
@@ -173,11 +173,6 @@ function asksToWait(error: ApiError): boolean {
 
 function fileName(path: string): string {
   return (path.split('/').pop() ?? path).replace(/\.md$/i, '');
-}
-
-function placeOf(vault: string, path: string): string {
-  const folder = path.split('/').slice(0, -1).join('/');
-  return folder ? `${vault} · ${folder}` : vault;
 }
 
 /** Runs `task` on each item, at most IN_FLIGHT at once, in order. */
@@ -695,7 +690,7 @@ class Reading {
           path: at?.note ?? null,
           anchor,
           drift: link.drift?.drift ?? null,
-          place: code ? code.path : at ? placeOf(at.vault, at.note) : '',
+          place: code ? code.path : at ? notePlace(at.vault, at.note) : '',
           repo: code?.repo ?? null,
           matches: new Set<string>(),
           edges: [],
@@ -766,7 +761,7 @@ class Reading {
       key: match.key,
       kind: 'match',
       title: this.titleOf(match.key, match.path),
-      place: placeOf(match.vault, match.path),
+      place: notePlace(match.vault, match.path),
       repo: null,
       vault: match.vault,
       path: match.path,
