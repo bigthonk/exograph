@@ -44,11 +44,12 @@ the repository root:
 node --test site/layout-tests/*.test.mjs
 ```
 
-They open the homepage offline in Chromium at 390 × 844 and 1280 × 800, in light and dark
-modes. They check that the opening screen has every next step on it, that the navigation keeps
-its rows from 320 to 1440 px wide, that no text or box is cut off at the sides, that
-the tables need no sideways scrolling on a phone, that each section opens at its heading,
-that keyboard focus stays in sight, and that axe finds no accessibility fault.
+They open the homepage offline in Chromium at 390 × 844 and 1280 × 800. In light and dark
+modes they check that the opening screen has every next step on it, that keyboard focus stays
+in sight with a ring of at least 3 to 1 contrast, and that axe finds no accessibility fault.
+In light mode they check that the navigation keeps its rows from 320 to 1440 px wide, that no
+text or box is cut off at the sides, that the tables need no sideways scrolling, and that
+each section opens at its heading.
 
 ## Checks
 

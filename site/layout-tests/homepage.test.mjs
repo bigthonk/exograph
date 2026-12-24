@@ -161,8 +161,8 @@ test('each section opens at its heading, from its address and from its link', as
 });
 
 test('a keyboard reaches the navigation and the next steps, with the focus in sight', async t => {
-  for (const viewport of [phone, desktop]) {
-    const page = await open(t, '', viewport);
+  for (const [viewport, colorScheme] of [[phone, 'light'], [phone, 'dark'], [desktop, 'light'], [desktop, 'dark']]) {
+    const page = await open(t, '', viewport, { colorScheme });
     const focused = () => page.evaluate(() => {
       const el = document.activeElement;
       const { x, y, width, height } = el.getBoundingClientRect();
@@ -171,10 +171,16 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
       const clear = 'rgba(0, 0, 0, 0)';
       let around = el.parentElement;
       while (around.parentElement && getComputedStyle(around).backgroundColor === clear) around = around.parentElement;
-      const ground = getComputedStyle(around).backgroundColor;
+      // Their contrast, as WCAG measures it. The body paints a ground in both modes.
+      const light = color => color.match(/[\d.]+/g).slice(0, 3)
+        .map(part => part / 255)
+        .map(part => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, part, i) => sum + part * [0.2126, 0.7152, 0.0722][i], 0);
+      const [low, high] = [light(outlineColor), light(getComputedStyle(around).backgroundColor)].sort((x, y) => x - y);
       return {
         href: el.getAttribute('href'), box: { x, y, width, height },
-        ring: outlineStyle === 'solid' && parseFloat(outlineWidth) >= 3 && ![clear, ground].includes(outlineColor),
+        ring: outlineStyle === 'solid' && parseFloat(outlineWidth) >= 3 && outlineColor !== clear &&
+          (high + 0.05) / (low + 0.05) >= 3,
         main: el.closest('main') !== null,
       };
     });
@@ -184,7 +190,7 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
       await page.keyboard.press('Tab');
       const now = await focused();
       assert.equal(now.href, href);
-      assert.ok(now.ring, `${href} has no focus ring`);
+      assert.ok(now.ring, `${href} has no visible focus ring, ${colorScheme}`);
       assert.ok(inside(now.box, viewport), `${href} has the focus out of sight`);
     }
 
