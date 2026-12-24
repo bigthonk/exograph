@@ -32,9 +32,9 @@ export interface FacetedSearch {
    * Nor while an earlier refresh is on its way, which is left to finish.
    */
   refresh: () => void;
-  /** How many refreshes have come back: the hits may be others since the last one. */
-  refreshes: number;
   more: () => void;
+  /** How many of the server's pages the hits are from. */
+  pages: number;
 }
 
 interface Acc {
@@ -47,6 +47,7 @@ interface Acc {
 
 interface Settled {
   key: string;
+  visit: number;
   acc: Acc;
   error: ApiError | undefined;
 }
@@ -104,11 +105,18 @@ function mergeResult(prev: SearchResult | undefined, page: SearchResult): Search
   };
 }
 
+/**
+ * Reads on after `from`: until `upTo` pages have been read in all, or with null as many as
+ * the view asks for at a time (spec 8.2). `onRead` hears of what there is after each page,
+ * for when the next one fails.
+ */
 async function fetchPages(
   api: ReturnType<typeof useApi>,
   state: SearchState,
   from: Acc,
+  upTo: number | null,
   signal: AbortSignal,
+  onRead?: (acc: Acc) => void,
 ): Promise<Acc> {
   const client = hasClientFilter(state);
   const matchedBefore = from.hits.length;
@@ -130,32 +138,54 @@ async function fetchPages(
       cursor: answer.more ? answer.cursor : undefined,
       pages: next.pages + 1,
     };
+    onRead?.(next);
     const enough =
-      !client ||
-      next.hits.length - matchedBefore >= MATCH_TARGET ||
-      next.pages - pagesBefore >= MAX_PAGES;
+      upTo !== null
+        ? next.pages >= upTo
+        : !client ||
+          next.hits.length - matchedBefore >= MATCH_TARGET ||
+          next.pages - pagesBefore >= MAX_PAGES;
     if (!answer.more || enough) break;
   }
   return next;
+}
+
+/**
+ * What was read of a listing that then failed. It has no More: that would go on past the
+ * failure, and without the wait the server may have asked for. Try again reads it all.
+ */
+function asFarAsRead(acc: Acc): Acc {
+  return {
+    ...acc,
+    result: acc.result && { ...acc.result, more: false },
+    cursor: undefined,
+  };
 }
 
 function asApiError(cause: unknown): ApiError {
   return cause instanceof ApiError ? cause : new ApiError(0, 'network', String(cause));
 }
 
-export function useFacetedSearch(state: SearchState | null): FacetedSearch {
+/**
+ * `pages` is how many had been read of a search gone back to, to be read again; null for a
+ * search that opens. The same search with another `visit` is read anew.
+ */
+export function useFacetedSearch(
+  state: SearchState | null,
+  pages: number | null,
+  visit: number,
+): FacetedSearch {
   const api = useApi();
   const [generation, setGeneration] = useState(0);
   const [restarted, setRestarted] = useState(false);
-  const request = state === null ? null : JSON.stringify({ state, generation });
-  const stateKey = state === null ? null : JSON.stringify(state);
+  const request = state === null ? null : JSON.stringify({ state, generation, pages, visit });
+  const stateKey = state === null ? null : JSON.stringify({ state, visit });
   const [seenState, setSeenState] = useState(stateKey);
   const [settled, setSettled] = useState<Settled | null>(null);
   const requestRef = useRef(request);
   const restartedRef = useRef(false);
   const moreAbort = useRef<AbortController | null>(null);
   const refreshAbort = useRef<AbortController | null>(null);
-  const [refreshes, setRefreshes] = useState(0);
 
   if (stateKey !== seenState) {
     setSeenState(stateKey);
@@ -177,10 +207,13 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
     refreshAbort.current = null;
     if (request === null || state === null) return;
     const controller = new AbortController();
-    void fetchPages(api, state, EMPTY_ACC, controller.signal).then(
+    let read = EMPTY_ACC;
+    void fetchPages(api, state, EMPTY_ACC, pages, controller.signal, (acc) => {
+      read = acc;
+    }).then(
       (acc) => {
         if (controller.signal.aborted) return;
-        setSettled({ key: request, acc, error: undefined });
+        setSettled({ key: request, visit, acc, error: undefined });
       },
       (cause: unknown) => {
         if (controller.signal.aborted) return;
@@ -188,7 +221,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
         const apiError = asApiError(cause);
         if (apiError.code === 'cursor_expired') {
           if (restartedRef.current) {
-            setSettled({ key: request, acc: EMPTY_ACC, error: apiError });
+            setSettled({ key: request, visit, acc: asFarAsRead(read), error: apiError });
             return;
           }
           restartedRef.current = true;
@@ -196,13 +229,13 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
           setGeneration((g) => g + 1);
           return;
         }
-        setSettled({ key: request, acc: EMPTY_ACC, error: apiError });
+        setSettled({ key: request, visit, acc: asFarAsRead(read), error: apiError });
       },
     );
     return () => {
       controller.abort();
     };
-  }, [api, request, state]);
+  }, [api, pages, request, state, visit]);
 
   const reload = useCallback(() => {
     restartedRef.current = false;
@@ -224,11 +257,11 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
       if (moreAbort.current === controller) moreAbort.current = null;
     };
     const started = request;
-    void fetchPages(api, state, current, controller.signal).then(
+    void fetchPages(api, state, current, null, controller.signal).then(
       (acc) => {
         over();
         if (controller.signal.aborted || requestRef.current !== started) return;
-        setSettled({ key: started, acc, error: undefined });
+        setSettled({ key: started, visit, acc, error: undefined });
       },
       (cause: unknown) => {
         over();
@@ -237,7 +270,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
         const apiError = asApiError(cause);
         if (apiError.code === 'cursor_expired') {
           if (restartedRef.current) {
-            setSettled({ key: started, acc: current, error: apiError });
+            setSettled({ key: started, visit, acc: current, error: apiError });
             return;
           }
           restartedRef.current = true;
@@ -245,10 +278,10 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
           setGeneration((g) => g + 1);
           return;
         }
-        setSettled({ key: started, acc: current, error: apiError });
+        setSettled({ key: started, visit, acc: current, error: apiError });
       },
     );
-  }, [api, request, settled, state]);
+  }, [api, request, settled, state, visit]);
 
   const refresh = useCallback(() => {
     if (request === null || state === null) return;
@@ -264,13 +297,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
       if (refreshAbort.current === controller) refreshAbort.current = null;
     };
     const started = request;
-    void (async () => {
-      let acc = await fetchPages(api, state, EMPTY_ACC, controller.signal);
-      while (acc.cursor && acc.pages < shown.pages && !controller.signal.aborted) {
-        acc = await fetchPages(api, state, acc, controller.signal);
-      }
-      return acc;
-    })().then(
+    void fetchPages(api, state, EMPTY_ACC, shown.pages, controller.signal).then(
       (acc) => {
         over();
         if (controller.signal.aborted || requestRef.current !== started) return;
@@ -278,10 +305,9 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
         // may have added to them, or failed.
         setSettled((prev) =>
           prev?.key === started && prev.acc === shown && prev.error === undefined
-            ? { key: started, acc, error: undefined }
+            ? { key: started, visit, acc, error: undefined }
             : prev,
         );
-        setRefreshes((n) => n + 1);
       },
       (cause: unknown) => {
         // The hits shown stay; the next change, or the person, asks again.
@@ -289,7 +315,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
         if (!controller.signal.aborted) quietFailure(cause);
       },
     );
-  }, [api, request, settled, state]);
+  }, [api, request, settled, state, visit]);
 
   if (request === null) {
     return {
@@ -302,21 +328,24 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
       restarted: false,
       reload,
       refresh,
-      refreshes,
       more,
+      pages: 0,
     };
   }
   const current = settled?.key === request ? settled : null;
+  // As a query is typed its last results stay until the next. Those of another entry of the
+  // history do not: they are none of this one's.
+  const shown = settled?.visit === visit ? settled.acc : EMPTY_ACC;
   return {
-    hits: current ? current.acc.hits : (settled?.acc.hits ?? EMPTY_ACC.hits),
-    scanned: current ? current.acc.scanned : (settled?.acc.scanned ?? 0),
-    result: current ? current.acc.result : settled?.acc.result,
+    hits: shown.hits,
+    scanned: shown.scanned,
+    result: shown.result,
     error: current?.error,
     loading: current === null,
     restarted,
     reload,
     refresh,
-    refreshes,
     more,
+    pages: current ? current.acc.pages : 0,
   };
 }

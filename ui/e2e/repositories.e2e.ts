@@ -212,6 +212,116 @@ test('Search brings the code into view past a full page of results', async ({ pa
   });
 });
 
+/** What Back to Search has to put back, and what the person sees of the element left from. */
+async function placeOf(page: Page, left: Locator) {
+  return {
+    results: await page.getByRole('list', { name: 'Search results' }).getByRole('link').count(),
+    // Which of the results: those of code all have one address.
+    selected: await page
+      .getByRole('list', { name: 'Search results' })
+      .getByRole('link')
+      .evaluateAll((links) =>
+        links.flatMap((link, i) => (link.getAttribute('aria-current') === 'true' ? [i] : [])),
+      ),
+    scroll: await page.locator('#main').evaluate((main) => Math.round(main.scrollTop)),
+    top: Math.round((await left.boundingBox())?.y ?? Number.NaN),
+  };
+}
+
+for (const size of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  test(`Back returns to Search as it was left, ${String(size.width)} pixels wide`, async ({
+    page,
+  }) => {
+    const cited = 'generated/part_0017.rs';
+    const root = bareRoot('search-back', (at) => {
+      const commit = addRepository(at, { more: manyFiles(25) });
+      for (let i = 0; i < 30; i++) {
+        const id = String(i).padStart(2, '0');
+        write(
+          at,
+          `team/platform/tide-${id}.md`,
+          `- [rule] The tide table has a row ${id} #stated (unsourced - harbour desk) (2026-12-01)`,
+        );
+      }
+      write(
+        at,
+        'team/platform/parts.md',
+        `- [rule] Part seventeen is kept #stated (unsourced - parts desk) code://${TIDEPOOL}/${cited}#L1@${commit} (2026-12-01)`,
+      );
+    });
+    await page.setViewportSize(size);
+    await serving(root, [ALICE], async (alice) => {
+      const hits = page.getByRole('list', { name: 'Search results' }).getByRole('link');
+      const more = page.getByRole('button', { name: 'More', exact: true });
+      const inspector = page.getByRole('heading', { level: 1, name: 'Inspector' });
+      const reader = page.getByRole('complementary', { name: 'Code reader' });
+
+      // A note of the second page of results.
+      await open(page, alice, '/search?q=tide+table&scope=notes');
+      await expect(hits).toHaveCount(20);
+      await more.click();
+      await expect(hits).toHaveCount(30);
+      const note = hits.nth(26);
+      await note.scrollIntoViewIfNeeded();
+      await note.hover();
+      const noteLeft = await placeOf(page, note);
+      expect(noteLeft.scroll).toBeGreaterThan(500);
+      await note.click();
+      await expect(inspector).toBeVisible();
+      await page.goBack();
+      await expect(note).toBeFocused();
+      expect(await placeOf(page, note)).toEqual({ ...noteLeft, selected: [26] });
+      // And from there on with the next, by keyboard.
+      const next = await hits.nth(27).getAttribute('href');
+      await page.keyboard.press('ArrowDown');
+      await expect(hits.nth(27)).toHaveAttribute('aria-current', 'true');
+      await page.keyboard.press('Enter');
+      await expect(inspector).toBeVisible();
+      const { pathname, search } = new URL(page.url());
+      expect(pathname + search).toBe(next);
+
+      // A code result, and from its reader a note that cites it, then the Atlas.
+      await open(page, alice, '/search?q=part_&mode=literal&scope=code');
+      await expect(hits).toHaveCount(20);
+      await more.click();
+      await expect(hits).toHaveCount(25);
+      const code = hits.filter({ hasText: cited });
+      await code.click();
+      await expect(code).toHaveAttribute('aria-current', 'true');
+      const citing = reader.getByRole('link', { name: /parts\.md/ });
+      const atlas = reader.getByRole('link', { name: 'Show on the Atlas' });
+      for (const [link, there] of [
+        [citing, inspector],
+        [atlas, page.getByRole('navigation', { name: 'Code path' })],
+      ] as const) {
+        await expect(citing).toBeVisible();
+        await link.hover();
+        const left = await placeOf(page, link);
+        expect(left.scroll).toBeGreaterThan(500);
+        await link.click();
+        await expect(there).toBeVisible();
+        await page.goBack();
+        await expect(reader).toBeFocused();
+        await expect(citing).toBeVisible();
+        expect(await placeOf(page, link)).toEqual(left);
+      }
+
+      // The open result is in the address: a reload opens it again.
+      await page.reload();
+      await expect(reader).toBeFocused();
+      await expect(reader.getByRole('heading', { name: cited })).toBeInViewport();
+      await expect(reader.locator('pre')).toContainText('pub fn part_0017');
+      await reader.getByRole('button', { name: 'Close' }).click();
+      await expect(reader).toHaveCount(0);
+      expect(new URL(page.url()).searchParams.has('file')).toBe(false);
+      await expect(hits).toHaveCount(20);
+    });
+  });
+}
+
 test.describe('exploring a repository on the Atlas', () => {
   test('with no note at all, it is found by name and read down to a symbol', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
