@@ -1,0 +1,73 @@
+// Is the installer that a visitor reads the one that the page's command runs, and does the
+// page's check notice when it is another? Nothing is downloaded or installed here.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+const install = read('../index.html').match(/<section[^>]* id="install">.*?<\/section>/s)[0];
+const commands = html => [...html.matchAll(/<pre[^>]*><code>(.*?)<\/code><\/pre>/gs)]
+  .map(([, code]) => code.replaceAll('&amp;', '&'));
+const [details] = install.match(/<details>.*?<\/details>/s);
+const [oneLine] = commands(install);
+const [download, check, show, run, ...more] = commands(details);
+
+const published = { script: read('v0.1.0/install.sh'), sums: read('v0.1.0/SHA256SUMS') };
+const template = read('../../install.sh');
+const release = version => template.replace('__EXOGRAPH_VERSION__', version);
+const sumsFor = script =>
+  `${'0'.repeat(64)}  other.tar.gz\n${createHash('sha256').update(script).digest('hex')}  install.sh\n`;
+
+/** Runs the page's check in a folder with these two files. */
+function checked(t, { script, sums }) {
+  const folder = mkdtempSync(join(tmpdir(), 'exograph-check-'));
+  t.after(() => rmSync(folder, { recursive: true }));
+  writeFileSync(join(folder, 'install.sh'), script);
+  writeFileSync(join(folder, 'SHA256SUMS'), sums);
+  // The page says to write the other name on macOS.
+  const mac = spawnSync('sh', ['-c', 'command -v sha256sum']).status !== 0;
+  const command = mac ? check.replace('sha256sum', 'shasum -a 256') : check;
+  const { status, stdout } = spawnSync('sh', ['-c', command], { cwd: folder, encoding: 'utf8' });
+  return { ok: status === 0, stdout };
+}
+
+test('the files to read come from the release that the one-line command installs', () => {
+  const [, from] = oneLine.match(/^curl -fsSL (https:\S+\/)install\.sh \| sh$/);
+  assert.equal(from, 'https://github.com/bigthonk/exograph/releases/latest/download/');
+  const files = [from + 'install.sh', from + 'SHA256SUMS'];
+  assert.deepEqual(download.match(/https:\S+/g), files);
+  assert.deepEqual([...details.matchAll(/href="([^"]*)"/g)].map(([, href]) => href), files);
+  // What was read is run: nothing is fetched a second time.
+  assert.deepEqual([show, run, more], ['less install.sh', 'sh install.sh', []]);
+  // The script on main is the template of the next release.
+  assert.doesNotMatch(install, /blob\/main\/install\.sh/);
+});
+
+test('the installer published with 0.1.0 passes, and names its release', t => {
+  assert.deepEqual(checked(t, published), { ok: true, stdout: 'install.sh: OK\n' });
+  assert.match(published.script, /^SCRIPT_VERSION="v0\.1\.0"$/m);
+});
+
+test('the next release passes with its own checksums', t => {
+  const script = release('v9.9.9');
+  assert.match(script, /^SCRIPT_VERSION="v9\.9\.9"$/m);
+  assert.ok(checked(t, { script, sums: sumsFor(script) }).ok);
+});
+
+for (const [what, files] of Object.entries({
+  'the template on main': { script: template, sums: published.sums },
+  'another release’s installer': { script: release('v9.9.9'), sums: published.sums },
+  'another release’s checksums': { script: published.script, sums: sumsFor(release('v9.9.9')) },
+  'a changed installer': { script: published.script + '\n', sums: published.sums },
+  'checksums without the installer': { script: published.script, sums: sumsFor('').split('\n')[0] + '\n' },
+})) {
+  test(`the check fails for ${what}`, t => {
+    const { ok, stdout } = checked(t, files);
+    assert.equal(ok, false);
+    assert.doesNotMatch(stdout, /OK/);
+  });
+}
