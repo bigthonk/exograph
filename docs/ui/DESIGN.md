@@ -1509,11 +1509,12 @@ so over the message of its error body, or over the status when it sent none.
 
 A server that cannot read its `exograph.toml` runs no call and answers
 `503` to whoever is signed in. The heading is then "The server cannot read
-its exograph.toml", with the reason and the line of the file as
-`exograph ui` gives them, and that no restart is needed once the file is
-corrected. A hosted server keeps the reason to its log, and the page says
-to look there. A view that is already open says the same in its error
-state, and so does the composer.
+its exograph.toml", with the reason as `exograph ui` gives it, and that no
+restart is needed once the file is corrected. The reason has the line of
+the file when it is a TOML error, and otherwise names the table. A hosted
+server keeps the reason to its log, and the page says to look there. A view
+that is already open says the same in its error state. The composer names
+the same cause and says that the draft is kept.
 
 With no repository configured, Status and the Atlas of a local server name
 `exograph repo add .` and `--root`. Hosted, they say that whoever runs the

@@ -116,6 +116,7 @@ test('a config the server cannot read is named as the cause, and the pages retur
     // The frozen original and a hosted server do not say why, and then the page says where to look.
     const [, reason = 'The reason is in the server’s log.'] =
       told.error.message.split('config cannot be read: ');
+    expect(reason).not.toBe('');
     for (const size of [
       { width: 1440, height: 900 },
       { width: 390, height: 844 },
