@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import { ApiError } from '../../api/client';
 import { EMPTY_STATE, type SearchState } from '../../search/grammar';
-import { CONTEXT_CAP, FocusReader, HITS_STEP, IN_FLIGHT, OWN_CAP, type Wanted } from './reader';
+import {
+  CONTEXT_CAP,
+  FocusReader,
+  HITS_STEP,
+  IN_FLIGHT,
+  OWN_CAP,
+  type Taken,
+  type Wanted,
+} from './reader';
 import { FakeMemory, anchorOf, threeHits, type FakeNote } from './testing';
 import { connectionsOf, countLine, restWord } from './words';
 
@@ -14,13 +22,16 @@ const asked = (over: Partial<SearchState> = {}): SearchState => ({
   ...over,
 });
 
+/** Readings of one search, one after the other, each keeping what the last one showed. */
 function reading(memory: FakeMemory, over: Partial<SearchState> = {}, day: string | null = null) {
-  const reader = new FocusReader(
-    memory as never,
-    asked({ ...over, ...(day ? { as_of: day } : {}) }),
-    day,
-  );
-  return (wanted = FIRST) => reader.load(wanted, new AbortController().signal);
+  const state = asked({ ...over, ...(day ? { as_of: day } : {}) });
+  let taken: Taken = [];
+  return async (wanted = FIRST) => {
+    const reader = new FocusReader(memory as never, state, day, taken);
+    const answer = await reader.load(wanted, new AbortController().signal);
+    taken = answer.taken;
+    return answer;
+  };
 }
 
 const titles = (answer: Awaited<ReturnType<FocusReader['load']>>, kind: string) =>
@@ -79,13 +90,10 @@ describe('what is beside the matches', () => {
     const key = memory.key('Hub');
     expect(titles(answer, 'context')).toHaveLength(OWN_CAP);
     expect(answer.rest[key]).toEqual({ count: 20 - OWN_CAP, exact: true, more: false });
-    const before = memory.count('read');
     const more = await load({ hits: HITS_STEP, more: { [key]: 6 } });
     expect(titles(more, 'context')).toHaveLength(OWN_CAP + 6);
     expect(more.rest[key]?.count).toBe(20 - OWN_CAP - 6);
-    // Only what is new is read, and what was shown keeps its place.
-    expect(memory.count('read') - before).toBe(6);
-    expect(memory.count('links')).toBe(1);
+    // What was shown keeps its place.
     expect(more.nodes.slice(0, answer.nodes.length)).toEqual(answer.nodes);
   });
 
@@ -377,6 +385,167 @@ describe('what was found in review', () => {
   });
 });
 
+describe('evidence that does not hold', () => {
+  const log = (i: number): FakeNote => ({
+    path: `sources/${String(i).padStart(2, '0')}.md`,
+    title: `Log ${i}`,
+    lines: [],
+  });
+
+  it('leaves the map with the vault it is in, though nothing else changed', async () => {
+    const memory = new FakeMemory([
+      { path: 'a.md', title: 'A', lines: [{ text: 'retry budget', cites: ['Pay log'] }] },
+      { vault: 'team/pay', path: 'sources/pay.md', title: 'Pay log', lines: [] },
+      ...Array.from({ length: 19 }, (_, i): FakeNote => ({
+        path: `m/${i}.md`,
+        title: `M${i}`,
+        lines: [{ text: 'retry budget' }],
+      })),
+    ]);
+    const load = reading(memory);
+    expect(titles(await load(), 'source')).toEqual(['Pay log']);
+    memory.closed.add('team/pay');
+    const after = await load({ hits: 24, more: {} });
+    expect(titles(after, 'match')).toHaveLength(20);
+    expect(JSON.stringify(after.nodes)).not.toContain('pay');
+  });
+
+  it('is dropped when the links are listed again without it', async () => {
+    const day = '2026-03-01';
+    const notes: FakeNote[] = [
+      {
+        path: 'a.md',
+        title: 'A',
+        lines: [
+          { text: 'retry budget', from: '2026-01-01', cites: ['Log 0'] },
+          { text: 'later', from: '2026-06-01', cites: ['Log 0'] },
+        ],
+      },
+      log(0),
+      {
+        path: 'c.md',
+        title: 'C',
+        lines: [
+          { text: 'x', from: '2026-01-01', cites: ['A'] },
+          { text: 'later', from: '2026-06-01', cites: ['A'] },
+        ],
+      },
+      ...Array.from({ length: 230 }, (_, i): FakeNote => ({
+        path: `n/${String(i).padStart(3, '0')}.md`,
+        title: `N${i}`,
+        lines: [{ text: 'x', from: '2026-01-01' }],
+        relations: [['uses', 'A']],
+      })),
+    ];
+    const memory = new FakeMemory(notes);
+    let expired = 0;
+    memory.before = (tool, args) => {
+      if (tool !== 'links' || !args['cursor'] || expired++ > 0) return;
+      // Written over since: only the later lines cite now.
+      delete notes[0]?.lines[0]?.cites;
+      delete notes[2]?.lines[0]?.cites;
+      throw new ApiError(410, 'cursor_expired', 'moved');
+    };
+    const answer = await reading(
+      memory,
+      {},
+      day,
+    )({
+      hits: HITS_STEP,
+      more: { [memory.key('A')]: 220 },
+    });
+    expect(expired).toBeGreaterThan(0);
+    expect(titles(answer, 'source')).toEqual([]);
+    expect(titles(answer, 'context')).not.toContain('C');
+    expect(answer.notices).toContain('The memory changed while it was read, so it was read again.');
+  });
+
+  it('does not make a source of a note the filters hide', async () => {
+    const answer = await reading(
+      new FakeMemory([
+        {
+          path: 'a.md',
+          title: 'A',
+          lines: [{ text: 'retry budget' }, { text: 'x', cites: ['B'], provenance: 'inferred' }],
+          relations: [['uses', 'B']],
+        },
+        { path: 'b.md', title: 'B', lines: [{ text: 'x', provenance: 'inferred' }] },
+      ]),
+      { prov: ['stated'] },
+    )();
+    expect(answer.nodes.map((n) => n.title)).toEqual(['A']);
+  });
+
+  it('takes no place from the evidence that does', async () => {
+    const all = Array.from({ length: 13 }, (_, i) => i);
+    const answer = await reading(
+      new FakeMemory([
+        {
+          path: 'a.md',
+          title: 'A',
+          lines: [{ text: 'retry budget', from: '2026-01-01', cites: all.map((i) => `Log ${i}`) }],
+        },
+        {
+          path: 'b.md',
+          title: 'B',
+          lines: [
+            { text: 'retry budget', from: '2026-01-01', cites: ['Log 12'] },
+            { text: 'x', from: '2026-06-01', cites: all.slice(0, 12).map((i) => `Log ${i}`) },
+          ],
+        },
+        ...all.map(log),
+      ]),
+      {},
+      '2026-03-01',
+    )();
+    expect(titles(answer, 'source')).toEqual(['Log 12', 'Log 0', 'Log 1', 'Log 2']);
+  });
+
+  it('is weighed again when a note is found to connect to fewer matches than it seemed', async () => {
+    // Eight notes cite both matches, but B only on lines of a later day.
+    const answer = await reading(
+      new FakeMemory([
+        { path: 'a.md', title: 'A', lines: [{ text: 'retry budget', from: '2026-01-01' }] },
+        { path: 'b.md', title: 'B', lines: [{ text: 'retry budget', from: '2026-01-01' }] },
+        ...Array.from({ length: 8 }, (_, i): FakeNote => ({
+          path: `c${i}.md`,
+          title: `C${i}`,
+          lines: [
+            { text: 'x', from: '2026-01-01', cites: ['A'] },
+            { text: 'x', from: '2026-06-01', cites: ['B'] },
+          ],
+        })),
+      ]),
+      {},
+      '2026-03-01',
+    )();
+    expect(titles(answer, 'context')).toHaveLength(OWN_CAP);
+    expect(Object.values(answer.rest).map((r) => r.count)).toEqual([8 - OWN_CAP]);
+  });
+
+  it('may be missing from a note too long to read whole, which is said', async () => {
+    const notes: FakeNote[] = [
+      {
+        path: 'a.md',
+        title: 'A',
+        lines: [
+          { text: 'retry budget', from: '2026-01-01' },
+          { text: 'x', from: '2026-01-01', cites: ['Log 0'] },
+        ],
+      },
+      log(0),
+    ];
+    const memory = new FakeMemory(notes);
+    memory.longest = 1;
+    const then = await reading(memory, {}, '2026-03-01')();
+    expect(then.notices.join()).toContain('lines of A were read');
+    // Now needs no line to tell by.
+    const now = await reading(memory)();
+    expect(titles(now, 'source')).toEqual(['Log 0']);
+    expect(now.notices).toEqual([]);
+  });
+});
+
 describe('a call that fails', () => {
   it('leaves the matches shown, says whose connections are missing, and is asked again', async () => {
     const memory = new FakeMemory(threeHits());
@@ -420,10 +589,11 @@ it('says what the server left out, and when no note holds every word', async () 
   memory.extra = {
     match: 'partial',
     cut: true,
-    partial: [{ vault: 'org' }],
+    partial: [{ vault: 'org' }, { vault: 'team/pay' }],
     unindexed: { notes: true },
   };
   const answer = await reading(memory)();
   expect(answer.partialMatch).toBe(true);
   expect(answer.notices).toHaveLength(3);
+  expect(answer.notices).toContain('Only part of org, team/pay was searched.');
 });

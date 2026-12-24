@@ -35,8 +35,10 @@ function open(path: string, notes: FakeNote[] = threeHits(), vaults = ['org'], s
 
 type Router = ReturnType<typeof open>['router'];
 const address = (router: Router) => router.state.location.pathname + router.state.location.search;
-const field = () => screen.findByRole('textbox', { name: 'Search this map' });
-const section = (name: RegExp) => screen.findByRole('region', { name });
+// The first look at a view loads its code, which a busy machine takes its time over.
+const PATIENT = { timeout: 4000 };
+const field = () => screen.findByRole('textbox', { name: 'Search this map' }, PATIENT);
+const section = (name: RegExp) => screen.findByRole('region', { name }, PATIENT);
 const cards = () =>
   [...screen.getByTestId('focus-map').querySelectorAll('[data-card]')].map((c) => [
     c.getAttribute('data-card'),
@@ -142,6 +144,11 @@ describe('the three notes of issue 564', () => {
     await user.keyboard('{Escape}');
     expect(address(router)).toBe('/atlas?q=retry+budget');
     await expectThree();
+    // Escape from inside the row leaves the focus on it, and not nowhere.
+    await user.click(row(/^Gateway limits/));
+    screen.getByRole('link', { name: 'Open in Inspector' }).focus();
+    await user.keyboard('{Escape}');
+    expect(row(/^Gateway limits/)).toHaveFocus();
   });
 });
 
@@ -176,6 +183,36 @@ describe('the overview behind the results', () => {
     await screen.findByText(/^1 matching note for/);
     await user.click(screen.getByRole('button', { name: 'Clear search' }));
     expect(address(router)).toBe('/atlas?as_of=2026-10-20');
+  });
+});
+
+describe('gone back to, or asked anew', () => {
+  const many = Array.from({ length: 20 }, (_, i): FakeNote => ({
+    path: `m/${i}.md`,
+    title: `M${i}`,
+    lines: [{ text: 'retry budget' }],
+  }));
+
+  it('opens as a search does when it is asked again', async () => {
+    const { user } = open('/atlas?q=retry+budget', many);
+    await user.click(await screen.findByRole('button', { name: 'Show more results' }));
+    await screen.findByText(/^20 matching notes/);
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
+    await user.type(await field(), 'retry budget{Enter}');
+    expect(await screen.findByText(/^Showing 12 of 20/)).toBeVisible();
+  });
+
+  it('is as it was left after another search too, with what was shown further', async () => {
+    const { router, user } = open('/atlas?q=retry+budget', [...many, ...threeHits().slice(-3)]);
+    await user.click(await screen.findByRole('button', { name: 'Show more results' }));
+    await screen.findByText(/^20 matching notes/);
+    await user.click(row(/^M19 /));
+    await user.clear(await field());
+    await user.type(await field(), 'berth{Enter}');
+    await screen.findByText(/matching notes for “berth”/);
+    await act(() => router.navigate(-1));
+    expect(await screen.findByText(/^20 matching notes/)).toBeVisible();
+    expect(screen.getByRole('button', { name: /^M19 /, expanded: true })).toBeVisible();
   });
 });
 
@@ -278,8 +315,11 @@ describe('what is said', () => {
   });
 
   it('nothing of a date that is none, on an address opened afresh', async () => {
-    const { graphCalls } = open('/atlas?q=budget&as_of=main');
+    const { graphCalls, router, user } = open('/atlas?q=budget&as_of=main');
     expect(await screen.findByRole('alert')).toHaveTextContent('“main” is not a date');
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
+    await screen.findByRole('treeitem', { name: /^org, / });
+    expect(address(router)).toBe('/atlas');
     expect(JSON.stringify(graphCalls)).not.toContain('main');
   });
 });
@@ -307,9 +347,40 @@ describe('choosing while more is on its way', () => {
       for (const go of release) go();
     });
     expect(await screen.findByText(/^20 matching notes/)).toBeVisible();
-    // Eight more notes, each read once with its links; the search is not asked again.
-    expect(memory.calls.length - asked).toBe(16);
-    expect(memory.count('search')).toBe(searches);
+    // One reading: the search, and each of the twenty notes once with its links.
+    expect(memory.calls.length - asked).toBe(41);
+    expect(memory.count('search')).toBe(searches + 1);
+  });
+});
+
+describe('showing more, of one match and then of all', () => {
+  it('leaves what is on the map where it was', async () => {
+    const { user } = open('/atlas?q=retry+budget', [
+      { path: 'a.md', title: 'Hub', lines: [{ text: 'retry budget' }] },
+      ...Array.from({ length: 20 }, (_, i): FakeNote => ({
+        path: `m/${String(i).padStart(2, '0')}.md`,
+        title: `M${i}`,
+        lines: [{ text: 'retry budget' }],
+      })),
+      // Two later matches share more notes than there is room for.
+      ...Array.from({ length: 50 }, (_, i) => i).map((i): FakeNote => ({
+        path: `n/${String(i).padStart(2, '0')}.md`,
+        title: `N${i}`,
+        lines: [{ text: 'x' }],
+        relations: (i < 20 ? ['Hub'] : ['M15', 'M16']).map((to) => ['uses', to]),
+      })),
+    ]);
+    const beside = () => cards().filter(([kind]) => kind === 'context');
+    await section(/^Matching notes \(12\)/);
+    await user.click(row(/^Hub /));
+    await user.click(screen.getByRole('button', { name: /^Show \d+ more connections$/ }));
+    await waitFor(() => {
+      expect(beside()).toHaveLength(9);
+    });
+    const before = beside();
+    await user.click(screen.getByRole('button', { name: 'Show more results' }));
+    await section(/^Matching notes \(21\)/);
+    expect(beside().slice(0, before.length)).toEqual(before);
   });
 });
 
@@ -383,6 +454,99 @@ describe('a memory that changes', () => {
     );
     await section(/^Matching notes \(4\)/);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps a whole answer when the next one is missing a part', async () => {
+    const { memory } = open('/atlas?q=retry+budget');
+    await expectThree();
+    memory.before = (tool, args) => {
+      if (tool === 'read' && String(args['note']).startsWith('sources'))
+        throw new ApiError(500, 'internal', 'broken');
+    };
+    const reads = memory.count('read');
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(
+      () => {
+        expect(memory.count('read')).toBe(reads + 4);
+      },
+      { timeout: 4000 },
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await expectThree();
+    expect(screen.queryByText(/Some connections are missing/)).toBeNull();
+  });
+});
+
+describe('Show on Atlas', () => {
+  it('leads to what is typed, before the address has it', async () => {
+    const { router, user } = open('/search?q=retry+budget');
+    const box = await screen.findByRole('textbox', { name: /search/i });
+    await screen.findByRole('link', { name: 'Show on Atlas' });
+    await user.clear(box);
+    await user.type(box, 'zebra');
+    await user.click(screen.getByRole('link', { name: 'Show on Atlas' }));
+    expect(address(router)).toBe('/atlas?q=zebra');
+  });
+});
+
+describe('a search with the filter on a folder of one vault', () => {
+  async function inFolder(vaults: string[]) {
+    const opened = open('/atlas?vault=org', threeHits(), vaults);
+    const choice = await screen.findByRole('combobox', { name: 'Folder in org' }, PATIENT);
+    const path = await waitFor(() => {
+      const values = [...choice.querySelectorAll('option')].map((option) => option.value);
+      const found = values.find((value) => /^[a-z]/.test(value) && value !== 'sources');
+      if (found === undefined) throw new Error('no folder yet');
+      return found;
+    });
+    await opened.user.selectOptions(choice, path);
+    return { ...opened, path };
+  }
+
+  it('says which other vaults it leaves out', async () => {
+    const { router, user, path } = await inFolder(['org', 'team/pay']);
+    await user.type(await field(), ' retry budget{Enter}');
+    // The empty vault of the person is not among them.
+    expect(await screen.findByText(/so team\/pay was not searched/)).toBeVisible();
+    expect(decodeURIComponent(address(router))).toContain(`path=${path}`);
+  });
+
+  it('says nothing where there is no other', async () => {
+    const { router, user, path } = await inFolder(['org']);
+    await user.type(await field(), ' retry budget{Enter}');
+    await waitFor(() => {
+      expect(decodeURIComponent(address(router))).toContain(`path=${path}`);
+    });
+    await screen.findByText(/matching notes? for/);
+    expect(screen.queryByText(/not searched/)).toBeNull();
+  });
+
+  it('says nothing once the folder is taken out of the field', async () => {
+    const { user } = await inFolder(['org', 'team/pay']);
+    await user.clear(await field());
+    await user.type(await field(), 'retry budget{Enter}');
+    await expectThree();
+    expect(screen.queryByText(/not searched/)).toBeNull();
+  });
+});
+
+describe('the sources of many vaults', () => {
+  it('leave out those of a vault the filters hide', async () => {
+    const { user } = open('/atlas', [], ['org', 'team/pay']);
+    // Both are listed once they are in view or open.
+    for (const vault of ['org', 'team/pay'])
+      await user.click(await screen.findByRole('treeitem', { name: new RegExp(`^${vault}, `) }));
+    const count = async () => {
+      const button = await screen.findByRole('button', { name: /^Sources \(\d+\)$/ });
+      return Number(/\d+/.exec(button.textContent)?.[0]);
+    };
+    expect(await count()).toBeGreaterThan(0);
+    await user.click(screen.getByRole('checkbox', { name: 'team/pay' }));
+    await waitFor(async () => {
+      expect(await count()).toBe(0);
+    });
   });
 });
 

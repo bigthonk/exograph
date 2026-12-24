@@ -168,8 +168,9 @@ export default function SearchPage() {
 
   const vaultsSearched = search.result?.vaults ?? session.vaults.read;
   const client = hasClientFilter(state);
-  // The same search on the map: every matching note, not only the hits listed here.
-  const onAtlas = searching ? atlasHref(state) : null;
+  // The same search on the map: every matching note, not only the hits listed here. As
+  // typed, which the address and the hits follow a moment later.
+  const onAtlas = searching ? atlasHref(parseTypedQuery(draft, draftBase(state))) : null;
 
   return (
     <Page

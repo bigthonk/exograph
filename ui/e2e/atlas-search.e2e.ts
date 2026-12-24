@@ -60,8 +60,11 @@ async function expectClear(page: Page) {
 
 interface Drawn {
   text: string;
+  /** The middle of it, as the map writes its names. */
   x: number;
   y: number;
+  /** As the browser measures it in its own font. */
+  width: number;
 }
 
 /** Keeps every text the page draws on a canvas since it was last cleared, with its place. */
@@ -75,7 +78,7 @@ async function recordCanvasText(page: Page) {
     const clear = proto.clearRect;
     /* eslint-enable @typescript-eslint/unbound-method */
     proto.fillText = function (text, x, y, ...rest) {
-      drawn.push({ text, x, y });
+      drawn.push({ text, x, y, width: this.measureText(text).width });
       fill.call(this, text, x, y, ...rest);
     };
     proto.clearRect = function (...box) {
@@ -133,11 +136,18 @@ test.describe('search on the map of one vault', () => {
         return folders.flat().filter((text) => !drawn.some((d) => d.text === text));
       })
       .toEqual([]);
-    for (const { text, x, y } of await drawnText(page)) {
-      expect(x, text).toBeGreaterThan(0);
-      expect(x, text).toBeLessThan(canvas?.width ?? 0);
+    const names = await drawnText(page);
+    for (const [i, { text, x, y, width }] of names.entries()) {
+      expect(x - width / 2, text).toBeGreaterThan(0);
+      expect(x + width / 2, text).toBeLessThan(canvas?.width ?? 0);
       expect(y, text).toBeGreaterThan(0);
       expect(y, text).toBeLessThan(canvas?.height ?? 0);
+      for (const other of names.slice(i + 1)) {
+        if (other.text === text) continue;
+        const apart =
+          Math.abs(other.x - x) >= (other.width + width) / 2 || Math.abs(other.y - y) >= 12;
+        expect(apart, `${text} and ${other.text}`).toBe(true);
+      }
     }
     await expect(page.getByRole('group', { name: 'Vault' })).toHaveCount(0);
     await expect(page.getByRole('slider')).toBeVisible();
@@ -161,6 +171,8 @@ test.describe('search on the map of one vault', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Inspector' })).toBeVisible();
     await page.goBack();
     await expect(source).toHaveAttribute('aria-expanded', 'true');
+    // It is far down a long list, and in view again.
+    await expect(source).toBeInViewport();
   });
 
   test('shows the same three notes from Atlas and from Search', async ({ page }) => {

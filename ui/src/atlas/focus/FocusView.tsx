@@ -4,7 +4,7 @@
 // note returns to it; Clear goes back to the overview the search took the place of.
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router';
 
 import { useApi } from '../../app/session-context';
 import { Button } from '../../components/Button';
@@ -23,7 +23,7 @@ import { HOME, atlasSearch, readAtlasLocation, type AtlasLocation } from '../url
 import { useFillHeight } from '../useFillHeight';
 import { FocusList } from './FocusList';
 import { FocusMap, type FocusMapHandle } from './FocusMap';
-import { memoryOf, type Place } from './memory';
+import { START, memoryOf, type Place } from './memory';
 import type { FocusNode } from './reader';
 import { addressOf } from './request';
 import { SearchBar } from './SearchBar';
@@ -31,10 +31,9 @@ import { requestKey, useFocusedSearch } from './useFocusedSearch';
 import { countLine } from './words';
 
 /** The filters of the overview that a search cannot carry, as its entry remembers them. */
-function filtersLeft(state: unknown): string[] {
-  if (typeof state !== 'object' || state === null || !('filtersLeft' in state)) return [];
-  const left = state.filtersLeft;
-  return Array.isArray(left) ? left.filter((name) => typeof name === 'string') : [];
+function namesIn(state: unknown, what: 'filtersLeft' | 'unsearched'): string[] {
+  const names = (state as Record<string, unknown> | null)?.[what];
+  return Array.isArray(names) ? names.filter((name) => typeof name === 'string') : [];
 }
 
 export function FocusView({
@@ -76,10 +75,13 @@ export function FocusView({
     [navigate, location.search, location.state],
   );
   const clear = () => {
-    // The overview as it was, on the day now shown.
+    // The overview as it was, on the day now shown, if it is one.
     const was = memoryOf(api).overview?.search ?? '';
     const back = readAtlasLocation(new URLSearchParams(was));
-    void navigate({ pathname: '/atlas', search: atlasSearch({ ...back, asOf: loc.asOf }) });
+    void navigate({
+      pathname: '/atlas',
+      search: atlasSearch({ ...back, asOf: badDate ? null : loc.asOf }),
+    });
   };
 
   // The overview is read again too, so Clear does not put back an old one.
@@ -106,7 +108,8 @@ export function FocusView({
     },
   });
 
-  const left = filtersLeft(location.state);
+  const left = namesIn(location.state, 'filtersLeft');
+  const unsearched = namesIn(location.state, 'unsearched');
   return (
     <Page
       title="Atlas"
@@ -124,7 +127,7 @@ export function FocusView({
       <div
         ref={frame}
         style={height ? { height } : undefined}
-        className="flex min-h-[420px] flex-col overflow-hidden rounded-lg max-md:mb-10 max-md:h-auto! border border-line bg-surface shadow-sm"
+        className="flex min-h-[420px] flex-col overflow-x-hidden overflow-y-auto rounded-lg max-md:mb-10 max-md:h-auto! border border-line bg-surface shadow-sm"
       >
         <SearchBar
           state={state}
@@ -145,6 +148,11 @@ export function FocusView({
             go({ asOf });
           }}
         />
+        {unsearched.length > 0 ? (
+          <p className="border-b border-line bg-warning-soft px-4 py-2 text-sm text-fg">
+            {`Your folder filter keeps this search to one folder, so ${unsearched.join(', ')} ${unsearched.length === 1 ? 'was' : 'were'} not searched.`}
+          </p>
+        ) : null}
         {left.length > 0 ? (
           <p className="border-b border-line bg-warning-soft px-4 py-2 text-sm text-fg">
             {`Your map ${left.length === 1 ? 'filter' : 'filters'} “${left.join('”, “')}” cannot narrow a search, so these results may hold notes the overview hides.`}
@@ -203,12 +211,13 @@ function Results({
   clear: () => void;
 }) {
   const api = useApi();
-  const search = useFocusedSearch(state, day);
-  const { answer, error } = search;
-  // Back from a note: the results are where they were left.
+  // Back from a note, or from another search: the results are where they were left.
   const request = requestKey(state, day);
-  const [returning] = useState(() => memoryOf(api).focusOf(request) !== null);
-  const [start] = useState(() => memoryOf(api).placeOf(request));
+  const [back] = useState(useNavigationType() === NavigationType.Pop);
+  const [returning] = useState(() => back && memoryOf(api).focusOf(request) !== null);
+  const [start] = useState(() => (back ? memoryOf(api).placeOf(request) : START));
+  const search = useFocusedSearch(state, day, back);
+  const { answer, error } = search;
   const onPlace = useCallback(
     (place: Partial<Place>) => {
       memoryOf(api).keepPlace(request, place);
@@ -322,7 +331,7 @@ function Results({
         </div>
       ) : null}
       {answer && hits > 0 ? (
-        <div className="flex min-h-0 flex-1 max-md:flex-col-reverse">
+        <div className="flex min-h-72 flex-1 max-md:flex-col-reverse">
           <FocusList
             answer={answer}
             state={state}

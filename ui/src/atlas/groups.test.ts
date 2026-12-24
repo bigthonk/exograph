@@ -169,26 +169,34 @@ describe('the notes of a group', () => {
   });
 });
 
+const inOrg = (id: string) => id === 'org';
+
 describe('the sources', () => {
   it('list who cites them, most cited first, as the filters allow', () => {
     const scene = sceneOf();
-    const all = sourcesOf(scene, 'org', () => true);
+    const all = sourcesOf(scene, inOrg, () => true);
     const counts = all.map((s) => s.citations.length);
     expect(counts).toEqual([...counts].sort((a, b) => b - a));
     const first = all[0];
     const citing = first?.citations[0]?.from;
     if (!first || !citing) throw new Error('no cited source');
-    const without = sourcesOf(scene, 'org', (n) => n.key !== citing.key);
+    const without = sourcesOf(scene, inOrg, (n) => n.key !== citing.key);
     expect(without).toHaveLength(all.length);
     expect(without.find((s) => s.key === first.key)?.citations).toHaveLength(
       first.citations.length - 1,
     );
-    expect(sourcesOf(scene, 'team/pay', () => true)).toEqual([]);
+    expect(
+      sourcesOf(
+        scene,
+        (id) => id !== 'org',
+        () => true,
+      ),
+    ).toEqual([]);
   });
 
   it('are on the map only at the end of a citation: the chosen one, with its notes', () => {
     const scene = sceneOf();
-    const source = sourcesOf(scene, 'org', () => true)[0];
+    const source = sourcesOf(scene, inOrg, () => true)[0];
     if (!source) throw new Error('no source');
     const camera = fitBounds(scene.world.bounds, LAPTOP);
     const plan = planFrame(

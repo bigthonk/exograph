@@ -516,12 +516,17 @@ function LiveAtlas({
     [filters, focusedVault, readable],
   );
   const onSearch = (next: SearchState) => {
+    const empty = new Set((overview?.vaults ?? []).filter((v) => v.notes === 0).map((v) => v.id));
+    // Edited in the field, the folder or its vault is the person's own choice.
+    const keptToFolder =
+      next.path === facets.state.path && next.vault.join() === facets.state.vault.join();
+    const unsearched = keptToFolder ? facets.unsearched.filter((id) => !empty.has(id)) : [];
     void navigate(
       {
         pathname: '/atlas',
         search: atlasSearch({ ...HOME, ...addressOf(next), asOf: next.as_of || loc.asOf }),
       },
-      facets.left.length > 0 ? { state: { filtersLeft: facets.left } } : {},
+      { state: { filtersLeft: facets.left, unsearched } },
     );
   };
 
@@ -639,7 +644,12 @@ function LiveAtlas({
   // The sources of the vault in focus, or of every vault loaded, and the one chosen. With a
   // note selected, `source` in the address belongs to the comparison (src/timeline).
   const sources = useMemo(
-    () => sourcesOf(scene, focusedVault, (note) => passes(filters, note, focusedVault)),
+    () =>
+      sourcesOf(
+        scene,
+        (id) => (focusedVault === null || id === focusedVault) && !filters.hiddenVaults.has(id),
+        (note) => passes(filters, note, focusedVault),
+      ),
     [scene, focusedVault, filters],
   );
   const sourceKey =

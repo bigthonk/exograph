@@ -5,7 +5,7 @@
 import type { ApiClient } from '../../api/client';
 import type { Camera } from '../camera';
 import type { Filters } from '../model';
-import type { FocusAnswer, FocusReader, Wanted } from './reader';
+import type { FocusAnswer, Wanted } from './reader';
 
 export interface OverviewMemory {
   /** Its address, without the day. */
@@ -19,10 +19,12 @@ export interface OverviewMemory {
 export interface FocusMemory {
   /** The search and day it answers. */
   request: string;
-  reader: FocusReader;
   answer: FocusAnswer;
   wanted: Wanted;
 }
+
+/** Searches kept for Back, the latest ones. */
+const KEPT = 8;
 
 /** Where the map and the list of the results were. */
 export interface Place {
@@ -33,14 +35,15 @@ export interface Place {
   list: number;
 }
 
-const START: Place = { zoom: null, left: 0, top: 0, list: 0 };
+/** Where a search opens. */
+export const START: Place = { zoom: null, left: 0, top: 0, list: 0 };
 
 export class AtlasMemory {
   overview: OverviewMemory | null = null;
   /** Null until someone or something moved it: the overview is then fitted afresh. */
   camera: Camera | null = null;
-  focus: FocusMemory | null = null;
-  private place: Place = START;
+  /** By search and day, the latest last. */
+  private readonly searches = new Map<string, { focus: FocusMemory; place: Place }>();
 
   keepOverview(overview: OverviewMemory) {
     this.overview = overview;
@@ -51,21 +54,31 @@ export class AtlasMemory {
   }
 
   keepFocus(focus: FocusMemory) {
-    if (this.focus?.request !== focus.request) this.place = START;
-    this.focus = focus;
+    const place = this.placeOf(focus.request);
+    this.searches.delete(focus.request);
+    this.searches.set(focus.request, { focus, place });
+    for (const oldest of this.searches.keys()) {
+      if (this.searches.size <= KEPT) break;
+      this.searches.delete(oldest);
+    }
   }
 
-  /** What was kept of `request`, if it is the last one shown. */
   focusOf(request: string): FocusMemory | null {
-    return this.focus?.request === request ? this.focus : null;
+    return this.searches.get(request)?.focus ?? null;
+  }
+
+  /** Asked anew, and not gone back to: it opens as a search does. */
+  forget(request: string) {
+    this.searches.delete(request);
   }
 
   placeOf(request: string): Place {
-    return this.focusOf(request) ? this.place : START;
+    return this.searches.get(request)?.place ?? START;
   }
 
   keepPlace(request: string, place: Partial<Place>) {
-    if (this.focusOf(request)) this.place = { ...this.place, ...place };
+    const kept = this.searches.get(request);
+    if (kept) kept.place = { ...kept.place, ...place };
   }
 }
 

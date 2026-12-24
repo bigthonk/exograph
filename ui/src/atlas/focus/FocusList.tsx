@@ -70,11 +70,18 @@ export function FocusList(props: FocusListProps) {
   }, [returning]);
   // Chosen on the map: its row is brought into view, without taking the focus. Followed
   // from another row: the button pressed is gone with that row, so the new one takes it.
+  // Let go of from inside it (Escape on its link): the row that closed takes it.
   const following = useRef(false);
+  const last = useRef(selected);
   useEffect(() => {
+    const closed = selected === null ? last.current : null;
+    last.current = selected;
     row.current?.scrollIntoView({ block: 'nearest' });
     if (following.current) row.current?.focus();
     following.current = false;
+    if (closed === null || document.activeElement !== document.body) return;
+    for (const el of box.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])
+      if (el.dataset['key'] === closed) el.focus({ preventScroll: true });
   }, [selected]);
   const follow = (key: string) => {
     following.current = true;
@@ -173,6 +180,7 @@ function Row({
         type="button"
         aria-expanded={open}
         data-row={node.kind}
+        data-key={node.key}
         onClick={() => {
           onSelect(open ? null : node.key);
         }}

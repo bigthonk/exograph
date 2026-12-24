@@ -52,6 +52,8 @@ export class FakeMemory {
   deaf = false;
   /** Vaults the caller may no longer read. */
   readonly closed = new Set<string>();
+  /** The most lines a read holds. */
+  longest = Infinity;
   /** Added to every search answer. */
   extra: Record<string, unknown> = {};
 
@@ -198,8 +200,8 @@ export class FakeMemory {
     return {
       loc: this.loc(note),
       text: `# ${note.title}\n`,
-      truncated: false,
-      lines: note.lines.map((_, i) => this.line(note, i)),
+      truncated: note.lines.length > this.longest,
+      lines: note.lines.slice(0, this.longest).map((_, i) => this.line(note, i)),
     };
   }
 

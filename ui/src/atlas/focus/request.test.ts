@@ -76,6 +76,8 @@ describe('the field', () => {
     expect(typedRequest('budget', search({ as_of: '2026-03-01' })).as_of).toBe('2026-03-01');
     expect(refusal(typedRequest('budget as_of:main', search({})))).toContain('date');
     expect(refusal(typedRequest('vault:org', search({})))).toContain('words');
+    // What the address would drop is no vault, so the filters' own word on it stands.
+    expect(typedRequest('budget vault:,', search({})).vault).toEqual([]);
   });
 });
 
@@ -110,6 +112,14 @@ describe('the filters of the map', () => {
     expect(folder('services')).toMatchObject({ vault: ['org'], path: 'services' });
     expect(placePasses(top, 'org', 'index.md')).toBe(true);
     expect(placePasses(top, 'org', 'services/a.md')).toBe(false);
+  });
+
+  it('name the vaults that a folder keeps out of the search, but not hidden ones', () => {
+    const filters = { ...NO_FILTERS, hiddenVaults: new Set(['team/ops']), folder: 'services' };
+    const all = ['org', 'team/ops', 'team/pay'];
+    expect(facetsOf(filters, 'org', all).unsearched).toEqual(['team/pay']);
+    expect(facetsOf({ ...filters, folder: null }, 'org', all).unsearched).toEqual([]);
+    expect(facetsOf(filters, 'org', ['org']).unsearched).toEqual([]);
   });
 
   it('say when they show no vault, and never bring a hidden one back', () => {

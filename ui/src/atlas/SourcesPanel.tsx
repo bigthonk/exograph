@@ -30,10 +30,12 @@ export interface SourcesPanelProps {
 export function SourcesPanel(props: SourcesPanelProps) {
   const { chosen, sources } = props;
   // Back from the Inspector: the chosen source is in a long list, so it is brought into view.
+  // It may be known before the listing that has its row.
   const row = useRef<HTMLLIElement>(null);
+  const listed = sources.some((source) => source.key === chosen);
   useEffect(() => {
     row.current?.scrollIntoView({ block: 'nearest' });
-  }, [chosen]);
+  }, [chosen, listed]);
   return (
     <section
       id={props.id}

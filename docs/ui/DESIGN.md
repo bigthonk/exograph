@@ -687,13 +687,15 @@ The results take the place of the overview:
   count says "or more"; where a filter may leave out some neighbours not
   yet read, "up to".
 
-The matches come from `search`, over every vault in reach and not only the
-notes the map had loaded, and the neighbours from `links` and `read`. The
-filters in force on the overview become facets in the field; one that no
-facet can say is named above the results. While they hide every vault, a
-search must name one. Facets and the vaults in scope hold for the
-neighbours too, and for the line that carries a citation or a code link.
-A neighbour that cannot be read is neither shown nor counted.
+The matches come from `search`, over every vault in reach and not only
+the notes the map had loaded, and the neighbours from `links` and
+`read`. The filters in force on the overview become facets in the field;
+one that no facet can say is named above the results. A folder filter is
+of one vault and a search in it leaves the others out, which is said
+there too. While they hide every vault, a search must name one. Facets
+and the vaults in scope hold for the neighbours too, and for the line
+that carries a citation or a code link. A neighbour that cannot be read
+is neither shown nor counted.
 
 On a past day `search` is asked `as_of` that day. A citation or a code
 link is shown only if the line that carries it held then; a relation, only
@@ -704,12 +706,15 @@ A new search calls off the one before it. When a neighbour's read fails
 the matches stay, with the names of the notes whose connections are
 missing and Try again. A match deleted since the search gives its place
 to the next. While the memory changes the results are read again
-in the background, and stay if that fails.
+in the background, and stay if that fails, whole or in part. Showing
+more reads it all again too, so the map is of one moment and holds
+nothing the person may no longer read; what was shown keeps its place.
 
 Back from a note restores the results: what was chosen, what was opened
 further, and the map's pan and zoom. Clear search restores the overview
 the search began from: its filters, folder, open rows, pan and zoom, on
-the day now shown.
+the day now shown. The last eight searches are kept for Back; a search
+asked anew opens afresh.
 
 **Level of detail at 1,000+ notes**
 

@@ -31,7 +31,7 @@ export const OWN_CAP = 3;
 export const MORE_STEP = 6;
 /** Calls in flight at once. */
 export const IN_FLIGHT = 4;
-/** Hits asked for in one page of `search`, and pages of a listing read for one step. */
+/** Hits asked for in one page of `search`, and pages of a listing read for each step. */
 const PAGE = 50;
 const MAX_PAGES = 5;
 /** Connected notes read to fill the map before the rest are only counted. */
@@ -99,7 +99,11 @@ export interface FocusAnswer {
   /** The notes whose connections or text could not be read, and why the first failed. */
   failed: { titles: string[]; error: ApiError } | null;
   vaults: string[];
+  /** The connected nodes shown, in order, each with the match it was asked for of, if any. */
+  taken: Taken;
 }
+
+export type Taken = ReadonlyArray<readonly [key: string, by: string | null]>;
 
 export interface Wanted {
   /** Matching notes to show. */
@@ -166,8 +170,9 @@ async function each<T>(items: readonly T[], task: (item: T) => Promise<void>): P
 const KIND_ORDER = { source: 0, code: 1, context: 2 } as const;
 
 /**
- * One search's reader. It keeps the pages, links and notes it has read, so showing more
- * reads only what is new. A refresh of the memory takes a new reader.
+ * One reading of a search, used once. Showing more takes a new one, which reads it all
+ * again: what is on the map is then of one moment, and never holds what the caller may
+ * no longer read. What was shown before keeps its place where it still applies.
  */
 export class FocusReader {
   private readonly matches = new Map<string, Match>();
@@ -176,20 +181,24 @@ export class FocusReader {
   private readonly pages: SearchResult[] = [];
   private readonly reads = new Map<string, ReadResult>();
   private readonly links = new Map<string, { edges: Link[]; more: boolean; cursor?: string }>();
-  /** The connected nodes shown, in order, each with the match it was asked for of, if any. */
-  private taken: ReadonlyMap<string, string | null> = new Map();
+  /** A listing changed between two of its pages, and was read from its start again. */
+  private restarted = false;
 
   constructor(
     private readonly api: Api,
     private readonly state: SearchState,
     /** The day shown; null for now. */
     private readonly day: string | null,
+    /** What the answer on the map now has beside the matches. */
+    private readonly shown: Taken = [],
   ) {}
 
   /** Reads on until `wanted` matching notes are known, or there are no more to find. */
   private async search(wanted: number, signal: AbortSignal, restarted = false): Promise<void> {
     try {
-      for (let page = 0; page < MAX_PAGES; page++) {
+      // Each step may read on, so a search whose filters pass few lines gets through.
+      const most = MAX_PAGES * Math.ceil(wanted / HITS_STEP);
+      while (this.pages.length < most) {
         if (this.started && (this.cursor === undefined || this.matches.size >= wanted)) return;
         const args = toSearchArgs(this.state, {
           limit: PAGE,
@@ -212,6 +221,7 @@ export class FocusReader {
       this.pages.length = 0;
       this.cursor = undefined;
       this.started = false;
+      this.restarted = true;
       await this.search(wanted, signal, true);
     }
   }
@@ -252,6 +262,7 @@ export class FocusReader {
       if (!known || !(cause instanceof ApiError) || cause.code !== 'cursor_expired') throw cause;
       // The memory changed between two pages: the listing starts again.
       this.links.delete(match.key);
+      this.restarted = true;
       edges = [];
       answer = await page(undefined);
     }
@@ -329,7 +340,7 @@ export class FocusReader {
     let { between, candidates } = this.connections(shownKeys);
     const taken = new Map<string, string | null>();
     const refused = new Set<string>();
-    const before = [...this.taken].flatMap(([key, by]) => {
+    const before = this.shown.flatMap(([key, by]) => {
       const c = candidates.get(key);
       return c ? [{ c, by }] : [];
     });
@@ -356,13 +367,15 @@ export class FocusReader {
         if (batch.length === 0) return;
         tried += batch.filter((c) => c.path !== null && !this.reads.has(c.key)).length;
         const kept = new Set<string>();
+        const matches = new Map(batch.map((c) => [c.key, c.matches.size]));
         await each(batch, async (c) => {
           if (await this.admit(c, read)) kept.add(c.key);
         });
         for (const c of batch) {
-          if (kept.has(c.key)) continue;
+          if (!kept.has(c.key)) refused.add(c.key);
+          // Fewer matches than it seemed to have: it is weighed again as what it is.
+          else if (c.matches.size === matches.get(c.key)) continue;
           taken.delete(c.key);
-          refused.add(c.key);
         }
       }
     };
@@ -398,9 +411,13 @@ export class FocusReader {
           break;
         ({ between, candidates } = this.connections(shownKeys));
         refused.clear();
+        // The listing may have started again without an edge that something was shown for.
+        for (const key of [...taken.keys()]) {
+          const c = candidates.get(key);
+          if (!c || !(await this.admit(c, read))) taken.delete(key);
+        }
       }
     }
-    this.taken = taken;
 
     const beside = [...taken.keys()].flatMap((key) => candidates.get(key) ?? []);
     const edges = [...between, ...beside.flatMap((c) => c.edges)];
@@ -433,6 +450,7 @@ export class FocusReader {
           ? { titles: [...failed].map((path) => fileName(path)).sort(), error }
           : null,
       vaults: [...new Set(this.pages.flatMap((page) => page.vaults ?? []))],
+      taken: [...taken],
     };
   }
 
@@ -468,6 +486,8 @@ export class FocusReader {
           to,
         };
         const line = link.from.line_id;
+        // The matches are read by now, so an edge that one carries is weighed here.
+        if (shown.has(from) && kind !== 'relation' && !this.holds(edge, line)) continue;
         const same = [edge.key, line ?? ''].join('\u0000');
         // Both matches at the ends of an edge answer it.
         if (seen.has(same)) continue;
@@ -517,7 +537,10 @@ export class FocusReader {
     return { between, candidates: new Map(candidates.map((c) => [c.key, c])) };
   }
 
-  /** Whether a connected node may be shown: it can be read, passes, and an edge holds. */
+  /**
+   * Whether a connected node may be shown: it can be read, passes, and an edge holds. Only
+   * the edges that hold, and the matches they lead to, are left on it.
+   */
   private async admit(
     c: Candidate,
     read: (vault: string, note: string) => Promise<boolean>,
@@ -528,7 +551,9 @@ export class FocusReader {
       // Evidence is shown for what cites it; the facets are about the notes.
       if (c.kind === 'context' && answer && !notePasses(this.state, answer, this.day)) return false;
     }
-    return c.edges.some(({ edge, line }) => this.holds(edge, line));
+    c.edges = c.edges.filter(({ edge, line }) => this.holds(edge, line));
+    c.matches = new Set(c.edges.map(({ edge }) => (edge.from === c.key ? edge.to : edge.from)));
+    return c.edges.length > 0;
   }
 
   /**
@@ -592,15 +617,27 @@ export class FocusReader {
 
   private notices(): string[] {
     const said = new Set<string>();
+    if (this.restarted) said.add('The memory changed while it was read, so it was read again.');
+    const judged = this.day !== null || asksOfLines(this.state);
+    const cut = [...this.reads].filter(([, answer]) => judged && answer.truncated);
+    if (cut.length > 0) {
+      const names = cut
+        .map(([key, answer]) => this.titleOf(key, isNoteLoc(answer.loc) ? answer.loc.note : key))
+        .join(', ');
+      said.add(
+        `Only the first ${MAX_LINES.toLocaleString()} lines of ${names} were read; connections further down may be missing.`,
+      );
+    }
+    const partial = new Set<string>();
     for (const page of this.pages) {
       if (page.unindexed?.notes) said.add('Notes are not indexed yet, so matches may be missing.');
       if (page.cut)
         said.add('The server cut its answer at the size limit; matches may be missing.');
-      for (const part of page.partial ?? [])
-        said.add(`Only part of ${part.vault ?? part.note ?? 'the memory'} was searched.`);
+      for (const part of page.partial ?? []) partial.add(part.vault ?? part.note ?? 'the memory');
       for (const skip of page.skipped ?? [])
         said.add(`The filter ${skip.filter} does not apply to ${skip.scope}.`);
     }
+    if (partial.size > 0) said.add(`Only part of ${[...partial].join(', ')} was searched.`);
     return [...said];
   }
 }

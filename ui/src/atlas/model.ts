@@ -182,15 +182,15 @@ export interface SourceEntry {
   citations: SceneEdge[];
 }
 
-/** The sources of the loaded vaults, or of `vault` alone: the most cited first. */
+/** The sources of the loaded vaults that are `inScope`: the most cited first. */
 export function sourcesOf(
   scene: Scene,
-  vault: string | null,
+  inScope: (vault: string) => boolean,
   visible: (note: PlacedNote) => boolean,
 ): SourceEntry[] {
   const entries = new Map<string, SourceEntry>();
   for (const [id, layout] of scene.vaults) {
-    if (vault !== null && id !== vault) continue;
+    if (!inScope(id)) continue;
     for (const { path, title } of layout.shelf) {
       const key = noteKey(id, path);
       entries.set(key, { key, vault: id, path, title, citations: [] });

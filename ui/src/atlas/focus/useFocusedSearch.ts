@@ -23,7 +23,6 @@ const FIRST: Wanted = { hits: HITS_STEP, more: {} };
 
 interface Shown {
   request: string;
-  reader: FocusReader;
   answer: FocusAnswer | null;
   error: ApiError | null;
   wanted: Wanted;
@@ -47,24 +46,32 @@ export function requestKey(state: SearchState, day: string | null): string {
   return JSON.stringify([state, day]);
 }
 
-/** Mounted anew for each search (`requestKey`). */
-export function useFocusedSearch(state: SearchState, day: string | null): FocusedSearch {
+/**
+ * Mounted anew for each search (`requestKey`). `back`: it is gone back to, so what was
+ * kept of it is shown at once; asked anew, it opens as a search does.
+ */
+export function useFocusedSearch(
+  state: SearchState,
+  day: string | null,
+  back: boolean,
+): FocusedSearch {
   const api = useApi();
   const request = requestKey(state, day);
-  const [shown, setShown] = useState<Shown | null>(() => {
-    const kept = memoryOf(api).focusOf(request);
-    return kept && { ...kept, error: null };
-  });
+  const [kept] = useState(() => (back ? memoryOf(api).focusOf(request) : null));
+  const [shown, setShown] = useState<Shown | null>(kept && { ...kept, error: null });
   const [growing, setGrowing] = useState(false);
   const running = useRef<AbortController | null>(null);
   const current = shown?.request === request ? shown : null;
 
+  // What is shown, for a reading to keep in place. Written before the next one can start.
+  const latest = useRef<FocusAnswer | null>(kept?.answer ?? null);
+
   /**
-   * Reads `wanted` with `reader`. A `quiet` reading, of a memory that changed, leaves
-   * what is shown when it fails; any other says so.
+   * Reads `wanted`. A `quiet` reading, of a memory that changed, leaves what is shown when
+   * it fails, whole or in part; any other says so.
    */
   const run = useCallback(
-    (reader: FocusReader, wanted: Wanted, how: 'first' | 'more' | 'quiet') => {
+    (wanted: Wanted, how: 'first' | 'more' | 'quiet') => {
       running.current?.abort();
       const controller = new AbortController();
       running.current = controller;
@@ -75,12 +82,21 @@ export function useFocusedSearch(state: SearchState, day: string | null): Focuse
         setGrowing(false);
         return true;
       };
+      // By what is asked and not by the object that says it: choosing a note changes the
+      // address and with it that object, and must not read the search again.
+      const [asked, on] = JSON.parse(request) as [SearchState, string | null];
+      const reader = new FocusReader(api, asked, on, latest.current?.taken);
       reader.load(wanted, controller.signal).then(
         (answer) => {
           if (!over()) return;
-          const next = { request, reader, answer, error: null, wanted };
-          setShown(next);
-          memoryOf(api).keepFocus({ request, reader, answer, wanted });
+          const before = latest.current;
+          if (how === 'quiet' && answer.failed && before && !before.failed) {
+            quietFailure(answer.failed.error);
+            return;
+          }
+          latest.current = answer;
+          setShown({ request, answer, error: null, wanted });
+          memoryOf(api).keepFocus({ request, answer, wanted });
         },
         (cause: unknown) => {
           if (!over() || isAbort(cause)) return;
@@ -91,9 +107,7 @@ export function useFocusedSearch(state: SearchState, day: string | null): Focuse
           const error =
             cause instanceof ApiError ? cause : new ApiError(0, 'network', String(cause));
           setShown((was) =>
-            was?.request === request
-              ? { ...was, error }
-              : { request, reader, answer: null, error, wanted },
+            was?.request === request ? { ...was, error } : { request, answer: null, error, wanted },
           );
         },
       );
@@ -101,38 +115,31 @@ export function useFocusedSearch(state: SearchState, day: string | null): Focuse
     [api, request],
   );
 
-  // By what is asked and not by the object that says it: choosing a note changes the
-  // address and with it that object, and must not read the search again.
-  const fresh = useCallback(() => {
-    const [asked, on] = JSON.parse(request) as [SearchState, string | null];
-    return new FocusReader(api, asked, on);
-  }, [api, request]);
-
   // A search shown before (Back from a note) is there at once, and read again quietly.
   const wantedRef = useRef<Wanted>(FIRST);
   useEffect(() => {
-    const known = memoryOf(api).focusOf(request);
-    wantedRef.current = known?.wanted ?? FIRST;
-    run(fresh(), wantedRef.current, known ? 'quiet' : 'first');
+    if (!kept) memoryOf(api).forget(request);
+    wantedRef.current = kept?.wanted ?? FIRST;
+    run(wantedRef.current, kept ? 'quiet' : 'first');
     return () => {
       running.current?.abort();
       running.current = null;
     };
-  }, [api, request, run, fresh]);
+  }, [api, request, run, kept]);
 
   const grow = useCallback(
     (change: (wanted: Wanted) => Wanted) => {
       if (!current?.answer) return;
       wantedRef.current = change(current.wanted);
-      run(current.reader, wantedRef.current, 'more');
+      run(wantedRef.current, 'more');
     },
     [current, run],
   );
 
-  // A write made elsewhere: read again with a new reader, what is shown staying until
-  // then. A reading already on its way is left to finish.
+  // A write made elsewhere: read again, what is shown staying until then. A reading
+  // already on its way is left to finish.
   useMemoryRefresh(() => {
-    if (running.current === null && current?.answer) run(fresh(), wantedRef.current, 'quiet');
+    if (running.current === null && current?.answer) run(wantedRef.current, 'quiet');
   });
 
   return {
@@ -148,10 +155,10 @@ export function useFocusedSearch(state: SearchState, day: string | null): Focuse
       grow((w) => ({ ...w, more: { ...w.more, [match]: (w.more[match] ?? 0) + MORE_STEP } }));
     },
     retry: () => {
-      if (current?.answer) run(current.reader, wantedRef.current, 'more');
+      if (current?.answer) run(wantedRef.current, 'more');
       else {
         setShown(null);
-        run(fresh(), wantedRef.current, 'first');
+        run(wantedRef.current, 'first');
       }
     },
   };

@@ -63,25 +63,31 @@ export function atlasHref(state: SearchState): { href: string } | { why: string 
 /** What is typed in the atlas's field, over the facets the field cannot spell. */
 export function typedRequest(text: string, over: SearchState): SearchState {
   const typed = parseTypedQuery(text, { ...draftBase(over), as_of: '' });
-  return { ...typed, scope: ['notes'], as_of: typed.as_of || over.as_of };
+  // As the address will hold them: a token of commas alone names no vault.
+  const vault = typed.vault.flatMap((id) => id.split(',')).flatMap((id) => id.trim() || []);
+  return { ...typed, vault, scope: ['notes'], as_of: typed.as_of || over.as_of };
 }
 
 /**
  * The map's filters as facets, so a search from the overview keeps to the notes the
  * filters show, and says so in its field. `left` names the filters no facet can say;
- * `hidden` says that they show no vault at all, which no list of vaults can say.
+ * `hidden` says that they show no vault at all, which no list of vaults can say. The
+ * folder filter is of one vault, and the map goes on showing the others; a search cannot
+ * say both, so it keeps to the folder, and `unsearched` names the vaults it leaves out.
  */
 export function facetsOf(
   filters: Filters,
   focusedVault: string | null,
   readable: readonly string[],
-): { state: SearchState; left: string[]; hidden: boolean } {
+): { state: SearchState; left: string[]; hidden: boolean; unsearched: string[] } {
   const state: SearchState = { ...EMPTY_STATE, scope: ['notes'], author: {} };
   const visible = readable.filter((id) => !filters.hiddenVaults.has(id));
   if (visible.length < readable.length) state.vault = visible;
+  let unsearched: string[] = [];
   const folderHidden = focusedVault !== null && filters.hiddenVaults.has(focusedVault);
   if (filters.folder !== null && focusedVault !== null && !folderHidden) {
     state.vault = [focusedVault];
+    unsearched = visible.filter((id) => id !== focusedVault);
     // The vault's top has no folder to name: one segment, which only a note there has.
     state.path = filters.folder === '' ? '*.md' : filters.folder;
   }
@@ -95,5 +101,5 @@ export function facetsOf(
   state.cat = [...filters.categories].sort();
   state.drift = filters.drifted;
   state.superseded = filters.superseded;
-  return { state, left, hidden: visible.length === 0 && readable.length > 0 };
+  return { state, left, hidden: visible.length === 0 && readable.length > 0, unsearched };
 }
