@@ -2070,6 +2070,16 @@ fn a_sync_that_fails_while_the_server_stops_records_nothing() {
     assert_eq!(done.error.as_ref(), Some(&why));
     assert_eq!(recorded(), Some(why), "a server that goes on records it");
 
+    // A sync that works is recorded whoever stops: this one, of a URL the build cannot
+    // fetch from, indexes the mirror as it is and ends the failure.
+    let stopping = Arc::new(Background::default());
+    stopping.stop(std::time::Duration::ZERO);
+    fetcher.background = Some(stopping);
+    repo.url = "git@example.test:acme/tiny.git".to_string();
+    let done = sync::sync_one(&root.dir, &config, &lease, &repo, Some(&mut fetcher));
+    assert!(done.error.is_none() && done.unfetched.is_some(), "{done:?}");
+    assert_eq!(recorded(), None);
+
     // Without a fetcher: the mirror is gone.
     std::fs::remove_dir_all(store::mirror_path(&root.dir, TINY)).unwrap();
     let done = sync::sync_one(&root.dir, &config, &lease, &repo, None);
