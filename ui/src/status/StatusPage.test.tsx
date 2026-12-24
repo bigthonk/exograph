@@ -195,7 +195,7 @@ const reasons = (card: HTMLElement) =>
 
 const LEAD = 'Search and the Atlas do not show what is left out:';
 const SKIPPED =
-  'could not be indexed. Exograph skips symbolic links, even broken ones. Copy linked notes or folders into the vault instead. Also check for unreadable notes, folders or write log files and for names with a backslash or invalid UTF-8. A folder counts once, whatever it holds.';
+  'could not be indexed. Exograph skips symbolic links, even broken ones. Copy the actual notes or folders into sources/ in the vault. Also check for unreadable notes, folders or write log files and for names with a backslash or invalid UTF-8. A folder counts once, whatever it holds.';
 
 describe('the Notes card of the Status page', () => {
   it('keeps its other numbers, and says nothing of reasons when nothing is left out', async () => {

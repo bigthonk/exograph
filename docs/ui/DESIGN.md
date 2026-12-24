@@ -1243,8 +1243,9 @@ out, with one line for each reason whose count is above zero: notes
 larger than 8 MiB, and entries the server could not index. The latter
 can include symbolic links, unreadable notes, folders or write log files,
 and notes or folders with a backslash or invalid UTF-8 in the name
-(contract 7.8 row 107). The card suggests copying linked notes or folders
-into the vault. `status` gives counts and no names, and so does the page.
+(contract 7.8 row 107). The card suggests copying the notes or folders
+into `sources/` in the vault. `status` gives counts and no names, and so
+does the page.
 
 A ref whose entry has `sync_error` (contract 7.8 row 106) reads "sync
 failing" in the warning colour in place of its lag, whatever the lag is.

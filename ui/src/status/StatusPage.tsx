@@ -68,9 +68,10 @@ function LeftOut({ skipped }: { skipped: StatusResult['vault']['skipped'] }) {
         {unreadable > 0 ? (
           <li>
             {unreadable === 1 ? '1 entry' : `${unreadable.toLocaleString()} entries`} could not be
-            indexed. Exograph skips symbolic links, even broken ones. Copy linked notes or folders
-            into the vault instead. Also check for unreadable notes, folders or write log files and
-            for names with a backslash or invalid UTF-8. A folder counts once, whatever it holds.
+            indexed. Exograph skips symbolic links, even broken ones. Copy the actual notes or
+            folders into <code>sources/</code> in the vault. Also check for unreadable notes,
+            folders or write log files and for names with a backslash or invalid UTF-8. A folder
+            counts once, whatever it holds.
           </li>
         ) : null}
       </ul>
