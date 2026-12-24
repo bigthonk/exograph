@@ -1165,6 +1165,27 @@ class Runs(Fixture):
         do(["q1"], answers[:1])
         self.assertEqual([x["output_tokens"] for x in self.result()["unfinished"] if x["output_tokens"]], [500, 500])
 
+    def test_the_cost_says_which_answers_it_leaves_out(self):
+        answer = dict(say(["NOT_AVAILABLE"]), usage={"input_tokens": 500, "output_tokens": 400})
+        results, org = os.path.join(self.run_dir, "results"), os.path.join(self.run_dir, "org.json")
+
+        def printed(*more):
+            out = io.StringIO()
+            with mock.patch.object(sys, "argv", ["measures.py", results, "--questions", os.path.join(self.run_dir, "questions.json"), "--org", org, *more]), \
+                    contextlib.redirect_stdout(out):
+                measures.main()
+            return out.getvalue().splitlines()
+        self.go(["vector", "q2"], [answer])
+        once = [printed(), printed("--classes")]
+        for times, said in ((1, "1 replaced answer (asked for again), 900 tokens, 0.01 USD"), (2, "2 replaced answers (asked for again), 1800 tokens, 0.02 USD")):
+            self.go(["vector", "q2"], [answer])
+            self.assertEqual(len(self.result()["replaced"]), times)
+            note = "Not in the figures above: vector, " + said
+            self.assertEqual([printed(), printed("--classes")], [lines + [note] for lines in once])  # the figures are as they were
+        for lines in once:
+            self.assertNotIn("replaced", "\n".join(lines))
+        self.assertGreater(len(once[1]), len(once[0]))
+
     def test_an_attempt_is_paid_when_any_count_or_cost_is_there(self):
         self.go(["vector"], [reply("tool_use", {"type": "tool_use"})] + self.ALL[2:])
         path, first = os.path.join(self.run_dir, "results", "vector.json"), self.result()

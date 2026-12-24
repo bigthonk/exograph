@@ -29,7 +29,7 @@ scoring agent's only, from the token counts and prices.json: what a result file 
 say (how many uncached tokens were written to the cache) makes a range, and so does a
 request that got no reply, which may or may not be billed. The tokens and cost of the row of a file
 include what attempts that gave no answer had used (`unfinished`), and not the answers that
-were asked for again (`replaced`), which report.py names. A file still in progress
+were asked for again (`replaced`), which a line below the table names. A file still in progress
 (<system>.json.partial) is named and not measured. Tokens a tool
 spends on a model of its own are not in it; candidates.json names the tools that do so.
 Set-up is what the seeder recorded (`setup` in the file), and never part of the cost.
@@ -160,6 +160,12 @@ def tables(results, questions, org, systems, prices, classes=False):
         per = tuple(c / m["exact"] for c in m["usd"]) if m["usd"] and m["exact"] else None
         lines.append("%-34s %7.1f %7.1f %11d %13s %9s  %s" % (
             label, m["p50"], m["p90"], m["tokens"], money(m["usd"]), money(per) if per else "-", "" if label.startswith("  ") else setup(r)))
+    for name, r in results:
+        old, price = r.get("replaced", []), prices.get(r["model"])
+        if old:
+            lines.append("Not in the figures above: %s, %d replaced answer%s (asked for again), %d tokens, %s" % (
+                name, len(old), "s"[:len(old) > 1], sum(x["input_tokens"] + x["output_tokens"] for x in old),
+                money(tuple(sum(usd(x, price)[i] for x in old) for i in (0, 1))) + " USD" if price else "no price"))
     return lines
 
 
