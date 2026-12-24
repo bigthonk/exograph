@@ -1069,9 +1069,14 @@ fn a_sync_that_fails_while_the_server_stops_records_nothing() {
         if step == 2 {
             // A sync that works is recorded whoever stops: this one, of a URL neither
             // build can fetch from, indexes the mirror as it is and ends the failure.
-            repo.url = "git@example.test:acme/tiny.git".to_string();
+            let ssh = "git@example.test:acme/tiny.git";
+            repo.url = ssh.to_string();
+            twin_repo.url = ssh.to_string();
             let done = sync_one(&roots[0].dir, &roots[0].rt_config, &lease, &repo, Some(&mut fetcher), Some(&stopping));
             assert!(done.error.is_none() && done.unfetched.is_some());
+            let twin_done = exo_tools::sync::sync_one(&roots[1].dir, &roots[1].config, &theirs, &twin_repo, Some(&mut twin_fetcher));
+            assert!(twin_done.error.is_none() && twin_done.unfetched.is_some());
+            same_tree(&mut report, file, "a sync that works, stopping", repos, &roots[0].dir, &roots[1].dir, began);
             let record = std::fs::read_to_string(tiny_dir(&roots[0]).join("remote")).unwrap();
             assert!(!record.contains(why.as_str()), "{record}");
         }
@@ -1082,29 +1087,9 @@ fn a_sync_that_fails_while_the_server_stops_records_nothing() {
     }
 }
 
-/// A lister whose server is told to stop just as it hands out its fetcher.
-struct Closing<'a> {
-    background: &'a Background,
-    fetcher: Fetcher,
-}
-
-impl<'a> Lister for Closing<'a> {
-    #[unconfined]
-    #[partial]
-    fn list(&mut self, _url: &str, _prefixes: &[&str]) -> Result<Option<Listing>, String> {
-        Ok(None)
-    }
-
-    #[unconfined]
-    #[partial]
-    fn fetcher(&mut self) -> Option<&mut Fetcher> {
-        self.background.stop(std::time::Duration::ZERO);
-        Some(&mut self.fetcher)
-    }
-}
-
-/// The same through the indexer, which hands `sync_one` its own server: a first pass
-/// whose fetch fails after the stop leaves the record of the last good sync.
+/// The same through the indexer, with a stop in the middle of a transfer: a remote takes
+/// the first pass's request, the server is told to stop, and the connection ends without
+/// an answer. The record of the last good sync stays.
 #[unconfined]
 #[partial]
 #[test]
@@ -1112,22 +1097,31 @@ fn a_first_pass_that_is_stopped_leaves_the_record() {
     let began = store::now_unix() - 1;
     let mut f = fixture("stopped-pass", false);
     twin_sync(&f, false, None);
-    // Alone in the config, so that it is the one the stop finds. The native fetcher
-    // refuses the URL before it asks anybody.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // Alone in the config, so that no other repository meets the stop first.
     let text = config_text(&f)
         .replace("[[repo]]\nurl = \"https://example.test/acme/absent.git\"\nid  = \"example.test/acme/absent\"\n", "")
-        .replace("tiny.git\"", "tiny.git?query\"");
+        .replace("https://example.test/acme/tiny.git", &format!("http://127.0.0.1:{port}/acme/tiny.git"));
     set_config(&mut f, &text);
     assert_eq!(f.rt_config.repos.len(), 1);
-    assert_eq!(f.rt_config.repos[0].url, "https://example.test/acme/tiny.git?query");
     let repos = "index/rattle-v1/repos";
     let before = tree(&f.dir, repos, began);
-    let background = Background::new();
-    let lister = Closing { background: &background, fetcher: Fetcher::new() };
+    let background = Arc::new(Background::new());
+    let server = background.clone();
+    let remote = std::thread::spawn(move || {
+        use std::io::Read;
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let asked = stream.read(&mut buf).unwrap_or(0) > 0;
+        let running = !server.stopped();
+        server.stop(std::time::Duration::ZERO);
+        asked && running
+    });
     let own = copy_config(&f.rt_config).ok().unwrap();
-    let mut indexer = Indexer::new(&f.dir, own, rt_lease(&f.dir), rt_follow(&f), lister, log_stderr);
+    let mut indexer = Indexer::new(&f.dir, own, rt_lease(&f.dir), rt_follow(&f), Scripted { fetcher: Fetcher::new() }, log_stderr);
     indexer.tick(&background);
-    assert!(background.stopped());
+    assert!(remote.join().unwrap(), "the server stopped after the request was sent");
     assert_eq!(indexer.failures(), vec![(TINY.to_string(), 1)], "the fetch was tried, and failed");
     assert!(tree(&f.dir, repos, began) == before, "nothing was recorded");
     let _ = std::fs::remove_dir_all(&f.dir);

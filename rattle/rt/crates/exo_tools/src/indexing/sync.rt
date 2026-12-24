@@ -585,17 +585,18 @@ pub fn sync_one(
 ) -> RepoSync {
     let mut asked_at: Option<i64> = None;
     let fetching = fetcher.is_some();
-    let done = match sync_repo(root_dir, config, repo, fetcher, &mut asked_at) {
+    let outcome = sync_repo(root_dir, config, repo, fetcher, &mut asked_at);
+    let stopped = match stopping {
+        Some(background) => fetching && background.stopped(),
+        None => false,
+    };
+    let done = match outcome {
         Ok(done) => done,
         Err(e) => {
             let mut failed = RepoSync::new(repo.id.as_str());
             failed.error = Some(e.message);
             failed
         }
-    };
-    let stopped = match stopping {
-        Some(background) => fetching && background.stopped(),
-        None => false,
     };
     if done.error.is_none() || !stopped {
         crate::indexing::remote::record_sync(root_dir, repo.url.as_str(), &done, asked_at, store::now_unix());

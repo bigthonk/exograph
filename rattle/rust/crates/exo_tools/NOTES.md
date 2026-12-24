@@ -313,8 +313,8 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   (`record_sync`): a fetch that worked sets every indexed ref's remote to its indexed
   commit and clears the failure; a failure is kept; a sync that was to fetch but
   indexed the mirror of a URL this build cannot fetch from as it is clears the failure
-  too (it did what this build can), and says nothing of the remote. A sync that fails
-  once its server was told to stop leaves the record as it is: the stop may have
+  too (it did what this build can), and says nothing of the remote. A sync that
+  may fetch and fails once its server was told to stop leaves the record as it is: the stop may have
   cancelled the transfer, and a session closed during a server's first pass would leave
   the next one a repository that failed. `remote::poll` does the same. It lists each remote's
   tracked refs (`git ls-remote` in the Cargo binary, `exo_smart::Remote::ls_refs` in Rattle) and

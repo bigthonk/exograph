@@ -19,7 +19,8 @@
 //! - [`record_sync`], after each repository of a sync (`exograph sync` or a pass of the
 //!   server's indexer): a fetch that worked means the remote is at the indexed heads
 //!   (`lag_seconds` 0); a failure is recorded, with the time it was first seen.
-//!   A sync that fails once its server was told to stop is not recorded at all.
+//!   A sync that was given a fetcher and fails once its server was told to stop is not
+//!   recorded at all.
 //! - [`poll`], the server's check of the remotes every `[fetch] poll_seconds`: it lists
 //!   each remote's tracked refs (`ls-refs`, the reference's `git ls-remote`), records
 //!   what it saw, and says which repositories are behind and should be synced.
