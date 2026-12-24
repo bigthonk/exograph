@@ -921,3 +921,45 @@ fn every_kind_of_entry_left_out_of_a_vault_is_accounted_for() {
     std::fs::set_permissions(dir.join("vaults"), std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The canonical path of .exograph is 4096 bytes. The directory listing
+/// through the short parent link can still identify it as a single link.
+#[test]
+#[unconfined]
+#[partial]
+fn an_internal_link_at_the_path_limit_counts_once() {
+    use std::os::unix::fs::symlink;
+    let dir = std::env::temp_dir().join(format!("long-internal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("vaults")).unwrap();
+    std::fs::write(dir.join("exograph.toml"), "schema = 2\norganisation = \"alex\"\n[people.alex]\n").unwrap();
+    let config = exo_config::Config::load(&dir).unwrap();
+    let native = exo_config_rt::Config::load(&dir).ok().unwrap();
+    let mut target = std::fs::canonicalize(&dir).unwrap();
+    let mut left = 4081 - target.as_os_str().as_encoded_bytes().len();
+    while left > 0 {
+        let part = if left > 251 { 200 } else { left };
+        target.push("x".repeat(part - 1));
+        left -= part;
+    }
+    std::fs::create_dir_all(target.join("alex")).unwrap();
+    let parent = dir.join("vaults/person");
+    symlink(&target, &parent).unwrap();
+    let link = parent.join("alex/.exograph");
+    symlink("absent", &link).unwrap();
+    assert!(std::fs::symlink_metadata(target.join("alex/.exograph")).is_err());
+    let before = exo_tools::notes::vault_stamp(&dir);
+    assert_eq!(before, crate::shared::notes::vault_stamp(&dir));
+    // Replace just the parent link, leaving the target untouched.
+    let other = dir.join("other");
+    symlink(&target, &other).unwrap();
+    std::fs::rename(other, &parent).unwrap();
+    let after = exo_tools::notes::vault_stamp(&dir);
+    assert_ne!(before, after);
+    assert_eq!(after, crate::shared::notes::vault_stamp(&dir));
+    let text = served_by_both(&dir, &config, &native, "{}");
+    let status = exo_json::parse(&text).unwrap();
+    assert_eq!(status.pointer("/vault/skipped/unreadable").and_then(Value::as_u64), Some(1), "{text}");
+    std::fs::remove_file(link).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
