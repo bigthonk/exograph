@@ -5,18 +5,21 @@
 # exo_tools are.
 [package]
 name = "exo_platform"
-version = "0.0.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [lib]
 path = "src/lib.rs"
 
 [dependencies]
-exo_access = { path = "../crates/exo_access" }
-exo_cli = { path = "../crates/exo_cli", default-features = false }
-exo_fetch = { path = "../crates/exo_fetch" }
-exo_smart = { path = "../crates/exo_smart" }
+exo_access.workspace = true
+exo_cli.workspace = true
+exo_fetch.workspace = true
+exo_smart.workspace = true
 signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
 
 [dev-dependencies]

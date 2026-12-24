@@ -1,13 +1,16 @@
 [package]
 name = "exo_rsa"
-version = "0.0.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [dependencies]
-exo_bignum = { path = "../exo_bignum" }
-exo_hash = { path = "../exo_hash" }
-exo_sha512 = { path = "../exo_sha512" }
+exo_bignum.workspace = true
+exo_hash.workspace = true
+exo_sha512.workspace = true
 
 [lints]
 workspace = true
