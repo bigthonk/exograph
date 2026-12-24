@@ -104,6 +104,11 @@ export function sync(root: string): void {
   run(['sync', '--root', root, '--no-fetch']);
 }
 
+/** `exograph sync`: also clones and fetches the repositories, which are on this machine. */
+export function syncWithRepositories(root: string): void {
+  run(['sync', '--root', root]);
+}
+
 /**
  * A tool call through `exograph call`, as `who`: its JSON answer, the result or the
  * error body (printed on standard output either way; an error exits 1).
