@@ -8,27 +8,31 @@ Callers use `run()` below, which starts this file as a launcher of its own for e
 command. The command is held by the kernel, not by a check of its text:
 
 - Landlock (the Linux security module) denies every file access outside `read` (read and
-  execute) and `write`. System programs under /usr are readable; /etc, /proc, /home and
-  the rest are not. It also denies signals to processes outside the sandbox.
-- A seccomp filter refuses every new socket, and io_uring, which could open one. So there
-  is no network, and no way to the services of the host that listen on a local socket,
-  which Landlock alone would leave open: through the session bus of the user, a command
-  could have another process started outside the sandbox. Pipes and socket pairs work.
+  execute) and `write`. The distribution's programs (SYSTEM_READ) are readable; /etc,
+  /proc, /home, /usr/local and the rest are not. It also denies signals to processes
+  outside the sandbox.
+- A seccomp filter refuses what Landlock leaves open to a process of the same user:
+  every socket and socket pair, and io_uring, so there is no network and no way to a
+  service of the host that listens on a local socket; changing the permissions, owner,
+  times or attributes of a file, anywhere, scratch included (`chmod` and `touch` say so);
+  the limits and priority of other processes; System V and POSIX queues and shared
+  memory, and keyrings. It refuses `uname` too, which would tell the machine's name.
 - The environment is only what the caller gives. No variable of the harness, so no key,
   reaches the command.
 - The launcher stops the command at the deadline and kills everything it started,
   background processes included.
 
-What it does not do: Landlock does not hide that a path exists (`stat` and `cd` work,
-listing and reading do not), and there is no limit on the number of processes. It guards
+What it does not do: Landlock does not hide that a path exists, its size and dates or
+where a link points (`stat`, `readlink` and `cd` work, listing and reading do not), the
+distribution's files can be read, and there is no limit on processes or memory. It guards
 an evaluation against a model that wanders, not a host against an attacker with a kernel
 exploit. `run()` refuses to start anything when the kernel lacks what is listed above
 (Landlock ABI 6, Linux 6.12).
 """
-import ctypes, json, os, platform, resource, select, signal, subprocess, sys, time
+import ctypes, json, os, platform, select, signal, subprocess, sys, time
 
 MIN_ABI = 6
-SYSTEM_READ = ("/usr", "/bin", "/lib", "/lib64")
+SYSTEM_READ = ("/usr/bin", "/usr/lib", "/usr/lib64", "/usr/libexec", "/usr/share", "/bin", "/lib", "/lib64")
 DEVICES = ("/dev/null", "/dev/zero", "/dev/urandom", "/dev/random")
 
 # linux/landlock.h
@@ -42,8 +46,29 @@ NET_BIND_TCP, NET_CONNECT_TCP = 1, 2
 SCOPE_ABSTRACT_UNIX, SCOPE_SIGNAL = 1, 2
 PR_SET_NO_NEW_PRIVS, PR_SET_SECCOMP, PR_SET_CHILD_SUBREAPER = 38, 22, 36
 
-# machine: (AUDIT_ARCH, socket, io_uring_setup)
-SECCOMP = {"x86_64": (0xC000003E, 41, 425), "aarch64": (0xC00000B7, 198, 425)}
+# asm/unistd.h: what the filter refuses. The numbers from 424 up are the same everywhere.
+REFUSED = {
+    "x86_64": {
+        "socket": 41, "socketpair": 53, "uname": 63,
+        "chmod": 90, "fchmod": 91, "fchmodat": 268, "chown": 92, "fchown": 93, "lchown": 94, "fchownat": 260,
+        "utime": 132, "utimes": 235, "futimesat": 261, "utimensat": 280,
+        "setxattr": 188, "lsetxattr": 189, "fsetxattr": 190, "removexattr": 197, "lremovexattr": 198, "fremovexattr": 199,
+        "setpriority": 141, "sched_setparam": 142, "sched_setscheduler": 144, "sched_setaffinity": 203, "sched_setattr": 314, "ioprio_set": 251,
+        "shmget": 29, "shmat": 30, "shmctl": 31, "semget": 64, "semop": 65, "semctl": 66, "semtimedop": 220,
+        "msgget": 68, "msgsnd": 69, "msgrcv": 70, "msgctl": 71, "mq_open": 240, "mq_unlink": 241,
+        "add_key": 248, "request_key": 249, "keyctl": 250},
+    "aarch64": {
+        "socket": 198, "socketpair": 199, "uname": 160,
+        "fchmod": 52, "fchmodat": 53, "fchownat": 54, "fchown": 55, "utimensat": 88,
+        "setxattr": 5, "lsetxattr": 6, "fsetxattr": 7, "removexattr": 14, "lremovexattr": 15, "fremovexattr": 16,
+        "setpriority": 140, "sched_setparam": 118, "sched_setscheduler": 119, "sched_setaffinity": 122, "sched_setattr": 274, "ioprio_set": 30,
+        "shmget": 194, "shmctl": 195, "shmat": 196, "semget": 190, "semctl": 191, "semtimedop": 192, "semop": 193,
+        "msgget": 186, "msgctl": 187, "msgrcv": 188, "msgsnd": 189, "mq_open": 180, "mq_unlink": 181,
+        "add_key": 217, "request_key": 218, "keyctl": 219}}
+REFUSED_EVERYWHERE = {"io_uring_setup": 425, "fchmodat2": 452, "setxattrat": 463, "removexattrat": 466, "file_setattr": 469}
+# machine: (AUDIT_ARCH, ioctl, prlimit64); these two are refused for some arguments only
+SECCOMP = {"x86_64": (0xC000003E, 16, 302), "aarch64": (0xC00000B7, 29, 261)}
+SET_FILE_FLAGS = (0x40086602, 0x401C5820)  # FS_IOC_SETFLAGS, FS_IOC_FSSETXATTR
 
 
 class Ruleset(ctypes.Structure):
@@ -113,13 +138,19 @@ def _landlock(libc, read, write):
     os.close(rules)
 
 
-def _no_sockets(libc):
-    arch, nr_socket, nr_uring = SECCOMP[platform.machine()]
+def _filter(libc):
+    arch, nr_ioctl, nr_prlimit = SECCOMP[platform.machine()]
     load, equal, above, ret = 0x20, 0x15, 0x35, 0x06  # LD|W|ABS, JMP|JEQ|K, JMP|JGE|K, RET|K
     allow, refuse, kill = 0x7FFF0000, 0x00050000 | 1, 0x80000000  # ALLOW, ERRNO EPERM, KILL_PROCESS
     code = [(load, 0, 0, 4), (equal, 1, 0, arch), (ret, 0, 0, kill),
-            (load, 0, 0, 0), (above, 0, 1, 0x40000000), (ret, 0, 0, refuse),  # the x32 calls of x86_64
-            (equal, 1, 0, nr_uring), (equal, 0, 1, nr_socket), (ret, 0, 0, refuse), (ret, 0, 0, allow)]
+            (load, 0, 0, 0), (above, 0, 1, 0x40000000), (ret, 0, 0, refuse)]  # the x32 calls of x86_64
+    for number in list(REFUSED[platform.machine()].values()) + list(REFUSED_EVERYWHERE.values()):
+        code += [(equal, 0, 1, number), (ret, 0, 0, refuse)]
+    # The lower half of an argument, on these little-endian machines: 16 is the first, 24 the second.
+    code += [(equal, 0, 5, nr_ioctl), (load, 0, 0, 24), (equal, 1, 0, SET_FILE_FLAGS[0]), (equal, 0, 1, SET_FILE_FLAGS[1]),
+             (ret, 0, 0, refuse), (ret, 0, 0, allow),
+             (equal, 0, 3, nr_prlimit), (load, 0, 0, 16), (equal, 1, 0, 0), (ret, 0, 0, refuse),  # another process than oneself
+             (ret, 0, 0, allow)]
     filters = (Filter * len(code))(*[Filter(*c) for c in code])
     program = Program(len(code), filters)
     _ok(libc.prctl(PR_SET_SECCOMP, 2, ctypes.byref(program), 0, 0), "seccomp")
@@ -127,6 +158,7 @@ def _no_sockets(libc):
 
 def _child(spec, out):
     """In the forked child: enter the sandbox and become the command."""
+    import resource  # not on every platform that imports this file to ask unavailable()
     libc = _libc()
     os.setsid()
     null = os.open("/dev/null", os.O_RDONLY)
@@ -139,7 +171,7 @@ def _child(spec, out):
     os.chdir(spec["cwd"])
     _ok(libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), "no_new_privs")
     _landlock(libc, spec["read"], spec["write"])
-    _no_sockets(libc)
+    _filter(libc)
     os.execve(spec["argv"][0], spec["argv"], spec["env"])
 
 
@@ -184,11 +216,11 @@ def launch(spec):
         os._exit(126)
     os.close(w)
     deadline = time.time() + spec["timeout"]
-    kept, cut, status, open_pipe = b"", False, None, True
+    kept, cut, status, open_pipe, killed = b"", False, None, True, False
 
     def drain(wait):
         nonlocal kept, cut, open_pipe
-        while open_pipe and select.select([r], [], [], wait)[0]:
+        while open_pipe and (killed or time.time() < deadline) and select.select([r], [], [], wait)[0]:
             data = os.read(r, 65536)
             open_pipe = bool(data)
             room = spec["limit"] - len(kept)
@@ -203,6 +235,7 @@ def launch(spec):
         status = st if done else None
     timed_out = status is None
     _kill_all()  # what the command left running holds the pipe
+    killed = True  # nobody writes any more, so what is left in the pipe ends
     drain(0)
     code = None if timed_out else os.waitstatus_to_exitcode(status)
     return {"code": code, "timed_out": timed_out, "cut": cut, "output": kept.decode(errors="replace")}

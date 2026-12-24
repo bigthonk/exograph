@@ -68,7 +68,7 @@ def run(system, user, question):
                 "cache_control": {"type": "ephemeral"}}
         try:
             r = _post(body, key)
-        except RuntimeError as e:  # what the turns before it cost stays in the row
+        except Exception as e:  # what the turns before it cost stays in the row
             out["stop"] = "harness_error: %s" % e
             break
         out["turns"] += 1

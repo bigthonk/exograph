@@ -5,11 +5,14 @@
 
 <run dir> holds org.json and workspace/ (seed2.py). What is indexed, each chunk with one
 vector: every write and roster entry as one document (records.py), and the code: every
-text file git tracks at the head of each repository, in windows of 30 lines that overlap
-by 5 and are cut at 2,000 characters, each headed by its path. Files of data (DATA below:
+text file git tracks at the head of each repository, in windows of at most 30 lines and
+1,500 characters, each headed by its path. A full window shares its last 5 lines with the
+next, one that ends for its length does not, and a longer line is cut into several
+windows, so every line is in one. The model itself reads the first 512 tokens of a passage. Files of data (DATA below:
 word lists, haystacks and measurements of the benchmarks), files over 512 KiB and files
-that are not UTF-8 text are skipped and counted. No git history is indexed: a vector index of text has none, so the
-history questions are out of its reach.
+that are not UTF-8 text are skipped and counted.
+No git history is indexed: a vector index of text has none, so the history questions are
+out of its reach.
 
 The embedder is `bge-small-en-v1.5` (MIT) through fastembed 0.10.0 (Apache-2.0), on this
 machine: no key, and no text leaves it. Install it in a virtual environment outside the
@@ -18,7 +21,8 @@ Embedding is the slow part, some minutes on the --threads given, and is done onc
 `--embedder hash` needs neither and is for tests only: it matches words, not meaning.
 
 Writes <run dir>/vector/: chunks.jsonl, vectors.f32 (little-endian float32, one unit
-vector per chunk) and index.json (embedder, sizes, seconds). To reset, delete that
+vector per chunk) and index.json (the embedder with its version and the digest of its
+model files, sizes, seconds). A query is only answered by that same embedder. To reset, delete that
 folder; nothing is written while questions are asked.
 """
 import argparse, array, hashlib, json, math, os, re, subprocess, sys, time
@@ -26,7 +30,7 @@ import argparse, array, hashlib, json, math, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import records  # noqa: E402
 
-WINDOW, STEP, MAX_BYTES, MAX_CHARS = 30, 25, 512 * 1024, 2000
+WINDOW, OVERLAP, MAX_BYTES, MAX_CHARS = 30, 5, 512 * 1024, 1500
 DATA = (".txt", ".csv", ".sum", ".lock")  # but not CMakeLists.txt, which is code
 MODEL = "BAAI/bge-small-en-v1.5"
 # What the model's own card asks to put before a query, and not before a passage.
@@ -40,7 +44,7 @@ def unit(v):
 
 class HashEmbedder:
     """Words hashed into 256 places. Deterministic and offline; for tests."""
-    name = "hash (tests only)"
+    identity = "hash (tests only)"
 
     def __init__(self, threads=None):
         pass
@@ -57,11 +61,15 @@ class HashEmbedder:
 
 
 class Bge:
-    name = MODEL + " through fastembed"
-
     def __init__(self, threads=4):
-        from fastembed import TextEmbedding  # only this embedder needs a package
-        self.model = TextEmbedding(MODEL, threads=threads)
+        import fastembed  # only this embedder needs a package
+        self.model = fastembed.TextEmbedding(MODEL, threads=threads)
+        folder, digest = str(self.model.model._model_dir), hashlib.sha256()
+        for name in sorted(os.listdir(folder)):
+            if name.endswith((".onnx", ".json", ".txt")):
+                with open(os.path.join(folder, name), "rb") as f:
+                    digest.update(("%s\0%s\0" % (name, hashlib.sha256(f.read()).hexdigest())).encode())
+        self.identity = "%s, fastembed %s, model files sha256:%s" % (MODEL, fastembed.__version__, digest.hexdigest())
 
     def passages(self, texts):
         for v in self.model.embed(texts, batch_size=16):
@@ -72,6 +80,23 @@ class Bge:
 
 
 EMBEDDERS = {"bge": Bge, "hash": HashEmbedder}
+
+
+def windows(lines):
+    """[(first line, last line, text)], 1-based, that together hold every line."""
+    out, at = [], 0
+    while at < len(lines):
+        end, size = at, 0
+        while end < len(lines) and end - at < WINDOW and size + len(lines[end]) < MAX_CHARS:
+            size += len(lines[end]) + 1
+            end += 1
+        if end == at:  # one line longer than a window
+            out += [(at + 1, at + 1, lines[at][i:i + MAX_CHARS]) for i in range(0, len(lines[at]), MAX_CHARS)]
+            at += 1
+            continue
+        out.append((at + 1, end, "\n".join(lines[at:end])))
+        at = end if end - at < WINDOW or end == len(lines) else end - OVERLAP
+    return out
 
 
 def code_chunks(workspace):
@@ -96,12 +121,8 @@ def code_chunks(workspace):
             if len(data) > MAX_BYTES or "\0" in text:
                 skipped += 1
                 continue
-            lines = text.splitlines()
-            for at in range(0, max(1, len(lines) - (WINDOW - STEP)), STEP):
-                body = "\n".join(lines[at:at + WINDOW])[:MAX_CHARS]
-                if body.strip():
-                    out.append({"kind": "code", "where": "%s/%s:%d-%d" % (repo, path, at + 1, min(at + WINDOW, len(lines))),
-                                "text": body})
+            out += [{"kind": "code", "where": "%s/%s:%d-%d" % (repo, path, first, last), "text": body}
+                    for first, last, body in windows(text.removesuffix("\n").split("\n")) if body.strip()]
     return out, skipped
 
 
@@ -128,7 +149,7 @@ def build(run_dir, embedder):
         f.writelines(json.dumps(c) + "\n" for c in chunks)
     with open(os.path.join(out_dir, "vectors.f32"), "wb") as f:
         vectors.tofile(f)
-    info = {"embedder": embedder.name, "dims": dims, "notes": notes, "code": len(code), "files_skipped": skipped,
+    info = {"name": next(n for n, e in EMBEDDERS.items() if isinstance(embedder, e)), "embedder": embedder.identity, "dims": dims, "notes": notes, "code": len(code), "files_skipped": skipped,
             "seconds": round(time.time() - start, 1)}
     with open(os.path.join(out_dir, "index.json"), "w") as f:
         json.dump(info, f, indent=1)

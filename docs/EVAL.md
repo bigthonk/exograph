@@ -361,19 +361,19 @@ Issue #570 adds ways of giving an agent memory that the runs of 2026-12-06 left 
 and the reason it is in or out. **None of them has been scored yet**: a run costs money
 and waits for the owner's approval. What is there, and checked with no model:
 
-- `corpus.py <corpus>`: the eight repositories at the heads the set was made from, without
-  the branches and tags that came later. On 2026-12-24 `orggen.py` gave the committed
-  `sets/set2-org.json` byte for byte on it, and `check.py` passed; on plain clones of the
-  same heads it did not, because `ky` and `memchr` have released since.
+- `corpus.py <corpus>`: the eight repositories at the heads the set was made from, with the
+  tags of `sets/set2-tags.json` and nothing later. On 2026-12-24 `orggen.py` gave the
+  committed `sets/set2-org.json` byte for byte on it, and `check.py` passed; on plain clones
+  of the same heads it did not, because `ky` and `memchr` have released since.
 - `system_shell.py`: the plain agent with a shell in place of its four tools, on the same
   workspace. `sandbox.py` holds each command to a disposable copy of it, with no network
-  (Linux 6.12 or later).
+  (Linux 6.12 or later); its head says what it does not hold.
 - `system_vector.py`, `seed_vector.py`: a vector retrieval baseline with a local embedder.
   Needs fastembed in a virtual environment outside the repository.
 - `measures.py <results dir>`: what `report.py` leaves out: answers refused and answers
   that disclose a withheld fact, exact answers over the classes a system can answer at
   all, time per question, and an estimate of the cost from `prices.json`.
-- `run.py --max-usd USD`: a limit on what a run may spend.
+- `run.py --max-usd USD`: a limit on what a run may spend; `--resume` goes on after it.
 
 ```sh
 python3 eval/compare/corpus.py <corpus>
@@ -383,13 +383,19 @@ cp eval/compare/results/2026-12-06/questions.json <run dir>/questions.json  # th
 python3 eval/compare/seed2.py <run dir> <corpus>
 python3 -m venv <venv> && <venv>/bin/pip install fastembed==0.10.0
 <venv>/bin/python eval/compare/seed_vector.py <run dir>
-<venv>/bin/python eval/compare/run.py <run dir> shell,vector --max-usd 25   # costs money; needs a key (agent.py)
+
+# The only step that costs money. The key is read from the file, a line ANTHROPIC_API_KEY=...,
+# and the run stops by itself at the limit. The same command with --resume goes on, with a
+# limit of its own.
+EVAL_ENV_FILE=<env file> <venv>/bin/python eval/compare/run.py <run dir> shell,vector --max-usd 25
+
 python3 eval/compare/report.py <run dir>/results --questions <run dir>/questions.json --check
 python3 eval/compare/measures.py <run dir>/results --questions <run dir>/questions.json --classes
 ```
 
-`expansion_test.py` checks all of it offline with scripted replies in place of the model,
-and CI runs it through `run_test.py`.
+`expansion_test.py` checks them offline, on a small made-up corpus, with scripted replies in
+place of the model and hashed words in place of the embedder; CI runs it through
+`run_test.py`. The real corpus and the real embedder are checked by the commands above.
 
 ## Comparison set 3: a larger organisation, conflicts, and code across repositories
 

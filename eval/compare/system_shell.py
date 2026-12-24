@@ -4,12 +4,12 @@ The workspace is the one seed2.py plants for the baseline: repos/ (the checkouts
 (a git repository, one commit per write) and organisation.toml. As for the baseline, there
 is no access control, the agent is not told the access rules, and there is no record of
 what a writer had read. What differs from `Baseline` is only the tool: one `bash` tool,
-with every program of the host's /usr, instead of list_dir, grep, read_file and read-only
+with the programs of the host's distribution, instead of list_dir, grep, read_file and read-only
 git. Comparing the two rows measures the shell.
 
 Each command runs in sandbox.py on a disposable copy of the workspace under /tmp, made once
-per run and deleted at its end, with the checkouts copied in place of the links. A command
-can read that copy and the system's programs; it can write only to a scratch folder that is
+per run and deleted at its end, with the checkouts copied in place of the links and git's
+reflogs left out, which name whoever made the clone and from where. A command can read that copy and the system's programs; it can write only to a scratch folder that is
 new for each question and deleted after it; it has no network and no environment of the
 harness. The question file, the results and the rest of the run directory are outside it. A
 command is a fresh shell in the workspace, stopped after 60 seconds.
@@ -35,7 +35,9 @@ def disposable(workspace):
         copy = os.path.join(top, "workspace")
         shutil.copytree(workspace, copy, symlinks=True, ignore=lambda d, names: ["repos"] if d == workspace else [])
         for r in sorted(os.listdir(os.path.join(workspace, "repos"))):
-            shutil.copytree(os.path.realpath(os.path.join(workspace, "repos", r)), os.path.join(copy, "repos", r), symlinks=True)
+            source = os.path.realpath(os.path.join(workspace, "repos", r))
+            shutil.copytree(source, os.path.join(copy, "repos", r), symlinks=True,
+                            ignore=lambda d, names: ["logs", "FETCH_HEAD"] if d == os.path.join(source, ".git") else [])
         _copies[workspace] = copy, round(time.time() - start, 1)
     return _copies[workspace]
 
@@ -59,7 +61,7 @@ class Shell:
         return [{"name": "bash", "description":
                  "Run a command with bash and return its output (stdout and stderr). " + self.where +
                  " Each call is a new shell that starts in the workspace; nothing but files in $TMPDIR carries over "
-                 "between calls. The workspace is read-only, there is no network, and a command is stopped after %d seconds." % TIMEOUT,
+                 "between calls. The workspace is read-only, there is no network, chmod and touch are refused, and a command is stopped after %d seconds." % TIMEOUT,
                  "input_schema": {"type": "object", "required": ["command"], "properties": {"command": {"type": "string"}}}}]
 
     def call(self, name, a):

@@ -37,7 +37,9 @@ def roster(model):
         out.append((p, "%s (%s) is a person. Teams: %s." % (d["name"], p, ", ".join(d["teams"]) or "none")))
     for a, d in sorted(org["agents"].items()):
         kind, owner = d["owner"].split(":", 1)
-        out.append((a, "%s is an AI agent. Accountable for it: the %s %s. Teams: %s." % (a, kind, owner, ", ".join(d["teams"]) or "none")))
+        out.append((a, "%s is an agent of kind %s. Accountable for it: the %s %s. Teams: %s.%s" % (
+            a, d["kind"], kind, owner, ", ".join(d["teams"]) or "none",
+            " Ceiling: %s." % ", ".join(d["ceiling"]) if sorted(d["ceiling"]) != ["agent", "org", "person", "team"] else "")))
     return [{"id": "roster:" + name, "vault": "org", "note": "organisation/%s" % name, "date": "", "writer": "", "chain": "",
              "category": "roster", "replaces": None, "text": "Organisation roster\n" + text} for name, text in out]
 

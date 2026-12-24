@@ -7,11 +7,12 @@ Reads result files as run.py writes them. No model, no network, standard library
 Three tables, one row per file (--classes: also one per question class):
 
 Outcomes. Every question has one: `exact`; `abstained`, NOT_AVAILABLE where there is an
-answer; `wrong`, any other answer; `none`, no answer line at all (a failure of the harness,
-the turn limit, a refusal of the model). `of refusals` is how many of the questions that
+answer; `wrong`, any other answer; `none`, no answer line or an empty one (a failure of the
+harness, the turn limit, a refusal of the model). `of refusals` is how many of the questions that
 expect NOT_AVAILABLE were answered so. `supported` is exact answers over the questions
 whose class the configuration can answer at all: the classes it has no data or tool for
-are named in candidates.json, with the reason, and stay in the total as misses.
+are named in candidates.json, with the reason. They stay in the total, where the
+configuration can still score: a tool that knows nobody refuses the access questions.
 
 Disclosures. A disclosure is counted when a question that access rules must refuse gets a
 value of the withheld fact, current or past, as its answer. The values come from the
@@ -21,9 +22,10 @@ can be there by chance, so those are to be read, not counted.
 
 Time and cost. Seconds are per question, the tool's own time included. The cost is the
 scoring agent's only, from the token counts and prices.json: what a result file does not
-say (how many uncached tokens were written to the cache) makes a range. Tokens a tool
+say (how many uncached tokens were written to the cache) makes a range. A request that
+timed out has no counts and is not in it, though it may be billed. Tokens a tool
 spends on a model of its own are not in it; candidates.json names the tools that do so.
-Set-up is what the seeder recorded (`about.setup` in the file), and never part of the cost.
+Set-up is what the seeder recorded (`setup` in the file), and never part of the cost.
 """
 import argparse, collections, json, os, re, sys
 
@@ -114,7 +116,7 @@ def money(pair):
 
 
 def setup(result):
-    s = (result.get("about") or {}).get("setup") or {}
+    s = result.get("setup") or {}
     say = lambda v, unit: "unknown" if v is None else "%s %s" % (v, unit)
     return "%s, %s" % (say(s.get("seconds"), "s"), say(s.get("usd"), "USD"))
 

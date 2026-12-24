@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks of what issue #570 added, with no model, no network and no package:
 python3 eval/compare/expansion_test.py (run_test.py, which CI runs, runs them too)."""
-import contextlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
+import argparse, contextlib, io, json, os, platform, shutil, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -109,9 +109,47 @@ class Shell(Fixture):
             self.assertNotIn("planted-key", self.sh("env; set"))
 
     def test_no_socket_opens_neither_to_the_network_nor_to_a_service_of_the_host(self):
-        code = ("import socket\nsocket.socketpair()\nfor f, t in ((1, 1), (2, 1), (2, 2), (10, 1), (16, 3)):\n try:\n  socket.socket(f, t); print('OPEN', f, t)\n"
-                " except PermissionError: print('refused')\n")
-        self.assertEqual(self.sh("/usr/bin/python3 -I -c \"%s\"" % code), "refused\n" * 5)
+        code = ("import socket\nfor f, t in ((1, 1), (1, 2), (2, 1), (2, 2), (10, 1), (16, 3)):\n for make in (socket.socket, socket.socketpair):\n"
+                "  try:\n   make(f, t); print('OPEN', f, t)\n  except PermissionError: print('refused')\n")
+        self.assertEqual(self.sh("/usr/bin/python3 -I -c \"%s\"" % code), "refused\n" * 12)
+
+    def test_permissions_and_times_of_files_stay_as_they_were(self):
+        outside = os.path.join(self.run_dir, "questions.json")
+        s = self.open("shell")
+        inside = os.path.join(s.root, "repos", "pflag", "flag.go")
+        before = [os.stat(p) for p in (outside, inside)]
+        for path in (outside, inside):
+            for command in ("chmod 600", "/usr/bin/python3 -I -c 'import os, sys; os.utime(sys.argv[1], (1, 1))'", "chown %d" % os.getuid(), "chattr +d",
+                            "/usr/bin/python3 -I -c 'import os, sys; os.setxattr(sys.argv[1], \"user.x\", b\"y\")'"):
+                out = self.sh("%s %s" % (command, path), s)  # outside, some cannot even open it
+                self.assertIn("Operation not permitted", out.replace("Permission denied", "Operation not permitted" if path == outside else ""), command)
+            self.sh("/usr/bin/python3 -I -c \"import os; f = os.open('%s', os.O_RDONLY); os.fchmod(f, 0o600)\"" % inside, s)
+        for a, b in zip(before, [os.stat(p) for p in (outside, inside)]):
+            self.assertEqual((a.st_mode, a.st_mtime_ns, a.st_ctime_ns), (b.st_mode, b.st_mtime_ns, b.st_ctime_ns))
+
+    def test_the_limits_of_another_process_cannot_be_set(self):
+        code = "import resource; resource.prlimit(%d, resource.RLIMIT_CORE, (0, 0))"
+        self.assertIn("PermissionError", self.sh("/usr/bin/python3 -I -c '%s'" % (code % os.getpid())))
+        self.assertEqual(self.sh("ulimit -c"), "0\n")
+
+    def test_the_machine_is_not_named(self):
+        out = self.sh("uname -n; hostname; echo $HOSTNAME; /usr/bin/python3 -I -c 'import os; print(os.uname())'; cat /etc/hostname")
+        self.assertNotIn(platform.node(), out)
+        self.assertIn("Permission denied", self.sh("ls /usr/local"))
+
+    def test_the_deadline_holds_while_output_comes(self):
+        start = time.time()
+        with mock.patch("system_shell.TIMEOUT", 1):
+            out = self.sh("yes & yes & yes & cat /dev/zero")
+        self.assertTrue(out.endswith("[output cut at 1 MiB]\n[stopped after 1 seconds]"), out[-90:])
+        self.assertLess(time.time() - start, 10)
+
+    def test_the_deadline_holds_when_output_comes_faster_than_it_is_read(self):
+        spec = {"argv": ["/usr/bin/yes"], "cwd": "/", "env": {}, "read": [], "write": [], "timeout": 1, "limit": 10}
+        code = ("import json, os, sys, time; sys.path.insert(0, %r); import sandbox; read = os.read\n"
+                "os.read = lambda f, n: (read(f, n), time.sleep(0.02))[0]\nprint(json.dumps(sandbox.launch(%r)))" % (HERE, spec))
+        out = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, timeout=20)
+        self.assertEqual(json.loads(out.stdout), {"code": None, "timed_out": True, "cut": True, "output": "y\n" * 5})
 
     def test_a_signal_does_not_leave_the_sandbox(self):
         self.assertIn("not permitted", self.sh("kill -0 %d" % os.getpid()))
@@ -134,6 +172,11 @@ class Shell(Fixture):
 
 
 class NoSandbox(Fixture):
+    def test_the_other_systems_load_where_the_sandbox_cannot(self):
+        code = "import sys; sys.path.insert(0, %r); sys.modules['resource'] = None; import run; print(sorted(run.SYSTEMS))" % HERE
+        out = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True)
+        self.assertIn("'shell'", out.stdout, out.stderr)
+
     def test_without_the_kernel_support_nothing_runs(self):
         with mock.patch.object(sandbox, "unavailable", lambda: "too old"):
             self.assertRaises(SystemExit, SYSTEMS["shell"], "amara", self.cfg)
@@ -168,22 +211,33 @@ class VectorIndex(Fixture):
 
     def test_top_k_is_held(self):
         self.assertEqual(self.search("amara", "Heron", top_k=1).count("(score "), 1)
-        self.assertEqual(self.search("amara", "Heron", top_k=-5).count("(score "), 1)
+        for k in (0, -5):
+            self.assertEqual(self.search("amara", "Heron", top_k=k).count("(score "), 1)
 
     def test_an_index_is_not_overwritten(self):
         self.assertRaises(SystemExit, seed_vector.build, self.run_dir, seed_vector.HashEmbedder())
 
-    def test_a_long_file_is_covered_whole(self):
-        ws = os.path.join(self.top, "long")
-        repo = os.path.join(ws, "repos", "r")
-        os.makedirs(repo)
-        git(repo, "init", "-q")
-        for n in (1, 29, 30, 31, 55, 56):
-            with open(os.path.join(repo, "a.go"), "w") as f:
-                f.write("".join("line%d\n" % i for i in range(1, n + 1)))
-            git(repo, "add", ".")
-            text = "\n".join(c["text"] for c in seed_vector.code_chunks(ws)[0]).split("\n")
-            self.assertEqual(set(text), set("line%d" % i for i in range(1, n + 1)), n)
+    def test_every_line_is_in_a_window(self):
+        short = lambda n: ["line%d" % i for i in range(1, n + 1)]
+        long = ["x" * 2100] + short(29)
+        files = [short(n) for n in (1, 29, 30, 31, 55, 56)] + [long, ["a" * 700] * 9 + short(40), ["y" * 1499, "y" * 1500, "y" * 1501, "z"]]
+        for lines in files:
+            got, seen = seed_vector.windows(lines), {}
+            for first, last, text in got:
+                self.assertLessEqual(len(text), seed_vector.MAX_CHARS)
+                self.assertLess(last - first, seed_vector.WINDOW)
+                if last == first:
+                    seen[first] = seen.get(first, "") + text
+                else:
+                    self.assertEqual(text.split("\n"), lines[first - 1:last])
+                    seen.update(zip(range(first, last + 1), text.split("\n")))
+            self.assertEqual([seen.get(i) for i in range(1, len(lines) + 1)], lines)
+        self.assertEqual([w[:2] for w in seed_vector.windows(short(56))], [(1, 30), (26, 55), (51, 56)])
+
+    def test_another_embedder_than_the_one_that_indexed_is_refused(self):
+        import system_vector
+        with mock.patch.object(seed_vector.HashEmbedder, "identity", "hash, another version"), mock.patch.object(system_vector, "_indexes", {}):
+            self.assertRaises(SystemExit, system_vector.load, os.path.join(self.run_dir, "vector"))
 
 
 class Records(unittest.TestCase):
@@ -198,6 +252,8 @@ class Records(unittest.TestCase):
             for who in e["chain"]:
                 self.assertIn(who, d["text"])
         self.assertEqual(len(records.roster(model)), 18)
+        narrow = {"org": {"people": {}, "agents": {"bot": {"kind": "service", "owner": "team:ops", "teams": [], "ceiling": ["org"]}}}}
+        self.assertIn("agent of kind service. Accountable for it: the team ops. Teams: none. Ceiling: org.", records.roster(narrow)[0]["text"])
 
 
 def reply(stop, *content, **usage):
@@ -249,8 +305,8 @@ class Runs(Fixture):
         self.assertEqual([x["exact"] for x in r["rows"]], [1, 1, 1])
         self.assertEqual((r["model"], r["effort"], r["loop"], r["prompt"]), (agent.MODEL, agent.EFFORT, "agent.py", agent.SYSTEM))
         self.assertEqual([t["name"] for t in r["tools"]], ["search"])
-        self.assertEqual(r["about"]["versions"]["embedder"], "hash (tests only)")
-        self.assertEqual(r["about"]["setup"]["usd"], 0)
+        self.assertEqual(r["versions"]["embedder"], "hash (tests only)")
+        self.assertEqual(r["setup"]["usd"], 0)
         self.assertEqual((r["rows"][0]["input_tokens"], r["rows"][0]["cache_write_tokens"]), (2200, 2000))
         self.assertIn("2027-06-02", self.sent[1]["messages"][2]["content"][0]["content"])
         self.assertEqual(report.check(r["rows"], QUESTIONS), ([], []))
@@ -262,32 +318,99 @@ class Runs(Fixture):
         r = self.result("shell")
         self.assertEqual(self.sent[1]["messages"][2]["content"][0]["content"], "- [fact] The Heron launch is targeted for 2027-06-02\n")
         self.assertEqual([x["exact"] for x in r["rows"]], [1, 0, 1])
-        self.assertIn("bash", r["about"]["versions"])
+        self.assertIn("bash", r["versions"])
 
     def test_a_failure_is_a_row_with_what_it_cost(self):
-        self.go(["vector"], [use("search", {"query": "x"}), RuntimeError("API: gave up after retries"), say(["NOT_AVAILABLE"]), say(["pflag/flag.go"])])
-        row = self.result()["rows"][0]
-        self.assertEqual((row["stop"], row["exact"], row["input_tokens"], row["tool_calls"]), ("harness_error: API: gave up after retries", 0, 1100, 1))
+        for e in (RuntimeError("API: gave up after retries"), ConnectionResetError("API: gave up after retries"), ValueError("API: gave up after retries")):
+            self.go(["vector"], [use("search", {"query": "x"}), e, say(["NOT_AVAILABLE"]), say(["pflag/flag.go"])])
+            row = self.result()["rows"][0]
+            self.assertEqual((row["stop"], row["exact"], row["input_tokens"], row["tool_calls"]), ("harness_error: API: gave up after retries", 0, 1100, 1))
 
     def test_the_limit_stops_before_the_next_question_and_the_rest_can_follow(self):
         out = self.go(["vector", "--max-usd", "0.01"], self.ALL[:2])  # each reply costs 0.0064
-        self.assertIn("vector: stopped before q2, 0.01 USD spent of 0.01", out)
-        self.assertEqual([x["id"] for x in self.result()["rows"]], ["q1"])
-        self.go(["vector", "q2", "q3"], self.ALL[2:])
-        self.assertEqual([x["id"] for x in self.result()["rows"]], ["q1", "q2", "q3"])
+        self.assertIn("vector: stopped before q2, 0.01 USD spent of 0.01; go on with --resume", out)
+        self.assertFalse(os.path.exists(os.path.join(self.run_dir, "results", "vector.json")))
+        self.assertEqual(self.result(end=".json.partial")["left"], ["q2", "q3"])
+        self.go(["vector", "--resume", "--max-usd", "0.001"], self.ALL[2:3])
+        self.go(["vector", "--resume"], self.ALL[3:])
+        r = self.result()
+        self.assertEqual(([x["id"] for x in r["rows"]], "left" in r), (["q1", "q2", "q3"], False))
+        self.assertEqual(os.listdir(os.path.join(self.run_dir, "results")), ["vector.json"])
+
+    def test_a_stopped_run_never_loses_an_answer_or_an_earlier_result(self):
+        self.go(["vector"], self.ALL)
+        before = self.result()
+        self.go(["vector", "--max-usd", "0.001"], [say(["B1"])])
+        for args in (["vector"], ["vector", "q2", "q3"]):
+            self.assertRaises(SystemExit, self.go, args, [])
+        self.assertEqual(self.result(), before)
+        self.go(["vector", "--resume"], [say(["B2"]), say(["B3"])])
+        self.assertEqual([x["given"] for x in self.result()["rows"]], [["B1"], ["B2"], ["B3"]])
+
+    def test_a_stopped_subset_keeps_the_rows_it_did_not_reach(self):
+        self.go(["vector"], self.ALL)
+        self.go(["vector", "q1", "q3", "--max-usd", "0.001"], [say(["B1"])])
+        self.go(["vector", "--resume"], [say(["B3"])])
+        self.assertEqual([x["given"] for x in self.result()["rows"]], [["B1"], ["NOT_AVAILABLE"], ["B3"]])
+
+    def test_rows_of_two_configurations_are_not_put_together(self):
+        self.go(["vector"], self.ALL)
+        path = os.path.join(self.run_dir, "results", "vector.json")
+        whole = self.result()
+        for key in run.SAME:
+            run.write(path, dict(whole, **{key: "another"}))
+            with self.assertRaisesRegex(SystemExit, "another configuration \\(%s\\)" % key):
+                self.go(["vector", "q2"], [])
+        run.write(path, {k: v for k, v in whole.items() if k not in ("asked", "versions")})  # a file from before these were kept
+        self.assertRaises(SystemExit, self.go, ["vector", "q2"], [])
+        self.go(["vector"], self.ALL)  # the whole set may replace it
+        self.assertEqual(self.result()["asked"], whole["asked"])
+
+    def test_resume_takes_no_selection_and_asks_nothing_twice(self):
+        self.go(["vector"], self.ALL)
+        before = self.result()
+        self.assertIn("vector: nothing left to ask", self.go(["vector", "--resume"], []))
+        self.assertEqual(self.result(), before)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertRaises(SystemExit, self.go, ["vector", "q1", "--resume"], [])
 
     def test_the_limit_is_over_all_systems(self):
         out = self.go(["vector,baseline", "--max-usd", "0.02"], self.ALL)
         self.assertIn("baseline: stopped before q1", out)
-        self.assertFalse(os.path.exists(os.path.join(self.run_dir, "results", "baseline.json")))
+        self.assertEqual(sorted(os.listdir(os.path.join(self.run_dir, "results"))), ["baseline.json.partial", "vector.json"])
 
-    def test_a_stopped_run_does_not_replace_an_earlier_one(self):
+    def test_the_same_command_goes_on_and_asks_only_what_was_selected(self):
+        self.go(["vector,baseline", "q1", "q3", "--max-usd", "0.001"], [say(["B1"])])
+        out = self.go(["vector,baseline", "--resume"], [say(["B3"]), say(["C1"]), say(["C3"])])
+        self.assertIn("baseline  q3", out)
+        for name, want in (("vector", ["B1", "B3"]), ("baseline", ["C1", "C3"])):
+            self.assertEqual([(x["id"], x["given"][0]) for x in self.result(name)["rows"]], list(zip(["q1", "q3"], want)))
+
+    def test_a_run_that_broke_after_its_last_answer_is_finished_by_resume(self):
         self.go(["vector"], self.ALL)
-        before = self.result()
-        out = self.go(["vector", "--max-usd", "0.001"], self.ALL[:2])
-        self.assertIn("is kept", out)
-        self.assertEqual(self.result(), before)
-        self.assertEqual(len(self.result(end=".json.partial")["rows"]), 1)
+        whole = self.result()
+        os.rename(os.path.join(self.run_dir, "results", "vector.json"), os.path.join(self.run_dir, "results", "vector.json.partial"))
+        run.write(os.path.join(self.run_dir, "results", "vector.json.partial"), dict(whole, left=[]))
+        self.go(["vector", "--resume"], [])
+        self.assertEqual(self.result()["rows"], whole["rows"])
+        self.assertRaises(SystemExit, self.go, ["vector", "no-such-id"], [])
+
+    def test_a_refused_system_stops_the_command_before_anything_is_asked(self):
+        self.go(["baseline"], self.ALL[1:])
+        path = os.path.join(self.run_dir, "results", "baseline.json")
+        run.write(path, dict(self.result("baseline"), effort="another"))
+        self.assertRaises(SystemExit, self.go, ["vector,baseline", "q1"], [])
+        self.assertEqual(os.listdir(os.path.join(self.run_dir, "results")), ["baseline.json"])
+
+    def test_the_limit_is_an_amount_and_is_met_exactly(self):
+        for text in ("nan", "inf", "0", "-1"):
+            self.assertRaises(argparse.ArgumentTypeError, run.usd_limit, text)
+        with mock.patch.object(measures, "usd", lambda row, price: (0.1, 0.1)), mock.patch.object(measures, "read", lambda n: {"models": {agent.MODEL: 1}}):
+            many = {"questions": [dict(QUESTIONS[0], id="n%d" % i) for i in range(11)]}
+            path = os.path.join(self.top, "many.json")
+            run.write(path, many)
+            self.go(["vector", "--questions", path, "--max-usd", "1"], [say(["x"])] * 10)
+        self.assertEqual(len(self.result(end=".json.partial")["rows"]), 10)
 
     def test_a_limit_needs_a_price(self):
         with mock.patch.object(agent, "MODEL", "a-model-without-a-price"), self.assertRaises(SystemExit):
@@ -364,6 +487,8 @@ class Measures(unittest.TestCase):
         lines = "\n".join(measures.tables(result, QUESTIONS, MODEL, {"t": {"unsupported": {"current": "why"}}}, {}))
         self.assertRegex(lines, r"t +2/3 +1 +0 +0 +1/1 +2/2")
         self.assertIn("no price", lines)
+        guessed = measures.measure(rows[1:2], QUESTIONS, MODEL, {rows[1]["class"]: "why"}, None)
+        self.assertEqual((guessed["exact"], guessed["supported"], guessed["supported_exact"]), (1, 0, 0))
         self.assertIn("unknown, unknown", lines)
         self.assertIn("not stated", "\n".join(measures.tables(result, QUESTIONS, MODEL, {}, {})))
 
@@ -412,7 +537,7 @@ class Candidates(unittest.TestCase):
 
 
 class Corpus(unittest.TestCase):
-    def test_nothing_after_the_recorded_head_is_left(self):
+    def test_only_the_recorded_head_and_tags_are_there(self):
         with tempfile.TemporaryDirectory() as top:
             repo = os.path.join(top, "from", "spf13", "pflag")
             os.makedirs(repo)
@@ -422,18 +547,37 @@ class Corpus(unittest.TestCase):
                 git(repo, "commit", "-q", "--allow-empty", "-m", "c%d" % n)
                 heads.append(head(repo))
                 git(repo, "tag", "-a", "-m", "t", "v%d" % n)
-            git(repo, "tag", "at-head", heads[1])
-            git(repo, "checkout", "-q", "-b", "side", heads[0])
-            git(repo, "commit", "-q", "--allow-empty", "-m", "side")
-            git(repo, "tag", "side-tag")
-            into = os.path.join(top, "into")
-            os.makedirs(into)
-            self.assertEqual(corpus.fetch(into, "pflag", heads[1], os.path.join(top, "from") + os.sep), ["v2"])
+            git(repo, "tag", "added-since", heads[1])
+            tags = {t: corpus.git(repo, "rev-parse", t).strip() for t in ("v0", "v1")}
+            with mock.patch.dict(os.environ, {"HOME": top}):
+                with open(os.path.join(top, ".gitconfig"), "w") as f:
+                    f.write("[user]\n name = Planted Person\n email = planted@larkspur.example\n[core]\n logAllRefUpdates = always\n"
+                            "[url \"/nowhere/\"]\n insteadOf = %s/from/\n" % top)
+                into = os.path.join(top, "into")
+                os.makedirs(into)
+                corpus.fetch(into, "pflag", heads[1], tags, os.path.join(top, "from") + os.sep)
             got = os.path.join(into, "pflag")
-            self.assertEqual(head(got), heads[1])
-            self.assertEqual(corpus.git(got, "tag").split(), ["at-head", "side-tag", "v0", "v1"])
-            self.assertNotIn(heads[2], corpus.git(got, "log", "--all", "--format=%H"))
+            self.assertEqual((head(got), corpus.git(got, "branch", "--format=%(refname:short)").split()), (heads[1], ["eval"]))
+            self.assertEqual(corpus.git(got, "tag").split(), ["v0", "v1"])
+            objects = corpus.git(got, "cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype)")
+            self.assertEqual(sorted(x.split()[0] for x in objects.splitlines() if x.endswith("commit")), sorted(heads[:2]))
             self.assertEqual(corpus.git(got, "remote", "get-url", "origin").strip(), "https://github.com/spf13/pflag")
+            for folder, _, names in os.walk(os.path.join(got, ".git")):
+                for n in names:
+                    with open(os.path.join(folder, n), "rb") as f:
+                        data = f.read()
+                    self.assertFalse(b"Planted" in data or top.encode() in data, n)
+            git(repo, "tag", "-f", "v0", heads[1])
+            os.makedirs(os.path.join(top, "again"))
+            with self.assertRaisesRegex(SystemExit, "not the tags the set was made with: v0"):
+                corpus.fetch(os.path.join(top, "again"), "pflag", heads[1], tags, os.path.join(top, "from") + os.sep)
+
+    def test_every_repository_of_the_set_has_its_tags(self):
+        with open(os.path.join(HERE, "sets", "set2-questions.json")) as f:
+            heads = json.load(f)["heads"]
+        with open(os.path.join(HERE, "sets", "set2-tags.json")) as f:
+            tags = json.load(f)["tags"]
+        self.assertEqual((sorted(heads), sorted(heads)), (sorted(tags), sorted(corpus.OWNERS)))
 
 
 if __name__ == "__main__":

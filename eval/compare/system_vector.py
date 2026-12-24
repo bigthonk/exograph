@@ -37,7 +37,9 @@ def load(folder):
         n = info["dims"]
         if len(flat) != n * len(chunks):
             raise SystemExit("vector: %s holds %d numbers for %d chunks of %d" % (folder, len(flat), len(chunks), n))
-        embedder = next(e for e in EMBEDDERS.values() if e.name == info["embedder"])()
+        embedder = EMBEDDERS[info["name"]]()
+        if embedder.identity != info["embedder"]:
+            raise SystemExit("vector: indexed with %s; this is %s. Index again" % (info["embedder"], embedder.identity))
         _indexes[folder] = chunks, [flat[i:i + n] for i in range(0, len(flat), n)], embedder, info
     return _indexes[folder]
 
@@ -57,7 +59,7 @@ class Vector:
                  "Semantic search. Returns the passages whose meaning is nearest to the query, best first, each with its source. "
                  "Two kinds are indexed: `notes`, the organisation's memory (one passage per entry, with its note, date, writer, "
                  "who it was written for and the entry it replaced, and one per person and AI agent), and `code`, the files of the "
-                 "repositories at their current head in windows of 30 lines. Git history is not indexed.",
+                 "repositories at their current head in windows of up to 30 lines. Git history is not indexed.",
                  "input_schema": {"type": "object", "required": ["query"], "properties": {
                      "query": {"type": "string"},
                      "kind": {"type": "string", "enum": ["notes", "code"], "description": "search only one kind; default both"},
@@ -69,7 +71,7 @@ class Vector:
         kind = a.get("kind")
         if kind not in (None, "notes", "code"):
             raise ValueError("kind is notes or code")
-        k = max(1, min(MAX_K, int(a.get("top_k") or 10)))
+        k = max(1, min(MAX_K, int(10 if a.get("top_k") is None else a["top_k"])))
         q = self.embedder.query(str(a["query"]))
         found = []
         for i, c in enumerate(self.chunks):
