@@ -3,6 +3,8 @@
 **Recommendation: hold distribution and retirement.** On 2026-12-25 the candidate was the
 [Release run 51730738049, attempt 1](https://github.com/bigthonk/exograph/actions/runs/51730738049/attempts/1)
 on main at `57d5d5685eea0df479f9e1d4ec7f440a34df5cda` (A).
+[CI](https://github.com/bigthonk/exograph/actions/runs/51729308992)
+and [Web](https://github.com/bigthonk/exograph/actions/runs/51729309076) passed at A.
 The [workflow at A](https://github.com/bigthonk/exograph/blob/57d5d5685eea0df479f9e1d4ec7f440a34df5cda/.github/workflows/release.yml)
 built the portable Cargo program with the Inspector embedded. Each row passed
 the native build, clean install, upgrade from v0.1.0 and local Homebrew test.
@@ -43,7 +45,7 @@ check below.
 | [#705](https://github.com/bigthonk/exograph/issues/705), [Atlas #741](https://github.com/bigthonk/exograph/pull/741) | A, distribution. Switch to dark mode at 1440 and 390 px. The key becomes unreadable on white. | Run the repository journeys with #741. Check contrast, key, subgraph and code map in both themes. |
 | [#706](https://github.com/bigthonk/exograph/issues/706), [Atlas #738](https://github.com/bigthonk/exograph/pull/738) | A, distribution. Swipe up from the toolbar then over the map at 390 × 844. The graph moves and files stay unreachable. | Run the repository journeys with #738. Reach a file and linked note and pan in full screen. |
 | [#571](https://github.com/bigthonk/exograph/issues/571), [benchmark #742](https://github.com/bigthonk/exograph/pull/742) | Retirement. The [offline replay at b8c22a3](https://github.com/bigthonk/exograph/blob/b8c22a304153428078fcce59b4cbad8b3f28d839/eval/compare/retirement/README.md) pairs package `51fc99ea220be5a67d2ab98da5c12a4ddf3eab7b` with `6bc1419e83f798681edb7e5dbfbb7c39be430622`. No new paid trials at that revision. Neither 423 tool outcomes nor historical 199/199 establish agent accuracy on A. | `gh pr view 742 --comments`. Confirm the owner’s decision and check the benchmark worker’s results when available. Match trials, holds, costs and recommendation to the actual package hash. Resolve revision gaps with the owner. Do not start paid trials here. |
-| [#350](https://github.com/bigthonk/exograph/issues/350), UI integration and release owner | Retirement. [216/216](../../ui/parity/rewrite-x86_64-unknown-linux-musl.md) on A's installed Linux x86-64 artifact, including three process scenarios. A has installation evidence only on both macOS targets and Linux arm64. Public v0.1.0 rejects `ui`. | For each of the four targets, install from the published tag. Set `tag` to its name and `bin` to the absolute installed path. From that checkout run `(cd ui && npm run parity -- --binary "$bin" --revision "$tag" --record)`. Repeat [package, opener, routes and plain MCP checks](../../ui/PARITY.md), recording target, hashes and limits. |
+| [#350](https://github.com/bigthonk/exograph/issues/350), UI integration and release owner | Retirement. [216/216](../../ui/parity/rewrite-x86_64-unknown-linux-musl.md) on A's installed Linux x86-64 artifact, including three process scenarios. A has installation evidence only on both macOS targets and Linux arm64. Public v0.1.0 rejects `ui`. | For each of the four targets, install from the published tag. Set `tag` to its name and `bin` to the absolute installed path. From a clean checkout of that tag run `(cd ui && npm run parity -- --binary "$bin" --revision "$tag" --record)`. Repeat [package, opener, routes and plain MCP checks](../../ui/PARITY.md), recording target, hashes and limits. |
 | Native handoffs, release owner | A, distribution. No replay result yet for `aarch64-unknown-linux-musl`, `aarch64-apple-darwin` or `x86_64-apple-darwin`. Installer checks alone miss restore and team isolation. | Repeat the script below on each host with its target. Require replay v1 to pass. |
 
 Build from the clean fixed checkout for #744 or the Atlas PR under test.
@@ -91,8 +93,7 @@ At A on Linux x86-64 both scripts passed against A. The first checked
 notes, code after offline sync, a new write and switching back. The second
 passed replay v1, including stale edits, team isolation and offline restore
 on a root indexed by v0.1.0. **Three native handoffs remain unverified.**
-[Release](../../../.github/workflows/release.yml) runs the installer tests
-only. Repeat the [handoff](../../../eval/release_handoff/README.md) with
+[Release](../../../.github/workflows/release.yml) does not run the handoff. Repeat the [handoff](../../../eval/release_handoff/README.md) with
 each native target before promotion. If the artifact expires, a new run
 gets its own ledger.
 
@@ -112,11 +113,14 @@ real prerelease and dispatch packages. Do not rename files to bypass it.
    Get green CI. Dispatch Release on the reviewed revision. Replace A's
    evidence after any fix or version change. For the new run pin the reviewed
    `REVISION`, `NAME` and workflow `SHA256SUMS` in a new copy of this ledger.
-   Run its `check_test.py` and `check.py` against the new artifact.
-   Check the run SHA, four build
-   and install pairs, all checksums, stamps, native handoffs and fixed cases.
+   Update the run ID throughout, the script’s `name` and the worktree SHA.
+   Run its `check_test.py` and `check.py` on the new artifact. Confirm the
+   run SHA, four build and install pairs, all checksums, stamps, native
+   handoffs and fixed cases.
 2. Only the owner pushes the matching `v<version>` tag at that commit.
    A tag rebuilds everything. Hyphenated versions mark prereleases.
+   Pin the tag run separately. Use the tag as `NAME` and `name`, without
+   the dispatch suffix, and take `SHA256SUMS` from that run.
    Inspect the draft and prerelease flag. Download all six assets to a fresh
    directory, run `sha256sum -c SHA256SUMS` there and repeat checks against
    the actual tagged files before publishing. Stop at the draft if any check
@@ -125,8 +129,8 @@ real prerelease and dispatch packages. Do not rename files to bypass it.
    A prerelease keeps latest and the tap unchanged. A stable release updates
    latest and pushes the formula if the deploy key is available. Otherwise
    the formula remains an artifact. Crates are disabled by `publish = false`.
-   Enabling trusted publishing after first uploads permits registry uploads
-   even for prereleases. The registry build lacks the embedded UI.
+   After first uploads, both trusted publishing and a manifest allowing
+   publication are needed. Even prereleases can then upload to crates.io. The registry build lacks the embedded UI.
    Check job logs for partial publication before retrying.
 4. Verify downloads again via the public tag, including #350. Keep the original
    until #571 and all retirement checks pass. The annotated `legacy-rust-final`
