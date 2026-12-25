@@ -10,12 +10,18 @@ import type { TrailSource, TrailStep } from './types';
 /**
  * The atlas's pulse for the event, but for a `read`: its `touched` are the places the
  * answer links to, and only its `subject` was read. Without a subject the viewer may see,
- * nothing says what was read.
+ * nothing says what was read. A refusal is marked at the caller's own vault or nowhere.
  */
 export function trailPulse(event: LiveEvent): AtlasPulse | null {
   if (event.ok && event.tool === 'read') {
     const place = event.subject ? firingPlace(event.subject) : null;
     return place ? { kind: 'read', places: [place] } : null;
+  }
+  if (!event.ok && event.error?.code === 'refused') {
+    // Only the caller is marked. The subject is what was asked for.
+    const caller = { ...event };
+    delete caller.subject;
+    return pulseFor(caller) ?? { kind: 'refused', places: [] };
   }
   return pulseFor(event);
 }

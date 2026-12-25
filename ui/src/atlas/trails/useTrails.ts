@@ -21,8 +21,8 @@ export interface Trails {
   /** Oldest first. */
   steps: readonly TrailStep[];
   /**
-   * Takes the steps of one source away, or all of them, and with them any evidence still
-   * being looked up for them. Steps of the other source stay.
+   * Takes the steps of one source away, or all of them, and stops the evidence lookups
+   * still on their way for them. Steps of the other source stay.
    */
   clear: (source?: TrailSource) => void;
 }
@@ -36,18 +36,19 @@ export function useTrails(
 ): Trails {
   const [steps, setSteps] = useState<readonly TrailStep[]>(NONE);
   const count = useRef(0);
-  /** Raised by `clear`: an answer asked for before it adds nothing. */
-  const cleared = useRef<Record<TrailSource, number>>({ live: 0, replay: 0 });
+  /** What `clear` stops: the lookups for the writes of each source. */
+  const lookups = useRef(new Map<TrailSource, AbortController>());
 
   const clear = useCallback((source?: TrailSource) => {
-    if (source !== 'replay') cleared.current.live += 1;
-    if (source !== 'live') cleared.current.replay += 1;
+    for (const each of source ? [source] : (['live', 'replay'] as const)) {
+      lookups.current.get(each)?.abort();
+      lookups.current.delete(each);
+    }
     setSteps((now) => (source ? now.filter((step) => step.source !== source) : NONE));
   }, []);
 
   useEffect(() => {
     if (!on) return;
-    const controller = new AbortController();
     // The token names the viewer: no viewer is shown the steps of another.
     let viewer = readToken() ?? '';
     const sameViewer = () => {
@@ -68,17 +69,15 @@ export function useTrails(
       const pulse = trailPulse(event);
       if (pulse) add((id) => trailStep(id, source, clock.now(), event, pulse));
       if (!event.write) return;
-      const asked = cleared.current[source];
-      void evidenceFor(event, api, { replayed, signal: controller.signal, viewer }).then(
-        (evidence) => {
-          if (!evidence || controller.signal.aborted) return;
-          if (!sameViewer() || cleared.current[source] !== asked) return;
-          add((id) => trailStep(id, source, clock.now(), event, evidence));
-        },
-      );
+      const lookup = lookups.current.get(source) ?? new AbortController();
+      lookups.current.set(source, lookup);
+      const { signal } = lookup;
+      void evidenceFor(event, api, { replayed, signal, viewer }).then((evidence) => {
+        if (!evidence || signal.aborted || !sameViewer()) return;
+        add((id) => trailStep(id, source, clock.now(), event, evidence));
+      });
     });
     return () => {
-      controller.abort();
       stop();
       clear();
     };

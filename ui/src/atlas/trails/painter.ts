@@ -176,10 +176,12 @@ export class TrailPainter {
       if (origin && origin.state !== 'shown') stub(at, place, origin.state);
 
       const joined =
-        strokes < MAX_STROKES &&
         from !== undefined &&
         origin?.state === 'shown' &&
         (kind === 'evidence' || (kind === 'traverse' && view.linked(from, place)));
+      // Past the number of strokes a place is left to the text: a ring alone would say that
+      // it was reached without a link.
+      if (joined && strokes >= MAX_STROKES) continue;
       const wait = still ? 0 : joined ? draw : kind === 'hit' ? rank * RANK_MS : 0;
       const pulsing = this.pulses(step.id, place, now, Math.max(now, step.at + wait));
       if (pulsing) rank += 1;

@@ -33,6 +33,8 @@ const linked = useMemo(() => linkedBy(scene.edges, asOf), [scene, asOf]);
   vault's centre.
 - `clear('replay')` ends what a stopped replay left and keeps the live steps. The live bus
   does not say that a replay was stopped, so the page has to call it.
+- Another viewer's token is noticed with the next call. The app takes the Atlas away when
+  someone signs out, and the steps go with it. A page that stays has to call `clear()`.
 
 ## What it draws
 

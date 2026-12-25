@@ -151,6 +151,10 @@ describe('cancelling', () => {
     );
     return {
       ...client,
+      /** The signal of the lookup, which does not stop on it here. */
+      signal: () =>
+        (client.call.mock.calls[0] as unknown as [string, unknown, { signal: AbortSignal }])[2]
+          .signal,
       answer: () =>
         act(async () => {
           answer();
@@ -160,19 +164,22 @@ describe('cancelling', () => {
   }
 
   it('drops the evidence still being looked up', async () => {
-    const { api, answer } = held();
+    const { api, answer, signal } = held();
     const { result } = renderHook(() => useTrails(true, api));
     await publish([WRITE]);
+    expect(signal().aborted).toBe(false);
     act(() => result.current.clear());
+    expect(signal().aborted).toBe(true);
     await answer();
     expect(result.current.steps).toEqual([]);
   });
 
   it('of a replay leaves a live write’s evidence to come', async () => {
-    const { api, answer } = held();
+    const { api, answer, signal } = held();
     const { result } = renderHook(() => useTrails(true, api));
     await publish([WRITE]);
     act(() => result.current.clear('replay'));
+    expect(signal().aborted).toBe(false);
     await answer();
     expect(kinds(result.current.steps)).toEqual(['live write', 'live evidence']);
   });
@@ -331,7 +338,7 @@ describe('the text', () => {
       subject: TOOLS,
       error: { code: 'refused' },
     });
-    // Without a chain the atlas's pulse falls back to the subject.
+    // Without a chain the atlas's own pulse falls back to the subject.
     delete refused.chain;
     const { items } = text([stepOf(refused)]);
     expect(items[0]).toHaveTextContent('The server refused read');

@@ -85,6 +85,10 @@ describe('what joins two places', () => {
     const project: Project = (at) => ({ state: 'shown', x: at.note?.length ?? 0, y: 9, r: 4 });
     const marks = marksAt([evidenceOf(places)], 200, { project });
     expect(marks.filter((m) => m.shape === 'stroke')).toHaveLength(MAX_STROKES);
+    // Each in a region of its own, so that the limit of pulses hides nothing.
+    const apart = places.map((at, i) => ({ ...at, vault: `v${i}` }));
+    const early = marksAt([evidenceOf(apart)], 200, { project });
+    expect(shapes(early)).toEqual(Array(MAX_STROKES).fill('evidence stroke'));
   });
 });
 
@@ -273,5 +277,8 @@ describe('a refusal', () => {
     expect(marksAt([stepOf(refused)], 100, { project })).toMatchObject([
       { kind: 'refused', shape: 'ring', x: 5, y: 6 },
     ]);
+    // With no caller to mark, nothing is, though the subject is on the map.
+    delete refused.chain;
+    expect(marksAt([stepOf(refused)], 100, { project })).toEqual([]);
   });
 });
