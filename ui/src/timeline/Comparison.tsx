@@ -872,7 +872,8 @@ function OpenComparison({
       if (loc.vault !== vault || !loc.line_id) return undefined;
       const found =
         lines.find((side) => sameLine(side.line.loc, loc)) ?? elsewhere.got.get(locKey(loc))?.side;
-      return found?.line.valid?.from ?? found?.line.written;
+      if (!found) return undefined;
+      return found.line.valid?.from ?? (found.line.cut ? undefined : (found.line.written ?? null));
     };
     return { ...line, raw, startOf };
   }

@@ -233,7 +233,8 @@ export function dayCount(days: number): string {
 export type Dates = Pick<ObsLine, 'written' | 'valid' | 'superseded_by'> & {
   /** The text tells an explicit end apart from the start of a replacement. */
   raw?: string | undefined;
-  startOf?: (loc: NoteLoc) => string | undefined;
+  /** A replacement's start, null if undated, undefined if its record is incomplete. */
+  startOf?: (loc: NoteLoc) => string | null | undefined;
 };
 
 /**
@@ -256,7 +257,10 @@ function replacedOnStart(line: Dates): boolean {
     const by = line.superseded_by ?? [];
     const starts = by.map(startOf);
     if (starts.some((day) => day && boundary(day) < valid.from)) return false;
-    if (starts.every((day) => day && boundary(day) > valid.from)) return false;
+    // An unread replacement could account for the end. A known undated one cannot.
+    return starts.some(
+      (day) => day === undefined || (day !== null && boundary(day) === valid.from),
+    );
   }
   return replacementStart(line, { raw: line.raw })?.day === valid.from;
 }

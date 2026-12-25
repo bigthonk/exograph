@@ -303,8 +303,16 @@ describe('a line’s stamp, against the start of its range', () => {
 
   it('keeps the start of a same-day correction without counting both lines in as_of', () => {
     const valid = { from: '2026-02-16', to: '2026-02-16' };
-    const line = { ...late, valid, superseded_by: [unstamped.loc] };
+    const next = { loc: { ...late.loc, line_id: '111111111111' }, valid: { from: '2026-02-16' } };
+    const line = {
+      ...late,
+      valid,
+      superseded_by: [next.loc],
+      startOf: (loc: NoteLoc) => (loc === next.loc ? next.valid.from : undefined),
+    };
     expect(neverApplied(line)).toBe(false);
+    expect(neverApplied({ ...line, startOf: () => undefined })).toBe(false);
+    expect(neverApplied({ ...line, startOf: () => null })).toBe(true);
     expect(effectOn(line, '2026-02-15')).toBe('not-yet');
     expect(effectOn(line, '2026-02-16')).toBe('ended');
     expect(effectOn(line, '2026-02-17')).toBe('ended');

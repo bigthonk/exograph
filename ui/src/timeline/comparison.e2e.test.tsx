@@ -1739,6 +1739,25 @@ it('respects an earlier replacement when the original text is missing and dates 
   expect(screen.queryByRole('button', { name: /start of the earlier line/ })).toBeNull();
 });
 
+it('distinguishes an undated replacement from one whose record was not read', async () => {
+  const undated = HARBOR_READ.lines?.find((line) => line.loc.line_id === HARBOR_LINES.undated);
+  if (!undated) throw new Error('missing undated fixture');
+  // One replacement starts on February 16. The other has no date or stamp.
+  const unread = withFirst((line) => ({
+    loc: without(line.loc, 'lines'),
+    valid: { from: '2026-02-02', to: '2026-02-02' },
+    superseded_by: [...(line.superseded_by ?? []), undated.loc],
+  }));
+  unread.lines = (unread.lines ?? []).map((line) =>
+    line === undated ? without(line, 'written') : line,
+  );
+  unread.text = unread.text.replace(' (by:alice 2026-02-05)', '');
+  renderApp(harborClient(unread), `/atlas?${NOTE}&compare=open`);
+  const before = await side(/^Before/);
+  expect(before.getByText('Never applied: its range holds no day')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /start of the earlier line/ })).toBeNull();
+});
+
 it('claims no start for a line that never applied', async () => {
   // The earlier line would have started in March; its replacement applies from 16 February.
   const never = withFirst(() => ({
