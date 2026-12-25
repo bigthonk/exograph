@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "identities": {
+    "person:mina": ["Mina"],
+    "agent:scout": ["Scout"],
+    "team:kestrel": ["Kestrel"]
+  },
+  "hosts": ["exograph.ai", "github.com"],
+  "known_tokens": {},
+  "assets": {
+    "index.html": {},
+    "style.css": {},
+    "card.svg": {},
+    "atlas.json": {
+      "fields": {
+        "version": "number",
+        "summary": "text",
+        "nodes[].id": "id",
+        "nodes[].label": {"identity_when": {"kind": ["person", "agent"]}},
+        "nodes[].kind": ["person", "agent", "note"],
+        "nodes[].source": "text",
+        "edges[].source": "id",
+        "edges[].target": "id",
+        "edges[].kind": ["wrote", "replaces"],
+        "events[].id": "id",
+        "events[].kind": ["added", "corrected"],
+        "events[].date": "date",
+        "events[].nodeIds[]": "id"
+      }
+    }
+  }
+}
