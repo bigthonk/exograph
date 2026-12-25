@@ -279,7 +279,8 @@ export class AmbientLayer {
       pointer,
     );
     add(window, ['keydown', 'keyup'], key);
-    add(window, ['wheel', 'scroll', 'focusin', 'resize'], poke);
+    // `focus` for the window's own: coming back to it by the keyboard may bring nothing else.
+    add(window, ['wheel', 'scroll', 'focusin', 'focus', 'resize'], poke);
     add(window, ['blur'], ({ target }) => {
       // On the way down, the window also hears an element that loses the focus.
       if (target instanceof Node) return;
@@ -310,9 +311,9 @@ export class AmbientLayer {
       () => {
         root.disconnect();
       },
-      // Calls the server reports, the moments the views read a changed memory again, and
-      // what other views ask of the map. All pass on what the page receives anyway; none
-      // asks the server for anything.
+      // Calls the trace drawer lets through (the page tells of every one: AmbientHandle),
+      // the moments the views read a changed memory again, and what other views ask of the
+      // map. All pass on what the page receives anyway; none asks the server for anything.
       subscribeLiveEvents(poke),
       subscribeMemoryReadings(poke),
       subscribeAtlas(poke),

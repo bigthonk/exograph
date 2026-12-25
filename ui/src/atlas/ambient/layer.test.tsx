@@ -162,6 +162,21 @@ describe('the idle layer', () => {
     expect(shown()).toBe(false);
   });
 
+  it('is off the canvas as soon as the window has the focus again, and back after quiet', () => {
+    breathing();
+    window.dispatchEvent(new Event('blur'));
+    // Another window is in front, and this one still in view beside it: it breathes again.
+    wait(6000);
+    expect(shown()).toBe(true);
+    // Back by the keyboard: no pointer moves, and nothing in the page takes the focus.
+    window.dispatchEvent(new Event('focus'));
+    expect(shown()).toBe(false);
+    wait(IDLE_MS - 100);
+    expect(shown()).toBe(false);
+    wait(1000);
+    expect(shown()).toBe(true);
+  });
+
   it('leaves every event to the page', () => {
     breathing();
     const heard = vi.fn();

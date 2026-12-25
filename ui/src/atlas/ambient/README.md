@@ -42,10 +42,14 @@ clears the canvas before it returns. Two things need it:
 
 - a camera the page moves without any input, from `onCamera` as above. As a net under that,
   the layer compares the camera and the size before each of its own frames;
-- a write of a session other than the one chosen in the trace drawer, where
-  `live/useLiveTrace.ts` calls `publishMemoryChange('write')`. The live bus leaves such a
-  write out. Without the call the layer pauses when the views read again, a quarter of a
-  second later, or later still when the server asked for time.
+- every call the live stream delivers, whether it writes or only searches and reads, and
+  **before the page applies any filter to it**. The place is `onEvent` in
+  `live/useLiveTrace.ts`, before it looks at the chosen session, at whose call it is and at
+  evidence lookups. The live bus, which the layer hears by itself, comes after those
+  filters: with session A chosen in the trace drawer, it says nothing of a search in
+  session B. Without `activity()` the layer would run on through that search. Through a
+  write it would pause only when the views read again, a quarter of a second later, or
+  later still when the server asked for time.
 
 ## What it promises
 
