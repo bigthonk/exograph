@@ -7,13 +7,14 @@ contract a problem of that kind contradicts.
 """
 
 from dataclasses import dataclass, replace
+import json
 
 import fixtures
 
 KINDS = {
     "missing": "an allowed note is not listed",
-    "hidden": "a listed note is in a vault the caller may not read",
-    "elsewhere": "a listed note is in another vault, which the caller may read",
+    "hidden": "a listed note is of a vault the caller may not read",
+    "elsewhere": "a listed note is of another vault than the one asked for",
     "unknown": "a listed note is in no vault",
     "repeated": "a note is listed twice",
     "order": "notes are not in path order",
@@ -21,7 +22,7 @@ KINDS = {
     "refused": "a vault the caller may read is refused",
     "wording": "a refusal differs from that of a vault that never existed",
     "count": "a count in the answer differs from the notes it lists",
-    "shape": "the answer is cut, or not of the documented shape",
+    "shape": "an answer is cut, over a page's limits, or not of the documented shape",
 }
 
 
@@ -38,6 +39,11 @@ class Item:
 class Refusal:
     status: int
     body: dict
+
+
+def over_limits(page, count):
+    size = len(json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode())
+    return count > fixtures.PAGE_NOTES or size > fixtures.ANSWER_BYTES
 
 
 def top_folder(path):
@@ -86,6 +92,8 @@ def parse(name, pages):
                 items.append(Item(note["path"], note["title"], False, note["vault"]))
         if not last and not items:
             wrong("shape", f"page {number} is empty and not the last")
+        if over_limits(page, len(items)):
+            wrong("shape", f"page {number} is over the limits of a page, with {len(items)} notes")
         derived.append(items)
     listed = [i for items in derived for i in items]
     if totals != {len(listed)}:
@@ -153,12 +161,13 @@ def check_order(sources, derived):
 
 
 def check_listing(root, caller, name, answer, never=None):
-    """Every problem of one listing, as (kind, text). `never` is the refusal of a vault
-    that never existed, to the same caller."""
+    """Every problem of one listing, as (kind, text). `never` is the answer for a vault that
+    never existed, to the same caller."""
     expected = root.expected(caller, name)
     if isinstance(answer, Refusal):
         if expected is not None:
-            return [("refused", f"{caller} may read {name}: {answer.body}")]
+            return [("refused", f"{caller} may read {name}: {answer.body}")] + [
+                ("missing", f"{name}/{n.path}") for n in expected]
         return check_refusal(name, answer, never)
     sources, derived, problems = parse(name, answer)
     if expected is None:
@@ -175,12 +184,11 @@ def check_listing(root, caller, name, answer, never=None):
         owner = root.owner(item.path, item.title)
         if owner is None or owner.source != item.source:
             problems.append(("unknown", f"{item}"))
-        elif caller not in root.vault(owner.vault).readers:
+            continue
+        if caller not in root.vault(owner.vault).readers:
             problems.append(("hidden", f"{owner.vault}/{owner.path} to {caller}"))
-        elif owner.vault != name:
-            problems.append(("elsewhere", f"{owner.vault}/{owner.path} in {name}"))
-        else:
-            problems.append(("elsewhere", f"{name}/{item.path} is labelled {item.vault}"))
+        if name not in (owner.vault, item.vault) or owner.vault != item.vault:
+            problems.append(("elsewhere", f"{owner.vault}/{owner.path} in {name}, as {item.vault}"))
     for item in sorted(allowed - seen, key=lambda i: i.path.encode()):
         problems.append(("missing", f"{name}/{item.path}"))
     return problems + check_order(sources, derived)
@@ -189,7 +197,9 @@ def check_listing(root, caller, name, answer, never=None):
 def check_refusal(name, answer, never):
     """Contract 7.3: exactly as a vault that does not exist."""
     error = answer.body.get("error", {})
-    want = never.body["error"]["message"].replace(fixtures.NEVER, name) if never else None
+    # When that vault is answered, its own listing is the problem, not this refusal.
+    known = never.body.get("error", {}).get("message") if isinstance(never, Refusal) else None
+    want = known.replace(fixtures.NEVER, name) if known else None
     if (answer.status, error.get("code"), set(answer.body)) != (404, "not_found", {"error"}):
         return [("wording", f"{name}: {answer.status} {answer.body}")]
     if want is not None and error != {"code": "not_found", "message": want}:
@@ -231,7 +241,8 @@ def note_of(root, loc):
 def check_search(root, caller, pages):
     """One hit for each note the caller may read, and no other. Ranking is not judged."""
     if isinstance(pages, Refusal):
-        return [("refused", f"the search for {caller}: {pages.body}")]
+        return [("refused", f"the search for {caller}: {pages.body}")] + [
+            ("missing", f"{n.vault}/{n.path}") for n in root.all_expected(caller)]
     problems, seen = [], set()
     readable = root.readable(caller)
     for number, page in enumerate(pages, 1):
@@ -239,6 +250,8 @@ def check_search(root, caller, pages):
             problems.append(("shape", f"page {number} is not whole: {sorted(page)}"))
         if page["more"] is not (number < len(pages)):
             problems.append(("shape", f"page {number} of {len(pages)}: more is {page['more']}"))
+        if over_limits(page, len(page["hits"])):
+            problems.append(("shape", f"page {number} is over the limits of a page"))
         problems += [("served", f"the search for {caller} names {v}")
                      for v in page["vaults"] if v not in readable]
         problems += [("refused", f"the search for {caller} leaves out {v}")
@@ -265,75 +278,77 @@ def controls(root, caller, name, pages, refused):
 
     `refused` is a vault with derived notes that the caller may not read."""
     sources, derived, problems = parse(name, pages)
+    listed = [i for items in derived for i in items]
     assert not problems and len(derived) >= 2 and len(sources) >= 2, "a plain listing"
-    first, rest = derived[0], derived[1:]
-    assert len(first) >= 3
     private = next(n for n in root.vault(refused).notes if not n.source)
     other = next(n for v in root.vaults if v.id != name and caller in v.readers
                  for n in v.notes if not n.source)
+    twin = next(i for i in listed if any(n.path == i.path for n in root.vault(refused).notes))
+    double = next(n for n in root.vault(refused).notes if n.path == twin.path)
 
     def item(note, vault=None):
         return Item(note.path, note.title, note.source, vault or note.vault)
 
-    def ordered(items):
-        return sorted(items, key=lambda i: i.path.encode())
+    def answer(items, sources=sources, size=fixtures.PAGE_NOTES):
+        return render(name, sources, [items[i:i + size] for i in range(0, len(items), size)])
 
-    def answer(sources, *pages):
-        return render(name, sources, list(pages))
+    def adding(extra):
+        return answer(sorted(listed + [extra], key=lambda i: i.path.encode()))
 
-    twin = next(i for i in first if any(n.path == i.path for n in root.vault(refused).notes))
-    double = next(n for n in root.vault(refused).notes if n.path == twin.path)
+    def swapped(i, j):
+        items = list(listed)
+        items[i], items[j] = items[j], items[i]
+        return answer(items)
+
     return [
-        ("nothing changed", name, answer(sources, *derived), set()),
-        ("an allowed note dropped from page 1", name, answer(sources, first[1:], *rest), {"missing"}),
-        ("an allowed note dropped from the last page", name,
-         answer(sources, *derived[:-1], derived[-1][1:]), {"missing"}),
-        ("the last page dropped", name, answer(sources, *derived[:-1]), {"missing"}),
-        ("an allowed source dropped", name, answer(sources[1:], *derived), {"missing"}),
+        ("nothing changed", name, answer(listed), set()),
+        ("the first allowed note dropped", name, answer(listed[1:]), {"missing"}),
+        ("the last allowed note dropped", name, answer(listed[:-1]), {"missing"}),
+        ("the last page dropped", name,
+         answer(listed[:-len(derived[-1])]), {"missing"}),
+        ("an allowed source dropped", name, answer(listed, sources[1:]), {"missing"}),
         ("a private note added, under its own vault's name", name,
-         answer(sources, ordered(first + [item(private)]), *rest), {"hidden"}),
+         adding(item(private)), {"hidden", "elsewhere"}),
         ("a private note added, under the listed vault's name", name,
-         answer(sources, ordered(first + [item(private, name)]), *rest), {"hidden"}),
+         adding(item(private, name)), {"hidden", "elsewhere"}),
         ("a note swapped for the private one at the same path", name,
-         answer(sources, [item(double, name) if i is twin else i for i in first], *rest),
-         {"hidden", "missing"}),
-        ("a note of another readable vault added", name,
-         answer(sources, ordered(first + [item(other)]), *rest), {"elsewhere"}),
+         answer([item(double, name) if i is twin else i for i in listed]),
+         {"hidden", "elsewhere", "missing"}),
+        ("a note of another readable vault added", name, adding(item(other)), {"elsewhere"}),
         ("a note that does not exist added", name,
-         answer(sources, ordered(first + [replace(first[0], title="Invented")]), *rest), {"unknown"}),
-        ("a note listed again on the next page", name,
-         answer(sources, first, [first[-1]] + rest[0], *rest[1:]), {"repeated"}),
-        ("two notes of a page swapped", name,
-         answer(sources, [first[1], first[0]] + first[2:], *rest), {"order"}),
-        ("a note moved to the page before its place", name,
-         answer(sources, first + [rest[0][-1]], rest[0][:-1], *rest[1:]), {"order"}),
+         adding(replace(listed[0], title="Invented")), {"unknown"}),
+        ("a note listed twice", name, adding(listed[0]), {"repeated"}),
+        ("two notes of a page swapped", name, swapped(0, 1), {"order"}),
+        ("two notes of different pages swapped", name, swapped(0, -1), {"order"}),
         ("a vault the caller may not read, answered with nothing in it", refused,
          render(refused, [], [[]]), {"served"}),
         ("a vault the caller may not read, listed", refused,
          render(refused, [], [[item(private)]]), {"served", "hidden"}),
         ("a readable vault refused", name, Refusal(404, {"error": {
-            "code": "not_found", "message": "no vault"}}), {"refused"}),
+            "code": "not_found", "message": "no vault"}}), {"refused", "missing"}),
     ]
 
 
 def search_controls(root, caller, pages, refused):
     """The same for a search of at least two pages: (what was done, the pages, the kinds)."""
     assert len(pages) >= 2 and not check_search(root, caller, pages)
-    first, rest = pages[0], pages[1:]
+    hits = [hit for page in pages for hit in page["hits"]]
+    vaults = pages[0]["vaults"]
     private = root.vault(refused).notes[0]
     leak = {"loc": {"vault": private.vault, "note": private.path, "checksum": private.checksum}}
 
-    def answer(*hits):
-        return [{**first, "hits": [*first["hits"], *hits]}, *rest]
+    def answer(hits, vaults=vaults, size=fixtures.PAGE_NOTES):
+        parts = [hits[i:i + size] for i in range(0, len(hits), size)]
+        return [{"hits": part, "vaults": vaults, "more": number < len(parts)}
+                for number, part in enumerate(parts, 1)]
 
     return [
-        ("nothing changed", pages, set()),
-        ("an allowed hit dropped", [{**first, "hits": first["hits"][1:]}, *rest], {"missing"}),
-        ("the last page dropped", [*pages[:-2], {**pages[-2], "more": False}], {"missing"}),
-        ("a hit in a private vault added", answer(leak), {"hidden"}),
+        ("nothing changed", answer(hits), set()),
+        ("an allowed hit dropped", answer(hits[1:]), {"missing"}),
+        ("the last page dropped", answer(hits[:-len(pages[-1]["hits"])]), {"missing"}),
+        ("a hit in a private vault added", answer([leak] + hits), {"hidden"}),
         ("a hit that names no note added",
-         answer({"loc": {**leak["loc"], "note": "invented.md"}}), {"unknown"}),
-        ("a hit given twice", answer(rest[0]["hits"][0]), {"repeated"}),
-        ("a private vault named among those searched",
-         [{**first, "vaults": [*first["vaults"], refused]}, *rest], {"served"}),
+         answer([{"loc": {**leak["loc"], "note": "invented.md"}}] + hits), {"unknown"}),
+        ("a hit given twice", answer(hits + hits[:1]), {"repeated"}),
+        ("a private vault named among those searched", answer(hits, vaults + [refused]), {"served"}),
     ]

@@ -25,8 +25,9 @@ matching row of one admitted vault in the sealed snapshot, and no other row.
   `gate-impl-Gate-notes-returns-clause-member` in
   [proofs/](../../rattle/rt/crates/exo_notes_gate/proofs). The default tactic does the rest.
 
-[clauses.py](clauses.py) quotes these texts. A run stops when one of them has changed, so
-the map cannot outlive the contract it was written for. On 2026-12-25 the
+[clauses.py](clauses.py) quotes the contract, the definitions and the names of the proofs. A
+run stops when one of them has changed, so the map is not used for another contract. That
+checks references: no run here reads a proof body or proves anything. On 2026-12-25 the
 [proof report](../../rattle/toolchain/REPORT.md) of `//rt/crates/exo_notes_gate/...` cited
 `exo_notes_gate_rt` as "proved" and `exo_notes_gate_rt_test` as "tests passed", both from
 Bazel's cache of the same inputs. The revisions are in the report here. The rest of the
@@ -63,6 +64,8 @@ python3 eval/vault_listing_parity/run.py --binary FILE    # judge a file as it i
 The report goes to standard output, `PASS` or `FAIL` to standard error. A failure exits 1,
 and so does an error of the run itself, with Python's message in place of `FAIL`. With
 `--binary` the source revision is reported as unknown, since `--version` does not tell it.
+The build leaves out `RUSTC`, `RUSTFLAGS`, `CARGO_PROFILE_*` and their like, so that the
+recorded command and compiler are the ones used.
 To record a run, commit the sources first and save the output of `--faults` as `report.md`.
 
 ## How it is judged

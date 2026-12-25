@@ -66,24 +66,25 @@ def source_state():
             output("git", "status", "--porcelain", "--untracked-files=all", "--", *INPUTS))
 
 
+def build_environment(**changes):
+    """The environment without what chooses another compiler or other settings for it, so
+    that the recorded command and compiler are those used."""
+    chosen = re.compile(r"RUSTC\w*|RUSTFLAGS|RUSTUP_TOOLCHAIN|CARGO_ENCODED_RUSTFLAGS|CARGO_INCREMENTAL"
+                        r"|CARGO_(BUILD|PROFILE|UNSTABLE)_\w+|CARGO_TARGET_(?!DIR$)\w+")
+    env = {**os.environ, **changes}
+    return {k: v for k, v in env.items() if v is not None and not chosen.fullmatch(k)}
+
+
 def cargo(directory, **options):
     """Builds in a checkout, or a copy of what it needs, and returns the executable."""
-    lines = output(*BUILD, "--message-format=json", cwd=directory, **options).splitlines()
+    lines = output(*BUILD, "--message-format=json", cwd=directory,
+                   env=build_environment(**options)).splitlines()
     made = [m["executable"] for m in map(json.loads, lines)
             if m.get("reason") == "compiler-artifact" and m["target"]["name"] == "exograph"
             and m.get("executable")]
     if len(made) != 1:
         raise RuntimeError(f"cargo named {len(made)} executables")
     return made[0]
-
-
-def settings():
-    """The variables that change what Cargo makes. A flag can hold a path, so only a
-    profile's values are printed."""
-    names = sorted(k for k in os.environ if re.fullmatch(
-        r"CARGO_PROFILE_\w+|CARGO_INCREMENTAL|CARGO_BUILD_\w+|(CARGO_(ENCODED|TARGET_\w+)_)?RUSTFLAGS", k))
-    return "with " + ", ".join(f"`{k}={os.environ[k]}`" if k.startswith("CARGO_PROFILE_") else f"`{k}` set"
-                               for k in names) if names else "with no settings from the environment"
 
 
 def build():
@@ -96,7 +97,10 @@ def build():
     return binary, {
         "Source revision": f"`{revision}`" + (", **with uncommitted changes**" if changes else ""),
         "`rattle/rust` tree": f"`{tree}`" + (" at that revision" if changes else ""),
-        "Built with": f"`{' '.join(BUILD)}`, {output('rustc', '--version')}, " + settings(),
+        "Built with": f"`{' '.join(BUILD)}`, "
+                      f"{output('rustc', '--version', env=build_environment())}. Compiler and profile "
+                      "settings in the environment were left out; those of a Cargo config file "
+                      "outside the repository would not show here",
     }
 
 
@@ -202,32 +206,36 @@ def ask(binary, root, work):
 
 # ---- judging ----
 
+def given(answer):
+    return [] if isinstance(answer, checker.Refusal) else answer
+
+
 def judge(root, answers):
-    """What was looked at, and every problem as (caller, asked, kind, text)."""
+    """What was given, and every problem as (caller, asked, kind, text)."""
     seen, problems = Counter(), []
     for caller in root.callers:
         never = answers[caller, fixtures.NEVER]
         found = {"overview": checker.check_overview(root, caller, answers[caller, "overview"]),
                  "search": checker.check_search(root, caller, answers[caller, "search"])}
         seen["callers"] += 1
-        seen["hits"] += len(root.all_expected(caller))
-        seen["search pages"] += len(answers[caller, "search"])
+        for page in given(answers[caller, "search"]):
+            seen["search pages"] += 1
+            seen["hits"] += len(page["hits"])
+        seen["hits expected"] += len(root.all_expected(caller))
         for vault in root.vaults:
             answer = answers[caller, vault.id]
             expected = root.expected(caller, vault.id)
-            here = checker.check_listing(root, caller, vault.id, answer, never)
-            pages = len(answer) if isinstance(answer, list) else 0
-            if expected is None:
+            found[vault.id] = checker.check_listing(root, caller, vault.id, answer, never)
+            seen["notes expected"] += len(expected or ())
+            if isinstance(answer, checker.Refusal):
                 seen["refusals"] += 1
-            else:
-                seen["listings"] += 1
-                seen["notes"] += len(expected)
-                seen["empty"] += not expected
-                seen["paged"] += pages > 1
-                least = root.min_pages.get(vault.id, 1)
-                if pages and pages < least:
-                    here.append(("shape", f"{pages} pages where the limits need {least}"))
-            found[vault.id] = here
+                continue
+            sources, derived, _ = checker.parse(vault.id, answer)
+            notes = len(sources) + sum(map(len, derived))
+            seen["listings"] += 1
+            seen["notes"] += notes
+            seen["empty"] += not notes
+            seen["paged"] += len(answer) > 1
         problems += [(f"{root.name}, {caller}", asked, kind, text)
                      for asked, here in found.items() for kind, text in here]
     return seen, problems
@@ -264,7 +272,6 @@ def run_faults():
         copy = Path(directory)
         shutil.copytree(REPO / "rattle/rust", copy / "rattle/rust", ignore=shutil.ignore_patterns("target"))
         shutil.copy(REPO / "rust-toolchain.toml", copy)
-        env = {k: v for k, v in os.environ.items() if k != "CARGO_TARGET_DIR"}
         for number, (_, name, old, new, _) in enumerate(FAULTS):
             if name:
                 file = copy / "rattle/rust/crates" / name
@@ -272,7 +279,7 @@ def run_faults():
                 if right.count(old) != 1:
                     raise RuntimeError(f"{name}: {old!r} stands there {right.count(old)} times")
                 file.write_text(right.replace(old, new), encoding="utf-8")
-            binary = shutil.copy(cargo(copy, env=env), copy / f"exograph-{number}")
+            binary = shutil.copy(cargo(copy, CARGO_TARGET_DIR=None), copy / f"exograph-{number}")
             if name:
                 file.write_text(right, encoding="utf-8")
             judged.append(pool.submit(judge_all, binary))
@@ -293,7 +300,8 @@ def table(head, rows):
 
 def proof_record():
     sources = output("git", "rev-parse", "HEAD:rattle/rt/crates")
-    same = sources == clauses.PROOF["sources"]
+    changed = output("git", "status", "--porcelain", "--untracked-files=all", "--", "rattle/rt/crates")
+    same = sources == clauses.PROOF["sources"] and not changed
     targets = " and ".join(f"`{t}`" for t in clauses.PROOF["targets"])
     return (f"`bazel test` of {targets} passed at Exograph `{clauses.PROOF['exograph']}` with Rattle "
             f"`{clauses.PROOF['rattle']}`. This checkout has "
@@ -302,17 +310,17 @@ def proof_record():
 
 
 def shown(clause, problems, seen):
-    if not clause.operation:
+    if not clause.kinds:
         return "nothing"
-    graph, search = "/api/graph" in clause.operation, "`search`" in clause.operation
-    bad = sum(kind in clause.kinds and (search if asked == "search" else graph)
+    bad = sum(kind in clause.kinds.get(asked if asked in clauses.OPERATIONS else "listing", ())
               for _, asked, kind, _ in problems)
     if bad:
         return f"**contradicted {bad} times**"
-    held = [f"{seen['notes']} notes in {seen['listings'] - seen['empty']} listings, "
-            f"and {seen['empty']} empty listings"] * graph
-    held += [f"{seen['hits']} hits in {seen['callers']} searches"] * search
-    return "held for " + "; ".join(held)
+    counts = {"listing": f"{seen['notes']} notes in {seen['listings'] - seen['empty']} listings, "
+                         f"and {seen['empty']} empty listings",
+              "overview": f"{seen['callers']} overviews",
+              "search": f"{seen['hits']} hits in {seen['callers']} searches"}
+    return "held for " + "; ".join(counts[o] for o in clause.kinds)
 
 
 def words(kinds):
@@ -332,24 +340,27 @@ def report(record, asked, planted, faults):
         "\"Seen\" is what one Cargo binary answered on three synthetic roots.",
         "## The binary", table(["", ""], record.items()),
         "## The proof", proof_record()
-        + " The run compared the contract and its definitions with the text `clauses.py` quotes. "
-          "It ran no proof.",
+        + " The run found the contract, its definitions and the names of its proofs as `clauses.py` "
+          "quotes them. That checks references: it read no proof body and ran no proof.",
         "## Clause by clause",
         table(["Clause of `Gate::notes`", "Proved (native)", "Public operation (Cargo)",
                "Seen (finite examples)", "Gap"],
-              [(c.id, c.proved, c.operation or "none", shown(c, problems, seen), c.gap)
+              [(c.id, c.proved, c.operation, shown(c, problems, seen), c.gap)
                for c in clauses.CLAUSES]),
         "What the proof takes as given:",
         table(["Assumption", "What this run checks of it"], clauses.ASSUMPTIONS),
         "## What was asked",
         table(["Root", "Holds", "Callers", "Listings", "of them empty", "of several pages",
-               "Notes in them", "Refusals", "Search hits", "Search pages", "Problems"],
+               "Notes listed (expected)", "Refusals", "Search hits (expected)", "Search pages",
+               "Problems"],
               [(root.name, root.about, s["callers"], s["listings"], s["empty"], s["paged"],
-                s["notes"], s["refusals"], s["hits"], s["search pages"], len(found))
+                f"{s['notes']} ({s['notes expected']})", s["refusals"],
+                f"{s['hits']} ({s['hits expected']})", s["search pages"], len(found))
                for root in fixtures.ROOTS for s, found in [asked[root.name]]]),
-        "A refusal is the `404` of `/api/graph` for a vault the caller may not read. That it reads "
-        "like the `404` of a vault that never existed is contract 7.3, not a clause above. So is "
-        "the list of vaults in `GET /api/graph`, which comes from the config.",
+        "Some problems fail the run and contradict no clause above, because contract 7.3 or the "
+        "route's own documentation is what they break: a vault that is wrongly refused, answered "
+        "or named, a refusal that does not read like that of a vault that never existed, and a "
+        "page that is cut or over its limits.",
         "## Does the checker notice?",
         "**Changed answers.** Each row changes what Alice was given in the `paged` root: her "
         "listing of `org`, the refusal of Bob's private vault, or her search. The counts in a "
@@ -407,7 +418,7 @@ def main():
                   "GET /api/graph", "GET /api/graph?vault=V[&cursor=C]",
                   'POST /api/search {"query": "%s", "mode": "literal", "scope": ["notes"], '
                   '"limit": 200[, "cursor": C]}' % fixtures.PHRASE))}
-    # A listing that is wrong already cannot carry a planted fault.
+    # An answer that is wrong already cannot carry a planted fault.
     planted = [] if asked["paged"][1] else run_controls(paged)
     text, passed = report(record, asked, planted, run_faults() if args.faults else [])
     print(text, end="")

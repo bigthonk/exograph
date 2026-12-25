@@ -5,8 +5,9 @@ binary is built from another implementation, rattle/rust, which has no proof. So
 clause below says what is proved of the first, which public operation of the second
 shows the same property on an example, and what no public operation shows.
 
-`check_sources` compares the quoted proof text with the checkout: when the contract, a
-definition it uses or the inventory changes, the run stops until this file is read again.
+`check_sources` compares the quoted text with the checkout: when the contract, a definition
+it uses or the inventory changes, the run stops until this file is read again. That is a
+check of references. It reads no proof body and proves nothing.
 """
 
 from dataclasses import dataclass
@@ -67,55 +68,64 @@ notes_from v i (r ∷ rs) =
      "pub gate-impl-Gate-notes-returns-clause-member {𝓁} : needs.gate-impl-Gate-notes-returns-clause-member-goal {𝓁}"),
 )
 
-LIST = "`GET /api/graph?vault=V`, every page"
-SEARCH = "`search` with no vault named, every page"
+# The public operations. A problem is held against a clause only by the operation that
+# showed it: the overview's list of vaults, for one, comes from the config, not the gate.
+OPERATIONS = {
+    "listing": "`GET /api/graph?vault=V`, every page",
+    "overview": "the counts of `GET /api/graph`",
+    "search": "`search` with no vault named, every page",
+}
 
 
 @dataclass(frozen=True)
 class Clause:
     id: str
     proved: str  # of the native Gate::notes
-    operation: str  # of the Cargo binary; "" when nothing public shows it
-    # The checker's problem kinds that contradict it.
-    kinds: tuple
+    # By public operation, the checker's problem kinds that contradict the clause. Empty
+    # when nothing public shows it.
+    kinds: dict
     gap: str
+
+    @property
+    def operation(self):
+        return "; ".join(OPERATIONS[o] for o in self.kinds) or "none"
 
 
 CLAUSES = (
     Clause("unnamed: `HasAt … notes id r`",
-           "Every returned id is a row of the snapshot's note table", LIST, ("unknown",),
+           "Every returned id is a row of the snapshot's note table",
+           {"listing": ("unknown",), "search": ("unknown",)},
            "The fixture's files stand for the rows. That the table holds what the files say "
            "is outside the proof"),
     Clause("unnamed: `r.vault ≡ v`",
-           "That row belongs to the vault asked for", LIST, ("elsewhere", "hidden"),
+           "That row belongs to the vault asked for", {"listing": ("elsewhere",)},
            "None on these examples: a title names its vault, so another vault's note at the "
            "same path shows"),
     Clause("unnamed: `Visible g v`",
-           "The read list admits that vault", SEARCH,
-           ("hidden", "served"),
-           "`search` adds matching and ranking of its own. In the Cargo code the gate decides "
-           "when it gives the handle, not again in `notes`. `GET /api/graph` cannot show this "
-           "clause: it refuses the name with `404` before it asks the gate"),
+           "The read list admits that vault", {"listing": ("hidden",), "search": ("hidden",)},
+           "Only `search` can show it, and it adds matching and ranking of its own. "
+           "`GET /api/graph` refuses the vault's name with `404` before it asks the gate. In "
+           "the Cargo code the gate decides when it gives the handle, not again in `notes`"),
     Clause("`complete`: which rows",
            "For an admitted vault, the result is exactly the rows of that vault, each once",
-           LIST + "; the counts of `GET /api/graph`; " + SEARCH,
-           ("missing", "repeated", "unknown", "elsewhere", "hidden", "count", "refused"),
+           {"listing": ("missing", "repeated", "unknown", "elsewhere", "count"),
+            "overview": ("count",), "search": ("missing", "repeated", "unknown")},
            "The route splits, groups and pages the list. No clause covers that code"),
     Clause("`complete`: their order",
-           "The rows are in table order", LIST, ("order",),
+           "The rows are in table order", {"listing": ("order",)},
            "Seen among the sources, inside a folder of a page, and from page to page. Not "
            "seen between two folders of a page, or between a source and a derived note. "
            "That table order is path order comes from sealing, not from this clause"),
     Clause("`member`",
-           "Every row of an admitted vault is somewhere in the result", LIST + "; " + SEARCH,
-           ("missing", "refused"),
+           "Every row of an admitted vault is somewhere in the result",
+           {"listing": ("missing",), "search": ("missing",)},
            "Follows from `complete`; the same examples show both"),
     Clause("ids",
-           "The clauses speak of row ids", "", (),
+           "The clauses speak of row ids", {},
            "**Not observable.** No answer carries a row id. A note is known by vault, path "
            "and title"),
     Clause("a handle the gate does not admit",
-           "By the unnamed clause, the result is then empty", "", (),
+           "By the unnamed clause, the result is then empty", {},
            "**Not observable.** No public operation passes a vault handle to a gate that did "
            "not make it"),
 )

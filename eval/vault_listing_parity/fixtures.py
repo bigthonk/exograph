@@ -8,7 +8,7 @@ readers with a second reading of the contract, eval/compare/reach.py.
 Python standard library only.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import hashlib
 import json
 
@@ -61,8 +61,6 @@ class Root:
     # The caller's name in the report, and its chain, first identity first.
     callers: dict
     vaults: tuple
-    # The least number of pages a listing needs, by vault, from the contract's limits.
-    min_pages: dict = field(default_factory=dict)
 
     def vault(self, name):
         return next(v for v in self.vaults if v.id == name)
@@ -109,7 +107,7 @@ def config(org):
 def write(root, directory):
     """Writes the root's files. Exograph has not run yet."""
     directory.mkdir(parents=True)
-    (directory / "exograph.toml").write_text(config(root.org), encoding="utf-8")
+    (directory / "exograph.toml").write_bytes(config(root.org).encode())
     for vault in root.vaults:
         if vault.disk == "none":
             assert not vault.notes and not vault.others
@@ -120,7 +118,7 @@ def write(root, directory):
         for path, text in files:
             target = home / path
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8", newline="")
+            target.write_bytes(text.encode())
 
 
 # ---- Root 1: every kind of vault, seen by seven callers ----
@@ -184,10 +182,10 @@ MIXED = Root(
 
 # ---- Root 2: listings that need several pages ----
 
-PAGE_NOTES = 200  # docs/decisions/2026-12-21-api-read-routes.md: 200 notes to a page,
-ANSWER_BYTES = 256 * 1024  # and at most 256 KiB to an answer.
-WIDE_TITLE = 9000
-WIDE_NOTES = 40
+# docs/decisions/2026-12-21-api-read-routes.md. The checker holds each page to both, so
+# 201 notes cannot come in one page, and neither can 40 titles of 9,000 bytes.
+PAGE_NOTES = 200
+ANSWER_BYTES = 256 * 1024
 
 
 def numbered(count, folder=150):
@@ -210,15 +208,9 @@ PAGED = Root(
         Vault("team/even", ("alice",), notes("team/even", numbered(200))),
         # Few notes, too long for one answer.
         Vault("team/wide", ("alice",),
-              notes("team/wide", numbered(WIDE_NOTES), " " + "w" * WIDE_TITLE)),
+              notes("team/wide", numbered(40), " " + "w" * 9000)),
         Vault("team/nowhere", (), disk="none"),
     ),
-    min_pages={
-        "org": -(-401 // PAGE_NOTES),
-        "person/alice": -(-201 // PAGE_NOTES),
-        "person/bob": -(-201 // PAGE_NOTES),
-        "team/wide": -(-WIDE_NOTES * WIDE_TITLE // ANSWER_BYTES),
-    },
 )
 
 # ---- Root 3: nothing written yet ----
