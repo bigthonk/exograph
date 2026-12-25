@@ -19,7 +19,7 @@ import {
 import { Link, NavigationType, useLocation, useNavigationType } from 'react-router';
 
 import type { ApiError } from '../api/client';
-import type { NoteLoc, ReadResult } from '../api/generated';
+import type { NoteLoc, ObsLine, ReadResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import { useApi, useReadySession } from '../app/session-context';
 import { asOfDay } from '../atlas/day';
@@ -73,6 +73,7 @@ import {
   stampText,
   unmarked,
   unnamedChanges,
+  type Dates,
   type Side,
   type WordPart,
 } from './model';
@@ -101,6 +102,13 @@ function inField() {
 
 function sameLine(a: NoteLoc, b: NoteLoc) {
   return a.vault === b.vault && a.note === b.note && a.line_id === b.line_id;
+}
+
+function sideOf(read: ReadResult, line: ObsLine): Side {
+  const completeBy = line.cut
+    ? read.superseded?.find((entry) => entry.line === line.loc.lines?.[0] && !entry.cut)?.by
+    : undefined;
+  return { line, raw: rawLine(read, line), completeBy };
 }
 
 /**
@@ -466,7 +474,7 @@ function useElsewhere(vault: string, scope: string, locs: readonly NoteLoc[]) {
               const line = answer.lines?.find(
                 (l) => l.loc.vault === vault && l.loc.note === note && l.loc.line_id === id,
               );
-              put(line ? { side: { line, raw: rawLine(answer, line) } } : {});
+              put(line ? { side: sideOf(answer, line) } : {});
             },
             (error: unknown) => {
               put({ error: error as ApiError });
@@ -589,8 +597,8 @@ function Unknown({ children }: { children: ReactNode }) {
   return <span className="text-fg-muted italic">{children}</span>;
 }
 
-function StampFact({ side }: { side: Side }) {
-  const fact = recording(side.line);
+function StampFact({ dates }: { dates: Dates }) {
+  const fact = recording(dates);
   switch (fact.kind) {
     case 'unknown':
       return <Unknown>None: when the line was written down is unknown</Unknown>;
@@ -629,6 +637,7 @@ interface SideProps {
   label?: string;
   role: 'earlier line' | 'replacement' | 'line';
   side: Side;
+  dates: Dates;
   /** The line's words, marked where the other side differs. */
   words: readonly WordPart[];
   /** The scrubber's day; null is Now. */
@@ -647,6 +656,7 @@ function SideCard({
   label,
   role,
   side,
+  dates,
   words,
   day,
   today,
@@ -661,7 +671,6 @@ function SideCard({
   const effective = raw === undefined ? undefined : parseLine(raw).effective;
   const nothing =
     line.sources.length === 0 && line.anchors.length === 0 && line.unsourced === undefined;
-  const replaced = (line.superseded_by?.length ?? 0) > 0;
   return (
     <article
       aria-labelledby={heading}
@@ -688,7 +697,7 @@ function SideCard({
         <Fact term="Applies">
           {line.valid ? (
             <span className="tabular-nums">
-              {rangeText(line.valid, replaced)}
+              {rangeText(dates)}
               {raw === undefined || effective
                 ? ''
                 : ' (counted from the observation date: it names no effective date)'}
@@ -705,11 +714,11 @@ function SideCard({
           )}
         </Fact>
         <Fact term="Stamp">
-          <StampFact side={side} />
+          <StampFact dates={dates} />
         </Fact>
         <Fact term={day === null ? 'Now' : `On ${day}`}>
           <span className="flex flex-col">
-            <span>{effectText(line, day, today)}</span>
+            <span>{effectText(dates, day, today)}</span>
             {day === null ? null : <span>{stampText(line, day)}</span>}
           </span>
         </Fact>
@@ -802,13 +811,13 @@ function SideCard({
  * Days the pair itself names, to move the scrubber to: none later than today, and no
  * start of a line that never applied.
  */
-function jumps(before: Side, after: Side | undefined, today: string) {
-  const start = (side: Side | undefined) =>
-    side && !neverApplied(side.line.valid) ? side.line.valid?.from : undefined;
+function jumps(before: Dates, after: Dates | undefined, today: string) {
+  const start = (dates: Dates | undefined) =>
+    dates && !neverApplied(dates) ? dates.valid?.from : undefined;
   const named: Array<[string | undefined, string]> = [
     [start(before), 'start of the earlier line'],
     [start(after), 'start of the replacement'],
-    [after?.line.written, 'stamp of the replacement'],
+    [after?.written, 'stamp of the replacement'],
   ];
   const days = new Map<string, string[]>();
   for (const [day, what] of named) {
@@ -840,7 +849,7 @@ function OpenComparison({
   // While the next note's answer is on its way the hook still holds the last one.
   const data = read.loading ? undefined : read.data;
   const lines = useMemo<Side[]>(
-    () => (data ? (data.lines ?? []).map((line) => ({ line, raw: rawLine(data, line) })) : []),
+    () => (data ? (data.lines ?? []).map((line) => sideOf(data, line)) : []),
     [data],
   );
   const changes = useMemo(() => changesOf(lines), [lines]);
@@ -865,6 +874,20 @@ function OpenComparison({
   const here = change ? lines.find((l) => sameLine(l.line.loc, change.after)) : undefined;
   const fetched = change && !here ? elsewhere.got.get(locKey(change.after)) : undefined;
   const after = here ?? fetched?.side;
+  function datesOf({ line, raw, completeBy }: Side): Dates {
+    const startOf = (loc: NoteLoc) => {
+      if (loc.vault !== vault || !loc.line_id) return undefined;
+      const found =
+        lines.find((side) => sameLine(side.line.loc, loc)) ?? elsewhere.got.get(locKey(loc))?.side;
+      if (!found) return undefined;
+      // The byte cap can shorten a list on the replacement, but keeps its dates.
+      return found.line.valid?.from ?? found.line.written ?? null;
+    };
+    // Only the dates can ignore the cut. The evidence may still be incomplete.
+    const { cut, ...rest } = line;
+    if (cut && completeBy) return { ...rest, superseded_by: completeBy, raw, startOf };
+    return { ...line, raw, startOf };
+  }
 
   // A pair the address names that is not among the changes: said, not replaced by another.
   const stale = data !== undefined && isPair(compared) && !change;
@@ -1081,16 +1104,18 @@ function OpenComparison({
       after && both
         ? changedWords(beforeText, decisionText(after))
         : unmarked(beforeText, after ? decisionText(after) : undefined);
+    const beforeDates = datesOf(change.before);
+    const afterDates = after && datesOf(after);
     const sides = [
-      { role: 'earlier line' as const, line: change.before.line },
-      ...(after ? [{ role: 'replacement' as const, line: after.line }] : []),
+      { role: 'earlier line' as const, line: beforeDates },
+      ...(afterDates ? [{ role: 'replacement' as const, line: afterDates }] : []),
     ];
     const notice = day === null ? null : hindsight(day, sides);
-    const days = jumps(change.before, after, today);
+    const days = jumps(beforeDates, afterDates, today);
     body = (
       <>
         <div className="flex flex-col gap-2 text-md text-fg">
-          {after ? <p>{recordingText('replacement', after.line)}</p> : null}
+          {afterDates ? <p>{recordingText('replacement', afterDates)}</p> : null}
           {notice ? (
             <p className="rounded-md border border-warning bg-warning-soft px-3 py-2">{notice}</p>
           ) : null}
@@ -1123,14 +1148,16 @@ function OpenComparison({
             label="Before"
             role="earlier line"
             side={change.before}
+            dates={beforeDates}
             words={words.before}
             {...shared}
           />
-          {after ? (
+          {after && afterDates ? (
             <SideCard
               label="After"
               role="replacement"
               side={after}
+              dates={afterDates}
               words={words.after}
               {...shared}
             />
@@ -1270,6 +1297,7 @@ function OpenComparison({
           <SideCard
             role="line"
             side={alone}
+            dates={datesOf(alone)}
             words={[{ text: decisionText(alone), changed: false }]}
             {...shared}
           />

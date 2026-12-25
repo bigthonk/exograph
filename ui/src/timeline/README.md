@@ -40,9 +40,17 @@ days the pair names.
 
 The range shown is the one the server gave, and the same one the day is held against. A
 start or an end written as a month or a year stands for its first day, as validity dates
-do everywhere. A range that ends on or before its start holds no day: the line never
-applied, and no start is claimed for it. A stamp that is a month or a year is held against
-a day only when the whole of it is before or after that day; otherwise the sheet says that
+do everywhere. An explicit `@effective` end takes precedence over a replacement's start,
+even if the dates on the line itself form an empty range. An explicitly empty range
+never applied.
+
+When a replacement sets the end, a line replaced before it would start never applied.
+A line replaced on its first day was current only that day, as the Inspector says.
+The scrubber excludes that line because `as_of` excludes the end date. It shows the
+replacement if the replacement's own dates include that day.
+
+A stamp that is a month or a year is held against a day only when the whole of it is
+on or before that day, or the whole of it is after. Otherwise the sheet says that
 it does not tell.
 
 Words are marked on lines of up to 300 words whose text was read (marks of punctuation are

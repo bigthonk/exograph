@@ -8,11 +8,14 @@
 
 import type { NoteLoc, ObsLine } from '../api/generated';
 import { textParts } from '../provenance';
+import { currentText, replacementStart, standing } from '../provenance/plain';
 
 /** A line with the text the file holds for it, where that was read. */
 export interface Side {
   line: ObsLine;
   raw: string | undefined;
+  /** A cut line's full list of replacements, when its read gives it separately. */
+  completeBy?: NoteLoc[] | undefined;
 }
 
 /** One change of a note: a line, and one of the lines that replaced it. */
@@ -229,7 +232,12 @@ export function dayCount(days: number): string {
 
 // ---- what a line's dates say ----
 
-type Dates = Pick<ObsLine, 'written' | 'valid'>;
+export type Dates = Pick<ObsLine, 'written' | 'valid' | 'superseded_by' | 'cut'> & {
+  /** The text tells an explicit end apart from the start of a replacement. */
+  raw?: string | undefined;
+  /** A replacement's start, null if undated, undefined if its record was not read. */
+  startOf?: (loc: NoteLoc) => string | null | undefined;
+};
 
 /**
  * The day a range's start or end stands for. The server gives both as days; a month or a
@@ -240,26 +248,39 @@ function boundary(date: string): string {
   return span(date)?.first ?? date;
 }
 
-/**
- * Whether a range holds no day: it ends on or before its start, as when a line that
- * would start later is replaced from an earlier day. Such a line never applied.
- */
-export function neverApplied(valid: ObsLine['valid']): boolean {
-  if (valid?.to === undefined) return false;
-  return boundary(valid.to) <= boundary(valid.from);
+/** A correction can replace a line on its first day, before the day's as_of snapshot. */
+function replacedOnStart(line: Dates): boolean {
+  const { valid, startOf } = line;
+  if (!valid || valid.to !== valid.from) return false;
+  if (replacementStart(line, { raw: line.raw })?.day !== valid.from) return false;
+  // Even when we have text, it may end before the line's own end date. Check
+  // whether the replacement dates we read could account for the equal end.
+  if (!startOf) return true;
+  const starts = (line.superseded_by ?? []).map(startOf);
+  if (starts.some((day) => day && boundary(day) < valid.from)) return false;
+  // With no complete list, a cut original can have more replacements than we see.
+  if (line.cut) return true;
+  // An unread replacement could account for the end. A known undated one cannot.
+  return starts.some((day) => day === undefined || (day !== null && boundary(day) === valid.from));
 }
 
-/**
- * A line's effective range in words, as the server gives it and as `effectOn` reads it;
- * `replaced` says that a line replaces it. Null with no range.
- */
-export function rangeText(valid: ObsLine['valid'], replaced = false): string | null {
+/** An empty range without a same-day correction, or one ending before it starts. */
+export function neverApplied(line: Dates): boolean {
+  const { valid } = line;
+  if (valid?.to === undefined) return false;
+  return boundary(valid.to) <= boundary(valid.from) && !replacedOnStart(line);
+}
+
+/** A line's effective range in words. Null with no range. */
+export function rangeText(line: Dates): string | null {
+  const { valid } = line;
   if (!valid) return null;
   const { from, to } = valid;
-  if (neverApplied(valid))
+  if (replacedOnStart(line)) return currentText(line, { raw: line.raw });
+  if (neverApplied(line))
     return `never: it would start on ${from}, and its range ends on ${to ?? ''}`;
   if (to !== undefined) return `${from} until ${to}`;
-  return replaced
+  return line.superseded_by?.length
     ? `from ${from}, with no end on record, though a line replaces it`
     : `from ${from}, with no end`;
 }
@@ -282,7 +303,7 @@ export function recording(line: Dates): Recording {
   const { written, valid } = line;
   if (written === undefined) return { kind: 'unknown' };
   const stamp = span(written);
-  if (!valid || !stamp || neverApplied(valid)) return { kind: 'stamped', written };
+  if (!valid || !stamp || neverApplied(line)) return { kind: 'stamped', written };
   const { from } = valid;
   const start = boundary(from);
   const days = daysBetween(from, written);
@@ -295,14 +316,14 @@ export function recording(line: Dates): Recording {
 /**
  * How a line stands on a day by its effective range alone, from inclusive and to
  * exclusive, as the atlas reads `as_of`. `undated` has no range: nothing places it.
- * `never` has a range that holds no day.
+ * A line replaced on its first day has already ended in that day's snapshot.
  */
 export type Effect = 'applies' | 'not-yet' | 'ended' | 'never' | 'undated';
 
-export function effectOn(line: Pick<ObsLine, 'valid'>, day: string): Effect {
+export function effectOn(line: Dates, day: string): Effect {
   const { valid } = line;
   if (!valid) return 'undated';
-  if (neverApplied(valid)) return 'never';
+  if (neverApplied(line)) return 'never';
   if (day < boundary(valid.from)) return 'not-yet';
   if (valid.to !== undefined && day >= boundary(valid.to)) return 'ended';
   return 'applies';
@@ -338,15 +359,17 @@ export function recordingText(role: Role, line: Dates): string {
   const fact = recording(line);
   const gap = (days: number | undefined, word: string) =>
     days === undefined ? `, which is ${word}` : `, ${dayCount(days)} ${word}`;
-  const never = neverApplied(valid);
+  const never = neverApplied(line);
   const start = !valid
     ? null
     : never
       ? `${the} never applied: it would start on ${valid.from}, and its range ends on ${valid.to ?? ''}.`
-      : `${the} applies from ${valid.from}`;
+      : replacedOnStart(line)
+        ? `${the} applies on ${valid.from} only`
+        : `${the} applies from ${valid.from}`;
   switch (fact.kind) {
     case 'late':
-      return `${the} applies from ${fact.from} and is stamped ${fact.written}${gap(fact.days, 'later')}.`;
+      return `${start} and is stamped ${fact.written}${gap(fact.days, 'later')}.`;
     case 'ahead':
       return `${the} is stamped ${fact.written}${gap(fact.days, 'before')} its range starts, on ${fact.from}.`;
     case 'same':
@@ -405,7 +428,7 @@ export function hindsight(
 }
 
 /** A side's standing on the scrubber's day, or now when `day` is null (`today` then). */
-export function effectText(line: Pick<ObsLine, 'valid'>, day: string | null, today: string) {
+export function effectText(line: Dates, day: string | null, today: string) {
   const on = day === null ? 'now' : `on ${day}`;
   switch (effectOn(line, day ?? today)) {
     case 'applies':
@@ -413,6 +436,7 @@ export function effectText(line: Pick<ObsLine, 'valid'>, day: string | null, tod
     case 'not-yet':
       return `Not yet in effect ${on}`;
     case 'ended':
+      if (replacedOnStart(line)) return standing(line, day ?? today, { raw: line.raw }).text;
       return `No longer in effect ${on}`;
     case 'never':
       return 'Never applied: its range holds no day';
