@@ -22,6 +22,7 @@ function that talks to the remote stays `#[unconfined]` and `#[partial]`.
 | `src/text.rt` | the text of `packed-refs` | total, functional contract |
 | `src/repack.rt` | `merge_count` (total, proved bound); merging small packs (IO) | mixed |
 | `src/layout.rt` | the mirror's directory checks, `write_new`, clone leftovers | IO; `head_is_sound`, `space_*` and `is_clone_leftover` total |
+| `src/leftovers.rt` | clearing what a killed sync left: `packed-refs.lock`, temporary files | IO; `is_write_leftover`, `before_number` and `ends_with` total |
 | `src/refs.rt` | writing `packed-refs`, HEAD, removing loose refs | IO; `is_lock_name` total |
 | `src/connect.rt` | the connectivity check | IO; `position`, `in_order`, `names_object`, `kind_name`, `queue`, `links_of`, `read_all` (the `AllRead` checkpoint) and `missing` total |
 | `src/seal.rt` | whether a pack's trailer is the SHA-1 of its contents (`is_sealed`) | total, functional contract |
@@ -114,8 +115,8 @@ order of steps.
   refusal then cannot happen in `update` (no clause of `choose_native` says so);
   `choose_listed` keeps its check, since `choose` takes any listing. Checked: requiring
   `length ≤ 999999`, or `ids_ok ≡ false`, makes the build fail.
-- `parse_oid`, `missing_object` and `connect::missing` are total, with no functional
-  contract. The other error builders format a `Path` or an `io::Error`, which may fail
+- `parse_oid`, `missing_object`, `connect::missing` and `is_write_leftover` are total, with
+  no functional contract. The other error builders format a `Path` or an `io::Error`, which may fail
   (`format-allowed` goals), so they stay partial.
 
 **Object writes are bounded.**
@@ -289,6 +290,8 @@ the build fail.
   not check. It cannot happen: `index_pack` and `index_merged_pack` bound the count by
   `Limits::max_objects`, a `u32`; the check is what discharges `idx_bytes`'s
   requirement.
+- `clear_refs_lock` has no stop signal. The twin takes one for the Cargo program's Git
+  adapter, which this crate does not have; its in-process fetch passes none either.
 - `exo_pack_rt::Oid` is the 20-byte SHA-1 id. `position` looks up a git id's bytes in
   the pack's entries, so an id of another length is never found in the pack.
 - The walk resolves each link of an object when the object is read, where the twin
@@ -345,8 +348,9 @@ the build fail.
 
 `bazel test //rt/crates/exo_fetch:exo_fetch_rt_test`: passed.
 
-- 6 ported from the twin's `src/tests.rs` (recorded clone and fetch, cut packs, the
-  choice of refs, `packed-refs`, foreign entries, links and deep refs), and 4 added:
+- 8 ported from the twin's `src/tests.rs` (recorded clone and fetch, cut packs, the
+  choice of refs, `packed-refs`, a lock and temporary files that a killed sync left,
+  foreign entries, links and deep refs), and 4 added:
   `merge_count`, the HEAD text and clone leftover checks, and
   `new_pack_order_and_object_ids_are_checked` (`in_order` on sorted, equal and unsorted
   entries, `position` in a small sorted pack and an empty one, keys before, between and
@@ -356,12 +360,14 @@ the build fail.
   `the_walk_refuses_an_unsorted_index_or_an_object_that_is_not_its_id` (`check` over a
   mirror whose loose object under one id holds another blob, written as a stored zlib
   stream: a sound entry passes, the wrong object and an unsorted index are refused).
-- 13 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
+- 15 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
   ref names (every string of up to four pieces over two alphabets, about 44,000) and
   4,000 generated ids against `exo_git` and `exo_git_rt`'s `Oid::from_hex`; 3,000
   generated listings through both `choose` (more than 300 kept and more than 300
   refused); 200 generated `packed-refs`; `write_refs` over loose refs and lock files at
-  several depths, and with `packed-refs.lock` already there; a recorded clone and fetch
+  several depths, and with `packed-refs.lock` already there; a lock that is cleared, and one
+  on which both give up with the same message; about 33,000 names through both
+  `is_write_leftover`; a recorded clone and fetch
   into two mirrors leaving the same files, with cut packs and a pack over the limit
   failing with the same message; cut clones; 14 corrupt packs (one byte flipped, with
   and without the checksum rewritten), refused while they are indexed with the same

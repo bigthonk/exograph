@@ -41,6 +41,8 @@ SIDECARS = r"exograph/index/.*\.sqlite-(shm|wal)"        # which 0.1.0 makes eve
 PROGRAM = r"\.local/bin/exograph"
 KILLS = 12              # of the first index, each on its own copy
 WRITES = 12             # that are cut off while the first index is made
+TAGS = 20000            # of the repository whose refs are being written at a kill
+AIMED = 20              # tries to kill it just then
 
 
 # ---- the recipe ----
@@ -607,6 +609,50 @@ class Drill:
             require(not found, "after a write that was cut off:", found)
         self.report["killed writes"] = dict(ends)
 
+    def stopped_refs(self):
+        """The program is killed while it writes the refs of its copy of the repository, which every
+        sync does. That leaves git's lock on them, and `sync` and an open client must each get over it."""
+        self.home.load("upgraded")
+        # Enough tags that writing them takes a while.
+        code = self.home.home / "timetable"
+        head = self.home.run("git", "-C", code, "rev-parse", "HEAD").strip()
+        with (code / ".git/packed-refs").open("a", encoding="utf-8") as f:
+            f.writelines("%s refs/tags/sailing-%05d\n" % (head, n) for n in range(TAGS))
+        refs = self.root / "mirrors" / (CODE + ".git") / "packed-refs"
+        lock = refs.with_name("packed-refs.lock")
+        self.home.index()
+        self.home.save("many tags")
+        ends = {}
+        for server in (False, True):
+            by = "a client" if server else "sync"
+            for n in range(AIMED):
+                self.home.load("many tags")
+                written = refs.stat().st_ino
+                process = self.start_indexing(server)
+                until = time.monotonic() + DEADLINE
+                while not lock.exists() and refs.stat().st_ino == written:      # a new file: it went past
+                    require(time.monotonic() < until, by, "does not write the refs")
+                process.kill()
+                process.wait()
+                process.stdin.close()
+                if lock.exists():
+                    ends[by] = "killed with %d bytes in it, in try %d" % (lock.stat().st_size, n + 1)
+                    break
+            else:           # too quick for this computer: the file as the killed one leaves it
+                lock.touch()
+                ends[by] = "put there, after %d tries" % AIMED
+            if server:
+                with self.home.client("codex") as codex:
+                    until = time.monotonic() + DEADLINE
+                    while lock.exists():        # the index is whole, so nothing else tells of a sync
+                        require(time.monotonic() < until, "an open client does not get over the lock that a killed one left:",
+                                codex.get("status", verbosity="detailed")["repos"])
+                        time.sleep(0.05)
+                    same("after a kill among the refs", settle(codex, self.asked), self.answers)
+            self.home.index()
+            require(not lock.exists(), "the lock is still there:", lock)
+        self.report["killed while writing the refs"] = ends
+
     def launched(self, client):
         argv, added = clients.launch(self.home.home, client)
         return argv, {**self.home.env, **added}, self.home.home
@@ -775,7 +821,7 @@ class Drill:
     # an old memory made anew and the recipe followed on it.
     GROUPS = [["every_client", "correct_again", "go_back", "put_back"],
               ["left_open", "pages", "old_init_overwrites", "linked_settings", "repeated_init"],
-              ["stopped_installer", "failed_sync", "stopped_writes"], ["out_of_order", "linked_memory"], ["stopped_index"]]
+              ["stopped_installer", "failed_sync", "stopped_writes"], ["out_of_order", "linked_memory", "stopped_refs"], ["stopped_index"]]
 
     def run(self, phases):
         for phase in ["before", "upgrade", *phases]:

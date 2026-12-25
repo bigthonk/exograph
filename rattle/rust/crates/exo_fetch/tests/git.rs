@@ -620,3 +620,69 @@ fn a_detached_remote_head_is_cloned_as_git_clones_it() {
     fetch(&mirror, URL, Cgi::new(&root), &[], &Options::DEFAULT).unwrap();
     assert_eq!(git(&mirror, &["rev-parse", "HEAD"]), lone);
 }
+
+/// Starts a `git update-ref -d` of a packed ref in `mirror`, with a hook that holds it
+/// while it has `packed-refs.lock`, and returns once it has. The hook runs `hold`.
+#[cfg(unix)]
+fn git_with_the_lock(mirror: &Path, branch: &str, hold: &str) -> std::process::Child {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    let hook = mirror.join("hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let script = format!("#!/bin/sh\n[ \"$1\" != prepared ] || {{ {hold}; }}\n");
+    std::fs::write(&hook, script).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let child = Command::new("git")
+        .args(["update-ref", "-d", branch])
+        .current_dir(mirror)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while !mirror.join("packed-refs.lock").exists() {
+        assert!(start.elapsed().as_secs() < 30, "git took no lock");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    child
+}
+
+/// A fetch waits for a git that is writing the mirror's refs, and gets over the lock of
+/// one that was killed there, as 0.1.0's was when its client was killed in a sync.
+#[cfg(unix)]
+#[test]
+fn a_fetch_waits_for_a_git_and_gets_over_one_that_was_killed() {
+    if !has_git() {
+        return;
+    }
+    let root = temp_dir("locked");
+    let up = upstream(&root);
+    let mirror = root.join("mirror.git");
+    let get = || fetch(&mirror, URL, Cgi::new(&root), &[], &Options::DEFAULT);
+    ensure(&mirror, URL, Cgi::new(&root), &[], &Options::DEFAULT).unwrap();
+    let want = expected(&up, false);
+    assert_eq!(refs(&mirror), want);
+    let lock = mirror.join("packed-refs.lock");
+
+    let mut alive = git_with_the_lock(&mirror, "refs/heads/main", "sleep 2");
+    get().unwrap();
+    // git ended by itself, with its lock: it fails when that is gone.
+    assert!(alive.wait().unwrap().success());
+    assert!(!lock.exists());
+    assert_eq!(refs(&mirror), want);
+
+    let mut killed = git_with_the_lock(&mirror, "refs/heads/main", "sleep 60");
+    let group = format!("-{}", killed.id());
+    let kill = Command::new("kill").args(["-KILL", "--", &group]).status();
+    assert!(kill.unwrap().success());
+    assert!(!killed.wait().unwrap().success());
+    assert!(lock.exists(), "a killed git leaves its lock");
+    std::fs::remove_dir_all(mirror.join("hooks")).unwrap();
+    get().unwrap();
+    assert!(!lock.exists() && !mirror.join("packed-refs.new").exists());
+    assert_eq!(refs(&mirror), want);
+    fsck(&mirror);
+    git(&mirror, &["pack-refs", "--all"]);
+    std::fs::remove_dir_all(&root).unwrap();
+}

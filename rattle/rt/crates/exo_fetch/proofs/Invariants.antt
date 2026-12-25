@@ -9,6 +9,7 @@ from Rattle.exo_fetch_rt.crate.given use
     choose-prefixes-given,
     text-packed_refs_text-given,
     layout-head_is_sound-given, layout-space_before-given, layout-is_clone_leftover-given,
+    leftovers-before_number-given,
     repack-merge_count-given, peel_all-given, haves-given, to_listed-given,
     connect-position-given, connect-check-given, connect-in_order-given
 from Rattle.exo_fetch_rt.specs use
@@ -133,6 +134,12 @@ abbrev pub layout-space_before {𝓁} : layout-space_before-given {𝓁, _}
 layout-space_before = record {
   width = λ now. (1 ≤ now.n) × (now.n ≤ 4) × (now.end ≤ length now.text.now);
   width-measure = λ now. 4 - now.n;
+}
+
+abbrev pub leftovers-before_number {𝓁} : leftovers-before_number-given {𝓁, _}
+leftovers-before_number = record {
+  digits = λ now. length now.rest.now ≤ length now.name.now;
+  digits-measure = λ now. length now.rest;
 }
 
 abbrev pub repack-merge_count {𝓁} : repack-merge_count-given {𝓁, _}

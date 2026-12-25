@@ -10,7 +10,8 @@
 //! indexes the pack (`exo_pack`), writes it with its index, checks that every object the
 //! new refs reach is there, and only then writes the refs: all of them in one new
 //! `packed-refs`, then removes the loose ones. A failure before the refs are written
-//! leaves the mirror's refs as they were.
+//! leaves the mirror's refs as they were. What a killed sync left in the mirror is cleared
+//! before anything else (`leftovers`).
 //!
 //! The decisions are total and proved (`names`, `choose`, `text`, `repack::merge_count`):
 //! which refs the mirror takes (exactly the listed branches, tags, notes and tracked
@@ -29,6 +30,7 @@ mod choose;
 mod text;
 mod connect;
 mod layout;
+mod leftovers;
 mod refs;
 mod repack;
 mod seal;
@@ -41,6 +43,7 @@ ghost { from std.List use map };
 
 pub use choose::{Listed, Ref, Refusal, Wanted, choose_listed, head_for, prefixes};
 pub use layout::{FOREIGN_ENTRIES, init_bare, remove_clone_leftovers};
+pub use leftovers::{LockWait, clear_refs_lock, is_write_leftover, remove_write_leftovers};
 pub use names::{is_oid, is_safe_ref_name, keeps, needs_own_refspec};
 pub use refs::{write_head, write_refs};
 pub use repack::{merge_count, merge_small_packs};
@@ -478,6 +481,8 @@ fn update<C: Connector + Drop>(
     cloning: bool,
 ) -> Result<()> {
     layout::check(git_dir)?;
+    clear_refs_lock(git_dir, &LockWait::DEFAULT)?;
+    remove_write_leftovers(git_dir);
     repack::merge_small_packs(git_dir, options)?;
     let mut repo = match Repo::open(git_dir) {
         Ok(r) => r,

@@ -9,16 +9,19 @@
 //! indexes the pack (`exo_pack`), writes it with its index, checks that every object the
 //! new refs reach is there, and only then writes the refs: all of them in one new
 //! `packed-refs`, then removes the loose ones. A failure before the refs are written
-//! leaves the mirror's refs as they were.
+//! leaves the mirror's refs as they were. What a killed sync left in the mirror is cleared
+//! before anything else ([`clear_refs_lock`], [`remove_write_leftovers`]).
 
 #![allow(clippy::collapsible_if)]
 
 mod connect;
 mod layout;
+mod leftovers;
 mod refs;
 mod repack;
 
 pub use layout::{FOREIGN_ENTRIES, init_bare, remove_clone_leftovers};
+pub use leftovers::{LockWait, clear_refs_lock, is_write_leftover, remove_write_leftovers};
 pub use refs::{packed_refs_text, write_head, write_refs};
 pub use repack::merge_small_packs;
 
@@ -336,6 +339,8 @@ pub fn sync_with_git(
 ) -> Result<bool> {
     let update = |dir: &Path, cloning: bool| {
         layout::check(dir)?;
+        clear_refs_lock(dir, &LockWait::DEFAULT, stopped)?;
+        remove_write_leftovers(dir);
         repack::merge_small_packs(dir, &Options::DEFAULT)?;
         let mut repo = Repo::open(dir).map_err(Error::Git)?;
         let asked = prefixes(tracked);
@@ -373,6 +378,8 @@ fn update<C: Connector>(
     cloning: bool,
 ) -> Result<()> {
     layout::check(git_dir)?;
+    clear_refs_lock(git_dir, &LockWait::DEFAULT, None)?;
+    remove_write_leftovers(git_dir);
     repack::merge_small_packs(git_dir, options)?;
     let mut repo = Repo::open(git_dir).map_err(Error::Git)?;
     let mut remote = Remote::open(connector, url).map_err(Error::Fetch)?;
