@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { type Sighting, timing, verdict } from './delivery.ts';
 
-const all: Sighting = { answered: 1000, indexed: 1040, shown: 1300, animated: 1020 };
+const all: Sighting = { sent: 1000, indexed: 1040, shown: 1300, animated: 1020 };
 
 describe('verdict', () => {
   it('is that the write arrived only when its data and its animation were seen', () => {
@@ -20,9 +20,7 @@ describe('verdict', () => {
   });
 
   it('names the earliest loss when everything is missing', () => {
-    expect(verdict({ answered: 1000, indexed: null, shown: null, animated: null })).toBe(
-      'not indexed',
-    );
+    expect(verdict({ sent: 1000, indexed: null, shown: null, animated: null })).toBe('not indexed');
   });
 });
 

@@ -3,8 +3,10 @@
 // changes nothing: the page's own code reads the same stream and paints the same picture.
 //
 // The canvas is the only place an animation exists, so it is watched where it is painted:
-// a pulse is a stroke in the `--firing` colour, which nothing else on the map uses, and
-// growth is the mark that counts new notes and links ("+1 note").
+// a pulse is a circle stroked in the `--firing` colour, which nothing else on the map uses,
+// and growth is the mark that counts new notes and links ("+1 note"). The note that has
+// the focus in the map's list has a ring round the same centre, in the ink `focus` of
+// ui/src/atlas/render.ts, so where the two agree, the pulse is that note's.
 
 import type { Page } from '@playwright/test';
 
@@ -23,9 +25,18 @@ export interface Marker {
   text: string;
 }
 
+/** A circle the map painted, by its centre in the map's own coordinates. */
+export interface Circle {
+  at: number;
+  x: number;
+  y: number;
+}
+
 interface Recording {
   frames: Frame[];
-  pulses: number[];
+  pulses: Circle[];
+  /** Rings round the note that has the focus in the map's list. */
+  rings: Circle[];
   growth: Array<{ at: number; text: string }>;
   /** Every text the canvas painted, and when it last did. */
   words: Record<string, number>;
@@ -38,7 +49,14 @@ interface RecordedWindow {
 
 /** Runs in the page. */
 function record() {
-  const recording: Recording = { frames: [], pulses: [], growth: [], words: {}, seen: {} };
+  const recording: Recording = {
+    frames: [],
+    pulses: [],
+    rings: [],
+    growth: [],
+    words: {},
+    seen: {},
+  };
   const markers = new Map<string, Marker>();
   const look = () => {
     for (const [name, { selector, text }] of markers) {
@@ -107,11 +125,23 @@ function record() {
       Reflect.apply(target, context, args);
     },
   });
+  let centre = { x: NaN, y: NaN };
+  canvas.arc = new Proxy(canvas.arc, {
+    apply(target, context: CanvasRenderingContext2D, args: [number, number, number]) {
+      centre = { x: args[0], y: args[1] };
+      Reflect.apply(target, context, args);
+    },
+  });
+  const FOCUS = '#111111';
   let firing = '';
   canvas.stroke = new Proxy(canvas.stroke, {
-    apply(target, context: CanvasRenderingContext2D, args: []) {
+    apply(target, context: CanvasRenderingContext2D, args: [Path2D?]) {
       firing ||= getComputedStyle(document.documentElement).getPropertyValue('--firing').trim();
-      if (firing !== '' && context.strokeStyle === firing) recording.pulses.push(Date.now());
+      // A stroke of a path of its own is an outline, not the circle drawn last.
+      if (args.length === 0 && context.strokeStyle === firing)
+        recording.pulses.push({ at: Date.now(), ...centre });
+      if (args.length === 0 && context.strokeStyle === FOCUS)
+        recording.rings.push({ at: Date.now(), ...centre });
       Reflect.apply(target, context, args);
     },
   });
@@ -139,7 +169,8 @@ export class Recorder {
       if (!all) throw new Error('this page is not recorded');
       return {
         frames: all.frames.filter((frame) => frame.at >= from),
-        pulses: all.pulses.filter((at) => at >= from),
+        pulses: all.pulses.filter(({ at }) => at >= from),
+        rings: all.rings.filter(({ at }) => at >= from),
         growth: all.growth.filter(({ at }) => at >= from),
         words: Object.fromEntries(Object.entries(all.words).filter(([, at]) => at >= from)),
         seen: all.seen,

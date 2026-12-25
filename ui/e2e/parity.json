@@ -136,7 +136,13 @@
     },
     {
       "file": "hosted-memory/hosted-memory.e2e.ts",
-      "title": "a write from another HTTP session, on one hosted server › reaches Activity and the open Atlas with its author, a new linked note and then a line",
+      "title": "a write from another HTTP session, on one hosted server › reaches Activity and the open Atlas with its author, as a new linked note",
+      "mode": "hosted",
+      "areas": ["live activity", "attribution", "graph"]
+    },
+    {
+      "file": "hosted-memory/hosted-memory.e2e.ts",
+      "title": "a write from another HTTP session, on one hosted server › reaches them as a line too, and lights up the note it joins",
       "mode": "hosted",
       "areas": ["live activity", "attribution", "graph"]
     },

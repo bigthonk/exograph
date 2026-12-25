@@ -5,9 +5,9 @@
 
 /** When each thing was first seen, in ms on this machine's clock; null when it never was. */
 export interface Sighting {
-  /** The writer had read the answer to its `note_append`. */
-  answered: number;
-  /** The server's index answered a reader with the line. */
+  /** The writer sent its `note_append`. */
+  sent: number;
+  /** A reader that asks the index again and again was first answered with the write. */
   indexed: number | null;
   /** The open view held the write in its document. */
   shown: number | null;
@@ -24,23 +24,24 @@ export function verdict(seen: Sighting): Verdict {
   return seen.animated === null ? 'animation missing' : 'arrived';
 }
 
-/** The two halves of the wait, measured apart. */
+/** The two halves of the wait, in ms, measured apart. */
 export interface Timing {
   appendToIndex: number;
   indexToView: number;
 }
 
 /**
- * The index is asked again and again, so `indexed` is late by up to one asking: the first
- * half is at most that much too long, and the second at most that much too short, which
- * can take it below zero when the page asked in between.
+ * The first half includes the append itself. `indexed` is when a reader saw the write, not
+ * when the index took it in, which was earlier by at most the time since the reader's last
+ * asking without it: the first half can be that much too long and the second that much too
+ * short, which can take it below zero when the page asked in between.
  */
 export function timing(seen: Sighting): Timing {
   if (seen.indexed === null || seen.shown === null) {
     throw new Error(`no timing for a write that did not arrive: ${verdict(seen)}`);
   }
   return {
-    appendToIndex: seen.indexed - seen.answered,
+    appendToIndex: seen.indexed - seen.sent,
     indexToView: seen.shown - seen.indexed,
   };
 }

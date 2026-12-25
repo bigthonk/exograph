@@ -34,9 +34,17 @@ export const SHOWN = { timeout: 30_000 };
 /** Between two askings of the index. */
 const ASK_MS = 10;
 
-/** The answer to a `note_append`, and when the writer had read it. */
+/** The page reads again for this long after a write's event (ui/src/live/changes.ts). */
+const READINGS_MS = 15_000;
+
+/** What came of a `note_append`, in ms on this machine's clock. */
 export interface Written {
+  sentAt: number;
   answeredAt: number;
+  /** When a reader of `GET /api/activity` was first answered with the write. */
+  indexedAt: number;
+  /** When that reader last asked without being answered with it, or `sentAt`. */
+  notBefore: number;
   write: string;
   lines: string[];
 }
@@ -55,8 +63,8 @@ export interface Views {
   atlas: Recorder;
   /** Fails when a view was loaded again since it was opened. */
   stayed: () => void;
-  /** Every `/api` answer the two views received: `<method> <route> <status>`. */
-  routes: () => string[];
+  /** Every `/api` answer the two views received: `<method> <route> <status> <error code>`. */
+  routes: () => Promise<string[]>;
 }
 
 function result(message: unknown): Record<string, unknown> {
@@ -73,6 +81,8 @@ export class HostedMemory {
   bob!: UiServer;
   private agent!: HttpAgent;
   wire!: Wire;
+  /** The writes the index had listed before the next one. */
+  private known = new Set<string>();
 
   private constructor(root: string) {
     this.root = root;
@@ -95,6 +105,7 @@ export class HostedMemory {
       memory = new HostedMemory(root);
       await memory.serve();
       memory.wire = await Wire.to(memory.alice.origin);
+      memory.known = new Set((await memory.activity()).map((write) => write.write_id));
       await journey(memory);
     } finally {
       await memory?.stop();
@@ -136,15 +147,46 @@ export class HostedMemory {
     return result(await this.agent.call(tool, args));
   }
 
-  /** Alice's assistant appends to a note of `vault`. */
+  /**
+   * Alice's assistant appends to a note of `vault`, while a reader asks the index for it:
+   * the index may have the write before the writer has its answer.
+   */
   async append(args: object): Promise<Written> {
-    const answer = await this.agent.call('note_append', { vault: VAULT, ...args });
-    const answeredAt = Date.now();
-    const { write_id, written } = result(answer) as {
-      write_id: string;
-      written: Array<{ line_id: string }>;
+    const sentAt = Date.now();
+    const [answer, seen] = await Promise.all([
+      this.call('note_append', { vault: VAULT, ...args }).then((written) => ({
+        ...(written as { write_id: string; written: Array<{ line_id: string }> }),
+        at: Date.now(),
+      })),
+      this.nextWrite(sentAt),
+    ]);
+    expect(seen.write, 'the index listed this write').toBe(answer.write_id);
+    this.known.add(seen.write);
+    return {
+      sentAt,
+      answeredAt: answer.at,
+      indexedAt: seen.at,
+      notBefore: seen.notBefore,
+      write: answer.write_id,
+      lines: answer.written.map((line) => line.line_id),
     };
-    return { answeredAt, write: write_id, lines: written.map((line) => line.line_id) };
+  }
+
+  /** Asks the index until it lists a write it did not list before. */
+  private async nextWrite(from: number) {
+    for (let notBefore = from; ;) {
+      const askedAt = Date.now();
+      // While an index is being built, the original says so and the rewrite answers later.
+      const { status, body } = await this.alice.get('activity');
+      const building = (body as { error?: { code: string } }).error?.code === 'not_indexed';
+      if (!building) expect(status, JSON.stringify(body)).toBe(200);
+      const { writes: listed = [] } = body as { writes?: ActivityWrite[] };
+      const fresh = listed.find((write) => !this.known.has(write.write_id));
+      if (fresh) return { write: fresh.write_id, at: Date.now(), notBefore };
+      if (Date.now() > from + SHOWN.timeout) throw new Error('the index never listed the write');
+      notBefore = askedAt;
+      await new Promise((resolve) => setTimeout(resolve, ASK_MS));
+    }
   }
 
   /** The checksum of a note, as the assistant reads it before it appends to one. */
@@ -160,29 +202,11 @@ export class HostedMemory {
     return (body as { writes: ActivityWrite[] }).writes;
   }
 
-  /** Asks the index until it lists `written`, and returns when it first did. */
-  async indexedAt(written: Written, person = this.alice): Promise<number> {
-    const until = Date.now() + SHOWN.timeout;
-    for (;;) {
-      const writes = await this.activity(person);
-      if (writes.some((write) => write.write_id === written.write)) return Date.now();
-      if (Date.now() > until) throw new Error('the index never listed the write');
-      await new Promise((resolve) => setTimeout(resolve, ASK_MS));
-    }
-  }
-
-  /**
-   * Every call the server recorded that alice may see, her own included, as `<seq> <tool>`,
-   * but for the map's own `status`: it asks which repositories there are each time it reads
-   * again, up to 15 seconds after a write.
-   */
-  async calls(): Promise<string[]> {
-    const { status, body } = await this.alice.get('trace', { own: '1', limit: '1000' });
+  /** Every call the server recorded that `person` may see, their own included, newest first. */
+  async calls(person = this.alice): Promise<Array<{ seq: number; tool: string }>> {
+    const { status, body } = await person.get('trace', { own: '1', limit: '1000' });
     expect(status, JSON.stringify(body)).toBe(200);
-    const { events } = body as { events: Array<{ seq: number; tool: string; via?: string }> };
-    return events
-      .filter(({ tool, via }) => !(tool === 'status' && via === 'ui'))
-      .map(({ seq, tool }) => `${seq} ${tool}`);
+    return (body as { events: Array<{ seq: number; tool: string }> }).events;
   }
 
   /** Alice, in a browser at the far end of the wire. */
@@ -200,13 +224,21 @@ export class HostedMemory {
     { live = true, expand = [VAULT] }: { live?: boolean; expand?: string[] } = {},
   ): Promise<Views> {
     let loads = 0;
-    const routes = new Set<string>();
+    const routes: Array<Promise<string>> = [];
     const view = async (path: string) => {
       const page = await context.newPage();
       page.on('response', (response) => {
         const { pathname } = new URL(response.url());
         if (!pathname.startsWith('/api/')) return;
-        routes.add(`${response.request().method()} ${pathname} ${response.status()}`);
+        const route = `${response.request().method()} ${pathname} ${response.status()}`;
+        routes.push(
+          response.ok()
+            ? Promise.resolve(route)
+            : response.json().then(
+                (body: { error?: { code?: string } }) => `${route} ${body.error?.code ?? '?'}`,
+                () => `${route} ?`,
+              ),
+        );
       });
       const recorder = await Recorder.on(page);
       await open(page, person, path);
@@ -235,7 +267,7 @@ export class HostedMemory {
       stayed: () => {
         expect(loads, 'a view was loaded again').toBe(0);
       },
-      routes: () => [...routes].sort(),
+      routes: async () => [...new Set(await Promise.all(routes))].sort(),
     };
   }
 }
@@ -266,11 +298,23 @@ export async function openDrawer(page: Page): Promise<void> {
  * recorded no call for as long. What is painted after that is the next event's.
  */
 export async function atRest(memory: HostedMemory, atlas: Recorder): Promise<void> {
-  let calls: string[] = [];
+  let calls: unknown[] = [];
   await expect(async () => {
     const before = calls;
     const { pulses, growth } = await atlas.read(Date.now() - 1000);
     calls = await memory.calls();
     expect([pulses.length, growth.length, calls]).toEqual([0, 0, before]);
   }).toPass({ ...SHOWN, intervals: [1000] });
+}
+
+/**
+ * Waits until the map has made every reading that follows the writes it was told of, and is
+ * at rest. A reading still due from an earlier write would show a later one as well, and is
+ * a call that nobody made now.
+ */
+export async function readingsOver(memory: HostedMemory, atlas: Recorder): Promise<void> {
+  const told = (await atlas.read()).frames.filter(({ data }) => data.includes('"write":'));
+  const last = Math.max(0, ...told.map(({ at }) => at));
+  await atlas.page.waitForTimeout(Math.max(0, last + READINGS_MS + 500 - Date.now()));
+  await atRest(memory, atlas);
 }
