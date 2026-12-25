@@ -193,10 +193,14 @@ describe('the components', () => {
       { query: '?raw', import: 'default', eager: true },
     );
     expect(Object.keys(styled).length).toBeGreaterThan(100);
-    // One is left: what the canvas falls back to when the page has no token sheet.
+    // What the two canvases fall back to when the page has no token sheet.
     expect(
       Object.entries(styled).flatMap(([file, text]) => rawColours(text).map((c) => [file, c])),
-    ).toEqual([['../atlas/render.ts', '#808080']]);
+    ).toEqual([
+      ['../atlas/render.ts', '#808080'],
+      ['../recap/player/draw.ts', 'black'],
+      ['../recap/player/draw.ts', 'white'],
+    ]);
   });
 
   it('use only the type scale, never an arbitrary size', () => {
