@@ -1,0 +1,19 @@
+/* Rings of ink that spread from a claim once and fade. A new note blooms with spokes
+   (growth.ts); this has none, and the rings the mark keeps are what it leaves behind.
+   Rendered only while it plays and never under reduced motion (ResonanceMark.tsx, which
+   also sets the times). */
+.resonance-ink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: resonance-ink var(--ease-out) both;
+}
+@keyframes resonance-ink {
+  from {
+    opacity: 0.6;
+    transform: scale(0.15);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
