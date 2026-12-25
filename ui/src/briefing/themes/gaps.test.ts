@@ -174,6 +174,25 @@ describe('missing, stale and thin evidence are told apart', () => {
     ]);
   });
 
+  it('one person is one source, though an agent wrote the same down too', () => {
+    const fiat = '(unsourced - owner fiat, a call)';
+    const direct = answer(1, fiat).replace('by:scout', 'by:robin');
+    expect(verdicts(ask(direct, answer(2, fiat)))).toEqual([[QUESTION, 'thin']]);
+    expect(verdicts(ask(answer(1, fiat).replace('by:scout', 'by:noor'), answer(2, fiat)))).toEqual(
+      [],
+    );
+  });
+
+  it('a hunch that ended is a hunch, not evidence that went stale', () => {
+    const ended = answer(1)
+      .replace('#stated', '#hunch')
+      .replace('[fact]', '[fact] @effective[2026-01-01,2026-02-01)');
+    expect(gapsOf(ask(ended)).gaps[0]).toMatchObject({
+      verdict: 'thin',
+      lines: [{ why: 'it is a hunch' }],
+    });
+  });
+
   it('a checklist item says how many sources it needs', () => {
     const checklist = (sources: number) => [
       { name: 'Buying', items: [{ id: '1', text: 'Pump and salty water', sources }] },

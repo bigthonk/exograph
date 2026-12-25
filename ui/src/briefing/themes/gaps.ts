@@ -17,7 +17,7 @@ import {
   peopleIn,
   projectWords,
   sourcesOf,
-  writerOf,
+  speakerOf,
   type Entry,
   type LineAt,
   type Origin,
@@ -44,6 +44,8 @@ export interface Checklist {
 export interface Expectation {
   /** What it is remembered by when a person dismisses it. */
   key: string;
+  /** The same for each copy of its line in another note. */
+  also: string[];
   kind: 'goal' | 'question' | 'checklist';
   text: string;
   /** Where it is written: a line of the project, or the name of the checklist. */
@@ -132,12 +134,27 @@ const DRIFTED = {
   unresolved: 'the code it cites cannot be compared',
 } as const;
 
-function judge(entry: Entry): { worth: Worth; why: string; from: Origin[] } {
-  const { record } = entry;
-  const no = (worth: Worth, why: string) => ({ worth, why, from: [] });
+interface Weight {
+  worth: Worth;
+  why: string;
+  from: Origin[];
+}
+
+const no = (worth: Worth, why: string): Weight => ({ worth, why, from: [] });
+
+function judge(entry: Entry): Weight {
+  const own = weigh(entry);
+  // What never was evidence did not stop being it.
+  if (own.worth === 'weak') return own;
   if (entry.standing === 'replaced') return no('stale', 'a newer line replaces it');
   if (entry.standing === 'ended') return no('stale', 'it no longer applies');
   if (entry.standing === 'later') return no('later', 'it applies from a later day');
+  return own;
+}
+
+/** What a line is worth by what it cites, whenever it applies. */
+function weigh(entry: Entry): Weight {
+  const { record } = entry;
   if (record.provenance === 'hunch') return no('weak', 'it is a hunch');
   // Each source that was found and each piece of code that still holds counts by itself.
   const code = record.anchors.flatMap<Origin>(({ anchor, drift }) => {
@@ -153,9 +170,10 @@ function judge(entry: Entry): { worth: Worth; why: string; from: Origin[] } {
   if (record.provenance === null) return no('weak', 'it does not say how it is known');
   if (isDefect(record)) return no('weak', 'it cites nothing and does not say where it was said');
   // What is left has the marker that stands for a source: a person's own word for it.
-  const writer = writerOf(entry);
-  return record.provenance === 'stated' && writer.kind === 'person'
-    ? { worth: 'counts', why: '', from: [writer] }
+  // However often they said it, and whoever wrote it down, one person is one source.
+  const speaker = speakerOf(entry);
+  return record.provenance === 'stated' && speaker !== undefined
+    ? { worth: 'counts', why: '', from: [{ key: `person\n${speaker}`, kind: 'person' }] }
     : no('weak', 'it cites nothing and is not a person’s own statement');
 }
 
@@ -176,7 +194,7 @@ function expectationsOf(
     pointers: string[];
   }> = [];
   for (const kind of ['goal', 'question'] as const) {
-    const met = new Map<string, string[]>();
+    const met = new Map<string, { also: string[]; pointers: string[] }>();
     for (const entry of [...entries].sort(byPlace)) {
       const { vault, note, line, title, body: text } = entry;
       if (entry.record.category !== kind) continue;
@@ -184,16 +202,18 @@ function expectationsOf(
       if (['replaced', 'ended', 'later'].includes(entry.standing)) continue;
       // The same question copied to another note is asked once, and pointed at in both.
       const pointer = `${title}#^${line}`;
-      const copy = met.get(text.toLowerCase());
-      if (copy) {
-        copy.push(pointer);
+      const key = JSON.stringify([kind, note, line]);
+      const first = met.get(text.toLowerCase());
+      if (first) {
+        first.also.push(key);
+        first.pointers.push(pointer);
         continue;
       }
+      const also: string[] = [];
       const pointers = [pointer];
-      met.set(text.toLowerCase(), pointers);
-      const key = JSON.stringify([kind, note, line]);
+      met.set(text.toLowerCase(), { also, pointers });
       const from = { vault, note, line, title };
-      asked.push({ expectation: { key, kind, text, from, needs: NEEDED }, pointers });
+      asked.push({ expectation: { key, also, kind, text, from, needs: NEEDED }, pointers });
     }
   }
   for (const { name, items } of checklists) {
@@ -201,7 +221,7 @@ function expectationsOf(
       const needs = Math.max(1, Math.ceil(sources ?? NEEDED));
       const key = JSON.stringify(['checklist', name, id]);
       asked.push({
-        expectation: { key, kind: 'checklist', text, from: { checklist: name }, needs },
+        expectation: { key, also: [], kind: 'checklist', text, from: { checklist: name }, needs },
         pointers: [],
       });
     }

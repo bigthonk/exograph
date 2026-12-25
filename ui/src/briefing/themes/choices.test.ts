@@ -14,6 +14,7 @@ import {
   isGapDismissed,
   isThemeDismissed,
   parseChoices,
+  restoreGap,
   restoreTheme,
   updateChoices,
   useChoices,
@@ -63,6 +64,39 @@ describe('dismissing', () => {
     const [again] = findThemes(reading(more), { day: DAY }).themes as [Theme];
     expect(again.repeats).toBe(1);
     expect(isThemeDismissed(dismissTheme(NO_CHOICES, frost), again)).toBe(true);
+  });
+
+  it('stays through a repeat that rearranges which lines count as one', () => {
+    const line = (day: number, text: string, rest: string) =>
+      `[fact] ${text} #stated (by:noor 2026-03-0${String(day)}) ${rest} (2026-03-0${String(day)})`;
+    const before = [
+      line(1, 'Frost damaged fruit trees', ''),
+      line(2, 'Frost damaged young fruit trees', ''),
+      line(3, 'Insure against frost', 'src:[[A]]'),
+      line(4, 'Frost alarms failed', 'src:[[B]]'),
+    ];
+    const themeOf = (lines: string[]) =>
+      findThemes(reading({ Trees: lines }), { day: DAY }).themes.find(
+        (theme) => theme.key === 'frost',
+      ) as Theme;
+    const choices = dismissTheme(NO_CHOICES, themeOf(before));
+    const repeats = [
+      line(5, 'Frost damaged trees', ''),
+      line(6, 'Frost damaged young fruit trees', 'src:[[C]]'),
+    ];
+    expect(isThemeDismissed(choices, themeOf([...before, ...repeats]))).toBe(true);
+    const news = line(7, 'Frost candles are sold out', 'src:[[C]]');
+    expect(isThemeDismissed(choices, themeOf([...before, ...repeats, news]))).toBe(false);
+  });
+
+  it('holds for a gap whose question was copied to a note listed before it', () => {
+    const ask = '[question] Which pump survives salty water? #stated';
+    const [first] = findGaps(reading({ B: [ask] }), { day: DAY }).gaps;
+    const [copied] = findGaps(reading({ A: [ask], B: [ask] }), { day: DAY }).gaps;
+    if (!first || !copied) throw new Error('no gap');
+    const choices = dismissGap(NO_CHOICES, first);
+    expect(isGapDismissed(choices, copied)).toBe(true);
+    expect(isGapDismissed(restoreGap(choices, copied), copied)).toBe(false);
   });
 
   it('holds when the theme goes by another name since', () => {

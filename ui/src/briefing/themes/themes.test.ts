@@ -332,10 +332,20 @@ describe('grouping', () => {
     expect(found.flatMap((theme) => theme.also)).toEqual([]);
   });
 
-  it('counts an agent’s echo as the meeting it repeats, though it came first', () => {
+  it('takes no repeat for a new day, though it cites a new source', () => {
+    const twoDays = [
+      said('Frost took the plums', 1),
+      said('Heaters against frost', 1),
+      said('Frost alarm is broken', 2),
+    ];
+    const copy = said('Heaters against frost', 9);
+    expect(keys(reading({ A: [copy, ...twoDays] }))).toEqual([]);
+  });
+
+  it('counts an echo of the same day as the meeting it repeats', () => {
     const loaded = reading({
       A: [
-        '[fact] Frost took the plums #inferred (by:scout 2026-03-01)',
+        '[fact] Frost took the plums #inferred (by:scout 2026-03-02)',
         said('Frost took the plums', 2),
         said('Heaters against frost', 3),
         said('Frost alarm is broken', 4),

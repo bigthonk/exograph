@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
@@ -5,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { inspectHref } from '../../provenance';
 import type { Gap } from '../load';
-import { excludeTopic, forgetChoices, updateChoices } from './choices';
+import { excludeTopic, forgetChoices, includeTopic, updateChoices } from './choices';
 // As another folder imports it (README.md, "Use it").
 import { ThemesPanel, type Checklist, type ThemesPanelProps } from './index';
 import { DAY, LOOP, SESSIONS, VAULT, VIEWER, idOf, reading, type Line } from './testing';
@@ -31,6 +32,13 @@ afterEach(() => {
   forgetChoices(VIEWER.actor);
   forgetChoices('person:noor');
 });
+
+/** A control that takes the focus when it appears. */
+function Field() {
+  const field = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => field.current?.focus(), []);
+  return <input ref={field} aria-label="Name" />;
+}
 
 describe('what the panel shows', () => {
   it('a theme with its count, its sources and a link to each line', () => {
@@ -87,7 +95,7 @@ describe('what the panel shows', () => {
     const lost = '[fact] Pumps in salty water rust #stated (by:scout 2026-03-02) src:[[Lost test]]';
     show({ loaded: reading({ Plans: [QUESTION, lost] }) });
     const stale = within(screen.getByRole('list', { name: 'Stale evidence' }));
-    expect(stale.getByText(/One line is about it, and it does not count any more\./)).toBeVisible();
+    expect(stale.getByText(/One line is about it, and it does not count today\./)).toBeVisible();
     expect(stale.getByText(/Does not count: the source it cites was not found\./)).toBeVisible();
   });
 
@@ -151,7 +159,7 @@ describe('the controls, by keyboard', () => {
     await user.keyboard('{Enter}');
     expect(screen.queryByRole('article', { name: 'frost' })).toBeNull();
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Dismissed “frost” until a later line has it.',
+      'Dismissed “frost” until a later day brings something new about it.',
     );
     expect(screen.getByText('You dismissed every topic found.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Undo' })).toHaveFocus();
@@ -203,6 +211,32 @@ describe('the controls, by keyboard', () => {
     expect(screen.getByRole('heading', { name: 'Themes and gaps' })).toHaveFocus();
   });
 
+  it('drops the notice, and its Undo, when another tab takes the choice back', async () => {
+    const user = userEvent.setup();
+    show();
+    await user.click(screen.getByRole('button', { name: 'Exclude this topic: frost' }));
+    act(() => {
+      updateChoices(VIEWER.actor, VAULT, (c) => includeTopic(c, 'frost'));
+    });
+    expect(card('frost')).toBeVisible();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Themes and gaps' })).toHaveFocus();
+  });
+
+  it('leaves the focus to a control that took it as the card went', () => {
+    const page = (asks: boolean, loaded = reading(SESSIONS)) => (
+      <>
+        {asks ? <Field /> : null}
+        {panel({ loaded })}
+      </>
+    );
+    const view = render(page(false));
+    screen.getByRole('button', { name: 'Dismiss frost' }).focus();
+    view.rerender(page(true, reading({})));
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus();
+  });
+
   it('takes no focus that was not on the panel', () => {
     show();
     act(() => {
@@ -227,7 +261,9 @@ describe('the controls, by keyboard', () => {
 describe('who may see it', () => {
   it('shows nothing of a reading once its vault is not one the viewer can read', () => {
     const view = show();
+    screen.getByRole('button', { name: 'Dismiss frost' }).focus();
     view.rerender(panel({ viewer: { actor: VIEWER.actor, readable: [] } }));
+    expect(screen.getByRole('alert')).toHaveFocus();
     expect(screen.getByRole('alert')).toHaveTextContent('That is not in a vault you can read.');
     expect(document.body.textContent).toBe('That is not in a vault you can read.');
   });

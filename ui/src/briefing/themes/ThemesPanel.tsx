@@ -5,6 +5,7 @@
 // a gap, and exclude a topic; choices.ts keeps that in this browser.
 
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -120,7 +121,12 @@ function ThemeCard({
   onDismiss: () => void;
   onExclude: () => void;
 }) {
-  const { label, near, days, first, last, latest, occasions, lines, repeats } = theme;
+  const { label, near, days, first, last, occasions, lines, repeats } = theme;
+  const newest =
+    occasions
+      .flatMap((o) => o.lines.map((line) => line.day ?? ''))
+      .sort()
+      .pop() ?? '';
   return (
     <article
       aria-labelledby={headingId}
@@ -137,8 +143,8 @@ function ThemeCard({
           ? `; ${count(repeats, 'more line')} ${repeats === 1 ? 'repeats' : 'repeat'} one of these and ${repeats === 1 ? 'is' : 'are'} not counted`
           : ''}
         .
-        {latest > last
-          ? ` The newest of them is from ${latest}, by a source that had the topic before.`
+        {newest > last
+          ? ` The newest of them is from ${newest}, by a source that had the topic before.`
           : ''}
         {near.length > 0 ? ` Mostly in the same lines: ${near.join(', ')}.` : ''}
       </p>
@@ -201,7 +207,7 @@ function verdictText({ verdict, expectation, sources, lines, unshown }: Evidence
       return 'No line that was read is about it. Not everything was read, so there may be one.';
     case 'stale':
       return lines.length + unshown === 1
-        ? 'One line is about it, and it does not count any more.'
+        ? 'One line is about it, and it does not count today.'
         : `${String(lines.length + unshown)} lines are about it, and none counts today.`;
     case 'thin':
       return `Lines that count come from ${String(sources.length)} of the ${count(expectation.needs, 'separate source')} it needs.`;
@@ -341,19 +347,60 @@ function Method() {
 /** Recurring topics and evidence gaps of one project. */
 export function ThemesPanel(props: ThemesPanelProps) {
   const { loaded, viewer } = props;
-  // The reading may be older than the viewer's access: nothing of it is shown without it.
-  if (!viewer.readable.includes(loaded.scope.vault)) {
-    return (
-      <p role="alert" className="text-md text-fg">
-        That is not in a vault you can read.
-      </p>
-    );
-  }
-  // Another person or project starts afresh: no notice or open list is carried over.
-  return <Panel key={`${viewer.actor}\n${scopeKey(loaded.scope)}`} {...props} />;
+  // A control can go with its card: by its own press, in another tab, when the project is
+  // read again, or with the viewer's access. The focus it had goes to what the panel shows
+  // first: its heading, or why it shows nothing.
+  const root = useRef<HTMLDivElement>(null);
+  const focused = useRef<Element>(null);
+  const keepFocus = useCallback(() => {
+    if (focused.current?.isConnected !== false) return;
+    focused.current = null;
+    if (document.activeElement !== document.body) return;
+    root.current?.querySelector<HTMLElement>('[tabindex="-1"]')?.focus();
+  }, []);
+  useLayoutEffect(keepFocus);
+  return (
+    <div
+      ref={root}
+      className="min-w-0"
+      onFocus={(event) => {
+        focused.current = event.target;
+      }}
+      onBlur={() => {
+        focused.current = null;
+      }}
+    >
+      {viewer.readable.includes(loaded.scope.vault) ? (
+        // Another person or project starts afresh: no notice or open list is carried over.
+        <Panel
+          key={`${viewer.actor}\n${scopeKey(loaded.scope)}`}
+          {...props}
+          keepFocus={keepFocus}
+        />
+      ) : (
+        // The reading may be older than the viewer's access: nothing of it is shown.
+        <p role="alert" tabIndex={-1} className="text-md text-fg">
+          That is not in a vault you can read.
+        </p>
+      )}
+    </div>
+  );
 }
 
-function Panel({ loaded, viewer, day, checklists }: ThemesPanelProps) {
+/** What a press on Dismiss or Exclude did, for as long as that choice holds. */
+interface Notice {
+  text: string;
+  undo: (choices: Choices) => Choices;
+  holds: (choices: Choices) => boolean;
+}
+
+function Panel({
+  loaded,
+  viewer,
+  day,
+  checklists,
+  keepFocus,
+}: ThemesPanelProps & { keepFocus: () => void }) {
   const id = useId();
   const { choices, update } = useChoices(viewer.actor, loaded.scope.vault);
   // By value, so that dismissing something does not work the whole reading out again.
@@ -365,31 +412,27 @@ function Panel({ loaded, viewer, day, checklists }: ThemesPanelProps) {
     [loaded, day, excluded, checklists],
   );
 
-  const [notice, setNotice] = useState<{ text: string; undo: (choices: Choices) => Choices }>();
+  const [last, setLast] = useState<Notice>();
+  // Taken back in another tab, it says nothing any more.
+  const notice = last?.holds(choices) ? last : undefined;
   const undo = useRef<HTMLButtonElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
-  // A control can go with its card: by its own press, in another tab, or when the project
-  // is read again. The focus it had goes to the heading, and after a press to Undo.
-  const focused = useRef<Element>(null);
-  useLayoutEffect(() => {
-    if (focused.current?.isConnected !== false) return;
-    focused.current = null;
-    if (document.activeElement === document.body) heading.current?.focus();
-  });
+  useLayoutEffect(keepFocus);
+  // After a press the focus goes on from the heading to Undo.
   useEffect(() => {
-    if (notice) undo.current?.focus();
-  }, [notice]);
+    if (last) undo.current?.focus();
+  }, [last]);
   const hide = (
     text: string,
     change: (choices: Choices) => Choices,
-    back: (choices: Choices) => Choices,
+    back: Notice['undo'],
+    holds: Notice['holds'],
   ) => {
     update(change);
-    setNotice({ text, undo: back });
+    setLast({ text, undo: back, holds });
   };
   const show = (change: (choices: Choices) => Choices) => {
     update(change);
-    setNotice(undefined);
+    setLast(undefined);
   };
 
   const themes = found.themes.filter((theme) => !isThemeDismissed(choices, theme));
@@ -412,29 +455,20 @@ function Panel({ loaded, viewer, day, checklists }: ThemesPanelProps) {
       .map((gap) => ({
         key: `gap\n${gap.expectation.key}`,
         text: `Dismissed gap: ${gap.expectation.text}`,
-        back: (c: Choices) => restoreGap(c, gap.expectation.key),
+        back: (c: Choices) => restoreGap(c, gap),
       })),
   ];
   const partial = isPartial(loaded);
   const asked = held.gaps.length + held.covered.length + held.unchecked.length + held.excluded;
 
   return (
-    <section
-      aria-labelledby={`${id}-title`}
-      className="min-w-0"
-      onFocus={(event) => {
-        focused.current = event.target;
-      }}
-      onBlur={() => {
-        focused.current = null;
-      }}
-    >
-      <h2 id={`${id}-title`} ref={heading} tabIndex={-1} className="text-lg text-fg">
+    <section aria-labelledby={`${id}-title`} className="min-w-0">
+      <h2 id={`${id}-title`} tabIndex={-1} className="text-lg text-fg">
         Themes and gaps
       </h2>
       <p className="mt-1 text-md text-fg-muted">
         What {scopeName(loaded.scope)} keeps coming back to, and where its evidence is thin for what
-        it asks. From {count(found.read, 'line')} of {count(loaded.notes.length, 'note')}.
+        it asks. From {count(found.read, 'different line')} of {count(loaded.notes.length, 'note')}.
       </p>
       {partial ? (
         <p className="mt-3 rounded-md border border-warning bg-warning-soft px-3 py-2 text-md text-fg">
@@ -471,9 +505,10 @@ function Panel({ loaded, viewer, day, checklists }: ThemesPanelProps) {
                 headingId={`${id}-theme-${String(i)}`}
                 onDismiss={() => {
                   hide(
-                    `Dismissed “${theme.label}” until a later line has it.`,
+                    `Dismissed “${theme.label}” until a later day brings something new about it.`,
                     (c) => dismissTheme(c, theme),
                     (c) => restoreTheme(c, theme),
+                    (c) => isThemeDismissed(c, theme),
                   );
                 }}
                 onExclude={() => {
@@ -481,6 +516,7 @@ function Panel({ loaded, viewer, day, checklists }: ThemesPanelProps) {
                     `Excluded “${theme.label}”. Lines that have it are left out.`,
                     (c) => excludeTopic(c, theme),
                     (c) => includeTopic(c, theme.key),
+                    (c) => c.excluded.some(([key]) => key === theme.key),
                   );
                 }}
               />
@@ -553,7 +589,8 @@ function Panel({ loaded, viewer, day, checklists }: ThemesPanelProps) {
                       hide(
                         'Dismissed the gap. It comes back if the finding changes.',
                         (c) => dismissGap(c, gap),
-                        (c) => restoreGap(c, gap.expectation.key),
+                        (c) => restoreGap(c, gap),
+                        (c) => isGapDismissed(c, gap),
                       );
                     }}
                   />

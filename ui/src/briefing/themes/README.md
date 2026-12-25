@@ -48,19 +48,19 @@ No view answered them before. The tests in this folder ask them over the invente
 
 ## Themes
 
-A topic is a word, or two adjacent words. English plurals count as the singular, by their ending; function words,
-numbers and ids are no topics, nor are the recorded writers' names and the project's own
-name. It is a theme when it is on **three separate days, each with a source of its own**:
+A topic is a word, or two adjacent words. English plurals count as the singular, by their
+ending. Function words, numbers and ids are no topics, nor are the recorded writers' names
+and the project's own name. It is a theme when it is on **three separate days, each with a source of its own**:
 
-- Lines that share two thirds of all their words count once, by their best sourced and then
-  earliest line. All numbers are one word for this. So copies and templated logs count once.
+- Lines that share two thirds of all their words count once, by their earliest line. All
+  numbers are one word for this. So copies and templated logs count once.
 - A cited source counts once, on the day of its first line about the topic.
 - A person's line without a source counts for its day. One that cites a source that was not
-  found counts once for that source. What an agent wrote down as a
-  person's own words (`#stated`, with `(unsourced - owner fiat, <where>)`) counts once for
-  each `<where>`.
-- Everything else one agent wrote without a source that was found counts once, whatever the day or session: a
-  loop opens a new session for every run, so a session proves nothing.
+  found counts once for that source.
+- What an agent wrote down as a person's own words (`#stated`, with
+  `(unsourced - owner fiat, <where>)`) counts once for each `<where>`.
+- Everything else one agent wrote without a source that was found counts once, whatever
+  the day or session: a loop opens a new session for every run, so a session proves nothing.
 
 The day is the one the line gives for itself, else the day it was written down. A line that
 names no day is not counted, and the panel says how many there are. Topics found mostly in
@@ -73,27 +73,27 @@ Evidence is held only against what somebody wrote down as wanted: a `[goal]` lin
 about one of these when it has all of its one or two words, at least half of more, or a
 pointer to its line.
 
-| Finding          | When                                                                        |
-| ---------------- | --------------------------------------------------------------------------- |
-| Missing material | No line is about it, and every note was read                                |
-| Stale evidence   | No line counts, and at least one was replaced, ended or lost what it cites  |
-| Too few sources  | The lines that count have fewer separate sources than needed (2 by default) |
-| Cannot tell yet  | No line is about it, and not every note was read to its end                 |
+| Finding          | When                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Missing material | No line is about it, and every note was read                                                                       |
+| Stale evidence   | No line counts, and at least one that would was replaced or ended, or cites something that changed or is not there |
+| Too few sources  | The lines that count have fewer separate sources than needed (2 by default)                                        |
+| Cannot tell yet  | No line is about it, and not every note was read to its end                                                        |
 
 A line counts when it is in effect and cites a source that was found or code that has not
 changed, or is a person's own statement with the marker for where it was made
 (`(unsourced - owner fiat, <where>)`). Without that marker the Review inbox calls the line a
-defect too. A hunch does not. A line that cites a source and
-code counts for both.
+defect too. A hunch never counts. A line that cites a source and code counts for both. One
+person is one source, however often they said it and whoever wrote it down.
 
 ## What the browser keeps
 
 Under `exograph.briefing.themes` in `localStorage`, per identity and vault: excluded topics,
-dismissed themes with the day of their newest line, and dismissed gaps with their finding. **Excluded and
-dismissed topics are words from the notes**, unlike the rest of the briefing's memory, which
-is references only. Excluding takes every line with the topic out of the themes and never
-quotes it. Dismissing holds until a line from a later day has the topic (a repeat of an older line is not a later line), or until the finding
-of the gap changes.
+dismissed themes with the day something new was last said, and dismissed gaps with their
+finding. **Excluded and dismissed topics are words from the notes**, unlike the rest of the
+briefing's memory, which is references only. Excluding takes every line with the topic out of the themes and never
+quotes it. A dismissed theme comes back when a line of a later day says something of it that no earlier
+line had said. A dismissed gap comes back when its finding changes.
 
 ## Limits
 
@@ -109,10 +109,11 @@ of the gap changes.
 - A title and a path name one source when the file name reads like the title. Two sources of
   one name count once.
 - "Enough sources" does not say that a question is answered or that the sources agree.
-- `day` leaves out later lines, and what they replace holds again. It does not bring back what a note said before an edit: for
-  an earlier day, read the notes `as_of` it.
-- Everything is worked out in the browser when the reading arrives. 1,500 lines take about
-  0.1 seconds, 6,000 about half a second (Node 24, on a server).
+- `day` leaves out later lines, and what they replace holds again. It does not bring back
+  what a note said before an edit: for an earlier day, read the notes `as_of` it.
+- Everything is worked out in the browser when the reading arrives. On a busy server
+  with Node 24, invented projects of 1,500 lines took about 0.3 seconds and of 6,000 lines
+  0.5 to 3 seconds: the more topics recur, the longer.
 
 ## Check it
 

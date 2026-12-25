@@ -65,17 +65,18 @@ export function restoreTheme(choices: Choices, theme: Theme): Choices {
   return { ...choices, themes: choices.themes.filter(([key]) => !keys.has(key)) };
 }
 
-/** Every name a theme goes by. */
-function keysOf(theme: Theme): Set<string> {
-  return new Set([theme.key, ...theme.also]);
+/** Every key a theme or an expectation goes by. */
+function keysOf({ key, also }: { key: string; also: readonly string[] }): Set<string> {
+  return new Set([key, ...also]);
 }
 
 export function dismissGap(choices: Choices, gap: EvidenceGap): Choices {
   return { ...choices, gaps: withPair(choices.gaps, gap.expectation.key, gap.verdict) };
 }
 
-export function restoreGap(choices: Choices, key: string): Choices {
-  return { ...choices, gaps: without(choices.gaps, key) };
+export function restoreGap(choices: Choices, { expectation }: EvidenceGap): Choices {
+  const keys = keysOf(expectation);
+  return { ...choices, gaps: choices.gaps.filter(([key]) => !keys.has(key)) };
 }
 
 /**
@@ -88,9 +89,8 @@ export function isThemeDismissed(choices: Choices, theme: Theme): boolean {
 }
 
 export function isGapDismissed(choices: Choices, gap: EvidenceGap): boolean {
-  return choices.gaps.some(
-    ([key, verdict]) => key === gap.expectation.key && verdict === gap.verdict,
-  );
+  const keys = keysOf(gap.expectation);
+  return choices.gaps.some(([key, verdict]) => keys.has(key) && verdict === gap.verdict);
 }
 
 // ---- reading what was stored: anything may be there ----

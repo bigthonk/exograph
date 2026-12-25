@@ -65,10 +65,7 @@ export interface Theme {
   days: number;
   first: string;
   last: string;
-  /**
-   * The day of the newest thing said about it, on its first day: a later repeat of it is
-   * not new. It can be from a source that had the topic before.
-   */
+  /** The day something was last said about it that no earlier line had said (`ALIKE`). */
   latest: string;
   /** Newest first. Each is a separate source, so their number is the number of sources. */
   occasions: Occasion[];
@@ -92,7 +89,7 @@ export interface Themes {
   repeats: Repeat[];
   /** Words left out because most lines have them, as the lines write them. */
   common: string[];
-  /** Every line of the project that was read. */
+  /** The different lines of the project that were read. */
   read: number;
   /** Lines with a word that can name a topic, and those among them that name no day. */
   lines: number;
@@ -137,10 +134,10 @@ function alike(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
 }
 
 /**
- * Puts together lines that say the same (`ALIKE`). The line that stands for a group is
- * its best sourced one, then its earliest, so an agent that repeats a meeting is counted
- * as the meeting. A line joins the first group it is like, by that group's one line, so
- * groups do not grow from neighbour to neighbour.
+ * Puts together lines that say the same (`ALIKE`). The line that stands for a group is its
+ * earliest, and of that day the best sourced one: so a later repeat adds no day. A line
+ * joins the first group it is like, by that group's one line, so groups do not grow from
+ * neighbour to neighbour.
  */
 function clustersOf(entries: readonly Entry[]): Cluster[] {
   const origins = new Map(entries.map((entry) => [entry, originsOf(entry)]));
@@ -152,7 +149,7 @@ function clustersOf(entries: readonly Entry[]): Cluster[] {
   );
   const order = [...entries].sort(
     (a, b) =>
-      (rank.get(a) ?? 0) - (rank.get(b) ?? 0) || compare(a.day ?? '', b.day ?? '') || byPlace(a, b),
+      compare(a.day ?? '', b.day ?? '') || (rank.get(a) ?? 0) - (rank.get(b) ?? 0) || byPlace(a, b),
   );
   // Two lines alike share one of their rarest words, so only lines found under those are
   // compared: `rarest` keeps as many as two sets this alike cannot both leave out.
@@ -196,9 +193,48 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** The first day any of the lines alike was said on. */
-function firstSaid({ members }: Cluster): string {
-  return members.flatMap((member) => member.day ?? []).sort()[0] ?? '';
+/** What a line says, on a day. */
+interface Said {
+  day: string;
+  terms: ReadonlySet<string>;
+}
+
+/** What was said of each of these topics, in order of day. */
+function sayingsOf(
+  dated: readonly Entry[],
+  topics: ReadonlySet<string>,
+): ReadonlyMap<string, Said[]> {
+  const found = new Map<string, Said[]>();
+  for (const entry of [...dated].sort((a, b) => compare(a.day ?? '', b.day ?? ''))) {
+    const said = { day: entry.day ?? '', terms: sayingOf(entry.body) };
+    for (const topic of entry.topics) {
+      if (!topics.has(topic)) continue;
+      const held = found.get(topic);
+      if (held) held.push(said);
+      else found.set(topic, [said]);
+    }
+  }
+  return found;
+}
+
+/**
+ * The last day a line said something new of a topic: something like no line of an earlier
+ * day. Held against every earlier line and not against the groups, which a later line can
+ * rearrange: so only a new line moves this day on, and never a repeat.
+ */
+function lastNews(said: readonly Said[]): string {
+  const isNews = ({ day, terms }: Said) => {
+    for (const earlier of said) {
+      if (earlier.day >= day) break;
+      if (alike(earlier.terms, terms) >= ALIKE) return false;
+    }
+    return true;
+  };
+  for (let i = said.length - 1; i >= 0; i -= 1) {
+    const one = said[i];
+    if (one && isNews(one)) return one.day;
+  }
+  return '';
 }
 
 /** The first day of each separate source of these lines, which are in order of day. */
@@ -320,6 +356,7 @@ export function findThemes(loaded: Loaded, { day, excluded = [] }: ThemeOptions)
     }
   }
 
+  const sayings = sayingsOf(dated, new Set(taken.map(({ candidate }) => candidate.key)));
   return {
     themes: taken.map(({ candidate, also }) => {
       const { key, clusters: held, days } = candidate;
@@ -332,7 +369,7 @@ export function findThemes(loaded: Loaded, { day, excluded = [] }: ThemeOptions)
         days,
         first: occasions[occasions.length - 1]?.day ?? '',
         last: occasions[0]?.day ?? '',
-        latest: held.map(firstSaid).sort().pop() ?? '',
+        latest: lastNews(sayings.get(key) ?? []),
         occasions,
         lines: held.length,
         repeats: held.reduce((sum, cluster) => sum + cluster.members.length - 1, 0),

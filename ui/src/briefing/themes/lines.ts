@@ -198,6 +198,13 @@ export function writerOf(entry: Entry): Origin {
   return { key: `agent\n${author.actor}`, kind: 'agent' };
 }
 
+/** Whose own words a line without a source is: its writer's, or those of whom an agent quotes. */
+export function speakerOf(entry: Entry): string | undefined {
+  if (writerOf(entry).kind !== 'person') return undefined;
+  const { author } = entry.record;
+  return isPerson(author.actor) ? author.actor : principalOf(author);
+}
+
 /**
  * Where a line's words come from: the sources it cites, else its writer. A person's line
  * whose sources were not found counts for those: citing one of them again on another day
