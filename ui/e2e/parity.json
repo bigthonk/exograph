@@ -191,6 +191,24 @@
       "areas": ["editing"]
     },
     {
+      "file": "graph-growth.e2e.ts",
+      "title": "graph growth › idle at 1,200 notes, mute and reconnect on the second display",
+      "areas": ["graph", "live activity", "keyboard", "performance"]
+    },
+    {
+      "file": "graph-growth.e2e.ts",
+      "title": "graph growth › one night from Live to a private correction, replay, reuse, history, discovery and a public picture",
+      "areas": [
+        "graph",
+        "live activity",
+        "editing",
+        "attribution",
+        "access",
+        "keyboard",
+        "accessibility"
+      ]
+    },
+    {
       "file": "hosted-memory/hosted-memory.e2e.ts",
       "title": "a write from another HTTP session, on one hosted server › reaches Activity and the open Atlas with its author, as a new linked note",
       "mode": "hosted",
