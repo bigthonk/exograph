@@ -171,16 +171,16 @@ class Windows(Case):
         for when, want in ((3, "Said"), (9, "Said"), (10, "No")):
             with self.subTest(when=when):
                 self.people, self.answers = [], []
-                self.installed("P001", on=3)
-                self.answer("P001", when, "recall", "yes", when, "said")
+                self.installed("P000001", on=3)
+                self.answer("P000001", when, "recall", "yes", when, "said")
                 self.assertEqual(self.state("First cross-session recall"), want)
 
     def test_reuse_counts_from_the_7th_to_the_13th_day(self):
         for when, want in ((9, "Unknown"), (10, "Shown"), (16, "Shown"), (17, "Unknown")):
             with self.subTest(when=when):
                 self.people, self.answers = [], []
-                self.installed("P001", on=3)
-                self.answer("P001", 20, "reuse", "yes", when, "shown")
+                self.installed("P000001", on=3)
+                self.answer("P000001", 20, "reuse", "yes", when, "shown")
                 self.assertEqual(self.state("Seven-day reuse"), want)
 
     def test_a_no_settles_nothing_until_the_window_has_ended(self):
@@ -189,8 +189,8 @@ class Windows(Case):
             for received, want in ((last, "Unknown"), (last + 1, "No")):
                 with self.subTest(question=question, received=received):
                     self.people, self.answers = [], []
-                    self.installed("P001", on=3)
-                    self.answer("P001", received, question, "no")
+                    self.installed("P000001", on=3)
+                    self.answer("P000001", received, question, "no")
                     self.assertEqual(self.state(title), want)
 
     def test_maturity_of_each_week(self):
@@ -199,7 +199,7 @@ class Windows(Case):
                                  ("Seven-day reuse", reuse), ("Confirmed install", None)):
                 first = first or min(7 * ((on + 6) // 7), 30) + 3
                 self.people, self.answers = [], []
-                self.installed("P001", on=on)
+                self.installed("P000001", on=on)
                 for number, people in ((first - 1, "0"), (first, "1")):
                     if number < on:
                         continue
@@ -208,35 +208,47 @@ class Windows(Case):
                         self.assertEqual(rows["**Mature cohorts**"][0], people)
 
     def test_the_notes_say_nothing_about_an_immature_cohort(self):
-        self.installed("P001", on=1)
-        self.answer("P001", 3, "recall", "no")
-        self.answer("P001", 8, "recall", "yes", 8, "shown")
-        self.answer("P001", 8, "reuse", "yes", 4, "said")
-        self.answer("P001", 9, "reuse", "yes", 8, "said")
-        starts = ["In mature cohorts: answers of no", "In mature cohorts: first recalls",
-                  "In mature cohorts: days of use"]
+        self.installed("P000001", on=1)
+        self.answer("P000001", 3, "recall", "no")
+        self.answer("P000001", 8, "recall", "yes", 8, "shown")
+        self.answer("P000001", 8, "reuse", "yes", 4, "said")
+        self.answer("P000001", 9, "reuse", "yes", 8, "said")
+        starts = ["Answers of no", "First recalls",
+                  "Days of use"]
         for number, want in ((15, [0, 0, 0]), (16, [1, 1, 0]), (22, [1, 1, 0]), (23, [1, 1, 1])):
             text = self.run_on(number)
             self.assertEqual([left_out(text, start) for start in starts], want, number)
 
+    def test_the_notes_do_not_reveal_an_immature_install(self):
+        self.person("P000001")
+        self.answer("P000001", 1, "install", "yes", "unknown", "said")
+        self.installed("P000002", on=0, contact=1)
+        self.person("P000003", 9)
+        self.answer("P000003", 9, "install", "yes", 2, "said")
+        starts = ["Installs without", "People who first wrote or installed",
+                  "People who first wrote more"]
+        for number, want in ((9, [0, 0, 0]), (10, [1, 1, 0]), (16, [1, 1, 0]), (17, [1, 1, 1])):
+            text = self.run_on(number)
+            self.assertEqual([left_out(text, start) for start in starts], want, number)
+
     def test_an_early_yes_waits_for_its_cohort(self):
-        self.installed("P001", on=1)
-        self.answer("P001", 9, "reuse", "yes", 8, "shown")
+        self.installed("P000001", on=1)
+        self.answer("P000001", 9, "reuse", "yes", 8, "shown")
         _, rows = rows_of(self.run_on(22), "Seven-day reuse")
         self.assertEqual(rows["**Mature cohorts**"][:2], ["0", "0"])
 
 
 class Denominators(Case):
     def test_who_is_left_out(self):
-        self.person("P001")                                         # wrote, no word of installing
-        self.installed("P002", on=1, contact=8)                     # wrote on the 7th day after
-        self.installed("P003", on=1, contact=7)                     # and just in time
-        self.installed("P004", on=0, contact=1)                     # before the launch day
-        self.installed("P005", on=31, contact=30)                   # after day 30
-        self.person("P006", 31)
-        self.person("P007")
-        self.answer("P007", 1, "install", "yes", "unknown", "said")
-        self.person("P008", 0)
+        self.person("P000001")                                      # wrote, no word of installing
+        self.installed("P000002", on=1, contact=8)                     # wrote on the 7th day after
+        self.installed("P000003", on=1, contact=7)                     # and just in time
+        self.installed("P000004", on=0, contact=1)                     # before the launch day
+        self.installed("P000005", on=31, contact=30)                   # after day 30
+        self.person("P000006", 31)
+        self.person("P000007")
+        self.answer("P000007", 1, "install", "yes", "unknown", "said")
+        self.person("P000008", 0)
         text = self.run_on(60)
         self.assertEqual(rows_of(text, "Seven-day reuse")[1]["**Mature cohorts**"][0], "1")
         self.assertEqual(rows_of(text, "Confirmed install")[1]["**Mature cohorts**"][0], "5")
@@ -247,7 +259,7 @@ class Denominators(Case):
             self.assertEqual(left_out(text, start), want, start)
 
     def test_downloads_change_nothing_about_people(self):
-        self.installed("P001")
+        self.installed("P000001")
         before = self.run_on(60).split("## What people told us")[1].split("## Left out")[0]
         self.count("download", 1, 8, 100000)
         after = self.run_on(60)
@@ -261,30 +273,33 @@ class Denominators(Case):
 
     def test_enough_counts_answers_and_not_silence(self):
         for number in range(1, 11):
-            self.installed(f"P{number:03}")
+            self.installed(f"P{number:06}")
             if number < 10:
-                self.answer(f"P{number:03}", 20, "reuse", "no")
+                self.answer(f"P{number:06}", 20, "reuse", "no")
         _, rows = rows_of(self.run_on(60), "At a glance")
         self.assertEqual(rows["Seven-day reuse"][1:],
                          ["0 of 10", "1 of 10", "9", "no, under 10 answers"])
-        self.answer("P010", 20, "reuse", "no")
+        self.answer("P000010", 20, "reuse", "no")
         _, rows = rows_of(self.run_on(60), "At a glance")
         self.assertEqual(rows["Seven-day reuse"][1:], ["0 of 10", "0 of 10", "10", "yes"])
 
     def test_interviews_are_out_of_those_offered(self):
-        for code in ("P001", "P002", "P003"):
+        for code in ("P000001", "P000002", "P000003"):
             self.person(code)
-        self.answer("P001", 3, "interview", "yes", 3)
-        self.answer("P002", 3, "interview", "no_answer")
+        self.answer("P000001", 3, "interview", "yes", 3)
+        self.answer("P000002", 3, "interview", "no_answer")
         _, rows = rows_of(self.run_on(60), "At a glance")
         self.assertEqual(rows["Interviews"][1:4], ["1 of 2", "2 of 2", "1"])
+        self.answer("P000002", 6, "interview", "yes", 6)
+        _, rows = rows_of(self.run_on(60), "At a glance")
+        self.assertEqual(rows["Interviews"][1:4], ["2 of 2", "2 of 2", "2"])
 
 
 class Unknowns(Case):
     def test_silence_and_no_question_are_told_apart(self):
-        self.installed("P001")
-        self.installed("P002")
-        self.answer("P001", 20, "reuse", "no_answer")
+        self.installed("P000001")
+        self.installed("P000002")
+        self.answer("P000001", 20, "reuse", "no_answer")
         text = self.run_on(60)
         self.assertIn("Unknown: 1 no answer, 1 not asked.", text)
         self.assertEqual(rows_of(text, "Seven-day reuse")[1]["**Mature cohorts**"][:5],
@@ -296,20 +311,23 @@ class Unknowns(Case):
                             ((20, "no_answer"), "no answer"), (None, "not asked")):
             with self.subTest(want):
                 self.people, self.answers = [], []
-                self.installed("P001")
+                self.installed("P000001")
                 if given:
-                    self.answer("P001", given[0], "reuse", *given[1:])
-                self.answer("P001", 20, "recall", "no")
+                    self.answer("P000001", given[0], "reuse", *given[1:])
+                self.answer("P000001", 20, "recall", "no")
                 self.assertIn(f"\nUnknown: 1 {want}.\n\n### Interviews", self.run_on(60))
 
-    def test_an_undated_recall_told_after_the_window_is_unknown(self):
-        self.installed("P001")
-        self.answer("P001", 8, "recall", "yes", "unknown", "shown")
-        self.assertEqual(self.state("First cross-session recall"), "Unknown")
+    def test_an_undated_recall_counts_only_if_told_before_the_window_ended(self):
+        for received, want in ((7, "Shown"), (8, "Unknown")):
+            with self.subTest(received=received):
+                self.people, self.answers = [], []
+                self.installed("P000001")
+                self.answer("P000001", received, "recall", "yes", "unknown", "shown")
+                self.assertEqual(self.state("First cross-session recall"), want)
 
     def test_a_yes_without_a_day_is_unknown(self):
-        self.installed("P001")
-        self.answer("P001", 20, "reuse", "yes", "unknown", "shown")
+        self.installed("P000001")
+        self.answer("P000001", 20, "reuse", "yes", "unknown", "shown")
         self.assertEqual(self.state("Seven-day reuse"), "Unknown")
         self.assertIn("Unknown: 1 yes without a day.", self.run_on(60))
 
@@ -333,7 +351,7 @@ class Unknowns(Case):
 
 class Duplicates(Case):
     def test_a_row_entered_twice_counts_once(self):
-        self.installed("P001")
+        self.installed("P000001")
         self.count("download", 1, 8, 5)
         for rows in (self.people, self.answers, self.counts):
             rows.append(rows[0])
@@ -342,10 +360,10 @@ class Duplicates(Case):
         self.assertEqual(rows_of(text, "Confirmed install")[1]["**Mature cohorts**"][0], "1")
 
     def test_two_codes_of_one_person(self):
-        self.installed("P001", on=2)
-        self.person("P002", 3, "social", "P001")
-        self.answer("P002", 3, "install", "yes", 1, "shown")
-        self.answer("P002", 9, "reuse", "yes", 8, "shown")
+        self.installed("P000001", on=2)
+        self.person("P000002", 3, "social", "P000001")
+        self.answer("P000002", 3, "install", "yes", 1, "shown")
+        self.answer("P000002", 9, "reuse", "yes", 8, "shown")
         self.assertEqual(self.state("Confirmed install"), "Shown")
         self.assertEqual(self.state("Seven-day reuse"), "Shown")    # day 7 from the earlier one
         text = self.run_on(60)
@@ -353,12 +371,12 @@ class Duplicates(Case):
         self.assertNotIn("from `social`", text)
 
     def test_duplicate_of_must_point_at_an_earlier_real_code(self):
-        for target, contact in (("P002", 3), ("P009", 3), ("P003", 3), ("P001", 1)):
+        for target, contact in (("P000002", 3), ("P000009", 3), ("P000003", 3), ("P000001", 1)):
             with self.subTest(target=target):
                 self.people = []
-                self.person("P001", 2)
-                self.person("P003", 2, duplicate_of="P001")
-                self.person("P002", contact, duplicate_of=target)
+                self.person("P000001", 2)
+                self.person("P000003", 2, duplicate_of="P000001")
+                self.person("P000002", contact, duplicate_of=target)
                 self.assertIn("people.csv line 4", self.refused())
 
     def test_a_later_reading_replaces_and_a_rival_is_refused(self):
@@ -378,74 +396,94 @@ class Duplicates(Case):
 
 class Contradictions(Case):
     def test_a_no_after_the_yes_is_refused_until_one_is_replaced(self):
-        self.person("P001")
-        wrong = self.answer("P001", 5, "install", "yes", 4, "said")
-        self.answer("P001", 6, "install", "no")
+        self.person("P000001")
+        wrong = self.answer("P000001", 5, "install", "yes", 4, "said")
+        self.answer("P000001", 6, "install", "no")
         self.assertIn("answers.csv lines 2, 3", self.refused())
-        self.answer("P001", 7, "install", "no", replaces=wrong)
+        self.answer("P000001", 7, "install", "no", replaces=wrong)
         self.assertEqual(self.state("Confirmed install"), "No")
 
     def test_not_yet_and_then_yes_is_no_contradiction(self):
-        self.person("P001")
-        self.answer("P001", 5, "install", "no")
-        self.answer("P001", 8, "install", "yes", 6, "said")
+        self.person("P000001")
+        self.answer("P000001", 5, "install", "no")
+        self.answer("P000001", 8, "install", "yes", 6, "said")
         self.assertEqual(self.state("Confirmed install"), "Said")
 
     def test_a_no_on_the_day_of_the_yes_is_refused(self):
-        self.person("P001")
-        self.answer("P001", 5, "install", "no")
-        self.answer("P001", 8, "install", "yes", 5, "said")
+        self.person("P000001")
+        self.answer("P000001", 5, "install", "no")
+        self.answer("P000001", 8, "install", "yes", 5, "said")
         self.assertIn("contradict", self.refused())
 
     def test_a_recall_without_a_day_that_is_later_denied_is_refused(self):
-        self.installed("P001")
-        self.answer("P001", 3, "recall", "yes", "unknown", "said")
+        self.installed("P000001")
+        self.answer("P000001", 3, "recall", "yes", "unknown", "said")
         self.assertEqual(self.state("First cross-session recall"), "Said")
-        self.answer("P001", 8, "recall", "no")
+        self.answer("P000001", 8, "recall", "no")
         self.assertIn("contradict", self.refused())
 
+    def test_a_denied_recall_is_refused_whoever_said_it(self):
+        self.person("P000001")
+        self.answer("P000001", 1, "install", "yes", "unknown", "said")
+        self.answer("P000001", 3, "recall", "yes", "unknown", "said")
+        self.answer("P000001", 8, "recall", "no")
+        self.assertIn("contradict", self.refused())
+
+    def test_reuse_without_a_day_and_denied(self):
+        self.installed("P000001")
+        self.answer("P000001", 15, "reuse", "yes", "unknown", "said")
+        self.answer("P000001", 16, "reuse", "no")
+        self.assertIn("contradict", self.refused())
+
+    def test_an_early_reuse_without_a_day_leaves_a_later_no_alone(self):
+        self.installed("P000001")
+        self.answer("P000001", 5, "reuse", "yes", "unknown", "said")
+        self.answer("P000001", 16, "reuse", "no")
+        self.assertEqual(self.state("Seven-day reuse"), "No")
+
     def test_the_earliest_first_recall_stands(self):
-        self.installed("P001")
-        self.answer("P001", 9, "recall", "yes", 9, "shown")
+        self.installed("P000001")
+        self.answer("P000001", 9, "recall", "yes", 9, "shown")
         self.assertEqual(self.state("First cross-session recall"), "No")
-        self.answer("P001", 9, "recall", "yes", 2, "said")
+        self.answer("P000001", 9, "recall", "yes", 2, "said")
         self.assertEqual(self.state("First cross-session recall"), "Said")
 
     def test_reuse_shown_and_denied(self):
-        self.installed("P001")
-        self.answer("P001", 9, "reuse", "yes", 9, "shown")
-        self.answer("P001", 16, "reuse", "no")
+        self.installed("P000001")
+        self.answer("P000001", 9, "reuse", "yes", 9, "shown")
+        self.answer("P000001", 16, "reuse", "no")
         self.assertIn("contradict", self.refused())
 
     def test_the_latest_answer_about_hosting_stands(self):
-        self.person("P001")
-        self.answer("P001", 5, "hosting", "yes")
-        self.answer("P001", 8, "hosting", "no")
+        self.person("P000001")
+        self.answer("P000001", 5, "hosting", "yes")
+        self.answer("P000001", 8, "hosting", "no")
         self.assertEqual(self.state("Hosting interest"), "No")
-        self.answer("P001", 8, "hosting", "yes")
+        self.answer("P000001", 8, "hosting", "yes")
         self.assertIn("contradict", self.refused())
 
     def test_replaces_must_name_an_earlier_answer_of_the_same_kind(self):
-        self.installed("P001")
-        self.installed("P002")
-        for code, question, target in (("P001", "hosting", "A001"), ("P002", "install", "A001"),
-                                       ("P001", "install", "A003"), ("P001", "install", "A099")):
+        self.installed("P000001")
+        self.installed("P000002")
+        for code, question, target in (
+                ("P000001", "hosting", "A001"), ("P000002", "install", "A001"),
+                ("P000001", "install", "A003"), ("P000001", "install", "A099")):
             with self.subTest(code=code, target=target):
                 self.answers = self.answers[:2]
                 self.answer(code, 9, question, "no", replaces=target)
                 self.assertIn("replaces must name", self.refused())
         self.answers = self.answers[:2]
-        later = self.answer("P001", 12, "hosting", "yes")
-        self.answer("P001", 9, "hosting", "no", replaces=later)
+        later = self.answer("P000001", 12, "hosting", "yes")
+        self.answer("P000001", 9, "hosting", "no", replaces=later)
         self.assertIn("replaces must name", self.refused())
 
 
 class AsOf(Case):
     def test_what_came_later_stays_out(self):
-        self.installed("P001")
-        first = self.answer("P001", 16, "reuse", "no")
-        self.answer("P001", 25, "reuse", "yes", 9, "shown", replaces=first)
-        self.person("P002", 24)
+        self.installed("P000001")
+        first = self.answer("P000001", 16, "reuse", "no")
+        self.answer("P000001", 25, "reuse", "yes", 9, "shown", replaces=first)
+        self.person("P000002", 24)
         self.assertEqual(self.state("Seven-day reuse", 24), "No")
         self.assertEqual(self.state("Seven-day reuse", 25), "Shown")
         text = self.run_on(23)
@@ -459,28 +497,30 @@ class AsOf(Case):
 class Sheets(Case):
     def test_impossible_rows_are_refused(self):
         cases = {
-            "day before the install": ("P001", 5, "recall", "yes", 1, "said"),
-            "day after it was received": ("P001", 5, "recall", "yes", 6, "said"),
-            "no day for a yes": ("P001", 5, "recall", "yes", "-", "said"),
-            "a day for a no": ("P001", 5, "recall", "no", 5, "-"),
-            "no evidence": ("P001", 5, "recall", "yes", 5, "-"),
-            "evidence for hosting": ("P001", 5, "hosting", "yes", "-", "said"),
-            "received before first contact": ("P001", 1, "demo", "yes", "-", "-"),
-            "a code nobody has": ("P009", 5, "demo", "yes", "-", "-"),
-            "recall without an install": ("P002", 5, "recall", "yes", 5, "said"),
+            "day before the install": ("P000001", 5, "recall", "yes", 1, "said"),
+            "no day, told before the install": ("P000001", 1, "recall", "yes", "unknown", "said"),
+            "day after it was received": ("P000001", 5, "recall", "yes", 6, "said"),
+            "no day for a yes": ("P000001", 5, "recall", "yes", "-", "said"),
+            "a day for a no": ("P000001", 5, "recall", "no", 5, "-"),
+            "no evidence": ("P000001", 5, "recall", "yes", 5, "-"),
+            "evidence for hosting": ("P000001", 5, "hosting", "yes", "-", "said"),
+            "received before first contact": ("P000001", 1, "demo", "yes", "-", "-"),
+            "a code nobody has": ("P000009", 5, "demo", "yes", "-", "-"),
+            "recall without an install": ("P000002", 5, "recall", "yes", 5, "said"),
         }
         for what, answer in cases.items():
             with self.subTest(what):
                 self.people, self.answers = [], []
-                self.installed("P001", on=2)
-                self.person("P002")
+                self.person("P000001", 2 if what == "received before first contact" else 1)
+                self.answer("P000001", 2, "install", "yes", 2, "said")
+                self.person("P000002")
                 self.answer(*answer)
                 self.assertIn("answers.csv line 3", self.refused())
 
     def test_a_cell_that_does_not_fit_is_not_repeated(self):
         private = "sam@example.test"
-        good = {"people.csv": f"P001,search,{LAUNCH},-",
-                "answers.csv": f"A001,P001,{LAUNCH},demo,yes,-,-,-",
+        good = {"people.csv": f"P000001,search,{LAUNCH},-",
+                "answers.csv": f"A001,P000001,{LAUNCH},demo,yes,-,-,-",
                 "counts.csv": f"download,one,search,1,{day(8)},5"}
         for name, row in good.items():
             for place, column in enumerate(scorecard.SHEETS[name]):
@@ -505,13 +545,13 @@ class Sheets(Case):
             file.write("code,channel,first_contact,duplicate_of,email\n")
         with self.assertRaisesRegex(scorecard.Refused, "the first line must be"):
             scorecard.report(self.folder, datetime.date(2027, 3, 30))
-        self.people = [f"P001,search,{LAUNCH},-,a remark"]
+        self.people = [f"P000001,search,{LAUNCH},-,a remark"]
         self.assertIn("people.csv line 2: needs 4 cells", self.refused())
 
     def test_other_ways_to_write_a_date_are_refused(self):
         for text in ("20270301", "2027-W09-1", "01/03/2027", "2027-02-30", "２027-03-01"):
             with self.subTest(text):
-                self.people = [f"P001,search,{text},-"]
+                self.people = [f"P000001,search,{text},-"]
                 self.assertIn("first_contact must be a day such as", self.refused())
 
     def test_settings(self):
@@ -524,7 +564,7 @@ class Sheets(Case):
                 self.assertIn("launch.json", self.refused())
 
     def test_a_spreadsheet_s_byte_order_mark_and_line_ends_are_fine(self):
-        self.installed("P001")
+        self.installed("P000001")
         self.write()
         for name in scorecard.SHEETS:
             path = os.path.join(self.folder, name)

@@ -29,14 +29,25 @@ arrived, and delete the message where you can.
 > We ask five short questions now, one after a week and one after two. Skip any of them.
 > Please do not send notes, prompts or screenshots of your own work.
 >
-> We write down your answers and their dates under a code, not your name. [People] can read
-> them, and they are deleted on [date]. We publish totals only. Quote your code to have your
+> We write down your answers and their dates under a code, not your name, and then delete the
+> messages on our side. A mail or chat service may keep copies for longer. [People] can read
+> the answers, and they are deleted on [date]. We publish totals only. Quote your code to have your
 > answers removed before then. Totals already published stay.
+
+Draw each code at random, so that nobody can guess another person's and have their answers
+removed:
+
+```sh
+python3 -c "import secrets; print(f'P{secrets.randbelow(10**6):06}')"
+```
 
 Give the code privately, never in a public issue or thread, and give the two dates to write
 back: 7 and 14 days after they installed. **Keep no list that links codes to people.** The
 person keeps the code and writes back; someone who wants a reminder can put the two dates in
-their own calendar. Some will not write back. Their answers are `unknown`, and the report
+their own calendar. **The messages link a code to a person too**, sent ones included. Delete
+the exchange once its answers are in the sheet, or once an interview has been settled, and
+empty the bin. What a mail or chat service keeps beyond that is not in your hands, so say so,
+as the words above do. Some will not write back. Their answers are `unknown`, and the report
 says so.
 
 ## The questions
@@ -53,7 +64,8 @@ Ask them in these words, without explaining what a good answer would be.
 | 7 days after installing, or later | The recall question again, if it was not a yes | `recall` |
 | 14 days after installing, or later | Since [day 7] and up to [day 13], did you save or look up something of your own with Exograph? On which day? | `reuse` |
 
-- Someone who has not installed yet can say so later: add a new answer, and leave the old one.
+- Someone who had not installed and now has gets a new answer beside the old `no`. If both are
+  of the same day, the script cannot tell which came first: put the old one's id in `replaces`.
 - A day they do not remember is `unknown`. Do not work it out for them.
 - Write `no_answer` when they skipped a question, or have not written back by the end of
   the second day after a date you gave them. If you neither asked nor gave a date, write nothing.
@@ -69,9 +81,9 @@ Everything else is `said`.
 The invented note can show an install and a recall. It never shows reuse, which is about the
 person's own work.
 
-**Interviews.** Offer one to anybody, whatever they answered. Write `interview` with `yes`
-and the day once it took place, `no` if they declined or did not come, and `no_answer` if
-they did not reply. What was said is not kept here. The
+**Interviews.** Offer one to anybody, whatever they answered. Write `interview` with
+`no_answer` on the day you offer it: the offer then counts as open. Add a `yes` with the day
+once it took place, or a `no` if they declined or did not come. What was said is not kept here. The
 [first-use study](../../docs/research/first-use/README.md) has a script and a consent form.
 
 ## Each week
@@ -81,10 +93,13 @@ they did not reply. What was said is not kept here. The
 2. Add the week's answers. Correct a wrong one by adding a row with `replaces`. If you gave
    it to the wrong code, delete the row instead.
 3. Run the report up to the last whole day, and fill in [`DECISION.md`](DECISION.md).
-4. Run it again on day 30, and on day 46 when the last cohort is mature.
+4. On day 31 run it up to day 30. On day 47 run it up to day 46, when the last cohort is
+   mature.
 
 ## When someone wants out
 
-Delete every row with their code from `people.csv` and `answers.csv`, codes merged into it
-included. Delete the earlier reports made from the sheets, and run the
+The code they quote is the proof that the answers are theirs. Look up its row in
+`people.csv`: the person's codes are that one, the one it is a duplicate of, and every other
+duplicate of the same code. Delete all rows with any of them from `people.csv` and
+`answers.csv`. Delete the earlier reports made from the sheets, and run the
 report again. On the deletion day, delete the folder and its backups.

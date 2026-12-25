@@ -195,6 +195,8 @@ Unknown: 1 no answer, 10 not asked.
 
 ## Left out or merged
 
+What an immature cohort answered is not in these numbers.
+
 | What | Number |
 |---|---|
 | Rows entered twice in the sheets, whatever their day, counted once | 1 |
@@ -209,6 +211,6 @@ Unknown: 1 no answer, 10 not asked.
 | People who first wrote more than six days after installing, left out of recall and reuse | 1 |
 | Installs without a day, left out of recall and reuse | 1 |
 | Installs after day 30, left out of recall and reuse | 0 |
-| In mature cohorts: first recalls later than seven days after installing, counted as no | 1 |
-| In mature cohorts: days of use outside the window, not counted as seven-day reuse | 1 |
-| In mature cohorts: answers of no or silence from before the window had ended, which settle nothing | 1 |
+| First recalls seven or more days after installing, counted as no | 1 |
+| Days of use outside the window, not counted as seven-day reuse | 1 |
+| Answers of no or silence from before the window had ended, which settle nothing | 1 |

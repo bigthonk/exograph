@@ -61,9 +61,9 @@ Who does it, by when:
 What would make us reverse this:
 ```
 
-## Day 30, and day 46
+## After day 30, and after day 46
 
-On day 30 only two weeks of reuse are mature. Decide on those, name the weeks still open,
-and set the date of the last look: day 46. Before then, "the launch worked" and "the launch
-failed" are both claims the sheets cannot support unless the bar is already out of reach or
-already met.
+Up to day 30, only two weeks of reuse are mature. Decide on those, name the weeks still open,
+and set the date of the last look: day 47, with the report up to day 46. Before then, "the
+launch worked" and "the launch failed" are both claims the sheets cannot support, unless the
+bar is already out of reach or already met.

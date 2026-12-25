@@ -58,11 +58,9 @@ QUESTIONS = {
     "hosting": Question("Hosting interest", "said yes to the hosting question"),
 }
 
-EARLY_NO = ("In mature cohorts: answers of no or silence from before the window had ended, which "
-            "settle nothing")
-LATE_RECALL = ("In mature cohorts: first recalls later than seven days after installing, counted as "
-               "no")
-OTHER_DAYS = "In mature cohorts: days of use outside the window, not counted as seven-day reuse"
+EARLY_NO = "Answers of no or silence from before the window had ended, which settle nothing"
+LATE_RECALL = "First recalls seven or more days after installing, counted as no"
+OTHER_DAYS = "Days of use outside the window, not counted as seven-day reuse"
 
 
 class Refused(Exception):
@@ -129,7 +127,7 @@ def cell_forms(settings):
     def optional(parse, *others):
         return lambda text: text if text in others else parse(text)
 
-    code, ident = shaped("P[0-9]{3,4}"), shaped("A[0-9]{3,5}")
+    code, ident = shaped("P[0-9]{6}"), shaped("A[0-9]{3,5}")
     channel = one_of(settings["channels"])
     weeks = {str(number): number for number in range(1, weeks_in_all() + 1)}
 
@@ -156,7 +154,7 @@ HINTS = {
     "measure": "one of " + ", ".join(COUNTED), "question": "one of " + ", ".join(QUESTIONS),
     "source": "one of the sources in launch.json", "channel": "one of the channels in launch.json",
     "week": "a launch week, 1 to 5", "count": "a whole number, or unknown",
-    "code": "a code such as P001", "duplicate_of": "a code such as P001, or -",
+    "code": "P and six digits", "duplicate_of": "P and six digits, or -",
     "id": "an answer's id such as A001", "replaces": "an answer's id such as A001, or -",
     "answer": "yes, no or no_answer", "evidence": "shown, said or -",
     "day": "a day such as 2027-03-01, unknown or -",
@@ -323,6 +321,8 @@ def open_state(person, name):
         return "no", None
     if name == "interview" and not rows:        # known not to have happened
         return "not offered", None
+    if name == "interview":
+        return "unknown", "still open"
     return "unknown", "no answer" if rows else "not asked"
 
 
@@ -341,10 +341,10 @@ def window_state(person, name, notes):
     notes[EARLY_NO] += early
     if name == "reuse":
         notes[OTHER_DAYS] += len({row["day"] for row in others})
-        if inside and no:
-            raise contradiction(inside + no)
-    else:
-        refuse_denied(yes, [row for row in rows if row["answer"] == "no"])
+        # Told once the window had ended, a yes and a no answer the same question.
+        rivals = inside + [row for row in yes if not dated(row) and row["received"] > last]
+        if rivals and no:
+            raise contradiction(rivals + no)
     if inside:
         return strongest(inside), None
     if name == "recall" and others:
@@ -376,8 +376,11 @@ def place_install(person):
             if row["answer"] == "yes" and not rows:
                 raise Refused(f"{where}: this person has no yes to install. Record one first, with "
                               "day unknown if they did not say")
-            if dated(row) and days and row["day"] < person.install_day:
-                raise Refused(f"{where}: day is before the person's installation")
+            when = row["day"] if dated(row) else row["received"]
+            if row["answer"] == "yes" and days and when < person.install_day:
+                raise Refused(f"{where}: this is from before the person's installation")
+    refuse_denied([row for row in person.answers["recall"] if row["answer"] == "yes"],
+                  [row for row in person.answers["recall"] if row["answer"] == "no"])
 
 
 # ---- cohorts ----
@@ -414,10 +417,12 @@ def make_cohorts(people, launch, as_of, notes):
         place_install(person)
         states = {name: open_state(person, name)
                   for name, question in QUESTIONS.items() if not question.window}
-        if person.contact < launch or (person.install_day and person.install_day < launch):
-            notes[before] += 1
-            continue
         week = week_of(launch, person.contact)
+        # What an immature cohort answered must not show in the notes either.
+        told = notes if week is None or cohorts["install"].mature(week) else collections.Counter()
+        if person.contact < launch or (person.install_day and person.install_day < launch):
+            told[before] += 1
+            continue
         if week is None:
             notes[after] += 1
         else:
@@ -426,15 +431,14 @@ def make_cohorts(people, launch, as_of, notes):
         if not person.installed:
             continue
         if person.install_day is None:
-            notes[undated] += 1
+            told[undated] += 1
         elif week_of(launch, person.install_day) is None:
-            notes[outside] += 1
+            told[outside] += 1
         elif person.contact > plus(person.install_day, 6):
-            notes[late] += 1
+            told[late] += 1
         else:
             week = week_of(launch, person.install_day)
             for name in ("recall", "reuse"):
-                # What an immature cohort answered must not show in the notes either.
                 seen = notes if cohorts[name].mature(week) else collections.Counter()
                 cohorts[name].members[week].append(
                     (person.channel, *window_state(person, name, seen)))
@@ -612,7 +616,9 @@ def report(folder, as_of):
             "in no total.", ""]
     for cohort in cohorts.values():
         out += people_section(cohort)
-    out += ["## Left out or merged", "", *table(["What", "Number"], notes.items()), ""]
+    out += ["## Left out or merged", "",
+            "What an immature cohort answered is not in these numbers.", "",
+            *table(["What", "Number"], notes.items()), ""]
     return "\n".join(out)
 
 
