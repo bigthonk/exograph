@@ -1,0 +1,343 @@
+import { describe, expect, it } from 'vitest';
+
+import type { Loaded } from '../load';
+import { harborRead, REFUNDS, SHIPPING, VAULT as HARBOR_VAULT } from '../testing';
+import { textByLine } from '../../provenance';
+import { DAY, LOOP, SESSIONS, VAULT, noteOf, reading, type Line } from './testing';
+import { findThemes } from './themes';
+
+const themesOf = (loaded: Loaded, excluded: string[] = [], day = DAY) =>
+  findThemes(loaded, { day, excluded });
+const keys = (loaded: Loaded, excluded: string[] = []) =>
+  themesOf(loaded, excluded).themes.map((theme) => theme.key);
+
+/** A line of a person about `text`, on a day of March, with a session of that day as source. */
+const said = (text: string, day: number, source = `Session ${String(day)}`): string => {
+  const date = `2026-03-${String(day).padStart(2, '0')}`;
+  return `[fact] ${text} #stated (by:noor ${date}) src:[[${source}]] (${date})`;
+};
+
+describe('a theme repeated from independent sessions', () => {
+  const [theme, ...others] = themesOf(reading(SESSIONS)).themes;
+
+  it('is found across notes, days and sources, and nothing else is', () => {
+    expect(others).toEqual([]);
+    expect(theme).toMatchObject({
+      key: 'frost',
+      label: 'frost',
+      days: 4,
+      first: '2026-02-02',
+      last: '2026-03-05',
+      lines: 4,
+      repeats: 0,
+    });
+  });
+
+  it('shows each source with its line, newest first', () => {
+    expect(theme?.occasions.map(({ day, origin }) => [day, origin.kind])).toEqual([
+      ['2026-03-05', 'source'],
+      ['2026-02-20', 'source'],
+      ['2026-02-11', 'person'],
+      ['2026-02-02', 'source'],
+    ]);
+    expect(theme?.occasions[0]?.lines).toEqual([
+      expect.objectContaining({
+        vault: VAULT,
+        note: 'notes/Budget.md',
+        words: 'The insurer does not pay for frost damage',
+      }),
+    ]);
+  });
+});
+
+describe('what does not make a theme', () => {
+  it('a bot loop, with or without a log of its own to cite for each run', () => {
+    const { themes, repeats, lines } = themesOf(reading(LOOP));
+    expect(themes).toEqual([]);
+    expect(lines).toBe(24);
+    // The nightly lines are told as repeats, not dropped without a word.
+    const nightly = { lines: 12, first: '2026-03-01', last: '2026-03-12' };
+    expect(repeats).toEqual([expect.objectContaining(nightly), expect.objectContaining(nightly)]);
+  });
+
+  it('a log whose lines differ in a number and an outcome', () => {
+    const outcomes = ['passed', 'failed', 'hung', 'skipped'];
+    const lines = Array.from({ length: 8 }, (_, i) =>
+      said(
+        `Nightly build ${String(400 + i)} ${outcomes[i % 4] ?? ''} with ${String(i)} warnings`,
+        i + 1,
+      ),
+    );
+    const { themes, repeats } = themesOf(reading({ Build: lines }));
+    expect(themes).toEqual([]);
+    expect(repeats).toEqual([expect.objectContaining({ lines: 8 })]);
+  });
+
+  it('but short lines that share a subject are not taken for a repeat', () => {
+    const { repeats } = themesOf(
+      reading({
+        A: [
+          said('Pump A rusted in salty water', 1),
+          said('Bronze pumps like salty water', 1),
+          said('Which pump survives salty water?', 1),
+        ],
+      }),
+    );
+    expect(repeats).toEqual([]);
+  });
+
+  it('an agent that says it in new words every day, citing nothing', () => {
+    const lines = [
+      'The pump runs hot at night',
+      'Somebody oiled the pump, noise is gone',
+      'Pump filter looks clogged by leaves',
+      'A spare pump would cost less than repairs',
+    ].map((text, i) => `[fact] ${text} #inferred (by:scout 2026-03-0${String(i + 1)})`);
+    expect(keys(reading({ Pump: lines }))).toEqual([]);
+    // The same words from a person on separate days are a person coming back to it.
+    const person = lines.map((line) => line.replace('by:scout', 'by:noor'));
+    expect(keys(reading({ Pump: person }))).toEqual(['pump']);
+  });
+
+  it('one source cited for a week, in several notes', () => {
+    const lines = [
+      'Pump is loud',
+      'Order a pump seal',
+      'Neighbours heard the pump',
+      'Pump house roof leaks',
+    ];
+    const cited = (source: (i: number) => string) =>
+      reading({
+        One: lines.slice(0, 2).map((text, i) => said(text, i + 1, source(i))),
+        Two: lines.slice(2).map((text, i) => said(text, i + 3, source(i + 2))),
+      });
+    expect(keys(cited(() => 'Session 1'))).toEqual([]);
+    // Its title and its path are one source too.
+    expect(keys(cited((i) => (i % 2 ? 'Session 1' : 'sources/meetings/session-1.md')))).toEqual([]);
+    expect(keys(cited((i) => `Session ${String(i)}`))).toEqual(['pump']);
+  });
+
+  it('copies of one line in other notes', () => {
+    const copy = 'Frost nets go up in April';
+    expect(
+      keys(
+        reading({ A: [said(copy, 1)], B: [said(copy, 2)], C: [said(copy, 3)], D: [said(copy, 4)] }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('two days, however many sources', () => {
+    expect(
+      keys(
+        reading({
+          A: [
+            said('Frost took the plums', 1, 'A'),
+            said('Heaters against frost', 1, 'B'),
+            said('Frost alarm is broken', 2, 'C'),
+            said('Nobody saw the frost coming', 2, 'D'),
+          ],
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('a source that is not there: the line counts for its writer', () => {
+    const lines = ['Pump is loud', 'Order a pump seal', 'Pump house roof leaks'].map(
+      (text, i) =>
+        `[fact] ${text} #stated (by:scout 2026-03-0${String(i + 1)}) src:[[Lost ${String(i)}]]`,
+    );
+    expect(keys(reading({ A: lines }))).toEqual([]);
+  });
+
+  it('a person’s name, or the name of the project', () => {
+    const about = (word: string) =>
+      reading({
+        A: [
+          said(`${word} likes plums`, 1),
+          said(`Ladders belong to ${word}`, 2),
+          said(`${word} closes at noon`, 3),
+          said('Unrelated line', 4),
+        ],
+      });
+    expect(keys(about('Noor'))).toEqual([]);
+    expect(keys(about('Orchard'))).toEqual([]);
+    expect(keys(about('Plumcot'))).toEqual(['plumcot']);
+  });
+
+  it('a line without a day', () => {
+    const found = themesOf(
+      reading({
+        A: [
+          said('Frost took the plums', 1),
+          said('Heaters against frost', 2),
+          '[fact] Frost alarm is broken #stated src:[[Session 9]]',
+          '[fact] Nobody saw the frost coming #stated src:[[Session 8]] (2026-02)',
+        ],
+      }),
+    );
+    expect(found.themes).toEqual([]);
+    expect(found.undated).toBe(2);
+  });
+});
+
+describe('a sparse project', () => {
+  it('has no theme, and says how little there is', () => {
+    expect(themesOf(reading({ A: [said('Frost took the plums', 1)] }))).toMatchObject({
+      themes: [],
+      repeats: [],
+      lines: 1,
+      days: 1,
+    });
+    expect(themesOf(reading({}))).toMatchObject({ themes: [], lines: 0, days: 0 });
+  });
+
+  it('is what the captured Harbor project is: two meetings and a call make no theme', () => {
+    const notes = [REFUNDS, SHIPPING].map((path) => {
+      const read = harborRead(path);
+      return {
+        vault: HARBOR_VAULT,
+        path,
+        title: path,
+        lines: read.lines ?? [],
+        text: textByLine(read),
+      };
+    });
+    const loaded = { ...reading({}), scope: { vault: HARBOR_VAULT, folder: null }, notes };
+    expect(themesOf(loaded, [], '2026-03-11').themes).toEqual([]);
+  });
+});
+
+describe('grouping', () => {
+  it('names topics of the same lines as one theme, by the phrase where that is as common', () => {
+    const [theme, ...others] = themesOf(
+      reading({
+        A: [
+          said('Raise the water levy', 1),
+          said('The water levy hurts small growers', 2),
+          said('Council votes on a water levy', 3),
+        ],
+      }),
+    ).themes;
+    expect(others).toEqual([]);
+    expect(theme?.label).toBe('water levy');
+    expect(theme?.also).toEqual(['levy', 'water']);
+    expect(theme?.near).toEqual(['levy', 'water']);
+  });
+
+  it('keeps two themes apart that share a line', () => {
+    expect(
+      keys(
+        reading({
+          A: [
+            said('Frost took the plums', 1),
+            said('Heaters against frost', 2),
+            said('Frost broke a pump', 3),
+            said('Pump is loud', 4),
+            said('Order a new pump seal', 5),
+          ],
+        }),
+      ).sort(),
+    ).toEqual(['frost', 'pump']);
+  });
+
+  it('counts an agent’s echo as the meeting it repeats, though it came first', () => {
+    const loaded = reading({
+      A: [
+        '[fact] Frost took the plums #inferred (by:scout 2026-03-01)',
+        said('Frost took the plums', 2),
+        said('Heaters against frost', 3),
+        said('Frost alarm is broken', 4),
+      ],
+    });
+    expect(themesOf(loaded).themes[0]).toMatchObject({
+      key: 'frost',
+      days: 3,
+      lines: 3,
+      repeats: 1,
+    });
+  });
+
+  it('leaves out a word that most lines of a larger project have, and says so', () => {
+    const words =
+      'ash bean corn dill elder fig gourd hazel iris jute kale leek mint nettle oat pea'.split(' ');
+    const lines = Array.from({ length: 48 }, (_, i) =>
+      said(
+        `und ${words[i % 16] ?? ''} ${words[(i * 5 + 3 + (i >> 4)) % 16] ?? ''} row${String(i % 9)}`,
+        (i % 9) + 1,
+      ),
+    );
+    const found = themesOf(reading({ A: lines }));
+    expect(found.common).toContain('und');
+    expect(found.themes.map((theme) => theme.key)).not.toContain('und');
+  });
+
+  it('takes a word such as constructor as any other', () => {
+    expect(
+      keys(
+        reading({
+          A: [
+            said('Constructor is slow', 1),
+            said('Split the constructor', 2),
+            said('Constructor leaks memory', 3),
+          ],
+        }),
+      ),
+    ).toEqual(['constructor']);
+  });
+});
+
+describe('what a person and the view leave out', () => {
+  it('an excluded topic takes its lines with it, so no other word of them comes up instead', () => {
+    const loaded = reading({
+      A: [
+        said('Raise the water levy', 1),
+        said('The water levy hurts small growers', 2),
+        said('Council votes on a water levy', 3),
+      ],
+    });
+    expect(keys(loaded, ['water levy'])).toEqual([]);
+    expect(themesOf(loaded, ['levy'])).toMatchObject({ lines: 0, excluded: 3, repeats: [] });
+  });
+
+  it('a line written down or said after the day shown', () => {
+    const loaded = reading(SESSIONS);
+    expect(themesOf(loaded, [], '2026-02-20').themes[0]).toMatchObject({
+      days: 3,
+      last: '2026-02-20',
+    });
+    expect(themesOf(loaded, [], '2026-02-19').themes).toEqual([]);
+  });
+
+  it('a note outside the project, and a source', () => {
+    const loaded = reading(SESSIONS);
+    const elsewhere = {
+      ...loaded,
+      notes: loaded.notes.map((n) => ({ ...n, vault: 'team/other' })),
+    };
+    expect(themesOf(elsewhere).lines).toBe(0);
+    const folder = { ...loaded, scope: { vault: VAULT, folder: 'plans' } };
+    expect(themesOf(folder).lines).toBe(0);
+    const source = { ...noteOf('S', [said('Frost', 1)]), path: 'sources/s.md' };
+    expect(themesOf({ ...loaded, notes: [source] }).lines).toBe(0);
+  });
+
+  it('gives the same answer whatever the order of the notes', () => {
+    const loaded = reading({ ...SESSIONS, ...LOOP });
+    const turned = { ...loaded, notes: [...loaded.notes].reverse() };
+    expect(themesOf(turned)).toEqual(themesOf(loaded));
+  });
+
+  it('marks a line that a newer one replaced, and still counts it as history', () => {
+    const lines: Line[] = [
+      [said('Frost nets cost 200', 1), { replacedBy: ['A:2'] }],
+      said('Buy frost nets on credit', 2),
+      said('Frost alarm is broken', 3),
+    ];
+    const [theme] = themesOf(reading({ A: lines })).themes;
+    expect(theme?.occasions.map(({ lines: [line] }) => line?.replaced)).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+});
