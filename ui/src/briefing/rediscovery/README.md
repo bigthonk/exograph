@@ -83,20 +83,21 @@ card says. A date that is only a month or a year has no anniversary.
 
 The day is the reader's: it changes at their midnight while the page is open, and with
 their time zone. Once a line was shown it is the line of that day for that person and
-project, whatever is read later. When two tabs show one in the same moment, both settle
-on the same of the two. It does not return for 30 days. If it is dismissed,
-snoozed, excluded or cannot be shown any more, the rest of the day stays empty.
+project, whatever is read later, and also after Forget while the page is open. When two
+tabs show one in the same moment, both settle on the same of the two. It does not return
+for 30 days. If it is dismissed, snoozed, excluded or cannot be shown any more, the rest of
+the day stays empty.
 
 Before a line is shown, `check.ts` reads it again with the access the person has at that
 moment, together with the recent lines its reasons rest on and the paths of what each
-cites.
-What the card says comes from those answers. The titles are asked for last, and
+cites. What the card says comes from those answers. The titles are asked for last, and
 exclusions are applied to them: with words excluded, a title nobody can tell excludes the
-line. That is about six calls for a line with one recent line behind it. A line that is refused, edited, moved to another line number, replaced or
-excluded by now is not shown, nor is one the server gives no answer about. It is looked at
-again whenever the page comes back to the front, and when the project is read again or
-cannot be. During that
-second look, what was on the screen stays until the answer is there.
+line. That is about six calls for a line with one recent line behind it.
+
+A line that is refused, edited, moved to another line number, replaced or excluded by now
+is not shown, nor is one the server gives no answer about. It is looked at again whenever
+the page comes back to the front, and when the project is read again or cannot be. During
+that second look, what was on the screen stays until the answer is there.
 
 ## What the browser keeps
 
@@ -110,7 +111,8 @@ with its words, so an edited line that was dismissed can be offered again.
 
 Every choice is an entry of its own, and a tab writes only the entries it changes. So two
 tabs never write over each other's exclusion or opt-out. Undo takes back only the choice
-it belongs to, and nothing once that was changed. The example page uses an identity
+it belongs to, and nothing once that was changed: each entry has a random mark, new each
+time it is written. The example page uses an identity
 no server gives, and touches nothing the app keeps.
 
 ## What it cannot tell
@@ -118,11 +120,13 @@ no server gives, and touches nothing the app keeps.
 - It chooses from what the briefing read: notes beyond its budget are not considered, and
   a contradiction in a note that was not read is not seen.
 - Notes carry no mark for sensitive content. What is sensitive has to be excluded by note,
-  folder, category or word. Words are matched as text, in the language they are given in.
+  folder, category or word. Words are matched as text, in any case and without accents, in the
+  language they are given in.
 - Titles come from the server's index. A note renamed a moment ago can still have its old
   one there.
 - Recent work is known by the day in a line's stamp. A line without one is no reason.
-- An endorsement by a title that two notes share counts for neither.
+- An endorsement by a title that two notes share counts for neither. Two lines that cite
+  one source, one by its title and one by its path, are not seen to share it.
 - Whether a memory was useful is not measured, and the choice does not learn from it.
 - The small map places the notes with the Atlas's layout for this vault alone. The Atlas
   may draw them elsewhere, next to other vaults or grouped by folder.

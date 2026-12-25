@@ -46,7 +46,7 @@ export function reasonText(reason: Reason, original: Original): string {
         ? `It applies for the last time today: it ends on ${reason.on}.`
         : `It applies for ${days(reason.days)} more: it ends on ${reason.on}.`;
     case 'endorsed':
-      return `A line of “${titleOf(reason.by)}” endorsed it on ${reason.by.written}.`;
+      return `A line of “${titleOf(reason.by)}”, written down on ${reason.by.written}, endorses it.`;
     case 'linked':
       return `A line of “${titleOf(reason.by)}”, written down on ${reason.by.written}, links to this note.`;
     case 'same-source':

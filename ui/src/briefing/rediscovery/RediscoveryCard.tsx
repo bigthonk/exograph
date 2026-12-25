@@ -29,10 +29,11 @@ import {
   SNOOZE_DAYS,
   choiceOf,
   dismiss,
+  setChoice,
   setExcluded,
   snooze,
-  takeBack,
-  type Choice,
+  stands,
+  type Change,
 } from './state';
 import { useRediscovery, type RediscoveryInput } from './useRediscovery';
 import { anchorLabel, originalText, reasonText, reasonTitle } from './words';
@@ -272,19 +273,13 @@ export function RediscoveryCard({ onOpen, onMapStep, ...input }: RediscoveryCard
     setDone({ here, text, undo });
   };
   if (vault === undefined || !readable.includes(vault)) return null;
-  /** Makes a choice about the line, with a way back for as long as it stands. */
-  const decide = (line: PickedLine, after: Choice, text: string) => {
-    const { until } = after;
-    const before = choiceOf(state, vault, line);
-    update((s) => (until === undefined ? dismiss(s, vault, line) : snooze(s, vault, line, until)));
+  /** Makes a change, with a way back for as long as it stands as it was made. */
+  const decide = (text: string, change: Change, back: Change) => {
+    const written = update(change);
     say(text, () => {
-      let undone = false;
-      update((s) => {
-        const back = takeBack(s, vault, line, before, after);
-        undone = back !== s;
-        return back;
-      });
-      return undone;
+      const stood = stands(viewer, written);
+      if (stood) update(back);
+      return stood;
     });
   };
 
@@ -338,17 +333,27 @@ export function RediscoveryCard({ onOpen, onMapStep, ...input }: RediscoveryCard
           }}
           onSnooze={() => {
             const until = addDays(day, SNOOZE_DAYS);
-            decide(pick, { dismissed: false, until }, `Snoozed. It may come back from ${until}.`);
+            const before = choiceOf(state, vault, pick);
+            decide(
+              `Snoozed. It may come back from ${until}.`,
+              (s) => snooze(s, vault, pick, until),
+              (s) => setChoice(s, vault, pick, before),
+            );
           }}
           onDismiss={() => {
-            decide(pick, { dismissed: true }, 'Dismissed. This line is not offered again.');
+            const before = choiceOf(state, vault, pick);
+            decide(
+              'Dismissed. This line is not offered again.',
+              (s) => dismiss(s, vault, pick),
+              (s) => setChoice(s, vault, pick, before),
+            );
           }}
           onLeaveOut={(what, path) => {
-            update((s) => setExcluded(s, vault, what, path, true));
-            say(`Lines of ${path} are left out from now on.`, () => {
-              update((s) => setExcluded(s, vault, what, path, false));
-              return true;
-            });
+            decide(
+              `Lines of ${path} are left out from now on.`,
+              (s) => setExcluded(s, vault, what, path, true),
+              (s) => setExcluded(s, vault, what, path, false),
+            );
           }}
         />
       ) : null}

@@ -17,6 +17,8 @@ import {
   dismiss,
   rememberShown,
   resetRediscovery,
+  setExcluded,
+  snooze,
   updateRediscovery,
 } from './state';
 import {
@@ -26,6 +28,7 @@ import {
   LENDING,
   LINE,
   PROJECT,
+  ROOMS,
   VAULT,
   VOLUNTEERS,
   answersFor,
@@ -291,6 +294,41 @@ describe('who may see it', () => {
     expect(container).toHaveTextContent('');
   });
 
+  it('shows a saved line on return only after a look of that moment', async () => {
+    const first = render(card());
+    await shown(LOANS);
+    first.unmount();
+    // Loaded again, and left before the answer came. Then access ends.
+    const now: { wait?: Promise<never> } = {};
+    const api = lanternClient({ override: () => now.wait });
+    const { container } = render(card({ api }));
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await settle();
+    now.wait = new Promise<never>(() => undefined);
+    hidden.mockRestore();
+    await comeBack();
+    expect(container).toHaveTextContent('');
+  });
+
+  it('tries again on return after three refusals', async () => {
+    let refusing = true;
+    const lines = Array.from({ length: 3 }, (_, i) =>
+      lineAt({ note: `n${String(i)}.md`, record: { category: 'decision' } }),
+    );
+    const api = lanternClient({
+      override: (call) =>
+        refusing
+          ? Promise.reject(new ApiError(404, 'not_found', 'no'))
+          : lines.map((at) => answersFor(at, 'sources/talk.md')(call)).find((one) => one),
+    });
+    render(card({ api, loaded: reading(...lines) }));
+    await settle();
+    expect(api.calls).toHaveLength(3);
+    refusing = false;
+    await comeBack();
+    expect(memory()).not.toBeNull();
+  });
+
   it('shows nothing of a vault the session no longer reads, and asks for nothing', async () => {
     const api = lanternClient();
     const { container } = render(card({ api, readable: ['org'] }));
@@ -417,9 +455,10 @@ describe('what a person can do with it', () => {
   it('stays the line of the day after Forget, also when another would come first', async () => {
     const user = userEvent.setup();
     vi.setSystemTime(new Date('2026-12-09T08:00:00Z'));
+    const api = lanternClient();
     render(
       <>
-        {card()}
+        {card({ api })}
         <RediscoverySettings viewer={ALICE} vault={VAULT} />
       </>,
     );
@@ -430,14 +469,54 @@ describe('what a person can do with it', () => {
     // The closing time no longer rests, and has the stronger reason.
     const forget = screen.getAllByRole('button', { name: /Forget all of it/ }).at(-1);
     if (!forget) throw new Error('no Forget');
+    const before = api.calls.length;
     await user.click(forget);
     await settle();
+    // It did not even leave for a moment: nothing was looked at.
+    expect(api.calls).toHaveLength(before);
     expect(kept()).toContain(LENDING);
     await comeBack();
     expect(screen.getByRole('heading', { name: price, level: 3 })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
     await settle();
     expect(memory()).toBeNull();
+  });
+
+  it('takes back no exclusion that another tab lifted and made again', async () => {
+    const user = userEvent.setup();
+    render(card());
+    await shown(LOANS);
+    await user.click(screen.getByText('What may be offered'));
+    await user.click(screen.getByRole('button', { name: 'Leave out the folder decisions' }));
+    act(() => {
+      for (const out of [false, true]) {
+        updateRediscovery(ALICE, (s) => setExcluded(s, VAULT, 'folders', 'decisions', out));
+      }
+    });
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.getByRole('status')).toHaveTextContent('It was changed since then');
+    expect(kept()).toContain('"folder","team/lantern","decisions"');
+  });
+
+  it('gives a day no second line when Forget takes the only reason of the first', async () => {
+    const user = userEvent.setup();
+    const boxes = 'The cellar holds 400 boxes';
+    const reference = { note: ROOMS, line: LINE.boxes };
+    updateRediscovery(ALICE, (s) => snooze(s, VAULT, reference, '2027-01-21'));
+    vi.setSystemTime(new Date('2027-01-21T08:00:00Z'));
+    const { unmount } = render(card());
+    await shown(boxes);
+    await user.click(screen.getByText('What may be offered'));
+    await user.click(screen.getByRole('button', { name: /Forget all of it/ }));
+    await settle();
+    expect(memory()).toBeNull();
+    unmount();
+    // The page is loaded again on that day, with other lines that could be offered.
+    render(card());
+    await settle();
+    expect(memory()).toBeNull();
+    await comeBack(new Date('2027-01-22T08:00:00Z'));
+    expect(memory()).not.toBeNull();
   });
 
   it('snoozes it for a week', async () => {

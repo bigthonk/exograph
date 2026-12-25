@@ -52,7 +52,14 @@ describe('exclusions', () => {
 
   it('finds a word in letters whose small form depends on what follows', () => {
     const rules = rulesOf({ words: ['ΑΣΦΑΛΙΣ', 'straße'] });
-    for (const text of ['Η ΑΣΦΑΛΙΣΗ μας', 'η ασφαλιση', 'ασφαλις', 'STRASSE 4']) {
+    for (const text of [
+      'Η ΑΣΦΑΛΙΣΗ μας',
+      'η ασφάλιση',
+      'ασφαλις',
+      'STRASSE 4',
+      'STRAẞE',
+      'stra\u00adße',
+    ]) {
       expect(excludesText(rules, text), text).toBe(true);
     }
   });

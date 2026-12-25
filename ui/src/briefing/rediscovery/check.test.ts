@@ -145,6 +145,7 @@ describe('the last look before a line is shown', () => {
       (read) => line(read).sources.forEach((s) => (s.resolved = false)),
       (read) => (line(read).cut = true),
       (read) => (read.cut = true),
+      (read) => (read.truncated = true),
       (read) => (line(read).provenance = 'inferred'),
       (read) => (read.loc = { ...line(read).loc, vault: 'org' }),
       // Written down again yesterday.

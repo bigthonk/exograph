@@ -106,9 +106,13 @@ export function useRediscovery(input: RediscoveryInput): Rediscovery {
   const [refused, setRefused] = useState<{
     round: string;
     loaded: Loaded | undefined;
+    turn: number;
     refs: LineRef[];
-  }>({ round, loaded, refs: [] });
-  const refusals = refused.round === round && refused.loaded === loaded ? refused.refs : [];
+  }>({ round, loaded, turn, refs: [] });
+  const refusals =
+    refused.round === round && refused.loaded === loaded && refused.turn === turn
+      ? refused.refs
+      : [];
 
   // The line this page showed today. It stays the one of the day when Forget has removed
   // the entry, so that no other line follows it.
@@ -151,16 +155,17 @@ export function useRediscovery(input: RediscoveryInput): Rediscovery {
     }).then(
       (verdict) => {
         if (controller.signal.aborted) return;
-        // Nobody saw it: the page was left meanwhile. It is looked at again on return.
-        if (verdict.ok && !now.saved && document.visibilityState === 'hidden') return;
+        // The page was left meanwhile. What it would show now, nobody sees, and by the time
+        // somebody does it may be out of reach: it is looked at again on return.
+        if (verdict.ok && document.visibilityState === 'hidden') return;
         setAnswer({ key, verdict });
         if (verdict.ok) setGiven({ today, ref: refOf(candidate) });
         if (!verdict.ok && verdict.why === 'refused' && !now.saved) {
           const ref = refOf(candidate);
           setRefused((before) =>
-            before.round === round && before.loaded === loaded
+            before.round === round && before.loaded === loaded && before.turn === turn
               ? { ...before, refs: [...before.refs, ref] }
-              : { round, loaded, refs: [ref] },
+              : { round, loaded, turn, refs: [ref] },
           );
         }
       },
@@ -173,11 +178,12 @@ export function useRediscovery(input: RediscoveryInput): Rediscovery {
 
   const verdict = key !== null && answer?.key === key ? answer.verdict : undefined;
   const pick = verdict?.ok ? verdict.pick : undefined;
-  // What is on the page is remembered as the line of the day, also right after Forget.
+  // The line this page showed today is remembered as the one of the day, and is again
+  // after Forget: also when Forget took the only reason it was shown for.
   const scope = loaded?.scope;
-  const isStored = stored !== undefined;
+  const toStore = open && !stored && given?.today === today ? given.ref : undefined;
   useEffect(() => {
-    if (pick && scope && !isStored) update((before) => rememberShown(before, scope, day, pick));
-  }, [pick, scope, isStored, day, update]);
+    if (toStore && scope) update((before) => rememberShown(before, scope, day, toStore));
+  }, [toStore, scope, day, update]);
   return { ...handle, day, rules, pick };
 }

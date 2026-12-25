@@ -123,9 +123,9 @@ async function readLine(
     { vault, note: at.note, lines: [at.number, at.number], verbosity: 'detailed' },
     signal ? { signal } : {},
   );
-  if (read.cut || !isNote(read.loc) || read.loc.vault !== vault || read.loc.note !== at.note) {
-    return undefined;
-  }
+  // Half a line may lack the words that speak against it.
+  if (read.cut || read.truncated || !isNote(read.loc)) return undefined;
+  if (read.loc.vault !== vault || read.loc.note !== at.note) return undefined;
   const record = read.lines?.find((line) => line.loc.line_id === at.id);
   const raw = textByLine(read).get(at.number);
   return record && raw !== undefined ? { ...at, record, raw } : undefined;

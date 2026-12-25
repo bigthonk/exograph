@@ -26,11 +26,15 @@ export interface Rules {
   words: readonly string[];
 }
 
+/** Accents, and what is there but not to be seen, such as a soft hyphen. */
+const UNSEEN = /[\u0300-\u036f\p{Default_Ignorable_Code_Point}]/gu;
+const plain = (text: string) => text.normalize('NFKD').replace(UNSEEN, '');
 /**
- * Text to compare: in any case, and with any run of white space as one space. In capitals,
- * because the small form of a letter can depend on the ones after it (the Greek sigma).
+ * Text to compare: in any case, without accents, and with any run of white space as one
+ * space. In capitals by way of small letters, which gives the forms of one letter (the two
+ * small sigmas, the two sharp s) the same outcome.
  */
-const fold = (text: string) => text.normalize('NFKC').toUpperCase().replace(/\s+/g, ' ');
+const fold = (text: string) => plain(plain(text).toLowerCase().toUpperCase()).replace(/\s+/g, ' ');
 /** A path as notes have it: no slash at either end, no `./` before it. */
 const clean = (path: string) => path.trim().replace(/^(?:\.?\/)+|\/+$/g, '');
 /** A path that may lack its ending, as a citation may write it. */

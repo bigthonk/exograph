@@ -16,11 +16,12 @@ import {
   notesToRead,
   rememberShown,
   resetRediscovery,
+  setChoice,
   setExcluded,
   shownOn,
   snooze,
   stateOf,
-  takeBack,
+  stands,
   updateRediscovery,
   type RediscoveryState,
 } from './state';
@@ -41,7 +42,11 @@ const stored = () =>
   Object.fromEntries(
     storedEntries()
       .filter(([key]) => key.startsWith(REDISCOVERY_KEY))
-      .map(([key, value]): [string, unknown] => [key.slice(REDISCOVERY_KEY.length + 1), value]),
+      .map(([key, value]): [string, unknown] => {
+        // A mark that says nothing but which writing of the entry it is.
+        expect(value).toMatch(/^\S+ [0-9a-z]{1,8}$/);
+        return [key.slice(REDISCOVERY_KEY.length + 1), value.split(' ')[0]];
+      }),
   );
 const nameOf = (viewer: string, ...parts: string[]) =>
   `${JSON.stringify(viewer)}:${JSON.stringify(parts)}`;
@@ -138,28 +143,16 @@ describe('what a person decides', () => {
     expect(forgetOld(decided, '2028-01-01').vaults).toEqual(decided.vaults);
   });
 
-  it('takes a choice back to the one before, a snooze that is over included', () => {
+  it('gives a line back the choice before, a snooze that is over included', () => {
     // That snooze may be all that speaks for the line.
     for (const start of [snooze(START, V, A, '2026-12-10'), dismiss(START, V, B)]) {
       const before = choiceOf(start, V, A);
       for (const changed of [dismiss(start, V, A), snooze(start, V, A, '2026-12-20')]) {
-        const back = takeBack(changed, V, A, before, choiceOf(changed, V, A));
-        expect(choicesOf(back, V)).toEqual(choicesOf(start, V));
+        expect(choicesOf(setChoice(changed, V, A, before), V)).toEqual(choicesOf(start, V));
       }
     }
     const due = snooze(START, V, A, '2026-12-10');
     expect(dueSince(due, V, P, '2026-12-13', A)).toBe('2026-12-10');
-  });
-
-  it('takes nothing back once the line has another choice', () => {
-    const snoozed = snooze(START, V, A, '2026-12-17');
-    const after = choiceOf(snoozed, V, A);
-    for (const later of [dismiss(snoozed, V, A), snooze(snoozed, V, A, '2026-12-24'), START]) {
-      expect(takeBack(later, V, A, { dismissed: false }, after)).toBe(later);
-    }
-    // A dismissal that Forget took along: the snooze before it does not return either.
-    const before = { dismissed: false, until: '2026-12-10' };
-    expect(takeBack(START, V, A, before, { dismissed: true })).toBe(START);
   });
 
   it('leaves notes and folders out, each once, per vault', () => {
@@ -258,6 +251,32 @@ describe('what the browser keeps', () => {
     });
     expect(seenBy(ALICE)).toMatchObject({ off: true, shown: { [P]: [B] } });
     expect(choicesOf(seenBy(ALICE), V)).toMatchObject({ folders: ['people'], dismissed: [A] });
+  });
+
+  it('knows a choice from the same one made again', () => {
+    for (const [make, unmake] of [
+      [
+        (s: RediscoveryState) => setExcluded(s, V, 'folders', 'people', true),
+        (s: RediscoveryState) => setExcluded(s, V, 'folders', 'people', false),
+      ],
+      [(s: RediscoveryState) => dismiss(s, V, A), () => START],
+    ] as const) {
+      const written = updateRediscovery(ALICE, make);
+      expect(stands(ALICE, written)).toBe(true);
+      updateRediscovery(ALICE, (s) => dismiss(s, V, B));
+      expect(stands(ALICE, written)).toBe(true);
+      updateRediscovery(ALICE, unmake);
+      expect(stands(ALICE, written)).toBe(false);
+      updateRediscovery(ALICE, make);
+      expect(stands(ALICE, written)).toBe(false);
+      forgetRediscovery(ALICE);
+    }
+    expect(
+      stands(
+        ALICE,
+        updateRediscovery(ALICE, (s) => s),
+      ),
+    ).toBe(false);
   });
 
   it('gives a day one line when two tabs offer one in the same moment, whoever wrote last', () => {

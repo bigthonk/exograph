@@ -195,23 +195,18 @@ export function choiceOf(state: RediscoveryState, vault: string, ref: LineRef): 
 }
 
 /**
- * Takes a dismissal or a snooze back: from what it made of the line's choice, `after`, to
- * what that was `before`, a snooze that is over included, which may be the only reason the
- * line was offered. Nothing when the choice has changed since, in another tab for example.
+ * Gives a line the choice it had before, a snooze that is over included: that may be the
+ * only reason the line was offered.
  */
-export function takeBack(
+export function setChoice(
   state: RediscoveryState,
   vault: string,
   ref: LineRef,
-  before: Choice,
-  after: Choice,
+  { dismissed, until }: Choice,
 ): RediscoveryState {
-  const now = choiceOf(state, vault, ref);
-  if (now.dismissed !== after.dismissed || now.until !== after.until) return state;
-  const { until } = before;
   return withChoices(state, vault, (c) => ({
     ...c,
-    dismissed: [...without(c.dismissed, ref), ...(before.dismissed ? [refOf(ref)] : [])],
+    dismissed: [...without(c.dismissed, ref), ...(dismissed ? [refOf(ref)] : [])],
     snoozed: [
       ...without(c.snoozed, ref),
       ...(until === undefined ? [] : [{ ...refOf(ref), until }]),
@@ -272,7 +267,9 @@ export function notesToRead(state: RediscoveryState, scope: Scope, day: string):
 //
 // Each fact has an entry of its own: one line dismissed, one folder left out, the line of
 // one day. A tab writes only the entries it changes, so two tabs that change something in
-// the same moment cannot undo each other's choice: nothing holds the two together.
+// the same moment cannot undo each other's choice: nothing holds the two together. After
+// its value, an entry has a mark that is new each time it is written. By it, Undo knows
+// the choice it belongs to from the same choice made again.
 
 type Entries = ReadonlyMap<string, string>;
 const nameOf = (...parts: string[]) => JSON.stringify(parts);
@@ -315,7 +312,8 @@ function textsIn(text: string): string[] | null {
 export function stateOf(entries: Entries): RediscoveryState {
   if (entries.size === 0) return START;
   let state = START;
-  for (const [name, value] of [...entries].sort(([a], [b]) => (a < b ? -1 : 1))) {
+  for (const [name, marked] of [...entries].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const [value = ''] = marked.split(' ');
     const [kind, where = '', a = '', b = '', c = '', ...more] = textsIn(name) ?? [];
     if (more.length > 0 || (c && kind !== 'shown')) continue;
     if (kind === 'off') state = { ...state, off: value === 'yes' };
@@ -418,20 +416,37 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-type Change = (state: RediscoveryState) => RediscoveryState;
+export type Change = (state: RediscoveryState) => RediscoveryState;
+
+/** The entries a change wrote, as they were left; null for one that was removed. */
+export type Written = ReadonlyMap<string, string | null>;
 
 /** Changes what is remembered for `viewer`: only the entries that differ are written. */
-export function updateRediscovery(viewer: string, change: Change): void {
+export function updateRediscovery(viewer: string, change: Change): Written {
+  const written = new Map<string, string | null>();
   const before = current(viewer);
   const after = change(before);
-  if (after === before) return;
+  if (after === before) return written;
   const were = entriesOf(before);
   const are = entriesOf(after);
   // Forgetting takes everything along, also what this page could not read.
   const old = after === START ? entriesNow(viewer) : were;
-  for (const name of old.keys()) if (!are.has(name)) write(viewer, name, null);
-  for (const [name, value] of are) if (were.get(name) !== value) write(viewer, name, value);
+  for (const name of old.keys()) if (!are.has(name)) written.set(name, null);
+  for (const [name, value] of are) {
+    if (were.get(name) === value) continue;
+    written.set(name, `${value} ${Math.random().toString(36).slice(2, 10)}`);
+  }
+  for (const [name, value] of written) write(viewer, name, value);
   emit();
+  return written;
+}
+
+/** Whether everything a change wrote is still as it left it, here and in other tabs. */
+export function stands(viewer: string, written: Written): boolean {
+  const now = entriesNow(viewer);
+  return (
+    written.size > 0 && [...written].every(([name, value]) => (now.get(name) ?? null) === value)
+  );
 }
 
 /** Forgets everything the card remembers for `viewer`, exclusions included. */
@@ -450,7 +465,7 @@ export interface RediscoveryHandle {
   state: RediscoveryState;
   /** False when the browser refused to store it: it lasts as long as the page. */
   kept: boolean;
-  update: (change: Change) => void;
+  update: (change: Change) => Written;
   forget: () => void;
 }
 
@@ -459,9 +474,7 @@ export function useRediscoveryState(viewer: string): RediscoveryHandle {
   const state = useSyncExternalStore(subscribe, () => current(viewer));
   const isKept = useSyncExternalStore(subscribe, () => !refused.has(viewer));
   const update = useCallback<RediscoveryHandle['update']>(
-    (change) => {
-      updateRediscovery(viewer, change);
-    },
+    (change) => updateRediscovery(viewer, change),
     [viewer],
   );
   const forget = useCallback(() => {
