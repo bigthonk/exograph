@@ -4,6 +4,9 @@ const local = ['127.0.0.1', 'localhost'];
 
 const phrase = value => typeof value === 'string' && value === value.trim() && value.length > 0 && value.length <= 80;
 
+// One plain address, which the page puts after "mailto:".
+const mailbox = /^[a-z0-9]+([._+-][a-z0-9]+)*@([a-z0-9]+(-+[a-z0-9]+)*\.)+[a-z]{2,}$/i;
+
 function day(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(value)) return false;
   const time = Date.parse(value);
@@ -21,6 +24,20 @@ function destination(endpoint, page) {
   return url.protocol === 'https:' || (url.protocol === 'http:' && preview) ? url : undefined;
 }
 
+/** What the settings lack to say who keeps requests, how long, and who deletes them. A form that
+ *  is closed again still owes that to the people who used it. */
+export function unnamed(settings) {
+  const wrong = [];
+  if (!phrase(settings.operator)) wrong.push('operator does not name anyone');
+  if (!phrase(settings.deletionContact) || !mailbox.test(settings.deletionContact)) {
+    wrong.push('deletionContact is not an email address');
+  }
+  if (!Number.isInteger(settings.keepDays) || settings.keepDays < 1 || settings.keepDays > 365) {
+    wrong.push('keepDays is not a number of days from 1 to 365');
+  }
+  return wrong;
+}
+
 /** What keeps the form closed, as sentences for the owner. An empty list opens it.
  *  `policy` is the Content-Security-Policy of the page, and `page` its address. */
 export function problems(settings, policy, page = 'https://exograph.ai/early-access/') {
@@ -34,13 +51,7 @@ export function problems(settings, policy, page = 'https://exograph.ai/early-acc
   if (url && allowed.join() !== `connect-src ${url.origin}`) {
     wrong.push(`the policy in index.html does not say "connect-src ${url.origin}"`);
   }
-  if (!phrase(settings.operator)) wrong.push('operator does not name anyone');
-  if (!phrase(settings.deletionContact) || !/^[^\s@<>?&]+@[^\s@<>?&]+\.[^\s@<>?&]+$/.test(settings.deletionContact)) {
-    wrong.push('deletionContact is not an email address');
-  }
-  if (!Number.isInteger(settings.keepDays) || settings.keepDays < 1 || settings.keepDays > 365) {
-    wrong.push('keepDays is not a number of days from 1 to 365');
-  }
+  wrong.push(...unnamed(settings));
   if (!day(settings.deletionTested)) wrong.push('deletionTested is not a past day such as 2027-01-31');
   if (settings.priceToAskAbout !== null && !phrase(settings.priceToAskAbout)) {
     wrong.push('priceToAskAbout is neither null nor a short text');

@@ -11,7 +11,7 @@ const { chromium } = require('@playwright/test');
 const { default: AxeBuilder } = require('@axe-core/playwright');
 
 const phone = { width: 390, height: 844 };
-const closed = { ...committed, endpoint: null };
+const closed = { ...committed, endpoint: null, operator: null, deletionContact: null, keepDays: null };
 let browser;
 before(async () => { browser = await chromium.launch(); });
 after(() => browser.close());
@@ -19,9 +19,22 @@ after(() => browser.close());
 /** The page with these settings. At the end, it must have asked for its own files and the
  *  endpoint only, and have left nothing typed in an address, the console or storage. */
 async function visit(t, { settings, options = {}, policy, block, noisy = false } = {}) {
+  const opened = [];
+  let check = () => {};
+  // One hook, so that nothing stays open when a check fails.
+  t.after(async () => {
+    try {
+      await check();
+    } finally {
+      for (const each of opened.reverse()) await each.close();
+    }
+  });
   const endpoint = await startEndpoint();
+  opened.push(endpoint);
   const site = await startSite(settings ?? { ...example, endpoint: endpoint.endpoint }, policy);
+  opened.push(site);
   const context = await browser.newContext({ viewport: phone, reducedMotion: 'reduce', ...options });
+  opened.push(context);
   const page = await context.newPage();
   page.setDefaultTimeout(5_000);
   const [asked, printed] = [[], []];
@@ -31,12 +44,10 @@ async function visit(t, { settings, options = {}, policy, block, noisy = false }
   if (block) await context.route(block, route => route.abort());
   const address = `${site.origin}/early-access/`;
   await page.goto(address);
-  t.after(async () => {
-    const kept = await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie, history.length]);
+  check = async () => {
+    const kept = await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie]);
     const { cookies } = await context.storageState();
-    await context.close();
-    await Promise.all([endpoint.close(), site.close()]);
-    assert.deepEqual(kept.slice(0, 3).concat(cookies), [0, 0, '']);
+    assert.deepEqual(kept.concat(cookies), [0, 0, '']);
     for (const url of asked) {
       assert.ok(url.startsWith(site.origin) || url === endpoint.endpoint, url);
       assert.doesNotMatch(url, /[?#@]|%40/);
@@ -44,7 +55,7 @@ async function visit(t, { settings, options = {}, policy, block, noisy = false }
     // The browser itself reports a failed request, by its address. Those tests say so.
     if (!noisy) assert.deepEqual(printed, []);
     assert.doesNotMatch(printed.join('\n'), /@example|incident/);
-  });
+  };
   return { page, endpoint, site, address };
 }
 
@@ -62,8 +73,7 @@ async function answer(page, email = 'reader@example.test') {
 }
 
 async function isClosed(page, address) {
-  assert.ok(await page.getByText('This form isn’t open yet.').isVisible());
-  assert.ok(await page.getByText(/^Before it opens, this page will name/).isVisible());
+  assert.ok(await page.getByText('This form isn’t open.').isVisible());
   assert.ok(await page.locator('#terms').isHidden());
   const controls = page.locator('form').locator('input, textarea, button');
   assert.equal(await controls.count(), 8);
@@ -83,7 +93,17 @@ describe('the early-access page', { concurrency: 8 }, () => {
   test('without an endpoint the form is closed, says so and connects to nothing', async t => {
     const { page, endpoint, address } = await visit(t, { settings: closed, noisy: true });
     await isClosed(page, address);
+    assert.ok(await page.locator('#before').isVisible() && await page.locator('#sent').isHidden());
     assert.deepEqual(endpoint.seen, []);
+  });
+
+  test('a form that is closed again still says how long answers are kept and who deletes them', async t => {
+    const { page, address } = await visit(t, { settings: { ...example, endpoint: null }, noisy: true });
+    await isClosed(page, address);
+    assert.equal(await text(page.locator('#sent')), 'If you sent us your answers while it was open, Example Operator '
+      + 'keeps them for 90 days at most. To have them deleted sooner, write to privacy@example.test.');
+    assert.equal(await page.locator('#sent a').getAttribute('href'), 'mailto:privacy@example.test');
+    assert.ok(await page.locator('#before').isHidden());
   });
 
   test('half-made settings, a policy that does not fit and a missing script keep it closed', async t => {
@@ -92,12 +112,14 @@ describe('the early-access page', { concurrency: 8 }, () => {
       { settings: { ...real, deletionContact: null } },
       { settings: { ...real, deletionTested: null } },
       { settings: { ...real, apiKey: 'x' } },
+      { settings: { ...real, endpoint: 'interest' }, named: true },
       { policy: "'none'" },
       { block: '**/settings.js' },
       { block: '**/interest.js' },
     ]) {
       const { page, address } = await visit(t, { ...how, noisy: true });
       await isClosed(page, address);
+      if (how.named) assert.ok(await page.locator('#sent').isVisible());
     }
   });
 
@@ -107,7 +129,7 @@ describe('the early-access page', { concurrency: 8 }, () => {
     t.after(() => Promise.all([context.close(), site.close()]));
     const page = await context.newPage();
     await page.goto(`${site.origin}/early-access/`);
-    assert.ok(await page.getByText('This form isn’t open yet.').isVisible());
+    assert.ok(await page.getByText('This form isn’t open.').isVisible());
     assert.ok(await page.getByText(/will also need JavaScript/).isVisible());
     assert.ok(await page.getByLabel('Email address').isDisabled());
     assert.ok(await page.locator('#send').isDisabled());
@@ -177,8 +199,6 @@ describe('the early-access page', { concurrency: 8 }, () => {
   });
 
   test('without an amount to ask about, the page names none', async t => {
-    const endpoint = await startEndpoint();
-    t.after(() => endpoint.close());
     const { page } = await visit(t, { settings: { ...example, endpoint: 'https://interest.example.test/', priceToAskAbout: null } });
     assert.ok(await page.locator('#terms').isVisible());
     assert.match(await text(page.locator('#price')), /^There is no price\./);
@@ -225,6 +245,17 @@ describe('the early-access page', { concurrency: 8 }, () => {
     assert.equal(endpoint.saved.length, 1);
     const [first, second] = posts(endpoint);
     assert.deepEqual(second, first);
+  });
+
+  test('the promise to save once ends with a reload, and the page says so', async t => {
+    const { page, endpoint } = await visit(t, { noisy: true });
+    for (const tries of [1, 2]) {
+      await answer(page, 'lost@example.test');
+      await page.locator('#send').click();
+      await outcome(page, 'If you send them again now, without changing them or reloading this page, they are saved only once.');
+      assert.equal(endpoint.saved.length, tries);
+      await page.reload();
+    }
   });
 
   test('changed answers are a new request, and an address that is known already is not given away', async t => {
@@ -297,6 +328,7 @@ describe('the early-access page', { concurrency: 8 }, () => {
   // Every state a reader can meet, in both themes.
   const states = {
     closed: { settings: closed, reach: async () => {} },
+    'closed again': { settings: { ...example, endpoint: null }, reach: async () => {} },
     open: { reach: async () => {} },
     missing: { reach: press },
     received: {
@@ -306,14 +338,28 @@ describe('the early-access page', { concurrency: 8 }, () => {
         await outcome(page, 'We have your request.');
       },
     },
-    unclear: {
+    duplicate: {
       noisy: true,
       reach: async page => {
-        await answer(page, 'broken@example.test');
+        await answer(page, 'lost@example.test');
         await press(page);
         await outcome(page, 'We can’t tell whether your request arrived.');
+        await press(page);
+        await outcome(page, 'We already had this request');
       },
     },
+    ...Object.fromEntries(Object.entries({
+      broken: 'We can’t tell whether your request arrived.',
+      refused: 'This try wasn’t saved.',
+      unavailable: 'We can’t take requests right now.',
+    }).map(([fault, words]) => [fault, {
+      noisy: true,
+      reach: async page => {
+        await answer(page, `${fault}@example.test`);
+        await press(page);
+        await outcome(page, words);
+      },
+    }])),
     sending: {
       reach: async page => {
         await answer(page, 'silent@example.test');

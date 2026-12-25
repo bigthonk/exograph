@@ -59,8 +59,8 @@ For the test only, the endpoint has to accept the origin `http://127.0.0.1:8758`
 3. Ask for deletion through the published contact, from that mailbox, as a visitor would.
 4. Look in every place of step 1 again. Nothing may be left. For backups, write down the day
    they expire. It has to fall within the days the page promises.
-5. Let one request reach the end of its days, with the clock or the limit moved for the test, and
-   check that it goes without anyone's help.
+5. Send a new request. Let it reach the end of its days, with the clock or the limit moved for the test, and
+   check that every copy goes without anyone's help.
 6. Delete what is left of the test, and stop accepting the preview's origin.
 
 If a step fails, the form stays closed. Run the test again when the endpoint, the provider or the
@@ -82,7 +82,9 @@ path.
 
 To close the form, set `endpoint` to `null` and `connect-src` to `'none'`. Pages that visitors
 have open can still send, so make the endpoint answer `unavailable` as well. Closing deletes
-nothing: the days and the deletion contact still hold for what was sent.
+nothing. Leave `operator`, `deletionContact` and `keepDays` as they are until the last request has
+been deleted: the closed page then goes on telling people how long their answers are kept and
+where to ask for deletion.
 
 ## The endpoint
 
@@ -91,7 +93,7 @@ follow redirects. What the visitor left out is not in it.
 
 | Field | What it is |
 |---|---|
-| `id` | A random UUID. A second try with the same answers has the same one |
+| `id` | A random UUID. A second try with the same answers, without a reload, has the same one |
 | `email` | The visitor's address, at most 254 characters |
 | `workflow` | Optional, at most 1,000 characters |
 | `wouldPay` | Optional: `yes`, `maybe` or `no` |
@@ -108,8 +110,9 @@ It answers with JSON, `{"status": "<word>"}`. Only these pairs count:
 | `unavailable` | 429 or 503 | Too many requests, or closed. Not stored |
 
 On anything else, and after 15 seconds, the page says that it can't tell whether the request
-arrived, keeps the answers and offers to send them again. That is safe only if the endpoint
-recognises the `id`.
+arrived, keeps the answers and says that sending them again now saves them only once. That is true
+only if the endpoint recognises the `id`. After a reload the same answers get a new `id`, because
+the page stores nothing. They are then kept twice, under one address.
 
 The endpoint also has to
 

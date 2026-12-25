@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { problems } from './gate.js';
+import { problems, unnamed } from './gate.js';
 import { settings } from './settings.js';
 import { example } from './tests/mock.mjs';
 
@@ -28,6 +28,12 @@ test('complete settings open the form, with an amount to ask about or without', 
   assert.deepEqual(problems({ ...complete, deletionTested: day(0), keepDays: 1 }, policy), []);
 });
 
+test('an ordinary mailbox can be the deletion contact', () => {
+  for (const deletionContact of ['privacy@example.test', 'First.Last+exograph@mail.my-example.co.uk', 'a_b@example.test']) {
+    assert.deepEqual(unnamed({ ...complete, deletionContact }), []);
+  }
+});
+
 test('without an endpoint the form is closed, whatever else is set', () => {
   assert.equal(problems({ ...complete, endpoint: null }, policy).length, 1);
 });
@@ -39,7 +45,8 @@ const bad = {
     'mailto:a@example.test', 'javascript:alert(1)'],
   operator: [null, undefined, '', '  ', ' Someone', 'x'.repeat(81), 3],
   deletionContact: [null, undefined, '', 'someone', 'https://github.com/bigthonk/exograph/issues', 'a@b',
-    'a@example.test?subject=x', 'a b@example.test'],
+    'a@example.test?subject=x', 'a b@example.test', 'mailto:a@example.test', 'a@example..test', 'a..b@example.test',
+    'a@example.test,b@example.test', 'a@-example.test'],
   keepDays: [null, undefined, 0, -1, 1.5, 366, '90', NaN, Infinity],
   deletionTested: [null, undefined, '', 'yes', true, '2026-2-1', '2026-02-30', '2026-13-01', day(2)],
   priceToAskAbout: [undefined, '', ' ', 10, {}, 'x'.repeat(81)],

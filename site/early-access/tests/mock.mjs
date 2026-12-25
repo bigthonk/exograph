@@ -40,6 +40,8 @@ export const faults = {
   page: (_, raw) => raw.writeHead(200, { 'Content-Type': 'text/html' }).end('<h1>Welcome</h1>'),
   liar: reply => reply(500, 'received'),
   odd: reply => reply(200, 'toString'),
+  list: reply => reply(200, ['received']),
+  none: (_, raw) => raw.writeHead(200, { 'Content-Type': 'application/json' }).end('null'),
   moved: (_, raw) => raw.writeHead(307, { Location: '/elsewhere' }).end(),
   silent: () => {},
 };
@@ -81,7 +83,7 @@ const types = {
 /** Serves site/ with these settings, and with a policy that lets the page reach their endpoint.
  *  `policy` stands in for the connect-src that would allow it. */
 export async function startSite(settings, policy, port) {
-  const connect = policy ?? (settings.endpoint ? new URL(settings.endpoint).origin : "'none'");
+  const connect = policy ?? (URL.canParse(settings.endpoint) ? new URL(settings.endpoint).origin : "'none'");
   return listen(async (request, reply) => {
     let path = normalize(decodeURIComponent(new URL(request.url, 'http://site').pathname));
     if (path.endsWith('/')) path += 'index.html';
