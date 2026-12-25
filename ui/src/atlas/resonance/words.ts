@@ -16,7 +16,7 @@ import {
 /** The one line a mark is named by. */
 export function headline({ status, origins, reinforced, loaded }: Resonance): string {
   if (status === 'unread') return 'Support not loaded';
-  if (status === 'not-current') return 'No longer current';
+  if (status === 'not-current') return 'Not current';
   const n = origins.length;
   const found = reinforced
     ? `Reinforced by ${n} separate origins`
@@ -26,11 +26,8 @@ export function headline({ status, origins, reinforced, loaded }: Resonance): st
   return loaded ? found : `${found} so far`;
 }
 
-/** What a screen reader hears when the ink plays: only what came, so it is said once. */
-export function announcement(origins: readonly Origin[]): string {
-  const names = origins.flatMap(({ places }) => places.slice(0, 1).map(placeName));
-  return names.length > 0 ? `New separate evidence for this claim: ${names.join(', ')}.` : '';
-}
+/** What a screen reader hears when the ink plays. It names no source: one may be unshared later. */
+export const NEWS = 'New separate evidence reinforces this claim.';
 
 /** Why the claim counts as reinforced, or does not. */
 export function reason(resonance: Resonance): string {
@@ -85,7 +82,7 @@ export const GROUPS: ReadonlyArray<{ state: ReactionState; title: string; note: 
 ];
 
 const GAPS: Record<GapReason, string> = {
-  unread: 'A cited note is not loaded here.',
+  unread: 'A note on the way is not loaded here.',
   unlinked: 'Not every citation is loaded here.',
   // Not which one: the name may be of something kept from this reader.
   unresolved: 'Cites something that cannot be opened here: it is missing, or not shared with you.',

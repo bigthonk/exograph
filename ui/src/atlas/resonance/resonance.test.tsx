@@ -12,6 +12,7 @@ import { Resonance } from './Resonance';
 import { ResonanceExplanation } from './ResonanceExplanation';
 import { ResonanceMark } from './ResonanceMark';
 import { INK_MS } from './useArrival';
+import { NEWS } from './words';
 
 const of = (memory: Memory, more: Partial<ResonanceInput> = {}, hidden: string[] = []) =>
   classify({ claim: CLAIM, ...answers(memory, hidden), ...more });
@@ -50,7 +51,7 @@ describe('the ink', () => {
     expect([ink(), rings(), said()]).toEqual([0, '0', '']);
     rerender(page(<Resonance resonance={of(REINFORCED)} />));
     expect([ink(), rings()]).toEqual([3, '2']);
-    expect(said()).toBe('New separate evidence for this claim: night-visit.');
+    expect(said()).toBe(NEWS);
     pass(INK_MS);
     expect([ink(), rings()]).toEqual([0, '2']);
     // The same answer again, as a new object, is no news.
@@ -82,7 +83,7 @@ describe('the ink', () => {
     rerender(page(<Resonance resonance={of(COPIED, { partial: true })} />));
     rerender(page(<Resonance resonance={of(REINFORCED, { asOf: '2026-11-03' })} />));
     rerender(page(<Resonance resonance={of(third)} />));
-    expect(said()).toBe('New separate evidence for this claim: new.');
+    expect(said()).toBe(NEWS);
     expect([ink(), rings()]).toEqual([3, '3']);
   });
 
@@ -112,7 +113,7 @@ describe('the ink', () => {
     rerender(page(<Resonance resonance={of(REINFORCED)} />));
     expect(ink()).toBe(3);
     expect(document.querySelectorAll('[data-fresh]')).toHaveLength(1);
-    expect(said()).toBe('New separate evidence for this claim: night-visit.');
+    expect(said()).toBe(NEWS);
     // It plays to its own end, not to that of the one before.
     pass(INK_MS - 1);
     expect(ink()).toBe(3);
@@ -122,7 +123,7 @@ describe('the ink', () => {
 
   it('forgets what came once it is not shared, not true or not of the day shown', () => {
     const { rerender } = render(page(<Resonance resonance={of(COPIED)} />));
-    const came = 'New separate evidence for this claim: night-visit.';
+    const came = NEWS;
     for (const after of [
       of(REINFORCED, {}, ['sources/night-visit.md']),
       of(COPIED),
@@ -133,6 +134,7 @@ describe('the ink', () => {
       pass(INK_MS);
       expect(said()).toBe(came);
       rerender(page(<Resonance resonance={after} />));
+      expect(said()).toBe('');
       expect(document.body.innerHTML).not.toContain('night-visit');
       rerender(page(<Resonance resonance={of(COPIED)} />));
     }
@@ -143,13 +145,33 @@ describe('the ink', () => {
     expect([ink(), said()]).toEqual([0, '']);
   });
 
-  it('names an origin once when it goes and comes while the ink moves', () => {
+  it('says each arrival anew, and plays on when a copy of what came joins it', () => {
+    const { rerender } = render(page(<Resonance resonance={of(COPIED)} />));
+    rerender(page(<Resonance resonance={of(REINFORCED)} />));
+    const first = screen.getByText(NEWS);
+    // The same text under an earlier name: the origin gets another key.
+    const joined = {
+      ...REINFORCED,
+      'sources/a-copy.md': 'Priya stood by the pump at 4 °C',
+      'copy.md': [{ ...VISIT, id: 'c0b100000001', src: ['sources/a-copy.md'] }],
+    };
+    rerender(page(<Resonance resonance={of(joined)} />));
+    expect([ink(), rings()]).toEqual([3, '2']);
+    expect(document.querySelectorAll('[data-fresh]')).toHaveLength(1);
+    expect(screen.getByText(NEWS)).toBe(first);
+    pass(INK_MS);
+    const third = burst({ ...joined, 'sources/new.md': 'new' }, 'sources/new.md', 1);
+    rerender(page(<Resonance resonance={of(third)} />));
+    expect(screen.getByText(NEWS)).not.toBe(first);
+  });
+
+  it('is told once when an origin goes and comes while the ink moves', () => {
     const third = burst({ ...REINFORCED, 'sources/new.md': 'new' }, 'sources/new.md', 1);
     const { rerender } = render(page(<Resonance resonance={of(REINFORCED)} />));
     for (const memory of [third, REINFORCED, third]) {
       rerender(page(<Resonance resonance={of(memory)} />));
     }
-    expect(said()).toBe('New separate evidence for this claim: new.');
+    expect(said()).toBe(NEWS);
     expect(document.querySelectorAll('[data-fresh]')).toHaveLength(1);
   });
 
@@ -189,6 +211,12 @@ describe('the mark', () => {
 });
 
 describe('the explanation', () => {
+  it('names no writer for a line that has none', () => {
+    const memory = { ...REINFORCED, 'visit.md': [{ ...VISIT, by: 'agent:unknown' }] };
+    render(page(<ResonanceExplanation resonance={of(memory)} />));
+    expect(document.body).not.toHaveTextContent('by unknown');
+  });
+
   it('opens and closes from the keyboard, and its links open the lines', async () => {
     const user = userEvent.setup();
     render(page(<Resonance resonance={of(REINFORCED)} />));
@@ -295,7 +323,7 @@ describe('the explanation', () => {
       /^\/inspect\?anchor=code/,
     );
     rerender(page(<ResonanceExplanation resonance={of(REINFORCED, { asOf: '2026-11-01' })} />));
-    expect(screen.getByRole('region', { name: 'No longer current' })).toHaveTextContent(
+    expect(screen.getByRole('region', { name: 'Not current' })).toHaveTextContent(
       'Not current yet. It starts on 2026-11-02.',
     );
   });

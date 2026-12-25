@@ -6,7 +6,7 @@ import type { Resonance as Classified } from './classify';
 import { ResonanceExplanation } from './ResonanceExplanation';
 import { ResonanceMark } from './ResonanceMark';
 import { useArrival } from './useArrival';
-import { announcement, headline } from './words';
+import { headline, NEWS } from './words';
 
 export function Resonance({
   resonance,
@@ -38,7 +38,7 @@ export function Resonance({
       </button>
       {/* Always in the page, so that what comes into it is announced. */}
       <p role="status" className="sr-only">
-        {announcement(arrival.origins)}
+        {arrival.origins.length > 0 ? <span key={arrival.id}>{NEWS}</span> : null}
       </p>
       {open ? <ResonanceExplanation id={id} resonance={resonance} /> : null}
     </div>

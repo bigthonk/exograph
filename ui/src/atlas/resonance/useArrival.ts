@@ -10,13 +10,27 @@ export const INK_MS = RING.ms + RING.gap * (RING.count - 1);
 export interface Arrival {
   /** Counts the times the ink was set off; 0 before the first. A key that restarts it. */
   id: number;
-  /** The origins that set it off last, as long as they reinforce the claim now. */
+  /** The origins that set it off last, as the classification shown now has them. */
   origins: readonly Origin[];
   /** Within `INK_MS` of that. */
   playing: boolean;
 }
 
-const NONE: Arrival = { id: 0, origins: [], playing: false };
+/** What came last, by the ids of its origins: what they are called is asked of the present. */
+interface Came {
+  id: number;
+  ids: ReadonlySet<string>;
+  playing: boolean;
+}
+
+const NONE: Came = { id: 0, ids: new Set(), playing: false };
+
+/** What came and still reinforces the claim. A past day has no news. */
+function present({ ids }: Came, { reinforced, asOf, origins }: Resonance): readonly Origin[] {
+  return reinforced && asOf === undefined
+    ? origins.filter((origin) => origin.ids.some((id) => ids.has(id)))
+    : [];
+}
 
 /**
  * When a claim is newly reinforced. The first classification loaded is what later ones are
@@ -27,51 +41,37 @@ export function useArrival(resonance: Resonance, before?: Resonance): Arrival {
   const [state, setState] = useState<{
     given: Resonance | undefined;
     base: Resonance | undefined;
-    arrival: Arrival;
-  }>({ given: undefined, base: before && isNews(before) ? before : undefined, arrival: NONE });
+    came: Came;
+  }>({ given: undefined, base: before && isNews(before) ? before : undefined, came: NONE });
 
-  let { arrival } = state;
+  let { came } = state;
   if (state.given !== resonance) {
     let { base } = state;
-    // A past day shows no news. What was taken back, or is no longer shared, is forgotten.
-    const shown = new Set(
-      resonance.reinforced && resonance.asOf === undefined
-        ? resonance.origins.map(({ key }) => key)
-        : [],
-    );
-    const origins = arrival.origins.filter(({ key }) => shown.has(key));
-    arrival = { ...arrival, origins, playing: arrival.playing && origins.length > 0 };
-    if (base && lineKey(base.claim) !== lineKey(resonance.claim)) {
-      base = undefined;
-      arrival = NONE;
-    }
+    if (base && lineKey(base.claim) !== lineKey(resonance.claim)) base = undefined;
+    // What was taken back, or is no longer shared, is forgotten.
+    if (!base || present(came, resonance).length === 0) came = { ...NONE, id: came.id };
     if (isNews(resonance)) {
-      const fresh = base ? arrivals(base, resonance) : [];
+      const fresh = base ? arrivals(base, resonance).flatMap(({ ids }) => ids) : [];
       if (fresh.length > 0) {
-        arrival = arrival.playing
-          ? {
-              ...arrival,
-              origins: [...arrival.origins, ...fresh],
-            }
-          : { id: arrival.id + 1, origins: fresh, playing: true };
+        came = came.playing
+          ? { ...came, ids: new Set([...came.ids, ...fresh]) }
+          : { id: came.id + 1, ids: new Set(fresh), playing: true };
       }
       base = resonance;
     }
-    setState({ given: resonance, base, arrival });
+    setState({ given: resonance, base, came });
   }
 
-  const { id, playing } = arrival;
+  const { id, playing } = came;
   useEffect(() => {
     if (!playing) return;
     const timer = window.setTimeout(() => {
-      setState((s) =>
-        s.arrival.id === id ? { ...s, arrival: { ...s.arrival, playing: false } } : s,
-      );
+      setState((s) => (s.came.id === id ? { ...s, came: { ...s.came, playing: false } } : s));
     }, INK_MS);
     return () => {
       window.clearTimeout(timer);
     };
   }, [id, playing]);
 
-  return arrival;
+  return { id, playing, origins: present(came, resonance) };
 }

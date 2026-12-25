@@ -15,6 +15,7 @@ import {
   inspectLineHref,
   LINK,
 } from '../../provenance';
+import { isNamed } from '../../provenance/plain';
 import { lineKey, type LineId, type OriginPlace, type Reaction, type Resonance } from './classify';
 import {
   gapTexts,
@@ -61,13 +62,15 @@ function Capped({ items, what }: { items: readonly ReactElement[]; what: string 
 }
 
 function LineLink({ resonance, at }: { resonance: Resonance; at: LineId }) {
-  const author = resonance.lines.get(lineKey(at))?.line.author.actor;
+  const author = resonance.lines.get(lineKey(at))?.line.author;
   return (
     <>
       <Link to={inspectLineHref(at, resonance.asOf)} className={LINK}>
         {lineName(resonance, at)}
       </Link>
-      {author ? <span className="text-fg-muted"> by {identityName(author)}</span> : null}
+      {author && isNamed(author) ? (
+        <span className="text-fg-muted"> by {identityName(author.actor)}</span>
+      ) : null}
     </>
   );
 }
