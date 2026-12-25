@@ -78,13 +78,8 @@ it; and a linked settings file does become a plain file, as the recipe says.
 `v0.1.0-dev.cb3afc6018bc` (program `sha256:16685de6…`, from release run 51815718677). All nine
 planted faults were caught. On `v0.1.0-dev.57d5d5685eea` Chromium showed the correction, the
 replaced line, the link and the map. `v0.1.0-dev.d4fd6344209d` fails: it never gets over a sync
-that was killed while it wrote the refs (#822).
-
-2026-12-25, `v0.1.0-dev.d4fd6344209d` (from release run 51800171041): **fail, now and then, by a
-fault of the program** ([#822](https://github.com/bigthonk/exograph/issues/822)). A sync that is
-killed while it writes the mirror's refs leaves `packed-refs.lock`, and the repository is never
-indexed again. `stopped_writes` hits that moment by chance, on macOS Intel in about half of all
-runs, so one run that passes does not show that a build is free of it.
+that was killed while it wrote the refs (#822). Before the drill aimed at that moment, it hit it
+by chance in about half of its runs on macOS Intel.
 
 ## Limits
 
