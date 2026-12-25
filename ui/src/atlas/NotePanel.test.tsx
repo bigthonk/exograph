@@ -56,3 +56,29 @@ it('starts another note at its top, and leaves the same note where it was scroll
   expect(screen.getByRole('complementary', { name: 'Second' })).toBe(box);
   expect(at()).toEqual([0, 0]);
 });
+
+it('says what the note says before it counts anything', () => {
+  const note = placed('a.md', 'First');
+  render(
+    <NotePanel
+      note={note}
+      lineFocused={false}
+      asOf={null}
+      canWrite
+      relations={[{ text: 'depends_on b.md', target: placed('b.md', 'Second') }]}
+      lineMarks={null}
+      drift={[]}
+      neighbourhood={false}
+      onOpen={none}
+      onNeighbourhood={none}
+      onNewObservation={none}
+      onSelect={none}
+      onClose={none}
+    >
+      <p>What the note says</p>
+    </NotePanel>,
+  );
+  const says = screen.getByText('What the note says');
+  for (const later of [screen.getByText('Lines'), screen.getByText('Relations')])
+    expect(says.compareDocumentPosition(later)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});

@@ -1,6 +1,6 @@
-// The selected note, beside the map (design spec 13.2): what it holds, who wrote it,
-// what it relates to, and the ways on: the Inspector, neighbourhood focus, and a new
-// observation, which is off while the map shows a past date.
+// The selected note, beside the map (design spec 13.2): what it says, then what it holds,
+// who wrote it, what it relates to, and the ways on: the Inspector, neighbourhood focus,
+// and a new observation, which is off while the map shows a past date.
 
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
@@ -36,7 +36,7 @@ export interface NotePanelProps {
   onNewObservation: () => void;
   onSelect: (key: string) => void;
   onClose: () => void;
-  /** The note's lines and links (NoteLines.tsx), after its relations. */
+  /** The note's lines and links (NoteLines.tsx), before anything that counts them. */
   children?: ReactNode;
 }
 
@@ -125,6 +125,7 @@ export function NotePanel(props: NotePanelProps) {
         ref={details}
         className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 [@container(max-height:24rem)]:flex-none [@container(max-height:24rem)]:overflow-visible"
       >
+        {props.children}
         <dl className={props.lineFocused ? 'hidden' : 'flex flex-col gap-4'}>
           <Row label={asOf === null ? 'Lines' : `Lines valid on ${asOf}`}>
             <span className="tabular-nums">
@@ -248,7 +249,6 @@ export function NotePanel(props: NotePanelProps) {
             </ul>
           </section>
         ) : null}
-        {props.children}
         {!props.lineFocused && props.lineMarks && props.lineMarks.length > 0 ? (
           <section
             aria-labelledby="atlas-legend"

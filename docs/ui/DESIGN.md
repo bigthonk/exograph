@@ -729,6 +729,15 @@ own. The map then has no use for islands:
 
 With two or more vaults that hold notes the map is one of islands, as above.
 
+**The panel of the selected note** (issue 827) says first what the note says.
+Its lines come before its counts, relations and marks, each with its words
+above its chips. The lines that hold come first, then those that start on a
+later day, then those replaced or ended, in the order of the file within
+each. A line whose replacement starts on a later day holds until then, and the
+order moves on at midnight. So the current sentence of a short note is in
+sight with nothing scrolled, on a laptop and on a phone. The Inspector keeps
+the order of the file.
+
 **Sources (N)**, a button above the map, opens a panel of the vault's
 sources, most cited first, each with the count of notes that cite it.
 Choosing one lists those notes and lights them on the map, joined to the
@@ -1937,8 +1946,12 @@ Searched:
 | Atlas  |  team/platform                       | Refund window     |
 |        |   DECISIONS                          | team/platform     |
 |        |    (o) Refund window  " <>           |                   |
-|        |     | depends_on                     | [decision] stated |
-|        |    (o) Payments Platform             | human  ada        |
+|        |     | depends_on                     | The refund window |
+|        |    (o) Payments Platform             | is 45 days        |
+|        |                                      | [decision] stated |
+|        |                                      | human  ada        |
+|        |                                      |                   |
+|        |                                      | LINES 2           |
 |        |                                      |                   |
 |        |                                      | [Correct]         |
 +--------+--------------------------------------+-------------------+

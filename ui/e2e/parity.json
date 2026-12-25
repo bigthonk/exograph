@@ -434,6 +434,11 @@
       "areas": ["accessibility"]
     },
     {
+      "file": "note-panel.e2e.ts",
+      "title": "the panel of a note on the Atlas › its current sentence is in sight in windows of many sizes, with nothing scrolled",
+      "areas": ["graph"]
+    },
+    {
       "file": "open-page.e2e.ts",
       "title": "a page left open while an assistant writes › Atlas marks a newly indexed note after an assistant write",
       "areas": ["live activity", "graph"]
