@@ -453,6 +453,122 @@ fn packed_refs_are_written_as_git_writes_them() {
     );
 }
 
+/// A `packed-refs.lock` that a killed process left goes, however far that process came:
+/// one that had only made the file, an exograph that had written the refs into it, a git
+/// with its `packed-refs.new`. One that a git writes under is waited for.
+#[test]
+fn a_lock_goes_when_nothing_writes_under_it() {
+    use std::time::{Duration, Instant};
+    let tmp = TempDir::new("lock");
+    let repo = tmp.0.join("m.git");
+    init_bare(&repo).unwrap();
+    let lock = repo.join("packed-refs.lock");
+    let new = repo.join("packed-refs.new");
+    let short = LockWait {
+        quiet: Duration::from_millis(100),
+        most: Duration::from_secs(60),
+    };
+    // Nothing there: no wait.
+    let start = Instant::now();
+    clear_refs_lock(&repo, &LockWait::DEFAULT, Some(&|| true)).unwrap();
+    assert!(start.elapsed() < LockWait::DEFAULT.quiet);
+    for (text, under) in [
+        ("", None),
+        ("# pack-refs with:", None),
+        ("", Some("# pack")),
+    ] {
+        std::fs::write(&lock, text).unwrap();
+        if let Some(under) = under {
+            std::fs::write(&new, under).unwrap();
+        }
+        assert!(write_refs(&repo, &[], None).is_err());
+        let start = Instant::now();
+        clear_refs_lock(&repo, &short, None).unwrap();
+        assert!(start.elapsed() >= short.quiet);
+        assert!(!lock.exists() && !new.exists(), "{text:?} {under:?}");
+        write_refs(&repo, &[], None).unwrap();
+    }
+    // A server that closes does not wait, and a wait has an end. Both leave the files.
+    std::fs::write(&lock, "").unwrap();
+    std::fs::write(&new, "x").unwrap();
+    let start = Instant::now();
+    let stopped = clear_refs_lock(&repo, &LockWait::DEFAULT, Some(&|| true)).unwrap_err();
+    assert_eq!(stopped.to_string(), "server is stopping");
+    assert!(start.elapsed() < LockWait::DEFAULT.quiet);
+    let over = LockWait {
+        quiet: Duration::from_secs(60),
+        most: Duration::from_millis(100),
+    };
+    let busy = clear_refs_lock(&repo, &over, None).unwrap_err().to_string();
+    assert!(busy.contains("another git has been writing"), "{busy}");
+    assert!(busy.contains("packed-refs.lock"), "{busy}");
+    assert!(lock.exists() && new.exists());
+    // A git that takes twice the quiet time to write its file, a little at a time.
+    let quiet = Duration::from_secs(2);
+    let most = Duration::from_secs(60);
+    let dir = repo.clone();
+    let git = std::thread::spawn(move || {
+        let start = Instant::now();
+        let mut text = String::new();
+        while start.elapsed() < Duration::from_secs(4) {
+            text.push('x');
+            std::fs::write(dir.join("packed-refs.new"), &text).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let held = dir.join("packed-refs.lock").exists();
+        std::fs::rename(dir.join("packed-refs.new"), dir.join("packed-refs")).unwrap();
+        std::fs::remove_file(dir.join("packed-refs.lock")).unwrap();
+        (held, text)
+    });
+    clear_refs_lock(&repo, &LockWait { quiet, most }, None).unwrap();
+    let packed = std::fs::read_to_string(repo.join("packed-refs")).unwrap();
+    let (held, text) = git.join().unwrap();
+    assert!(held);
+    assert_eq!(packed, text);
+}
+
+/// The temporary files of a killed sync go, and what git or a person put there stays.
+#[test]
+fn temporary_files_of_a_killed_sync_go() {
+    let tmp = TempDir::new("temporary");
+    let repo = tmp.0.join("m.git");
+    init_bare(&repo).unwrap();
+    let pack = format!("pack-{}", "a".repeat(40));
+    let left = [
+        "tmp_HEAD_12_0".to_string(),
+        "tmp_config_9_100".to_string(),
+        format!("objects/pack/tmp_{pack}.pack_12_0"),
+        format!("objects/pack/tmp_{pack}.idx_12_3"),
+    ];
+    let stay = [
+        "tmp_HEAD_12_".to_string(),
+        "tmp_HEAD__0".to_string(),
+        "tmp_HEAD_0".to_string(),
+        "tmp_HEAD_a_0".to_string(),
+        "tmp_HEAD_12_0x".to_string(),
+        "tmp_packed-refs_12_0".to_string(),
+        "xtmp_HEAD_12_0".to_string(),
+        "HEAD_12_0".to_string(),
+        "objects/pack/tmp_pack_12_0".to_string(),
+        "objects/pack/tmp_pack_a1b2c3".to_string(),
+        "objects/pack/tmp_idx_123456".to_string(),
+        format!("objects/pack/tmp_{pack}.rev_12_0"),
+        format!("objects/pack/{pack}.pack"),
+        "refs/heads/tmp_HEAD_12_0".to_string(),
+    ];
+    for name in left.iter().chain(&stay) {
+        std::fs::write(repo.join(name), "x").unwrap();
+    }
+    remove_write_leftovers(&repo);
+    for name in &left {
+        assert!(!repo.join(name).exists(), "{name}");
+    }
+    for name in &stay {
+        assert!(repo.join(name).exists(), "{name}");
+    }
+    assert!(repo.join("HEAD").exists() && repo.join("config").exists());
+}
+
 #[test]
 fn foreign_entries_and_clone_leftovers() {
     let tmp = TempDir::new("layout");

@@ -29,7 +29,7 @@ python3 eval/launch_upgrade/run_test.py --name <name> \
 ```
 
 The first takes a second and needs no archive. The second is the drill. It prints its report as
-JSON and ends with 1 if anything is wrong. The third plants eight faults in the candidate, and
+JSON and ends with 1 if anything is wrong. The third plants nine faults in the candidate, and
 each must fail the drill for its own reason. The last two take about 25 seconds each on an idle
 computer, and minutes on a busy one. `TMPDIR` on a memory disk makes them faster.
 
@@ -55,7 +55,7 @@ an index, and settings the person changed in three of the four clients.
 | Clients | Each starts by its own entry and acts as itself. The lines they write are there once. A client of 0.1.0 that was left open does no harm |
 | Web UI | The same answers, and the map has the notes and links |
 | `init` | Again, for one client, over the person's own entries, over a file with comments, and after an `init` that was killed: no entry changes |
-| Interrupted | The installer; the first index, killed at 12 points; 12 writes, killed around their answer; a repository that cannot be read for a while. The next start mends it, with no line lost or doubled |
+| Interrupted | The installer; the first index, killed at 12 points; 12 writes, killed around their answer; `sync` and a client, each killed while it writes the refs of its copy of the repository; a repository that cannot be read for a while. The next start mends it, with no line lost or doubled |
 | Back (steps 4 and 5) | 0.1.0 reads what the candidate wrote. The backup gives the first day's answers, and the later lines are in the folder set aside |
 | The recipe itself | Steps typed twice, too early, offline or with a wrong name stop, say why and change nothing. All five work on a memory behind a link |
 

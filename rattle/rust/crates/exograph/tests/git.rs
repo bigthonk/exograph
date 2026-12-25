@@ -918,3 +918,35 @@ fi
     fs::write(f.0.join("ssh"), SSH).unwrap();
     assert!(f.sync(true).contains(&tip));
 }
+
+/// What a sync leaves when it is killed while it writes a mirror's refs: every later one
+/// failed on it, in `exograph sync` and in each client's server (#822).
+#[test]
+fn a_sync_gets_over_the_lock_that_a_killed_one_left() {
+    let f = Fixture::new("killed");
+    f.configure("../work");
+    f.sync(true);
+    let lock = f.mirror().join("packed-refs.lock");
+    let part = f.mirror().join("objects/pack/tmp_pack-0.pack_1_0");
+    fs::write(&part, "half a pack").unwrap();
+    fs::write(&lock, "").unwrap();
+    let next = f.commit("two");
+    let report = f.sync(true);
+    assert!(report.contains(&next), "{report}");
+    assert!(!lock.exists() && !part.exists());
+
+    // A server that is closed while it looks at the lock does not stay for it, and does
+    // not record a failure.
+    fs::write(&lock, "# pack-refs with: peeled").unwrap();
+    f.commit("three");
+    let mut server = Server(f.exograph("serve").stdin(Stdio::piped()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(2));
+    drop(server.0.stdin.take());
+    assert!(server.0.wait().unwrap().success());
+    let state = remote::read(&f.0.join("root"), "test/repo");
+    assert!(state.error.is_none(), "{state:?}");
+    assert!(lock.exists());
+
+    f.poll();
+    assert!(!lock.exists());
+}

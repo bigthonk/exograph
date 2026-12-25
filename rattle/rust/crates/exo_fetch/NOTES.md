@@ -29,6 +29,35 @@ on each attempt. If a ref moves between listing and transfer, a server that no
 longer serves the listed id can refuse it. The next sync lists refs again.
 The indexer applies its usual retry delay.
 
+## After a sync that was killed (issue #822)
+
+Both ways of fetching first clear what a killed process left in the mirror
+(`src/leftovers.rs`). The caller holds the root's sync lease, so no other exograph is
+writing there. A git can be: 0.1.0 runs `git fetch --prune` in the same mirrors, under a
+lease of its own.
+
+- `packed-refs.lock`: `write_refs` makes it in every sync, and fails while it is there. A
+  file that was left says nothing about who made it, and git keeps its own lock empty while
+  it writes `packed-refs.new`. So a sync that finds the lock watches both files. When
+  neither changes for 10 seconds, it removes them. While they change it waits, up to 60
+  seconds, and then fails as before. A server that is asked to stop does not wait.
+- `tmp_<file>_<process id>_<try>`: what `write_new` renames into place, for `HEAD`,
+  `config`, a pack and its index. They never stopped a sync, but nothing removed them, a
+  pack can be 2 GiB, and 101 of one process id would be the last (in a container every
+  process can have the same id). They are removed at once.
+
+Checked, and needing nothing: `<name>.cloning-<pid>` and `incoming-<pid>-<n>` are removed
+by the next clone and the next transfer; a pack whose index is missing is not read, and is
+written again under the same name when the same pack comes again; an old `HEAD` or loose
+refs beside a new `packed-refs` are put right by the next sync, which always writes all
+three. A `.lock` of another file (`HEAD.lock`, `refs/**.lock`), which only git makes, stops
+no sync here.
+
+Limits: a git that is stopped, or whose disk stalls, for over 10 seconds while it holds the
+lock is taken for dead. It then ends with an error or puts its own refs in place, and the
+next sync writes the remote's again. A pack without an index that never comes again stays:
+removing it could take the pack of a git that is about to write the index.
+
 ## In-process implementation
 
 - `ensure(path, url, connector, tracked, options)`: nothing if `<path>/HEAD` exists;
@@ -77,7 +106,7 @@ The indexer applies its usual retry delay.
   `refs` (the reference's `find_link`, plus `objects/pack`); refs nested no deeper than
   the 64 directories `exo_git` reads; and the directories it writes must be
   directories.
-- 6 Rattle tests (`cargo test -p exo_fetch --lib`):
+- 8 Rattle tests (`cargo test -p exo_fetch --lib`):
   - A clone and then a fetch recorded against `git http-backend` behind exo_smart's
     `gen/server.py` (`gen/record.sh`, git 2.43.0): replayed into a mirror, the refs
     equal git's after `clone --bare` and `fetch --prune` (a moved branch, a deleted
@@ -87,7 +116,10 @@ The indexer applies its usual retry delay.
     an unborn or detached HEAD); `packed-refs` text and writing; foreign entries and
     clone leftovers; a `HEAD` git would not take, links, an alternates file and refs
     nested too deep.
-- 8 cargo-only tests (`tests/git.rs`, skipped without git): a connector that runs
+  - A `packed-refs.lock` that nothing writes under goes, empty or not, and one under which
+    a file grows for longer than the quiet time is waited for; the end of the wait and a
+    stop leave it; which temporary names go and which stay.
+- 9 cargo-only tests (`tests/git.rs`, skipped without git): a connector that runs
   `git http-backend` as CGI for each request. A clone equals `git clone --bare` (refs
   and the peeled ids git reads from `packed-refs`) and passes `git fsck --strict`; a
   fetch follows new, moved and deleted refs with one new pack; a mirror git cloned
@@ -97,7 +129,8 @@ The indexer applies its usual retry delay.
   `git clone` does; with `merge_packs_at` 4, eight fetches keep the mirror at 4 packs
   or fewer, merging a pack git wrote that repeats objects, and `git fsck --strict`
   passes after each; a remote whose HEAD is detached at a commit no ref reaches clones
-  with that HEAD and object, as `git clone --bare` gives them.
+  with that HEAD and object, as `git clone --bare` gives them; a fetch waits for a real git
+  that holds the lock, and gets over one that was killed while it held it.
 
 ## Not done
 
