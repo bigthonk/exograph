@@ -1,10 +1,10 @@
-//! The compatibility suite: what the original Rust implementation did, recorded in
-//! `fixtures/compat/` at the repository's root, against what a binary does now. The
-//! original is not needed. `fixtures/compat/README.md` describes the fixtures, and this
-//! crate's program records them. The tests that play them are `tests/reference.rs` of
-//! `exo_cli` and `exograph`.
-//!
-//! Only cargo builds this crate, as it does every integration test: it starts programs.
+// The compatibility suite: what the original Rust implementation did, recorded in
+// `fixtures/compat/` at the repository's root, against what a binary does now. The
+// original is not needed. `fixtures/compat/README.md` describes the fixtures, and this
+// crate's program records them. The tests that play them are `tests/reference.rs` of
+// `exo_cli` and `exograph`.
+//
+// Only cargo builds this crate, as it does every integration test: it starts programs.
 
 mod normal;
 pub mod play;
@@ -20,7 +20,14 @@ use version::Change;
 
 /// Where the fixtures are.
 pub fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/compat")
+    // This file builds both in compat/ and as a test module of crates/{exo_cli,exograph}.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = if dir.ends_with("compat") {
+        "../../.."
+    } else {
+        "../../../.."
+    };
+    dir.join(root).join("fixtures/compat")
 }
 
 /// Reads a JSON file of the suite. One that is missing is a failure, never a skip.

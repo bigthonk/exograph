@@ -31,9 +31,5 @@ exo_mcp.workspace = true
 exo_vault.workspace = true
 exo_write.workspace = true
 
-# For tests/reference.rs alone, which only cargo builds.
-[dev-dependencies]
-exo_compat = { path = "../../compat" }
-
 [lints]
 workspace = true

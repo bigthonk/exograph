@@ -412,8 +412,8 @@ fn author_id(author: &Value, version: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{Program, judge, load, manifest, play::Seen, rewrite, validate};
     use super::*;
-    use crate::{Program, judge, load, manifest, play::Seen, rewrite};
 
     const RAISED: [&str; 2] = ["0.2.0-rc.1", "0.2.0"];
 
@@ -567,7 +567,7 @@ mod tests {
         let fixture = json(&format!(
             r#"{{"scenarios":[{{"name":"a","steps":[{{"ui":[],"requests":[{{"path":"/api/note_append","expect":{{"json":{{"author":{author}}}}}}}]}},{step}]}}]}}"#
         ));
-        crate::validate(&fixture, "g");
+        validate(&fixture, "g");
         (fixture, format!("/scenarios/0/steps/1{at}"))
     }
 
@@ -684,7 +684,7 @@ mod tests {
             read(RECORDED),
             opened(RECORDED)
         ));
-        crate::validate(&fixture, "g");
+        validate(&fixture, "g");
         for built in RAISED {
             for (said, note, wrong_at) in [
                 (built, RECORDED, vec![]),

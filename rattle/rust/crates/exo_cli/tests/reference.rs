@@ -5,6 +5,12 @@
 
 use std::path::Path;
 
+// Cargo would look for a versioned dev-dependency on crates.io when packaging
+// exo_cli. The fixture player stays unpublished, so compile it as a test module.
+pub mod exo_compat {
+    include!("../../../compat/src/lib.rs");
+}
+
 fn check(group: &str) {
     let skeleton = Path::new(env!("CARGO_BIN_EXE_exograph-skeleton"));
     exo_compat::check(skeleton, exo_compat::Program::Skeleton, group);

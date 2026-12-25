@@ -3,12 +3,13 @@ name = "exo_compat"
 # The version that the programs it plays have to say they are (src/version.rs).
 version.workspace = true
 edition = "2024"
+license.workspace = true
 publish = false
 description = "Plays and records the compatibility fixtures (fixtures/compat/). Only cargo builds it."
 
 [dependencies]
-exo_hash = { path = "../crates/exo_hash" }
-exo_json = { path = "../crates/exo_json" }
+exo_hash.workspace = true
+exo_json.workspace = true
 
 [lints]
 workspace = true
