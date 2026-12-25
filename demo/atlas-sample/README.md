@@ -38,8 +38,9 @@ python3 demo/atlas-sample/test_atlas_sample.py
 ```
 
 `seed.py` makes a root in a temporary folder, plays the story through `exograph serve`, and
-compares what the tools answer with `graph.json`, byte for byte. It takes a few seconds.
-`--binary` names another build, for the tests `EXOGRAPH_BINARY`. CI does not run these yet.
+compares what the tools answer with `graph.json`, byte for byte. It takes a few seconds, and
+the tests a minute or two. `--binary` names another build, for the tests `EXOGRAPH_BINARY`.
+CI does not run these yet.
 
 ## Record it in the Atlas
 
@@ -142,8 +143,8 @@ its meaning. A reader should refuse a version it does not know.
   environment, and git may fetch from local folders only.
 - `seed.py` knows from the story and from each write what every later answer must be, and
   stops at the first other value. A note or a line that the story does not have stops it
-  too. A test changes each value of each answer to show this, and lists the few that do not
-  matter, such as the rank of a search hit.
+  too. Two tests change, swap the type of and leave out each value of each answer to show
+  this. They list the few that do not matter, such as the rank of a search hit.
 - Line ids, checksums, stamps, client names and folders are left out.
 - `graph.py` refuses other members, repositories outside `example.test` and a wrong weekday
   before a date, as in “Friday 3 June 2027”. It also looks for web and mail addresses,

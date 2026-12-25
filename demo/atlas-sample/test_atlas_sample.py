@@ -28,13 +28,28 @@ PLAN = "root/vaults/team/kestrel/launch/launch-plan.md"
 README = (seed.HERE / "README.md").read_text(encoding="utf-8")
 
 # What the export does not look at in the tools' answers. None of it gets into the graph.
-IGNORED = (
+IGNORED = {
     "search.vaults", "search.more", "search.words", "search.match",         # about the search as a whole
+    "search.vaults, one left out",
     "search.hits.score", "search.hits.matched",                             # the rank of a hit
-    "history.",                                                             # but for the commit it names
-    "links.vaults", "links.more", "links.edges.depth",
-    "status.server", "status.totals", "status.repos",                       # its `vault` is checked
-)
+    "search.hits, one left out",                                            # any launch line leads to the one that holds
+    "links.vaults", "links.more", "links.edges.depth", "links.vaults, one left out",
+    "status.repos",
+}
+ANY_OF = ("history.", "status.server", "status.totals")     # but for the commit, and `status.vault`
+
+
+def others(good):
+    """Wrong values for a value of an answer: another one, and one that Python takes for equal."""
+    if isinstance(good, bool):
+        return not good, int(good), None
+    if isinstance(good, (int, float)):
+        return good + 1, float(good) if isinstance(good, int) else str(good), None
+    if isinstance(good, str):
+        return good + "x", None
+    if isinstance(good, list):
+        return good + (good[:1] or ["x"]), None
+    return dict(good, unexpected="nothing"), None
 
 
 def story():
@@ -205,8 +220,8 @@ class Format(unittest.TestCase):
         self.refused("line-launch-thursday was replaced by then")
 
     def test_nodes_are_whole(self):
-        for kind, why in (("contains", "is in 0 notes"), ("wrote", "has not one writer"), ("cites", "has no evidence"),
-                          ("acts_for", "acts for not one person")):
+        for kind, why in (("contains", "is in 0 notes"), ("wrote", "does not have exactly one writer"), ("cites", "has no evidence"),
+                          ("acts_for", "does not act for exactly one person")):
             self.setUp()
             self.graph["edges"] = [edge for edge in self.graph["edges"] if edge["kind"] != kind]
             self.refused(why)
@@ -220,7 +235,7 @@ class Format(unittest.TestCase):
 
     def test_nothing_of_a_real_machine_fits(self):
         for leak in ("/srv/data/exograph", "see ~/exograph", "C:\\data", "https://acme.test", "ann@acme.test",
-                     "10.1.2.3", "by 6f08f14a86e9", "by 6F08F14A86E9", "www.acme.test/help", "on demo-laptop.local"):
+                     "10.1.2.3", "by 6f08f14a86e9", "by 6F08F14A86E9", "www.acme.test/help", "on demo-laptop.local", "2001:db8::1", "::1", "02:42:ac:11:00:02"):
             self.setUp()
             self.node("line-launch-friday")["text"] = "Friday " + leak
             self.refused("holds an address, a path or a long id")
@@ -366,6 +381,37 @@ class Exported(unittest.TestCase):
         with self.assertRaisesRegex(seed.Failed, "the words of launch-thursday"):
             self.export("garbled", story(), Garbled)
 
+    def test_a_hit_that_no_source_has_and_a_second_hit_are_refused(self):
+        def extra(change):
+            class Client(seed.Session):
+                def call(self, tool, **args):
+                    body = super().call(tool, **args)
+                    if tool == "search":
+                        hit = copy.deepcopy(next(hit for hit in body["hits"] if "line" not in hit))
+                        body["hits"].append(change(hit))
+                    return body
+            return Client
+
+        for name, why, change in (
+                ("row", "a hit in rollout-call at", lambda hit: dict(hit, loc=dict(hit["loc"], lines=[99, 99]))),
+                ("words", "the text of the hit in rollout-call", lambda hit: dict(hit, loc=dict(hit["loc"], lines=[8, 8]))),
+                ("twice", "ask-relay finds a line twice", lambda hit: dict(hit, score=0.1))):
+            with self.assertRaisesRegex(seed.Failed, why):
+                self.export(name, story(), extra(change))
+
+    def test_the_words_of_a_line_are_taken_as_they_are(self):
+        told = story()
+        told["steps"][3]["lines"][0]["text"] = "On any DAY (.*) a path shows its newest report."
+        self.assertIn("On any DAY (.*) a path", self.export("words", told))
+
+    def test_the_export_is_checked_like_a_file(self):
+        told = story()
+        told["clusters"][0] = dict(reversed(list(told["clusters"][0].items())))
+        folder = self.folder / "order"
+        folder.mkdir()
+        with self.assertRaisesRegex(seed.Failed, "is not spelled as seed.py writes it"):
+            seed.export(BINARY, folder, told)
+
     def test_a_line_of_another_writer_is_not_exported(self):
         root = seed.Root(BINARY, self.folder, story())
         plain = root.session
@@ -373,10 +419,16 @@ class Exported(unittest.TestCase):
         with self.assertRaisesRegex(seed.Failed, "the author of save-maps"):
             seed.Export(root).play()
 
-    def test_no_value_of_any_answer_can_be_wrong_unseen(self):
+    def test_no_value_of_a_read_can_be_wrong_unseen(self):
+        self.every_wrong_value(lambda tool: tool == "read")
+
+    def test_no_value_of_another_answer_can_be_wrong_unseen(self):
+        self.every_wrong_value(lambda tool: tool != "read")
+
+    def every_wrong_value(self, chosen):
         """Records every answer of one export. Then plays them again in memory, each time with
-        one value of one answer changed or left out: the export must stop. IGNORED has what
-        the export may miss, and none of it is in the graph."""
+        one value of one answer changed, of another type or left out: the export must stop.
+        IGNORED and ANY_OF have what the export may miss, and none of it is in the graph."""
         log = []
 
         class Recorder(seed.Session):
@@ -419,23 +471,23 @@ class Exported(unittest.TestCase):
 
         self.assertTrue(missed())
         unseen = set()
-        for tool, _, body in log:
+        for tool, _, body in [entry for entry in log if chosen(entry[0])]:
             for path in list(spots(body)):
                 *way, last = path
                 holder, good = at(body, way), at(body, path)
                 name = ".".join([tool] + [key for key in path if isinstance(key, str)])
-                other = not good if isinstance(good, bool) else good + 1 if isinstance(good, (int, float)) else \
-                    good + "x" if isinstance(good, str) else good + good[:1] if isinstance(good, list) and good else None
-                holder[last] = other if other != good else "x"
-                if missed():
-                    unseen.add(name)
-                holder[last] = good
-                if isinstance(holder, dict):
-                    del holder[last]
+                for other in others(good):
+                    holder[last] = other
                     if missed():
                         unseen.add(name)
-                    holder[last] = good
-        self.assertEqual({name for name in unseen if not name.startswith(IGNORED)}, set())
+                holder[last] = good
+                kept = copy.copy(holder)
+                del holder[last]
+                if missed():
+                    unseen.add(name if isinstance(holder, dict) else name + ", one left out")
+                holder.clear()
+                holder.update(kept) if isinstance(holder, dict) else holder.extend(kept)
+        self.assertEqual({name for name in unseen if name not in IGNORED and not name.startswith(ANY_OF)}, set())
 
     def test_a_name_in_the_story_is_used_once(self):
         told = story()

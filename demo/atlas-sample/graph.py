@@ -61,7 +61,8 @@ DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
 WRITTEN_DAY = re.compile(r"\b(?:(%s),? )?(\d{1,2}) (%s) (\d{4})\b" % ("|".join(DAYS), "|".join(MONTHS)))
 # Text of this sample never needs one of these, and a leak from a real machine often has one.
 # It is a sieve and not a proof: a name that looks like any other word goes through.
-FOREIGN = re.compile(r"://|@|\\|~/|(?<![\w.])/\w|\b\d{1,3}(\.\d{1,3}){3}\b|\b[0-9a-f]{12,}\b|\bwww\."
+FOREIGN = re.compile(r"://|@|\\|~/|(?<![\w.])/\w|\b\d{1,3}(\.\d{1,3}){3}\b|\b[0-9a-f]{12,}\b"
+                     r"|([0-9a-f]{0,4}:){2,}|\bwww\."
                      r"|\w\.(local|localhost|internal|lan|home|corp|com|net|org|io|dev|test|example)\b", re.I)
 
 
@@ -238,11 +239,11 @@ class Check:
             holders = [a for a, b in self.ends["contains"] if b == i]
             if node["kind"] == "line":
                 self.need(len(holders) == 1, "node " + i, "is in %d notes" % len(holders))
-                self.need(len([a for a, b in self.ends["wrote"] if b == i]) == 1, "node " + i, "has not one writer")
+                self.need(len([a for a, b in self.ends["wrote"] if b == i]) == 1, "node " + i, "does not have exactly one writer")
                 self.need(any(a == i for a, b in self.ends["cites"] | self.ends["points_at"]), "node " + i,
                           "has no evidence")
             if node["kind"] == "agent":
-                self.need(len([b for a, b in self.ends["acts_for"] if a == i]) == 1, "node " + i, "acts for not one person")
+                self.need(len([b for a, b in self.ends["acts_for"] if a == i]) == 1, "node " + i, "does not act for exactly one person")
             ref = node.get("ref")
             if not isinstance(ref, dict):
                 continue
@@ -338,20 +339,26 @@ def problems(graph):
     return check.problems
 
 
+def check(text):
+    """The graph in a file's text, and every problem with it, the spelling included."""
+    try:
+        graph = parse(text)
+        found = Check()
+        found.graph(graph)
+    except (ValueError, RecursionError) as why:
+        return None, ["cannot be read: %s" % why]
+    if not found.problems and not (found.in_order and text == text_of(graph)):
+        found.problems.append("is not spelled as seed.py writes it")
+    return graph, found.problems
+
+
 def load(path):
-    """The graph of a file, and every problem with the file."""
     try:
         with open(path, encoding="utf-8", newline="") as f:
             text = f.read()
-        graph = parse(text)
-        check = Check()
-        check.graph(graph)
-    except (OSError, ValueError, RecursionError) as why:
+    except (OSError, ValueError) as why:
         return None, ["cannot be read: %s" % why]
-    found = check.problems
-    if not found and not (check.in_order and text == text_of(graph)):
-        found = ["is not spelled as seed.py writes it"]
-    return graph, found
+    return check(text)
 
 
 def main():

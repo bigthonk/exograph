@@ -46,8 +46,13 @@ def need(fits, problem):
         raise Failed(problem)
 
 
+def spelled(value):
+    """A JSON value as text, so that `true` is not 1 and 1 is not 1.0, as they are in Python."""
+    return json.dumps(value, sort_keys=True)
+
+
 def same(what, got, want):
-    need(got == want, "%s: the server says %r, the story %r" % (what, got, want))
+    need(spelled(got) == spelled(want), "%s: the server says %r, the story %r" % (what, got, want))
 
 
 def digest(text):
@@ -58,7 +63,9 @@ def digest(text):
 def alike(name, got, want):
     """The same members with the same values. Says which one is not."""
     for part in sorted(set(got) | set(want)):
-        same("the %s of %s" % (part, name), got.get(part, "nothing"), want.get(part, "nothing"))
+        need(part in want, "%s has %r, which is not in the story" % (name, part))
+        need(part in got, "%s has no %r" % (name, part))
+        same("the %s of %s" % (part, name), got[part], want[part])
 
 
 def person(name):
@@ -186,7 +193,8 @@ class Root:
     def function(self, loc):
         """The text and the lines of a function in the commit itself, without asking Exograph."""
         file = self.run("git", "-C", self.code, "show", "%s:%s" % (loc["commit"], loc["path"])).decode()
-        one, = [part for part in ast.parse(file).body if getattr(part, "name", None) == loc["symbol"]]
+        one, = [part for part in ast.parse(file).body
+                if isinstance(part, ast.FunctionDef) and part.name == loc["symbol"]]
         return "".join(file.splitlines(True)[one.lineno - 1:one.end_lineno]), [one.lineno, one.end_lineno]
 
     def sync(self):
@@ -335,7 +343,7 @@ class Export:
             written.append(one)
             self.edge(holder, "contains", one)
             self.edge(about[0], "wrote", one)
-            told += self.evidence(reader, line, one, cluster)
+            told += self.evidence(reader, line, known, one, cluster)
         same("the lines of " + step["id"], written, ["line-" + line["id"] for line in step["lines"]])
         self.relations(reader, step, note, holder)
         old = ["line-" + line["supersedes"] for line in step["lines"] if "supersedes" in line]
@@ -356,10 +364,11 @@ class Export:
         fresh = []
         for line, sent, place, row in zip(step["lines"], lines, answer["written"], answer["text"]):
             title = sent["sources"][0]["title"]
-            form = "- [%s] %s #%s (by:%s@%s DAY) src:[[%s]] (%s)" % (
-                line["category"], sent["text"], line["provenance"], step["as"], author["id"], title, step["date"])
-            stamp = re.fullmatch(re.escape(form).replace("DAY", r"(\d{4}-\d{2}-\d{2})"), row)
-            need(stamp, "the words of %s: the server wrote %r, the story %r" % (line["id"], row, form))
+            before = "- [%s] %s #%s (by:%s@%s " % (
+                line["category"], sent["text"], line["provenance"], step["as"], author["id"])
+            after = ") src:[[%s]] (%s)" % (title, step["date"])
+            stamp = re.fullmatch(re.escape(before) + r"(\d{4}-\d{2}-\d{2})" + re.escape(after), row)
+            need(stamp, "the words of %s: the server wrote %r, the story %r" % (line["id"], row, before + "..." + after))
             fresh.append(place["line_id"])
             self.lines[place["line_id"]] = dict(
                 line, note=note, date=step["date"], by=step["as"], row=row, at=place["line"], title=title, author=author,
@@ -368,8 +377,8 @@ class Export:
         relations = step.get("relations", [])
         same("the relations of " + step["id"], answer["text"][len(lines):],
              ["- %s [[%s]]" % (relation["type"], self.notes[relation["note"]]["title"]) for relation in relations])
-        same("the line ids of " + step["id"], [place["line_id"] for place in answer["written"]],
-             [hashlib.sha256(row[2:].encode()).hexdigest()[:12] for row in answer["text"]])
+        same("the line ids of " + step["id"], [dict(place, line=0) for place in answer["written"]],
+             [{"line": 0, "line_id": hashlib.sha256(row[2:].encode()).hexdigest()[:12]} for row in answer["text"]])
         note.setdefault("relations", []).extend(
             (relation, place["line"]) for relation, place in zip(relations, answer["written"][len(lines):]))
         return fresh
@@ -439,8 +448,10 @@ class Export:
             name = Path(hit["loc"]["note"]).stem
             need(name in self.story["sources"], "a hit in %s" % hit["loc"]["note"])
             source = self.source(name)
-            rows = [n for n, row in enumerate(source["text"].split("\n"), 1) if [row] == hit["text"]]
-            alike("the hit in " + name, got, {"loc": dict(source["loc"], lines=rows * 2), "scope": "notes", "text": hit["text"]})
+            at, rows = hit["loc"]["lines"][0], source["text"].split("\n")
+            need(type(at) is int and 0 < at <= len(rows), "a hit in %s at %r" % (name, at))
+            alike("the hit in " + name, got, {"loc": dict(source["loc"], lines=[at, at]), "scope": "notes",
+                                              "text": [rows[at - 1]]})
             return False
         known = self.told(hit["line"])
         due = {"loc": self.place(i), "scope": "notes", "text": [known["row"]], "line": self.due(i),
@@ -454,7 +465,7 @@ class Export:
         verb = {"stated": "stated", "inferred": "inferred", "hunch": "guessed"}[line["provenance"]]
         return "%s %s on %s: %s" % (self.name(known["by"]), verb, shape.written(shape.day(line["date"])), known["text"])
 
-    def evidence(self, reader, line, one, cluster):
+    def evidence(self, reader, line, known, one, cluster):
         """The source that the line cites and the code it points at, as `read` serves them."""
         found = []
         for cited in line["sources"]:
@@ -468,12 +479,10 @@ class Export:
                 "date": source["date"], "text": source["text"], "ref": {"vault": self.root.vault, "note": path}}))
             self.edge(one, "cites", found[-1])
         for anchor in line["anchors"]:
+            loc = dict(known["code"], repo=self.root.repo, commit=anchor["anchor"].rsplit("@", 1)[1])
+            text, loc["lines"] = self.root.function(loc)
             code = reader.call("read", anchor=anchor["anchor"])
-            loc = code["loc"]
-            same("the code read for " + one, "code://%s/%s#%s@%s" % (
-                loc["repo"], loc["path"], loc["symbol"], loc["commit"]), anchor["anchor"])
-            same("the code of " + loc["symbol"], (code["text"], loc["lines"], code["truncated"]),
-                 (*self.root.function(loc), False))
+            alike("the code of " + loc["symbol"], code, {"loc": loc, "text": text, "truncated": False})
             found.append(self.node({
                 "id": "code-" + loc["symbol"].replace("_", "-"), "label": loc["symbol"], "kind": "code", "cluster": cluster,
                 "summary": "The function %s in Kestrel’s made-up code." % loc["symbol"], "text": code["text"].rstrip("\n"),
@@ -494,10 +503,9 @@ class Export:
         for relation, at in note["relations"]:
             there = self.notes[relation["note"]]
             due.append({"name": relation["type"], "from": dict(self.where(note), lines=[at, at]), "to": self.where(there)})
-        spelled = lambda links: sorted(json.dumps(link, sort_keys=True) for link in links)
         same("the links of " + step["id"],
-             spelled({name: value for name, value in link.items() if name != "depth"} for link in got),
-             spelled(dict(link, kind="relation") for link in due))
+             sorted(({name: value for name, value in link.items() if name != "depth"} for link in got), key=spelled),
+             sorted((dict(link, kind="relation") for link in due), key=spelled))
         for relation in step.get("relations", []):
             self.edge(holder, "relates", "note-" + relation["note"], label=relation["type"].replace("_", " "))
 
@@ -505,7 +513,8 @@ class Export:
         """A client that has read nothing asks, and follows the answer to the line that holds."""
         with self.root.session(step["as"]) as client:
             hits = client.call("search", query=step["question"], scope=["notes"], verbosity="detailed")["hits"]
-            need(all(hits.count(hit) == 1 for hit in hits), "%s finds a line twice" % step["id"])
+            places = [spelled(hit["loc"]) for hit in hits]
+            need(len(set(places)) == len(places), "%s finds a line twice" % step["id"])
             found = [hit["line"] for hit in hits if self.hit(hit)]
             need(found, "%s finds no line" % step["id"])
             line = self.line(client, found[0]["loc"])
@@ -543,8 +552,8 @@ class Export:
                     got.add(("line-" + new["id"], "line-" + old["id"]))
                     nodes["line-" + old["id"]]["summary"] += " %s replaced it on %s with “%s”." % (
                         self.name(new["by"]), shape.written(shape.day(new["date"])), new["label"])
-        same("the replaced lines", got,
-             {(edge["source"], edge["target"]) for edge in self.graph["edges"] if edge["kind"] == "replaces"})
+        same("the replaced lines", sorted(got),
+             sorted((edge["source"], edge["target"]) for edge in self.graph["edges"] if edge["kind"] == "replaces"))
 
     def nothing_else(self, reader):
         """The root holds the story and no more, so nothing was left out unseen."""
@@ -557,7 +566,7 @@ class Export:
 def export(binary, folder, story):
     """Makes the root in an empty folder and returns the graph, checked against the format."""
     found = Export(Root(binary, folder, story)).play()
-    problems = shape.problems(found)
+    _, problems = shape.check(shape.text_of(found))
     need(not problems, "the export does not fit the format: %s" % "; ".join(problems))
     return found
 
@@ -588,6 +597,9 @@ def main():
             raise
         print("failed: %s" % why, file=sys.stderr)
         return 1
+    if made:
+        print("To open the root, with a build that has the web UI:\n  %s ui --root %s --as %s --open" % (
+            shlex.quote(str(binary)), shlex.quote(str(made / "root")), person(story["reader"])))
     if args.write:
         with open(shape.GRAPH, "w", encoding="utf-8", newline="") as f:
             f.write(text)
@@ -597,9 +609,6 @@ def main():
         return 1
     else:
         print("The fresh export is graph.json, byte for byte")
-    if made:
-        print("To open the root, with a build that has the web UI:\n  %s ui --root %s --as %s --open" % (
-            shlex.quote(str(binary)), shlex.quote(str(made / "root")), person(story["reader"])))
     return 0
 
 
