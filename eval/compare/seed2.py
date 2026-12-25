@@ -159,7 +159,10 @@ def seed_baseline(run_dir, corpus, model):
 
 
 def ident(model, name):
-    return ("person:" if name in model["org"]["people"] else "agent:") + name
+    # A person who left is absent from the final roster but still wrote as
+    # a person. Both the Git trailer and the server arguments use this name.
+    people = model.get("people_all", model["org"]["people"])
+    return ("person:" if name in people else "agent:") + name
 
 
 def repo_tables(corpus):
