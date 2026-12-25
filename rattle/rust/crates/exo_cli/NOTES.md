@@ -132,7 +132,7 @@ after the last answer.
 
 ## `status` without an index
 
-`server` (version `0.1.0`, schema 1, role, organisation, the caller's agent, chain and
+`server` (the build's version, schema 1, role, organisation, the caller's agent, chain and
 trust, the vaults it reads and writes), `totals` and, at `detailed`, `author`
 (`exo_write::authors::session_author`) are worked out in full. Nothing here reads an
 index, so each configured repository is "configured, not indexed yet" (one entry per

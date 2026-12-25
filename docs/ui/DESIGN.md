@@ -538,14 +538,21 @@ Typed query:
 - Then "Search for …", which opens `/search?q=`.
 - Then live note hits from `search` with `scope: ["notes"]`, `limit: 8`,
   `verbosity: "detailed"`, debounced 120ms. Concise hits carry no
-  provenance. Each hit shows title or path, vault, author kind and
-  provenance when the hit is a line.
+  provenance. A hit shows first the words it found: a line without its tokens
+  (as written if it holds nothing else), and a `code://` anchor by its file and
+  symbol or lines, unless two hits would then read alike. They take at most
+  three lines (two from 640px up), but a hit that starts like a different one for
+  10 characters is shown whole, so that they can be told apart. Below the words
+  stand the superseded mark if the line was replaced, the title, the vault and,
+  when the hit is a line, author kind and provenance. A hit on the note itself
+  shows its title, then the vault.
 - Then commands that match only letter by letter.
 
 Facets typed in the palette are passed through to Search. The grammar is
 in section 8.2. The palette does not try to be the full faceted view.
 
 Keyboard inside the palette: Up and Down move, wrapping; Home and End jump;
+Page Up and Page Down scroll the list, whose rows may be taller than it;
 Enter runs the active row; Escape closes and restores focus to the element
 that had it; Tab does not leave the dialog. Pointer hover sets the active
 row. A click runs it.
@@ -2100,7 +2107,8 @@ Searched:
 | ACTIONS                                          |
 |   New observation                                |
 | NOTES                                            |
-|   Refund window          team/platform           |
+|   Refunds are open for 30 days.                  |
+|   refund-window · team/platform · human · stated |
 |--------------------------------------------------|
 | Up Down to move    Enter to run    Esc to close  |
 +--------------------------------------------------+
