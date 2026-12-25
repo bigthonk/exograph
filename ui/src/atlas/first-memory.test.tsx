@@ -555,6 +555,7 @@ describe('the bars around the map', () => {
       expect(new URLSearchParams(router.state.location.search).get('note')).toBe(NOTE);
     });
     // The note is gone again. No first note is waited for any more.
+    await act(() => router.navigate('/atlas?live=1'));
     memory.indexed = Infinity;
     act(() => {
       publishMemoryChange('write');
@@ -588,6 +589,44 @@ describe('the bars around the map', () => {
     // A link to a note that is not there, with the comparison that opens from the dates.
     await act(() => router.navigate('/atlas?vault=person%2Falice&note=gone.md&compare=1'));
     await screen.findByRole('heading', { name: STEPS });
+    expect(bars()).toEqual(ALL);
+  });
+
+  it.each([
+    ['a date the server refuses', '/atlas?as_of=2026-01-02', /That is no date/],
+    ['open code', '/atlas?repo=example.test%2Fkestrel', /kestrel/],
+  ])('are there with %s in a new memory', async (_, address, words) => {
+    const memory = new LocalMemory();
+    const { router } = open('/atlas?live=1', (query) =>
+      query.as_of === '2026-01-02'
+        ? Promise.reject(new ApiError(400, 'invalid_argument', 'That is no date here.'))
+        : memory.graph(query),
+    );
+    await screen.findByRole('heading', { name: STEPS });
+    expect(bars().dates).toBe(false);
+    await act(() => router.navigate(address));
+    await screen.findAllByText(words);
+    await waitFor(() => expect(bars().dates).toBe(true));
+  });
+
+  it('are there over the list of sources, which a link to one opens', async () => {
+    open('/atlas?vault=org&source=sources%2Fplan.md', () => Promise.resolve(EMPTY));
+    await screen.findByRole('heading', { name: STEPS });
+    expect(screen.getByRole('button', { name: /^Sources/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(bars()).toEqual(ALL);
+  });
+
+  it('are back when the server has left some of the map out', async () => {
+    let cut = false;
+    open('/atlas?live=1', () => Promise.resolve({ ...EMPTY, cut }));
+    await screen.findByRole('heading', { name: STEPS });
+    expect(bars()).toEqual(NONE);
+    cut = true;
+    await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await screen.findByText(/left out part of this map/);
     expect(bars()).toEqual(ALL);
   });
 
