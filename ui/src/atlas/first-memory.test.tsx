@@ -59,6 +59,15 @@ function counting(client: ReturnType<typeof graphClient>, notes: () => number) {
 }
 const pause = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
+/** The vault of the first note was listed, so its note is on the map. */
+async function drawn() {
+  await waitFor(() => {
+    const vault = screen.getByRole('treeitem', { name: /^person\/alice, 1 note/ });
+    expect(vault).not.toHaveAttribute('aria-busy');
+  });
+  await pause(50);
+}
+
 describe('a memory with nothing in it', () => {
   it('has the steps behind Open Atlas, and the first note takes their place', async () => {
     const user = userEvent.setup();
@@ -105,9 +114,7 @@ describe('a memory with nothing in it', () => {
     });
     await waitFor(() => expect(panel()).toBeNull(), { timeout: 5000 });
     expect(await screen.findByText(/The first note is on the map/)).toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled(),
-    );
+    await drawn();
     expect(router.state.location.search).toBe('?live=1');
     expect(screen.queryByRole('complementary', { name: 'Fernhill picnic' })).toBeNull();
   });
@@ -137,9 +144,7 @@ describe('a memory with nothing in it', () => {
     expect(document.body).not.toHaveTextContent(SEEDING);
     list();
     await act(() => router.navigate('/atlas'));
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled(),
-    );
+    await drawn();
     await pause(50);
     expect(router.state.location.search).toBe('');
   });
@@ -168,9 +173,7 @@ describe('a memory with nothing in it', () => {
       list();
       await new Promise((resolve) => setTimeout(resolve, 100));
     });
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled(),
-    );
+    await drawn();
     expect(new URLSearchParams(router.state.location.search).get('vault')).toBe('org');
     expect(new URLSearchParams(router.state.location.search).has('note')).toBe(false);
   });
@@ -198,9 +201,7 @@ describe('a memory with nothing in it', () => {
       window.dispatchEvent(new Event('resize'));
     });
     list();
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled(),
-    );
+    await drawn();
     await pause(50);
     expect(router.state.location.search).toBe('?live=1');
   });
@@ -235,9 +236,7 @@ describe('a memory with nothing in it', () => {
     expect(kind()).toBe('first-write');
     await waitFor(() => expect(panel()).toBeNull(), { timeout: 5000 });
     await waitFor(() => expect(client.graphCalls).toContainEqual({ vault: 'person/alice' }));
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled(),
-    );
+    await drawn();
     await pause(50);
     expect(new URLSearchParams(router.state.location.search).get('vault')).toBe('org');
     expect(new URLSearchParams(router.state.location.search).has('note')).toBe(false);
@@ -289,7 +288,7 @@ describe('a memory with nothing in it', () => {
     expect(router.state.location.search).toBe('?live=1');
     await user.click(within(panel() as HTMLElement).getByRole('button', { name: 'Clear filters' }));
     expect(panel()).toBeNull();
-    expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled();
+    await drawn();
   });
 
   it('leads to Search once sources were brought in while the page was open', async () => {
@@ -374,6 +373,27 @@ describe('a memory with nothing in it', () => {
     expect(await screen.findByRole('heading', { name: words }, { timeout: 6000 })).toBeVisible();
   }, 10_000);
 
+  it('finds sources on Check again after the first count had failed', async () => {
+    const user = userEvent.setup();
+    const memory = new LocalMemory();
+    const { client } = open('/', memory.graph);
+    const steps = await screen.findByRole('button', { name: 'Open Atlas' });
+    let down = true;
+    let failed = 0;
+    counting(client, () => {
+      if (!down) return 2;
+      failed++;
+      throw new ApiError(500, 'internal', 'Broken');
+    });
+    await user.click(steps);
+    await screen.findByRole('heading', { name: STEPS });
+    await waitFor(() => expect(failed).toBeGreaterThan(0));
+    down = false;
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    const words = '2 notes in sources/ are ready to search.';
+    expect(await screen.findByRole('heading', { name: words }, { timeout: 6000 })).toBeVisible();
+  }, 10_000);
+
   it('never takes a first note that is late on the map for a source', async () => {
     let notes = 0;
     const { client } = open('/atlas?live=1', () => Promise.resolve(EMPTY));
@@ -430,6 +450,19 @@ describe('a memory that was there before', () => {
     await pause(50);
     expect(panel()).toBeNull();
     expect(document.body).not.toHaveTextContent(SEEDING);
+  });
+
+  it('has its sources and Search on a past date too', async () => {
+    const status = { ...NOTHING, vault: { ...NOTHING.vault, notes: 3 } };
+    open('/atlas?as_of=2026-01-01', () => Promise.resolve(EMPTY), status);
+    const words = '3 notes in sources/ are ready to search.';
+    expect(await screen.findByRole('heading', { name: words })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open Search' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'New note' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    expect(panel()).toBeNull();
   });
 
   it('is not asked for a note under a filter either, and has its own words without', async () => {
@@ -513,9 +546,7 @@ describe('a memory that was there before', () => {
     const memory = new LocalMemory();
     memory.indexed = 0;
     open('/atlas', memory.graph, STATUS);
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled(),
-    );
+    await drawn();
     expect(panel()).toBeNull();
     act(() => {
       publishLiveEvent(WRITTEN);

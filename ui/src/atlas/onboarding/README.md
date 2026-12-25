@@ -22,11 +22,11 @@ smaller host, with the real store and canvas.
   is not known, the smaller box `NoNotes` stays, which leads to Search and leaves the
   repositories in reach. It also takes over when something is counted that stays off the map
   for 3 seconds, such as an imported source, unless the write of a first note was seen.
-- **Filters and past dates** have this panel on every memory, without the steps, and also
-  when the map is empty anyway.
+- **Filters** have this panel on every memory, without the steps, and also when the map is
+  empty anyway. A **past date** has it on a memory with nothing in it.
 - **A failure** with no note on the map is told here and not in the page's banner. An index
   that cannot answer yet keeps the banner, which has the server's own words.
-- **The first note** is selected once it is drawn, unless the person has gone to something else
+- **The first note** is selected once it is drawn, if the live stream told of its write, unless the person has gone to something else
   meanwhile, or their filters hide it. Below 768 px it is not, because its panel would cover the map.
 - **The focus** goes to the page's heading when the panel goes with the focus in it.
 - **Not passed**: `stream`, the live stream's status, which stays inside `LiveHost`. So the

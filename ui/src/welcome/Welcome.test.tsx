@@ -372,7 +372,7 @@ it('requires fresh status after a date change supersedes an explicit retry', asy
   await waitFor(() =>
     expect(client.graphCalls).toContainEqual({ vault: 'eng', as_of: '2026-01-01' }),
   );
-  await screen.findByText('No notes on the map at this date');
+  await screen.findByText('No notes on the map yet.');
   const beforeReturn = client.graphCalls.length;
   await act(() => router.navigate('/atlas'));
   await waitFor(() =>

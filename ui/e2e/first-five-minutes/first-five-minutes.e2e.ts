@@ -101,13 +101,16 @@ async function calls<T>(client: StdioAgent, tool: string, args: object): Promise
 const STATED = { provenance: 'stated', unsourced: 'Alice said so' };
 
 /** The guide's first message, as an assistant carries it out. It is read back. */
-async function record(client: StdioAgent) {
+async function record(client: StdioAgent): Promise<Read> {
   await calls(client, 'note_append', {
     ...AT,
     title: 'Kestrel',
     observations: [{ ...STATED, category: 'decision', text: THURSDAY }],
   });
-  expect((await readBack(client, 1)).text).toContain(THURSDAY);
+  const note = await readBack(client, 1);
+  expect(note.lines[0]?.loc).toMatchObject({ ...AT, lines: [12, 12] });
+  expect(note.text.split('\n')[11]).toContain(THURSDAY);
+  return note;
 }
 
 /** `read` in detail, once the server has the note. */
@@ -126,8 +129,7 @@ async function readBack(client: StdioAgent, lines: number, at: Place = AT): Prom
 }
 
 /** The guide's second message: Friday replaces Thursday in the same note. Both are read back. */
-async function correct(client: StdioAgent) {
-  const { loc, lines } = await readBack(client, 1);
+async function correct(client: StdioAgent, { loc, lines }: Read) {
   const [thursday] = lines;
   await calls(client, 'note_append', {
     ...AT,
@@ -269,14 +271,14 @@ test.describe('the published quickstart, from an empty root', () => {
         expect(() => profile.type('claude mcp get user')).toThrow();
       });
 
+      let thursday: Read | undefined;
       client = await splits.time('record', 'simulated client', async () => {
         const chat = await profile.startClient();
-        await record(chat);
-        expect((await readBack(chat, 1)).text).toContain(THURSDAY);
+        thursday = await record(chat);
         return chat;
       });
       await splits.time('correct', 'simulated client', async () => {
-        if (client) await correct(client);
+        if (client && thursday) await correct(client, thursday);
       });
       const written = noteLines(profile.sample, VAULT, NOTE).filter((line) => /^- \[/.test(line));
       expect(written).toHaveLength(2);
@@ -379,12 +381,17 @@ for (const [device, viewport] of [
 
         client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
         const agent = client;
-        await splits.time('record, until it is on the map', 'simulated client', async () => {
-          await record(agent);
-          await expect(panel(page)).toHaveCount(0, SHOWN);
-          // Drawn, and not only counted: its title is on the canvas.
-          await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');
-        });
+        const thursday = await splits.time(
+          'record, until it is on the map',
+          'simulated client',
+          async () => {
+            const saved = await record(agent);
+            await expect(panel(page)).toHaveCount(0, SHOWN);
+            // Drawn, and not only counted: its title is on the canvas.
+            await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');
+            return saved;
+          },
+        );
         // The note is on the map, and the focus went on.
         await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeFocused();
         expect((await seen()).slice(1)).toEqual(['empty', 'first-write', 'none']);
@@ -411,7 +418,7 @@ for (const [device, viewport] of [
         }
 
         await splits.time('correct, until it is beside the map', 'simulated client', async () => {
-          await correct(agent);
+          await correct(agent, thursday);
           await expect(beside).toContainText(FRIDAY, SHOWN);
         });
         const recalled = await splits.time('restart and recall', 'simulated client', async () => {
@@ -424,7 +431,7 @@ for (const [device, viewport] of [
 
         // Opened again, it is a memory like any other.
         await open(page, ui, '/');
-        await expect(page.getByRole('button', { name: 'Preview growth' })).toBeEnabled(SHOWN);
+        await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');
         expect(await seen()).toEqual(['none']);
       } finally {
         await client?.stop();
@@ -440,8 +447,14 @@ for (const [device, viewport] of [
     }) => {
       const files = vaultDigest(world.root);
       const seen = await watchPanel(page);
+      await watchCanvas(page);
+      const listed = page.waitForResponse((response) => {
+        const { pathname, searchParams } = new URL(response.url());
+        return pathname === '/api/graph' && searchParams.get('vault') === VAULT;
+      });
       await open(page, world.alice, '/atlas?vault=person%2Falice');
-      await expect(page.getByRole('button', { name: 'Preview growth' })).toBeEnabled(SHOWN);
+      await (await listed).finished();
+      await expect.poll(() => drawnTitles(page), SHOWN).not.toEqual([]);
       expect(await seen()).toEqual(['none']);
 
       // Hidden by a filter.

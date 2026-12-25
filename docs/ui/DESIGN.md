@@ -1433,6 +1433,30 @@ Live pulses are capped at 3 per second in any one region of the atlas.
 | `note_append` | The new line grows in its note; trails run back to evidence nodes from `links` `kind: ["evidence"]` called as the viewer |
 | refused | A short mark at the caller, with the server's message in the drawer, only when the viewer may see that call |
 
+While Live is on, the map tells each call once (`ui/src/atlas/liveOverlay/`):
+
+- A new note and its links bloom when the index has them. A write to a note
+  the map has takes a ring. A link that both a write's evidence and that
+  bloom could draw is drawn by whichever comes first.
+- A numbered badge stands where each agent made its last call, for 8
+  seconds. It says that a call was made there, not that the agent is
+  running.
+- When a live write endorses a claim from a source the claim did not have,
+  the claim's note takes a ring for each separate origin. The page asks
+  `links` and `read` for this as the viewer, says "Reinforced by 2 separate
+  origins", and never that the claim is true. A claim whose records could
+  not all be read is not marked.
+- A replay has the map to itself, under the label "Replay of recorded
+  calls". It asks nothing of the server and moves no badge.
+- Calls that come late after a lost connection are listed and not played.
+- "Live: …" at the top of the map opens the same in words: who was seen
+  (with Follow, which moves the map only when pressed), the reinforced
+  claims and why, and the calls.
+
+Choosing a session or "Show my own calls" starts all of it afresh, and
+turning Live off ends it. The map offers no preview of writes that nobody
+made.
+
 The Live Trace Drawer docks at the bottom, collapsed by default. Collapsed,
 it is a 40px handle with the latest visible call in one line: tool,
 target, result counts, time. Expanded, it is a `role="log"` list of the
@@ -1692,7 +1716,7 @@ Try again when a retry can help.
 | View | Empty | Loading | Error |
 |---|---|---|---|
 | Saved view | Missing items get a dismissible notice. | "Opening saved view…" | Back to Atlas, plus Try again when a retry can help. |
-| Atlas | A memory in which the server counts nothing at all: "No notes on the map yet" over the map, with a prompt for the assistant, where the note will be, and a sample (`ui/src/atlas/onboarding/`). The first note ends it for good, without a reload, and is selected where that does not cover the map. On a past date: "No notes on the map at this date" and Back to now. With repositories or unreadable files: "No notes you can read yet." Action: New note, if the caller can write. With sources and no other note: "3 notes in sources/ are ready to search." and Open Search too. Until they are counted, or if they cannot be: "No notes on the map yet." | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. With no note on the map, the panel over it tells of the failure instead, unless the index cannot answer yet. |
+| Atlas | A memory in which the server counts nothing at all: "No notes on the map yet" over the map, with a prompt for the assistant, where the note will be, and a sample (`ui/src/atlas/onboarding/`). The first note ends it for good, without a reload, and is selected if its write was seen live and that does not cover the map. On a past date: "No notes on the map at this date" and Back to now. With repositories or unreadable files: "No notes you can read yet." Action: New note, if the caller can write. With sources and no other note: "3 notes in sources/ are ready to search." and Open Search too. Until they are counted, or if they cannot be: "No notes on the map yet." | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. With no note on the map, the panel over it tells of the failure instead, unless the index cannot answer yet. |
 | Atlas repositories | "No repository is configured", and the command that adds one (8.7). One without an index is listed as "not indexed yet". | "Loading the repositories". | Alert in the list, with Try again; the vaults stay. While the server fails or asks for time: "The repositories are listed once the server answers." |
 | Atlas code | A directory or file with nothing in it says so. A file without symbols shows its text. Unknown place: "Not in the code index". Repository without an index: "Not indexed yet". | "Loading the code" in place of the tiles. | Alert in place of the tiles; the breadcrumb stays. Linked notes and references fail on their own. |
 | After a write | n/a | "Superseded (indexing…)" on the original line, re-read for up to 15s. | Pending mark stays, with Retry. |

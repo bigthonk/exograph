@@ -88,7 +88,6 @@ import { liveBackendServed } from '../live/source';
 import { COMPARE_OPEN } from '../timeline';
 import { isTraceStepState } from './live/pulse';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
-import { useLiveFiring } from './live/useLiveFiring';
 import { Onboarding, type FirstMemory } from './onboarding';
 import { hasNotes } from './onboarding/stage';
 import { useFirstWrite } from './onboarding/useFirstWrite';
@@ -175,7 +174,7 @@ const HEADING: RefObject<HTMLElement | null> = {
 const COUNT_AHEAD_MS = 3000;
 
 /**
- * Said when the map at Now has no note to draw, and the memory is not known to be new: the
+ * Said when the map has no note to draw, and the memory is not known to be new: the
  * caller can read only sources, which are drawn where a note cites them, or there are
  * repositories, or files that cannot be read, or the server has not counted. It leaves the
  * map in sight and in reach, for the repositories around the vaults. A memory with nothing
@@ -185,12 +184,14 @@ function NoNotes({
   sources,
   repositories,
   canWrite,
+  pastDate,
   onNew,
 }: {
   /** How many sources the caller can read; undefined while that is not known. */
   sources: number | undefined;
   repositories: number;
   canWrite: boolean;
+  pastDate: boolean;
   onNew: () => void;
 }) {
   return (
@@ -207,7 +208,13 @@ function NoNotes({
                   : `${sources.toLocaleString()} notes in sources/ are ready to search.`}
           </h2>
           <p className="mt-1 text-sm text-fg-muted">
-            Notes you write, and notes agents write for you, appear here as discs on their vault.
+            {pastDate ? (
+              <span id="atlas-new-note-reason">
+                Writes are off while the map shows a past date.
+              </span>
+            ) : (
+              'Notes you write, and notes agents write for you, appear here as discs on their vault.'
+            )}
             {sources ? ' A note in sources/ is drawn once a note cites it.' : ''}
             {repositories > 0 ? ' Choose a repository to explore its code.' : ''}
           </p>
@@ -220,7 +227,18 @@ function NoNotes({
             Open Search
           </Link>
         ) : null}
-        {canWrite ? <Button onClick={onNew}>New note</Button> : null}
+        {canWrite ? (
+          <Button
+            aria-disabled={pastDate || undefined}
+            aria-describedby={pastDate ? 'atlas-new-note-reason' : undefined}
+            className="aria-disabled:cursor-not-allowed aria-disabled:border-line-control aria-disabled:bg-surface-2 aria-disabled:text-fg-subtle"
+            onClick={() => {
+              if (!pastDate) onNew();
+            }}
+          >
+            New note
+          </Button>
+        ) : null}
       </div>
     </div>
   );
@@ -797,10 +815,10 @@ function LiveAtlas({
   }, [hood, selectedKey, scene]);
 
   // Live firing (spec 8.6): off by default, and in the address as live=1 (spec 2).
-  // While on, events paint on the map. Until M4's routes are served, Live is hidden.
+  // While on, the map tells what each call did (liveOverlay/). Until M4's routes are
+  // served, Live is hidden.
   const liveServed = liveBackendServed();
   const live = liveServed && loc.live;
-  useLiveFiring(live, api);
   const toggleLive = useCallback(() => {
     update({ live: !locRef.current.live });
   }, [update]);
@@ -1301,8 +1319,14 @@ function LiveAtlas({
   const unread = onMap ? null : longestWait(snapshot.error, vaultError);
   const notReady = unread?.code === 'not_indexed';
   const failure = notReady ? null : unread;
+  // The steps, and the way back from a past date, are for a memory with nothing in it. Any
+  // other keeps its box on a past date too, with its sources and repositories.
   const notNew =
-    empty && asOf === null && filterCount === 0 && !begun && unread === null && readable.length > 0;
+    empty &&
+    filterCount === 0 &&
+    unread === null &&
+    readable.length > 0 &&
+    (asOf === null ? !begun : !repositories.bare);
   const onboarding = (overview !== null || failure !== null) && !notReady && !asking && !notNew;
   const onFirstMemory = ({ vault, note }: FirstMemory) => {
     setWelcomed(false);
@@ -1589,16 +1613,6 @@ function LiveAtlas({
           >
             Repositories
           </button>
-          {code === null && (
-            <button
-              type="button"
-              disabled={!scene.notes.size}
-              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full bg-map-ink px-4 text-sm font-medium text-map enabled:hover:bg-map-ink-muted disabled:bg-surface-2 disabled:text-fg-subtle"
-              onClick={() => canvas.current?.previewGrowth?.()}
-            >
-              <span aria-hidden="true">▶</span> Preview growth
-            </button>
-          )}
           {/* It moves the map, so it is out of reach while code covers that. */}
           <div inert={code !== null} className={code !== null ? 'invisible' : ''}>
             <AtlasToolbar
@@ -1779,6 +1793,7 @@ function LiveAtlas({
                   onView={onView}
                   start={kept?.camera ?? null}
                   onCamera={onCamera}
+                  live={live}
                 />
                 {(snapshot.status === 'loading' && !overview && failure === null) ||
                 (groups === null && focusedState?.status === 'loading' && only !== null) ||
@@ -1797,6 +1812,7 @@ function LiveAtlas({
                     sources={overview.cut ? undefined : repositories.notes}
                     repositories={repositories.total}
                     canWrite={session.vaults.write.length > 0}
+                    pastDate={asOf !== null}
                     onNew={() => void navigate('/inspect?compose=new')}
                   />
                 ) : null}
@@ -1815,7 +1831,9 @@ function LiveAtlas({
                       if (failure) store.retry();
                       else void store.load();
                       // The map leaves out sources; only the count tells of them.
-                      repositories.refresh();
+                      // A count that failed has to be asked for anew, unless the server wants time.
+                      if (!repositories.error) repositories.refresh();
+                      else if (waitOf(repositories.error) === 0) repositories.reload();
                     }}
                     onClearFilters={() => {
                       onFilters(NO_FILTERS);

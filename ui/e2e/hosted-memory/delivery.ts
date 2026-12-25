@@ -1,6 +1,6 @@
 // What was seen of one write on its way from the agent's answer to the screen, and what
 // that says when something is missing. The map shows a write in two ways that fail apart:
-// its data (the note, its lines and links) and its animation (a pulse, a growth mark). A
+// its data (the note, its lines and links) and its animation (a pulse, or the growth of a new note). A
 // journey that only looked for one of them could not say which was lost.
 
 /** When each thing was first seen, in ms on this machine's clock; null when it never was. */

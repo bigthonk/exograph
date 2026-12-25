@@ -57,7 +57,8 @@ export function sceneProject(
   };
 }
 
-function endOf(edge: SceneEdge): FiringPlace | null {
+/** The place an edge of the map leads to. */
+export function endOf(edge: SceneEdge): FiringPlace | null {
   if (edge.toNote) return { vault: edge.toNote.note.vault, note: edge.toNote.note.path };
   if (edge.toShelf) return { vault: edge.toShelf.vault, note: edge.toShelf.path };
   return edge.toReef ? { repo: edge.toReef.repo } : null;

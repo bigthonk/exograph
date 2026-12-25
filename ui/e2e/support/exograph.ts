@@ -182,7 +182,9 @@ function start(
   ready: RegExp,
   place: Place = {},
 ): Promise<{ child: ChildProcess; match: RegExpExecArray; log: string[] }> {
-  const child = track(spawn(binary(), args, { ...place, stdio: ['ignore', 'ignore', 'pipe'] }));
+  const child = track(
+    spawn(resolve(binary()), args, { ...place, stdio: ['ignore', 'ignore', 'pipe'] }),
+  );
   const log: string[] = [];
   return new Promise((resolvePromise, reject) => {
     const timer = setTimeout(() => {

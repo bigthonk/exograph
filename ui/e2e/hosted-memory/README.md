@@ -32,14 +32,14 @@ warning: they hold sign-in tokens ([`../README.md`](../README.md)).
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | reaches Activity and the open Atlas … as a new linked note   | Activity names the agent and whom it writes for, as the vault's author record does. The map lists the note and its link, names the writer as it grows, and paints the note's name after its animation is over                                                   |
 | reaches them as a line too …                                 | A line joins a note that was there. The map counts it, and the pulse is round that note, not the one selected                                                                                                                                                   |
-| a missing animation and missing data are told apart          | With the graph withheld, the pulse is painted and the note is not there: `data missing`. With Live firing off, the line is there and nothing moves: `animation missing`. The same verdict when the canvas is see-through while the pulse is painted             |
+| a missing animation and missing data are told apart          | With the graph withheld, the pulse is painted and the line is not there: `data missing`. With Live firing off, the line is there and nothing moves: `animation missing`. The same verdict when the map is see-through while the pulse is painted                |
 | made while the connection was lost …                         | The relay is cut, the agent writes, and the views catch up when it is mended. The server then sends the same event again, on the stream and in the history that Try again loads: one step, one row, no second pulse. The next write arrives over the new stream |
 | is replayed from the trace …                                 | Replay paints the write again. The page calls nothing, no call is recorded, and the vault files, the write log and Activity stay as they were                                                                                                                   |
 | … a restart whose index starts from nothing                  | The server stops, its index is deleted, and another starts on the same root while the views stay open. The agent writes at once, in a new session, to a root of 1,200 notes                                                                                     |
 | stays out of the views of a person who cannot read its vault | Bob has both views open too. The write is in no page, painted text, answer, live event or trace history of his. The same agent's write to a vault he reads is in both views                                                                                     |
 
 `delivery.ts` decides between the verdicts, data before animation. `recorder.ts` watches
-from inside the page: the events it receives, the text and pulses its canvas shows, and
+from inside the page: the events it receives, the text and pulses its map shows, and
 when its document first holds a row.
 
 ## Timings
@@ -67,8 +67,8 @@ seconds, not when a write is slow.
   back. No pulse marks it, and nothing tells him when it is made.
 - **A line on an existing note has a pulse, and no growth mark.** Growth counts new notes and
   links. With Live firing off, such a write changes the map without any movement.
-- **The first pulse of a new note is round its vault**, not the note, which the map does not
-  hold yet when the event comes.
+- **A new note has no pulse.** The map does not hold it yet when the event comes, and its
+  growth is the one highlight of that write.
 
 Every `/api` route that the open views call is served in hosted mode. Each journey lists what
 they were answered in its report (`routes`), also when it fails, and none passes when a route
