@@ -212,6 +212,9 @@ def search(session, verbosity):
     return body if ok else {}           # a new root may have no index yet
 
 
+WAYS = ("concise search: ", "detailed search: ", "read by vault: ", "read by path: ")
+
+
 def look(session, chain, ids):
     """What a caller is given by searches and by reads of every note, and what it must not have."""
     found, wrong = set(), set()
@@ -221,15 +224,16 @@ def look(session, chain, ids):
         wrong |= leaked(chain, body, ids)
     for vault, note in sorted({line[2:4] for line in LINES.values()}):
         here = {name for name, line in LINES.items() if line[2:4] == (vault, note)}
-        for place in (vault, None):             # by its vault, and by its path alone
+        for how, place in (("read by vault: ", vault), ("read by path: ", None)):
             ok, body = session.ask("read", vault=place, note=note, verbosity="detailed")
             if ok:
-                found |= {"read: " + name for name in here if LINES[name][4] in body["text"]}
+                found |= {how + name for name in here if LINES[name][4] in body["text"]}
                 wrong |= leaked(chain, body, ids)
                 continue
             # What is out of reach must read as what does not exist: the two differ in the asked place only.
             nobody = session.ask("read", vault="team/nobody" if place else None, note="notes/nobody.md", verbosity="detailed")[1]
-            if body != json.loads(json.dumps(nobody).replace("team/nobody", vault).replace("notes/nobody.md", note)):
+            same = json.loads(json.dumps(nobody).replace("team/nobody", vault).replace("notes/nobody.md", note))
+            if body != same or body["error"]["code"] != "not_found":
                 wrong.add("%s in %s, told apart from a note that does not exist" % (note, vault))
     return found, wrong
 
@@ -271,12 +275,17 @@ def run(binary, root, say=print):
     with open(bootstrap.SAMPLE, "rb") as f:
         sample = f.read()
 
+    def make():
+        """All that `bootstrap.py --root` does, but for the printing. True when it made the root."""
+        return bootstrap.report(binary, root, sample, lambda _: None)
+
+
     say("1. The root")
-    check("a new root", bootstrap.bootstrap(binary, root, sample), True)
+    check("a new root", make(), True)
     with open(os.path.join(root, bootstrap.NAME), "a") as f:
         f.write(COLLEAGUE)
     before = tree(root)
-    check("the root is made again", bootstrap.bootstrap(binary, root, sample), False)
+    check("the root is made again", make(), False)
     same = check("what the second bootstrap changed", changed(before, tree(root)), [])
     check("the repositories", bootstrap.ask(binary, "repo", "list", "--root", root)[0]["repos"], [])
     say("  made from the sample; then a person was added by hand, and a second bootstrap %s"
@@ -327,16 +336,15 @@ def run(binary, root, say=print):
         # Every line can be found by somebody before anybody is said not to find it.
         deadline = time.monotonic() + WAIT
         for chain, sees in SEES.items():
-            while given(search(sessions[chain], "detailed"), ids) < sees and time.monotonic() < deadline:
+            while not sees <= given(search(sessions[chain], "detailed"), ids) and time.monotonic() < deadline:
                 time.sleep(0.2)
         for chain, sees in SEES.items():
             found, wrong = look(sessions[chain], chain, ids)
-            check(chain + ": what it is given", found, {how + name for name in sees for how in
-                                                       ("concise search: ", "detailed search: ", "read: ")})
+            check(chain + ": what it is given", found, {how + name for name in sees for how in WAYS})
             if wrong:
                 problems.append("%s was given what it must not see: %s" % (chain, ", ".join(sorted(wrong))))
             say("  %-29s %s" % (chain, "LEAK: " + ", ".join(sorted(wrong)) if wrong else
-                                ", ".join(n for n in LINES if "read: " + n in found) or "nothing"))
+                                ", ".join(n for n in LINES if "read by vault: " + n in found) or "nothing"))
 
         say("\n5. Who wrote the team's note, as builder-two reads it")
         say("  %-19s %-17s %-12s %s" % ("author", "its owner", "working for", "line"))
@@ -355,20 +363,20 @@ def run(binary, root, say=print):
         say("\n6. The same root again")
         good = len(problems)
         before = tree(root)
-        check("the root is made again", bootstrap.bootstrap(binary, root, sample), False)
+        check("the root is made again", make(), False)
         check("what a bootstrap beside the server changed", changed(before, tree(root)), [])
     finally:
         code = server.stop()
     check("how the server ended", code, 0)
     before = tree(root)
-    check("the root is made again", bootstrap.bootstrap(binary, root, sample), False)
+    check("the root is made again", make(), False)
     check("what a bootstrap of the used root changed", changed(before, tree(root)), [])
     check("files that hold a token", [path for path, (_, data) in tree(root, None).items()
                                       if any(token.encode() in data for token in tokens.values())], [])
     server = Hosted(binary, root)
     try:
         found, wrong = look(Session(server.address, tokens[ONE]), ONE, ids)
-        check("builder-one after a restart, by the same credential", {f[6:] for f in found if f.startswith("read: ")}, SEES[ONE])
+        check("builder-one after a restart, by the same credential", found, {how + name for name in SEES[ONE] for how in WAYS})
         check("builder-one after a restart: what it must not see", wrong, set())
     finally:
         server.stop()

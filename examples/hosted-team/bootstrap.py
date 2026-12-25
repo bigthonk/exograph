@@ -36,7 +36,10 @@ def ask(binary, *args):
     done = subprocess.run([binary, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     if done.returncode:
         raise Refused(done.stderr.strip().removeprefix("exograph: "))
-    return json.loads(done.stdout), done.stderr.strip()
+    try:
+        return json.loads(done.stdout), done.stderr.strip()
+    except ValueError:
+        raise Refused("%s %s did not answer as exograph does" % (binary, " ".join(args[:2]))) from None
 
 
 def private(path):
@@ -76,6 +79,7 @@ def make(binary, root, config):
 
 def bootstrap(binary, root, config):
     """Makes the root or leaves the one that is there, then checks it. True when made."""
+    root = os.path.normpath(root)       # with a slash at its end, a link would pass for a folder
     path = os.path.join(root, NAME)
     if os.path.lexists(root):
         private(root)
@@ -126,26 +130,31 @@ def show_scopes(rows, say):
                             else ", ".join(("+" if v in writes else "") + v for v in sorted(reads))))
 
 
+def report(binary, root, config, say):
+    """`bootstrap`, then what the root is now: who may read and write what, and its repositories."""
+    made = bootstrap(binary, root, config)
+    path = os.path.join(root, NAME)
+    with open(path, "rb") as f:
+        same = f.read() == config
+    say("%s %s%s" % ("made" if made else "kept", path, "" if same else ", which differs from the config given"))
+    show_scopes(scopes(binary, root), say)
+    repos = ask(binary, "repo", "list", "--root", root)[0]["repos"]
+    say("repositories:" if repos else "repositories: none")
+    for repo in repos:
+        say("  %s, which every caller above reads in full" % repo["id"])
+    return made
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", required=True, help="the folder to make or to check")
     parser.add_argument("--config", default=SAMPLE, help="what a new root starts from; default: the sample beside this script")
     parser.add_argument("--binary", default=BINARY, help="default: the release build in rattle/rust")
     args = parser.parse_args()
-    root = os.path.normpath(args.root)      # with a slash at its end, a link would pass for a folder
     try:
         with open(args.config, "rb") as f:
             config = f.read()
-        made = bootstrap(args.binary, root, config)
-        with open(os.path.join(root, NAME), "rb") as f:
-            same = f.read() == config
-        print("%s %s" % ("made" if made else "kept", os.path.join(root, NAME))
-              + ("" if same else ", which differs from %s" % args.config))
-        show_scopes(scopes(args.binary, root), print)
-        repos = ask(args.binary, "repo", "list", "--root", root)[0]["repos"]
-        print("repositories: " + ("" if repos else "none"))
-        for repo in repos:
-            print("  %s, which every caller above reads in full" % repo["id"])
+        report(args.binary, args.root, config, print)
     except (Refused, OSError, subprocess.SubprocessError) as why:
         print("refused: %s" % why, file=sys.stderr)
         return 1

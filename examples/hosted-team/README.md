@@ -102,7 +102,7 @@ repositories: none
   table, from the config that is there. To change a root, edit its `exograph.toml`.
 - **It refuses,** with status 1, a folder that other accounts can open, one that belongs to
   another account, a link, a folder of other files, a config the binary does not accept, and a
-  root with a damaged credential file. It does not read the notes.
+  root with a damaged credential file. It does not check the notes.
 
 Then issue one credential for each client, in a private terminal. Each command prints its token
 once. Give it to that client alone, through a secret manager.
@@ -145,8 +145,9 @@ The table that `bootstrap.py` prints is the whole of it. What is easily missed:
 - **A line goes to the team only if the write says `"vault": "team/engineering"`.** Without a
   `vault` it goes to the caller's own: the person's, or the agent's when it works by itself. A
   reviewer working for Dana has none here, and is refused.
-- **`org` is open to every credential of the root,** to read and to write, for people outside the
-  team too. There is no setting that makes it read-only.
+- **`org` is open to every person and agent in the config,** to read and to write, for people
+  outside the team too. There is no setting that makes it read-only. Only an agent working for
+  somebody can be kept out of it, by its `ceiling`.
 - **An agent's own vault is not private from the team.** Every person in the team that owns the
   agent reads it. They cannot write to it, and the other agents do not see it.
 - **An agent working for a person would see that person's private notes** without the `ceiling` in

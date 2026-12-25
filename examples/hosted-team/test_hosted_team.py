@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -59,8 +60,8 @@ class Bootstrap(Folder):
         for folder, folders, names in os.walk(self.folder):
             for path in [folder] + [os.path.join(folder, name) for name in folders + names]:
                 st = os.lstat(path)
-                data = b""
-                if os.path.isfile(path):
+                data = os.readlink(path) if os.path.islink(path) else b""
+                if stat.S_ISREG(st.st_mode):
                     with open(path, "rb") as f:
                         data = f.read()
                 found[path] = st.st_mode, st.st_mtime_ns, st.st_ino, data
@@ -124,6 +125,16 @@ class Bootstrap(Folder):
         self.refused("is not a folder")
         self.refused("is not a folder", root=self.root + "/")
 
+    def test_schema_1_is_refused(self):
+        old = self.file("old.toml", 'schema = 1\nprincipal = "kim"\n')
+        self.refused("schema = 1 was withdrawn", "--config", old)
+        os.mkdir(self.root, 0o700)
+        os.rename(old, os.path.join(self.root, "exograph.toml"))
+        self.refused("schema = 1 was withdrawn")
+
+    def test_a_program_that_is_not_exograph(self):
+        self.refused("did not answer as exograph does", "--binary", "/bin/true")
+
     def test_a_config_the_binary_refuses(self):
         bad = self.file("bad.toml", 'schema = 2\norganisation = "acme"\n[agents.stray]\n')
         self.refused("owner", "--config", bad)
@@ -172,7 +183,7 @@ class Bootstrap(Folder):
     def test_a_repository_is_named_with_who_reads_it(self):
         ok, said = self.start("--config", self.file("code.toml", SAMPLE.decode() + '\n[[repo]]\nurl = "https://example.test/a/b.git"\n'))
         self.assertTrue(ok, said)
-        self.assertIn("repositories: \n  example.test/a/b, which every caller above reads in full\n", said)
+        self.assertIn("repositories:\n  example.test/a/b, which every caller above reads in full\n", said)
 
 
 class Broken(Folder):
@@ -207,13 +218,13 @@ class Broken(Folder):
     def test_a_sample_with_a_repository(self):
         with mock.patch.object(bootstrap, "ask", self.asked):
             found = self.play()
-        self.assertIn("the repositories: got ['one'], expected []", found)
+        self.assertIn("the repositories: got [{'id': 'one'}], expected []", found)
 
     @staticmethod
     def asked(binary, *args, real=bootstrap.ask):
         """`repo list` with a repository, so that no test asks the network for one."""
         body, said = real(binary, *args)
-        return ({"repos": ["one"]}, said) if args[:2] == ("repo", "list") else (body, said)
+        return ({"repos": [{"id": "one"}]}, said) if args[:2] == ("repo", "list") else (body, said)
 
     def test_two_agents_with_one_credential(self):
         real = example.issue
@@ -304,6 +315,13 @@ class Broken(Folder):
         self.assertRegex(found, "(?m)^agent:reviewer: what it is given: ")
         self.assertNotIn("must not see", found)
 
+    def test_a_note_that_is_not_found_by_its_path_alone(self):
+        def change(session, tool, args, ok, body):
+            if tool == "read" and ok and args.get("vault") is None:
+                ok, body = session.call("read", {"note": args["note"], "vault": "team/nobody"})[:2]
+            return ok, body
+        self.assertRegex(self.answering(change), "(?m)^agent:reviewer: what it is given: ")
+
     def test_a_refusal_that_admits_the_note(self):
         def change(session, tool, args, ok, body):
             if not ok and args.get("vault") == "person/dana":
@@ -340,6 +358,13 @@ class Works(Folder):
         issued = bootstrap.ask(BINARY, "credential", "list", "--root", self.root)[0]
         self.assertEqual(sorted(" > ".join(one["chain"]) for one in issued),
                          sorted(chain for chain in example.SCOPES if chain != OMAR))
+
+    def test_a_root_that_is_kept(self):
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch("sys.argv", ["run.py", "--binary", BINARY, "--keep", self.root]):
+            self.assertEqual(example.main(), 0)
+        ok, said = Bootstrap.start(self)        # the operator's command, on a root that was used
+        self.assertTrue(ok and said.startswith("kept "), said)
+        self.assertRegex(said, r"(?m)^  person:omar +\+org, \+person/omar$")
 
     def test_the_sample(self):
         config = tomllib.loads(SAMPLE.decode())
