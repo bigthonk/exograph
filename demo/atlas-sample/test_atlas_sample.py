@@ -370,6 +370,26 @@ class Exported(unittest.TestCase):
         answer, = [event for event in graph["events"] if event["kind"] == "retrieved"]
         self.assertEqual(answer["nodeIds"][:3], ["agent-relay", "line-launch-friday", "line-launch-thursday"])
 
+    def test_relay_itself_retrieves_the_launch_in_a_session_of_its_own(self):
+        sessions = []
+
+        class Recorder(seed.Session):
+            def __init__(self, root, who):
+                self.calls = []
+                sessions.append((who, self.calls))
+                super().__init__(root, who)
+
+            def call(self, tool, **args):
+                self.calls.append((tool, args.get("query") or args.get("note")))
+                return super().call(tool, **args)
+
+        self.assertEqual(self.export("callers", story(), Recorder), SAVED)
+        # The whole session, so nothing was read before the search. The reads are of the line
+        # that holds and of the one it replaced.
+        self.assertEqual([one for one in sessions if "search" in dict(one[1])], [
+            (["--as", "agent:relay", "--for", "person:alice"],
+             [("search", "When does Kestrel launch?")] + [("read", "launch/launch-plan.md")] * 2)])
+
     def test_other_words_than_the_storys_are_not_written(self):
         class Garbled(seed.Session):
             def call(self, tool, **args):
