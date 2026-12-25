@@ -6,12 +6,7 @@ Atlas and follow it to its source, including after restarting the UI?
 Use a **trusted local release archive** and its `SHA256SUMS`, with the checkout
 at the candidate commit. The checksum file checks integrity. Verify provenance
 separately. Each native runner needs Git, tar, curl, sh, sha256sum or shasum,
-Node 24 and Chromium for Playwright. Prepare the browser and a fresh independent
-UI build from the clean checkout before going offline.
-
-```sh
-(cd ui && npm ci && npx playwright install chromium-headless-shell && npm run build)
-```
+Node 24 and Chromium for Playwright.
 
 Set `name` to the release name, including the leading `v`. For a local rehearsal
 on one native runner, set `target` to its triple below and follow the
@@ -24,6 +19,13 @@ packaging/checksums.sh "$name" dist
 ```
 
 ## Run on each native runner
+
+After staging or building the archive, prepare the browser and build the UI
+afresh from the clean candidate checkout before going offline.
+
+```sh
+(cd ui && npm ci && npx playwright install chromium-headless-shell && npm run build)
+```
 
 Run only the matching command from the repository root. Replace `dist` with
 the location of the staged files. For the focused tests, substitute `test.mjs`
@@ -56,7 +58,8 @@ or failed result leaves that target unverified. Rerun for every new candidate.
 The runner stages the files under a disposable home with spaces. The checkout's
 `install.sh` selects the native archive over a local file URL. The runner
 compares installed bytes, runs that absolute path for `init --no-clients` and
-`ui`, and compares every served UI asset with `ui/dist`. Chromium signs in with
+`ui`, and checks that each UI asset in `ui/dist` is served byte for byte.
+The first start uses the default port if free. Chromium signs in with
 the printed link and opens Atlas from Welcome. Enable **Show my own calls** in
 the trace drawer to reproduce the live update. The runner saves a fictional
 memory, checks the Markdown, the count from zero to one and the title drawn

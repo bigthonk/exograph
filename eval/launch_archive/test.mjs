@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,7 +21,7 @@ const values = inputs();
 assert(values.archive && values.manifest && values.target);
 const dir = mkdtempSync(join(tmpdir(), 'Atlas gate '));
 const scratch = join(dir, 'homes');
-mkdirSync(scratch);
+const alias = join(dir, 'runner');
 const target = values.target;
 const archive = join(dir, basename(values.archive));
 const manifest = join(dir, 'checksums with spaces');
@@ -29,15 +30,7 @@ const forbidden = /exgui_|#token|bearer|https?:|\/home\/|\/Users\/|canary/i;
 function check(expected, failure) {
   const child = spawnSync(
     process.execPath,
-    [
-      join(import.meta.dirname, 'run.mjs'),
-      '--archive',
-      archive,
-      '--manifest',
-      manifest,
-      '--target',
-      target,
-    ],
+    [join(alias, 'run.mjs'), '--archive', archive, '--manifest', manifest, '--target', target],
     {
       encoding: 'utf8',
       timeout: 240000,
@@ -55,6 +48,10 @@ function check(expected, failure) {
 }
 
 try {
+  // An absolute checkout path may include a symlink, including on macOS.
+  symlinkSync(import.meta.dirname, alias, 'dir');
+  mkdirSync(scratch);
+  assert.equal((await run({ target: 'canary' })).unrun.length, 4);
   copyFileSync(values.manifest, manifest);
   assert(!check(1, 'inputs').binary_sha256);
   copyFileSync(values.archive, archive);
@@ -64,7 +61,16 @@ try {
   assert.equal(pass.unrun.length, 3);
   assert(!pass.unrun.includes(target));
   assert.match(pass.sha, /^[a-f0-9]{40}$/);
-  for (const stage of ['write', 'growth', 'source', 'restart', 'persisted_source', 'cleanup']) {
+  for (const stage of [
+    'write',
+    'growth',
+    'source',
+    'first_stop',
+    'restart',
+    'persisted_source',
+    'restart_stop',
+    'cleanup',
+  ]) {
     assert(Number.isInteger(pass.timings_ms[stage]));
   }
 

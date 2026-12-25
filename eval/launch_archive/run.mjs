@@ -3,10 +3,18 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
-import { createServer } from 'node:net';
-import { networkInterfaces, tmpdir } from 'node:os';
+import { createServer, isIPv4 } from 'node:net';
+import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -28,9 +36,6 @@ const title = 'Harbour schedule';
 const text = 'The harbour ferry leaves on Thursday';
 const source = 'Fictional timetable';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const loopback = Object.values(networkInterfaces())
-  .flat()
-  .find((ip) => ip.internal && ip.family === 'IPv4').address;
 
 function install({ archive, manifest, target }, home, env, report, step) {
   const exec = (file, args, extra = {}) =>
@@ -45,6 +50,18 @@ function install({ archive, manifest, target }, home, env, report, step) {
   const revision = exec('git', ['-C', repo, 'rev-parse', 'HEAD']).toString().trim();
   assert.match(revision, /^[a-f0-9]{40}$/);
   report.sha = revision;
+  const changes = exec('git', [
+    '-C',
+    repo,
+    'status',
+    '--porcelain',
+    '--',
+    'ui',
+    'rattle/rust',
+    'packaging',
+    'install.sh',
+  ]);
+  assert.equal(changes.length, 0);
   const version = exec(join(repo, 'packaging/version.sh'), []).toString().trim();
   const name = basename(archive);
   const release = ['v' + version, 'v' + version + '-dev.' + revision.slice(0, 12)].find(
@@ -121,7 +138,7 @@ async function inspect(page) {
 async function visit(bin, env, dist, step, previous) {
   const restart = Boolean(previous);
   step(restart ? 'restart' : 'first_start');
-  const child = spawn(bin, ['ui', '--as', 'person:alice', ...(restart ? [] : ['--port', '0'])], {
+  const child = spawn(bin, ['ui', '--as', 'person:alice'], {
     cwd: env.HOME,
     env,
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -140,16 +157,23 @@ async function visit(bin, env, dist, step, previous) {
         break;
       }
     }
-    assert(link && link.protocol === 'http:' && link.hostname === loopback && link.port);
+    assert(
+      link &&
+        link.protocol === 'http:' &&
+        isIPv4(link.hostname) &&
+        link.hostname.startsWith('127.') &&
+        link.port,
+    );
+    assert.equal(link.port !== '4747', fallback);
     assert.match(link.hash, /^#token=exgui_[a-f0-9]{64}$/);
     const token = link.hash.slice('#token='.length);
     if (restart) {
-      assert(fallback && link.port !== '4747');
-      assert.notEqual(token, previous);
+      assert(fallback);
+      assert.notEqual(token, previous.token);
     }
     step(restart ? 'reauthenticate' : 'authenticate');
     const session = link.origin + '/api/session';
-    const headers = restart ? { authorization: 'Bearer ' + previous } : {};
+    const headers = restart ? { authorization: 'Bearer ' + previous.token } : {};
     const refused = await fetch(session, {
       headers,
       redirect: 'error',
@@ -168,9 +192,12 @@ async function visit(bin, env, dist, step, previous) {
       viewport: { width: 1440, height: 900 },
     });
     page.setDefaultTimeout(25000);
-    await page.route('**/*', (route) =>
-      new URL(route.request().url()).origin === link.origin ? route.continue() : route.abort(),
-    );
+    let external = 0;
+    await page.route('**/*', (route) => {
+      if (new URL(route.request().url()).origin === link.origin) return route.continue();
+      external++;
+      return route.abort();
+    });
     const [answer] = await Promise.all([page.waitForResponse(session), page.goto(link.href)]);
     assert.equal(answer.status(), 200);
     assert.equal((await answer.json()).caller.actor, 'person:alice');
@@ -208,7 +235,9 @@ async function visit(bin, env, dist, step, previous) {
     assert.equal(new URL(page.url()).hash, '');
     step(restart ? 'persisted_source' : 'source');
     await inspect(page);
-    return token;
+    assert.equal(external, 0);
+    step(restart ? 'restart_stop' : 'first_stop');
+    return { token, host: link.hostname };
   } finally {
     try {
       await browser?.close();
@@ -225,7 +254,7 @@ async function visit(bin, env, dist, step, previous) {
 // diagnostics nor server output (including the sign-in link) may reach the report.
 export async function run(args, dist = join(repo, 'ui/dist')) {
   const start = performance.now();
-  const report = { result: 'FAIL', timings_ms: {}, cleanup: false };
+  const report = { result: 'FAIL', timings_ms: {}, cleanup: false, unrun: targets };
   let at = start;
   let phase;
   function step(next) {
@@ -251,14 +280,14 @@ export async function run(args, dist = join(repo, 'ui/dist')) {
     };
     mkdirSync(env.TMPDIR);
     const bin = install(args, home, env, report, step);
-    const token = await visit(bin, env, dist, step);
+    const first = await visit(bin, env, dist, step);
     step('occupied_port');
     try {
-      await once(busy.listen(4747, loopback), 'listening');
+      await once(busy.listen(4747, first.host), 'listening');
     } catch (error) {
       if (error.code !== 'EADDRINUSE') throw error;
     }
-    await visit(bin, env, dist, step, token);
+    await visit(bin, env, dist, step, first);
     report.result = 'PASS';
   } catch {
     report.failed = phase;
@@ -290,7 +319,7 @@ export function inputs() {
   }
 }
 
-if (import.meta.filename === process.argv[1]) {
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
   delete process.env.DEBUG;
   delete process.env.PWDEBUG;
   const report = await run(inputs());
