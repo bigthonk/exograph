@@ -159,6 +159,11 @@
       "areas": ["performance"]
     },
     {
+      "file": "coming-replacement.e2e.ts",
+      "title": "a decision that still holds is not called superseded in any view, and the day it is replaced is given",
+      "areas": ["graph", "search"]
+    },
+    {
       "file": "disposable-index.e2e.ts",
       "title": "deleting the index and rebuilding it loses nothing a person or an agent wrote",
       "areas": ["disposable index"]
@@ -173,6 +178,11 @@
       "file": "first-five-minutes/first-five-minutes.e2e.ts",
       "title": "the first steps in windows of many sizes › the prompt and its button are in sight, and it is plain that more follows",
       "areas": ["graph", "keyboard"]
+    },
+    {
+      "file": "first-five-minutes/first-five-minutes.e2e.ts",
+      "title": "a first note that is on the map before its live event › is told of at once, then named and selected when the event comes",
+      "areas": ["graph", "live activity"]
     },
     {
       "file": "first-five-minutes/first-five-minutes.e2e.ts",
@@ -648,6 +658,11 @@
       "file": "search-inspect.e2e.ts",
       "title": "Cmd+K, Search and the Inspector › Cmd+K finds a note line as it is typed, and Enter opens it in the Inspector",
       "areas": ["search", "keyboard"]
+    },
+    {
+      "file": "search-inspect.e2e.ts",
+      "title": "Cmd+K, Search and the Inspector › Cmd+K shows on phones and wide windows the words that tell the lines of a note apart",
+      "areas": ["search", "accessibility"]
     },
     {
       "file": "search-inspect.e2e.ts",

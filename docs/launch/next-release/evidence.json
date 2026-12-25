@@ -18,26 +18,26 @@
    }
   },
   "candidate": {
-   "name": "v0.1.0-dev.b3ca5fb28c6a",
+   "name": "v0.2.0-rc.1-dev.d9de4a653755",
    "files": {
-    "exograph-v0.1.0-dev.b3ca5fb28c6a-aarch64-apple-darwin.tar.gz": "ed6b4ed604ce22ebb3dc66964f3a53738a0f991437e6820583812bc859e2a01e",
-    "exograph-v0.1.0-dev.b3ca5fb28c6a-aarch64-unknown-linux-musl.tar.gz": "9ddb8ae2e28cebc632587cb6a96b8bbe1066822accc687eb50ba4f183ee7794d",
-    "exograph-v0.1.0-dev.b3ca5fb28c6a-x86_64-apple-darwin.tar.gz": "7452aa9422d828b852561cfbfee2c7c02aa414e1d1a49effeb758115880db332",
-    "exograph-v0.1.0-dev.b3ca5fb28c6a-x86_64-unknown-linux-musl.tar.gz": "94e2cf8fa49f01fdb52c810f38ab618a5c80e3a70bb1db727588e8192a035b49",
-    "install.sh": "61bdbb669d7cc6d176716870c06b74ed7ead5df81efcb8104ae357edea54099b"
+    "exograph-v0.2.0-rc.1-dev.d9de4a653755-aarch64-apple-darwin.tar.gz": "c1857285a131d48a0315083bf7ba14a298d06518cdc34c32a863b313af49fa7d",
+    "exograph-v0.2.0-rc.1-dev.d9de4a653755-aarch64-unknown-linux-musl.tar.gz": "03565be33c72f941b46205f35cbbfe49fcfd7008c9065a16bbc3ea3efe929241",
+    "exograph-v0.2.0-rc.1-dev.d9de4a653755-x86_64-apple-darwin.tar.gz": "995c3594f259dccd8595bb49f5190e3ac22a3fc98553df06442a12ae650bff17",
+    "exograph-v0.2.0-rc.1-dev.d9de4a653755-x86_64-unknown-linux-musl.tar.gz": "5f1c9a11176191b8d105372270dd764346449ebcfb66421ebcde67dfbb5b4e8b",
+    "install.sh": "b22651758f62a2a416c701bb9481524667028d81144876a186adcde8476baebf"
    },
    "stamps": {
-    "aarch64-apple-darwin": "b3ca5fb28c6aaa0620ad73530feaa12c63fd7cef",
-    "aarch64-unknown-linux-musl": "b3ca5fb28c6aaa0620ad73530feaa12c63fd7cef",
-    "x86_64-apple-darwin": "b3ca5fb28c6aaa0620ad73530feaa12c63fd7cef",
-    "x86_64-unknown-linux-musl": "b3ca5fb28c6aaa0620ad73530feaa12c63fd7cef"
+    "aarch64-apple-darwin": "d9de4a6537552decf4756c25b22989a421283b82",
+    "aarch64-unknown-linux-musl": "d9de4a6537552decf4756c25b22989a421283b82",
+    "x86_64-apple-darwin": "d9de4a6537552decf4756c25b22989a421283b82",
+    "x86_64-unknown-linux-musl": "d9de4a6537552decf4756c25b22989a421283b82"
    }
   }
  },
  "answers": {
   "version": {
    "public": "exograph 0.1.0",
-   "candidate": "exograph 0.1.0"
+   "candidate": "exograph 0.2.0-rc.1"
   },
   "demo": {
    "public": "unknown command",

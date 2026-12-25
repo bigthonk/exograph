@@ -133,6 +133,37 @@ describe('palette note hits', () => {
     expect(dialog.getByRole('option', { name: /60 days/ })).not.toHaveTextContent('superseded');
   });
 
+  it('says what each hit says before whose it is, and names a hit on the note itself', async () => {
+    const user = userEvent.setup();
+    const next = { ...NOTE.line.loc, line_id: 'bbbbbbbbbbbb' };
+    const { vault, note, checksum } = NOTE.loc;
+    const hits: Hit[] = [
+      {
+        ...NOTE,
+        text: ['- [decision] Orchid opens on Monday. #stated (by:alice 2026-10-01)'],
+        superseded_by: [next],
+      },
+      {
+        ...NOTE,
+        loc: next,
+        line: { ...NOTE.line, loc: next, author: { ...NOTE.line.author, kind: 'ai' } },
+        text: ['- [supersedes] Orchid opens on Tuesday. #stated (by:claude@0a1b2c3d 2026-10-02)'],
+      },
+      { loc: { vault, note, checksum }, scope: 'notes', score: 1 },
+    ];
+    renderApp(fakeClient({ search: { more: false, hits } }));
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('{Control>}k{/Control}refund');
+    const dialog = within(screen.getByRole('dialog'));
+    const monday = await dialog.findByRole('option', { name: /Monday/ });
+    expect(monday.textContent).toBe(
+      'Orchid opens on Monday.supersededrefund · eng · human · stated',
+    );
+    const [, tuesday, title] = dialog.getAllByRole('option').slice(1);
+    expect(tuesday?.textContent).toBe('Orchid opens on Tuesday.refund · eng · AI · stated');
+    expect(title?.textContent).toBe('refundeng');
+  });
+
   it('leaves a palette hit unmarked before its replacement takes effect', async () => {
     const user = userEvent.setup();
     const hit = {
@@ -146,6 +177,52 @@ describe('palette note hits', () => {
     expect(await screen.findByRole('option', { name: /30 days/ })).not.toHaveTextContent(
       'superseded',
     );
+  });
+
+  it('leaves a hit unmarked until its replacement starts, and gives the day', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout'],
+      now: new Date(2027, 0, 13, 23, 58),
+      shouldAdvanceTime: true,
+    });
+    try {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      const hit = (to: string, id: string, text: string): Hit => ({
+        ...NOTE,
+        loc: { ...NOTE.loc, line_id: id },
+        text: [text],
+        line: { ...NOTE.line, valid: { from: '2026-10-01', to } },
+        superseded_by: [{ ...NOTE.line.loc, line_id: 'bbbbbbbbbbbb' }],
+      });
+      const hits = [
+        hit('2027-01-14', 'aaaaaaaaaaaa', '- [decision] The refund window is 30 days #stated'),
+        // An end of its own does not tell when the replacement starts.
+        hit(
+          '2027-01-14',
+          'cccccccccccc',
+          '- [decision] @effective[2026-10-01,2027-01-14) The refund window is 45 days #stated',
+        ),
+        hit('2026-10-20', 'dddddddddddd', '- [decision] The refund window is 60 days #stated'),
+      ];
+      renderApp(fakeClient({ search: { more: false, hits } }));
+      await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+      await user.keyboard('{Control>}k{/Control}refund');
+      await screen.findByRole('option', { name: /30 days/ });
+      const row = (name: RegExp) => screen.getByRole('option', { name });
+      expect(row(/30 days/)).not.toHaveTextContent('superseded');
+      expect(row(/30 days/)).toHaveTextContent('Will be replaced from 2027-01-14');
+      for (const name of [/45 days/, /60 days/]) {
+        expect(row(name)).toHaveTextContent('superseded');
+        expect(row(name)).not.toHaveTextContent('Will be replaced');
+      }
+      act(() => {
+        vi.advanceTimersByTime(3 * 60_000);
+      });
+      expect(row(/30 days/)).toHaveTextContent('superseded');
+      expect(row(/30 days/)).not.toHaveTextContent('Will be replaced');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('passes palette vault and author facets into the live note search', async () => {

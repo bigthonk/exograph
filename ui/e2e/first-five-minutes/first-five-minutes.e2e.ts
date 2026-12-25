@@ -7,7 +7,7 @@
 // The server, its files and the browser are real. No model runs: a step marked "simulated
 // client" is a tool call this file makes in the assistant's place.
 
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, Request } from '@playwright/test';
 
 import { noteLines, vaultDigest } from '../support/disk.ts';
 import {
@@ -204,6 +204,38 @@ async function watchPanel(page: Page): Promise<() => Promise<string[]>> {
     });
   });
   return () => page.evaluate(() => (window as unknown as { seenPanels: string[] }).seenPanels);
+}
+
+/** Whether the page asks for the notes of `VAULT`. */
+const listsVault = (request: Request) => {
+  const { pathname, searchParams } = new URL(request.url());
+  return pathname === '/api/graph' && searchParams.get('vault') === VAULT;
+};
+
+/** Keeps the live event of a write from the page until the returned call. */
+async function holdWrites(page: Page): Promise<() => Promise<void>> {
+  await page.addInitScript(() => {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    Object.assign(window, { releaseWrites: release });
+    const ask = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const answer = await ask(...args);
+      if (!answer.body || new URL(answer.url).pathname !== '/api/events') return answer;
+      const words = new TextDecoder();
+      const held = new TransformStream<Uint8Array, Uint8Array>({
+        async transform(chunk, controller) {
+          if (words.decode(chunk, { stream: true }).includes('note_append')) await released;
+          controller.enqueue(chunk);
+        },
+      });
+      return new Response(answer.body.pipeThrough(held), answer);
+    };
+  });
+  return () =>
+    page.evaluate(() => {
+      (window as unknown as { releaseWrites: () => void }).releaseWrites();
+    });
 }
 
 /** Fails if the page is loaded again after this. */
@@ -440,6 +472,45 @@ test.describe('the first steps in windows of many sizes', () => {
   });
 });
 
+test.describe('a first note that is on the map before its live event', () => {
+  test('is told of at once, then named and selected when the event comes', async ({ page }) => {
+    const root = tempRoot('first-ahead');
+    let client: StdioAgent | undefined;
+    let ui: UiServer | undefined;
+    try {
+      run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+      ui = await startUi(root, 'person:alice');
+      const seen = await watchPanel(page);
+      const release = await holdWrites(page);
+      const listening = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/events');
+      await open(page, ui, '/');
+      await page.getByRole('button', { name: 'Open Atlas' }).click();
+      await expect(heading(page, EMPTY)).toBeVisible();
+      await listening;
+
+      client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
+      await record(client);
+      await panel(page).getByRole('button', { name: 'Check again' }).click();
+      await expect(panel(page)).toHaveCount(0);
+      const said = (words: string) => page.getByRole('status').filter({ hasText: words });
+      await expect(said(`The first note is on the map, in ${VAULT}.`)).toHaveCount(1);
+      // Which note it is, only the event says. The map had it, so nothing is waited for.
+      await expect(page).not.toHaveURL(/[?&]note=/);
+      expect(await seen()).toEqual(['none', 'empty', 'none']);
+
+      await release();
+      await expect(said(`The first note is on the map: ${NOTE}, in ${VAULT}.`)).toHaveCount(1);
+      await expect(page).toHaveURL(/[?&]note=kestrel\.md/);
+      await expect(page.getByRole('complementary', { name: 'Kestrel' })).toContainText(THURSDAY);
+      expect(await seen()).toEqual(['none', 'empty', 'none']);
+    } finally {
+      await client?.stop();
+      await ui?.stop();
+      removeRoot(root);
+    }
+  });
+});
+
 for (const [device, viewport] of [
   ['a desktop', { width: 1280, height: 800 }],
   ['a phone', { width: 390, height: 844 }],
@@ -503,8 +574,12 @@ for (const [device, viewport] of [
           });
           await expect(button).toBeInViewport({ ratio: 1 });
         }
+        // The check lists the vaults again after it has said that. A listing asked for before the
+        // note is saved can be answered after it, and then the note is there ahead of its event.
+        const listing = page.waitForRequest(listsVault);
         await page.keyboard.press('Enter');
         await expect(page.getByText('Checked. Nothing new yet.')).toBeVisible();
+        await (await (await listing).response())?.finished();
         expect(vaultDigest(root)).toEqual({});
 
         client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
@@ -686,10 +761,7 @@ for (const [device, viewport] of [
       const files = vaultDigest(world.root);
       const seen = await watchPanel(page);
       await watchCanvas(page);
-      const listed = page.waitForResponse((response) => {
-        const { pathname, searchParams } = new URL(response.url());
-        return pathname === '/api/graph' && searchParams.get('vault') === VAULT;
-      });
+      const listed = page.waitForResponse((response) => listsVault(response.request()));
       await open(page, world.alice, '/atlas?vault=person%2Falice');
       await (await listed).finished();
       await expect.poll(() => drawnTitles(page), SHOWN).not.toEqual([]);

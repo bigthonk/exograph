@@ -30,7 +30,8 @@ python3 eval/launch_upgrade/run_test.py --name <name> \
 
 The first takes a second and needs no archive. The second is the drill. It prints its report as
 JSON and ends with 1 if anything is wrong. The third plants nine faults in the candidate, and
-each must fail the drill for its own reason. The last two take about 30 seconds each on an idle
+each must fail the drill for its own reason. It also makes the first try of each cut-off write too
+late, and the drill must then make another. The last two take about 30 seconds each on an idle
 computer, and minutes on a busy one. `TMPDIR` on a memory disk makes them faster.
 
 A run that fails prints, for each group of checks that failed, what it had reached: every phase,
@@ -68,6 +69,11 @@ and looks at the files while it stands still. On a busy computer a turn can stil
 point, to the end of the index. Then it tries again, at least 20 times and for at least two
 minutes. A program that ends by itself on the way, or is not there after two minutes, is a
 fault and gets no other try.
+
+A write has to be cut off before the first index is whole as well, and now and then one write
+takes longer than the whole index: on GitHub's arm64 Linux machine 2 of 150 did, with 112 and
+420 ms against 110 to 140. The line of such a write must be there once like any other, and then the
+drill makes another try, within the same limits. The report has the number of tries.
 
 Two controls run each time: `init` of 0.1.0 does overwrite Codex's entry, and the check must see
 it; and a linked settings file does become a plain file, as the recipe says.

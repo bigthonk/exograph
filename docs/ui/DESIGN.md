@@ -538,14 +538,21 @@ Typed query:
 - Then "Search for …", which opens `/search?q=`.
 - Then live note hits from `search` with `scope: ["notes"]`, `limit: 8`,
   `verbosity: "detailed"`, debounced 120ms. Concise hits carry no
-  provenance. Each hit shows title or path, vault, author kind and
-  provenance when the hit is a line.
+  provenance. A hit shows first the words it found: a line without its tokens
+  (as written if it holds nothing else), and a `code://` anchor by its file and
+  symbol or lines, unless two hits would then read alike. They take at most
+  three lines (two from 640px up), but a hit that starts like a different one for
+  10 characters is shown whole, so that they can be told apart. Below the words
+  stand the superseded mark if the line was replaced, the title, the vault and,
+  when the hit is a line, author kind and provenance. A hit on the note itself
+  shows its title, then the vault.
 - Then commands that match only letter by letter.
 
 Facets typed in the palette are passed through to Search. The grammar is
 in section 8.2. The palette does not try to be the full faceted view.
 
 Keyboard inside the palette: Up and Down move, wrapping; Home and End jump;
+Page Up and Page Down scroll the list, whose rows may be taller than it;
 Enter runs the active row; Escape closes and restores focus to the element
 that had it; Tab does not leave the dialog. Pointer hover sets the active
 row. A click runs it.
@@ -704,7 +711,7 @@ Author and provenance on a zoomed-in line mark:
 - Shape: circle = human, diamond = AI, hexagon = AI acting for a person.
 - Fill: solid = `#stated`, ring with a core = `#inferred`, dashed ring =
   `#hunch`.
-- A superseded line is struck through.
+- A line replaced by the day shown is struck through.
 - Bracket corners mean the line is anchored to code.
 
 Layout is deterministic for a given set of readable vaults: the same notes
@@ -733,10 +740,11 @@ With two or more vaults that hold notes the map is one of islands, as above.
 Its lines come before its counts, relations and marks, each with its words
 above its chips. The lines that hold come first, then those that start on a
 later day, then those replaced or ended, in the order of the file within
-each. A line whose replacement starts on a later day holds until then, and the
-order moves on at midnight. So the current sentence of a short note is in
-sight with nothing scrolled, on a laptop and on a phone. The Inspector keeps
-the order of the file.
+each. A line whose replacement starts on a later day holds until then: it is not
+marked as superseded or counted as such, and its card says "Will be replaced
+from <day> by" the later line. The order and the marks move on at midnight. So
+the current sentence of a short note is in sight with nothing scrolled, on a
+laptop and on a phone. The Inspector keeps the order of the file.
 
 Choosing a line (issue 834) takes away the hint that asks for one, and puts a
 card for the line below the list. The card starts with what the list has not
@@ -1055,7 +1063,12 @@ or has read 5 pages, then offers More.
 Results are a list. Each row: scope badge, title or path, vault or
 repository name (section 8.1), snippet with the matched words marked, author
 kind, provenance, and a drift or defect mark when present. `superseded_by` shows
-"superseded" on the row.
+"superseded" on the row once its line has started, by the rule of section 8.3,
+and "Will be replaced from <day>" until then. The command palette and the search
+on the map do the same. The `is:superseded` filter keeps every line with a
+recorded replacement. A line with an end of its own does not tell when its
+replacement starts: Search and the palette mark it at once, and so does the map
+when the replacement is in another note.
 
 `skipped`, `unindexed`, `partial`, `cut` and `match: "partial"` each
 produce a banner in the server's terms, never a silent omission.
@@ -2091,7 +2104,8 @@ Searched:
 | ACTIONS                                          |
 |   New observation                                |
 | NOTES                                            |
-|   Refund window          team/platform           |
+|   Refunds are open for 30 days.                  |
+|   refund-window · team/platform · human · stated |
 |--------------------------------------------------|
 | Up Down to move    Enter to run    Esc to close  |
 +--------------------------------------------------+

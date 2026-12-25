@@ -20,7 +20,7 @@ import {
 } from '../provenance';
 import { useRepositoryNames } from './code/names';
 import { decisionText } from './decisionText';
-import type { EvidenceItem, Replacement } from './links';
+import { replacedLaterBy, type EvidenceItem, type Replacement } from './links';
 
 export interface ShownLine {
   line: ObsLine;
@@ -85,6 +85,7 @@ export function LineList({
   error,
   selected,
   day,
+  markDay,
   onSelect,
   onRetry,
 }: {
@@ -92,13 +93,15 @@ export function LineList({
   lines: readonly ShownLine[];
   /** The read stopped before the note's end. */
   truncated: boolean;
-  /** When a line of the note starts to hold, for marking replacements on a past day. */
+  /** When a line of the note starts to hold: until then it has replaced nothing. */
   startOf: (loc: NoteLoc) => string | undefined;
   loading: boolean;
   error: ApiError | undefined;
   selected: string | null;
   /** The past day the lines are shown for (the UTC day of a time), or null for now. */
   day: string | null;
+  /** The day the lines are marked for: `day`, or today for now. */
+  markDay: string;
   onSelect: (lineId: string | null, how: 'push' | 'replace') => void;
   onRetry: () => void;
 }) {
@@ -170,9 +173,7 @@ export function LineList({
           >
             {lines.map((l, i) => {
               const id = l.line.loc.line_id;
-              const count = selected
-                ? replacedCount(l.line, day ?? undefined, { raw: l.raw, startOf })
-                : 0;
+              const count = selected ? replacedCount(l.line, markDay, { raw: l.raw, startOf }) : 0;
               const isSelected = id !== undefined && id === selected;
               return (
                 <div
@@ -206,7 +207,7 @@ export function LineList({
                     <LineRow
                       line={l.line}
                       raw={l.raw}
-                      asOf={day ?? undefined}
+                      asOf={markDay}
                       startOf={startOf}
                       wordsFirst
                     />
@@ -334,6 +335,7 @@ export function HadRead({
 /** The note's `[supersedes]` steps: what its lines replace, and what replaces them. */
 export function Replacements({
   items,
+  laterOf,
   more,
   error,
   onSelectNote,
@@ -341,6 +343,8 @@ export function Replacements({
   onRetry,
 }: {
   items: readonly Replacement[];
+  /** For a replacement that has not started on the day shown: from when, if that is known. */
+  laterOf: (item: Replacement) => { from: string | undefined } | undefined;
   more: boolean;
   error: ApiError | undefined;
   onSelectNote: (key: string) => void;
@@ -359,29 +363,38 @@ export function Replacements({
         Replacements
       </h3>
       <ul className="flex flex-col gap-1">
-        {items.map((r) => (
-          <li key={`${r.direction}:${r.vault}/${r.note}#${r.lineId ?? ''}`}>
-            <button
-              type="button"
-              onClick={() => {
-                if (r.target) onSelectNote(r.target.key);
-                else onOpenNote(r.vault, r.note);
-              }}
-              className="flex min-h-7 w-full items-start gap-2 rounded-md px-2 py-1 text-left hover:bg-surface-2"
-            >
-              <SupersededGlyph className="mt-1 shrink-0 text-edge-supersedes" />
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm text-fg-muted">
-                  {r.direction === 'replaces' ? 'Replaces' : 'Replaced by'}
-                  {r.lineId ? <span className="ml-1 font-mono text-mono">#{r.lineId}</span> : null}
+        {items.map((r) => {
+          const later = laterOf(r);
+          return (
+            <li key={`${r.direction}:${r.vault}/${r.note}#${r.lineId ?? ''}`}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (r.target) onSelectNote(r.target.key);
+                  else onOpenNote(r.vault, r.note);
+                }}
+                className="flex min-h-7 w-full items-start gap-2 rounded-md px-2 py-1 text-left hover:bg-surface-2"
+              >
+                <SupersededGlyph className="mt-1 shrink-0 text-edge-supersedes" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm text-fg-muted">
+                    {r.direction === 'replaces'
+                      ? 'Replaces'
+                      : later
+                        ? replacedLaterBy(later.from)
+                        : 'Replaced by'}
+                    {r.lineId ? (
+                      <span className="ml-1 font-mono text-mono">#{r.lineId}</span>
+                    ) : null}
+                  </span>
+                  <span className="block truncate text-md text-fg">
+                    {r.target?.note.title ?? `${r.vault} · ${r.note}`}
+                  </span>
                 </span>
-                <span className="block truncate text-md text-fg">
-                  {r.target?.note.title ?? `${r.vault} · ${r.note}`}
-                </span>
-              </span>
-            </button>
-          </li>
-        ))}
+              </button>
+            </li>
+          );
+        })}
       </ul>
       {more ? (
         <p className="mt-1 text-sm text-fg-muted">

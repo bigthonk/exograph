@@ -49,7 +49,10 @@ export function LineRow({
   showCategory?: boolean;
   /** Puts the line's words above its chips, where little of the row may be in sight. */
   wordsFirst?: boolean;
-  /** The day the view shows: a line replaced after it is not marked replaced. */
+  /**
+   * The day the view shows, today for now: a line replaced after it is not marked replaced.
+   * Without a day, every recorded replacement counts.
+   */
   asOf?: string | undefined;
   /** When a replacing line starts to hold, where the caller knows it (`replacedCount`). */
   startOf?: ((loc: NoteLoc) => string | undefined) | undefined;

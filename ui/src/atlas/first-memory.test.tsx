@@ -265,6 +265,58 @@ describe('a memory with nothing in it', () => {
     expect(panel()).toBeNull();
   });
 
+  // A map read just after the write has the note before the live event of the write came.
+  it.each([
+    ['the steps', '/atlas?live=1'],
+    ['the welcome page', '/'],
+  ])('selects a first note that was on the map before its event, from %s', async (from, path) => {
+    const memory = new LocalMemory();
+    const { router } = open(path, memory.graph);
+    if (from === 'the steps') await screen.findByRole('heading', { name: STEPS });
+    else await screen.findByRole('button', { name: 'Open Atlas' });
+    memory.indexed = 0;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    expect(
+      await screen.findByText(
+        'The first note is on the map, in person/alice.',
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeInTheDocument();
+    await drawn();
+    const chosen = () => new URLSearchParams(router.state.location.search).get('note');
+    expect(chosen()).toBeNull();
+    act(() => {
+      publishLiveEvent(WRITTEN);
+    });
+    await waitFor(() => expect(chosen()).toBe(NOTE));
+    expect(await screen.findByRole('complementary', { name: 'Fernhill picnic' })).toBeVisible();
+    expect(
+      screen.getByText(`The first note is on the map: ${NOTE}, in person/alice.`),
+    ).toBeInTheDocument();
+  });
+
+  it('stays where the person went between the first note and its event', async () => {
+    const memory = new LocalMemory();
+    const { router } = open('/atlas?live=1', memory.graph);
+    await screen.findByRole('heading', { name: STEPS });
+    memory.indexed = 0;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => expect(panel()).toBeNull(), { timeout: 5000 });
+    await drawn();
+    await userEvent.click(within(screen.getByRole('tree')).getByText('org'));
+    act(() => {
+      publishLiveEvent(WRITTEN);
+    });
+    await pause(50);
+    expect(new URLSearchParams(router.state.location.search).get('vault')).toBe('org');
+    expect(new URLSearchParams(router.state.location.search).has('note')).toBe(false);
+  });
+
   it('shows no step when the welcome page gives way by itself', async () => {
     let cut = false;
     open('/', () => Promise.resolve(cut ? { ...EMPTY, cut } : EMPTY));

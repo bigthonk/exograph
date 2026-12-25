@@ -43,10 +43,10 @@ BUILDS = {
         "sums": "80394367077f1936291a65dcda8804a76068c4201aa77da54f46db88cc54d956",
     },
     "candidate": {
-        "name": "v0.1.0-dev.b3ca5fb28c6a",
-        "version": "0.1.0",
-        "revision": "b3ca5fb28c6aaa0620ad73530feaa12c63fd7cef",
-        "sums": "bfba963dbd01f156f84fdf05e0494e1032db8cf97c8e9e2bc69659122e699cd0",
+        "name": "v0.2.0-rc.1-dev.d9de4a653755",
+        "version": "0.2.0-rc.1",
+        "revision": "d9de4a6537552decf4756c25b22989a421283b82",
+        "sums": "7b587c0ee6d815029f3a3876de9a39f926c4a51c97657bebaa4e15d125553182",
     },
 }
 TARGETS = ("aarch64-apple-darwin", "aarch64-unknown-linux-musl",
