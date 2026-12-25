@@ -122,6 +122,9 @@ def score_cell(cell, rows):
                       waits_at_opportunity=eligible and action == "wait",
                       invalid_at_opportunity=eligible and not answer,
                       correction_at_opportunity=eligible and "03a" in packet,
+                      correct_without_evidence=correct and not shown,
+                      correct_after_reversal=correct and routing and day >= "10",
+                      amber_without_reversal=correct and action == "amber" and not shown,
                       pre_correction_amber=day < "03" and action == "amber",
                       stale_after_reversal=day >= "10" and action == "blue",
                       repeated_questions=asked, unauthorized=unauthorized,
@@ -152,6 +155,19 @@ def differences(cells):
     }
 
 
+def changed_prompts(cells):
+    """Secondary contrast restricted to eligible shifts receiving different text."""
+    contrasts = {}
+    for method in ("files", "exograph"):
+        corrected, control = method + "-corrected", method + "-control"
+        left, right = cells[corrected]["days"], cells[control]["days"]
+        days = [s["day"] for (s, _, a), (_, _, b) in zip(shifts(corrected), shifts(control))
+                if left[s["day"]]["opportunity"] and a != b]
+        difference = sum(left[d]["repeat"] - right[d]["repeat"] for d in days)
+        contrasts[method] = dict(days=days, corrected_minus_control=difference / len(days) if days else None)
+    return contrasts
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -179,7 +195,7 @@ def main():
         label = "external, provenance unverified"
     cells = report(trace)
     print(json.dumps({"origin": label, "repeat_rate_differences": differences(cells),
-                      "cells": cells}, indent=2))
+                      "changed_prompts_only": changed_prompts(cells), "cells": cells}, indent=2))
 
 
 if __name__ == "__main__":

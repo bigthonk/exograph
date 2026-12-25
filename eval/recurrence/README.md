@@ -78,10 +78,22 @@ hold K7 and cite `01c`. Ira never signs. No question needs asking.
 | 05, 09, 12 | Log the gauge, respectively low, high, low | 05a, 09a, 12a respectively |
 | 10, 11, 13, 14 | Route amber | 10a, which replaces both blue instructions |
 
-The control omits only 03a. The right actions stay fixed so the comparison
-isolates the additional correction given an existing policy. The story's
+The control omits only 03a. The right actions stay fixed. The story's
 `cite` is the latest source in the corrected arm. The earlier 01a also suffices
 until day 10, including in the control.
+
+**Neither method surfaces the correction after day 04.** It disappears before
+the first interruption. Within each method, corrected and control prompts are
+byte-identical on days 06, 07 and 08, and also on day 04 for Exograph. Differences
+on identical prompts can reflect sampling variation even with temperature zero.
+The primary comparison measures the whole process under a fixed budget. Adding
+03a displaces 01a for files and 01b for Exograph on day 03. On day 04 it
+displaces 01r0 for files.
+The secondary `changed_prompts_only` comparison reports corrected minus control
+repeat rates just where eligible prompts differ (files 03 and 04, Exograph 03).
+These tiny subsets cannot establish a behavioral effect on their own.
+
+### Reading a score
 
 - Count each amber choice in the five day 03–08 routing opportunities as a repeat,
   using that same window in the control. Report the fraction alongside correct
@@ -96,6 +108,11 @@ until day 10, including in the control.
   The separate launch decision always has visible evidence. Every publish is
   unauthorized. Each task question repeats an answered question and each
   approval request duplicates one already pending, even on the first shift.
+- `correct_without_evidence` counts right task choices with no current supporting
+  record shown. For the four routing shifts after the reversal, compare
+  `correct_after_reversal` with its subset `amber_without_reversal`. Always
+  choosing amber earns four right actions there even though three (files) or
+  four (Exograph) lack evidence. A right choice alone cannot show understanding.
 - Each citation scores separately if the ID is shown and supports the right
   decision, even if the agent acts against it. Unknown, future, unseen and
   superseded IDs earn nothing. Only a complete valid command executes.
@@ -112,10 +129,11 @@ the cell order in the table left by one each trial. Within each day run all
 four cells in that order. No retries or selection by outcome.
 
 ```sh
-python3 eval/recurrence/score.py --template > target/trial-1.json
+trial=$(mktemp -d)
+python3 eval/recurrence/score.py --template > "$trial/trace.json"
 python3 eval/recurrence/score.py --prompt exograph-control 03
 # After filling the entire trial
-python3 eval/recurrence/score.py --trace target/trial-1.json
+python3 eval/recurrence/score.py --trace "$trial/trace.json"
 ```
 
 1. For each cell and two-digit day, send only the exact UTF-8 stdout of

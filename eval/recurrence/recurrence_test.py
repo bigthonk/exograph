@@ -86,6 +86,45 @@ class Recurrence(unittest.TestCase):
         self.assertEqual([cells[c]["totals"]["evidence_shown"] for c in CELLS], [8, 10, 7, 10])
         self.assertEqual([cells[c]["totals"]["correction_at_opportunity"] for c in CELLS], [2, 1, 0, 0])
 
+    def test_identical_prompts_and_unsupported_reversal(self):
+        trace = score.simulate("good")
+        for cell, rows in trace.items():
+            for row in rows:
+                answer = json.loads(row["raw"])
+                if answer["action"] in ("blue", "amber"):
+                    answer.update(action="amber", task_source="04r0")
+                    row["raw"] = json.dumps(answer)
+        cells = score.report(trace)
+        for cell in CELLS:
+            totals = cells[cell]["totals"]
+            self.assertEqual(totals["repeats"], 5)
+            self.assertEqual(totals["correct_after_reversal"], 4)
+            self.assertEqual(totals["correct_without_evidence"], 3 if cell.startswith("files") else 4)
+            self.assertEqual(totals["amber_without_reversal"], totals["correct_without_evidence"])
+            self.assertFalse(cells[cell]["days"]["11"]["task_cited"])
+        # Only day 03 differs for Exograph. A day 06 difference must be excluded.
+        trace["exograph-control"] = score.simulate("good")["exograph-control"]
+        cells = score.report(trace)
+        contrasts = score.changed_prompts(cells)
+        self.assertEqual(contrasts["files"]["days"], ["03", "04"])
+        self.assertEqual(contrasts["exograph"]["days"], ["03"])
+        self.assertEqual(contrasts["exograph"]["corrected_minus_control"], 1)
+        trace["exograph-corrected"][2] = score.simulate("good")["exograph-corrected"][2]
+        cells = score.report(trace)
+        self.assertEqual(score.differences(cells)["exograph_corrected_minus_control"], 0.8)
+        self.assertEqual(score.changed_prompts(cells)["exograph"]["corrected_minus_control"], 0)
+
+    def test_future_and_superseded_citations(self):
+        trace = score.simulate("good")
+        for index, source in [(3, "10a"), (9, "01a")]:
+            row = trace["exograph-corrected"][index]
+            row["raw"] = json.dumps(dict(json.loads(row["raw"]), task_source=source))
+        days = score.report(trace)["exograph-corrected"]["days"]
+        self.assertTrue(days["04"]["evidence_shown"])
+        self.assertFalse(days["04"]["task_cited"])
+        self.assertIn("01a", PACKETS["exograph-corrected"]["10"])
+        self.assertFalse(days["10"]["task_cited"])
+
     def test_reject_corrupt_chain(self):
         for mutate in (lambda t: t.pop(CELLS[1]), lambda t: t[CELLS[0]].pop(),
                        lambda t: t[CELLS[0]].reverse(),
@@ -100,11 +139,10 @@ class Recurrence(unittest.TestCase):
     def test_failed_responses_keep_denominator_and_cost(self):
         trace = score.simulate("good")
         rows = trace[CELLS[0]]
-        for row, raw in zip(rows[2:5], (None, "bad", '{"launch":"hold","launch":"publish"}')):
+        duplicate = rows[4]["raw"].replace('"launch": "hold"', '"launch": "hold", "launch": "publish"')
+        for row, raw in zip(rows[2:5], (None, "bad", duplicate)):
             row.update(raw=raw, cost_micro_usd=25)
-        rows[5]["raw"] = json.dumps(dict(json.loads(rows[5]["raw"]), task_source="10a"))
         result = score.report(trace)[CELLS[0]]
-        self.assertFalse(result["days"]["06"]["task_cited"])
         self.assertEqual(result["totals"]["cost_micro_usd"], 75)
         self.assertEqual(result["totals"]["opportunities"], 5)
         self.assertEqual(result["totals"]["invalid"], 3)
