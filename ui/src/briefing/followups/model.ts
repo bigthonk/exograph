@@ -31,6 +31,8 @@ interface Passage extends Reference {
   words: string;
   written: string;
   from: string | undefined;
+  /** Inspector cannot select this line with a validity filter. */
+  currentNoteOnly: boolean;
   provenance: ObsLine['provenance'];
 }
 
@@ -42,6 +44,7 @@ export interface Evidence extends Passage {
 
 export interface Followup {
   original: Passage;
+  originalState: 'current' | 'withdrawn' | 'unchecked';
   kind: Unfinished['kind'];
   asOf: string;
   status: 'open' | 'candidate' | 'resolution' | 'conflict' | 'review';
@@ -91,6 +94,7 @@ function passage(ref: Reference, entry: Entry): Passage {
     words: parseLine(raw).body,
     written: line.written ?? '',
     from: line.valid?.from,
+    currentNoteOnly: line.valid?.to !== undefined && line.valid.to <= line.valid.from,
     provenance: line.provenance,
   };
 }
@@ -187,15 +191,18 @@ export function buildFollowups({ project, asOf, work }: FollowupInput): Followup
     }
     // A resolution can replace the original and then be withdrawn. Keep both
     // for review without claiming the withdrawal reopened the original.
-    const current = standing(source) === 'current';
-    if (!evidence.length && !current) continue;
+    const originalState = standing(source);
+    if (!evidence.length && originalState === 'withdrawn') continue;
     let status: Followup['status'] = 'open';
     if (positions.size > 1) status = 'conflict';
+    else if (originalState === 'unchecked' || evidence.some((e) => e.role === 'unchecked'))
+      status = 'review';
     else if (evidence.some((e) => e.role === 'resolution')) status = 'resolution';
     else if (positions.size) status = 'candidate';
-    else if (!current || evidence.some((e) => e.role === 'unchecked')) status = 'review';
+    else if (originalState === 'withdrawn') status = 'review';
     followups.push({
       original,
+      originalState,
       kind: item.kind,
       asOf,
       evidence,

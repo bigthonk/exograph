@@ -180,6 +180,43 @@ it('uses an exact stamp even when the observation is dated only to a year or mon
   expect(buildFollowups(input)[0]?.status).toBe('open');
 });
 
+it('links both sides in the current note when neither has a selectable day', async () => {
+  const { input, prompt, response, refunds } = await example();
+  prompt.superseded_by = [response.loc];
+  prompt.valid = { from: '2026-03-10', to: '2026-01-01' };
+  response.valid = { from: '2026-01-01', to: '2026-01-01' };
+  const correction: ObsLine = {
+    ...response,
+    category: 'supersedes',
+    written: '2026-04-12',
+    valid: { from: '2026-01-01' },
+    loc: { ...response.loc, lines: [41, 41], line_id: '123456abcdef' },
+  };
+  refunds.lines.push(correction);
+  refunds.text.set(41, '- [supersedes] The deputy rule was withdrawn.');
+  response.superseded_by = [correction.loc];
+  render(
+    <MemoryRouter>
+      <Followups {...input} onReview={vi.fn()} onResume={vi.fn()} onDismiss={vi.fn()} />
+    </MemoryRouter>,
+  );
+  await userEvent.setup().click(screen.getByText('Revisit unfinished work'));
+  const links = screen.getAllByRole('link', { name: /current note/i });
+  expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    `/inspect?vault=team%2Fharbor&note=decisions%2Fharbor-shipping.md&line=${original.line}`,
+    `/inspect?vault=team%2Fharbor&note=decisions%2Fharbor-refunds.md&line=${ref.line}`,
+  ]);
+  expect(screen.getByText(/original ended or was replaced/i)).toBeVisible();
+});
+
+it('keeps an item for review when its own replacement is outside the project', async () => {
+  const { input, prompt } = await example();
+  prompt.superseded_by = [{ ...prompt.loc, note: 'ops/elsewhere.md', line_id: 'f12345678901' }];
+  const [item] = buildFollowups({ ...input, work: [{ original, kind: 'question', answers: [] }] });
+  expect(item).toMatchObject({ status: 'review', originalState: 'unchecked', evidence: [] });
+  expect(JSON.stringify(item)).not.toContain('elsewhere');
+});
+
 it('shows conflicting positions, drift and an explicit owner statement without choosing a winner', async () => {
   const { input, response, refunds } = await example();
   response.anchors = [
@@ -213,7 +250,10 @@ it('shows conflicting positions, drift and an explicit owner statement without c
         work={items}
         project={{
           ...input.project,
-          gaps: [{ kind: 'queue', queue: 'drift', read: 0, total: null }],
+          gaps: [
+            { kind: 'queue', queue: 'drift', read: 0, total: null },
+            { kind: 'cut', what: 'drift' },
+          ],
         }}
         onReview={vi.fn()}
         onDismiss={vi.fn()}
@@ -224,10 +264,14 @@ it('shows conflicting positions, drift and an explicit owner statement without c
   const { rerender } = render(view(work));
   await userEvent.setup().click(screen.getByText('Revisit unfinished work'));
   expect(screen.getByText('Conflicting answers')).toBeVisible();
+  expect(screen.queryByText(/Incomplete reading/)).toBeNull();
   expect(screen.getByText('Check the cited code.')).toBeVisible();
   expect(screen.getByText(/Owner statement/)).toBeVisible();
   expect(screen.getAllByRole('link')).toHaveLength(3);
   expect(screen.queryByText('Explicit resolution')).toBeNull();
+  response.superseded_by = [{ ...response.loc, note: 'ops/elsewhere.md' }];
+  rerender(view(work));
+  expect(screen.getByText('Needs review')).toBeVisible();
   rerender(view([]));
   expect(screen.queryByText('Revisit unfinished work')).toBeNull();
 });

@@ -38,12 +38,14 @@ replacements and withdrawn answers are shown for context only. A note or listing
 marks the reading incomplete. The comparison requires exact write days and a strictly
 later stamp. Observation months and years start on their first day. It skips repeated
 questions and simple variations in case, whitespace or trailing punctuation. Missing
-evidence or an inference limits the answer to a candidate. An explicit owner statement
-counts as evidence and carries a notice that it has no external citation.
+evidence, a drifted or unresolved anchor, or an inference limits the answer to a candidate.
+An explicit owner statement counts as evidence and carries a notice that it has no
+external citation.
 
 Inspector links use valid time, opening each line at the start of its validity when
-known. A line with an empty validity interval cannot be selected on any day in the
-Inspector. Write dates are checked separately here. Source
+known. If a backdated replacement leaves no valid day, the link explicitly opens
+the line in the current note without the Inspector's date filter. This leaves the
+historical view. Write dates are checked separately here. Source
 availability and anchor drift reflect the supplied reading. The API cannot reconstruct
 deleted text or past permissions. Callbacks receive only the displayed comparison.
 They request review, dismissal or resumption. Any write requires separate confirmation

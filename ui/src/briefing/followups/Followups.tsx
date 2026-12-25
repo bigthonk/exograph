@@ -26,8 +26,7 @@ const LABEL = {
 };
 
 const REASON = {
-  review:
-    'The answer ended or its replacement could not be checked. Review the original and its evidence.',
+  review: 'Check the replacement history before relying on an answer.',
   open: 'No current answer is visible in this reading.',
   candidate: 'Later observations may answer this. Check the evidence before deciding.',
   resolution: 'A later statement explicitly resolves this item.',
@@ -55,10 +54,11 @@ function Source({ line, asOf }: { line: Followup['original']; asOf: string }) {
           vault: line.vault,
           note: line.note,
           line: line.line,
-          as_of: line.from ?? asOf,
+          as_of: line.currentNoteOnly ? undefined : (line.from ?? asOf),
         })}
       >
         Inspect {line.note} #{line.line}
+        {line.currentNoteOnly ? ' in the current note' : ''}
       </Link>
     </div>
   );
@@ -96,6 +96,11 @@ function Card({
         <LineText text={item.original.words} />
       </h3>
       <Source line={item.original} asOf={item.asOf} />
+      {item.originalState === 'withdrawn' ? (
+        <p>The original ended or was replaced.</p>
+      ) : item.originalState === 'unchecked' ? (
+        <p>A replacement for the original could not be checked.</p>
+      ) : null}
       <p>{REASON[item.status]}</p>
       {item.evidence.length > 0 ? (
         <ol className="flex flex-col gap-3">
@@ -131,7 +136,8 @@ export function Followups({ project, asOf, work, onReview, onDismiss, onResume }
       {open ? (
         <div className="mt-3 flex flex-col gap-3">
           <p className="text-sm text-fg-muted">
-            Through {asOf}. Reviewing or dismissing a suggestion leaves the original unchanged.
+            Through {asOf}. Reviewing or dismissing a suggestion leaves the original unchanged. Only
+            complete observations written on a known later day are compared.
           </p>
           {incomplete ? (
             <p className="text-sm text-fg">Incomplete reading. Other evidence may be missing.</p>
