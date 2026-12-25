@@ -1,36 +1,56 @@
-# Kestrel Atlas preview
+# Kestrel Atlas
 
-Open [tests/index.html](tests/index.html) straight from a checkout. Keep
-`site/style.css` and `site/favicon.svg` in place. The [Pages export](../../docs/launch/pages.md)
-skips `tests/`, so this preview can be reviewed offline before the production
-links and seed are integrated.
+Open [tests/index.html](tests/index.html) from the checkout. No build, model
+or vault is needed. The explorer uses the [fictional Kestrel graph](../../demo/atlas-sample/README.md).
+Scout and Relay are simulated clients.
 
-**Which day did Alice choose, and does the checklist explain why?**
-This adapts the [offline handoff question](../../eval/memory.md) with a fictional
-project name. The preview starts after the correction. Replay adds Scout’s
-inference, then Alice’s update. Pause or choose a moment to inspect it.
-Select a point by touch or Tab and Enter, then follow any neighbour.
-Escape or **Back to atlas** returns to the original point and zoom.
-Use the + and − buttons to zoom, scroll to pan and select the percentage to fit.
-The system’s reduced-motion setting skips the flights.
+**Which day did Alice choose, why, and what did her second assistant find?**
+This adapts the [offline handoff question](../../eval/memory.md) with Kestrel’s
+own evidence. Start with the finished graph or choose **Replay**.
 
-[The local fixture](tests/kestrel.js) groups each event’s new nodes in
-`nodeIds`. A link appears once both ends exist. The page adapts the
-[portable Atlas’s neighbourhood layout](../../ui/src/atlas/SelectionGraph.tsx)
-and [zoom step](../../ui/src/atlas/camera.ts) to HTML buttons over SVG paths.
-It needs no React bundle, server or network.
+1. Choose **Plan**, then **Correction**. Select **Friday** and follow
+   **Rollout call** for the evidence. Thursday is still there as history.
+2. Choose **Handoff** to see what Relay found in a new session. **Growth**
+   adds the launch-week note. Select **Week** to see the links to trail reports
+   and the first screen. Relay’s store text is an inference.
+3. Tap a point or use Tab and Enter. Escape or **Back to atlas** restores
+   the starting point, pan and zoom. Select the percentage to fit the map.
+   **Reset** stops playback and returns to the finished graph.
+
+**Install Exograph** leads to the homepage’s install section. **Try the
+original demo** opens the separate [correction replay](../demo/index.html).
+The [Pages export](../../docs/launch/pages.md) skips this preview under
+`tests/`. For the homepage integration in #767, mount the four files
+`index.html`, `atlas.css`, `atlas.js` and `kestrel.js` together, adjust the
+relative links to the site root for the chosen route, and update discovery.
+Keep screenshots and the preflight manifest out of the export.
 
 ## Check from the repository root
 
-With Node 22.12 or newer, prepare the existing [browser tools](../../ui/e2e/README.md)
-once. The tests themselves run offline.
+Use Node 22.12 or newer and Python 3.9 or newer. The browser tests run
+from disk and on a temporary loopback server that serves only six assets.
 
 ```sh
 (cd ui && npm ci && npx playwright install chromium-headless-shell)
-node --test site/atlas/browser.test.mjs
+ATLAS_CAPTURE=1 node --test site/atlas/*.test.mjs
+python3 scripts/launch-privacy/preflight.py check site/atlas/tests/manifest.json target/atlas
 ```
 
-At `864a426cc` the new tests failed to open the missing page. They compare
-the dates and excerpts with the [public sample](../../demo/memory/replay-v1.json),
-exercise the graph at 320, 390, 768 and 1280 pixels, and check the replay,
-reduced motion and fallback text.
+The tests validate the export, compare its exact bytes with the classic
+script, and check the nine events and all 29 neighbourhoods. To regenerate
+the script after a [verified seed change](../../demo/atlas-sample/README.md#check-it),
+run this and repeat the checks.
+
+```sh
+(printf 'const kestrel = ' && cat demo/atlas-sample/graph.json) > site/atlas/tests/kestrel.js
+```
+
+The cold-load tests report Chromium’s navigation and resource `transferSize`
+sum (uncompressed HTTP, estimated header cost). Each time runs from a
+scripted click to the second animation frame with reduced motion. These
+single local measurements vary with load. Capture writes the six assets,
+the source graph and full-page PNGs at 390 and 1280 pixels to `target/atlas/`.
+Without a human review, preflight status 3 means the automated checks
+passed and the screenshots and icon still need a person. Follow the
+[privacy checklist](../../scripts/launch-privacy/README.md) with a private
+word list and human review before publication.

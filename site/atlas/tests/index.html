@@ -20,13 +20,14 @@
   </header>
   <main class="band">
     <h1>Kestrel <em>launch</em></h1>
-    <p class="small">This sample runs offline. No vault is connected.</p>
+    <p class="small">Scout and Relay are simulated assistants. No vault is connected.</p>
     <div id="fallback">
-      <p>Alice set the launch for Thursday in the planning meeting.</p>
-      <p>Scout, an AI agent, guessed that the launch might depend on the accessibility review.
-        The checklist says only that the review is still pending.</p>
-      <p>Alice’s planning update moved the launch to Friday. Thursday is now history.
-        Scout’s explanation remains unconfirmed.</p>
+      <p>The interactive graph needs JavaScript and the Kestrel sample. Here’s the story.</p>
+      <p>Alice set the launch for Thursday 3 June 2027 at the planning meeting.
+        On the rollout call she moved it to Friday 4 June 2027, when both store listings are open.</p>
+      <p>In a new session Relay finds Alice’s Friday decision and sees Thursday as history.
+        Relay links launch week to the trail reports and the first screen. Its suggestion
+        about the store text is an inference.</p>
     </div>
     <div id="atlas" hidden>
       <section class="map" aria-label="Launch graph">
@@ -44,19 +45,27 @@
             <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
           </div>
         </div>
-        <p class="small">Select a point to see its connections.</p>
+        <p class="small" id="hint">Select a point to see its connections.</p>
       </section>
       <div class="timeline" role="group" aria-label="Replay controls">
         <button id="play">Replay</button>
         <div id="steps" role="group" aria-label="Jump to a moment">
           <button>Plan</button>
-          <button>Growth</button>
+          <button>Maps</button>
+          <button>Access</button>
+          <button>Reports</button>
+          <button>Checklist</button>
+          <button>Screen</button>
           <button>Correction</button>
+          <button>Handoff</button>
+          <button>Growth</button>
         </div>
+        <button id="reset">Reset</button>
       </div>
       <section id="detail" role="status" aria-atomic="true">
         <p id="kind"></p>
         <h2 id="title"></h2>
+        <p id="story"></p>
         <p id="summary"></p>
         <blockquote>
           <p id="excerpt"></p>
@@ -65,6 +74,10 @@
         <ul id="relations"></ul>
       </section>
     </div>
+    <nav aria-label="Next steps">
+      <a class="button" href="../../index.html#install">Install Exograph</a>
+      <a href="../../demo/index.html">Try the original demo</a>
+    </nav>
   </main>
 </body>
 </html>
