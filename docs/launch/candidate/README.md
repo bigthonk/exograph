@@ -39,7 +39,7 @@ check below.
 
 | Check and owner | Reproduction and impact | Next check |
 |---|---|---|
-| [#744](https://github.com/bigthonk/exograph/issues/744), hosted MCP maintainer | B, distribution. Remove Alice from a team while keeping her HTTP MCP session. Reads, search and appends still succeed. The original cuts access. | Start `"$bin" serve --http "$addr" --root "$root"` with the [synthetic team](../../GUIDE.md#self-hosted-quickstart), `root=$PWD/shared` and `addr=localhost:8080`. Repeat in the same session after the edit. Require hidden reads, no hits and refused writes, then test adding Bob. |
+| [#744](https://github.com/bigthonk/exograph/issues/744), hosted MCP maintainer | B, same product code as A, distribution. Remove Alice from a team while keeping her HTTP MCP session. Reads, search and appends still succeed. The original cuts access. | Start `"$bin" serve --http "$addr" --root "$root"` with the [synthetic team](../../GUIDE.md#self-hosted-quickstart), `root=$PWD/shared` and `addr=localhost:8080`. Repeat in the same session after the edit. Require hidden reads, no hits and refused writes, then test adding Bob. |
 | [#745](https://github.com/bigthonk/exograph/issues/745), original test maintainer | B, both require green CI with demo. A green rerun suffices for distribution. Resolve the flake before cutover. Retirement removes this test. The original's queued calls race on the announced client. [CI](https://github.com/bigthonk/exograph/actions/runs/51735169156) missed the demo. No product failure established. | `cargo test --locked --lib --no-run`, then repeat the printed test binary on two cores as in the issue. Require green CI including demo. |
 | [#704](https://github.com/bigthonk/exograph/issues/704), [Atlas #739](https://github.com/bigthonk/exograph/pull/739) | A, distribution. Open a repository at 1280 × 720. The growing map hides the graph and files. | Run the repository journeys below with #739. Verify stable panel height over time. |
 | [#705](https://github.com/bigthonk/exograph/issues/705), [Atlas #741](https://github.com/bigthonk/exograph/pull/741) | A, distribution. Switch to dark mode at 1440 and 390 px. The key becomes unreadable on white. | Run the repository journeys with #741. Check contrast, key, subgraph and code map in both themes. |
@@ -51,8 +51,9 @@ check below.
 Build from the clean fixed checkout for #744 or the Atlas PR under test.
 For Atlas require the journeys for panel height (#739), theme (#741) and
 phone swipes (#738) to run on their respective fixes. Repeat all three
-on the installed release candidate by setting `bin` to its absolute path
-and running the last command again.
+on the installed release candidate. In a clean checkout of its revision,
+run `(cd ui && npm ci && npx playwright install chromium)`, set `bin` to
+the installed executable’s absolute path and repeat the last command.
 
 ```sh
 EXOGRAPH_REVISION=$(git rev-parse HEAD) packaging/build-ui.sh --release
@@ -89,11 +90,18 @@ trap 'git worktree remove "$stage/source"' EXIT
 )
 ```
 
-At A on Linux x86-64 both scripts passed against A. The first checked
+Both scripts passed at A on Linux x86-64. The first checked
 notes, code after offline sync, a new write and switching back. The second
 passed replay v1, including stale edits, team isolation and offline restore
-on a root indexed by v0.1.0. **Three native handoffs remain unverified.**
-[Release](../../../.github/workflows/release.yml) does not run the handoff. Repeat the [handoff](../../../eval/release_handoff/README.md) with
+on a root indexed by v0.1.0.
+
+```json
+{"result": "PASS", "target": "x86_64-unknown-linux-musl", "release": "v0.1.0-dev.57d5d5685eea", "binary_sha256": "b46062c520aa901a87cd36cd5fead6cba94e6690c2abfcadcba283f6c7cf3f12", "original": "v0.1.0", "replay": 1}
+```
+
+**Three native handoffs remain unverified.**
+[Release](../../../.github/workflows/release.yml) does not run the handoff.
+Repeat the [handoff](../../../eval/release_handoff/README.md) with
 each native target before promotion. If the artifact expires, a new run
 gets its own ledger.
 
@@ -106,7 +114,6 @@ rejects both `v0.2.0-rc.1` and `v0.2.0-rc.1-dev.57d5d5685eea`.
 Reproduce by substituting each for `"$name"` on the handoff line above.
 Before choosing a hyphenated version, extend and test the runner against
 real prerelease and dispatch packages. Do not rename files to bypass it.
-
 
 1. Merge reviewed fixes. Raise the workspace version, exact dependencies,
    lockfile and Bazel copies together per [CONTRIBUTING](../../../CONTRIBUTING.md).
@@ -122,15 +129,17 @@ real prerelease and dispatch packages. Do not rename files to bypass it.
    Pin the tag run separately. Use the tag as `NAME` and `name`, without
    the dispatch suffix, and take `SHA256SUMS` from that run.
    Inspect the draft and prerelease flag. Download all six assets to a fresh
-   directory, run `sha256sum -c SHA256SUMS` there and repeat checks against
-   the actual tagged files before publishing. Stop at the draft if any check
+   directory and run `sha256sum -c SHA256SUMS` there (on macOS use
+   `shasum -a 256 -c SHA256SUMS`). Repeat checks against the tagged
+   files before publishing. Stop at the draft if any check
    fails. Leave it unpublished, correct the fault and use a new version.
 3. Manual publication triggers [Publish](../../../.github/workflows/publish.yml).
    A prerelease keeps latest and the tap unchanged. A stable release updates
    latest and pushes the formula if the deploy key is available. Otherwise
    the formula remains an artifact. Crates are disabled by `publish = false`.
    After first uploads, both trusted publishing and a manifest allowing
-   publication are needed. Even prereleases can then upload to crates.io. The registry build lacks the embedded UI.
+   publication are needed. Even prereleases can then upload to crates.io.
+   The registry build lacks the embedded UI.
    Check job logs for partial publication before retrying.
 4. Verify downloads again via the public tag, including #350. Keep the original
    until #571 and all retirement checks pass. The annotated `legacy-rust-final`
