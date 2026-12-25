@@ -90,24 +90,25 @@ export function createGraphSound(preferences: Partial<SoundPreferences> = {}) {
       document.hidden
     )
       return false;
+    let audio = context;
     try {
-      if (!context) {
-        context = new AudioContext();
-        master = context.createGain();
-        master.connect(context.destination);
+      if (!audio) {
+        audio = new AudioContext();
+        context = audio;
+        master = audio.createGain();
+        master.connect(audio.destination);
         configure({});
-        context.onstatechange = () => {
+        audio.onstatechange = () => {
           if (context?.state !== 'running') stop();
         };
         document.addEventListener('visibilitychange', visibilityChanged);
       }
-      const audio = context;
       if (audio.state !== 'running') await audio.resume();
-      if (audio !== context) return false; // Unmounted while resuming.
+      if (audio !== context) return false; // Unmounted or replaced while resuming.
       unlocked = audio.state === 'running' && !document.hidden;
       return unlocked;
     } catch {
-      close();
+      if (audio === context) close();
       return false;
     }
   }

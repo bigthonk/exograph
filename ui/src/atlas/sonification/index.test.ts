@@ -120,7 +120,7 @@ it('gives the six cues distinct contours and fades each pluck back to silence', 
     expect(voice.stop).toHaveBeenCalledWith(end);
     expect(envelope.gain.setValueAtTime).toHaveBeenCalledWith(0, start);
     expect(envelope.gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, end);
-    expect(envelope.gain.linearRampToValueAtTime.mock.calls[0]?.[0]).toBeCloseTo(0.04);
+    expect(envelope.gain.linearRampToValueAtTime.mock.calls[0]?.[0]).toBe(0.04);
     contours.add(
       JSON.stringify([
         voice.frequency.setValueAtTime.mock.calls[0]?.[0],
@@ -172,6 +172,8 @@ it('adds a sparse low layer only by request and respects quiet mode', async () =
   send('link', 100);
   flush();
   expect(audio.createOscillator).toHaveBeenCalledTimes(2);
+  expect(audio.lastVoice.frequency.setValueAtTime.mock.calls[0]?.[0]).toBe(196);
+  expect(audio.lastGain.gain.linearRampToValueAtTime.mock.calls[0]?.[0]).toBe(0.012);
   sound.stop();
   send('link', 100);
   flush();
@@ -258,6 +260,24 @@ it('does not revive after unmount during resume', async () => {
   send();
   flush();
   expect(audio.createOscillator).not.toHaveBeenCalled();
+});
+
+it('keeps the replacement context when an earlier resume fails late', async () => {
+  audio.state = 'suspended';
+  let rejectLate!: (reason: Error) => void;
+  const late = new Promise<void>((_, reject) => {
+    rejectLate = reject;
+  });
+  audio.resume.mockReturnValueOnce(late).mockRejectedValueOnce(new Error('device lost'));
+  const pending = sound.unlock(click);
+  expect(await sound.unlock(click)).toBe(false);
+  audio = new FakeAudio();
+  expect(await sound.unlock(click)).toBe(true);
+  rejectLate(new Error('old device closed'));
+  expect(await pending).toBe(false);
+  send();
+  flush();
+  expect(audio.createOscillator).toHaveBeenCalledOnce();
 });
 
 it('stays locked when hidden during resume', async () => {
