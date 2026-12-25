@@ -1,17 +1,18 @@
 # Public launch rehearsal · 25 December 2026
 
-**HOLD the Atlas launch.** The public installer gives a working handoff through
-step 4. It cannot open the map shown in the demo. Keep Atlas labelled as a
-preview, managed hosting closed and the film in private review. The
+**HOLD the Atlas launch.** Public 0.1.0 passed the write, correction and
+recall calls behind steps 3 and 4 of the quickstart. It cannot open the map
+shown in the demo. Keep Atlas labelled as a preview, managed hosting closed
+and the film in private review. The
 [technical article](../rattle-story/README.md) has an independent decision.
 This dry run authorizes no publication, outreach or collection of contacts.
 
 ## What a new visitor could do
 
 We tested the [Pages source at 507521e6d](https://github.com/bigthonk/exograph/tree/507521e6db7d1e1de1cd834e4e333f1f49af0afd/site)
-locally in Chromium. All four paths passed at 390 × 844 with touch and
-1280 × 800 with Enter, each with JavaScript on and off and reduced motion.
-These were simulated viewports. [Repeat the checks](run.md).
+locally in Chromium. We simulated two viewports, 390 × 844 with touch and
+1280 × 800 with Enter. Each passed with JavaScript on and off, four runs
+in all. Reduced motion was on throughout. [Repeat the checks](run.md).
 
 1. **Open the preview.** The social image decoded and its link opened the
    homepage. The description says “fictional handoff” and the still labels the
@@ -29,6 +30,8 @@ These were simulated viewports. [Repeat the checks](run.md).
    The Quickstart installer matched the latest installer byte for byte.
    Both sets matched their pinned checksums. Each installer ran against local
    copies in a separate empty home on Linux x86-64. Both printed `exograph 0.1.0`.
+   The Actions artifact requires sign-in. We did not run Quickstart’s separate
+   clone and source build for Atlas.
 
    | Download | Installed result | SHA-256 of the Linux x86-64 archive |
    | --- | --- | --- |
@@ -38,8 +41,10 @@ These were simulated viewports. [Repeat the checks](run.md).
    Separate processes wrote Thursday 3 June 2027 and its replacement, Friday
    4 June. After sync, a fresh search for just Kestrel linked Thursday to Friday.
    The detailed read credited Alice through Claude Code. Deleting the disposable
-   index and rebuilding gave the same hits and text. Client registration in the
-   candidate walkthrough was simulated. No person was timed and no model ran.
+   index and rebuilding gave the same hits and text. Both checks used
+   `exograph call` directly. We skipped client registration on the public
+   release and simulated it in the extra candidate walkthrough. No person
+   was timed and no model ran.
 4. **Report friction.** “Report a problem” leads to public Issues. It skips the
    [five questions](../community/feedback.md). We checked their prefilled link
    offline and tried this response on paper — “Linux, public release. I found
@@ -49,8 +54,8 @@ These were simulated viewports. [Repeat the checks](run.md).
    security reports.
 5. **Consider hosting.** Early access distinguishes free local use, a self-hosted
    preview and a possible managed service. The address and submit controls were
-   disabled, the policy blocked connections and the journey sent no request to
-   an intake service. No signup or expression of interest was recorded.
+   disabled. The page declares `connect-src 'none'`. The journey sent no request
+   to an intake service and recorded no signup or expression of interest.
 
 ## Who can clear each hold
 
@@ -66,17 +71,20 @@ These were simulated viewports. [Repeat the checks](run.md).
 
 Use the [synthetic calendar](../../../eval/launch_metrics/fixture/report.md) for
 practice. There is no scheduled launch. Shift the dates together when a day is chosen.
+At any point, pause immediately on data loss, exposure or collection outside
+the [protocol](../../../eval/launch_metrics/PROTOCOL.md). Collection itself needs approval.
 
 - **Day 1, 1 March 2027.** The release and site owners compare the live revision,
   card, labels and links with the approved export. Repeat both screen sizes,
   fallback, fresh installation and corrected recall. Check Issues, private disclosure
-  and the closed form. Stop on a wrong download, data loss or exposure.
+  and the closed form. Stop on a wrong download.
 - **Every week.** Triage [twice a week](../community/triage.md), reproduce friction
-  with invented notes and pick one change with an owner. Review voluntary,
+  with invented notes and assign any follow-up. Review voluntary,
   approved aggregates by channel and mature cohort. Separate downloads from
   confirmed installs, shown recall from reports, and repeat use from hosting
   interest. Keep unknowns. Use the [weekly rules](../../../eval/launch_metrics/DECISION.md)
-  with thresholds agreed before day 1. Pause immediately on loss or exposure.
+  with thresholds agreed before day 1. If a change is needed, pick one and
+  name its owner.
 - **Day 30, 30 March 2027.** The owner records continue, change or pause with
   denominators and missing evidence. The invented report has only eight reuse
   answers in mature weeks 1–2, too few to call success. Recheck through day 46

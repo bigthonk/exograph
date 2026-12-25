@@ -32,9 +32,14 @@ gh run download 51800171041 -R bigthonk/exograph -n exograph-release -D "$REHEAR
 
 ## Check offline
 
+The export below pins the site used for the decision. For a new rehearsal
+use `HEAD` and record its revision. Run the other checks, including Atlas
+capture, on the matching sources. The rehearsal files themselves were added
+after that revision.
+
 ```sh
 here=docs/launch/rehearsal
-python3 scripts/pages/pages.py export HEAD "$REHEARSAL/site"
+python3 scripts/pages/pages.py export 507521e6db7d1e1de1cd834e4e333f1f49af0afd "$REHEARSAL/site"
 python3 scripts/pages/pages.py check "$REHEARSAL/site"
 node --test "$here/journey.test.mjs"
 python3 -B "$here/downloads_test.py"
