@@ -753,6 +753,7 @@ test.describe('exploring a repository on the Atlas', () => {
           await page.emulateMedia({ colorScheme: theme });
           await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
           await expect.poll(corner, where('the map')).toEqual([...PAPER[theme], 255]);
+          await expectPaper(page.getByTestId('atlas-canvas'), 'the map');
           const key = page.getByRole('button', { name: 'Key', exact: true });
           await key.click();
           await expect(page.getByText('Note with observations')).toBeVisible();
