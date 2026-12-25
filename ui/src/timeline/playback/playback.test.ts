@@ -1,0 +1,583 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { ApiError } from '../../api/client';
+import type { LinksResult } from '../../api/generated';
+import { recordingContext, withPath2D } from '../../atlas/test-helpers';
+import type { GraphHistory, TimeMeaning } from '../history';
+import { SyntheticServer, type SyntheticVaults } from '../history/synthetic';
+import { HARBOR, HARBOR_VAULTS, REFUNDS, SHIPPING, YEAR, readerFor } from '../history/testing';
+import { reflect } from '../reflections';
+import { made, text } from '../reflections/testing';
+import { MAX_LINKED, about, isEmpty, readEvidence } from './evidence';
+import { overviewOf, paint } from './paint';
+import { choicesFor, rangeFor, rangeProblem } from './range';
+import { LAND_MS, STEP_MS, landedAt, pictureAt, stageOf, stepAt } from './stage';
+import { vaultsOf } from './useHistory';
+import {
+  changedLinks,
+  changedNotes,
+  changesText,
+  gapsOf,
+  linkText,
+  rangeNotes,
+  skippedText,
+  stepText,
+  totalsText,
+} from './words';
+
+const load = (time: TimeMeaning, vaults: SyntheticVaults = HARBOR_VAULTS, maxFrames = 24) =>
+  readerFor(new SyntheticServer(vaults), Object.keys(vaults)).load({
+    scope: { vaults: Object.keys(vaults) },
+    ...YEAR,
+    time,
+    maxFrames,
+  });
+
+const wordsOf = (history: GraphHistory) => stageOf(history).steps.map((step) => stepText(step));
+
+/** A note that counts for one month only. */
+const PASSING: SyntheticVaults = {
+  'team/yard': [
+    {
+      path: 'plans/gate.md',
+      title: 'Gate',
+      lines: [
+        { id: 'a', written: '2026-03-01', effective: { from: '2026-03-01', to: '2026-04-01' } },
+      ],
+    },
+    { path: 'plans/wall.md', title: 'Wall', lines: [{ id: 'b', date: '2026-02-01' }] },
+  ],
+};
+
+describe('a late correction', () => {
+  it('counts from the day it applies in one reading, and from its stamp in the other', async () => {
+    const effective = await load('effective');
+    const known = await load('knowledge');
+    const changed = (history: GraphHistory) =>
+      stageOf(history).steps.flatMap(({ frame, changes }) =>
+        changes?.nodes.changed.some(({ after }) => after.path === REFUNDS) ? [frame.day] : [],
+      );
+    expect(changed(effective)).toEqual(['2026-02-16']);
+    expect(changed(known)).toEqual(['2026-03-10']);
+  });
+
+  it('names nothing before its day, in either reading', async () => {
+    for (const time of ['effective', 'knowledge'] as const) {
+      const { steps } = stageOf(await load(time));
+      const [first] = steps;
+      expect(first?.frame.day).toBe('2026-01-01');
+      expect(first?.notes).toEqual([]);
+      const before = steps.filter(({ frame }) => frame.day < '2026-02-02');
+      expect(JSON.stringify(before.map((s) => [s.changes, s.notes]))).not.toMatch(/Harbor/);
+    }
+  });
+
+  it('is marked as a replacement once it is there, and says which line stopped', async () => {
+    const { steps } = stageOf(await load('knowledge'));
+    const step = steps.find(({ frame }) => frame.day === '2026-03-10');
+    expect(step?.changes && changedNotes(step.changes, step.frame)).toMatchObject([
+      {
+        node: { title: 'Harbor refunds' },
+        tags: ['replacement'],
+        says: '2 lines written down, 1 of them applies. Before: 1 line written down, 1 of them applies. 1 line stopped applying',
+      },
+    ]);
+  });
+});
+
+describe('the stage', () => {
+  it('lets a note come, stay and go, and draws any moment the same from anywhere', async () => {
+    const stage = stageOf(await load('effective', PASSING));
+    const days = stage.steps.map(({ frame }) => frame.day);
+    const came = days.indexOf('2026-03-01');
+    const went = days.indexOf('2026-04-01');
+    const gate = (ms: number, still = false) =>
+      pictureAt(stage, ms, still).frame.notes.find(({ id }) => id.includes('gate'));
+    expect(gate(came * STEP_MS)).toBeUndefined();
+    const [little, more] = [LAND_MS / 9, LAND_MS / 3].map((ms) => gate(came * STEP_MS + ms)?.grown);
+    expect(little).toBeGreaterThan(0);
+    expect(more).toBeGreaterThan(little ?? 1);
+    expect(more).toBeLessThan(1);
+    expect(gate(landedAt(came))?.grown).toBe(1);
+    expect(gate(went * STEP_MS)?.grown).toBe(1);
+    expect(gate(went * STEP_MS + LAND_MS / 3)?.grown).toBeCloseTo(1 - (more ?? 0));
+    expect(gate(landedAt(went))).toBeUndefined();
+    // Without motion a day is whole from its first moment.
+    expect(gate(came * STEP_MS, true)?.grown).toBe(1);
+    expect(gate(went * STEP_MS, true)).toBeUndefined();
+    expect(pictureAt(stage, came * STEP_MS + 10, true).frame.rings).toEqual([]);
+    expect(pictureAt(stage, 700, false)).toEqual(pictureAt(stage, 700, false));
+  });
+
+  it('draws no link without a date before both of its notes', async () => {
+    const stage = stageOf(await load('effective'));
+    const at = stage.steps.findIndex(({ undated }) => undated.length > 0);
+    expect(stage.steps[at]?.undated.every(({ comes }) => comes)).toBe(true);
+    expect(pictureAt(stage, at * STEP_MS, false).undated).toEqual([]);
+    expect(pictureAt(stage, landedAt(at), false).undated).toHaveLength(
+      stage.steps[at]?.undated.length ?? 0,
+    );
+    // On the next day both are there from the start.
+    expect(pictureAt(stage, (at + 1) * STEP_MS, false).undated.length).toBeGreaterThan(0);
+  });
+
+  it('tells two notes of one title apart, from the day of the second', async () => {
+    const vaults: SyntheticVaults = {
+      [HARBOR]: [{ path: 'plan.md', title: 'Plan', lines: [{ id: 'a', date: '2026-02-01' }] }],
+      'team/yard': [{ path: 'plan.md', title: 'Plan', lines: [{ id: 'b', date: '2026-03-01' }] }],
+    };
+    const { steps } = stageOf(await load('effective', vaults));
+    const called = (day: string) => [
+      ...(steps.find(({ frame }) => frame.day === day)?.names.values() ?? []),
+    ];
+    expect(called('2026-02-01')).toEqual(['Plan']);
+    expect(called('2026-03-01').sort()).toEqual([
+      'Plan (team/harbor, plan.md)',
+      'Plan (team/yard, plan.md)',
+    ]);
+  });
+
+  it('starts and ends inside its days', async () => {
+    const stage = stageOf(await load('effective'));
+    const last = stage.steps.length - 1;
+    expect(stepAt(stage, -5)).toBe(0);
+    expect(stepAt(stage, stage.duration)).toBe(last);
+    expect(stepAt(stage, stage.duration * 9)).toBe(last);
+    expect(landedAt(last)).toBe(stage.duration);
+    expect(stage.steps.map((_, i) => stepAt(stage, landedAt(i)))).toEqual(
+      stage.steps.map((_, i) => i),
+    );
+  });
+
+  it('is empty for a history without a note, and takes no time for one day', () => {
+    const none = stageOf({
+      frames: [],
+      places: new Map(),
+      time: 'effective',
+      changes: { days: 0, known: true },
+    } as unknown as GraphHistory);
+    expect(none.duration).toBe(0);
+    expect(pictureAt(none, 0, false).frame.notes).toEqual([]);
+  });
+});
+
+describe('the painter', () => {
+  it('dashes the links that have no date, and only those', async () => {
+    withPath2D();
+    const history = await load('effective');
+    const stage = stageOf(history);
+    const { ctx, calls } = recordingContext();
+    const viewport = { width: 400, height: 300 };
+    const picture = pictureAt(stage, stage.duration, false);
+    expect(picture.undated.length).toBeGreaterThan(0);
+    const camera = overviewOf(stage.bounds, viewport);
+    paint(ctx, picture, camera, viewport, 1, { ink: '#000', paper: '#fff' });
+    const dashes = calls.filter(({ name }) => name === 'setLineDash').map(({ args }) => args[0]);
+    expect(dashes.at(-2)).toEqual([2, 5]);
+    expect(dashes.at(-1)).toEqual([]);
+    const from = calls.findLastIndex(({ name }) => name === 'beginPath');
+    const drawn = calls.slice(from).filter(({ name }) => name === 'lineTo');
+    expect(drawn).toHaveLength(picture.undated.length);
+  });
+
+  it('has everything in view, and a single note in the middle', () => {
+    const viewport = { width: 480, height: 280 };
+    const camera = overviewOf({ minX: 0, minY: -50, maxX: 800, maxY: 50 }, viewport);
+    expect(camera).toEqual({ x: 400, y: 0, zoom: 0.5 });
+    const one = { minX: 7, minY: 9, maxX: 7, maxY: 9 };
+    expect(overviewOf(one, viewport)).toEqual({ x: 7, y: 9, zoom: 1 });
+  });
+});
+
+describe('the words', () => {
+  it('tell every day, with what came and what stopped', async () => {
+    expect(wordsOf(await load('effective', PASSING))).toEqual(
+      [
+        '2026-01-01: 0 notes. ',
+        '2026-02-01: 1 note. 1 note came.',
+        '2026-03-01: 2 notes. 1 note came.',
+        '2026-04-01: 1 note. 1 note has no line that counts any more.',
+        '2026-12-31: 1 note. No change in the counts.',
+      ].map((line) => line.trim()),
+    );
+  });
+
+  it('say how many days were left out', async () => {
+    const history = await load('effective', HARBOR_VAULTS, 3);
+    expect(history.frames.some((frame) => frame.skipped > 0)).toBe(true);
+    expect(rangeNotes(history)[0]).toMatch(/possible days of change are left out/);
+    const last = history.frames.at(-1);
+    expect(last && skippedText(last, 'effective')).toMatch(/^\d+ possible days? of change before/);
+  });
+
+  it('say which vault is not shown, and why', async () => {
+    const server = new SyntheticServer({ ...HARBOR_VAULTS, ...PASSING });
+    const reader = readerFor(server, [HARBOR, 'team/yard']);
+    server.closed.add('team/yard');
+    const { frames } = await reader.load({
+      scope: { vaults: [HARBOR, 'team/yard'] },
+      ...YEAR,
+      time: 'effective',
+    });
+    for (const frame of frames) {
+      expect(gapsOf(frame, 0)).toContain(
+        'team/yard is not shown: you cannot read it, or no longer can.',
+      );
+      expect(JSON.stringify(frame)).not.toMatch(/Gate|Wall/);
+    }
+  });
+
+  it('do not take silence for no change', async () => {
+    // Stamps of days still to come: nothing is known of either.
+    const reader = readerFor(new SyntheticServer(HARBOR_VAULTS), [HARBOR], '2026-06-01');
+    const history = await reader.load({
+      scope: { vaults: [HARBOR] },
+      from: '2027-01-01',
+      to: '2027-02-01',
+      time: 'knowledge',
+    });
+    expect(wordsOf(history)).toEqual([
+      '2027-01-01: Not known.',
+      '2027-02-01: Not known. What changed is not known.',
+    ]);
+    const [step] = stageOf(await load('effective')).steps.filter(({ changes }) => changes);
+    const none = { entered: [], ended: [], removed: [], unknown: [], changed: [] };
+    const nothing = { before: '', after: '', ...step?.changes, nodes: none, edges: none };
+    expect(changesText(nothing, 'whole')).toBe('No change');
+    expect(changesText(nothing, 'counts')).toBe('No change in the counts');
+    expect(changesText(nothing, 'part')).toBe('No change that is known');
+  });
+
+  it('list a note and a link of the day whose past is not known', async () => {
+    const server = new SyntheticServer(HARBOR_VAULTS);
+    server.onCall = (call) => {
+      if (call.route === 'graph' && call.query.as_of === '2026-02-20') {
+        throw new ApiError(500, 'internal', 'no');
+      }
+    };
+    const history = await readerFor(server, [HARBOR]).load({
+      scope: { vaults: [HARBOR] },
+      from: '2026-02-20',
+      to: '2026-06-01',
+      time: 'effective',
+      maxFrames: 2,
+    });
+    const step = stageOf(history).steps.at(-1);
+    if (!step?.changes) throw new Error('no step');
+    expect(history.frames[0]?.state).toBe('missing');
+    const notes = changedNotes(step.changes, step.frame);
+    expect(notes.map(({ node }) => node.title).sort()).toEqual([
+      'Harbor refunds',
+      'Harbor shipping',
+    ]);
+    for (const { says } of notes) expect(says).toMatch(/Whether it was there before is not known$/);
+    const links = changedLinks(step.changes, step.frame);
+    expect(links).toHaveLength(step.frame.edges.length);
+    expect(links[0]?.says).toBe('not known whether it was there before');
+  });
+
+  it('name the vault of a note outside the scope', async () => {
+    const line = (vault: string) => ({ name: 'uses', vault, note: 'plan.md' });
+    const vaults: SyntheticVaults = {
+      [HARBOR]: [
+        {
+          path: 'a.md',
+          title: 'Quay',
+          lines: [
+            { id: 'a', written: '2026-02-01', links: [line('team/dock'), line('team/yard')] },
+          ],
+        },
+      ],
+      'team/dock': [{ path: 'plan.md', lines: [{ id: 'd', date: '2026-02-01' }] }],
+      'team/yard': [{ path: 'plan.md', lines: [{ id: 'y', date: '2026-02-01' }] }],
+    };
+    const history = await readerFor(new SyntheticServer(vaults), Object.keys(vaults)).load({
+      scope: { vaults: [HARBOR] },
+      ...YEAR,
+      time: 'knowledge',
+    });
+    const step = stageOf(history).steps.at(-1);
+    const edges = [...(step?.frame.edges ?? []), ...(step?.frame.undatedEdges ?? [])];
+    expect(edges.map((edge) => linkText(edge, step?.names ?? new Map())).sort()).toEqual([
+      'Link: Quay → plan.md (team/dock) (uses)',
+      'Link: Quay → plan.md (team/yard) (uses)',
+    ]);
+  });
+
+  it('call a day known in part what it is, and not empty', async () => {
+    const server = new SyntheticServer({ ...HARBOR_VAULTS, 'team/yard': [] });
+    const reader = readerFor(server, [HARBOR, 'team/yard']);
+    server.closed.add(HARBOR);
+    const { frames } = await reader.load({
+      scope: { vaults: [HARBOR, 'team/yard'] },
+      ...YEAR,
+      time: 'effective',
+    });
+    expect(frames[0]).toMatchObject({ state: 'part', nodes: [] });
+    expect(frames[0] && totalsText(frames[0])).toBe('0 notes (known in part)');
+  });
+
+  it('leave open what a replacement without a day leaves open', async () => {
+    const vaults: SyntheticVaults = {
+      [HARBOR]: [
+        {
+          path: 'a.md',
+          title: 'Quay',
+          lines: [
+            { id: 'one', written: '2026-02-01', date: '2026-02-01' },
+            { id: 'two', supersedes: 'a.md#one', date: '2026-03-01' },
+            { id: 'three', written: '2026-04-01', date: '2026-04-01' },
+          ],
+        },
+      ],
+    };
+    const { frames } = await load('knowledge', vaults);
+    const node = frames.at(-1)?.nodes[0];
+    expect(node).toMatchObject({ lines: 2, applies: 1, unclear: 1 });
+    const { steps } = stageOf(await load('knowledge', vaults));
+    const said = steps.flatMap(({ frame, changes }) =>
+      changes ? changedNotes(changes, frame).map(({ says }) => says) : [],
+    );
+    expect(said.join(' ')).toMatch(/of them applies, not known of 1/);
+    // One that applied and is in doubt now did not surely stop.
+    const [step] = steps.filter(({ changes }) => changes?.nodes.changed.length);
+    const [change] = step?.changes?.nodes.changed ?? [];
+    if (!step?.changes || !change) throw new Error('no change');
+    const before = { ...change.before, applies: 1, unclear: 0, applyingIds: ['one'] };
+    const nodes = { ...step.changes.nodes, changed: [{ ...change, before }] };
+    const [listed] = changedNotes({ ...step.changes, nodes }, step.frame);
+    expect(listed?.says).not.toMatch(/stopped applying/);
+  });
+
+  it('name a link by the titles known by then, else by its path', async () => {
+    const { frames } = await load('knowledge');
+    const edge = frames.at(-1)?.edges.find(({ name }) => name === 'contradicts');
+    if (!edge) throw new Error('no link');
+    expect(linkText(edge, new Map())).toBe(`Link: ${SHIPPING} → ${REFUNDS} (contradicts)`);
+    const titles = new Map(frames.at(-1)?.nodes.map((n) => [n.id, n.title]));
+    expect(linkText(edge, titles)).toBe('Link: Harbor shipping → Harbor refunds (contradicts)');
+  });
+});
+
+describe('the range', () => {
+  it('runs from the day in view, else the first of the map, to today', () => {
+    const ticks = ['2026-02-02', '2026-03-01'];
+    expect(rangeFor(ticks, null, '2026-06-01')).toEqual({ from: '2026-02-02', to: '2026-06-01' });
+    expect(rangeFor(ticks, '2026-03-01', '2026-06-01').from).toBe('2026-03-01');
+    // A day still to come begins no range that ends today.
+    expect(rangeFor(ticks, '2027-01-01', '2026-06-01').from).toBe('2026-02-02');
+    expect(rangeFor([], null, '2026-06-01')).toEqual({ from: '2026-06-01', to: '2026-06-01' });
+  });
+
+  it('begins today when today is the day in view', () => {
+    expect(rangeFor(['2026-02-02'], '2026-06-01', '2026-06-01').from).toBe('2026-06-01');
+  });
+
+  it('has two real days in order', () => {
+    expect(rangeProblem('', '2026-06-01')).toMatch(/Choose/);
+    expect(rangeProblem('2026-06-02', '2026-06-01')).toMatch(/after/);
+    expect(rangeProblem('2026-06-01', '2026-06-01')).toBeNull();
+  });
+
+  it('never offers a vault that the viewer cannot read', () => {
+    const offered = choicesFor(['a', 'b'], { vault: 'secret', folder: 'plans' });
+    expect(JSON.stringify(offered)).not.toContain('secret');
+    expect(offered[0]?.scope.vaults).toEqual(['a', 'b']);
+    const [first, second] = choicesFor(['a', 'b'], { vault: 'b', folder: 'plans' });
+    expect(first?.scope).toEqual({ vaults: ['b'] });
+    expect(second?.scope).toEqual({ vaults: ['b'], folder: 'plans' });
+    expect(choicesFor([], { vault: null, folder: null })).toEqual([]);
+  });
+});
+
+it('finds each vault that a history tells of, at the far end of a link too', async () => {
+  const vaults: SyntheticVaults = {
+    [HARBOR]: [
+      {
+        path: 'a.md',
+        lines: [
+          {
+            id: 'a',
+            date: '2026-02-01',
+            links: [{ name: 'uses', vault: 'team/yard', note: 'b.md' }],
+          },
+        ],
+      },
+    ],
+    'team/yard': [{ path: 'b.md', lines: [{ id: 'b', date: '2026-02-01' }] }],
+  };
+  const history = await readerFor(new SyntheticServer(vaults), Object.keys(vaults)).load({
+    scope: { vaults: [HARBOR] },
+    ...YEAR,
+    time: 'effective',
+  });
+  expect([...vaultsOf(history)].sort()).toEqual([HARBOR, 'team/yard']);
+});
+
+describe('the evidence', () => {
+  const A = 'aaaaaaaaaaaa';
+  const B = 'bbbbbbbbbbbb';
+  const notes = made({
+    'plan.md': [{ id: A, text: `[decision] ${text('We paint it red', '2026-03-02')}` }],
+    'later.md': [
+      { id: B, text: `[supersedes] ${text(`[[plan#^${A}]] We paint it blue`, '2026-04-02')}` },
+    ],
+    'aside.md': [{ id: 'cccccccccccc', text: `[fact] ${text('It rained', '2026-04-03')}` }],
+  });
+  const note = { vault: 'team/yard', path: 'plan.md', title: 'plan' };
+  const loc = (note: string, vault = 'team/yard') => ({ vault, note, checksum: '' });
+  /** Links from each of `inward` to the note, and from the note to each of `outward`. */
+  const linked = (inward: string[], outward: string[] = [], more = false): LinksResult => ({
+    more,
+    edges: [
+      ...inward.map((n) => ({ from: loc(n), to: loc('plan.md') })),
+      ...outward.map((n) => ({ from: loc('plan.md'), to: loc(n) })),
+    ].map((ends) => ({ kind: 'relation', depth: 1, ...ends })),
+  });
+  function api(links: LinksResult | Error = linked([]), fail: Record<string, Error> = {}) {
+    const asked: string[] = [];
+    return {
+      asked,
+      call: ((tool: string, { note: name }: { note: string }) => {
+        if (tool === 'links') {
+          return links instanceof Error ? Promise.reject(links) : Promise.resolve(links);
+        }
+        asked.push(name);
+        const read = notes.find((r) => 'note' in r.loc && r.loc.note === name);
+        const error = fail[name] ?? (read ? undefined : new ApiError(404, 'not_found', 'none'));
+        return error ? Promise.reject(error) : Promise.resolve(read);
+      }) as never,
+    };
+  }
+  const { signal } = new AbortController();
+  const quiet = () => undefined;
+
+  it('reads the replacement in another note first, and shows the pair', async () => {
+    const client = api(linked(['aside.md'], ['later.md', 'sources/log.md']));
+    const refused = vi.fn();
+    const found = await readEvidence(client, note, signal, refused);
+    expect(client.asked).toEqual(['plan.md', 'later.md', 'aside.md']);
+    expect(refused).not.toHaveBeenCalled();
+    expect(found).toMatchObject({ skipped: 0, failed: 0, unsure: false });
+    const all = reflect({ reads: found.reads, today: '2026-10-20' });
+    const cards = about(all, 'team/yard', found.path);
+    expect(cards.changes).toHaveLength(1);
+    expect(isEmpty(cards)).toBe(false);
+    expect(isEmpty(about(all, 'team/yard', 'aside.md'))).toBe(true);
+    // The same path in another vault is another note.
+    expect(isEmpty(about(all, 'team/other', 'plan.md'))).toBe(true);
+  });
+
+  it('finds the replacement also when the note is titled as its path', async () => {
+    const titled = notes.map((r) =>
+      'note' in r.loc && r.loc.note === 'plan.md'
+        ? { ...r, text: r.text.replace('# plan', '# later.md') }
+        : r,
+    );
+    const client = {
+      call: ((tool: string, { note: name }: { note: string }) =>
+        Promise.resolve(
+          tool === 'links'
+            ? linked([])
+            : titled.find((r) => 'note' in r.loc && r.loc.note === name),
+        )) as never,
+    };
+    const found = await readEvidence(client, note, signal, quiet);
+    expect(reflect({ reads: found.reads, today: '2026-10-20' }).changes).toHaveLength(1);
+  });
+
+  it('finds the outcome that points at a prediction', async () => {
+    const all = made({
+      'plan.md': [{ id: A, text: `[prediction] ${text('We sell ten', '2026-03-02')}` }],
+      'result.md': [
+        {
+          id: B,
+          text: `[outcome] ${text(`fulfilled: ten sold, for [[plan#^${A}]]`, '2026-04-02')}`,
+        },
+      ],
+    });
+    const client = {
+      call: ((tool: string, { note: name }: { note: string }) =>
+        Promise.resolve(
+          tool === 'links'
+            ? linked(['result.md'])
+            : all.find((r) => 'note' in r.loc && r.loc.note === name),
+        )) as never,
+    };
+    const found = await readEvidence(client, note, signal, quiet);
+    const paths = found.reads.map((r) => ('note' in r.loc ? r.loc.note : ''));
+    expect(paths).toEqual(['plan.md', 'result.md']);
+  });
+
+  it('counts a linked note that closed, and reads no more than its limit', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => `n${String(i)}.md`);
+    const client = api(linked(many, [], true));
+    const found = await readEvidence(client, note, signal, quiet);
+    expect(client.asked).toHaveLength(1 + MAX_LINKED);
+    // later.md is one of the eight.
+    expect(found).toMatchObject({ skipped: 5, failed: MAX_LINKED - 1, unsure: true });
+  });
+
+  it('does without the links when they cannot be had, and says so', async () => {
+    const refused = vi.fn();
+    const broken = new ApiError(500, 'internal', 'no');
+    const found = await readEvidence(api(broken), note, signal, refused);
+    expect(found).toMatchObject({ failed: 0, unsure: true });
+    expect(found.reads).toHaveLength(2);
+    // A server in trouble has refused nothing.
+    expect(refused).not.toHaveBeenCalled();
+    await readEvidence(api(new ApiError(404, 'not_found', 'none')), note, signal, refused);
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells of a refusal at once, though the rest is still on its way', async () => {
+    const refused = vi.fn();
+    const base = api(linked(['slow.md']), { 'later.md': new ApiError(404, 'not_found', 'none') });
+    const client = {
+      call: ((tool: string, args: { note: string }) =>
+        args.note === 'slow.md'
+          ? new Promise(() => undefined)
+          : (base.call as (t: string, a: unknown) => unknown)(tool, args)) as never,
+    };
+    void readEvidence(client, note, signal, refused);
+    await vi.waitFor(() => {
+      expect(refused).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('hears a refusal after the reader has left, and not its own calling off', async () => {
+    const refused = vi.fn();
+    const gone = new AbortController();
+    const late: Array<(error: unknown) => void> = [];
+    const base = api(linked(['one.md', 'two.md']));
+    const client = {
+      call: ((tool: string, args: { note: string }) =>
+        ['one.md', 'two.md'].includes(args.note)
+          ? new Promise((_, reject) => late.push(reject))
+          : (base.call as (t: string, a: unknown) => unknown)(tool, args)) as never,
+    };
+    const reading = readEvidence(client, note, gone.signal, refused).catch(() => undefined);
+    await vi.waitFor(() => {
+      expect(late).toHaveLength(2);
+    });
+    gone.abort();
+    late[0]?.(new DOMException('Aborted', 'AbortError'));
+    await Promise.resolve();
+    expect(refused).not.toHaveBeenCalled();
+    late[1]?.(new ApiError(404, 'not_found', 'none'));
+    await reading;
+    await vi.waitFor(() => {
+      expect(refused).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('fails when the note itself is closed, or the viewer is signed out on the way', async () => {
+    const closed = new ApiError(404, 'not_found', 'none');
+    const none = api(linked([]), { 'plan.md': closed });
+    await expect(readEvidence(none, note, signal, quiet)).rejects.toBe(closed);
+    const out = new ApiError(401, 'refused', 'signed out');
+    const gone = api(linked([]), { 'later.md': out });
+    await expect(readEvidence(gone, note, signal, quiet)).rejects.toBe(out);
+    await expect(readEvidence(api(out), note, signal, quiet)).rejects.toBe(out);
+  });
+});
