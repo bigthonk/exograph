@@ -1521,6 +1521,17 @@ class Properties(unittest.TestCase):
             self.assertIs(ca.writes_end(ten.text), None if stale else bool(end))
             self.assertEqual(ask([nine, ten, noon])["state"], state)
 
+    def test_a_line_is_withdrawn_only_if_it_was_replaced_before_its_first_day(self):
+        ten = Line("fact", "apple", "stated", "ai", "2026-12-05", None, [])
+        for day, how in (("2026-12-04", "withdrawn"), ("2026-12-05", "replaced"), ("2026-12-06", "replaced")):
+            noon = Line("supersedes", "apple", "stated", "ai", day, None, [ten])
+            for on in sorted({day, max(day, ten.start), ON}):   # when it is replaced, when both have started, and later
+                with self.subTest(day=day, on=on):
+                    answer = ca.current_answer(Model([ten, noon]), "apple", on, waits=(), settle=0)
+                    self.assertEqual((answer["state"], [x["id"] for x in answer["current"]]), ("current", [noon.key]))
+                    self.assertEqual([(x["id"], x["to"], x["ended"]) for x in answer["previous"]],
+                                     [(ten.key, None if how == "withdrawn" else day, {"how": how, "on": day})])
+
     def test_a_far_year_is_a_date_like_another(self):
         nine = Line("fact", "apple", "stated", "ai", "2026-12-01", None, [])
         self.assertEqual(ask([nine, Line("supersedes", "noon", "stated", "ai", "9000-01-01", None, [nine])])["state"], "current")

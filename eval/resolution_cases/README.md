@@ -19,18 +19,10 @@ with `PASS` or `FAIL`.
 
 ## Result
 
-On 2026-12-25, at `188423be6`: 32 of the 33 questions that the client can be asked are answered
-right, with the replayed responses, the original server and the rewrite alike. No answer gives a
-line as holding that does not hold, and nothing of the other vault shows. One mismatch is open:
-
-| Case | What the client says | What the record says |
-|---|---|---|
-| `corrected-the-same-day` | The earlier line was `withdrawn` | It was replaced on its first day |
-
-The current line in that answer is the right one. The client's README gives `withdrawn` for a change
-dropped before its first day, and a test of the client uses it for this one too. Which is meant is
-for its owner to say. These are 34 cases chosen to be hard, so
-32 of 33 is no rate to expect in general.
+On 2026-12-25: all 33 questions that the client can be asked are answered right, with the replayed
+responses, the original server and the rewrite alike. No answer gives a line as holding that does
+not hold, and nothing of the other vault shows. No mismatch is open. These are 34 cases chosen to be
+hard, so 33 of 33 is no rate to expect in general.
 
 ## The cases
 
@@ -114,7 +106,8 @@ python3 eval/resolution_cases/run.py --answers eval/resolution_cases/wrong.json 
 
 A file that leaves cases out ends with `PARTIAL` and exits 1, or with `FAIL` if an answer it has is
 wrong. `--save FILE` writes the client's own answers, 33 of the 34, this way. Judged as saved
-answers they end with `FAIL`: the list of known discrepancies is for a run of the client.
+answers they end with `PARTIAL`, for the case that is not asked. A mismatch listed as a known
+discrepancy would make that `FAIL`: the list is for a run of the client.
 
 [oracle.py](oracle.py) judges. It reads the cases and the notes, and has no code of the client:
 it works out ids, checksums, dates, relations and sources again by the contract (4.2 and 4.4). It

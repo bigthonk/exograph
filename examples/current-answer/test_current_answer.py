@@ -217,7 +217,7 @@ class Text(unittest.TestCase):
         self.assertIn("; replaced 2026-12-01", self.text("changed-wording"))
         self.assertIn("; withdrawn 2026-12-04", self.text("withdrawn-change"))
         self.assertIn("; ended 2026-11-15", self.text("ended"))
-        self.assertIn("; withdrawn 2026-12-01", self.text("corrected-the-same-day"))
+        self.assertIn("from 2026-12-01 to 2026-12-01; replaced 2026-12-01", self.text("corrected-the-same-day"))
 
     def test_terminal_escapes_are_shown_not_sent(self):
         self.assertEqual(ca.printable("a\x1b[2Jb\u202ec\u00e9"), "a\\u001b[2Jb\\u202ec\u00e9")
