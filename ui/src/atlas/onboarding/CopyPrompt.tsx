@@ -11,7 +11,7 @@ export function CopyPrompt({ label, prompt }: { label: string; prompt: string })
   async function copy() {
     try {
       await navigator.clipboard.writeText(prompt);
-      setSaid('Prompt copied. Paste it into your assistant.');
+      setSaid('Copied. Paste it into your assistant.');
     } catch {
       field.current?.focus();
       field.current?.select();
@@ -21,18 +21,11 @@ export function CopyPrompt({ label, prompt }: { label: string; prompt: string })
 
   return (
     <div className="space-y-2">
-      <label htmlFor={id} className="block text-sm font-medium text-fg">
-        {label}
-      </label>
-      <textarea
-        ref={field}
-        id={id}
-        readOnly
-        rows={4}
-        value={prompt}
-        className="block field-sizing-content w-full resize-none rounded-md border border-line-control bg-surface-2 p-3 text-md text-fg"
-      />
-      <div className="flex flex-wrap items-center gap-3">
+      {/* The button and what it says come before the prompt, so that a low window has them. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <label htmlFor={id} className="text-sm font-medium text-fg max-sm:sr-only">
+          {label}
+        </label>
         <Button
           variant="primary"
           onClick={() => {
@@ -41,10 +34,18 @@ export function CopyPrompt({ label, prompt }: { label: string; prompt: string })
         >
           Copy prompt
         </Button>
-        <span role="status" className="text-sm text-fg-muted">
-          {said}
-        </span>
       </div>
+      <p role="status" className="text-sm text-fg-muted">
+        {said}
+      </p>
+      <textarea
+        ref={field}
+        id={id}
+        readOnly
+        rows={4}
+        value={prompt}
+        className="block field-sizing-content w-full resize-none rounded-md border border-line-control bg-surface-2 p-3 text-md text-fg"
+      />
     </div>
   );
 }

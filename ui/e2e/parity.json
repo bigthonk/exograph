@@ -161,6 +161,11 @@
     },
     {
       "file": "first-five-minutes/first-five-minutes.e2e.ts",
+      "title": "the first steps in windows of many sizes › the prompt and its button are in sight, and it is plain that more follows",
+      "areas": ["graph", "keyboard"]
+    },
+    {
+      "file": "first-five-minutes/first-five-minutes.e2e.ts",
       "title": "the Atlas of a new memory on a desktop › by keyboard alone, the first note takes the place of the steps, with no reload",
       "areas": ["graph", "live activity", "keyboard", "accessibility"]
     },
