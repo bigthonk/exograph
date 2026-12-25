@@ -55,7 +55,11 @@ instead.
 
 **Coming from 0.1.0**, copy your memory first, as the
 [release notes](https://github.com/bigthonk/exograph/releases/tag/v0.2.0) show. Then
-install 0.2.0 over 0.1.0 using the same method and restart your clients. The rewrite uses the same memory and keeps its own index.
+install 0.2.0 over 0.1.0 with the release installer or Homebrew, and restart your
+clients. If you installed 0.1.0 with cargo, use one of those two instead, because
+`cargo install exograph` still builds 0.1.0; then point each client at the new
+program if its path changed. Check that `exograph --version` says
+`exograph 0.2.0` before you restart them. The rewrite uses the same memory and keeps its own index.
 It finds notes at once and repositories once the server indexes them or you run
 `exograph sync`. The old index stays, so 0.1.0 still works if you go back.
 
@@ -453,7 +457,8 @@ To use these tools over HTTPS, follow the
 
 The Brain Inspector is a web UI for your own memory. It is a preview, and it is in
 **0.2.0**, but **not in 0.1.0**. With 0.2.0 installed, run
-`~/.local/bin/exograph ui --open`. To build it from a checkout instead, with Node 22.12
+`exograph ui --open` (`~/.local/bin/exograph ui --open` if `~/.local/bin` is not on
+your `PATH`). To build it from a checkout instead, with Node 22.12
 or later (`ui/README.md`):
 
 ```sh

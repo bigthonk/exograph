@@ -39,7 +39,7 @@
     both dates and who changed the plan, without seeing this conversation?</p>
 
   <div class="plan">
-    <p class="small">Aim for five minutes, including <a href="#atlas">Atlas</a> with a prepared candidate.
+    <p class="small">Aim for five minutes, including <a href="#atlas">Atlas</a> with release 0.2.0.
       Allow extra time to download or build. No assistant handy?
       <a href="../demo/index.html">Try the simulated replay</a>.</p>
     <div class="dates" aria-label="Kestrel launch moved from Thursday 3 to Friday 4 June 2027" role="group">
@@ -53,7 +53,8 @@
       Use a Bash or Zsh terminal in an empty workspace. Keep this shell open for every command.</p>
     <p><strong>Public release · 0.2.0</strong> supports all five steps, Atlas included.
       This downloads and runs the <a href="https://github.com/bigthonk/exograph/releases/latest/download/install.sh">release installer</a>.
-      Skip the installer if <code>$HOME/.local/bin/exograph</code> already exists. It would replace that file.</p>
+      Skip the installer if <code>$HOME/.local/bin/exograph</code> already exists and says <code>exograph 0.2.0</code>.
+      If it says <code>exograph 0.1.0</code>, run the installer to upgrade it.</p>
     <pre><code>curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh</code></pre>
     <pre><code>exo="$HOME/.local/bin/exograph"</code></pre>
     <details>
@@ -154,7 +155,7 @@
     <details>
       <summary>Command not found or shell closed</summary>
       <p>For the release, run <code>export PATH="$HOME/.local/bin:$PATH"</code> in this
-        shell and use the <code>exo</code> assignment in step 1. For the candidate,
+        shell and use the <code>exo</code> assignment in step 1. For a build from source,
         check the build finished and use its full path. If <code>command -v claude</code>
         finds nothing, fix the CLI’s PATH before retrying. Restart after changing client settings.</p>
       <p>In a new shell, also set <code>sample</code> to the exact folder path you kept
