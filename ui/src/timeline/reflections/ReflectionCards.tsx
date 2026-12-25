@@ -239,6 +239,8 @@ const AGAINST: Record<Dispute['against'], string> = {
   after: 'the later line',
   prediction: 'the prediction',
   outcome: 'the outcome',
+  'earlier-outcome':
+    'an earlier outcome that was replaced, not the one shown here. Nothing on record says whether the replacement settles it',
 };
 
 function Disputes({ disputes }: { disputes: readonly Dispute[] }) {
@@ -405,7 +407,9 @@ function resultText({ result, disputes }: PredictionCard): string {
       : result === 'disagree'
         ? 'the recorded outcomes disagree'
         : VERDICT[result];
-  return `Prediction: ${said}${disputes.length > 0 ? ' (disputed)' : ''}`;
+  // An objection to an outcome since replaced is no objection to the verdict shown.
+  const disputed = disputes.some((d) => d.against !== 'earlier-outcome');
+  return `Prediction: ${said}${disputed ? ' (disputed)' : ''}`;
 }
 
 /** An outcome written down on a later day than it was observed. */

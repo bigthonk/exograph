@@ -46,7 +46,9 @@ owner's own call. What the server cut from a line is not known, and does not cou
 
 **Disagreement.** A `[contradiction]` of a line on a card is shown until a `#stated` line that counts replaces it
 or its own dates are over. An objection to a line that was itself replaced stays: nothing records
-whether the replacement answers it.
+whether the replacement answers it. When the line replaced was an outcome, the card shows only the
+outcome that stands, says that the objection is to an earlier one, and does not call its verdict
+disputed for that.
 
 ## How to write a prediction and its outcome
 

@@ -475,9 +475,11 @@ describe('predictions', () => {
     const sides = (target: string) =>
       of(lines(target)).predictions[0]?.disputes.map((d) => d.against);
     expect(sides(A)).toEqual(['prediction']);
-    expect(sides(B)).toEqual(['outcome']);
+    // The card shows the correction: an objection to what it replaced is not one to it.
+    expect(sides(B)).toEqual(['earlier-outcome']);
     expect(sides(C)).toEqual(['outcome']);
     expect(sides(`${C}]] [[yard#^${A}`)).toEqual(['prediction', 'outcome']);
+    expect(sides(`${B}]] [[yard#^${C}`)).toEqual(['earlier-outcome', 'outcome']);
   });
 
   it('dates an outcome whose text was not read by when it holds', () => {

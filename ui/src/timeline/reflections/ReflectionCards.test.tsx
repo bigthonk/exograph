@@ -317,6 +317,31 @@ describe('the words of a card', () => {
     ).toHaveLength(2);
   });
 
+  it('tells an objection to an outcome since replaced from one to the outcome shown', () => {
+    const lines = (target: string) => [
+      { id: A, text: text('[prediction] Rain', '2026-03-01') },
+      { id: B, text: text(`[outcome] fulfilled: x, for [[yard#^${A}]]`, '2026-07-02') },
+      {
+        id: C,
+        text: text(`[supersedes] not fulfilled: y, replaces [[yard#^${B}]]`, '2026-07-05'),
+      },
+      { id: 'dddddddddddd', text: text(`[contradiction] No [[yard#^${target}]]`, '2026-07-06') },
+    ];
+    const { unmount } = showLines(lines(B));
+    // The objection is kept and left open, and the verdict shown is not the disputed one.
+    const earlier = card(/^Prediction: recorded as not fulfilled: Rain$/);
+    earlier.getByText('Still disputed');
+    earlier.getByText(
+      'This line contradicts an earlier outcome that was replaced, not the one shown here. Nothing on record says whether the replacement settles it.',
+    );
+    expect(earlier.queryByText('This line contradicts the outcome.')).toBeNull();
+    unmount();
+    showLines(lines(C));
+    card(/^Prediction: recorded as not fulfilled \(disputed\): Rain$/).getByText(
+      'This line contradicts the outcome.',
+    );
+  });
+
   it('says that an outcome does not hold yet', () => {
     showLines([
       { id: A, text: text('[prediction] Rain', '2026-03-01') },

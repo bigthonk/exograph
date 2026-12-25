@@ -55,7 +55,8 @@ export type Claim = 'person' | 'people' | 'record';
 /** A line that contradicts one of a card's lines, and that no stated line has replaced. */
 export interface Dispute {
   entry: Entry;
-  against: 'before' | 'after' | 'prediction' | 'outcome';
+  /** `earlier-outcome`: one that the outcome on the card has replaced. */
+  against: 'before' | 'after' | 'prediction' | 'outcome' | 'earlier-outcome';
 }
 
 export interface ChangeCard {
@@ -544,9 +545,11 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
         if (why && !aside.some((a) => a.entry === entry)) aside.push({ entry, why });
         if (!made || !day || why) continue;
         for (const line of trail) {
-          for (const dispute of disputesOf(line, 'outcome')) {
+          // Only the last line of the way is on the card.
+          const side = line === entry ? 'outcome' : 'earlier-outcome';
+          for (const dispute of disputesOf(line, side)) {
             const { entry: by } = dispute;
-            if (disputes.some((d) => d.entry === by && d.against === 'outcome')) continue;
+            if (disputes.some((d) => d.entry === by && d.against === side)) continue;
             disputes.push(dispute);
           }
         }
