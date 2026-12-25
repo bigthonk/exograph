@@ -11,6 +11,7 @@ import copy
 import json
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -221,8 +222,8 @@ class Stopping(unittest.TestCase):
     setUp = Home.setUp
 
     def stop(self, goal, facts=":", refs=":", state=":", vault=":", command="sync"):
-        drill = object.__new__(run.Drill)
-        drill.home, drill.root = self.home, self.home.root
+        drill = self.drill = object.__new__(run.Drill)
+        drill.home, drill.root, drill.log = self.home, self.home.root, []
         shutil.rmtree(self.home.root, ignore_errors=True)
         self.home.bin.parent.mkdir(parents=True, exist_ok=True)
         self.home.bin.write_text(INDEX % (facts, refs, state, vault))
@@ -281,6 +282,23 @@ class Stopping(unittest.TestCase):
                 self.stop(("vault", 0), command="ends")         # a server that ends
             with self.assertRaisesRegex(AssertionError, "ended by itself with 4 at 9 files, state, stamp, on"):
                 self.stop(("vault", 0), vault='touch "$new/vault/stamp"; exit 4')       # a `sync` that fails
+
+    def test_a_stop_that_is_lost(self):
+        """It is asked for again, and not for ever."""
+        kill, lost = run.os.kill, []
+
+        def deaf(times):
+            def some(pid, what):
+                if what == signal.SIGSTOP and len(lost) < times:
+                    return lost.append(pid)
+                return kill(pid, what)
+            return unittest.mock.patch.object(run.os, "kill", some)
+        with deaf(1):
+            self.assertTrue(self.stop(("vault", 0), vault="exec sleep 9")[0])
+        self.assertEqual((len(lost), len(self.drill.log)), (1, 1))
+        with deaf(1000), unittest.mock.patch.object(run, "DEADLINE", 2):
+            with self.assertRaisesRegex(AssertionError, "does not stand still, at 9 files, state$"):
+                self.stop(("vault", 0), vault="exec sleep 9")
 
     def test_a_fault_is_no_other_try(self):
         """The program that fails, ends early or stands still."""

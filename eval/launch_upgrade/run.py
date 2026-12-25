@@ -531,6 +531,22 @@ class Drill:
             return self.facts() >= count
         return {"refs": repo / "refs", "state": repo / "state", "vault": top / "vault", "lock": top / "sync.lock"}[what].exists()
 
+    def hold(self, process):
+        """Stops the process, waits until it stands still or has ended, and returns its status. On
+        macOS a stop now and then is never reported. It is then asked for again."""
+        until = time.monotonic() + DEADLINE
+        while True:
+            os.kill(process.pid, signal.SIGSTOP)
+            again = time.monotonic() + 1
+            while time.monotonic() < again:
+                pid, status = os.waitpid(process.pid, os.WUNTRACED | os.WNOHANG)
+                if pid:
+                    return status
+                time.sleep(0.0001)
+            self.reached("process", process.pid, "was told to stop, and nothing came of it for a second, at", self.words())
+            require(time.monotonic() < until, "the program does not stand still, at", self.words())
+            os.kill(process.pid, signal.SIGCONT)
+
     def stop_at(self, goal, process):
         """Lets the process run in short turns, looks at the files while it stands still, and kills
         it where it stands. False when a turn went past the goal, to the end of the index: on a slow
@@ -544,8 +560,7 @@ class Drill:
         while True:
             os.kill(process.pid, signal.SIGCONT)
             time.sleep(0.00002 if state.exists() else 0.002)        # from `vault` to `stamp` is 0.2 ms
-            os.kill(process.pid, signal.SIGSTOP)
-            _, status = os.waitpid(process.pid, os.WUNTRACED)
+            status = self.hold(process)
             if not os.WIFSTOPPED(status):
                 process.returncode = os.waitstatus_to_exitcode(status)
                 require(process.returncode == 0 and process.args[1:] == ["sync"] and stamp.exists(),
