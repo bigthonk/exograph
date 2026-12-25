@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Your first memory handoff · Exograph</title>
+<meta name="description" content="Record a launch date with Claude Code, correct it and ask a fresh chat to find who changed it. Then inspect the note in Atlas.">
+<link rel="canonical" href="https://exograph.ai/start/">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="start.css">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Your first memory handoff">
+<meta property="og:description" content="Give a fresh chat a corrected launch date and check the evidence in Exograph.">
+<meta property="og:url" content="https://exograph.ai/start/">
+<meta property="og:image" content="https://exograph.ai/social/card.png">
+<meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <div class="band top">
+    <a class="name" href="../index.html"><img src="../favicon.svg" width="32" height="32" alt="">Exograph</a>
+    <nav aria-label="Quickstart">
+      <a href="#help">Help</a>
+      <a href="#cleanup">Clean up</a>
+    </nav>
+  </div>
+</header>
+
+<main class="band" id="main" tabindex="-1">
+  <p class="eyebrow">Quickstart · Claude Code</p>
+  <h1>Your first memory <em>handoff</em></h1>
+  <p class="lead">Move the fictional Kestrel launch by one day. Can a fresh chat tell you
+    both dates and who changed the plan, without seeing this conversation?</p>
+
+  <div class="plan">
+    <p class="small">Aim for five minutes, including <a href="#atlas">Atlas</a> with a prepared candidate.
+      Allow extra time to download or build. No assistant handy?
+      <a href="../demo/index.html">Try the simulated replay</a>.</p>
+    <div class="dates" aria-label="Kestrel launch in June 2027" role="group">
+      <span>Thu 03</span><span aria-hidden="true">→</span><strong>Fri 04</strong>
+    </div>
+  </div>
+
+  <section id="install">
+    <h2><span>01</span> Choose one build</h2>
+    <p>Start on a clean Mac or Linux machine with Git, curl and a working Claude Code CLI.
+      Use a Bash or Zsh terminal in an empty workspace. Keep this shell open for every command.</p>
+    <p><strong>Public release · 0.1.0</strong> supports the handoff through step 4.
+      This downloads and runs the <a href="https://github.com/bigthonk/exograph/releases/download/v0.1.0/install.sh">release installer</a>.</p>
+    <pre><code>curl -fsSL https://github.com/bigthonk/exograph/releases/download/v0.1.0/install.sh | sh</code></pre>
+    <pre><code>exo="$HOME/.local/bin/exograph"</code></pre>
+    <details>
+      <summary>Candidate with Atlas · build from source instead</summary>
+      <p>For all five steps, use the portable Rust build with the UI included.
+        You need Rust 1.100+, a linker and Node 22.12+ with npm. From the same shell, run</p>
+      <pre><code>git clone https://github.com/bigthonk/exograph.git &amp;&amp; (cd exograph &amp;&amp; packaging/build-ui.sh --release)</code></pre>
+      <pre><code>exo="$PWD/exograph/rattle/rust/target/release/exograph"</code></pre>
+      <p>Keep the checkout in place. The source build can report the same version as the release.
+        Check that <code>"$exo" --help</code> lists <code>exograph ui</code>.</p>
+    </details>
+    <p>Confirm the program runs. Stop on any error and see <a href="#help">Help</a>.</p>
+    <pre><code>"$exo" --version</code></pre>
+  </section>
+
+  <section id="connect">
+    <h2><span>02</span> Connect Claude Code</h2>
+    <p>Use invented data only. Exograph keeps Markdown on this machine. Your assistant
+      can read the vaults it has access to, and what it reads can go to its model provider.
+      It may also keep its own history. This guide can’t see your memory.</p>
+    <p>Check for an existing Model Context Protocol (MCP) connection first.
+      Continue only if Claude reports no such server. Leave any existing entry alone.</p>
+    <pre><code>claude mcp get exograph</code></pre>
+    <p>Create a private temporary folder for this exercise. Keep its path for cleanup.
+      <code>init</code> registers Exograph for Claude Code across your projects.
+      You’ll play Alice.</p>
+    <pre><code>sample=$(mktemp -d) &amp;&amp; echo "$sample"</code></pre>
+    <pre><code>"$exo" init --root "${sample:?}" --name alice --client claude-code</code></pre>
+    <p>Look for <strong>Claude Code</strong> and <strong>registered</strong>.
+      Run <code>claude mcp get exograph</code> again and check that <code>--root</code>
+      matches the folder printed above. Quit and restart Claude Code with <code>claude</code>.
+      Type <code>/mcp</code> to check that Exograph is connected.</p>
+  </section>
+
+  <section id="record">
+    <h2><span>03</span> Record, then correct</h2>
+    <p>Say “Exograph” each time. Otherwise Claude may use its own memory.
+      Review the tool requests and allow only the expected reads and writes.</p>
+    <blockquote>Remember in Exograph: Kestrel launches on Thursday 2027-06-03.
+      Use note_append to save my statement in person/alice, in kestrel.md titled Kestrel.
+      Read it back and cite the line.</blockquote>
+    <p><strong>Check</strong> that Exograph’s <code>note_append</code> succeeded and
+      <code>read</code> returned Thursday in <code>person/alice/kestrel.md</code>.
+      A promise to remember isn’t a receipt. Now send a second message.</p>
+    <blockquote>Update Exograph: Kestrel now launches on Friday 2027-06-04, not Thursday.
+      Append my correction to the same note as a supersedes line linked to the Thursday
+      line. Read back both lines.</blockquote>
+    <p><strong>Expect</strong> two entries in one Markdown file,
+      <code>$sample/vaults/person/alice/kestrel.md</code>. Friday replaces Thursday.
+      If both dates look current, ask Claude to check the replacement link before continuing.</p>
+  </section>
+
+  <section id="recall">
+    <h2><span>04</span> Ask a fresh chat</h2>
+    <p>Exit Claude Code and run <code>claude</code> again without resuming.
+      Give it only this question, with neither date.</p>
+    <blockquote>When does Kestrel launch, who said so, and did it change? Check Exograph.
+      Search the notes for Kestrel, read the note in detail and cite both lines.</blockquote>
+    <p class="answer"><strong>Friday, June 4, 2027.</strong> Alice moved the launch from
+      Thursday, June 3. Claude Code recorded both statements for Alice.
+      See <code>person/alice/kestrel.md</code>, lines 12–13 in a new two-entry note.</p>
+    <p>Check for Exograph’s <code>search</code> and <code>read</code> calls. Follow
+      <code>superseded_by</code> from the old line. The <code>stated</code> tag records
+      what you said. There’s no independent source here, and local identities aren’t verified.
+      The wording and line numbers can vary.</p>
+    <details>
+      <summary>Optional · try the same question in Codex</summary>
+      <p>Exit Claude Code. Run <code>codex mcp get exograph</code> first.
+        Skip this if the name exists or the check is inconclusive. Release 0.1.0 can
+        overwrite a Codex entry. Only if there’s no such server, run</p>
+      <pre><code>"$exo" init --root "${sample:?}" --name alice --client codex</code></pre>
+      <p>Verify the same root with <code>codex mcp get exograph</code>.
+        Restart Codex, check <code>/mcp</code> and ask the question above in a new session.
+        Expect the same evidence, with Claude Code still the writer.</p>
+    </details>
+  </section>
+
+  <section id="atlas">
+    <h2><span>05</span> Find Kestrel in Atlas</h2>
+    <p><strong>Candidate only.</strong> Exit the assistant. On public 0.1.0, either
+      <a href="#cleanup">finish here</a> or expand “Candidate with Atlas” in
+      <a href="#install">step 1</a> and build it now, keeping the same <code>sample</code>.
+      There’s no need to register again
+      just to view the note.</p>
+    <pre><code>"$exo" ui --root "${sample:?}" --as person:alice</code></pre>
+    <p>Open the full sign-in link printed in the terminal. Keep it private and leave the
+      server running. Anyone looking at your screen can see note titles and contents.
+      In <strong>Atlas</strong>, type <strong>Kestrel</strong> into
+      “Search notes on this map” and press Enter. Expect one matching note in
+      <code>person/alice</code>. The correction lives inside that note, so no connections
+      between notes are needed.</p>
+  </section>
+
+  <section id="help">
+    <h2>Help</h2>
+    <details>
+      <summary>Command not found</summary>
+      <p>For the release, run <code>export PATH="$HOME/.local/bin:$PATH"</code> in this
+        shell and use the <code>exo</code> assignment in step 1. For the candidate,
+        check the build finished and use its full path. If <code>command -v claude</code>
+        finds nothing, fix the CLI’s PATH before retrying. Restart after changing client settings.</p>
+    </details>
+    <details>
+      <summary>Missing from /mcp</summary>
+      <p>Check <code>claude mcp get exograph</code>. If absent, retry just the
+        <a href="#connect">init command</a> with the original folder and restart the client.
+        If an entry points elsewhere, stop. Don’t remove someone else’s connection.
+        Ask for Exograph’s <code>status</code> and look for <code>person:alice</code>
+        and <code>agent:claude-code</code> before writing.</p>
+    </details>
+    <details>
+      <summary>No answer or an empty graph</summary>
+      <p>Clear search and filters, choose the current date and check the root and person.
+        Look in <code>$sample/vaults/person/alice/kestrel.md</code>.
+        If the note is missing, check the original tool result before retrying the save.
+        If it’s there, stop the UI with Ctrl+C, refresh the index below, then
+        <a href="#atlas">open Atlas again</a> with the new link.</p>
+      <pre><code>"$exo" sync --root "${sample:?}" --no-fetch</code></pre>
+    </details>
+  </section>
+
+  <section id="cleanup">
+    <h2>Clean up the sample</h2>
+    <p>Close the tab, press Ctrl+C in the UI terminal and quit the assistants.
+      Check each registration with <code>mcp get</code> as above. Only for entries you
+      just added that still point to this temporary folder, run
+      <code>claude mcp remove --scope user exograph</code> and, if you connected Codex,
+      <code>codex mcp remove exograph</code>. Restart those clients.</p>
+    <p>Inspect the folder printed in step 2. If it holds only this exercise, move that
+      folder to the trash. Leave your usual memory alone. Check the assistant’s own
+      history and memory separately if you want to remove its copies.</p>
+    <p><a href="#main">Back to the start</a></p>
+  </section>
+</main>
+</body>
+</html>
