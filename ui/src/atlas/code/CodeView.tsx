@@ -547,6 +547,7 @@ function Frame({
       <div
         ref={listing}
         tabIndex={-1}
+        data-code-panel=""
         className="min-w-0 flex-1 overflow-y-auto max-[1100px]:flex-none max-[1100px]:overflow-visible"
       >
         {notice ? <div className="px-4 pt-4">{notice}</div> : null}

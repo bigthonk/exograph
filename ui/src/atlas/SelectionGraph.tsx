@@ -233,7 +233,7 @@ export function SelectionGraph({
       data-closing={closing}
       style={
         {
-          backgroundColor: `rgba(255,255,255,${0.79 * fade})`,
+          backgroundColor: `color-mix(in srgb, var(--map) ${79 * fade}%, transparent)`,
           '--labels': labels,
           '--fade': fade,
           '--dot': 0.35 + 0.65 * progress,
@@ -283,7 +283,7 @@ export function SelectionGraph({
                 key={key}
                 d={`M${a.x} ${a.y} Q${mx} ${my} ${b.x} ${b.y}`}
                 fill="none"
-                stroke="black"
+                className="stroke-map-ink"
                 strokeWidth={hot ? 1.05 : 0.72}
                 opacity={hot ? 0.88 : focus ? 0.055 : 0.26}
               >
@@ -294,11 +294,10 @@ export function SelectionGraph({
           {points.map((n) => (
             <path
               key={n.id}
-              className="local-ray"
+              className="local-ray stroke-map-ink"
+              fill="none"
               pathLength="1"
               d={`M${cx} ${cy} C${cx + (n.x - cx) * 0.38} ${cy} ${cx + (n.x - cx) * 0.47} ${n.y} ${n.x} ${n.y}`}
-              stroke="#111"
-              fill="none"
               strokeWidth={focus === n.id ? 1.75 : 0.95}
               opacity={focus && focus !== n.id ? 0.13 : 0.86}
             />

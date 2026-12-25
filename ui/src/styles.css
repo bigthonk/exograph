@@ -119,6 +119,11 @@
   --color-sea: var(--sea);
   --color-land: var(--land);
   --color-coast: var(--coast);
+  --color-map: var(--map);
+  --color-map-ground: var(--map-ground);
+  --color-map-line: var(--map-line);
+  --color-map-ink: var(--map-ink);
+  --color-map-ink-muted: var(--map-ink-muted);
   --color-vault-org: var(--vault-org);
   --color-vault-team: var(--vault-team);
   --color-vault-person: var(--vault-person);
