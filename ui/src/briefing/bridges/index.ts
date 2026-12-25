@@ -45,7 +45,6 @@ export interface BridgeResult {
 export const LIMITS = { notes: 2000, edges: 20000, concepts: 16, degree: 3, results: 3 } as const;
 
 const key = (loc: BridgeInput['focus']) => JSON.stringify([loc.vault, loc.note]);
-const origin = (note: BridgeNote) => note.origin || note.loc.checksum;
 
 function endpoint({ loc, written, title, provenance }: BridgeNote): Endpoint | undefined {
   if (written && isDay(written)) return { loc, written, title, provenance };
@@ -53,32 +52,56 @@ function endpoint({ loc, written, title, provenance }: BridgeNote): Endpoint | u
 
 interface Vertex {
   note: BridgeNote;
+  // Copies share a neighbourhood for scoring and suppression, but a path
+  // must be made of edges at the exact note locations.
+  origin: string;
+  peers: Set<string>;
   neighbours: Set<string>;
   out: Map<string, GraphEdge>;
   labels: Set<string>;
 }
 
 function graph({ visible, edges }: BridgeInput) {
+  const notes = visible.filter((note) => !note.template && !note.cut && !note.loc.cut);
+  const imports = new Map<string, string>();
+  for (const { loc, origin } of notes) {
+    if (!origin) continue;
+    const prior = imports.get(loc.checksum);
+    if (!prior || origin < prior) imports.set(loc.checksum, origin);
+  }
+  const groups = new Map<string, Set<string>>();
   const nodes = new Map<string, Vertex>();
-  for (const note of visible) {
-    if (note.template || note.cut || note.loc.cut) continue;
+  for (const note of notes) {
+    const origin = imports.get(note.loc.checksum) ?? note.loc.checksum;
+    const peers = groups.get(origin) ?? new Set<string>();
+    groups.set(origin, peers);
     const labels = new Set<string>();
     for (const raw of note.concepts ?? []) {
       if (raw.length > 80) continue;
       const label = raw.normalize('NFC').trim().toLowerCase();
       if (label) labels.add(label);
     }
-    nodes.set(key(note.loc), { note, labels, neighbours: new Set(), out: new Map() });
+    nodes.set(key(note.loc), {
+      note,
+      labels,
+      origin,
+      peers,
+      neighbours: new Set(),
+      out: new Map(),
+    });
   }
   for (const edge of edges) {
     const { vault, note } = edge.to;
-    if (edge.cut || edge.from.cut || edge.to.cut || edge.kind === 'anchor' || !vault || !note)
-      continue;
+    if (edge.from.cut || edge.to.cut || edge.kind === 'anchor' || !vault || !note) continue;
     const a = key(edge.from);
     const b = key({ vault, note });
     const from = nodes.get(a);
     const to = nodes.get(b);
-    if (!from || !to || a === b) continue;
+    if (!from || !to || from.origin === to.origin) continue;
+    from.peers.add(to.origin);
+    to.peers.add(from.origin);
+    // Intact endpoints still rule out a novel connection on a cut edge.
+    if (edge.cut) continue;
     from.neighbours.add(b);
     to.neighbours.add(a);
     // Parallel records add no weight. Prefer a citation, then a stable relation name.
@@ -104,16 +127,15 @@ function pathsFrom(nodes: Map<string, Vertex>, id: string, focus: Vertex) {
   const paths = new Map<string, Path>();
   for (const middle of [...focus.neighbours].sort()) {
     const via = nodes.get(middle);
-    if (!via || via.neighbours.size > LIMITS.degree || origin(via.note) === origin(focus.note))
-      continue;
+    if (!via || via.peers.size > LIMITS.degree) continue;
     const first = focus.out.get(middle);
     const last = via.out.get(id);
     for (const other of via.neighbours) {
       const candidate = nodes.get(other);
-      if (!candidate || other === id || origin(candidate.note) === origin(via.note)) continue;
+      if (!candidate || candidate.origin === focus.origin) continue;
       const back = candidate.out.get(middle);
       const next = via.out.get(other);
-      const info = { via: via.note.loc, degree: via.neighbours.size };
+      const info = { via: via.note.loc, degree: via.peers.size };
       let path: Path;
       if (first?.kind === 'citation' && back?.kind === 'citation') {
         path = { ...info, kind: 'shared-citation', edges: [first, back] };
@@ -135,9 +157,9 @@ function rareLabels(nodes: Map<string, Vertex>, focus: Vertex) {
   const sources = new Set<string>();
   const seen = new Map<string, Set<string>>();
   for (const label of focus.labels) seen.set(label, new Set());
-  for (const { note, labels } of nodes.values()) {
-    sources.add(origin(note));
-    for (const label of labels) seen.get(label)?.add(origin(note));
+  for (const { origin, labels } of nodes.values()) {
+    sources.add(origin);
+    for (const label of labels) seen.get(label)?.add(origin);
   }
   const ceiling = Math.max(2, Math.min(8, Math.floor(sources.size / 5)));
   return [...seen]
@@ -164,14 +186,11 @@ export function rankBridges(input: BridgeInput): BridgeResult {
 
   const paths = pathsFrom(nodes, id, focus);
   const rare = rareLabels(nodes, focus);
-  const known = new Set([origin(focus.note)]);
-  for (const [other, node] of nodes) {
-    if (focus.neighbours.has(other)) known.add(origin(node.note));
-  }
+  const known = new Set([focus.origin, ...focus.peers]);
 
   const matches: Array<{ id: string; source: string; bridge: Bridge }> = [];
   for (const [other, node] of nodes) {
-    if (known.has(origin(node.note))) continue;
+    if (known.has(node.origin)) continue;
     const older = endpoint(node.note);
     if (!older || older.written >= current.written) continue;
     const days = (Date.parse(current.written) - Date.parse(older.written)) / day;
@@ -187,13 +206,19 @@ export function rankBridges(input: BridgeInput): BridgeResult {
     const evidence = established?.kind === 'shared-citation' ? points(established) : 0;
     const path = established?.kind === 'chain' ? points(established) : 0;
     const concepts = shared.length;
-    const hubPenalty = node.neighbours.size > LIMITS.degree ? 2 : 0;
+    const hubPenalty = node.peers.size > LIMITS.degree ? 2 : 0;
     const total = evidence + path + concepts - hubPenalty;
     if (total <= 0) continue;
     const gap = days === 1 ? 'one day' : `${days} days`;
+    const reason =
+      established === null
+        ? `Both passages share the labels ${shared.join(', ')}.`
+        : established.kind === 'shared-citation'
+          ? `Both notes cite ${established.via.note}.`
+          : `The notes connect through ${established.via.note}.`;
     matches.push({
       id: other,
-      source: origin(node.note),
+      source: node.origin,
       bridge: {
         current,
         older,
@@ -201,10 +226,10 @@ export function rankBridges(input: BridgeInput): BridgeResult {
         score: { evidence, path, concepts, hubPenalty, total },
         inference: {
           concepts: shared,
-          whyNow: `The passage in “${current.title}” was recorded on ${current.written}, ${gap} after the one in “${older.title}”${across ? ' in another folder or vault' : ''}.`,
+          whyNow: `The passage in “${current.title}” was recorded on ${current.written}, ${gap} after the one in “${older.title}”${across ? ' in another folder or vault' : ''}. ${reason}`,
           uncertainty: established
             ? 'The links connect notes. Whether this older passage applies here is uncertain.'
-            : 'Only subject labels match. They may mean different things.',
+            : 'The shared labels may mean different things in these passages.',
         },
       },
     });

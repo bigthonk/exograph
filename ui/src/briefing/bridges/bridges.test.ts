@@ -59,7 +59,11 @@ it('eval/impact: finds Capacity from Tickets through Seating, beyond the direct 
     link(badges, lunch),
     link(parking, garage, 'citation'),
   ];
-  const result = rank([seats, hall, plan, lunch, order, badges, garage, parking], edges);
+  const others = [seats, plan, lunch, order, badges, garage, parking];
+  // The original source has no stamp, so it cannot be an older endpoint.
+  const unstamped = { loc: hall.loc, title: hall.title, provenance: null };
+  expect(rank([...others, unstamped], edges)).toEqual([]);
+  const result = rank([...others, hall], edges);
   expect(result.map((b) => b.older.loc)).toEqual([hall.loc]);
   const bridge = result[0];
   expect(bridge).toMatchObject({
@@ -69,6 +73,7 @@ it('eval/impact: finds Capacity from Tickets through Seating, beyond the direct 
     score: { path: 4, evidence: 0, concepts: 0, total: 4 },
   });
   expect(bridge?.inference.whyNow).toContain('2026-12-01');
+  expect(bridge?.inference.whyNow).toContain(seats.loc.note);
   expect(bridge?.inference.uncertainty).toContain('note');
 });
 
@@ -157,9 +162,70 @@ it('keeps one result per import, skips copies of the focus, templates and copies
   expect(rank([{ ...match, origin: current.loc.checksum }])).toEqual([]);
 });
 
+it('counts originals for evidence, endpoint degree and direct neighbours without joining paths through copies', () => {
+  const original = { ...match, origin: 'mail-1' };
+  const copies = ['copy-1', 'copy-2', 'copy-3'].map((path) => ({
+    ...match,
+    loc: { ...match.loc, note: path },
+  }));
+  const result = rank(
+    [original, source, ...copies],
+    [...citations, ...copies.map((copy) => link(copy, source, 'citation'))],
+  );
+  expect(result).toHaveLength(1);
+  expect(result[0]?.score.evidence).toBe(6);
+  expect(result[0]?.established?.degree).toBe(2);
+  expect(rank([original, ...copies], [link(current, copies[0] ?? original)])).toEqual([]);
+  const twin = note('tickets-copy.md', { origin: current.loc.checksum });
+  expect(rank([twin, match], [link(twin, match)])).toEqual([]);
+  const neighbours = Array.from({ length: 4 }, (_, i) => note(`n${i}`, { origin: 'topic' }));
+  expect(
+    rank(
+      [match, ...neighbours],
+      neighbours.map((n) => link(n, match)),
+    )[0]?.score.hubPenalty,
+  ).toBe(0);
+  const clone = note('seats-copy.md', { origin: seats.loc.checksum });
+  expect(rank([seats, clone, hall], [link(current, seats), link(clone, hall)])).toEqual([]);
+});
+
+it('does not treat shortened links or repository anchors as path evidence', () => {
+  expect(rank([match], [{ ...link(current, match), cut: true }])).toEqual([]);
+  expect(rank([{ ...match, cut: true }])).toEqual([]);
+  expect(
+    rank([seats, hall], [{ ...link(current, seats), kind: 'anchor' }, link(seats, hall)]),
+  ).toEqual([]);
+});
+
+it('ignores long labels, labels shared by nine originals and label-only hubs', () => {
+  const concepts = ['capacity', 'x'.repeat(81)];
+  expect(
+    rankBridges({
+      focus: current.loc,
+      visible: [
+        { ...current, concepts },
+        { ...match, concepts },
+      ],
+      edges: [],
+    }).bridges,
+  ).toEqual([]);
+  const many = Array.from({ length: 50 }, (_, i) =>
+    note(`n${i}`, { concepts: i < 7 ? labels : [] }),
+  );
+  expect(rank([match, ...many])).toEqual([]);
+  const peers = many.slice(-4);
+  expect(
+    rank(
+      [match, ...peers],
+      peers.map((n) => link(match, n)),
+    ),
+  ).toEqual([]);
+});
+
 it('requires a previous recording in another project or at least 90 days earlier', () => {
   const recent = { ...match, written: '2026-11-30' };
   expect(rank([recent])).toEqual([]);
+  expect(rank([{ ...match, written: '2026-09-03' }])).toEqual([]);
   expect(rank([{ ...match, written: '2026-09-02' }])).toHaveLength(1);
   expect(rank([{ ...recent, loc: { ...recent.loc, note: 'ops/a.md' } }])).toHaveLength(1);
   for (const written of ['2025-02-29', '2025-12', '2026-12-01', '2026-12-02']) {
