@@ -7,7 +7,7 @@ was seen and what nobody can see. [report.md](report.md) is a recorded run.
 
 | Word | What it means here |
 |---|---|
-| **proved** | AnTT checked it for every snapshot and every read list. It holds for the native `Gate::notes` in `rattle/rt`, which only the Bazel target `exograph_rt` uses |
+| **proved** | AnTT checked it for every snapshot and every read list. It holds for the native `Gate::notes` in `rattle/rt`, which Cargo does not build |
 | **seen** | One Cargo binary, built from `rattle/rust`, answered so on these roots. It says nothing about other vaults |
 | **gap** | What the public operation adds, hides or cannot show |
 
