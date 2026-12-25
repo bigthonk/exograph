@@ -193,10 +193,27 @@ describe('the components', () => {
       { query: '?raw', import: 'default', eager: true },
     );
     expect(Object.keys(styled).length).toBeGreaterThan(100);
-    // One is left: what the canvas falls back to when the page has no token sheet.
+    // What the two canvases fall back to when the page has no token sheet.
     expect(
       Object.entries(styled).flatMap(([file, text]) => rawColours(text).map((c) => [file, c])),
-    ).toEqual([['../atlas/render.ts', '#808080']]);
+    ).toEqual([
+      ['../atlas/render.ts', '#808080'],
+      ['../recap/player/draw.ts', 'black'],
+      ['../recap/player/draw.ts', 'white'],
+      // Pictures that leave the app: no token sheet exists there, so each has its own palette.
+      ['../sharing/movie/draw.ts', '#ffffff'],
+      ['../sharing/movie/draw.ts', '#9a9a9a'],
+      ['../sharing/movie/draw.ts', '#141414'],
+      ['../sharing/movie/draw.ts', '#3a3a3a'],
+      ['../sharing/movie/draw.ts', '#0e0e0e'],
+      ['../sharing/movie/draw.ts', '#6a6a6a'],
+      ['../sharing/movie/draw.ts', '#f0f0f0'],
+      ['../sharing/movie/draw.ts', '#c8c8c8'],
+      ['../sharing/portrait/index.ts', '#181818'],
+      ['../sharing/portrait/index.ts', '#fafafa'],
+      ['../sharing/portrait/index.ts', '#fafafa'],
+      ['../sharing/portrait/index.ts', '#181818'],
+    ]);
   });
 
   it('use only the type scale, never an arbitrary size', () => {
