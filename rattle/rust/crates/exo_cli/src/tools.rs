@@ -32,7 +32,7 @@ pub struct SessionInfo<'a> {
     pub root_dir: &'a Path,
     /// The config in force for this call. MCP sessions keep the opening settings
     /// with the current `[[repo]]` list ([`crate::follow`]). For MCP over HTTP,
-    /// people, agents and organisation come from this request`s credential check.
+    /// people, agents and organisation come from this request's credential check.
     pub config: &'a Config,
     /// Why the `exograph.toml` on disk is not in force, when the server goes on with the
     /// last good one and this session may say so: what `status` reports as

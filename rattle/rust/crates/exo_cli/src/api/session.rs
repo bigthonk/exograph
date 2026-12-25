@@ -389,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn http_still_uses_shared_slots_when_config_cannot_be_reloaded() {
+    fn http_sessions_use_shared_slots_with_the_admitted_config() {
         use crate::serve::{CliHost, StderrLog, contract_catalog};
         use exo_mcp::Tools;
         use exo_mcp::http::Host;

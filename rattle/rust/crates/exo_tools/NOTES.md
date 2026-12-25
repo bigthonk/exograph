@@ -52,6 +52,11 @@ outside `exo_notes::gate` can make. Code is read only from repositories of
 `exograph.toml` (`Views::repo` refuses any other id with `not_found`), which is the
 reference's rule: it does not limit code by caller either.
 
+For hosted MCP, the gate uses the people and agents checked for this request.
+That check is independent of the notes cache. An identity edit alone leaves a
+cached index in place, so an implicit author's kind can still reflect the config
+used to build the index.
+
 ## The index on disk
 
 ```text

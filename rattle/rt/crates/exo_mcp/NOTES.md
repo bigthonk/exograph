@@ -36,7 +36,7 @@ does not depend on `exo_tools`: the twin does not, and `exo_tools` depends on
 | `http.rt` | plain Rattle | `Host`, `Settings`, `Hosted` (an `exo_http_rt::Handler`), the sessions and their event streams. What reads the clock, the store or the tools is `#[unconfined]`; what locks or waits is `#[partial]`; the response builders are `#[total]` |
 | `contract.rt` | plain Rattle | `TOOLS_V2_JSON`, one constant |
 | `show.rt` | Rust dialect | `Debug` and `PartialEq` for the types that hold JSON values, for the tests |
-| `src/tests.rt` and `src/tests/` | Rust dialect | the twin's tests, plus `differential.rt`, `validation.rt`, `counters.rt` and `transport.rt`; every function is `#[partial]` and `#[unconfined]` |
+| `src/tests.rt` and `src/tests/` | Rust dialect | the twin's tests, plus `differential.rt`, `validation.rt`, `counters.rt` and `transport.rt`; each test is `#[partial]` and `#[unconfined]` |
 
 `jsonrpc` calls the proved scanners. Its wrappers keep the twin's answers on the two
 edges the proved scanners refuse: `skip_space` past the end returns `at`, and
