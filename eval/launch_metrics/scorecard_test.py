@@ -353,11 +353,16 @@ class Duplicates(Case):
     def test_a_row_entered_twice_counts_once(self):
         self.installed("P000001")
         self.count("download", 1, 8, 5)
-        for rows in (self.people, self.answers, self.counts):
+        for rows in (self.answers, self.counts):
             rows.append(rows[0])
         text = self.run_on(60)
-        self.assertEqual(left_out(text, "Rows entered twice"), 3)
+        self.assertEqual(left_out(text, "Rows entered twice"), 2)
         self.assertEqual(rows_of(text, "Confirmed install")[1]["**Mature cohorts**"][0], "1")
+
+    def test_one_code_drawn_for_two_people_is_refused(self):
+        self.person("P000001")
+        self.person("P000001")
+        self.assertIn("people.csv line 3: this code has a row already", self.refused())
 
     def test_two_codes_of_one_person(self):
         self.installed("P000001", on=2)
@@ -433,6 +438,22 @@ class Contradictions(Case):
         self.installed("P000001")
         self.answer("P000001", 15, "reuse", "yes", "unknown", "said")
         self.answer("P000001", 16, "reuse", "no")
+        self.assertIn("contradict", self.refused())
+
+    def test_a_denied_reuse_is_refused_for_someone_who_wrote_in_late_too(self):
+        self.installed("P000001", on=1, contact=9)
+        self.answer("P000001", 15, "reuse", "yes", 10, "said")
+        self.assertEqual(left_out(self.run_on(60), "People who first wrote more than six"), 1)
+        self.answer("P000001", 16, "reuse", "no")
+        self.assertIn("contradict", self.refused())
+
+    def test_an_install_day_after_an_install_already_told_is_refused(self):
+        self.person("P000001")
+        self.answer("P000001", 3, "install", "yes", "unknown", "said")
+        self.answer("P000001", 8, "install", "yes", 3, "shown")
+        self.assertEqual(self.state("Confirmed install"), "Shown")
+        self.answers.pop()
+        self.answer("P000001", 8, "install", "yes", 4, "shown")
         self.assertIn("contradict", self.refused())
 
     def test_an_early_reuse_without_a_day_leaves_a_later_no_alone(self):

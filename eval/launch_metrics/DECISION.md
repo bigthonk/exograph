@@ -1,11 +1,13 @@
 # Continue, change or pause: week by week
 
-Copy this for each week into the private folder. Set the bars **before** the launch day. If a
-bar changes later, write when and why, and do not apply the new one to weeks already read.
+Copy this for each week into the private folder. Set the bars **before** the launch day and
+keep them until the last report. The totals add up several weeks, so a bar that moved could
+not be held against them.
 
 ## The bars
 
-These starting values are a proposal. No evidence stands behind them, and the owner sets them.
+These starting values are a proposal. No evidence stands behind them, and the owner sets
+them.
 
 | Result | Proposed bar | Owner's bar |
 |---|---|---|
@@ -17,20 +19,20 @@ These starting values are a proposal. No evidence stands behind them, and the ow
 
 Take the first that fits.
 
-1. **Pause** if notes were lost, private content was exposed, or collection went beyond
-   [the protocol](PROTOCOL.md). Stop inviting people, deal with it, and say what happened.
-   No count is needed and no good number outweighs it.
-2. **Pause** if a change was made for a bar and it is still missed by the next two cohorts to
-   begin after the change, once they are mature. Add up their two rows in that result's own
-   table: the total holds the weeks from before the change. The cohorts are by first contact
-   for install and by installation for recall and reuse. Together they need 10 answers.
-   Decide what to try before inviting anyone else.
+1. **Pause** if notes were lost, private content was exposed, or collection went beyond [the
+   protocol](PROTOCOL.md). Stop inviting people, deal with it, and say what happened. No
+   count is needed and no good number outweighs it.
+2. **Pause** if a change was made for a bar and it is still missed by the next two cohorts
+   to begin after the change, once they are mature. Add up their two rows in that result's
+   own table: the total holds the weeks from before the change. The cohorts are by first
+   contact for install and by installation for recall and reuse. Together they need 10
+   answers. Decide what to try before inviting anyone else.
 3. **Change** one thing if, in the "At a glance" table, a result has enough answers and its
    **At most** is below the bar: even the kindest reading misses it. That is what *missed*
-   means here. Also change if three or
-   more people were stopped by the same obstacle.
+   means here. Also change if three or more people were stopped by the same obstacle.
 4. **Continue** otherwise, and write down which of these it was:
-   - **Reached:** all three results have enough answers and an **At least** at the bar or above.
+   - **Reached:** all three results have enough answers and an **At least** at the bar or
+     above.
    - **Not known yet:** a bar lies between At least and At most, or a result has under 10
      answers. This is no success. Ask what was not asked, and wait for the cohort to mature.
 
@@ -63,7 +65,7 @@ What would make us reverse this:
 
 ## After day 30, and after day 46
 
-Up to day 30, only two weeks of reuse are mature. Decide on those, name the weeks still open,
-and set the date of the last look: day 47, with the report up to day 46. Before then, "the
-launch worked" and "the launch failed" are both claims the sheets cannot support, unless the
-bar is already out of reach or already met.
+In the report up to day 31, only two weeks of reuse are mature. Decide on those, name the
+weeks still open, and set the date of the last look: day 47, with the report up to day 46.
+Before then, "the launch worked" and "the launch failed" are both claims the sheets cannot
+support, unless the bar is already out of reach or already met.

@@ -183,7 +183,7 @@ def load_sheet(folder, name, forms):
             except ValueError:
                 hint = HINTS.get(column, "a day such as 2027-03-01")
                 raise Refused(f"{name} line {number}: {column} must be {hint}") from None
-        if tuple(cells) in seen:
+        if tuple(cells) in seen and name != "people.csv":     # there it may be someone else
             repeats += 1
             continue
         seen.add(tuple(cells))
@@ -222,7 +222,8 @@ def gather(people_rows, answer_rows, as_of, notes):
     rows = {}
     for row in people_rows:
         if row["code"] in rows:
-            raise Refused(f"people.csv line {row['line']}: this code has another row that differs")
+            raise Refused(f"people.csv line {row['line']}: this code has a row already. Delete "
+                          "this one if it is the same person, and draw a new code if it is not")
         rows[row["code"]] = row
     main = {}
     for code, row in rows.items():
@@ -341,10 +342,6 @@ def window_state(person, name, notes):
     notes[EARLY_NO] += early
     if name == "reuse":
         notes[OTHER_DAYS] += len({row["day"] for row in others})
-        # Told once the window had ended, a yes and a no answer the same question.
-        rivals = inside + [row for row in yes if not dated(row) and row["received"] > last]
-        if rivals and no:
-            raise contradiction(rivals + no)
     if inside:
         return strongest(inside), None
     if name == "recall" and others:
@@ -379,8 +376,27 @@ def place_install(person):
             when = row["day"] if dated(row) else row["received"]
             if row["answer"] == "yes" and days and when < person.install_day:
                 raise Refused(f"{where}: this is from before the person's installation")
-    refuse_denied([row for row in person.answers["recall"] if row["answer"] == "yes"],
-                  [row for row in person.answers["recall"] if row["answer"] == "no"])
+    undated = [row for row in rows if not dated(row) and days
+               and row["received"] < person.install_day]
+    if undated:
+        raise contradiction(undated + [row for row in rows if dated(row)])
+    yes, no = ([row for row in person.answers["recall"] if row["answer"] == answer]
+               for answer in ("yes", "no"))
+    refuse_denied(yes, no)
+    if days:
+        refuse_denied_reuse(person)
+
+
+def refuse_denied_reuse(person):
+    """Once the window has ended, a yes and a no answer the same question."""
+    first, last = (plus(person.install_day, days) for days in QUESTIONS["reuse"].window)
+    yes, no = ([row for row in person.answers["reuse"] if row["answer"] == answer]
+               for answer in ("yes", "no"))
+    yes = [row for row in yes
+           if (first <= row["day"] <= last if dated(row) else row["received"] > last)]
+    no = [row for row in no if row["received"] > last]
+    if yes and no:
+        raise contradiction(yes + no)
 
 
 # ---- cohorts ----

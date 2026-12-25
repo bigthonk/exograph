@@ -66,8 +66,8 @@ showed and what they only said. Only `shown` is verified.
 
 ## Weeks, cohorts and channels
 
-Day 1 is the launch day. Launch weeks start on days 1, 8, 15, 22 and 29, and the fifth has two
-days. Use one time zone for every date, UTC unless you have a reason.
+Day 1 is the launch day. Launch weeks start on days 1, 8, 15, 22 and 29, and the fifth has
+two days. Use one time zone for every date, UTC unless you have a reason.
 
 | Rows | Belong to the week of |
 |---|---|
@@ -76,11 +76,11 @@ days. Use one time zone for every date, UTC unless you have a reason.
 | Recall, reuse | the person's **installation** |
 
 A cohort is **mature** three days after the last of its people could have finished: the end
-of the week, plus the window (6 days for recall, 13 for reuse, none for the rest), plus
-3 days to hear back (the day the question is due, and two more). Until then the report gives its size and the day it matures, and leaves it out of
-every total. On day 30, recall can be read for weeks 1 to 3 and reuse for weeks 1 and 2.
-**The last reuse cohort matures on day 46**, so run the report once more on day 47, up to
-day 46.
+of the week, plus the window (6 days for recall, 13 for reuse, none for the rest), plus 3
+days to hear back (the day the question is due, and two more). Until then the report gives
+its size and the day it matures, and leaves it out of every total. On day 30, recall can be
+read for weeks 1 to 3 and reuse for weeks 1 and 2. **The last reuse cohort matures on day
+46**, so run the report once more on day 47, up to day 46.
 
 The channel is what the person says when asked how they heard of Exograph, or the source's
 own split. It is one of the words listed in `launch.json`. `unknown` is always one of them,
@@ -128,33 +128,38 @@ with what the split leaves over, `0` if nothing.
 | `answer` | `yes`, `no`, or `no_answer` for asked and silent or skipped. Not asked: no row |
 | `day` | For a yes to install, recall (the first time), reuse (a day of use) or interview: the day, or `unknown`. Otherwise `-` |
 | `evidence` | For a yes to install, recall or reuse: `shown` or `said`. Otherwise `-` |
-| `replaces` | The id of an earlier answer that was wrong. Otherwise `-` |
+| `replaces` | The id of an earlier answer that this one corrects. Otherwise `-` |
 
 There is no column for a name, a message, a prompt or a remark. A cell that does not fit its
-column stops the run. The message names the line and column and does not repeat the cell. The
-form cannot tell what a word means, so do not list a person's name as a channel or source.
+column stops the run. The message names the line and column and does not repeat the cell.
+The form cannot tell what a word means, so do not list a person's name as a channel or
+source.
 
 ## How the awkward cases are counted
 
 - **Denominators.** People are always "k of n", with n the people in the mature cohorts.
   Downloads are never a denominator for people, nor people for downloads. Demo completions
   stand beside the visitors of the same source, channel and week, or beside `unknown`.
-- **Unknowns.** Silence and a question nobody asked are `unknown`, never `no`. So is a yes to
-  recall or reuse without a day, unless it came before the recall window had ended. An
-  install without a day is an install, but it has no cohort for recall and reuse. "At least" is what was shown, and "At most" adds what was only said and every
-  unknown. The truth about these people lies between.
-- **Duplicates.** A row entered twice counts once. A later reading of a source's week takes
+- **Unknowns.** Silence and a question nobody asked are `unknown`, never `no`. So is a yes
+  to recall or reuse without a day, unless it came before the recall window had ended. An
+  install without a day is an install, but it has no cohort for recall and reuse. "At least"
+  is what was shown, and "At most" adds what was only said and every unknown. They are
+  bounds for these people if every answer is right, and if nobody who said no to installing
+  has done so since without telling.
+- **Duplicates.** A count or an answer entered twice counts once. A code entered twice stops
+  the run, because two people may have drawn it. A later reading of a source's week takes
   the place of the earlier. Two codes of one person become one with `duplicate_of`: the
   earliest day of installation and of first recall and the strongest evidence stand, as they
-  do when one person answers twice. Two codes nobody recognised as one
-  person count as two, which the script cannot see.
-- **Contradictions** stop the run until an answer with `replaces` settles them. "Not yet" and
-  a yes about a later day do not contradict; on the same day they do. For hosting, the latest answer stands.
+  do when one person answers twice. Two codes nobody recognised as one person count as two,
+  which the script cannot see.
+- **Contradictions** stop the run until an answer with `replaces` settles them. "Not yet"
+  and a yes about a later day do not contradict; on the same day they do. For hosting, the
+  latest answer stands.
 - **Asked too early.** A no or a silence about recall or reuse that came before the person's
   window had ended settles nothing.
-- **Wrote in late.** Someone who first writes more than six days after installing is left out
-  of recall and reuse. People who stayed are more likely to write late than people who left,
-  so counting them would flatter the result.
+- **Wrote in late.** Someone who first writes more than six days after installing is left
+  out of recall and reuse. People who stayed are more likely to write late than people who
+  left, so counting them would flatter the result.
 - **Outside the 30 days.** Someone who wrote or installed before the launch day is in no
   table. Someone who installed after day 30 is not in recall or reuse.
 
@@ -168,5 +173,5 @@ report holds no codes, but a count of one person, or the change between two repo
 still point at them.
 
 **So the reports stay in the private folder.** If the owner publishes results, do it once,
-after day 46, from the "At a glance" table: only rows with at least 10 answers, and none where
-all the answers are the same.
+after day 46, from the "At a glance" table: only rows with at least 10 answers, and none
+where all the answers are the same.
