@@ -36,8 +36,8 @@ says who did, only "the recorded position changed".
 
 **Evidence.** A source that the server cannot find (`resolved: false`) is called unavailable. The
 server does not say whether it was taken out, renamed or never there. A person's own statement
-stays a card then, since the statement itself shows what they held. A change recorded for
-somebody else, and an outcome, need something that can still be opened, or the marker of an
+stays a card then, since the statement itself shows what they held. A line that somebody
+else wrote down, and an outcome, need something that can still be opened, or the marker of an
 owner's own call. What the server cut from a line is not known, and does not count.
 
 **Dates.** "Known" is the stamp, the day the line says it was written down. "Effective" is

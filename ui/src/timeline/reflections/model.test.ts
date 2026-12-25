@@ -134,6 +134,15 @@ describe('changes of position', () => {
     expect(why({}, { record: gone })).toEqual(['after-unsupported']);
     expect(why({ record: gone }, {})).toEqual(['before-unsupported']);
     expect(why({}, { record: { sources: [] } })).toEqual(['after-unsupported']);
+    // Each line is held to its own evidence: a person's own statement needs none.
+    const mixed = (one: Partial<Made>, two: Partial<Made>) =>
+      of([
+        { ...before, ...one },
+        { ...after(), ...two },
+      ]).withheld.map((w) => w.why);
+    expect(mixed(agent, { record: gone })).toEqual([]);
+    expect(mixed({ record: gone }, agent)).toEqual([]);
+    expect(mixed({}, { ...agent, record: gone })).toEqual(['after-unsupported']);
     // One source of two is enough, and is still said to be missing.
     const half = { sources: [...gone.sources, { target: 'Diary', resolved: true }] };
     expect(why({}, { record: half })).toEqual([]);
@@ -191,6 +200,20 @@ describe('changes of position', () => {
       text: text(`[supersedes] Green, replaces ${at(A)} and ${at(B)}`, '2026-03-02'),
     };
     expect(rivals(last)).toEqual([0, 0, 0]);
+    // Correcting one of the two leaves the other in question.
+    const darker = {
+      id: D,
+      text: text(`[supersedes] Dark green, replaces ${at(C)}`, '2026-04-02'),
+    };
+    const refined = of([before, after(), other, darker]).changes;
+    expect(refined.map((c) => [...ids([c.before, c.after]), c.rivals])).toEqual([
+      [C, D, 0],
+      [A, C, 1],
+      [A, B, 1],
+    ]);
+    // A correction of both, in two steps, leaves no question.
+    const both = { ...darker, text: darker.text.replace(at(C), `${at(C)} ${at(B)}`) };
+    expect(rivals(other, both)).toEqual([0, 0, 0, 0]);
     // An inference that replaces one of the two decides nothing between them.
     const guess = {
       id: D,
@@ -275,6 +298,7 @@ describe('changes of position', () => {
     const { changes } = reflect({ reads: [cut], today: TODAY });
     expect(changes).toHaveLength(1);
     expect(changes[0]?.before.shortened).toBe(true);
+    expect(reflect({ reads: [cut], today: TODAY }).incomplete).toEqual(['team/yard/yard.md']);
   });
 });
 
@@ -445,6 +469,21 @@ describe('predictions', () => {
     expect(sides(A)).toEqual(['prediction']);
     expect(sides(B)).toEqual(['outcome']);
     expect(sides(C)).toEqual(['outcome']);
+    expect(sides(`${C}]] [[yard#^${A}`)).toEqual(['prediction', 'outcome']);
+  });
+
+  it('dates an outcome whose text was not read by when it holds', () => {
+    const fixed = {
+      id: C,
+      text: `[supersedes] @effective:2026-07-09 not fulfilled: x, replaces ${at(B)} #stated src:[[Log]]`,
+    };
+    const reads = made({ 'other.md': [fixed], 'yard.md': [prediction, outcome('fulfilled: x')] });
+    const unread = reads.map((r, i) => (i === 0 ? { ...r, text: '' } : r));
+    expect(
+      ids(
+        reflect({ reads: unread, today: TODAY }).predictions[0]?.outcomes.map((o) => o.entry) ?? [],
+      ),
+    ).toEqual([C]);
   });
 });
 

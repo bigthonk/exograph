@@ -348,8 +348,8 @@ function lateText({ dates }: Entry): string | null {
 function rivalsText(count: number): string | null {
   if (count === 0) return null;
   return count === 1
-    ? 'Another line replaces the earlier one too. The record does not say which of the two goes.'
-    : `${String(count)} other lines replace the earlier one too. The record does not say which of them goes.`;
+    ? 'Another line replaces the earlier one too, and nothing read here settles which of them stands.'
+    : `${String(count)} other lines replace the earlier one too, and nothing read here settles which of them stands.`;
 }
 
 function Change({ card, viewer }: { card: ChangeCard; viewer: string | undefined }) {
@@ -430,7 +430,7 @@ function OutcomeLine({ outcome }: { outcome: Outcome }) {
             'The dates do not show that the prediction was made before this outcome.',
           outcome.hindsight &&
             'The prediction was written down only after this outcome, so its stamp does not show that it was made before.',
-          entry.standing.state === 'ended' && `This line: ${standingText(entry)}`,
+          ['ended', 'later'].includes(entry.standing.state) && `This line: ${standingText(entry)}`,
           missingText(entry, 'This line'),
         ]}
       />

@@ -189,7 +189,8 @@ function supportOf(line: ObsLine): Support {
 /** Whether the spans hold the whole of one version of a note, details included. */
 function isWhole(reads: readonly ReadResult[], numbers: Iterable<number>): boolean {
   const sums = new Set(reads.map((r) => ('note' in r.loc ? r.loc.checksum : '')));
-  if (sums.size > 1 || reads.some((r) => r.cut || r.lines === undefined)) return false;
+  if (sums.size > 1 || reads.some((r) => r.cut || !r.lines || r.lines.some((l) => l.cut)))
+    return false;
   const sorted = [...numbers].sort((a, b) => a - b);
   // Without a gap from the first line on, and the span that reaches furthest is the last.
   if (sorted.some((n, i) => n !== i + 1)) return false;
@@ -319,10 +320,9 @@ function whyWithheld(before: Entry, after: Entry): WithheldWhy | undefined {
   if (before.line.provenance !== 'stated') return 'before-not-stated';
   if (sameWords(before, after)) return 'same-words';
   // A person's own statement is evidence of what that person holds, whatever became of
-  // the source it cites. A line written for somebody else has only its source.
-  if (claimOf(before, after) !== 'record') return undefined;
-  if (unsupported(after)) return 'after-unsupported';
-  if (unsupported(before)) return 'before-unsupported';
+  // the source it cites. Any other line has only its source.
+  if (!isOwnStatement(after) && unsupported(after)) return 'after-unsupported';
+  if (!isOwnStatement(before) && unsupported(before)) return 'before-unsupported';
   return undefined;
 }
 
@@ -353,9 +353,8 @@ function madeOn({ line }: Entry) {
 }
 
 /** The day of an outcome: when it was observed, else from when it holds, else its stamp. */
-function outcomeDay({ line, raw }: Entry) {
-  const effective = raw === undefined ? undefined : parseLine(raw).effective?.from;
-  return span(line.date) ?? span(effective) ?? span(line.written);
+function outcomeDay({ line }: Entry) {
+  return span(line.date) ?? span(line.valid?.from) ?? span(line.written);
 }
 
 function isEarly(period: Period, last: string): boolean {
@@ -405,19 +404,21 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
   };
 
   /**
-   * Whether a stated line has replaced `entry`. An inference overrules nothing, and what a
-   * line that was not read does is not known.
+   * The stated lines that have replaced `entry` by today. An inference overrules nothing,
+   * and what a line that was not read does is not known.
    */
-  const overruled = (entry: Entry) =>
-    entry.standing.state === 'replaced' &&
-    replacements(entry).some((loc) => {
-      const by = byKey.get(keyOf(loc));
-      return by?.line.provenance === 'stated' && by.standing.state !== 'later';
-    });
+  const overrulers = (entry: Entry): Entry[] =>
+    entry.standing.state === 'replaced'
+      ? replacements(entry).flatMap((loc) => {
+          const by = byKey.get(keyOf(loc));
+          return by?.line.provenance === 'stated' && by.standing.state !== 'later' ? by : [];
+        })
+      : [];
 
   // What contradicts a line and still stands: its own dates are not over, and no stated
   // line has replaced it.
-  const settled = (entry: Entry) => entry.standing.state === 'ended' || overruled(entry);
+  const settled = (entry: Entry) =>
+    entry.standing.state === 'ended' || overrulers(entry).length > 0;
   const against = new Map<string, Entry[]>();
   for (const entry of all) {
     if (settled(entry)) continue;
@@ -439,16 +440,29 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
   const disputesOf = (entry: Entry, side: Dispute['against']): Dispute[] =>
     (against.get(entry.key) ?? []).map((e) => ({ entry: e, against: side }));
 
+  /** The lines that stand today where `entry` stood: itself, unless stated lines replaced it. */
+  const standsFor = (entry: Entry, met = new Set<Entry>()): Entry[] => {
+    if (met.has(entry)) return [];
+    met.add(entry);
+    const by = overrulers(entry);
+    return by.length === 0 ? [entry] : by.flatMap((next) => standsFor(next, met));
+  };
+
   /**
-   * How many other lines take the place of `before` as `after` does, with none of them
-   * replaced in turn by a stated line. One that was not read may, so it counts.
+   * How many other replacements of `before` lead to a line that stands beside what `after`
+   * leads to. Two that a later line replaced together lead to the same one, and do not
+   * compete. What one that was not read leads to is not known, so it counts.
    */
   const rivalsOf = (before: Entry, after: Entry, locs: readonly NoteLoc[]) => {
-    if (overruled(after)) return 0;
+    const own = new Set(standsFor(after));
     return locs.filter((loc) => {
       const other = byKey.get(keyOf(loc));
       if (other === after) return false;
-      return !other || (!whyWithheld(before, other) && !overruled(other));
+      if (!other) return true;
+      const heads = standsFor(other).filter(
+        (e) => e.standing.state !== 'ended' && (e !== other || !whyWithheld(before, other)),
+      );
+      return heads.length > 0 && !heads.some((e) => own.has(e));
     }).length;
   };
 
@@ -536,7 +550,9 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
         if (!made || !day || why) continue;
         for (const line of trail) {
           for (const dispute of disputesOf(line, 'outcome')) {
-            if (!disputes.some((d) => d.entry === dispute.entry)) disputes.push(dispute);
+            const { entry: by } = dispute;
+            if (disputes.some((d) => d.entry === by && d.against === 'outcome')) continue;
+            disputes.push(dispute);
           }
         }
         const stamp = span(prediction.line.written);

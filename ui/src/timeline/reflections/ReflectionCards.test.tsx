@@ -283,6 +283,20 @@ describe('the words of a card', () => {
     screen.getByText('The lines read hold no replaced position and no prediction.');
   });
 
+  it('says that an outcome does not hold yet', () => {
+    showLines([
+      { id: A, text: text('[prediction] Rain', '2026-03-01') },
+      {
+        id: B,
+        text: text(
+          `[outcome] @effective:2027-01-01 fulfilled: x, for [[yard#^${A}]]`,
+          '2026-07-02',
+        ),
+      },
+    ]);
+    screen.getByText('This line: Not current yet. It starts on 2027-01-01.');
+  });
+
   it('says that the period of a prediction is over', () => {
     showLines([
       { id: A, text: text('[prediction] @effective[2026-06-01,2026-07-01) Rain', '2026-03-01') },
