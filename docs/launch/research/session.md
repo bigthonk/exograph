@@ -9,37 +9,38 @@
 
 ## Consent and deletion
 
-Before taking notes, explain the study dates including the day-30 cutoff.
-Use a private, approved study setting. Read aloud at both visits.
+Arrange a locked withdrawal box accessible through day 29 at the study venue.
+Before taking notes, explain the study dates and show the box. Use a private,
+approved setting. Read aloud at both visits.
 
 > I'm testing the tool. May I watch you work and mark outcomes and broad feedback
 > categories on paper for our investment decision, including your response to
 > a hypothetical price and pilot request? Only the study operator sees
 > individual marks. No recordings, identifying details or quotes. Skip any question
-> or stop at any time. Keep this random code. You can give it to the operator in
-> person to remove your row before day 30. Then I'll destroy the rows and keep
-> only anonymous internal totals. Do you agree?
+> or stop at any time. Keep your slip. To withdraw, tell me during a session
+> or put just your code in the marked box by the cutoff on the slip. On day
+> 30 I'll destroy the rows and keep only an anonymous decision summary for
+> internal use. Do you agree?
 
 Proceed only after an explicit yes to observation. At visit one ask separately
-“Do you want to return in seven days?” Give a random paper code and record
-consent and return choice separately by code. If they decline the return,
-mark a miss and do not pursue them. Agree the return slot in person at visit
-one. Match by code only. Never ask for contact details or retain a lookup list.
-On withdrawal, shred their card immediately, remove it from any counts and
-discard the session environment. A refusal to renew consent counts as withdrawal.
-On day 30 compute the decision privately before suppressing small counts.
-For the [internal summary](summary.md), pool obstacles and feedback across all
-ten. If any count in a measure is one or two (or leaves only one or two in
-its group), omit the entire measure including related totals and breakdowns.
-Keep only the rule and action if counts could still identify someone. Shred
-all cards and scratch paper and verify disposal.
-Keep nothing from a declined initial session.
+“Do you want to return in seven days?” Agree the slot in person or mark a
+miss and do not pursue them. Give them a slip with a unique random code,
+return slot if any, box location, access hours and exact cutoff at closing
+on day 29. Match by code only. Never ask for contact details or retain a
+lookup list. Keep nothing from a declined initial session.
+
+Only the operator opens the box, daily and again at cutoff. On withdrawal,
+shred the request and matching card immediately, remove that row from any
+counts and discard any active environment. A refusal to renew consent counts
+as withdrawal. On day 30 use scratch paper to count outcomes and select an
+action. Keep only the [internal decision summary](summary.md), without counts
+or individual details. Shred all cards and scratch paper and verify disposal.
 
 Make one paper card per consenting person. Lock the cards away between visits.
 
 | Mark on the card | Values to record |
 | --- | --- |
-| Enrollment | Random code, segment, consent, return choice |
+| Enrollment | Random code, segment, consent, return choice and slot if agreed |
 | First visit | Separate marks for setup, handoff and source |
 | Interview | Pilot response, main objection, main compliment |
 | Return | Renewed consent, spontaneous use (yes/no/unknown), week task |
@@ -64,8 +65,8 @@ flag, interpreting output, other or unclear). Use fictional inputs throughout.
 2. **Handoff.** “Run `exograph demo --without-correction`. What would you put
    on the calendar? Now run `exograph demo`. What would you tell the next
    person, whose decision was it and what happened to the earlier date?”
-   Look for Thursday initially, then
-   Alice's Friday decision with Thursday identified as superseded. Relay is
+   Look for Thursday initially, then Alice's Friday decision with Thursday
+   identified as superseded. Relay is
    the fresh simulated reader.
 3. **Source.** “Open the full source record in the JSON replay and show me
    its text. What, if anything, can you establish about the reason? Who
@@ -111,7 +112,7 @@ minutes with help text and no previous output.
 
 > A colleague wants the original launch plan. Use the demo to show what the
 > same client would recover in a new session without the update. Show me the
-> writer, reader, current date and any history in the JSON output.
+> writer, reader, current launch date and any history in the JSON output.
 
 Require a new JSON run showing Scout as both writer and reader, Thursday current
 and no superseded date. Check `exograph demo --same-client --without-correction

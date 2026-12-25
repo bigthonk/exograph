@@ -12,6 +12,7 @@ class Observation(NamedTuple):
     pilot: str
     objection: str
     compliment: str
+    first_cause: str = "none"
 
     def repeated(self):
         return self.handoff == self.source == self.week == "pass"
@@ -23,15 +24,15 @@ class Observation(NamedTuple):
 def observations():
     return [
         Observation("local", "pass", "pass", "pass", "pass", "no", "control", "history"),
-        Observation("local", "help", "pass", "pass", "pass", "no", "price", "-"),
+        Observation("local", "help", "pass", "pass", "pass", "no", "price", "none", "flag"),
         Observation("local", "pass", "pass", "pass", "miss", "no", "control", "source"),
-        Observation("local", "pass", "pass", "fail", "pass", "maybe", "trust", "-"),
-        Observation("local", "pass", "fail", "help", "miss", "skip", "-", "-"),
-        Observation("hosted", "pass", "pass", "pass", "pass", "yes", "-", "history"),
-        Observation("hosted", "pass", "pass", "pass", "pass", "yes", "setup", "-"),
+        Observation("local", "pass", "pass", "fail", "pass", "maybe", "trust", "none", "command"),
+        Observation("local", "pass", "fail", "help", "miss", "skip", "none", "none", "unclear"),
+        Observation("hosted", "pass", "pass", "pass", "pass", "yes", "none", "history"),
+        Observation("hosted", "pass", "pass", "pass", "pass", "yes", "setup", "none"),
         Observation("hosted", "pass", "pass", "pass", "pass", "maybe", "price", "source"),
-        Observation("hosted", "help", "pass", "pass", "miss", "yes", "-", "history"),
-        Observation("hosted", "pass", "pass", "help", "fail", "no", "trust", "source"),
+        Observation("hosted", "help", "pass", "pass", "miss", "yes", "none", "history", "flag"),
+        Observation("hosted", "pass", "pass", "help", "fail", "no", "trust", "source", "flag"),
     ]
 
 

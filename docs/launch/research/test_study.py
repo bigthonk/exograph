@@ -62,6 +62,7 @@ class Study(unittest.TestCase):
             self.assertEqual(replay["source"]["note"], "sources/checklist.md")
             self.assertIn("The accessibility review is still pending.", replay["source"]["text"])
             control = json.loads(run("demo", "--same-client", "--without-correction", "--json"))
+            self.assertEqual(control["writer"], "agent:scout")
             self.assertEqual(control["reader"], control["writer"])
             self.assertEqual(control["answer"]["current"], "launch-1")
             self.assertEqual(control["answer"]["history"], [])

@@ -37,6 +37,13 @@ toward the three commitments. At $50/hour, four hours locally cost $200. Six
 hours plus $100 of infrastructure would cost $400 for hosting. Both fit the cap,
 but only local work meets the evidence threshold.
 
+Rehearse the paper step too. The first obstacles were setup in rows 2 and 9,
+source inspection in rows 4 and 10, and handoff in row 5. Setup wins
+the tie by session order. Both setup obstacles were flag usage. The retained
+[summary](summary.md) would read **cohort complete, repeat threshold met,
+commitment threshold missed, both options affordable, local**. Choose a test of
+clearer setup flags. Keep the costs and decision. Discard the detailed tally.
+
 ## Run guide for a future approved study
 
 1. On day 1 freeze the [decision rule](#day-30) and build revision. During days
@@ -57,8 +64,8 @@ but only local work meets the evidence threshold.
    these scripts. Keep missed sessions in the denominator. Leave withdrawn
    slots empty and do not replace participants after enrollment. Even one
    withdrawal means pausing at day 30 because the cohort is incomplete.
-4. On day 30 total the summary by segment, apply the rule below and record one
-   choice with the limiting count or cost. Ten selected prospects can guide
+4. On day 30 tally by segment on scratch paper, apply the rule below and
+   record the thresholds, costs and choice in the summary. Ten prospects can guide
    the next experiment. They cannot establish market demand.
 
 ## Day 30
