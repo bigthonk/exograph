@@ -102,14 +102,14 @@ const meets = (a: Box, b: Box) =>
  */
 export function placeNames(
   names: ReadonlyArray<{ title: string; point: ScreenPoint; needed: boolean }>,
-  badges: ReadonlyArray<{ x: number; y: number }>,
+  marks: readonly ScreenPoint[],
   viewport: Viewport,
 ): Array<NamePlace | null> {
-  const taken: Box[] = badges.map(({ x, y }) => ({
-    left: x - BADGE,
-    right: x + BADGE,
-    top: y - BADGE,
-    bottom: y + BADGE,
+  const taken: Box[] = marks.map(({ x, y, r }) => ({
+    left: x - r,
+    right: x + r,
+    top: y - r,
+    bottom: y + r,
   }));
   return names.map(({ title, point, needed }) => {
     // A guess on the wide side: the text is not measured.
@@ -130,8 +130,14 @@ export function placeNames(
       { x: under.x, y: point.y - away - NAME.height },
       { x: inside(point.x - away - half), y: beside },
       { x: inside(point.x + away + half), y: beside },
-    ].find((spot) => !taken.some((other) => meets(box(spot), other)));
-    const spot = free ?? (needed ? under : null);
+    ].find(
+      (spot) =>
+        spot.y >= 0 &&
+        spot.y + NAME.height <= viewport.height &&
+        !taken.some((other) => meets(box(spot), other)),
+    );
+    const lowest = Math.max(0, viewport.height - NAME.height);
+    const spot = free ?? (needed ? { x: under.x, y: Math.min(under.y, lowest) } : null);
     if (spot) taken.push(box(spot));
     return spot;
   });

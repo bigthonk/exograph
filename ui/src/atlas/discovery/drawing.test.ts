@@ -112,8 +112,15 @@ describe('the shapes', () => {
         view,
       ),
     ).not.toContain(null);
-    expect(placeNames([name(300, 300)], [{ x: 300, y: 320 }], view)[0]?.y).toBe(263);
-    // At the edge of the map a name stays inside.
+    expect(placeNames([name(300, 300)], [{ x: 300, y: 320, r: 5 }], view)[0]?.y).toBe(263);
+    // At the edge of the map, or of what the panel leaves of it, a name stays inside.
     expect(placeNames([name(2, 300)], [], view)[0]?.x).toBe(54);
+    expect(placeNames([name(300, 595)], [], view)[0]?.y).toBe(558);
+    expect(
+      placeNames([{ ...name(300, 5), needed: true }], [], { width: 800, height: 30 })[0],
+    ).toEqual({
+      x: 300,
+      y: 6,
+    });
   });
 });

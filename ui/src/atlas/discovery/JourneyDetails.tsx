@@ -200,7 +200,7 @@ export function JourneyDetails({
         Step by step
       </h3>
       <p className="text-fg-muted">{summary(route)}</p>
-      <ol aria-labelledby={legsId} className="flex flex-col gap-2">
+      <ol aria-labelledby={legsId} hidden={route.legs.length === 0} className="flex flex-col gap-2">
         {route.legs.map((leg, i) => {
           const heading: ReactNode = (
             <>
@@ -248,7 +248,7 @@ export function JourneyDetails({
                     onLeg(i);
                   }}
                 >
-                  Show on the map<span className="sr-only">: link {i + 1}</span>
+                  Show step {i + 1} on the map
                 </button>
               ) : null}
             </li>

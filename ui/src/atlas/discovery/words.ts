@@ -68,14 +68,14 @@ export function summary({ legs }: Route): string {
     { n: of('unconfirmed'), text: count(of('unconfirmed'), 'unconfirmed link') },
     { n: of('gap'), text: count(of('gap'), 'inferred gap') },
   ].flatMap(({ n, text }) => (n > 0 ? [text] : []));
-  if (parts.length === 0) return 'Both ideas are in the same note.';
+  if (parts.length === 0) return 'Both ideas are in the same note. No link between them is shown.';
   const last = parts.pop() ?? '';
   return `${parts.length > 0 ? `${parts.join(', ')} and ${last}` : last}.`;
 }
 
-/** "Connected" is said only of a route every step of which is established. */
+/** That they connect is said only of a route with steps, every one of them established. */
 export function headline(route: Route): string {
-  return route.legs.every((leg) => leg.status === 'established')
+  return route.legs.length > 0 && route.legs.every((leg) => leg.status === 'established')
     ? 'How these ideas connect'
     : 'A possible connection';
 }
@@ -89,7 +89,7 @@ export function stepText(step: Step, route: Route): string {
   const { from, to, legs } = route;
   if ('leg' in step) {
     const { leg, index } = step;
-    return `Link ${index + 1} of ${legs.length}. ${STATUS_WORD[leg.status]}: ${legText(leg)}.`;
+    return `Step ${index + 1} of ${legs.length}. ${STATUS_WORD[leg.status]}: ${legText(leg)}.`;
   }
   switch (step.id) {
     case 'ideas':

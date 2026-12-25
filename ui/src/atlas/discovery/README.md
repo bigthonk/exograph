@@ -53,7 +53,8 @@ ideas connect only if every step is established.
 
 A link with an end the viewer cannot read is left out before the route is planned. What
 remains is the page there would be without that link, so a gap does not show that a hidden
-note exists. If either idea is out of reach, the journey names neither.
+note exists. If either idea is out of reach, the journey names neither and leaves the map
+alone. If that happens on the way, it gives the map back at once.
 
 ## Interrupting it
 

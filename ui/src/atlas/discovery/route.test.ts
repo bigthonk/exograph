@@ -118,6 +118,18 @@ describe('the route', () => {
     ]);
   });
 
+  it('claims nothing of two lines of one note but the links that are given', () => {
+    const sameNote = { ...noPath, to: { ...noPath.to, loc: { ...noPath.from.loc, line_id: 'b' } } };
+    const bare = plan(sameNote);
+    expect(bare.legs).toEqual([]);
+    expect(headline(bare)).toBe('A possible connection');
+    expect(summary(bare)).toBe('Both ideas are in the same note. No link between them is shown.');
+    const own = edge(retry, retry, { kind: 'supersedes', provenance: 'inferred' });
+    const route = plan({ ...sameNote, edges: [own] });
+    expect(shape(route)).toEqual(['Retry budget > Retry budget unconfirmed']);
+    expect(headline(route)).toBe('A possible connection');
+  });
+
   it('ends where it reaches the second idea', () => {
     expect(shape(plan(withEdges([edge(retry, checkout), edge(checkout, b)])))).toEqual([
       'Retry budget > Checkout timeouts established',

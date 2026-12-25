@@ -117,6 +117,22 @@ describe('interrupted by the person', () => {
   });
 });
 
+it('tells of a drag once, however many frames it has', () => {
+  const { store, player } = setUp();
+  player.open(true);
+  run(ARRIVE);
+  store.drag({ x: 1, y: 1, zoom: 1 });
+  const { ...first } = player.getProgress();
+  const same = player.getProgress();
+  const drawing = vi.fn();
+  player.subscribe(drawing);
+  for (let x = 2; x < 20; x++) store.drag({ x, y: 1, zoom: 1 });
+  expect(player.getProgress()).toBe(same);
+  expect(same).toEqual(first);
+  expect(drawing).toHaveBeenCalledTimes(18);
+  expect(player.getShot().camera.x).toBe(19);
+});
+
 describe('giving the camera back', () => {
   it('flies back to where it was, then says so', () => {
     const { store, player } = setUp();
@@ -197,9 +213,58 @@ describe('without motion', () => {
     const { store, player } = setUp();
     player.open(true);
     run(FLY / 2);
-    player.still();
+    player.reduceMotion(true);
     expect(store.read()).toEqual(target(0));
     run(5 * REST_MS);
     expect(player.getProgress()).toMatchObject({ step: 0, playing: false });
+    // From here on every move is a jump, whatever the style sheet says.
+    player.choose(1);
+    expect(store.read()).toEqual(target(1));
+    expect(player.getShot().drawn).toBe(1);
+  });
+});
+
+describe('when the steps change on the way', () => {
+  const moved = { x: -500, y: 0, zoom: 1 };
+
+  it('does not fly on to where a step was', () => {
+    const { store, player } = setUp();
+    player.open(false);
+    run(ARRIVE);
+    player.choose(2);
+    run(FLY / 2);
+    const xs: number[] = [];
+    store.watch(() => xs.push(store.read().x));
+    player.update({ steps: 4, aim: () => moved }, 2);
+    player.reframe();
+    run(ARRIVE);
+    expect(store.read()).toEqual(moved);
+    expect(Math.max(...xs)).toBeLessThan(target(2).x);
+  });
+
+  it('stops a flight to what is no longer on the map', () => {
+    const { store, player } = setUp();
+    player.open(false);
+    run(ARRIVE);
+    player.choose(2);
+    run(FLY / 2);
+    const here = store.read();
+    player.update({ steps: 4, aim: () => null }, 2);
+    player.reframe();
+    run(ARRIVE);
+    expect(store.read()).toEqual(here);
+  });
+
+  it('frames the step again at rest, and moves nothing when it is where it was', () => {
+    const { store, player } = setUp();
+    player.open(false);
+    run(ARRIVE);
+    const changed = vi.fn();
+    store.watch(changed);
+    player.reframe();
+    expect(changed).not.toHaveBeenCalled();
+    player.update({ steps: 4, aim: () => moved }, 0);
+    player.reframe();
+    expect(store.read()).toEqual(moved);
   });
 });

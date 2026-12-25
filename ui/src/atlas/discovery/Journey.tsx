@@ -3,7 +3,6 @@
 // `onExit` says so.
 
 import {
-  useEffect,
   useEffectEvent,
   useId,
   useLayoutEffect,
@@ -41,9 +40,7 @@ export interface JourneyProps extends JourneyActions {
 const FIRST_VIEW: View = { width: 640, height: 440, inset: { right: 0, bottom: 0 } };
 
 function duration(token: string): number {
-  const root = document.documentElement;
-  if (root.dataset['motion'] === 'reduce') return 0;
-  const value = getComputedStyle(root).getPropertyValue(token).trim();
+  const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
   const ms = Number.parseFloat(value) * (value.endsWith('ms') ? 1 : 1000);
   return Number.isFinite(ms) ? ms : 0;
 }
@@ -145,13 +142,22 @@ function OneJourney({
   }, [player, steps, route, map, view]);
   useLayoutEffect(() => {
     player.reframe();
-  }, [player, view]);
-
-  const open = useEffectEvent(() => player.open(!reducedMotion && route !== null));
-  useLayoutEffect(() => open(), [player]);
-  useEffect(() => {
-    if (reducedMotion) player.still();
+  }, [player, route, map, view]);
+  useLayoutEffect(() => {
+    player.reduceMotion(reducedMotion);
   }, [player, reducedMotion]);
+
+  // The camera is borrowed only while there is something to show on the map.
+  const shown = route !== null;
+  const open = useEffectEvent(() => player.open(!reducedMotion));
+  const exit = useEffectEvent(() => {
+    player.close(onExit);
+  });
+  useLayoutEffect(() => {
+    if (shown) return open();
+    // It was given back a moment ago, so an exit under way has nothing left to wait for.
+    if (player.getProgress().closing) exit();
+  }, [player, shown]);
 
   // Focus moves into the panel, and back to what had it. If the person has gone elsewhere
   // by then, it stays with them.
@@ -171,13 +177,14 @@ function OneJourney({
       giveBack(opener);
     };
   }, []);
-  // What had the focus in the panel can go with its evidence. The heading takes it then.
+  // What had the focus in the panel can go, with its evidence or with Play. The heading
+  // takes it then.
   const inside = useRef(true);
   useLayoutEffect(() => {
     if (inside.current && document.activeElement === document.body) {
       heading.current?.focus({ preventScroll: true });
     }
-  }, [route]);
+  }, [route, reducedMotion]);
 
   // The list keeps up with the map, unless the person is reading in it.
   useLayoutEffect(() => {
@@ -189,14 +196,14 @@ function OneJourney({
   const pause = () => {
     player.pause();
   };
-  const exit = () => {
+  const close = () => {
     player.close(onExit);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     // Handled here, so the map behind does not also clear its selection.
     event.preventDefault();
-    exit();
+    close();
   };
   const offMap = (leg: Leg) => [
     ...new Set([leg.from, leg.to].filter((p) => !map.locate(p)).map((p) => p.title)),
@@ -223,7 +230,7 @@ function OneJourney({
           <div className="flex flex-col gap-1 text-sm">
             <JourneyHeading id={headingId} ref={heading} route={route} />
           </div>
-          <Button variant="ghost" onClick={exit}>
+          <Button variant="ghost" onClick={close}>
             Close
           </Button>
         </div>
@@ -262,9 +269,6 @@ function OneJourney({
               >
                 Next
               </Button>
-              <span className="text-sm text-fg-muted">
-                {at + 1} of {steps.length}
-              </span>
             </div>
             <div
               ref={list}
@@ -290,7 +294,7 @@ function OneJourney({
                 onDismiss={(id) => {
                   if (progress.closing) return;
                   onDismiss(id);
-                  exit();
+                  close();
                 }}
               />
             </div>

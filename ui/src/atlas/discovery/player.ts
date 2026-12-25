@@ -40,12 +40,17 @@ export interface Durations {
   draw: number;
 }
 
+function sameCamera(a: Camera, b: Camera): boolean {
+  return a.x === b.x && a.y === b.y && a.zoom === b.zoom;
+}
+
 const START: Progress = { step: 0, playing: false, moved: false, closing: false };
 
 export class JourneyPlayer {
   private readonly port: CameraPort;
-  /** Read for each move, so turning motion off takes effect at once. */
   private readonly durations: () => Durations;
+  /** Motion is turned off: every move is a jump. */
+  private reduced = false;
   private script: Script = { steps: 1, aim: () => null };
   private progress = START;
   private shot: Shot;
@@ -92,20 +97,24 @@ export class JourneyPlayer {
     };
   }
 
-  /** New steps or a new size of the map. The place in the journey is kept. */
+  /** New steps, or the same ones looked at otherwise. `step` is where the journey now is. */
   update(script: Script, step: number) {
     this.script = script;
     const next = Math.min(Math.max(0, step), script.steps - 1);
     if (next !== this.progress.step) this.set({ step: next });
   }
 
-  /** The map changed size: the step in view is framed again, unless the person moved it. */
+  /**
+   * The steps, the map or its size changed: the camera goes to where the step in view is
+   * now, never on to where it was. A person who moved the map keeps their view.
+   */
   reframe() {
     if (!this.previous || this.progress.moved || this.progress.closing) return;
     const to = this.script.aim(this.progress.step);
-    if (!to) return;
-    if (this.flight) this.flight = { ...this.flight, to };
-    else this.send(to, this.shot.drawn);
+    if (!to) this.flight = null;
+    else if (!this.flight) {
+      if (!sameCamera(to, this.shot.camera)) this.send(to, this.shot.drawn);
+    } else if (!sameCamera(to, this.flight.to)) this.fly(to, this.flight.ms);
   }
 
   /** The person chose a step: the journey goes there and waits. */
@@ -130,8 +139,10 @@ export class JourneyPlayer {
     if (this.progress.playing) this.set({ playing: false });
   }
 
-  /** Motion was turned off: whatever is moving arrives, and nothing starts by itself. */
-  still() {
+  /** Turned off, whatever is moving arrives, and nothing starts by itself. */
+  reduceMotion(reduced: boolean) {
+    this.reduced = reduced;
+    if (!reduced) return;
     this.pause();
     if (this.progress.closing) this.finish();
     else {
@@ -151,12 +162,20 @@ export class JourneyPlayer {
     this.done = done;
     this.set({ playing: false, closing: true });
     this.drawing = null;
-    const { fly } = this.durations();
+    const { fly } = this.times();
     if (!this.previous || fly <= 0) this.finish();
     else this.fly(this.previous, fly);
   }
 
+  private times(): Durations {
+    return this.reduced ? { fly: 0, draw: 0 } : this.durations();
+  }
+
   private set(change: Partial<Progress>) {
+    const { progress } = this;
+    // A drag reports every frame. Only what is new in it is told on.
+    if (Object.entries(change).every(([key, value]) => progress[key as keyof Progress] === value))
+      return;
     this.progress = { ...this.progress, ...change };
     this.emit();
   }
@@ -182,7 +201,7 @@ export class JourneyPlayer {
   private go(step: number) {
     const next = Math.min(Math.max(0, step), this.script.steps - 1);
     const forward = next > this.progress.step;
-    const { fly, draw } = this.durations();
+    const { fly, draw } = this.times();
     this.set({ step: next, moved: false });
     this.restSince = null;
     // Going back shows what was drawn before. Only a step forward is drawn afresh.
@@ -207,7 +226,10 @@ export class JourneyPlayer {
       // The person took hold of the map on the way back. It is theirs from here.
       this.previous = null;
       this.finish();
-    } else this.set({ playing: false, moved: true });
+    } else {
+      this.set({ playing: false, moved: true });
+      this.emit();
+    }
   }
 
   private finish() {

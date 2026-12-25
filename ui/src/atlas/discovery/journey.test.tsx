@@ -1,7 +1,7 @@
 // The journey as a person meets it: from the button that opens it, over the map, and back.
 
-import { StrictMode, useState } from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { StrictMode, useRef, useState } from 'react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ThemeProvider } from '../../theme/theme';
@@ -30,24 +30,37 @@ const onExit = vi.fn();
 
 let store: CameraStore;
 
-function Host({ suggestion, as }: { suggestion: Suggestion; as: Access }) {
+function Host({
+  suggestion,
+  as,
+  keep,
+}: {
+  suggestion: Suggestion;
+  as: Access;
+  /** Whether the button that opens the journey stays while it is open. */
+  keep: boolean;
+}) {
   const [open, setOpen] = useState(false);
+  const fallback = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <button
-        onClick={() => {
-          setOpen(true);
-        }}
-      >
-        Show journey
-      </button>
-      <button>Elsewhere</button>
+      {keep || !open ? (
+        <button
+          onClick={() => {
+            setOpen(true);
+          }}
+        >
+          Show journey
+        </button>
+      ) : null}
+      <button ref={fallback}>Elsewhere</button>
       {open ? (
         <Journey
           suggestion={suggestion}
           access={as}
           map={map}
           camera={store}
+          returnFocus={fallback}
           onExit={() => {
             onExit();
             setOpen(false);
@@ -59,10 +72,10 @@ function Host({ suggestion, as }: { suggestion: Suggestion; as: Access }) {
   );
 }
 
-const page = (suggestion: Suggestion, as: Access) => (
+const page = (suggestion: Suggestion, as: Access, keep = true) => (
   <StrictMode>
     <ThemeProvider>
-      <Host suggestion={suggestion} as={as} />
+      <Host suggestion={suggestion} as={as} keep={keep} />
     </ThemeProvider>
   </StrictMode>
 );
@@ -126,7 +139,7 @@ describe('from the overview to the evidence', () => {
     );
     expect(drawn()).toEqual([]);
     run(ARRIVE + REST_MS);
-    expect(status()).toBe('Link 1 of 3. Established: “Queue limits” depends on “Retry budget”.');
+    expect(status()).toBe('Step 1 of 3. Established: “Queue limits” depends on “Retry budget”.');
     expect(drawn()).toEqual(['established']);
     run(3 * (ARRIVE + REST_MS));
     expect(drawn()).toEqual(['established', 'unconfirmed', 'gap']);
@@ -197,6 +210,17 @@ describe('the way back', () => {
     expect(behind.mock.calls[0]?.[0]).toHaveProperty('defaultPrevented', true);
     expect(store.read()).toEqual(BEFORE);
     expect(opener).toHaveFocus();
+  });
+
+  it('puts the focus where the host says when the opener is gone', () => {
+    render(page(mixed, access, false));
+    const opener = screen.getByRole('button', { name: 'Show journey' });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(opener).not.toBeInTheDocument();
+    press('Close');
+    run(ARRIVE);
+    expect(screen.getByRole('button', { name: 'Elsewhere' })).toHaveFocus();
   });
 
   it('leaves the focus with a person who has gone elsewhere', () => {
@@ -272,7 +296,7 @@ describe('by keyboard alone', () => {
     next.focus();
     for (let i = 0; i < 5; i++) fireEvent.click(next);
     expect(status()).toBe(
-      'Link 1 of 1. Inferred gap: No link is shown between “Retry budget” and “Checkout timeouts”.',
+      'Step 1 of 1. Inferred gap: No link is shown between “Retry budget” and “Checkout timeouts”.',
     );
     expect(next).toHaveFocus();
     expect(next).toHaveAttribute('aria-disabled', 'true');
@@ -284,8 +308,8 @@ describe('by keyboard alone', () => {
   it('goes from a step in the list to that step on the map', () => {
     reduceMotion();
     show(mixed);
-    press('Show on the map: link 3');
-    expect(status()).toMatch(/^Link 3 of 3\. Inferred gap/);
+    press('Show step 3 on the map');
+    expect(status()).toMatch(/^Step 3 of 3\. Inferred gap/);
     expect(document.querySelector('[aria-current="step"]')).toHaveAttribute('data-leg', 'gap');
   });
 });
@@ -309,11 +333,60 @@ describe('with reduced motion', () => {
   });
 });
 
+describe('when the system asks for less motion', () => {
+  function systemMotion() {
+    let reduce = false;
+    const listeners = new Set<() => void>();
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (media) =>
+        ({
+          get matches() {
+            return media.includes('reduced-motion') && reduce;
+          },
+          media,
+          addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+          removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+        }) as unknown as MediaQueryList,
+    );
+    return (next: boolean) => {
+      reduce = next;
+      for (const listener of listeners) listener();
+    };
+  }
+
+  it('jumps as with the switch of the page', () => {
+    systemMotion()(true);
+    show(mixed);
+    press('Next');
+    const camera = store.read();
+    run(ARRIVE);
+    expect(store.read()).toBe(camera);
+    press('Close');
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops on the way, and keeps the focus when Pause goes', () => {
+    const set = systemMotion();
+    show(mixed);
+    run(100);
+    screen.getByRole('button', { name: 'Pause' }).focus();
+    act(() => {
+      set(true);
+    });
+    expect(screen.queryByRole('button', { name: /Play|Pause/ })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'A possible connection' })).toHaveFocus();
+    const camera = store.read();
+    run(5 * REST_MS);
+    expect(store.read()).toBe(camera);
+    expect(status()).toMatch(/^Overview/);
+  });
+});
+
 describe('long paths', () => {
   it('names only the ideas and the step in view, and lists every link', () => {
     reduceMotion();
     show(long);
-    press('Show on the map: link 8');
+    press('Show step 8 on the map');
     const names = [...document.querySelectorAll('[data-testid="journey-map"] > span')];
     expect(names.length).toBeLessThanOrEqual(4);
     expect(drawn()).toHaveLength(8);
@@ -339,8 +412,7 @@ describe('what the viewer may not see', () => {
         press('Next');
         steps.push(html());
       }
-      press('Close');
-      document.body.innerHTML = '';
+      cleanup();
       return steps;
     });
     expect(pages[0]).toEqual(pages[1]);
@@ -353,10 +425,25 @@ describe('what the viewer may not see', () => {
     expect(screen.getByRole('heading', { name: 'Suggestion unavailable' })).toHaveFocus();
     const region = screen.getByRole('region');
     expect(region).not.toHaveTextContent(/Retry|Checkout|service/);
-    expect(store.read()).toEqual(BEFORE);
+    expect(store.read()).toBe(BEFORE);
+    // The map was never borrowed, so it is not taken from a person who moves it.
+    const mine = { x: 1, y: 2, zoom: 3 };
+    act(() => {
+      store.drag(mine);
+    });
     press('Close');
-    run(ARRIVE);
     expect(onExit).toHaveBeenCalledTimes(1);
+    expect(store.read()).toBe(mine);
+  });
+
+  it('starts at the overview once both ideas come within reach', () => {
+    const { change } = show(mixed, { ...access, vaults: new Set() });
+    change(access);
+    run(ARRIVE);
+    expect(status()).toMatch(/^Overview/);
+    expect(store.read()).not.toEqual(BEFORE);
+    run(REST_MS);
+    expect(status()).toMatch(/^The two ideas/);
   });
 
   it('takes the journey off the page when an idea closes on the way', () => {
@@ -370,9 +457,23 @@ describe('what the viewer may not see', () => {
     expect(screen.getByRole('region')).not.toHaveTextContent(/Retry|Checkout/);
     expect(screen.queryByTestId('journey-map')).toBeNull();
     expect(screen.getByRole('heading', { name: 'Suggestion unavailable' })).toHaveFocus();
-    press('Close');
-    run(ARRIVE);
+    // The map does not stay where the idea was.
     expect(store.read()).toEqual(BEFORE);
+    run(5 * REST_MS);
+    expect(store.read()).toEqual(BEFORE);
+    press('Close');
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  it('still leaves when an idea closes on the way back', () => {
+    const { change } = show(mixed);
+    run(2 * (ARRIVE + REST_MS));
+    press('Close');
+    run(100);
+    change(accessAfter('org', 'decisions/retry-budget.md', null));
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(store.read()).toEqual(BEFORE);
+    expect(screen.queryByRole('region')).toBeNull();
   });
 });
 
@@ -386,7 +487,7 @@ describe('a source that changes on the way', () => {
     const camera = store.read();
     change(afterEdit);
     expect(drawn()).toEqual(['unconfirmed']);
-    expect(status()).toMatch(/^Link 1 of 3\. Unconfirmed/);
+    expect(status()).toMatch(/^Step 1 of 3\. Unconfirmed/);
     expect(screen.getByText(/has changed since\. It is marked below/)).toBeVisible();
     expect(screen.getByText(/Check that it still holds/)).toBeVisible();
     expect(store.read()).toEqual(camera);
@@ -397,9 +498,24 @@ describe('a source that changes on the way', () => {
     const { change } = show(mixed);
     for (let i = 0; i < 5; i++) press('Next');
     change(accessAfter('org', 'decisions/queue-limits.md', null));
-    expect(status()).toMatch(/^Link 1 of 1\. Inferred gap/);
+    expect(status()).toMatch(/^Step 1 of 1\. Inferred gap/);
     expect(drawn()).toEqual(['gap']);
   });
+});
+
+it('frames the step it lands on when the one in view goes', () => {
+  reduceMotion();
+  const { change } = show(linked);
+  press('Show step 2 on the map');
+  const before = store.read();
+  change(accessAfter('org', 'decisions/queue-limits.md', null));
+  expect(status()).toMatch(/^Step 2 of 2\. Established: “Checkout timeouts” cites/);
+  const camera = store.read();
+  expect(camera).not.toEqual(before);
+  // As if the person had gone there.
+  press('Back');
+  press('Next');
+  expect(store.read()).toEqual(camera);
 });
 
 describe('what the person can do', () => {
@@ -437,7 +553,7 @@ describe('as text', () => {
     ]) {
       expect(region).toHaveTextContent(words);
     }
-    expect(screen.queryByRole('button', { name: /Next|Play|Show on the map/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Next|Play|on the map/ })).toBeNull();
     press('Review suggestion');
     expect(actions.onReview).toHaveBeenCalledExactlyOnceWith(mixed);
     press('Dismiss');

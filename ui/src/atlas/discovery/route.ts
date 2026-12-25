@@ -144,7 +144,8 @@ export function planRoute(suggestion: Suggestion, access: Access): Route | null 
   };
 
   let here = placeOf(from);
-  for (let i = 0; i < edges.length && placeKey(here) !== goalKey;) {
+  // Two lines of one note start where they end, and may still have links to show.
+  for (let i = 0; i < edges.length && (i === 0 || placeKey(here) !== goalKey);) {
     const first = edges[i];
     if (!first) break;
     const a = placeKey(first.from);

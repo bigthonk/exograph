@@ -3,12 +3,11 @@
 
 import { useSyncExternalStore } from 'react';
 
-import type { Viewport } from '../camera';
 import { BADGE, arrowhead, curveBetween, placeNames, toScreen, type ScreenPoint } from './geometry';
 import { DASH, lineColour, shownLink } from './line';
 import type { JourneyPlayer } from './player';
 import { placeKey, placeOf, stopsOf, type Leg, type Route } from './route';
-import type { Step } from './steps';
+import type { Step, View } from './steps';
 import type { JourneyMapInput, JourneyPlace } from './types';
 import { STATUS_WORD } from './words';
 
@@ -96,10 +95,12 @@ export function JourneyMap({
   route: Route;
   step: Step;
   map: JourneyMapInput;
-  view: Viewport;
+  view: View;
 }) {
   const { camera, drawn } = useSyncExternalStore(player.subscribe, player.getShot);
   if (step.id === 'overview') return null;
+  // What the panel covers is no place for a name.
+  const room = { width: view.width - view.inset.right, height: view.height - view.inset.bottom };
 
   const at = (place: JourneyPlace): ScreenPoint | null => {
     const point = map.locate(place);
@@ -120,7 +121,7 @@ export function JourneyMap({
     (place) => {
       const point = at(place);
       const inside =
-        point && point.x >= 0 && point.y >= 0 && point.x <= view.width && point.y <= view.height;
+        point && point.x >= 0 && point.y >= 0 && point.x <= room.width && point.y <= room.height;
       return inside
         ? [{ place, point, title: place.title, needed: needed.has(placeKey(place)) }]
         : [];
@@ -129,9 +130,13 @@ export function JourneyMap({
   const badges = legs.flatMap((leg) => {
     const a = at(leg.from);
     const b = at(leg.to);
-    return a && b && leg.status !== 'established' ? [curveBetween(a, b).mid] : [];
+    return a && b && leg.status !== 'established' ? [{ ...curveBetween(a, b).mid, r: BADGE }] : [];
   });
-  const spots = placeNames(names, badges, view);
+  const spots = placeNames(
+    names,
+    [...badges, ...[...marks.values()].flatMap((p) => at(p) ?? [])],
+    room,
+  );
   return (
     <div
       aria-hidden="true"

@@ -42,7 +42,8 @@ function SmallMap({ store }: { store: CameraStore }) {
     const node = svg.current;
     if (!node) return;
     const observer = new ResizeObserver(() => {
-      setSize({ width: node.clientWidth, height: node.clientHeight });
+      const { width, height } = node.getBoundingClientRect();
+      setSize({ width, height });
     });
     observer.observe(node);
     return () => {
