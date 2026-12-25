@@ -15,7 +15,7 @@ const site = 'https://example.test/exograph/';
 const story = site + 'experience/index.html';
 const { repository: github, sources } = JSON.parse(readFileSync(new URL('record.json', import.meta.url)));
 const assets = new Set([
-  'index.html', 'style.css', 'copy.js', 'favicon.svg', 'experience/index.html',
+  'index.html', 'style.css', 'copy.js', 'launch-hero/atlas.svg', 'favicon.svg', 'experience/index.html',
   'experience/experience.css', 'scenarios/index.html', 'scenarios/stories.css',
   'scenarios/registry.js', 'scenarios/stories.js',
 ]);
