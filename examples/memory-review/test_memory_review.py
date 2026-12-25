@@ -314,6 +314,11 @@ class RulesTest(unittest.TestCase):
         known = {found: name for name, (_, found) in self.ids.items()}
         return [known[claim["line_id"]] for claim in claims]
 
+    def counts(self):
+        """Decisions with nothing to recheck, and with nothing in effect."""
+        read = self.out["coverage"]
+        return read["decisions_with_nothing_to_recheck"], read["decisions_with_nothing_in_effect"]
+
     def queue(self, on=ON):
         out = report(self.shop, "kit", on)
         self.assertTrue(out["coverage"]["complete"], out["coverage"])
@@ -325,7 +330,11 @@ class RulesTest(unittest.TestCase):
         self.line("B", "supersedes", start="2026-12-01", to="A")
         self.write()
         self.assertEqual(self.queue(), [])                    # a change that is still to come
+        self.assertEqual(self.counts(), (1, 0))
         self.assertEqual(self.queue("2026-12-01"), [])        # and one that has come
+        self.assertEqual(self.counts(), (1, 0))
+        self.assertEqual(self.queue("2026-08-01"), [])        # before all of it
+        self.assertEqual(self.counts(), (0, 1))
         self.line("C", "contradiction", start="2026-10-01", to="A")
         self.write()
         self.assertEqual(self.queue("2026-09-30"), [])
@@ -403,9 +412,8 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(self.queue(), [(["B"], ["no_evidence"])])
         aside = {self.names(item["statements"])[0]: item["statements"][0]["state"]
                  for item in self.out["set_aside"]["items"]}
-        self.assertEqual((self.out["coverage"]["decisions_with_nothing_to_recheck"],
-                          self.out["coverage"]["decisions_with_nothing_in_effect"]), (1, 4))
-        self.assertIn("1 decisions had nothing to recheck, and 4 have no statement in effect", text_of(self.out))
+        self.assertEqual(self.counts(), (1, 3))
+        self.assertIn("1 decisions had nothing to recheck, and 3 have no statement in effect", text_of(self.out))
         self.assertEqual(aside, {"A": "ended", "E": "ended", "F": "ended", "H": "ended"})
 
     def test_an_objection_that_is_over(self):
@@ -414,6 +422,7 @@ class RulesTest(unittest.TestCase):
         self.write()
         self.assertEqual(self.queue("2026-09-05"), [(["A", "B"], ["competing"])])
         self.assertEqual(self.queue(), [])
+        self.assertEqual(self.counts(), (1, 0))
 
     def test_two_decisions_are_not_tied_by_a_line_that_is_not_in_force(self):
         self.line("A", "decision")
@@ -469,6 +478,27 @@ class RulesTest(unittest.TestCase):
         self.line("G", "supersedes", start="2026-09-03", to="F", note="other")
         self.write()
         self.assertEqual(self.queue(), [(["G"], ["pointer_missing"])])
+        # Nor does a change that nobody confirmed, or that is still to come.
+        self.line("H", "decision", note="third")
+        self.line("I", "supersedes", start="2026-09-02", to=["a third line that was mended"], note="third")
+        self.line("J", "supersedes", start="2026-09-03", to="I", note="third")
+        self.line("K", "supersedes", start="2026-10-01", by="quill", prov="inferred", to="JH", note="third")
+        self.line("L", "supersedes", start="2026-12-01", to="JH", note="third")
+        self.write()
+        self.assertEqual(self.queue()[0][1], ["competing", "pointer_missing"])
+        # Once L holds the pointer is settled, and K is left, which L does not name.
+        self.assertEqual(self.queue("2026-12-01"), [(["K", "L"], ["competing"]), (["G"], ["pointer_missing"])])
+
+    def test_a_repair_that_names_a_later_line_of_the_decision(self):
+        self.line("A", "decision")
+        self.line("X", "supersedes", start="2026-09-02", to="A")
+        self.line("B", "supersedes", start="2026-09-03", to=["what X was before a typo was mended"])
+        self.write()
+        self.assertEqual(self.queue(), [(["B"], ["pointer_missing"])])
+        self.line("G", "supersedes", start="2026-09-04", to="BX")
+        self.write()
+        self.assertEqual(self.queue(), [])
+        self.assertEqual(self.counts(), (1, 0))
 
     def test_lines_about_something_else(self):
         self.line("A", "fact", evidence="")
@@ -578,6 +608,7 @@ class RulesTest(unittest.TestCase):
                           to=dice.sample(names[:-1], dice.randint(1, min(2, at))), note=topic)
         self.write()
         self.queue()
+        self.assertEqual(self.out["open"]["total"] + sum(self.counts()), len(topics))   # each once
         here = {item["decision"]["note"][:-3] for item in self.out["open"]["items"]}
         there = set()
         with Session(str(BINARY), str(self.shop.path), ["--as", "person:kit"]) as session:

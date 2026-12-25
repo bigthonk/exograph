@@ -179,6 +179,12 @@ class Claim:
         """The replacements that have started. One without a date ends nothing."""
         return [other for other in self.replacements if other.start and other.start <= on]
 
+    def ended_by(self, on):
+        """The replacements that end this line: confirmed, or replaced by such a line in turn.
+        A change that was itself replaced before its first day never took effect."""
+        return [other for other in self.replaced_on(on) if other.state != "withdrawn"
+                and (other.confirmed or other.state == "superseded")]
+
     def loc(self):
         numbers = sorted(self.numbers)
         out = {"vault": self.vault, "note": self.note, "line": numbers[0], "line_id": self.id}
@@ -256,13 +262,11 @@ def replacements_first(claims):
 def settle(claims, on):
     """Gives each claim its state on the day, by the rules of examples/current-answer."""
     for claim in replacements_first(claims):
-        # A change that was itself replaced before its first day never took effect.
         sure = [r for r in claim.replacements if r.start and r.confirmed and r.state != "withdrawn"]
-        begun = [r for r in claim.replaced_on(on) if r.state != "withdrawn"]
         end = claim.own_end()
         if claim.start and any(r.start < claim.start for r in sure):
             claim.state = "withdrawn"
-        elif any(r.confirmed or r.state == "superseded" for r in begun):
+        elif claim.ended_by(on):
             claim.state = "superseded"
         elif end and (end <= on or claim.start and end <= claim.start):
             claim.state = "ended"
@@ -471,10 +475,28 @@ def about_decisions(claims, pointers):
     return out
 
 
-def names_decision(claim, group):
-    """True if a line that replaced this one, or replaced that one in turn, replaces a decision."""
-    later = {other.key for other in replacements_first({claim.key: claim})} - {claim.key}
-    return any(other.key in later for one in group if one.category == "decision" for other in one.replacements)
+def later_lines(claim, on):
+    """The lines that ended this one, those that ended them, and so on, by key."""
+    out, todo = {}, claim.ended_by(on)
+    while todo:
+        other = todo.pop()
+        if other.key not in out:
+            out[other.key] = other
+            todo += other.ended_by(on)
+    return out
+
+
+def names_decision(claim, group, on):
+    """True if what replaced this line also replaced a decision, or a later line of one, that
+    does not come from this line itself."""
+    later = later_lines(claim, on)
+    for one in group:
+        if one.category == "decision":
+            for line in [one, *later_lines(one, on).values()]:
+                if (line is not claim and line.key not in later
+                        and any(other.key in later for other in line.ended_by(on))):
+                    return True
+    return False
 
 
 def items_of(group, ties, claims, on):
@@ -486,7 +508,7 @@ def items_of(group, ties, claims, on):
             is_open = claim.state == "active" and "rechecked_by" not in found[2]
             if found[0] == "pointer_missing" and claim.state == "superseded":
                 # What replaced it says nothing of the line it meant, unless that names a decision.
-                is_open = bool(active) and not names_decision(claim, group)
+                is_open = bool(active) and not names_decision(claim, group, on)
             (now if is_open else past).append((claim, found))
     findings, work, history = listed(now), None, None
     if len(active) > 1:
@@ -523,10 +545,11 @@ def report(call, on, vault=None, limit=10, skip=0, budget=SCAN):
         work, history = items_of(group, [tie for c in group for tie in ties.get(c.key, [])], claims, on)
         if work:
             open_items.append(work)
-        elif any(claim.state == "active" for claim in group):
-            clear += 1
-        else:
-            lapsed += 1
+        elif any(claim.category == "decision" for claim in group):
+            if any(claim.state == "active" for claim in group):
+                clear += 1
+            else:
+                lapsed += 1
         if history:
             aside.append(history)
 
@@ -582,7 +605,8 @@ def check_status(call, coverage):
     if status["server"].get("config_error"):
         coverage.partial("the root's exograph.toml is not in force")
     for repo in status["repos"]:
-        coverage.partial(f'the code index of {repo["repo"]} is behind or its last sync failed, so code was compared with an older head')
+        coverage.partial(f'the code index of {repo["repo"]} is behind or its last sync failed, '
+                         "so code was compared with an older head")
 
 
 def where(loc):

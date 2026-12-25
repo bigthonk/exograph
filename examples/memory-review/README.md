@@ -44,7 +44,7 @@ and line. `Why here` names the comparison with the item before.
 | Kind | What was found |
 | --- | --- |
 | `competing` | Two or more statements about the decision hold on the day: one contradicts another, two replace the same line, or a replacement is only `#inferred` or a `#hunch` and no person has endorsed it. |
-| `pointer_missing` | A `[supersedes]` or `[contradiction]` line names a line that is not there, for example because somebody edited it. The line it meant may still read as current. This stays open when that line is replaced in turn, until a replacement names a decision. |
+| `pointer_missing` | A `[supersedes]` or `[contradiction]` line names a line that is not there, for example because somebody edited it. The line it meant may still read as current. This stays open when that line is replaced in turn, until what replaced it also replaces a decision or a later line of one. |
 | `source_missing` | A cited source is not in the vault. |
 | `code_unavailable` | The repository or commit of a code pin is not here (`unresolved`), so nothing was compared. |
 | `code_gone` | The pinned file or symbol is not at the indexed head. |
@@ -59,7 +59,8 @@ until somebody replaces it. To see pinned and current code side by side, use
 ## What is grouped, and what is set aside
 
 - An item is one decision: the `[decision]` line, and the lines that replace or contradict it,
-  followed from line to line. Something that several of its statements cite is one finding that
+  followed from line to line. Decisions that one line replaces or contradicts together share an
+  item. Something that several of its statements cite is one finding that
   names each of them. A line that a note holds twice is one statement, with both line numbers.
   Competing statements are always listed separately.
 - Which line holds follows the rules of [current-answer](../current-answer/README.md): a
@@ -91,10 +92,10 @@ python3 examples/memory-review/memory_review.py --root myroot --as person:alex
 - It calls `search`, `status` and, where two notes of a vault hold the same line, `links`. It never
   writes, endorses, supersedes, syncs or fetches. To act on an item, a person writes the
   line with `note_append`.
-- It reads all endorsements, replacements and objections, then the decisions, at most 2,000 lines
-  of each of these three groups (`--scan`, up to 20,000). It shows 10 decisions (`--limit`, up to 50), and
-  `--skip` passes over the first ones. A list inside an item stops at 10 and a line at 400 characters.
-  What was left out is counted.
+- It reads all endorsements, then all replacements and objections, then the decisions, at most
+  2,000 lines of each of these three (`--scan`, up to 20,000). It shows 10 decisions (`--limit`,
+  up to 50), and `--skip` passes over the first ones. A list inside an item stops at 10 and a
+  line at 400 characters. What was left out is counted.
 - `Coverage: PARTIAL` comes with the reasons: the scan stopped, an answer was cut, a note changed
   while it was read, the server left out a note or could not search one, or a repository is
   behind. Then more decisions can need a look, and the order can change. A decision whose
@@ -115,15 +116,16 @@ python3 examples/memory-review/memory_review.py --root myroot --as person:alex
   It is another place to this client. Write a replacement of the decision with the new pin.
 - An objection to or replacement of a line that is no `[decision]`, or one that points at no line
   at all, is only counted (`lines_that_name_no_decision`).
-- Where an unconfirmed line replaces only a change that is still to come, this shows both as
+- Where an unconfirmed line replaces only a change or objection still to come, this shows it as
   competing. `current-answer` gives the older decision as current.
 
 ## The evaluation question
 
 *What does each of two callers have to recheck in the print shop, in what order, and what is only
 history?* The expected queues are written out by hand in `test_memory_review.py`. Before this
-client, `drift-review` came closest: it leaves out all four disputes, lists two decisions that were
-already replaced among the open ones, and does not list the two lines that replaced one of them. A test keeps that comparison.
+client, `drift-review` came closest. It leaves out all four disputes, lists two decisions that
+were already replaced among the open ones, and does not list the two lines that replaced one of
+them. A test keeps that comparison.
 
 ```sh
 python3 examples/memory-review/test_memory_review.py
