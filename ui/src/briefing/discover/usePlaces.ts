@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import type { ApiClient } from '../../api/client';
 import type { Loaded } from '../load';
 import { listWeb } from './connection';
+import { useReturns } from './useReturns';
 
 type Places = ReadonlyMap<string, string>;
 const UNKNOWN: Places = new Map();
@@ -20,9 +21,10 @@ export function usePlaces(
   needed: boolean,
 ): Places | undefined {
   const { vault } = loaded.scope;
+  const turn = useReturns();
   const [listed, setListed] = useState<{ loaded: Loaded; day: string; places: Places }>();
   useEffect(() => {
-    if (!needed) return;
+    if (!needed || document.visibilityState === 'hidden') return;
     const controller = new AbortController();
     const { signal } = controller;
     const settle = (places: Places) => {
@@ -39,7 +41,7 @@ export function usePlaces(
     return () => {
       controller.abort();
     };
-  }, [api, loaded, vault, day, needed]);
+  }, [api, loaded, vault, day, needed, turn]);
   // The list of an earlier reading can have a source where it is no more.
   return listed?.loaded === loaded && listed.day === day ? listed.places : undefined;
 }

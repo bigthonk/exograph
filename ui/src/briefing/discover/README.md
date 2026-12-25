@@ -32,8 +32,9 @@ import { DiscoverPanel } from './discover';
   shows. With a 401, 403 or 404 it shows nothing. The panel also asks the server for the
   session itself when it opens, when the page comes back to the front, and when `loaded` or
   `error` changes, or a call is refused. If the vault is not in it, or it is refused, the
-  panel shows nothing until a later answer has the vault again. From a refused call until
-  the session has answered nothing of the panel can be seen.
+  panel shows nothing until a later answer has the vault again. From a refused call, also one
+  of the reading itself, until the session has answered nothing of the panel can be seen, and
+  no part of it goes on: no line is spent on a day unseen.
 - `cutoff` is the day of a view of an earlier day. Leave it out for the present. A later day
   counts as today, and text that is no day draws nothing.
 - `exclusions` is what must never be offered or quoted, besides what the person left out.
@@ -113,6 +114,9 @@ replaced or disputed since is not offered.
 
 - It chooses from what the briefing read. A contradiction in a note that was not read is not
   seen.
+- A contradiction written since the reading is seen in the links the search for a connection
+  goes through. On a day without a recent line there is no such search, and the daily memory
+  knows only the disputes the briefing read.
 - Links are followed within one vault. In one of more than 2000 notes, or with too many links
   for `../bridges`, no connection is looked for.
 - It starts from the five notes with the newest lines, and looks again at three pairs at most.

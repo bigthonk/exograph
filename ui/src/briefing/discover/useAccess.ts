@@ -2,7 +2,7 @@
 // the briefing that can be minutes old, so the server is asked again: at the start, when the
 // page comes back to the front, and when the project is read again or cannot be.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { ApiError, type ApiClient } from '../../api/client';
 import type { Loaded } from '../load';
@@ -12,6 +12,10 @@ import { useReturns } from './useReturns';
 export function isRefused(error: unknown): boolean {
   return error instanceof ApiError && [401, 403, 404].includes(error.status);
 }
+
+/** Whether a part of the reading was refused: the access may have ended while it was made. */
+const wasRefused = (loaded: Loaded | undefined) =>
+  loaded?.gaps.some((gap) => 'error' in gap && isRefused(gap.error)) === true;
 
 export interface Access {
   /**
@@ -26,7 +30,27 @@ export interface Access {
   doubt: boolean;
   /** Tells that a call was refused. Here an answer that fails counts as a refusal too. */
   onRefused: () => void;
+  /**
+   * Resolves at once without a doubt, else when the access is confirmed; never when it is
+   * not. What waits for it does nothing behind a panel that nobody sees.
+   */
+  settled: () => Promise<void>;
 }
+
+interface Gate {
+  passed: Promise<void>;
+  open: () => void;
+}
+
+function newGate(): Gate {
+  let open: () => void = () => undefined;
+  const passed = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { passed, open };
+}
+
+type Doubts = ReadonlyMap<string, 'doubted' | 'refused'>;
 
 export function useAccess(
   api: ApiClient,
@@ -36,12 +60,30 @@ export function useAccess(
 ): Access {
   const vault = loaded?.scope.vault;
   const turn = useReturns();
+  // By person and vault: what is said of one takes nothing back that was said of another.
   const about = JSON.stringify([viewer, vault]);
-  const [refused, setRefused] = useState<string>();
+  const [doubts, setDoubts] = useState<Doubts>(new Map());
+  const [confirmed, setConfirmed] = useState<Loaded>();
+  const gates = useRef(new Map<string, Gate>());
   const asking = useRef<AbortController>(null);
-  // The state is for the page, the ref for an answer that comes before the page is drawn.
-  const [doubt, setDoubt] = useState<string>();
-  const doubted = useRef<string>(null);
+
+  const mark = useCallback(
+    (as: 'doubted' | 'refused' | undefined) => {
+      setDoubts((before) => {
+        if (before.get(about) === as) return before;
+        // What was refused stays so until it is confirmed.
+        if (as === 'doubted' && before.has(about)) return before;
+        const next = new Map(before);
+        if (as) next.set(about, as);
+        else next.delete(about);
+        return next;
+      });
+    },
+    [about],
+  );
+  const shut = useCallback(() => {
+    if (!gates.current.has(about)) gates.current.set(about, newGate());
+  }, [about]);
   const ask = useCallback(() => {
     asking.current?.abort();
     if (vault === undefined) return;
@@ -50,29 +92,51 @@ export function useAccess(
     const { signal } = controller;
     const settle = (open: boolean) => {
       if (signal.aborted) return;
-      doubted.current = null;
-      setDoubt(undefined);
-      setRefused(open ? undefined : about);
+      const gate = gates.current.get(about);
+      gates.current.delete(about);
+      mark(open ? undefined : 'refused');
+      if (!open) return;
+      setConfirmed(loaded);
+      gate?.open();
     };
     api.session({ signal }).then(
       ({ caller, vaults }) => {
         settle(caller.actor === viewer && vaults.read.includes(vault));
       },
       (reason: unknown) => {
-        if (isRefused(reason) || doubted.current === about) settle(false);
+        if (isRefused(reason) || gates.current.has(about)) settle(false);
       },
     );
-  }, [api, viewer, vault, about]);
+  }, [api, viewer, vault, about, loaded, mark]);
+
+  // A reading that was refused in part is not seen at all until the access is confirmed for
+  // it. No part of the panel goes on either: the gate is there before any of them asks.
+  const unsure = wasRefused(loaded) && confirmed !== loaded;
+  useLayoutEffect(() => {
+    if (unsure) shut();
+  }, [unsure, shut]);
   useEffect(() => {
     if (document.visibilityState !== 'hidden') ask();
     return () => {
       asking.current?.abort();
     };
-  }, [ask, loaded, error, turn]);
+  }, [ask, error, turn]);
+
   const onRefused = useCallback(() => {
-    doubted.current = about;
-    setDoubt(about);
+    shut();
+    mark('doubted');
     ask();
-  }, [ask, about]);
-  return { open: refused !== about, doubt: doubt === about, onRefused };
+  }, [ask, shut, mark]);
+  const settled = useCallback(async () => {
+    for (let gate = gates.current.get(about); gate; gate = gates.current.get(about)) {
+      await gate.passed;
+    }
+  }, [about]);
+  const standing = doubts.get(about);
+  return {
+    open: standing !== 'refused',
+    doubt: standing === 'doubted' || unsure,
+    onRefused,
+    settled,
+  };
 }

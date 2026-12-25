@@ -509,8 +509,14 @@ describe('a view of an earlier day', () => {
       return links;
     };
     const part = { ...project, notes: project.notes.filter(({ path }) => path !== radio) };
-    const connection = await findConnection(ternClient(since), part, ask({ day: '2026-12-09' }));
-    expect(connection?.older.note).toBe(EAST_QUAY);
+    // Nor is it when the note was read before the line was written.
+    for (const reading of [part, project]) {
+      const past = ask({ day: '2026-12-09', past: true });
+      const connection = await findConnection(ternClient(since), reading, past);
+      expect(connection?.older.note).toBe(EAST_QUAY);
+      // Today the line counts, whoever read it.
+      expect(await findConnection(ternClient(since), reading, ask())).toBeUndefined();
+    }
   });
 
   it('looks from the cutoff and not from today', async () => {

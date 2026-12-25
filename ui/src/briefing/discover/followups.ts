@@ -13,9 +13,19 @@ import { isLeftOut, type LeftOut } from './leave-out';
 /** Lines that ask, dispute, want or agree: none of them answers a question. */
 const NO_ANSWER = new Set(['question', 'contradiction', 'goal', 'endorsed']);
 
-/** Whether a title or path in a wiki link is this note's. */
-const names = (target: string, { note, title }: LineAt) =>
+/** Whether a wiki link can mean this note: by its path, or by a title others may have too. */
+const mayName = (target: string, { note, title }: LineAt) =>
   target === title || target === note || `${target}.md` === note;
+
+/** The titles that more than one note or source has, as far as is known. */
+function sharedTitles(loaded: Loaded, { places }: LeftOut): Set<string> {
+  const titles = new Map([
+    ...(places ?? []),
+    ...loaded.notes.map(({ path, title }) => [path, title] as const),
+  ]);
+  const seen = new Set<string>();
+  return new Set([...titles.values()].filter((title) => seen.size === seen.add(title).size));
+}
 
 /** The lines a line names in its words: `[[Title#^id]]`. */
 function named(raw: string): Array<{ target: string; id: string }> {
@@ -26,9 +36,9 @@ function named(raw: string): Array<{ target: string; id: string }> {
   });
 }
 
-const pointsAt = (from: LineAt, to: LineAt, type: 'supersedes' | 'contradicts') =>
+const pointsAt = (from: LineAt, to: LineAt, type: 'supersedes' | 'contradicts', means = mayName) =>
   from.record.pointers.some(
-    (p) => p.type === type && p.resolved && p.line_id === to.id && names(p.target, to),
+    (p) => p.type === type && p.resolved && p.line_id === to.id && means(p.target, to),
   );
 
 const tokenOf = ({ note, line }: { note: string; line: string }) =>
@@ -68,6 +78,10 @@ export function followupsOf(
   const { vault } = loaded.scope;
   const lines = linesOf(loaded);
   const shown = lines.filter((at) => !isLeftOut(at, leftOut));
+  // A title that two notes share tells of neither. A dispute counts all the same, below.
+  const shared = sharedTitles(loaded, leftOut);
+  const surely = (target: string, at: LineAt) =>
+    mayName(target, at) && !(target === at.title && shared.has(target));
   const refOf = ({ note, id }: LineAt): Reference => ({ vault, note, line: id });
 
   const work = shown.flatMap((question): Unfinished[] => {
@@ -75,8 +89,8 @@ export function followupsOf(
     const answers = shown.filter(
       (at) =>
         !NO_ANSWER.has(at.record.category) &&
-        (pointsAt(at, question, 'supersedes') ||
-          named(at.raw).some(({ target, id }) => id === question.id && names(target, question))),
+        (pointsAt(at, question, 'supersedes', surely) ||
+          named(at.raw).some(({ target, id }) => id === question.id && surely(target, question))),
     );
     // Whether two answers exclude each other is not known from them: one position. That a
     // line resolves the question is not either: a replacement can be a withdrawal.

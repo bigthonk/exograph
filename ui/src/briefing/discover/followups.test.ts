@@ -5,7 +5,7 @@ import type { Loaded } from '../load';
 import type { LineRef } from '../memory';
 import { rulesOf, type Exclusions } from '../rediscovery/exclusions';
 import { followupRef, followupsOf } from './followups';
-import { withoutExcluded, withoutLeftOut, withoutTopics, type LeftOut } from './leave-out';
+import { forMemory, withoutExcluded, withoutLeftOut, type LeftOut } from './leave-out';
 import {
   FOG,
   FOG_CALLS,
@@ -88,6 +88,18 @@ describe('questions a later line speaks to', () => {
     expect(byQuestion(elsewhere).has(LINE.whoCancels)).toBe(false);
   });
 
+  it('does not guess between two notes of one title', () => {
+    const fog = project.notes.find(({ path }) => path === FOG);
+    if (!fog) throw new Error('no note');
+    const path = 'archive/fog.md';
+    const lines = fog.lines.map((line) => ({ ...line, loc: { ...line.loc, note: path } }));
+    const two = { ...project, notes: [...project.notes, { ...fog, path, lines }] };
+    expect(items(two)).toEqual([]);
+    // Also when the other one is only on the vault's list.
+    const places = new Map([[path, fog.title]]);
+    expect(byQuestion(project, TODAY, { ...leftOut(), places }).size).toBe(0);
+  });
+
   it('leaves out what the person left out, and an answer whose dispute is left out', () => {
     expect(byQuestion(project, TODAY, leftOut({ notes: [FOG_CALLS] })).size).toBe(1);
     expect(items(project, TODAY, leftOut({ notes: [FOG] }))).toEqual([]);
@@ -161,7 +173,6 @@ describe('questions a later line speaks to', () => {
 describe('a reading without what was left out', () => {
   it('is the same reading when nothing is', () => {
     expect(withoutExcluded(project, leftOut())).toBe(project);
-    expect(withoutTopics(project, [])).toBe(project);
   });
 
   it('is not called whole any more', () => {
@@ -171,10 +182,15 @@ describe('a reading without what was left out', () => {
   });
 
   it('keeps a dispute for the daily memory, whatever its words', () => {
-    const lines = withoutTopics(project, ['ramp']).notes.flatMap((note) =>
-      note.lines.map((line) => line.loc.line_id),
-    );
-    expect(lines).toContain(LINE.tooDark);
-    expect(lines).not.toContain(LINE.fourLamps);
+    const linesOf = (topics: string[]) =>
+      forMemory(project, leftOut({}, topics)).notes.flatMap((note) => note.lines);
+    const lines = linesOf(['ramp']);
+    const dispute = lines.find((line) => line.loc.line_id === LINE.tooDark);
+    expect(dispute?.pointers).toHaveLength(1);
+    // Without its day it is no recent line, and so no reason to offer another.
+    expect(dispute).not.toHaveProperty('written');
+    expect(lines.map((line) => line.loc.line_id)).not.toContain(LINE.fourLamps);
+    const whole = linesOf([]).find((line) => line.loc.line_id === LINE.tooDark);
+    expect(whole).toHaveProperty('written', '2026-11-25');
   });
 });

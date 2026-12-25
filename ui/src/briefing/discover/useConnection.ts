@@ -117,7 +117,13 @@ export function useConnection(input: ConnectionInput): ConnectionAnswer {
     const onDisputed = (ref: LineRef) => {
       setDisputed((before) => (before.some((r) => sameRef(r, ref)) ? before : [...before, ref]));
     };
-    findConnection(api, loaded, { day, ...latest.current, signal, onDisputed }).then(
+    findConnection(api, loaded, {
+      day,
+      past: !present,
+      ...latest.current,
+      signal,
+      onDisputed,
+    }).then(
       settle,
       // Refused or unreachable: nothing says that it may still be shown.
       () => {
@@ -127,7 +133,7 @@ export function useConnection(input: ConnectionInput): ConnectionAnswer {
     return () => {
       controller.abort();
     };
-  }, [api, loaded, error, day, round, turn, other, off]);
+  }, [api, loaded, error, day, present, round, turn, other, off]);
 
   const shown = !off && held && offers(held.older) ? held : undefined;
   const { note, line } = shown?.older ?? {};
@@ -137,8 +143,8 @@ export function useConnection(input: ConnectionInput): ConnectionAnswer {
   }, [toStore, note, line, scope, today, update]);
 
   if (shown) return { status: 'found', connection: shown, disputed };
-  // While another round looks, the daily memory stays if the day has its line already: a
-  // choice made on its card has a way back there. Without a line it could take one too early.
+  // While another round looks, the daily memory goes on if the day has its line already.
+  // Without a line it could take one too early.
   const stays = stored !== undefined && answer !== undefined && !answer.connection;
   return { status: off || settled || stays ? 'none' : 'looking', disputed };
 }

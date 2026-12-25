@@ -41,6 +41,7 @@ import {
   VAULT,
   WORDS,
   captured,
+  edited,
   refused,
   sessionOf,
   ternClient,
@@ -116,6 +117,11 @@ const theFollowup = (name: string) => {
 };
 const where = () => screen.getByTestId('where').textContent;
 const panel = () => document.querySelector('[data-discover-panel]');
+/** Whether anything of the panel can be seen. */
+const seen = () => {
+  const root = panel();
+  return root?.childElementCount !== 0 && root?.getAttribute('style') !== 'visibility: hidden;';
+};
 async function comeBack() {
   act(() => {
     document.dispatchEvent(new Event('visibilitychange'));
@@ -250,15 +256,18 @@ describe('the one surprise of a day', () => {
     );
   });
 
-  it('is off when the person turned the daily memory off', async () => {
-    change((s) => ({ ...s, off: true }));
-    const { api } = show();
-    await settle();
-    expect(card()).toBeNull();
-    expect(api.calls.map(({ route }) => route)).toEqual(['session']);
-    await userEvent.click(button('Turn it on'));
-    await found();
-  });
+  it.each([undefined, { folders: ['sources/private'] }])(
+    'is off when the person turned the daily memory off',
+    async (exclusions) => {
+      change((s) => ({ ...s, off: true }));
+      const { api } = show({ exclusions });
+      await settle();
+      expect(card()).toBeNull();
+      expect(api.calls.map(({ route }) => route)).toEqual(['session']);
+      await userEvent.click(button('Turn it on'));
+      await found();
+    },
+  );
 });
 
 describe('what a person does with it', () => {
@@ -389,6 +398,42 @@ describe('what a person does with it', () => {
     await comeBack();
     expect(card()).toBeNull();
     expect(screen.getByRole('region', { name: 'A memory for today' })).toBeVisible();
+  });
+
+  it('hears of a dispute that rules a pair out before the last look', async () => {
+    let disputed = false;
+    show({}, ({ route, args }) => {
+      if (!disputed || route !== 'links' || args['note'] !== SAILINGS) return undefined;
+      const links = captured<LinksResult>('links', args);
+      const [edge] = links.edges ?? [];
+      if (edge && 'note' in edge.from) {
+        const from = { ...edge.from, line_id: 'cccccccccccc' };
+        const to = { ...edge.from, note: EAST_QUAY, line_id: LINE.lowWater };
+        links.edges?.push({ ...edge, name: 'contradicts', from, to });
+      }
+      return links;
+    });
+    await found();
+    disputed = true;
+    await comeBack();
+    expect(card()).toBeNull();
+    expect(screen.queryByText(WORDS.lowWater)).toBeNull();
+  });
+
+  it('has no memory of a line with a citation that nobody can place', async () => {
+    const override = edited(EAST_QUAY, LINE.lowWater, (read, at) => {
+      read.lines?.[at]?.sources.push({ target: 'Private survey', resolved: false });
+    });
+    const loaded = await ternProject(ternClient(override));
+    updateRediscovery(ALICE, (s) =>
+      rememberShown(s, PROJECT, TODAY, { note: EAST_QUAY, line: LINE.lowWater }),
+    );
+    const { again } = show({ loaded, exclusions: { folders: ['sources/private'] } }, override);
+    await settle();
+    expect(screen.queryByText(WORDS.lowWater)).toBeNull();
+    again({ exclusions: undefined });
+    await settle();
+    expect(screen.getByText(WORDS.lowWater)).toBeVisible();
   });
 
   it('leaves out behind the button what cites a source of an excluded folder', async () => {
@@ -648,12 +693,6 @@ describe('when access or the project changes', () => {
     });
   });
 
-  /** Whether anything of the panel can be seen. */
-  const seen = () => {
-    const root = panel();
-    return root?.childElementCount !== 0 && root?.getAttribute('style') !== 'visibility: hidden;';
-  };
-
   it('shows nothing while a refusal is looked into, and gives the focus back', async () => {
     const user = userEvent.setup();
     let closed = false;
@@ -679,11 +718,129 @@ describe('when access or the project changes', () => {
     act(() => {
       (document.activeElement as HTMLElement).blur();
     });
+    closed = false;
     answer();
     await settle();
     expect(seen()).toBe(true);
     expect(panel()).not.toHaveAttribute('inert');
     expect(button('Follow-ups, themes and gaps')).toHaveFocus();
+  });
+
+  it('remembers a refusal of one vault while another is looked at', async () => {
+    let session: unknown = TERN.session;
+    const { again } = show({ readable: ['org', VAULT] }, ({ route }) =>
+      route === 'session' ? session : undefined,
+    );
+    await found();
+    session = { ...TERN.session, vaults: { read: ['org'], write: [] } };
+    await comeBack();
+    expect(panel()).toBeEmptyDOMElement();
+    // Also when the other one was in doubt for a while.
+    const gone = { kind: 'note' as const, note: FOG, title: 'Fog', error: refused() };
+    const org = { ...project, scope: { vault: 'org', folder: null }, notes: [], gaps: [gone] };
+    again({ loaded: org });
+    await settle();
+    expect(seen()).toBe(true);
+    // Back, with the reading of before and a server that takes its time.
+    session = new Promise(() => undefined);
+    again({ loaded: project });
+    await settle();
+    expect(panel()).toBeEmptyDOMElement();
+    // A doubt says less than a refusal, and takes none of it back.
+    again({ loaded: { ...project, gaps: [gone] } });
+    await settle();
+    expect(panel()).toBeEmptyDOMElement();
+  });
+
+  it.each([
+    ['confirms the access', () => TERN.session, true],
+    ['fails', () => new ApiError(500, 'internal', 'broken'), false],
+  ])(
+    'waits, when a part of the reading was refused, until the session %s',
+    async (_, then, open) => {
+      let answer: (value: unknown) => void = () => undefined;
+      change((s) => ({ ...s, off: true }));
+      const error = new ApiError(403, 'not_found', 'no');
+      const gaps = [{ kind: 'note' as const, note: FOG, title: 'Fog', error }];
+      show({ loaded: { ...project, gaps } }, ({ route }) =>
+        route === 'session' ? new Promise((resolve) => (answer = resolve)) : undefined,
+      );
+      expect(seen()).toBe(false);
+      await settle();
+      expect(seen()).toBe(false);
+      answer(then());
+      await settle();
+      expect(seen()).toBe(open);
+    },
+  );
+
+  it('spends no line of a day while nothing of the panel can be seen', async () => {
+    let closed = true;
+    show({}, ({ route, args }) => {
+      if (route === 'session') return closed ? new Promise(() => undefined) : undefined;
+      return route === 'graph' && args['as_of'] ? refused() : undefined;
+    });
+    await settle();
+    expect(seen()).toBe(false);
+    expect(window.localStorage).toHaveLength(0);
+    closed = false;
+    await comeBack();
+    expect(await screen.findByRole('region', { name: 'A memory for today' })).toBeVisible();
+    expect(window.localStorage).not.toHaveLength(0);
+  });
+
+  it('spends no line on the daily memory either, before all that it needs is known', async () => {
+    // Nothing recent: the memory has its turn at once, while the list of the vault waits.
+    const quiet = { ...project, notes: project.notes.filter(({ path }) => path !== SAILINGS) };
+    let answer: (value: unknown) => void = () => undefined;
+    const slow: Override = ({ route, args }) =>
+      route === 'graph' && args['as_of'] ? new Promise((resolve) => (answer = resolve)) : undefined;
+    show({ loaded: quiet, exclusions: { folders: ['sources/private'] } }, slow);
+    await settle();
+    expect(memory()).toBeNull();
+    expect(window.localStorage).toHaveLength(0);
+    answer(captured('graph', { vault: VAULT, as_of: TODAY }));
+    expect(await screen.findByRole('region', { name: 'A memory for today' })).toBeVisible();
+  });
+
+  it('spends no line on a reading that was refused in part, before it is confirmed', async () => {
+    const gaps = [{ kind: 'note' as const, note: FOG, title: 'Fog', error: refused() }];
+    show({ loaded: { ...project, gaps } }, ({ route }) =>
+      route === 'session' ? new Promise(() => undefined) : undefined,
+    );
+    await settle();
+    expect(seen()).toBe(false);
+    expect(window.localStorage).toHaveLength(0);
+  });
+
+  it('is not opened again by a call that is refused after the session was', async () => {
+    let session: unknown = TERN.session;
+    let late: (value: unknown) => void = () => undefined;
+    show({}, ({ route, args }) => {
+      if (route === 'session') return session;
+      return session !== TERN.session && route === 'graph' && args['as_of']
+        ? new Promise((resolve) => (late = resolve))
+        : undefined;
+    });
+    await found();
+    session = refused();
+    await comeBack();
+    expect(panel()).toBeEmptyDOMElement();
+    session = new Promise(() => undefined);
+    late(refused());
+    await settle();
+    expect(panel()).toBeEmptyDOMElement();
+  });
+
+  it('asks for the sources once a page that opened unseen is shown', async () => {
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const quiet = { ...project, notes: project.notes.filter(({ path }) => path !== SAILINGS) };
+    show({ loaded: quiet, exclusions: { folders: ['sources/private'] } });
+    await settle();
+    expect(memory()).toBeNull();
+    hidden.mockReturnValue('visible');
+    await comeBack();
+    expect(await screen.findByRole('region', { name: 'A memory for today' })).toBeVisible();
   });
 
   it('hides all when it is the daily memory that is refused', async () => {
@@ -937,6 +1094,24 @@ describe('a view of an earlier day', () => {
     stop();
     expect(asked).not.toHaveBeenCalled();
     expect(where()).toContain(`line=${LINE.whoCancels}&as_of=${BEFORE}`);
+  });
+
+  it('does not count a link whose line may be from after that day', async () => {
+    // A fourth note cites the survey by now. That is one too many, but not on that day.
+    show({ cutoff: '2026-12-09' }, ({ route, args }) => {
+      if (route === 'graph' && args['as_of']) {
+        return captured('graph', { vault: VAULT, as_of: TODAY });
+      }
+      if (route !== 'links' || args['note'] !== SURVEY) return undefined;
+      const links = captured<LinksResult>('links', args);
+      const [edge] = links.edges ?? [];
+      if (edge && 'note' in edge.from) {
+        const from = { ...edge.from, note: 'crew/radio.md', line_id: 'dddddddddddd' };
+        links.edges?.push({ ...edge, from });
+      }
+      return links;
+    });
+    expect(await found()).toBeVisible();
   });
 
   it('is not held to the line of today', async () => {

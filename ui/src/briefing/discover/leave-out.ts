@@ -91,16 +91,30 @@ export function withoutLeftOut(loaded: Loaded, leftOut: LeftOut): Loaded {
 }
 
 /**
- * The reading for the daily memory, which knows the rules but not the topics. A
- * contradiction stays whatever its words: the memory never quotes one, and has to know that
- * a line is disputed.
+ * The reading for the daily memory, which knows the rules by what a citation says, but not
+ * the topics nor where a citation leads. A contradiction stays in it whatever it holds: the
+ * memory never quotes one, and has to know that a line is disputed. Without the day it was
+ * written it is no reason to offer another line.
  */
-export function withoutTopics(loaded: Loaded, topics: readonly string[]): Loaded {
-  if (topics.length === 0) return loaded;
-  return keepLines(
-    loaded,
-    ({ record, raw }) => record.category === 'contradiction' || !holdsTopic(raw, topics),
-  );
+export function forMemory(loaded: Loaded, leftOut: LeftOut): Loaded {
+  const isOut = (at: LineAt) => holdsTopic(at.raw, leftOut.topics) || citesLeftOut(at, leftOut);
+  const kept = keepLines(loaded, (at) => at.record.category === 'contradiction' || !isOut(at));
+  return {
+    ...kept,
+    notes: kept.notes.map((note) => ({
+      ...note,
+      lines: note.lines.map((record) => {
+        if (record.category !== 'contradiction') return record;
+        const number = record.loc.lines?.[0] ?? 0;
+        const raw = note.text.get(number) ?? '';
+        const id = record.loc.line_id ?? '';
+        if (!isOut({ note: note.path, title: note.title, id, number, record, raw })) return record;
+        const undated = { ...record };
+        delete undated.written;
+        return undated;
+      }),
+    })),
+  };
 }
 
 /** The reading without some lines, such as those found to be disputed since it was made. */

@@ -30,10 +30,11 @@ import { addDays, isDay } from '../time';
 import type { Connection } from './connection';
 import { ConnectionCard } from './ConnectionCard';
 import { followupRef } from './followups';
-import { withoutLines, withoutTopics } from './leave-out';
+import { forMemory, needsPlaces, withoutLines } from './leave-out';
 import { More } from './More';
 import { isRefused, useAccess } from './useAccess';
 import { useConnection } from './useConnection';
+import { usePlaces } from './usePlaces';
 import { watched } from './watched';
 
 export interface DiscoverPanelProps {
@@ -71,7 +72,7 @@ export function DiscoverPanel(props: DiscoverPanelProps) {
   useLayoutEffect(keepFocus);
 
   const access = useAccess(api, viewer, loaded, error);
-  const { doubt, onRefused } = access;
+  const { doubt, onRefused, settled } = access;
   // While a refusal is looked into nothing is seen and nothing has the focus. It goes back
   // to where it was, or to the panel if that is gone by then.
   const before = useRef<HTMLElement>(null);
@@ -81,7 +82,7 @@ export function DiscoverPanel(props: DiscoverPanelProps) {
     before.current = null;
     if (document.activeElement === document.body) back?.focus({ preventScroll: true });
   }, [doubt]);
-  const client = useMemo(() => watched(api, onRefused), [api, onRefused]);
+  const client = useMemo(() => watched(api, { onRefused, settled }), [api, onRefused, settled]);
   const open =
     access.open &&
     loaded !== undefined &&
@@ -168,13 +169,17 @@ function Panel({
     leftOut,
     memory,
   });
-  const { disputed } = answer;
-  const forMemory = useMemo(
-    () => withoutLines(withoutTopics(loaded, leftOut.topics), disputed),
-    [loaded, leftOut, disputed],
-  );
   const [more, setMore] = useState(false);
   const moreId = useId();
+  const places = usePlaces(api, loaded, day, more || (present && !state.off));
+  const known = useMemo(() => ({ ...leftOut, places }), [leftOut, places]);
+  // The card stays while its reading does not: what it said, and the way back, are its own.
+  const { status, disputed } = answer;
+  const memoryMay = state.off || (status === 'none' && (places || !needsPlaces(leftOut)));
+  const reading = useMemo(
+    () => (memoryMay ? withoutLines(forMemory(loaded, known), disputed) : undefined),
+    [memoryMay, loaded, known, disputed],
+  );
   useLayoutEffect(keepFocus);
 
   const [notice, setNotice] = useState<{ text: string; undo?: () => boolean }>({ text: '' });
@@ -246,12 +251,12 @@ function Panel({
             );
           }}
         />
-      ) : answer.status === 'none' && present ? (
+      ) : present ? (
         <RediscoveryCard
           api={api}
           viewer={viewer}
           readable={readable}
-          loaded={forMemory}
+          loaded={reading}
           error={error}
           exclusions={exclusions}
         />
@@ -281,12 +286,11 @@ function Panel({
                 </p>
               )}
               <More
-                api={api}
                 loaded={loaded}
                 viewer={viewer}
                 readable={readable}
                 day={day}
-                leftOut={leftOut}
+                leftOut={known}
                 state={state}
                 checklists={checklists}
                 onReview={inspectLine}

@@ -4,7 +4,6 @@
 
 import { useMemo } from 'react';
 
-import type { ApiClient } from '../../api/client';
 import { Followups, type Followup } from '../followups';
 import type { Loaded } from '../load';
 import { RediscoverySettings } from '../rediscovery';
@@ -12,14 +11,13 @@ import { choicesOf, type RediscoveryState } from '../rediscovery/state';
 import { ThemesPanel, type Checklist } from '../themes';
 import { followupsOf } from './followups';
 import { needsPlaces, withoutExcluded, withoutLeftOut, type LeftOut } from './leave-out';
-import { usePlaces } from './usePlaces';
 
 export interface MoreProps {
-  api: ApiClient;
   loaded: Loaded;
   viewer: string;
   readable: readonly string[];
   day: string;
+  /** With the `places` it needs, once they are known. */
   leftOut: LeftOut;
   state: RediscoveryState;
   checklists?: readonly Checklist[] | undefined;
@@ -29,15 +27,12 @@ export interface MoreProps {
 }
 
 export function More(props: MoreProps) {
-  const { api, loaded, day, leftOut } = props;
-  const needed = needsPlaces(leftOut);
-  const places = usePlaces(api, loaded, day, needed);
-  const known = useMemo(() => ({ ...leftOut, places }), [leftOut, places]);
-  if (needed && !places) {
+  const { leftOut } = props;
+  if (needsPlaces(leftOut) && !leftOut.places) {
     // Nothing that was left out is shown while it is not known to be.
     return <p className="text-md text-fg-muted">Checking what you left out…</p>;
   }
-  return <Parts {...props} leftOut={known} />;
+  return <Parts {...props} />;
 }
 
 function Parts({

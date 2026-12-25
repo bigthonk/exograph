@@ -77,6 +77,8 @@ export interface Connection {
 export interface Ask {
   /** The day to look from: today, or the cutoff of a view of an earlier day. */
   day: string;
+  /** Whether that is an earlier day than the reader's. */
+  past?: boolean;
   leftOut: LeftOut;
   /** Whether the person's choices let this older line be offered. */
   offers: (ref: LineRef) => boolean;
@@ -291,19 +293,26 @@ function disputedBy(loaded: Loaded, links: readonly NoteLink[], day: string): Se
 }
 
 /**
- * Tells the links that count in a view of the day: not those of lines written later. When a
- * line of a note that was not read was written is not known here. The graph is of the day and
- * has its links.
+ * Tells the links that count in a view of the day. In one of an earlier day only those of
+ * lines known to be from before count: nothing says when a line was written that is not in
+ * the reading, and the graph, which is of that day, has the links of all that were there.
  */
-function inView(loaded: Loaded, day: string): (link: NoteLink) => boolean {
-  const read = new Set(loaded.notes.map(({ path }) => path));
-  const later = new Set(
-    linesOf(loaded)
-      .filter(({ record }) => isLater(record, day))
-      .map((at) => keyOf(at.note, at.id)),
-  );
-  return ({ from }) => read.has(from.note) && !later.has(keyOf(from.note, from.line_id));
+function inView(loaded: Loaded, { day, past = false }: Ask): (link: NoteLink) => boolean {
+  const lines = linesOf(loaded);
+  const keys = (some: readonly LineAt[]) => new Set(some.map((at) => keyOf(at.note, at.id)));
+  const later = keys(lines.filter(({ record }) => isLater(record, day)));
+  const known = keys(lines);
+  return ({ from }) => {
+    const key = keyOf(from.note, from.line_id);
+    return !later.has(key) && (!past || known.has(key));
+  };
 }
+
+/** The links of a note as the server has them now; undefined when the list is not whole. */
+type LinksNow = (
+  note: string,
+  direction: NonNullable<LinksArgs['direction']>,
+) => Promise<NoteLink[] | undefined>;
 
 // ---- the pairs ----
 
@@ -413,7 +422,7 @@ function endsOf(
 }
 
 async function pairsOf(
-  api: ApiClient,
+  linksNow: LinksNow,
   loaded: Loaded,
   web: Web,
   fit: Fit,
@@ -422,20 +431,20 @@ async function pairsOf(
   const all = linesOf(loaded);
   const lines = new Map(all.map((at) => [keyOf(at.note, at.id), at]));
   const starts = all.filter(fit.recent).sort(newestFirst);
-  const visible = inView(loaded, ask.day);
+  const visible = inView(loaded, ask);
   const graphLinks = web.edges.flatMap(linkOf);
   // Two lines can lead through one note: its links are asked for once.
   const asked = new Map<string, Promise<NoteLink[] | undefined>>();
   const linksFrom = (note: string, direction: 'in' | 'out') => {
     const key = `${direction} ${note}`;
-    const answer = asked.get(key) ?? linksOf(api, web.vault, note, direction, ask.signal);
+    const answer = asked.get(key) ?? linksNow(note, direction);
     asked.set(key, answer);
     return answer;
   };
   const pairs: Pair[] = [];
   for (const note of [...new Set(starts.map((at) => at.note))].slice(0, STARTS)) {
     if (isHidden(web, note, ask.leftOut)) continue;
-    const near = await linksOf(api, web.vault, note, 'both', ask.signal);
+    const near = await linksNow(note, 'both');
     // Without all its links nobody can say that a pair has no direct one.
     if (!near) continue;
     const links = near.filter(visible);
@@ -538,6 +547,7 @@ const sameLink = (a: NoteLink, b: NoteLink) =>
 
 async function look(
   api: ApiClient,
+  linksNow: LinksNow,
   loaded: Loaded,
   web: Web,
   fit: Fit,
@@ -556,14 +566,11 @@ async function look(
   const places = [start, end, carrier];
   const [now, lists] = await Promise.all([
     Promise.all(places.map((place) => readAgain(api, web, place, signal))),
-    Promise.all(
-      [start.note, end.note, via].map((note) => linksOf(api, web.vault, note, 'both', signal)),
-    ),
+    Promise.all([start.note, end.note, via].map((note) => linksNow(note, 'both'))),
   ]);
   const links = lists.flatMap((list) => list ?? []);
   const against = disputedBy(loaded, links, day);
   const disputed = places.filter((place) => against.has(at(place)));
-  for (const place of disputed) ask.onDisputed?.(refOf(place));
   const [current, old, between] = now;
   const gone = [
     ...(current && fit.recent(current) ? [] : [start]),
@@ -592,7 +599,7 @@ async function look(
   });
   const final = rankBridges({
     ...input,
-    links: [...links.filter(inView(loaded, day)), ...web.edges.flatMap(linkOf)],
+    links: [...links.filter(inView(loaded, ask)), ...web.edges.flatMap(linkOf)],
     visible: input.visible.map((note) =>
       note.loc.note === current.note
         ? chosen(current)
@@ -661,7 +668,16 @@ export async function findConnection(
   const fit = fitsOf(loaded, known);
   const gone = new Set<string>();
   const tried = new Set<string>();
-  for (const pair of await pairsOf(api, loaded, web, fit, known)) {
+  // Whatever list a dispute turns up in, it counts: also one that rules a pair out early.
+  const linksNow: LinksNow = async (note, direction) => {
+    const links = await linksOf(api, web.vault, note, direction, ask.signal);
+    for (const key of disputedBy(loaded, links ?? [], ask.day)) {
+      const [of = '', line = ''] = key.split('\n');
+      ask.onDisputed?.({ note: of, line });
+    }
+    return links;
+  };
+  for (const pair of await pairsOf(linksNow, loaded, web, fit, known)) {
     // A line that did not stand takes every pair with it, and no other's turn.
     if ([pair.start, pair.end, pair.carrier].some((place) => gone.has(at(place)))) continue;
     // Two links that say the same give one route twice.
@@ -669,7 +685,7 @@ export async function findConnection(
     if (tried.has(route)) continue;
     if (tried.size === TRIES) break;
     tried.add(route);
-    const seen = await look(api, loaded, web, fit, pair, known);
+    const seen = await look(api, linksNow, loaded, web, fit, pair, known);
     if ('connection' in seen) return seen.connection;
     for (const place of seen.gone) gone.add(at(place));
   }
