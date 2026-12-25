@@ -1,0 +1,191 @@
+"""Offline end-to-end tests. Set EXOGRAPH to the portable Rust executable."""
+
+import datetime
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "current-answer"))
+from fixture_root import FIXTURE, fixture_root
+from tool_client import Session
+
+BINARY = os.environ.get("EXOGRAPH", "exograph")
+ALICE = ("--as", "person:alice")
+BOB = ("--as", "person:bob")
+
+
+def seed(source):
+    shutil.copytree(FIXTURE, source)
+    private = source / "vaults/person/alice"
+    private.mkdir(parents=True)
+    (private / "ledger.md").write_text(
+        "# Ledger\n\n- [decision] Reserve cobalt for winter #stated (by:alice 2026-01-01) (2026-01-01)\n",
+        encoding="utf-8")
+
+    # A real pinned line whose bytes differ at the indexed head.
+    repo = source.parent / "desk"
+    repo.mkdir(parents=True)
+
+    def git(*args):
+        return subprocess.check_output(["git", "-c", "user.name=Test", "-c",
+                                        "user.email=test@example.test", *args],
+                                       cwd=repo, text=True).strip()
+
+    git("init", "-q", "-b", "main")
+    for day in ("Monday", "Friday"):
+        (repo / "schedule").write_text(day + "\n", encoding="utf-8")
+        git("add", "schedule")
+        git("commit", "-qm", day)
+        if day == "Monday":
+            pin = git("rev-parse", "HEAD")
+    git("clone", "-q", "--bare", ".", source / "mirrors/example.test/team/desk.git")
+    with (source / "exograph.toml").open("a", encoding="utf-8") as config:
+        config.write('\n[[repo]]\nid = "example.test/team/desk"\n'
+                     f'url = {json.dumps(str(repo))}\nrefs = ["main"]\n')
+    (source / "vaults/org/desk.md").write_text(
+        f"# Desk\n\n- [decision] Dispatch on Monday code://example.test/team/desk/schedule#L1@{pin} "
+        "#stated (by:alice 2026-01-01) (2026-01-01)\n", encoding="utf-8")
+    (source / "vaults/org/overflow.md").write_text(
+        "# Queue\n\n" + "".join(f"- [rule] Queue item {i} #stated (2026-01-01)\n"
+                                for i in range(201)), encoding="utf-8")
+
+
+class Resolve(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        work = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(work.cleanup)
+        source = Path(work.name) / "fixture"
+        seed(source)
+        root = fixture_root(BINARY, source)
+        cls.root = root.__enter__()
+        cls.addClassCleanup(root.__exit__, None, None, None)
+
+    def request(self, *calls, who=ALICE, root=None, binary=BINARY):
+        init = {"protocolVersion": "2025-06-18", "clientInfo": {"name": "test", "version": "1"},
+                "capabilities": {}}
+        frames = [{"id": 0, "method": "initialize", "params": init},
+                  {"method": "notifications/initialized"}, {"id": "list", "method": "tools/list"}]
+        frames.extend({"id": i, "method": "tools/call", "params": params}
+                      for i, params in enumerate(calls, 1))
+        data = "".join(json.dumps(dict(frame, jsonrpc="2.0")) + "\n" for frame in frames)
+        output = subprocess.check_output(
+            [sys.executable, HERE / "server.py", "--root", root or self.root, "--binary", binary, *who],
+            input=data, text=True, timeout=60)
+        replies = [json.loads(line) for line in output.splitlines()]
+        self.assertEqual([r["id"] for r in replies], [0, "list", *range(1, len(calls) + 1)])
+        self.assertTrue(all(r["jsonrpc"] == "2.0" for r in replies))
+        self.assertIn("tools", replies[0]["result"]["capabilities"])
+        tool, = replies[1]["result"]["tools"]
+        self.assertEqual(tool["name"], "resolve")
+        self.assertTrue(tool["annotations"]["readOnlyHint"])
+        self.assertEqual(set(tool["inputSchema"]["properties"]), {"query", "project", "vault", "day"})
+        return replies[2:]
+
+    def ask(self, query, *, who=ALICE, root=None, binary=BINARY, **args):
+        reply, = self.request({"name": "resolve", "arguments": dict(args, query=query)},
+                              who=who, root=root, binary=binary)
+        result = reply["result"]
+        answer = result["structuredContent"]
+        self.assertEqual(json.loads(result["content"][0]["text"]), answer)
+        self.assertTrue(answer["summary"])
+        self.assertIn("grants no approval", answer["guidance"])
+        return answer
+
+    def test_eval_pager(self):
+        with fixture_root(BINARY, HERE.parents[1] / "eval/current/root") as root:
+            who = ("--as", "agent:reader", "--for", "person:alex")
+            with Session(BINARY, root, who) as server:
+                tools = server._request("tools/list", {})["tools"]
+                self.assertEqual(len(tools), 8)
+                self.assertNotIn("resolve", [t["name"] for t in tools])
+            a = self.ask("pager", root=root, who=who, day="2026-03-01")
+            self.assertEqual(a["state"], "current")
+            first, second = a["previous"]
+            last, = a["current"]
+            self.assertEqual((last["note"], last["line"]), ("revisions.md", 10))
+            self.assertIn("control room", last["quote"])
+            self.assertEqual(last["replaces"], [second["id"]])
+            self.assertEqual(second["replaces"], [first["id"]])
+
+    def test_renamed_handover(self):
+        args = dict(project="On-call", vault="org")
+        old = self.ask("support rota", day="2026-11-30", **args)["current"][0]
+        a = self.ask("support rota", day="2026-12-01", **args)
+        self.assertEqual(a["state"], "current")
+        line, = a["current"]
+        self.assertIn("Tuesday", old["quote"])
+        self.assertIn("Thursday", line["quote"])
+        self.assertEqual(line["by"]["actor"], "person:bob")
+        self.assertEqual(line["from"], "2026-12-01")
+        self.assertEqual(line["replaces"], [old["id"]])
+        self.assertEqual(a["previous"][0]["replaced_by"], [line["id"]])
+        self.assertEqual(line["sources"][0]["file"]["note"], "sources/weekly-2026-12-01.md")
+
+    def test_evidence(self):
+        a = self.ask("badge records", day="2026-12-10")
+        self.assertIn("No source", a["summary"])
+        self.assertFalse(a["current"][0]["has_source"])
+        self.assertEqual(a["current"][0]["sources"][0]["target"], "Badge handbook")
+        a = self.ask("dispatch", day="2026-12-10")
+        self.assertEqual(a["state"], "current")
+        self.assertEqual(a["current"][0]["anchors"][0]["drift"], "changed")
+        self.assertIn("does not revoke", a["guidance"])
+        a = self.ask("September outage", day="2026-12-10")
+        self.assertEqual(a["state"], "unknown")
+        self.assertEqual(a["unconfirmed"][0]["provenance"], "inferred")
+
+    def test_project_and_vault(self):
+        args = dict(project="Launch", day="2026-12-10")
+        self.assertEqual(self.ask("launch date", **args)["state"], "unknown")
+        a = self.ask("launch date", vault="team/harbor", **args)
+        self.assertEqual(a["state"], "current")
+        self.assertIn("2 March", a["current"][0]["quote"])
+        self.assertNotIn("14 January", json.dumps(a))
+        self.assertEqual(self.ask("support rota", project="Hosting", day="2026-12-10")["state"],
+                         "unknown")
+
+    def test_dispute_and_expiry(self):
+        a = self.ask("Build artefacts", day="2026-10-08")
+        self.assertEqual(a["state"], "disputed")
+        first, second = a["current"]
+        self.assertIn(first["id"], second["contradicts"])
+        a = self.ask("north garage", day="2026-12-10")
+        self.assertEqual(a["state"], "previous")
+        self.assertEqual(a["previous"][0]["to"], "2026-11-15")
+
+    def test_visibility(self):
+        a = self.ask("cobalt", day="2026-12-10")
+        self.assertIn("winter", a["current"][0]["quote"])
+        for scope in ({}, {"vault": "person/alice"}, {"project": "Ledger"}):
+            b = self.ask("cobalt", who=BOB, day="2026-12-10", **scope)
+            self.assertEqual(b["state"], "unknown")
+            for hidden in ("winter", "ledger.md", "person/alice", a["current"][0]["checksum"]):
+                self.assertNotIn(hidden, json.dumps(b))
+
+    def test_incomplete(self):
+        for a in (self.ask("queue", day="2026-12-10"), self.ask("support rota", binary="")):
+            self.assertEqual((a["state"], a["reason"], a["current"]), ("unknown", "incomplete", []))
+
+    def test_invalid_then_valid(self):
+        invalid = [{}, {"query": 42}, {"query": " "}, {"query": "rota", "day": "2026-02-29"},
+                   {"query": "rota", "vault": "*"}, {"query": "rota", "project": None}]
+        invalid.extend({"query": "rota", name: "other"} for name in ("root", "as", "for", "binary"))
+        calls = [{"name": "resolve", "arguments": args} for args in invalid]
+        calls.append({"name": "note_append", "arguments": {}})
+        before = datetime.date.today().isoformat()
+        replies = self.request(*calls, {"name": "resolve", "arguments": {"query": "absent"}})
+        for reply in replies[:-1]:
+            self.assertEqual(reply["error"]["code"], -32602)
+        self.assertIn(replies[-1]["result"]["structuredContent"]["on"],
+                      (before, datetime.date.today().isoformat()))
+
+
+if __name__ == "__main__":
+    unittest.main()
