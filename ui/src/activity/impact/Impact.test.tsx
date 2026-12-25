@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation, useNavigate } from 'react-router';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../api/client';
 import type { LinksArgs, ReadArgs } from '../../api/generated';
@@ -17,19 +17,19 @@ import { FIRST_AGENT, SECOND_AGENT, IDS, LAUNCH, LOG, story, VAULT } from '../tr
 const source = {
   by: FIRST_AGENT,
   id: IDS.rehearse,
-  t: '2026-12-01T09:00:00Z',
+  t: '2025-12-01T09:00:00Z',
   text: 'Rehearse the rollback with the engineer on call',
 };
 const receiver = {
   by: SECOND_AGENT,
   id: IDS.rehearsed,
   note: LOG,
-  t: '2026-12-02T10:10:00Z',
+  t: '2025-12-02T10:10:00Z',
   text: `Rehearsed the rollback [[Juniper launch#^${IDS.rehearse}]]`,
   points: [{ name: 'mentions', to: IDS.rehearse }],
   served: [LAUNCH],
 };
-const read = { by: SECOND_AGENT.actor, t: '2026-12-02T10:00:00.000Z', names: [IDS.rehearse] };
+const read = { by: SECOND_AGENT.actor, t: '2025-12-02T10:00:00.000Z', names: [IDS.rehearse] };
 const session = { ...ALICE, vaults: { read: [VAULT, 'org'], write: [] } };
 
 function Location() {
@@ -55,12 +55,12 @@ function show(
   data = story([source, receiver], [read, read]),
   path = '/activity?prov=stated',
   viewer = session,
-  failure?: (tool: string, args: unknown) => Error | undefined,
+  override?: (tool: string, args: unknown) => unknown,
   older?: string,
 ) {
   const api = fakeApi((route, args) => {
-    const error = failure?.(route, args);
-    if (error) return error;
+    const answer = override?.(route, args);
+    if (answer !== undefined) return answer;
     switch (route) {
       case 'activity':
         return { writes: data.writes, more: false };
@@ -101,19 +101,14 @@ function show(
   return { user: userEvent.setup(), api };
 }
 
-beforeEach(() => {
-  vi.setSystemTime(new Date('2026-12-04T10:00:00Z'));
-});
-
 afterEach(() => {
-  vi.useRealTimers();
   window.localStorage.removeItem(MOTION_KEY);
   vi.restoreAllMocks();
 });
 
 it('traces the Juniper next task through both records, keeping the view and filters on Back', async () => {
   window.localStorage.setItem(MOTION_KEY, 'reduce');
-  const retry = { ...receiver, session: 'retry', id: IDS.endorsed, t: '2026-12-03T10:00:00Z' };
+  const retry = { ...receiver, session: 'retry', id: IDS.endorsed, t: '2025-12-03T10:00:00Z' };
   const { user, api } = show(story([source, receiver, retry], [read, read]));
   await screen.findByRole('list', { name: 'Agent writes' });
   expect(api.calls.map(({ tool }) => tool)).toEqual(['activity']);
@@ -162,7 +157,7 @@ it('traces the Juniper next task through both records, keeping the view and filt
     expect(screen.getByLabelText('Evidence type')).toHaveValue('citation');
     await user.click(screen.getByRole('button', { name: /Show handoff/ }));
   }
-  await user.click(screen.getByRole('link', { name: 'Destination in Atlas' }));
+  await user.click(screen.getByRole('link', { name: /^Destination in Atlas/ }));
   const back = screen.getByRole('button', { name: /Back from \/atlas/ });
   expect(back).toHaveTextContent(
     'vault=team%2Fjuniper&folder=work&note=work%2Flog.md&line=' + IDS.rehearsed,
@@ -208,7 +203,7 @@ it('shows a direct citation without a trace or a path, without claiming a read',
   expect(screen.getByRole('article', { name: 'Used by another agent' })).toHaveTextContent(
     '1 of 1',
   );
-  expect(screen.getByRole('link', { name: 'Source in Atlas' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: /^Source in Atlas/ })).toHaveAttribute(
     'href',
     '/atlas?vault=team%2Fjuniper&folder=decisions&note=decisions%2Fjuniper-launch.md&line=' +
       IDS.rehearse,
@@ -286,7 +281,7 @@ it('marks missing links unknown and fails closed on an out-of-scope response', a
     tool === 'links' ? new ApiError(404, 'not_found', 'No links') : undefined,
   );
   expect(await screen.findByText(/Citations unknown/)).toHaveTextContent('Linked actions unknown');
-  expect(screen.queryByRole('link', { name: 'Destination in Atlas' })).toBeNull();
+  expect(screen.queryByRole('link', { name: /^Destination in Atlas/ })).toBeNull();
   data.writes = story([{ ...source, vault: 'team/restricted' }]).writes;
   publishMemoryChange('look');
   expect(await screen.findByRole('alert', {}, { timeout: 3000 })).toHaveTextContent(
@@ -313,33 +308,40 @@ it('does not follow a hidden source from a visible write or expose its address o
   expect(JSON.stringify(api.calls)).not.toContain(VAULT);
 });
 
-it('picks up a refresh that arrives while waiting for the session', async () => {
-  const { user, api } = show();
-  await screen.findByRole('list', { name: 'Agent writes' });
-  let finish = () => {};
-  const waiting = new Promise<typeof session>((resolve) => {
-    finish = () => {
-      resolve(session);
-    };
-  });
-  const first = vi.spyOn(api, 'session').mockImplementationOnce(() => waiting);
-  await user.click(screen.getByRole('link', { name: 'Knowledge reuse' }));
-  await waitFor(() => {
-    expect(first).toHaveBeenCalled();
-  });
-  await new Promise<void>((resolve) => {
-    const stop = subscribeMemoryReadings(() => {
-      stop();
-      resolve();
+it.each([false, true])(
+  'picks up a queued refresh, including after Retry-After (%s)',
+  async (busy) => {
+    const { user, api } = show();
+    await screen.findByRole('list', { name: 'Agent writes' });
+    let finish = () => {};
+    const waiting = new Promise<typeof session>((resolve, reject) => {
+      finish = () => {
+        if (busy) reject(new ApiError(429, 'internal', 'Busy', undefined, undefined, 1));
+        else resolve(session);
+      };
     });
-    publishMemoryChange('look');
-  });
-  finish();
-  await waitFor(() => {
-    expect(api.calls.filter((c) => c.tool === 'trace')).toHaveLength(4);
-  });
-  expect(await screen.findByRole('list', { name: 'Knowledge transfers' })).toBeVisible();
-});
+    const first = vi.spyOn(api, 'session').mockImplementationOnce(() => waiting);
+    await user.click(screen.getByRole('link', { name: 'Knowledge reuse' }));
+    await waitFor(() => {
+      expect(first).toHaveBeenCalled();
+    });
+    await new Promise<void>((resolve) => {
+      const stop = subscribeMemoryReadings(() => {
+        stop();
+        resolve();
+      });
+      publishMemoryChange('look');
+    });
+    finish();
+    await waitFor(
+      () => {
+        expect(api.calls.filter((c) => c.tool === 'trace')).toHaveLength(busy ? 2 : 4);
+      },
+      { timeout: 3000 },
+    );
+    expect(await screen.findByRole('list', { name: 'Knowledge transfers' })).toBeVisible();
+  },
+);
 
 it.each([
   ['older calls', { ...read, by: FIRST_AGENT.actor }, 'previous', /Not all recorded calls/],
@@ -365,7 +367,7 @@ it('leaves uses unknown when the pointer has no matching relation yet', async ()
   expect(await screen.findByText(/Citations unknown/)).toHaveTextContent(
     'Linked actions unknown · Recorded reads 1',
   );
-  expect(screen.queryByRole('link', { name: 'Destination in Atlas' })).toBeNull();
+  expect(screen.queryByRole('link', { name: /^Destination in Atlas/ })).toBeNull();
 });
 
 it('moves focus to the first newly shown row and restores the length on Back', async () => {
@@ -386,3 +388,44 @@ it('moves focus to the first newly shown row and restores the length on Back', a
   const restored = await screen.findByRole('list', { name: 'Knowledge transfers' });
   expect(within(restored).getAllByRole('listitem')).toHaveLength(11);
 });
+
+it('marks the gap if the server clock puts the citation beyond the cutoff', async () => {
+  const { user } = show(
+    story([source, { ...receiver, t: new Date(Date.now() + 300_000).toISOString() }], [read]),
+    reuse,
+  );
+  expect(await screen.findByText(/Citations unknown/)).toBeVisible();
+  await user.click(screen.getByText('What the records can show'));
+  expect(screen.getByText(/later than this view’s cutoff/)).toBeVisible();
+});
+
+it.each(['continued', 'capped', 'wrong vault'])(
+  'checks supplemental destination spans (%s)',
+  async (mode) => {
+    const data = story([source, receiver], [read]);
+    const result = data.reads?.find(({ loc }) => 'note' in loc && loc.note === LOG);
+    if (!result || !('note' in result.loc)) throw new Error('missing log');
+    const { loc } = result;
+    let spans = 0;
+    const { user } = show(data, reuse + '&evidence=citation', session, (tool, args) => {
+      if (tool !== 'read' || (args as ReadArgs).note !== LOG) return undefined;
+      spans++;
+      if (mode === 'wrong vault') return { ...result, loc: { ...loc, vault: 'team/restricted' } };
+      if (mode === 'continued' && spans === 2) return result;
+      return { loc, text: '', lines: [], truncated: true, next: [spans + 1, spans + 2] };
+    });
+    if (mode === 'wrong vault') {
+      expect(await screen.findByRole('alert')).toHaveTextContent(/what you may read changed/i);
+      expect(document.body).not.toHaveTextContent(source.text);
+      return;
+    }
+    expect(await screen.findByText(/Citations 1/)).toHaveTextContent('Linked actions 0');
+    expect(spans).toBe(mode === 'continued' ? 2 : 10);
+    if (mode === 'continued') {
+      expect(screen.getByRole('button', { name: /Show handoff/ })).toBeVisible();
+    } else {
+      await user.click(screen.getByText('What the records can show'));
+      expect(screen.getByText(/limit of calls/)).toBeVisible();
+    }
+  },
+);

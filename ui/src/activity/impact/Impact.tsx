@@ -5,7 +5,7 @@ import { ApiError } from '../../api/client';
 import { useReadySession, useSession } from '../../app/session-context';
 import { Button } from '../../components/Button';
 import { ErrorState, LoadingState } from '../../components/states';
-import { quietFailure } from '../../live/changes';
+import { publishMemoryChange, quietFailure } from '../../live/changes';
 import { useMemoryRefresh } from '../../live/useMemoryRefresh';
 import { AccessChanged, explainGap, LIMITS } from '../transfers';
 import { ValueView } from '../value';
@@ -78,6 +78,11 @@ function Findings({ report }: { report: ImpactReport }) {
             {gaps.map((gap) => (
               <li key={gap.reason}>{explainGap(gap)}</li>
             ))}
+            {report.afterCutoff && (
+              <li>
+                Some server records are later than this view’s cutoff. Check the clock or refresh.
+              </li>
+            )}
             {report.hasStamps && (
               <li>
                 Transfers dated only by a line stamp are listed but excluded from timed metrics.
@@ -151,8 +156,11 @@ function Reading() {
           if (signal.aborted) return;
           quietFailure(error);
           setResult(error instanceof Error ? error : new Error('Could not load knowledge reuse.'));
-          if (error instanceof AccessChanged || (error instanceof ApiError && error.retryAfter))
+          if (error instanceof AccessChanged) break;
+          if (error instanceof ApiError && error.retryAfter) {
+            if (pending()) publishMemoryChange('look');
             break;
+          }
         }
       } while (pending());
       busy = false;

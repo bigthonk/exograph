@@ -153,8 +153,11 @@ function reportOf(input: TransferInput, reads: ReadResult[], viewer: Session, un
     }),
   );
   // Span starts are exclusive. Include the oldest event, even on a one-record page.
-  let start = Date.parse(until) - 86_400_000;
+  const end = Date.parse(until);
+  let start = end - 86_400_000;
+  let afterCutoff = false;
   for (const { t } of [...writes, ...(events ?? [])]) {
+    if (Date.parse(t) > end) afterCutoff = true;
     if (Date.parse(t) <= start) start = Date.parse(t) - 1000;
   }
   const window = { since: new Date(start).toISOString(), until };
@@ -165,14 +168,16 @@ function reportOf(input: TransferInput, reads: ReadResult[], viewer: Session, un
   const partial = { state: 'read', gaps: ['more'], at: until } as const;
   const cross = transfers.filter((t) => t.time.basis !== 'stamp');
   const uncertain = (...reasons: GapReason[]) => gaps.some((gap) => reasons.includes(gap.reason));
-  const either = uncertain(
-    'call-limit',
-    'answer-missing',
-    'line-unknown',
-    'time-unclear',
-    'author-unverified',
-    'writes-partial',
-  );
+  const either =
+    afterCutoff ||
+    uncertain(
+      'call-limit',
+      'answer-missing',
+      'line-unknown',
+      'time-unclear',
+      'author-unverified',
+      'writes-partial',
+    );
   const readsUnknown =
     !events?.length || either || uncertain('trace-missing', 'trace-partial', 'read-lines-unknown');
   const writesUnknown = either || uncertain('links-partial', 'pointer-unresolved');
@@ -205,7 +210,7 @@ function reportOf(input: TransferInput, reads: ReadResult[], viewer: Session, un
             records: cross.map(({ source, destination, kind, receiver, time }) => ({
               from: source.author.actor,
               to: receiver.actor,
-              source,
+              source: { vault: source.vault, note: source.note, line_id: source.line_id },
               t: time.at,
               strength: kind,
               ...(destination && { destination }),
@@ -220,6 +225,7 @@ function reportOf(input: TransferInput, reads: ReadResult[], viewer: Session, un
     links,
     metrics: measureValue(values),
     hasStamps: cross.length !== transfers.length,
+    afterCutoff,
     readsUnknown,
     writesUnknown,
   };

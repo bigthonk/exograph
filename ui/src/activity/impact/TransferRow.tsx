@@ -80,6 +80,10 @@ function RecordLink({ at, role, report }: { at: LineRef; role: string; report: I
       <p>
         <Link to={atlasHref({ vault, note, line: line_id })} className={`${LINK} text-sm`}>
           {role} in Atlas
+          <span className="sr-only">
+            {' '}
+            · {vault}/{note}, line {line_id}
+          </span>
         </Link>
       </p>
     </div>
