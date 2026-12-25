@@ -741,15 +741,18 @@ test.describe('exploring a repository on the Atlas', () => {
           };
           // The theme changes while the map is open: the canvas has to paint itself again.
           const other = theme === 'dark' ? 'light' : 'dark';
-          const canvas = page.getByTestId('atlas-canvas');
+          // Read from the canvas: a screenshot would show what is behind an unpainted one.
+          const corner = () =>
+            page.getByTestId('atlas-canvas').evaluate((el) => {
+              const pixel = (el as HTMLCanvasElement).getContext('2d')?.getImageData(0, 0, 1, 1);
+              return [...(pixel?.data ?? [])];
+            });
           await page.emulateMedia({ colorScheme: other });
           await open(page, alice);
-          await expect.poll(() => offPaper(canvas, PAPER[other])).toBeLessThanOrEqual(2);
+          await expect.poll(corner).toEqual([...PAPER[other], 255]);
           await page.emulateMedia({ colorScheme: theme });
           await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-          await expect
-            .poll(() => offPaper(canvas, PAPER[theme]), `the paper of ${where('the map')}`)
-            .toBeLessThanOrEqual(2);
+          await expect.poll(corner, where('the map')).toEqual([...PAPER[theme], 255]);
           const key = page.getByRole('button', { name: 'Key', exact: true });
           await key.click();
           await expect(page.getByText('Note with observations')).toBeVisible();
