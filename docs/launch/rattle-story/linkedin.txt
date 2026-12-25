@@ -1,0 +1,21 @@
+An empty list passed our proof.
+
+We have a function that lists the notes in one vault, a collection its reader is allowed to see. It came with a machine-checked proof that every note it returns belongs to that vault. For a field report, we deleted the line that adds notes to the result, so it always returned nothing.
+
+The proof still passed.
+
+The checker was right. "Everything you returned belongs in this vault" is true of an empty list. We had proved half of what we meant.
+
+The other half is "you returned everything in this vault". With that added to the contract, the same broken function is rejected.
+
+Some limits, because proof is a word that travels too well:
+
+• It covers one listing of one vault, over one fixed snapshot of the notes. It says nothing about search, or about whether a note is right.
+• It covers our native Rattle version. The release you can download and the version Cargo builds have tests, and no proof carries over to them.
+• Rattle is a research preview that its authors describe as unmaintained and not security audited.
+
+AI agents write much of this code. They ran this experiment too, and prepared the first draft of the report. That makes the question more pressing for me: did we ask for the right thing?
+
+The report has the contracts, a small Rust program you can run and the script that reproduces the result: {{ARTICLE_URL}}
+
+What's the laziest wrong answer your tests would accept?

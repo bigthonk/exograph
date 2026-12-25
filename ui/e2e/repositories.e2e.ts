@@ -67,6 +67,100 @@ async function expectDefinition(page: Page) {
   await expect(page.getByText(KNOWN.body)).toBeVisible();
 }
 
+/** `--map` in each theme: what the map, a subgraph and the code map are drawn on. */
+const PAPER = { light: [255, 255, 255], dark: [16, 18, 22] };
+
+/** How far, per channel, `paper` is from the colour that most of `area` has on the screen. */
+async function offPaper(area: Locator, paper: number[]): Promise<number> {
+  const shot = await area.screenshot();
+  const most = await area.page().evaluate(
+    async (bytes) => {
+      const image = await createImageBitmap(
+        new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+      );
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('no 2D context');
+      ctx.drawImage(image, 0, 0);
+      const { data } = ctx.getImageData(0, 0, image.width, image.height);
+      const seen = new Map<number, number>();
+      for (let i = 0; i < data.length; i += 4) {
+        const colour = ((data[i] ?? 0) << 16) | ((data[i + 1] ?? 0) << 8) | (data[i + 2] ?? 0);
+        seen.set(colour, (seen.get(colour) ?? 0) + 1);
+      }
+      const [colour] = [...seen].sort((a, b) => b[1] - a[1])[0] ?? [0];
+      return [colour >> 16, (colour >> 8) & 255, colour & 255];
+    },
+    [...shot],
+  );
+  return Math.max(...most.map((v, i) => Math.abs(v - (paper[i] ?? 0))));
+}
+
+/**
+ * The texts of `area` below 4.5:1 as they are shown: with the opacity of what they are in,
+ * against the backgrounds they are on. `under` is the colour below the area. Without it, a
+ * text with no opaque background inside the area counts too: the map shows through.
+ */
+function unreadable(area: Locator, under: number[] | null = null): Promise<string[]> {
+  return area.evaluate((box, base) => {
+    const ctx = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('no 2D context');
+    const rgba = (colour: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = colour;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r = 0, g = 0, b = 0, a = 0] = ctx.getImageData(0, 0, 1, 1).data;
+      return { rgb: [r, g, b], alpha: a / 255 };
+    };
+    type Layer = ReturnType<typeof rgba>;
+    const over = (top: Layer, below: Layer): Layer => {
+      const alpha = top.alpha + below.alpha * (1 - top.alpha);
+      const mix = (v: number, i: number) =>
+        (v * top.alpha + (below.rgb[i] ?? 0) * below.alpha * (1 - top.alpha)) / (alpha || 1);
+      return { rgb: top.rgb.map(mix), alpha };
+    };
+    const luminance = (colour: number[]) => {
+      const [r = 0, g = 0, b = 0] = colour.map((v) => {
+        const c = v / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const out: string[] = [];
+    let texts = 0;
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const text = walker.currentNode.textContent?.trim();
+      const parent = walker.currentNode.parentElement;
+      if (!text || !parent?.checkVisibility()) continue;
+      texts += 1;
+      const own = getComputedStyle(parent);
+      const svg = parent instanceof SVGElement;
+      // The text and what is behind it, each through the layers from the text to the area.
+      let ink = rgba(svg ? own.fill : own.color);
+      if (svg) ink.alpha *= Number(own.fillOpacity);
+      let back = { rgb: [0, 0, 0], alpha: 0 };
+      for (let el: Element | null = parent; el; el = el === box ? null : el.parentElement) {
+        const style = getComputedStyle(el);
+        const layer = rgba(style.backgroundColor);
+        [ink, back] = [over(ink, layer), over(back, layer)];
+        ink.alpha *= Number(style.opacity);
+        back.alpha *= Number(style.opacity);
+      }
+      if (base)
+        [ink, back] = [ink, back].map((l) => over(l, { rgb: base, alpha: 1 })) as [Layer, Layer];
+      if (back.alpha < 1) {
+        out.push(`${text}: nothing behind it`);
+        continue;
+      }
+      const [hi = 0, lo = 0] = [ink, back].map((l) => luminance(l.rgb)).sort((a, b) => b - a);
+      const ratio = (hi + 0.05) / (lo + 0.05);
+      if (ratio < 4.5) out.push(`${text}: ${ratio.toFixed(2)}`);
+    }
+    return texts ? out : ['no text'];
+  }, under);
+}
+
 async function findCode(page: Page, text: string) {
   const form = page.getByRole('search', { name: 'Find code' });
   await form.getByRole('searchbox').fill(text);
@@ -433,6 +527,163 @@ test.describe('exploring a repository on the Atlas', () => {
     });
   });
 
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('swipes pan the full screen map and scroll past the inline map to files and notes', async ({
+      page,
+    }) => {
+      const root = bareRoot('swipe', (at) => {
+        const commit = addRepository(at);
+        write(
+          at,
+          'team/platform/pricing.md',
+          `- [rule] Ten items earn the bulk price #stated (unsourced - pricing desk) code://${TIDEPOOL}/${KNOWN.path}#${KNOWN.symbol}@${commit} (2026-12-01)`,
+        );
+      });
+      await serving(root, [ALICE], async (alice) => {
+        await open(page, alice, place({ repo: TIDEPOOL }));
+        const map = page.getByRole('region', { name: 'Code map' });
+        const drawing = map.locator('svg > g').first();
+        const touch = await page.context().newCDPSession(page);
+        // Start on the map background. Keep swiping at that point in the panel
+        // even as the map scrolls away, without Playwright scrolling to a target.
+        const swipe = async (y: number) => {
+          for (let i = 0; i <= 6; i++) {
+            await touch.send('Input.dispatchTouchEvent', {
+              type: i === 0 ? 'touchStart' : 'touchMove',
+              touchPoints: [{ x: 30, y: y - 30 * i }],
+            });
+          }
+          // Lift after a pause so the panel does not coast past the files.
+          await page.waitForTimeout(150);
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        };
+        await map.getByRole('button', { name: 'Full screen' }).tap();
+        const exit = map.getByRole('button', { name: 'Exit full screen' });
+        await expect(exit).toBeInViewport();
+        const full = await drawing.getAttribute('transform');
+        await swipe(400);
+        await expect(drawing).not.toHaveAttribute('transform', String(full));
+        // Escape can remove the full screen SVG before the drag ends.
+        await page.mouse.move(30, 400);
+        await page.mouse.down();
+        await page.mouse.move(30, 350);
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        await expect(exit).toBeHidden();
+
+        const file = level(page, `In ${TIDEPOOL}`).getByRole('button', { name: /^README\.md/ });
+        const note = linked(page).getByRole('link', { name: 'pricing' });
+        await expect(note).toBeVisible();
+        await expect(file).not.toBeInViewport();
+        const inline = await drawing.getAttribute('transform');
+        const y = await map.evaluate((el) => el.getBoundingClientRect().top + 235);
+        await page.mouse.move(30, y);
+        await expect(drawing).toHaveAttribute('transform', String(inline));
+        await page.mouse.down();
+        await page.mouse.move(30, y - 60);
+        await page.mouse.up();
+        await expect(drawing).not.toHaveAttribute('transform', String(inline));
+        await map.getByRole('button', { name: 'Fit' }).tap();
+        await expect(drawing).toHaveAttribute('transform', String(inline));
+
+        for (let i = 0; i < 4; i++) await swipe(y);
+        await expect(file).toBeInViewport();
+        await expect(drawing).toHaveAttribute('transform', String(inline));
+        for (let i = 0; i < 4; i++) await swipe(y);
+        await expect(note).toBeInViewport();
+
+        await map.getByRole('button', { name: /^Explore src,/ }).tap();
+        await expect(level(page, 'In src')).toBeVisible();
+      });
+    });
+  });
+
+  test('the code map fills its panel and keeps its height, with the files below it', async ({
+    page,
+  }) => {
+    const root = bareRoot('map-height', (at) => {
+      addRepository(at);
+      // A mention adds a button to the bar over the map, which then wraps in less room.
+      write(at, 'team/platform/shop.md', '- [fact] The shop is called tidepool #stated');
+    });
+    await serving(root, [ALICE], async (alice) => {
+      const map = page.getByRole('region', { name: 'Code map' });
+      const field = map.getByLabel('Repository, folders, files and linked notes');
+      // Every height the map has in a second, as laid out: it is drawn smaller while it
+      // arrives. And how far it is from filling the panel, or from its least height.
+      const watched = () =>
+        field.evaluate(async (svg) => {
+          const height = () => svg.parentElement?.offsetHeight ?? 0;
+          const seen = new Set<number>();
+          const start = performance.now();
+          while (performance.now() - start < 1000) {
+            seen.add(height());
+            await new Promise(requestAnimationFrame);
+          }
+          const bars = [
+            ...(svg.closest('section')?.querySelectorAll<HTMLElement>('.ink-bar') ?? []),
+          ]
+            .map((bar) => bar.offsetHeight)
+            .reduce((sum, bar) => sum + bar, 0);
+          const panel = svg.closest('[data-code-panel]')?.clientHeight ?? window.innerHeight;
+          return { heights: [...seen], off: height() + bars - Math.max(panel, 340 + bars) };
+        });
+      const settles = async (what: string) => {
+        await expect(async () => {
+          const { heights, off } = await watched();
+          expect(heights, what).toHaveLength(1);
+          expect(Math.abs(off), what).toBeLessThanOrEqual(2);
+        }).toPass({ timeout: 8000 });
+        await expect(field.getByText('tidepool', { exact: true }), what).toBeInViewport();
+      };
+      for (const [width, height] of [
+        [1101, 800],
+        [1280, 720],
+        [1366, 768],
+        [1440, 900],
+        [1920, 960],
+      ] as const) {
+        const size = `${String(width)}×${String(height)}`;
+        await page.setViewportSize({ width, height });
+        await open(page, alice, place({ repo: TIDEPOOL }));
+        await expect(map.getByRole('button', { name: '1 mentions' })).toBeVisible();
+        await settles(size);
+        await map.getByRole('button', { name: 'File list' }).click();
+        await expect(
+          level(page, `In ${TIDEPOOL}`).getByRole('button', { name: 'src' }),
+        ).toBeInViewport();
+      }
+
+      // The window changes while the map is open, and so does the room beside it. At this
+      // size the bars wrap beside the details, and the map is higher than its least height.
+      const resized = async (height: number) => {
+        const before = await field.evaluate((svg) => svg.parentElement?.offsetHeight);
+        await page.setViewportSize({ width: 1280, height });
+        await expect
+          .poll(() => field.evaluate((svg) => svg.parentElement?.offsetHeight))
+          .not.toBe(before);
+      };
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await open(page, alice, place({ repo: TIDEPOOL }));
+      await expect(map.getByRole('button', { name: '1 mentions' })).toBeVisible();
+      await settles('1280×900');
+      await map.getByRole('button', { name: 'Expand map' }).click();
+      await settles('expanded');
+      await map.getByRole('button', { name: 'Notes' }).click();
+      await settles('beside the details again');
+      await resized(720);
+      await settles('made lower');
+      await resized(900);
+      await settles('made higher');
+      await map.getByRole('button', { name: 'Full screen' }).click();
+      await settles('full screen');
+      await resized(720);
+      await settles('full screen, made lower');
+    });
+  });
+
   test('beside a full vault that never mentions it, a symbol is found without its notes', async ({
     page,
   }) => {
@@ -614,6 +865,89 @@ test.describe('exploring a repository on the Atlas', () => {
       await expect(hits.getByTitle(LEDGER).first()).toHaveText('ledger');
       await expect(hits.getByTitle(OLD).first()).toHaveText('archive/my-project');
       await expect(page.locator('body')).not.toContainText('home/ada');
+    });
+  });
+
+  test('the map, its key, a subgraph and the code map follow the theme (issue 705)', async ({
+    page,
+  }) => {
+    const root = bareRoot('theme', (at) => {
+      const commit = addRepository(at);
+      for (const vault of ['person/alice', 'team/platform']) {
+        write(
+          at,
+          `${vault}/pricing.md`,
+          `- [fact] Orders over ten items get a discount #stated (unsourced - a call) code://${TIDEPOOL}/${KNOWN.path}#${KNOWN.symbol}@${commit} (2026-12-01)`,
+        );
+      }
+    });
+    await serving(root, [ALICE], async (alice) => {
+      // The colours at rest: the subgraph and the code map fade in otherwise.
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      for (const [width, height] of [
+        [1440, 900],
+        [390, 844],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        for (const theme of ['light', 'dark'] as const) {
+          const where = (what: string) => `${what}, ${theme}, ${String(width)} pixels wide`;
+          const expectPaper = async (area: Locator, what: string) => {
+            // The subgraph lies over the map, and the two together may round to a neighbour.
+            const off = await offPaper(area, PAPER[theme]);
+            expect.soft(off, `the paper of ${where(what)}`).toBeLessThanOrEqual(2);
+          };
+          // The theme changes while the map is open: the canvas has to paint itself again.
+          const other = theme === 'dark' ? 'light' : 'dark';
+          // Read from the canvas: a screenshot would show what is behind an unpainted one.
+          const corner = () =>
+            page.getByTestId('atlas-canvas').evaluate((el) => {
+              const pixel = (el as HTMLCanvasElement).getContext('2d')?.getImageData(0, 0, 1, 1);
+              return [...(pixel?.data ?? [])];
+            });
+          await page.emulateMedia({ colorScheme: other });
+          await open(page, alice);
+          await expect.poll(corner).toEqual([...PAPER[other], 255]);
+          await page.emulateMedia({ colorScheme: theme });
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          await expect.poll(corner, where('the map')).toEqual([...PAPER[theme], 255]);
+          await expectPaper(page.getByTestId('atlas-canvas'), 'the map');
+          const key = page.getByRole('button', { name: 'Key', exact: true });
+          await key.click();
+          await expect(page.getByText('Note with observations')).toBeVisible();
+          const controls = key.locator('..');
+          expect.soft(await unreadable(controls), where('the controls and the key')).toEqual([]);
+          await expectAccessible(page, where('the open key'));
+
+          // On a phone the note's panel covers its subgraph.
+          if (width > 1100) {
+            await open(page, alice, place({ vault: 'person/alice', note: 'pricing.md' }));
+            await page.getByRole('button', { name: 'Subgraph', exact: true }).click();
+            const subgraph = page.getByRole('region', { name: 'Selected note connections' });
+            await expect(subgraph.getByRole('button', { name: 'Links 1' })).toBeVisible();
+            await expect(subgraph).toHaveCSS('--fade', '1');
+            // A sheet of the paper, which lets a little of the map through.
+            const sheet = () =>
+              subgraph.evaluate((el) =>
+                (getComputedStyle(el).backgroundColor.match(/[\d.]+/g) ?? []).map((v) =>
+                  Math.round(Number(v) * 255),
+                ),
+              );
+            await expect.poll(sheet).toEqual([...PAPER[theme], Math.round(0.79 * 255)]);
+            expect
+              .soft(await unreadable(subgraph, PAPER[theme]), where('the subgraph'))
+              .toEqual([]);
+            await expectPaper(subgraph, 'the subgraph');
+          }
+
+          await open(page, alice, place({ repo: TIDEPOOL }));
+          const map = page.getByRole('region', { name: 'Code map' });
+          await expect(map.getByRole('button', { name: /^Explore src,/ })).toBeVisible();
+          // At rest: under the pointer the map dims, on purpose, what is not linked.
+          expect.soft(await unreadable(map), where('the code map')).toEqual([]);
+          await expectAccessible(page, where('the code map'));
+          await expectPaper(map, 'the code map');
+        }
+      }
     });
   });
 
