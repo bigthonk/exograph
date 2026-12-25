@@ -1245,7 +1245,7 @@ function LiveAtlas({
   const hasCode = counted !== undefined && counted.repositories > 0;
   const [begun, setBegun] = useState(false);
   // Whether this memory is new is being asked, or could not be.
-  const asking = firstRun.loading || (firstRun.check && firstRun.error !== undefined);
+  const asking = !firstRun.settled;
   // Not behind the welcome page, or they would show for a moment whenever that gives way.
   const starts = readyEmpty && asOf === null && !overview.cut && !asking && noteless;
   if (!begun && starts && !firstRun.show) setBegun(true);
@@ -1343,12 +1343,13 @@ function LiveAtlas({
   const failure = notReady || code !== null ? null : unread;
   // The steps, and the way back from a past date, are for a memory without a note or a
   // source. Any other keeps its box on a past date too, with its sources and repositories.
+  // A first write that was seen is told of, also when the count has it before the map does.
   const notNew =
     empty &&
     filterCount === 0 &&
     unread === null &&
     readable.length > 0 &&
-    (asOf === null ? !begun : !noteless);
+    (asOf === null ? !begun && firstWrite === null : !noteless);
   const onboarding =
     failure !== null || (overview !== null && unread === null && !asking && !notNew);
   // With code to explore, the map keeps a place of its own beside the panel, once there is one.

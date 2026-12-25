@@ -270,6 +270,53 @@ describe('a memory with nothing in it', () => {
     expect([...kinds]).toEqual([undefined]);
   });
 
+  it('shows no step after a count that failed, when the map comes back cut', async () => {
+    let cut = false;
+    const { client } = open('/atlas?as_of=2026-01-01', () =>
+      Promise.resolve(cut ? { ...EMPTY, cut } : EMPTY),
+    );
+    await screen.findByRole('heading', { name: 'No notes on the map at this date' });
+    // The list of repositories has its count; the one for the welcome page is refused.
+    const call = client.call.bind(client);
+    client.call = (tool: string, args: object, ...rest: [never]) =>
+      tool === 'status' && !('verbosity' in args)
+        ? Promise.reject(new ApiError(500, 'internal', 'The count failed.'))
+        : call(tool as never, args as never, ...rest);
+    await userEvent.click(
+      within(panel() as HTMLElement).getByRole('button', { name: 'Back to now' }),
+    );
+    await screen.findByText(/The count failed/);
+    expect(panel()).toBeNull();
+    cut = true;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await screen.findByRole('heading', { name: 'No notes on the map yet.' }, { timeout: 5000 });
+    expect(panel()).toBeNull();
+  }, 15_000);
+
+  it('calls a first note no source when the count has it before the map does', async () => {
+    let notes = 0;
+    let cut = false;
+    const { client } = open('/', () => Promise.resolve(cut ? { ...EMPTY, cut } : EMPTY));
+    const counted = counting(client, () => notes);
+    await screen.findByRole('button', { name: 'Open Atlas' });
+    // The welcome page gives way by itself, and the note is written then.
+    cut = true;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await screen.findByRole('heading', { name: 'No notes on the map yet.' }, { timeout: 5000 });
+    notes = 1;
+    act(() => {
+      publishLiveEvent(WRITTEN);
+      publishMemoryChange('write');
+    });
+    await counted(1);
+    expect(await screen.findByRole('heading', { name: 'Saved in person/alice' })).toBeVisible();
+    expect(screen.queryByText(/ready to search/)).toBeNull();
+  }, 15_000);
+
   it('stays where the person went before the first note was counted', async () => {
     const memory = new LocalMemory();
     const { client, router } = open('/atlas?live=1', memory.graph);
