@@ -1,8 +1,12 @@
 # Repeat the rehearsal
 
-Use a clean checkout on Linux x86-64 with Git, curl, Python 3.11+, Node 24,
+Use a clean, full checkout on Linux x86-64 with Git, curl, Python 3.11+, Node 24,
 npm and GitHub CLI signed in for Actions artifacts. Work from the repository
 root. Keep the staging directory, browser logs and sign-in links private.
+
+To reproduce this record, use commit `f22fcd27f7d5056bce26eb0f2918a9c64462d512`.
+It has the rehearsal tests and the same site, handoff fixture and release
+records as the Pages revision below. That earlier revision alone lacks the tests.
 
 ## Stage fresh downloads
 
@@ -32,10 +36,8 @@ gh run download 51800171041 -R bigthonk/exograph -n exograph-release -D "$REHEAR
 
 ## Check offline
 
-The export below pins the site used for the decision. For a new rehearsal
-use `HEAD` and record its revision. Run the other checks, including Atlas
-capture, on the matching sources. The rehearsal files themselves were added
-after that revision.
+For a new rehearsal, export `HEAD` in the new checkout and record its revision.
+Run the other checks, including Atlas capture, on the same checkout.
 
 ```sh
 here=docs/launch/rehearsal

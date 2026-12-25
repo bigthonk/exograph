@@ -61,6 +61,7 @@ in all. Reduced motion was on throughout. [Repeat the checks](run.md).
 
 | Owner | What remains |
 | --- | --- |
+| Quickstart maintainer | In a disposable setup, check client registration against the public installer and run the documented source build from a fresh clone. Verify the registered root and the map before recommending those routes. |
 | Release owner | [All four platforms are on hold](../release-review/README.md). Give the rewrite its own version and matching notes, resolve the inconsistent Intel Mac upgrade and repeat the full review on fresh archives. The candidate predates [the first-step fix](https://github.com/bigthonk/exograph/pull/817). After separate publication approval, verify the actual public downloads and tap before claiming availability. On mismatch stop promotion and use the [rollback](../release-review/README.md#rollback). |
 | Site owner and human privacy reviewer | Automated preflight without private words returned 3 twice. Atlas had 10 assets, zero problems and four pending reviews (two screenshots, still and icon). The social card had zero problems and one pending review. Use the [private word list and visual checklist](../../../scripts/launch-privacy/README.md) on the exact bytes. Require exit 0 and owner approval. Confirm the live preview and fallback on a real phone. |
 | Film owner | The [film](../../../demo/atlas-film/exports/README.md) is a separate preview from `197d181dd`. Only its inventory and story were checked here. Verify the original files, captions, posters and transcripts, watch both cuts silently on a phone and complete the private frame review. Keep the static text route available. |
@@ -85,7 +86,9 @@ the [protocol](../../../eval/launch_metrics/PROTOCOL.md). Collection itself need
   interest. Keep unknowns. Use the [weekly rules](../../../eval/launch_metrics/DECISION.md)
   with thresholds agreed before day 1. If a change is needed, pick one and
   name its owner.
-- **Day 30, 30 March 2027.** The owner records continue, change or pause with
-  denominators and missing evidence. The invented report has only eight reuse
-  answers in mature weeks 1–2, too few to call success. Recheck through day 46
-  on 16 April (day 47). No real demand can be inferred from the exercise.
+- **Day 30, 30 March 2027.** The owner records a provisional decision to continue,
+  change or pause, with denominators and missing evidence. The invented day-30
+  report has only eight reuse answers in mature weeks 1–2, too few to call success.
+  Read the last sources on 31 March. Revisit the decision on 1 April (day 32)
+  with the report through day 31, then on 16 April (day 47) through day 46.
+  No real demand can be inferred from the exercise.
