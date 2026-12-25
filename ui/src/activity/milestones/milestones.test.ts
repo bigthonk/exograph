@@ -1,0 +1,402 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  all,
+  HARBOR,
+  handoff,
+  line,
+  link,
+  note,
+  NOW,
+  OPTIONS,
+  pointer,
+  replacedBy,
+  typed,
+  VAULT,
+} from './fixture';
+import { milestonesOf } from './milestones';
+import type { History, Kind, NoteRecord, Options } from './types';
+
+const PRIVATE = 'person/bob';
+
+function history(notes: NoteRecord[], extra: Partial<History> = {}): History {
+  return { scope: { vault: VAULT, folder: null }, notes: all(...notes), ...extra };
+}
+
+function of(kind: Kind, from: History, options: Partial<Options> = {}) {
+  return milestonesOf(from, { ...OPTIONS, ...options }).milestones.find((m) => m.kind === kind);
+}
+
+describe('the example project', () => {
+  it('gives dated records, oldest first, each with its lines and its bounds', () => {
+    const { milestones, limits } = milestonesOf(HARBOR, OPTIONS);
+    expect(milestones.map((m) => [m.id, m.day])).toEqual([
+      ['conflict', '2025-02-12'],
+      ['years:3', '2026-03-06'],
+      ['connection', '2026-06-01'],
+      ['handoff', '2026-06-01'],
+    ]);
+    expect(limits).toEqual([]);
+    for (const m of milestones) {
+      expect(m.evidence.length).toBeGreaterThan(0);
+      expect(m.bounds).toContain('earlier ones may have existed');
+    }
+    // Plain data: what is kept or compared is the same thing.
+    expect(JSON.parse(JSON.stringify(milestones))).toEqual(milestones);
+  });
+
+  it('says "on record", and never first ever', () => {
+    const words = JSON.stringify(milestonesOf(HARBOR, { ...OPTIONS, sizes: [1] }));
+    expect(words).toContain('First verified handoff on record');
+    expect(words).not.toMatch(/first[- ]ever|very first|never before|streak|score|rank/i);
+  });
+
+  it('does not depend on the order or the number of times a record came', () => {
+    const { notes, links, handoffs } = HARBOR;
+    const twice = <T>(records: readonly T[]) => all(...[...records, ...records].reverse());
+    const again: History = {
+      ...HARBOR,
+      notes: twice(notes.records.map((n) => ({ ...n, lines: [...n.lines, ...n.lines].reverse() }))),
+      links: twice(links?.records ?? []),
+      handoffs: twice(handoffs?.records ?? []),
+    };
+    const options = { ...OPTIONS, sizes: [1, 2, 3, 4, 5, 6] };
+    expect(milestonesOf(again, options)).toEqual(milestonesOf(HARBOR, options));
+    expect(of('size', again, options)?.level).toBe(3);
+  });
+});
+
+describe('first verified handoff', () => {
+  const receiver = note('b.md', [line('b', '2026-06-01', { by: 'juno' })]);
+  const notes = [note('a.md', [line('a', '2026-05-01', { by: 'scout' })]), receiver];
+  const one = (extra = {}, at = '2026-06-01T10:00:00Z') =>
+    of(
+      'handoff',
+      history(notes, { handoffs: all(handoff(['a.md', 'a'], ['b.md', 'b'], at, extra)) }),
+    );
+
+  it('takes a citation and a later act, and not a read', () => {
+    expect(one()?.explanation).toBe(
+      'scout wrote a line, and juno cited it in a line of their own.',
+    );
+    expect(one({ evidence: 'action' })?.day).toBe('2026-06-01');
+    expect(one({ evidence: 'read' })).toBeUndefined();
+  });
+
+  it('leaves out self-use, the future, and a use before the line was written', () => {
+    expect(one({ from: 'agent:juno' })).toBeUndefined();
+    expect(one({}, '2026-12-25T09:00:01Z')).toBeUndefined();
+    expect(one({}, '2026-04-29T23:59:59Z')).toBeUndefined();
+    expect(one({}, 'yesterday')).toBeUndefined();
+    const same = notes.map((n) => ({
+      ...n,
+      lines: n.lines.map((l) => ({ ...l, author: { ...l.author, actor: 'agent:juno' } })),
+    }));
+    const record = handoff(['a.md', 'a'], ['b.md', 'b'], '2026-06-01T10:00:00Z');
+    expect(of('handoff', history(same, { handoffs: all(record) }))).toBeUndefined();
+  });
+
+  it('takes the earliest of several, by the instant and not by its text', () => {
+    const at = (when: string) => handoff(['a.md', 'a'], ['b.md', 'b'], when);
+    // 1 June 01:00 in Tokyo is 31 May in UTC.
+    const several = all(at('2026-06-01T00:30:00Z'), at('2026-06-01T01:00:00+09:00'));
+    expect(of('handoff', history(notes, { handoffs: several }))?.day).toBe('2026-05-31');
+  });
+
+  it('needs both lines to be readable now, and says nothing of one that is not', () => {
+    const theirs = [note('a.md', [line('a', '2026-05-01', { by: 'scout' })], PRIVATE), receiver];
+    const record = handoff(['a.md', 'a'], ['b.md', 'b'], '2026-06-01T10:00:00Z', {
+      source: { vault: PRIVATE, note: 'a.md', line: 'a' },
+    });
+    const from = history(theirs, { handoffs: all(record) });
+    expect(of('handoff', from, { readable: [VAULT, PRIVATE] })?.day).toBe('2026-06-01');
+    const report = milestonesOf(from, OPTIONS);
+    expect(report.milestones).toEqual([]);
+    expect(JSON.stringify(report)).not.toContain(PRIVATE);
+  });
+});
+
+describe('first connection across distant periods', () => {
+  const two = (far: string, near: string) => [
+    note('old.md', [line('o', far)]),
+    note('new.md', [line('n', near)]),
+  ];
+  const linked = (notes: NoteRecord[], to: [string, string?] = ['old.md', 'o']) =>
+    of('connection', history(notes, { links: all(link(['new.md', 'n'], to)) }));
+
+  it('needs 180 days between the two writes', () => {
+    expect(linked(two('2026-01-01', '2026-06-30'))?.day).toBe('2026-06-30');
+    expect(linked(two('2026-01-01', '2026-06-29'))).toBeUndefined();
+  });
+
+  it('is not made by an import: old subjects written down today are not old lines', () => {
+    const near = note('new.md', [line('n', '2026-12-20')]);
+    const imported = [
+      note('old.md', [
+        line('o', '2026-12-20', { date: '2019-03-01', valid: { from: '2019-03-01' } }),
+      ]),
+      near,
+    ];
+    expect(linked(imported)).toBeUndefined();
+    // The same archive copied in as files, with its old stamps typed on it.
+    const copied = [note('old.md', [typed(line('o', '2019-03-01'))]), near];
+    expect(linked(copied)).toBeUndefined();
+    const report = milestonesOf(
+      history(copied, { links: all(link(['new.md', 'n'], ['old.md', 'o'])) }),
+      OPTIONS,
+    );
+    expect(report.limits.join(' ')).toMatch(/1 line has no server record.*Some links/);
+  });
+
+  it('dates a link to a whole note by the last line written there before it', () => {
+    const near = note('new.md', [line('n', '2026-12-01')]);
+    expect(linked(two('2026-01-01', '2026-12-01'), ['old.md'])?.evidence[1]?.line).toBe('o');
+    const busy = [note('old.md', [line('o', '2026-01-01'), line('p', '2026-11-01')]), near];
+    expect(linked(busy, ['old.md'])).toBeUndefined();
+    const since = [note('old.md', [line('o', '2026-01-01'), line('p', '2026-12-10')]), near];
+    expect(linked(since, ['old.md'])?.day).toBe('2026-12-01');
+  });
+
+  it('is between two notes, and needs the far one to be readable', () => {
+    const own = [note('new.md', [line('o', '2026-01-01'), line('n', '2026-12-01')])];
+    expect(linked(own, ['new.md', 'o'])).toBeUndefined();
+    const theirs = [
+      note('old.md', [line('o', '2026-01-01')], PRIVATE),
+      note('new.md', [line('n', '2026-12-01')]),
+    ];
+    const from = history(theirs, {
+      links: all(link(['new.md', 'n'], ['old.md', 'o'], PRIVATE)),
+    });
+    expect(of('connection', from, { readable: [VAULT, PRIVATE] })).toBeDefined();
+    expect(milestonesOf(from, OPTIONS).milestones).toEqual([]);
+    expect(milestonesOf(from, OPTIONS).limits.join(' ')).not.toContain('Some links');
+  });
+});
+
+describe('first resolved conflict', () => {
+  const claim = (extra = {}) => line('c', '2026-01-05', extra);
+  const objection = (extra = {}) =>
+    line('x', '2026-02-05', {
+      category: 'contradiction',
+      pointers: [pointer('contradicts', 'n', 'c')],
+      ...extra,
+    });
+  const end = (extra = {}) => line('s', '2026-03-05', { category: 'supersedes', ...extra });
+  const by = (id: string) => replacedBy('n.md', id);
+  const conflict = (...lines: ReturnType<typeof line>[]) =>
+    of('conflict', history([note('n.md', lines)]));
+
+  it('is settled by one stated line that replaced both sides', () => {
+    expect(conflict(claim(by('s')), objection(by('s')), end())).toMatchObject({
+      day: '2026-03-05',
+      evidence: [{ line: 'c' }, { line: 'x' }, { line: 's' }],
+    });
+  });
+
+  it('stays open while only one side was replaced, or only by a guess or a later change', () => {
+    expect(conflict(claim(), objection(by('s')), end())).toBeUndefined();
+    expect(conflict(claim(by('s')), objection(), end())).toBeUndefined();
+    const guess = end({ provenance: 'inferred' });
+    expect(conflict(claim(by('s')), objection(by('s')), guess)).toBeUndefined();
+    const planned = end({ valid: { from: '2027-02-01' } });
+    expect(conflict(claim(by('s')), objection(by('s')), planned)).toBeUndefined();
+  });
+
+  it('follows one correction to the next, and ends on the day the last one took effect', () => {
+    const step = line('m', '2026-02-20', by('s'));
+    const settled = conflict(
+      claim(by('m')),
+      objection(by('s')),
+      step,
+      end({ valid: { from: '2026-04-01' } }),
+    );
+    expect(settled?.day).toBe('2026-04-01');
+    // Two lines that replace each other end the search, not the page.
+    const loop = [line('m', '2026-02-20', by('q')), line('q', '2026-02-21', by('m'))];
+    expect(conflict(claim(by('m')), objection(), ...loop)).toBeUndefined();
+  });
+
+  it('takes the earlier of two ways to the same line, whichever is found first', () => {
+    const [slow, fast] = [
+      line('m', '2026-03-01', { ...by('s'), valid: { from: '2026-10-01' } }),
+      line('q', '2026-03-02', by('s')),
+    ];
+    const both = { superseded_by: [...by('m').superseded_by, ...by('q').superseded_by] };
+    const back = { superseded_by: [...both.superseded_by].reverse() };
+    for (const ways of [both, back]) {
+      expect(conflict(claim(ways), objection(by('s')), slow, fast, end())?.day).toBe('2026-03-05');
+    }
+  });
+
+  it('claims nothing when the name of the objection’s line fits two notes', () => {
+    const lines = [objection(by('s')), end()];
+    const twin = (folder: string) => note(`${folder}/n.md`, [claim(by('s'))]);
+    const here = note('n.md', lines);
+    const one = history([here, twin('a')]);
+    expect(of('conflict', one)?.evidence[0]?.note).toBe('a/n.md');
+    expect(of('conflict', history([here, twin('a'), twin('b')]))).toBeUndefined();
+  });
+
+  it('names no day when no server record does', () => {
+    const lines = [claim(by('s')), objection(by('s')), typed(end())];
+    expect(conflict(...lines)).toBeUndefined();
+    expect(milestonesOf(history([note('n.md', lines)]), OPTIONS).limits.join(' ')).toContain(
+      '1 settled conflict has no server record',
+    );
+  });
+});
+
+describe('years of history kept', () => {
+  const kept = (...lines: ReturnType<typeof line>[]) => of('years', history([note('n.md', lines)]));
+
+  it('counts whole years from the oldest line the server wrote down', () => {
+    expect(kept(line('a', '2025-12-25'))).toMatchObject({ level: 1, day: '2026-12-25' });
+    expect(kept(line('a', '2025-12-26'))).toBeUndefined();
+    expect(kept(line('a', '2024-02-29'))).toMatchObject({ level: 2, day: '2026-03-01' });
+  });
+
+  it('is not made by an import or by a typed stamp', () => {
+    expect(kept(line('a', '2026-12-01', { date: '2010-01-01' }))).toBeUndefined();
+    expect(kept(typed(line('a', '2010-01-01')))).toBeUndefined();
+    expect(kept(line('a', '2010'))).toBeUndefined();
+  });
+
+  it('takes nothing away for a gap', () => {
+    const gap = kept(line('a', '2021-01-01'), line('b', '2026-12-01'));
+    expect(gap?.level).toBe(5);
+    expect(gap?.explanation).toContain('2 of the 6 calendar years');
+  });
+});
+
+describe('size landmarks', () => {
+  const notes = ['a', 'b', 'c'].map((n, i) =>
+    note(`${n}.md`, [line(`${n}2`, '2026-12-01'), line(n, `2026-0${String(i + 1)}-01`)]),
+  );
+
+  it('are left out unless asked for, and give the day the note that made it came', () => {
+    expect(of('size', history(notes))).toBeUndefined();
+    expect(of('size', history(notes), { sizes: [2, 3, 5] })).toMatchObject({
+      id: 'size:3',
+      day: '2026-03-01',
+    });
+  });
+
+  it('do not count older material brought in, or files with no server record', () => {
+    const brought = [
+      ...notes,
+      note('d.md', [line('d', '2026-12-01', { date: '2026-11-01' })]),
+      note('e.md', [typed(line('e', '2026-12-01'))]),
+    ];
+    expect(of('size', history(brought), { sizes: [3, 4, 5] })?.level).toBe(3);
+    const fresh = note('f.md', [line('f', '2026-12-01', { date: '2026-11-02' })]);
+    expect(of('size', history([...brought, fresh]), { sizes: [3, 4, 5] })?.level).toBe(4);
+  });
+});
+
+describe('what was not read', () => {
+  it('makes a first the earliest found so far', () => {
+    const part = milestonesOf({ ...HARBOR, notes: { ...HARBOR.notes, complete: false } }, OPTIONS);
+    expect(part.milestones.map((m) => m.complete)).toEqual([false, false, false, false]);
+    expect(part.milestones.map((m) => m.title).join()).not.toContain('First');
+    expect(part.milestones[0]?.bounds).toContain('Not everything here was read');
+  });
+
+  it('is told feed by feed, with where a record begins', () => {
+    const { handoffs, links } = HARBOR;
+    const report = milestonesOf(
+      {
+        ...HARBOR,
+        links: { records: links?.records ?? [], complete: false },
+        handoffs: { ...all(...(handoffs?.records ?? [])), since: '2026-04-01' },
+      },
+      OPTIONS,
+    );
+    const partly = { records: handoffs?.records ?? [], complete: false };
+    expect(of('handoff', { ...HARBOR, handoffs: partly })).toMatchObject({
+      title: 'Earliest verified handoff found so far',
+      complete: false,
+    });
+    const by = (kind: Kind) => report.milestones.find((m) => m.kind === kind);
+    expect(by('connection')?.title).toBe('Earliest connection across distant periods found so far');
+    expect(by('handoff')).toMatchObject({ complete: true });
+    expect(by('handoff')?.bounds).toContain('reach back to 2026-04-01 and no further');
+    expect(by('conflict')?.complete).toBe(true);
+  });
+
+  it('is said, and is not taken for nothing', () => {
+    const { scope, notes } = HARBOR;
+    expect(milestonesOf({ scope, notes }, OPTIONS).limits).toEqual([
+      'Handoffs between agents were not looked at.',
+      'Links between notes were not looked at.',
+    ]);
+    const cut = history([note('n.md', [line('a', '2024-01-01', { cut: true })])]);
+    expect(of('years', cut)?.complete).toBe(false);
+  });
+});
+
+describe('time and scope', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('gives the same report in every time zone', () => {
+    const night = { ...OPTIONS, now: new Date('2026-12-31T23:30:00Z'), sizes: [1] };
+    const report = milestonesOf(HARBOR, night);
+    const days = ['Pacific/Kiritimati', 'Pacific/Pago_Pago'].map((zone) => {
+      vi.stubEnv('TZ', zone);
+      expect(milestonesOf(HARBOR, night)).toEqual(report);
+      return night.now.getDate();
+    });
+    // The zones did change under it.
+    expect(days).toEqual([1, 31]);
+  });
+
+  it('keeps the record of a line that is in its note twice, once typed', () => {
+    const written = line('a', '2024-01-01');
+    for (const lines of [
+      [written, typed(written)],
+      [typed(written), written],
+    ]) {
+      expect(of('years', history([note('n.md', lines)]))?.level).toBe(2);
+    }
+  });
+
+  it('gives an older record its place when it is read later, under the same id', () => {
+    const late = note('z.md', [line('z', '2020-01-01')]);
+    const before = of('years', HARBOR);
+    const after = of('years', { ...HARBOR, notes: all(...HARBOR.notes.records, late) });
+    expect([before?.level, after?.level]).toEqual([3, 6]);
+    const early = handoff(
+      ['research/Tides.md', 't1'],
+      ['decisions/Refunds.md', 'r2'],
+      '2026-05-25T00:00:00Z',
+    );
+    const handoffs = all(...(HARBOR.handoffs?.records ?? []), early);
+    expect(of('handoff', { ...HARBOR, handoffs })).toMatchObject({
+      id: 'handoff',
+      day: '2026-05-25',
+    });
+  });
+
+  it('takes a stamp of tomorrow, from a server further east, and none after it', () => {
+    const at = (day: string) =>
+      of('size', history([note('n.md', [line('a', day)])]), { sizes: [1], now: NOW })?.day;
+    expect(at('2026-12-26')).toBe('2026-12-26');
+    expect(at('2026-12-27')).toBeUndefined();
+  });
+
+  it('keeps to a folder, and dates its links from the notes outside', () => {
+    const scope = { vault: VAULT, folder: 'decisions' };
+    const ids = milestonesOf({ ...HARBOR, scope }, OPTIONS).milestones.map((m) => m.id);
+    expect(ids).toEqual(['conflict', 'years:3', 'connection', 'handoff']);
+    const research = { vault: VAULT, folder: 'research' };
+    expect(milestonesOf({ ...HARBOR, scope: research }, OPTIONS).milestones).toEqual([]);
+  });
+
+  it('holds nothing of a vault the viewer no longer reads', () => {
+    expect(milestonesOf(HARBOR, { ...OPTIONS, readable: [] })).toEqual({
+      milestones: [],
+      limits: [],
+    });
+  });
+});

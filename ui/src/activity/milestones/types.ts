@@ -1,0 +1,144 @@
+// What the milestones are worked out from, and what comes out. Everything that goes in was
+// read by the caller with the viewer's own access; nothing here asks the server.
+
+import type { Link, NoteLoc, ObsLine } from '../../api/generated';
+import type { Scope } from '../../briefing/scope';
+
+export type { Scope };
+
+/**
+ * Some records, and how much of the available history they are. `complete` says that all
+ * of it was read: no page, note or answer is missing. `since` is for a record that itself
+ * starts late, such as an event log begun last spring: complete, and silent before then.
+ */
+export interface Feed<T> {
+  records: readonly T[];
+  complete: boolean;
+  /** The first day the records can reach, `YYYY-MM-DD`; absent when nothing bounds them. */
+  since?: string;
+}
+
+/** A note as `read` gives it at `detailed`. The briefing's `LoadedNote` is one. */
+export interface NoteRecord {
+  vault: string;
+  path: string;
+  title: string;
+  lines: readonly ObsLine[];
+  /** The text of its lines by number in the file, when the caller kept it. */
+  text?: ReadonlyMap<number, string>;
+}
+
+/** One observation line, by where it is. */
+export interface LineRef {
+  vault: string;
+  note: string;
+  line: string;
+}
+
+/**
+ * One actor using what another wrote, as the caller's detector found it (#677).
+ * `read`: the source was served to the receiver. `citation`: the receiver's line cites it.
+ * `action`: a later act of the receiver names it as its evidence.
+ */
+export interface Handoff {
+  from: string;
+  to: string;
+  /** When the receiver used it, RFC 3339. */
+  at: string;
+  evidence: 'read' | 'citation' | 'action';
+  source: LineRef;
+  destination: LineRef;
+}
+
+/** What the caller read. A feed left out was not read, and is reported as such. */
+export interface History {
+  /** A vault, or a folder of it. */
+  scope: Scope;
+  /**
+   * The notes of the scope, each once. Notes outside it may be there too: a link's other
+   * end is dated from them, and they count for nothing else.
+   */
+  notes: Feed<NoteRecord>;
+  /** Edges of `links`, kind `relation`. */
+  links?: Feed<Link>;
+  handoffs?: Feed<Handoff>;
+  /** The vaults' source notes (`GET /api/graph`), so a title and a path count once. */
+  sources?: ReadonlyArray<{ vault: string; path: string; title: string }>;
+}
+
+export interface Options {
+  /** The vaults the viewer reads now (`session.vaults.read`). Anything else is dropped. */
+  readable: readonly string[];
+  now: Date;
+  /** Numbers of notes to mark; none unless the viewer asked for them. */
+  sizes?: readonly number[];
+}
+
+export const KINDS = ['handoff', 'connection', 'conflict', 'years', 'size'] as const;
+export type Kind = (typeof KINDS)[number];
+
+/** A line behind a statement, and the part it plays. */
+export interface Evidence extends LineRef {
+  role: string;
+}
+
+/** One dated thing that happened to this memory. Plain data: it can be kept or compared. */
+export interface Milestone {
+  /** `handoff`, `connection`, `conflict`, `years:<n>` or `size:<n>`. Holds no date. */
+  id: string;
+  kind: Kind;
+  /** Years or notes; 0 for a first. */
+  level: number;
+  /** `YYYY-MM-DD`: the day of a stamp, or the UTC day of an instant. */
+  day: string;
+  title: string;
+  explanation: string;
+  /** How far the claim reaches. */
+  bounds: string;
+  /** Whether all of the available history was read. */
+  complete: boolean;
+  evidence: Evidence[];
+}
+
+export interface Report {
+  /** Oldest first. */
+  milestones: Milestone[];
+  /** What could not be told, and why. */
+  limits: string[];
+}
+
+/** Some notes of one vault under one name. */
+export interface Topic {
+  id: string;
+  label: string;
+  vault: string;
+  notes: readonly string[];
+}
+
+/** One measure of a topic: `value` is null when the records cannot tell. */
+export interface Measure {
+  value: number | null;
+  /** The value in words, such as "3 sources". */
+  summary: string;
+  explanation: string;
+  evidence: LineRef[];
+}
+
+/** Three things side by side; they are never added up. */
+export interface TopicDepth {
+  id: string;
+  label: string;
+  breadth: Measure;
+  continuity: Measure;
+  questions: Measure;
+}
+
+export function refOf(loc: Pick<NoteLoc, 'vault' | 'note' | 'line_id'>): LineRef | undefined {
+  return loc.line_id === undefined
+    ? undefined
+    : { vault: loc.vault, note: loc.note, line: loc.line_id };
+}
+
+export function refKey(ref: LineRef): string {
+  return JSON.stringify([ref.vault, ref.note, ref.line]);
+}
