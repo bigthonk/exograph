@@ -87,6 +87,13 @@ async function tabTo(page: Page, panel: Locator, control: Locator) {
     .toBe(true);
   await expect(control).toBeInViewport({ ratio: 0.99 });
   expect(
+    await control.evaluate((el) => {
+      const { left, top, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    }),
+    'the focused control is uncovered at its centre',
+  ).toBe(true);
+  expect(
     await panel.evaluate((el) => {
       const box = el.getBoundingClientRect();
       return (
@@ -251,6 +258,8 @@ async function history(page: Page, alice: UiServer) {
   await expect(pair.getByRole('article', { name: /^After/ })).toContainText(correction);
   await tabTo(page, pair, button(pair, 'Close'));
   await page.keyboard.press('Escape');
+  // Closing Compare changes the route. Focus returns before that render commits.
+  await expect(pair).toHaveCount(0);
   await expect(button(page, 'Compare')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(button(page, 'Timelapse')).toBeFocused();
@@ -262,7 +271,10 @@ async function history(page: Page, alice: UiServer) {
   await tabTo(page, sheet, button(sheet, 'Next day'));
   await page.keyboard.press('Enter');
   await expect(day).not.toHaveText(first);
-  await sheet.getByLabel('Read time by').selectOption({ label: 'When written down' });
+  const axis = sheet.getByLabel('Read time by');
+  await tabTo(page, sheet, axis);
+  await page.keyboard.press('ArrowDown');
+  await expect(axis).toHaveValue('knowledge');
   await button(sheet, 'Show').press('Enter');
   await expect(sheet).toContainText('It does not prove when the vault first held it');
   await expect(sheet.getByRole('region', { name: 'Every day in words' })).toContainText(
@@ -282,6 +294,8 @@ async function discoverAndSave(page: Page, alice: UiServer) {
   const journey = page.locator('[data-discover-journey]');
   await tabTo(page, journey, button(journey, 'Close'));
   await page.keyboard.press('Escape');
+  await expect(journey).toHaveCount(0);
+  await expect(button(part, 'Explore the connection')).toBeFocused();
   await button(part, 'Review a week or a year').press('Enter');
   await expect(part.getByRole('heading', { name: 'Weekly recap' })).toBeVisible();
   await part.getByRole('radio', { name: 'Year' }).press('Space');
@@ -362,8 +376,14 @@ test.describe('graph growth', () => {
     });
     const agent = await StdioAgent.start(world.root, 'agent:alice-assistant', 'person:alice');
     try {
-      const search = async () => {
-        const answer = await agent.call('search', { query: 'platformword', scope: ['notes'] });
+      const queries = [
+        'platformword cache',
+        'platformword queue',
+        'platformword retry',
+        'platformword shard',
+      ] as const;
+      const search = async (query: string) => {
+        const answer = await agent.call('search', { query, scope: ['notes'] });
         expect(answered(answer)).toBe(true);
       };
       const streams: boolean[] = [];
@@ -408,12 +428,12 @@ test.describe('graph growth', () => {
       await expect(sound).toHaveAttribute('aria-pressed', 'false');
       await sound.press('Enter');
       await expect(sound).toHaveAttribute('aria-pressed', 'true');
-      await search();
+      await search(queries[0]);
       await expect.poll(count).toBe(1);
       expect(streams).toEqual([false]);
       await page.evaluate(() => window.dispatchEvent(new Event('cut-stream')));
       await expect(display).toContainText('disconnected, as of');
-      await search();
+      await search(queries[1]);
       // Past LiveStory's eight-second allowance, this step belongs only in
       // the trace. It must not play again as fresh news, even with sound on.
       await page.waitForTimeout(9500);
@@ -423,11 +443,11 @@ test.describe('graph growth', () => {
       expect(streams).toEqual([false, true]);
       await page.waitForTimeout(1000);
       expect(await count()).toBe(1);
-      await search();
+      await search(queries[2]);
       await expect.poll(count).toBe(2);
       await sound.press('Enter');
       await expect(sound).toHaveAttribute('aria-pressed', 'false');
-      await search();
+      await search(queries[3]);
       // Leave the display open beyond the audio batch and the trace latency budget.
       await page.waitForTimeout(1000);
       expect(await count()).toBe(2);
@@ -436,6 +456,7 @@ test.describe('graph growth', () => {
       await page.locator('[data-trace-drawer=collapsed] button').press('Enter');
       const steps = page.getByRole('log', { name: 'Live trace' }).getByRole('listitem');
       await expect(steps.filter({ hasText: 'search' })).toHaveCount(4);
+      for (const query of queries) await expect(steps.filter({ hasText: query })).toHaveCount(1);
       expect(await count()).toBe(2);
     } finally {
       await agent.stop();

@@ -45,7 +45,8 @@ older decision and the source documents are in `seed` in the journey.
 | Atlas → Display and sound | On 1,200 notes, opt into idle motion. Open the display. The idle layer goes away and an explicitly labelled illustration comes first. Show the private graph, turn on Sound and search. Interrupt the stream, search during the outage and reconnect after the step has aged. Search once more, then mute and search again. Expect a disconnected label, a resumed cursor, four searches and only two oscillators. |
 
 The morning run uses a 390 × 844 viewport, reduced motion and keyboard controls.
-Tab to a control in each open panel and check that the panel fits and the control is in view.
+Tab to a control in each open panel and check that the panel fits and the centre
+of the control is uncovered.
 Only the replay keeps the evening's browser state. Activity, history and discovery
 each open in a fresh context on the same root. The test watches for requests outside
 the UI origin and for writes, counts downloads and compares digests of every vault
@@ -90,4 +91,5 @@ in [issue 592](https://github.com/bigthonk/exograph/issues/592) is unchanged.
 - The wider release check at `3835acdd9` found a phone layout issue after
   selecting the first note. The footer covered part of the date slider. See
   [issue 812](https://github.com/bigthonk/exograph/issues/812) for the separate
-  reproduction and the affected main build.
+  reproduction and [PR 811](https://github.com/bigthonk/exograph/pull/811) for
+  the fix.
