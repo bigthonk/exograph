@@ -16,26 +16,8 @@
    "holds": "distribution",
    "targets": "all",
    "owner": "Release owner",
-   "why": "The archives call themselves 0.1.0, which is already public and is another program. The README inside them still says 0.1.0 is the current release.",
-   "next": "Step 1 of [To a release](#to-a-release), then a new candidate."
-  },
-  {
-   "id": "NOTES",
-   "holds": "distribution",
-   "targets": "all",
-   "owner": "Release owner",
-   "why": "The draft notes were written for `57d5d5685`. This build also opens a Briefing page with recaps, a timelapse, an ambient display and optional sounds, which they don't mention. [#809](https://github.com/bigthonk/exograph/issues/809) is open and not among the known limits: a memory started with `--repo` never shows how to save a first note.",
-   "next": "Add the Briefing to the notes, and #809 to their known limits unless it is fixed first. Pin the new candidate in `compare.py` and run it again."
-  },
-  {
-   "id": "UPGRADE",
-   "holds": "distribution",
-   "targets": [
-    "x86_64-apple-darwin"
-   ],
-   "owner": "Release owner",
-   "why": "On macOS Intel, `upgrade` passed in [one run](https://github.com/bigthonk/exograph/actions/runs/51800950148) and failed in [the next](https://github.com/bigthonk/exograph/actions/runs/51808693282), on the same archive. The log was not kept, so the cause is not known. A fault of the program on Intel is not ruled out.",
-   "next": "Run the checks there again. `review.py` now prints the end of a failed log. If it says \"no try was killed before the index was whole\", the drill needs more tries, not the program."
+   "why": "The archives call themselves 0.1.0, which is already public and is another program.",
+   "next": "Step 1 of [To a release](#to-a-release), which [#838](https://github.com/bigthonk/exograph/pull/838) has ready for 0.2.0-rc.1. Then a new candidate."
   },
   {
    "id": "#571",

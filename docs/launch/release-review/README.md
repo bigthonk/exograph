@@ -1,7 +1,8 @@
 # Release decision for the next version
 
-**Hold publication on all four platforms.** All four need a version number of their own and release notes that match the
-build. macOS Intel also failed its upgrade drill once. The other three archives passed all nine checks.
+**Hold publication on all four platforms.** All four need a version number of their own. macOS Intel also failed its
+upgrade drill once, by a fault that all four archives have. It is fixed on `main`. The other three archives passed all
+nine checks.
 
 The candidate is `v0.1.0-dev.d4fd6344209d`, built from `d4fd6344209d15e647f315f976723db19cc7b81f` on `main` by
 [Release run 51800171041](https://github.com/bigthonk/exograph/actions/runs/51800171041) on 25 December 2026.
@@ -11,30 +12,44 @@ files for people who are signed in, until 25 March 2027.
 <!-- review.py's decide writes this from candidate.json and results/ -->
 | Platform | Checks on this archive | Open holds | Decision |
 | --- | --- | --- | --- |
-| Linux x86-64 `x86_64-unknown-linux-musl` | All 9 passed | VERSION, NOTES | **HOLD** |
-| Linux arm64 `aarch64-unknown-linux-musl` | All 9 passed | VERSION, NOTES | **HOLD** |
-| macOS Apple silicon `aarch64-apple-darwin` | All 9 passed | VERSION, NOTES | **HOLD** |
-| macOS Intel `x86_64-apple-darwin` | Without a pass: upgrade | VERSION, NOTES, UPGRADE | **HOLD** |
+| Linux x86-64 `x86_64-unknown-linux-musl` | All 9 passed | VERSION | **HOLD** |
+| Linux arm64 `aarch64-unknown-linux-musl` | All 9 passed | VERSION | **HOLD** |
+| macOS Apple silicon `aarch64-apple-darwin` | All 9 passed | VERSION | **HOLD** |
+| macOS Intel `x86_64-apple-darwin` | Without a pass: upgrade | VERSION | **HOLD** |
 <!-- end -->
 
 **Any later commit makes this evidence stale**, the version change included. The next candidate
 needs every check again, on its own archives. `main` has already moved on: this build lacks
 [#814](https://github.com/bigthonk/exograph/pull/814) ("Copy prompt" in sight on small windows), [#815](https://github.com/bigthonk/exograph/pull/815)
-(sound stays silent while missed calls catch up) and [#816](https://github.com/bigthonk/exograph/pull/816) (growth journeys). This replaces the
+(sound stays silent while missed calls catch up), [#816](https://github.com/bigthonk/exograph/pull/816) (growth journeys) and what
+[closed two holds](#closed-since). This replaces the
 [earlier ledger](../candidate/README.md) of `57d5d5685` as the current state.
 
 ## What holds it
 
 | Hold | Why | Owner | Next step |
 | --- | --- | --- | --- |
-| VERSION, release | The archives call themselves 0.1.0, which is already public and is another program. The README inside them still says 0.1.0 is the current release. | Release owner | Step 1 of [To a release](#to-a-release), then a new candidate. |
-| NOTES, release | The draft notes were written for `57d5d5685`. This build also opens a Briefing page with recaps, a timelapse, an ambient display and optional sounds, which they don't mention. [#809](https://github.com/bigthonk/exograph/issues/809) is open and not among the known limits: a memory started with `--repo` never shows how to save a first note. | Release owner | Add the Briefing to the notes, and #809 to their known limits unless it is fixed first. Pin the new candidate in `compare.py` and run it again. |
-| UPGRADE, release, macOS Intel | On macOS Intel, `upgrade` passed in [one run](https://github.com/bigthonk/exograph/actions/runs/51800950148) and failed in [the next](https://github.com/bigthonk/exograph/actions/runs/51808693282), on the same archive. The log was not kept, so the cause is not known. A fault of the program on Intel is not ruled out. | Release owner | Run the checks there again. `review.py` now prints the end of a failed log. If it says "no try was killed before the index was whole", the drill needs more tries, not the program. |
+| VERSION, release | The archives call themselves 0.1.0, which is already public and is another program. | Release owner | Step 1 of [To a release](#to-a-release), which [#838](https://github.com/bigthonk/exograph/pull/838) has ready for 0.2.0-rc.1. Then a new candidate. |
 | [#571](https://github.com/bigthonk/exograph/issues/571), retirement | No matched agent trial of the rewrite and the original has been run. The [423 replayed tool calls](../../../eval/compare/retirement/README.md) gave equal answers, on an earlier build. | Benchmark maintainer | The owner decides on the paid trials. None was started here. |
 | [#350](https://github.com/bigthonk/exograph/issues/350), retirement | UI parity has to pass on the published archive of each platform, and there is none yet. | UI maintainer | After publishing, `npm run parity` on each platform ([guide](../../ui/PARITY.md)). |
 | [#352](https://github.com/bigthonk/exograph/issues/352), retirement | Moving the source changes every build path, and its list of files tied to the original is open. | Release owner | After the release. Then build a new candidate and repeat every check. |
 
 Holds on **retirement** don't hold a release. They keep the original in the repository.
+
+### Closed since
+
+These two held the release when this page was written. This candidate is older than what closed them, so the next
+one has to be built from a later `main`.
+
+- **NOTES**, closed by [#821](https://github.com/bigthonk/exograph/pull/821). The draft notes now cover the Briefing, recaps,
+  timelapse, display and sounds. They were written against `b3ca5fb28`, so ask the new candidate the same
+  questions (step 2). A memory started with `--repo` now shows how to save a first note
+  ([#809](https://github.com/bigthonk/exograph/issues/809), fixed by [#817](https://github.com/bigthonk/exograph/pull/817)).
+- **UPGRADE**, closed by [#824](https://github.com/bigthonk/exograph/pull/824) and [#825](https://github.com/bigthonk/exograph/pull/825).
+  The program was at fault, on every platform. A sync that was killed while it wrote a mirror's refs left a lock
+  file, and that repository was never indexed again ([#822](https://github.com/bigthonk/exograph/issues/822)). #824 fixed that.
+  #825 found it behind the failure on macOS Intel ([#819](https://github.com/bigthonk/exograph/issues/819)), and made the drill
+  itself reliable on slow machines.
 
 ## What was checked
 
@@ -59,7 +74,8 @@ Holds on **retirement** don't hold a release. They keep the original in the repo
 - **The failed upgrade drill:** the same drill failed once in six runs on Linux x86-64 when held to one or
   two cores, because it could not stop the program inside a very short step ("no try was killed before
   the index was whole"). The rest of that drill passed. That may be what happened on macOS Intel, which
-  took 199 seconds against 147 before, but nothing recorded shows it.
+  took 199 seconds against 147 before, but nothing recorded shows it. Later runs, with every log
+  kept, [showed another cause](#closed-since).
 - **CI:** [CI](https://github.com/bigthonk/exograph/actions/runs/51800166853) and [Web](https://github.com/bigthonk/exograph/actions/runs/51800166854) passed at this commit.
 - **#744:** `access` also ran on the earlier candidate `57d5d5685` as a control, and failed there
   because the open session still read and wrote the team's notes.
@@ -87,7 +103,7 @@ Holds on **retirement** don't hold a release. They keep the original in the repo
 | --- | --- | --- |
 | macOS and Linux, on 64-bit Intel, AMD and Arm | Yes on Linux and on macOS 15 with Apple silicon. **Blocked** for macOS Intel. Other versions of macOS were not tried | The nine checks, on each |
 | Notes and settings survive the upgrade, and 0.1.0 can be put back | Yes, but **blocked** for macOS Intel | `upgrade` |
-| `ui` shows a map with search, activity and a review queue | Yes, but the notes are incomplete: Briefing, recaps, a timelapse and an ambient display are missing | `first_atlas`, `compare.py`, `reachable.py` |
+| `ui` shows a map with search, activity and a review queue | Yes. The notes left out the Briefing, recaps, timelapse and ambient display until #821 | `first_atlas`, `compare.py`, `reachable.py` |
 | `demo`, `repo add`, questions in plain words, reported corrections, `sync_error`, Codex's own entry kept | Yes, asked on Linux x86-64 | `compare.py` |
 | Hosting is a preview | Yes. Leaving a team now ends access at once | `access` |
 | The public install command and `brew install` give this version | **Blocked** until it is public | Step 5 below |
@@ -126,11 +142,15 @@ a private temporary folder, because they can hold sign-in links.
 Only the owner runs steps 3 to 5. Nothing here publishes by itself: a tag makes a draft, and a
 person publishes it.
 
-1. In one pull request, raise the version ([Releasing](../../../CONTRIBUTING.md#releasing)) and
-   apply the README patch with the edits that
-   [its guide](../next-release/README.md#before-the-tag) lists. Get CI and Web green on `main`.
+The commands are for the prerelease, `v0.2.0-rc.1`. For 0.2.0, go through all five steps again with
+`v0.2.0` in its place, and with what each step says of 0.2.0.
+
+1. Raise the version in a pull request ([Releasing](../../../CONTRIBUTING.md#releasing)), and get CI and
+   Web green on `main`. Leave the README alone for the prerelease. For 0.2.0, the same pull request applies the
+   README patch, with the edits that [its guide](../next-release/README.md#before-the-tag) lists.
 2. Make the new candidate and take its evidence. Put its name, commit, run and `SHA256SUMS` in
-   this folder, delete `results/`, and run the command above on all four platforms.
+   this folder, delete `results/`, and run the command above on all four platforms. Pin it in
+   [`compare.py`](../next-release/README.md#before-the-tag) too, and compare the answers with the notes.
 
    ```sh
    gh workflow run release.yml -R bigthonk/exograph --ref main
@@ -138,28 +158,29 @@ person publishes it.
 3. When every platform says GO, tag that commit.
 
    ```sh
-   git tag -a v0.2.0 -m "exograph 0.2.0" <commit> && git push origin v0.2.0
+   git tag -a v0.2.0-rc.1 -m "exograph 0.2.0-rc.1" <commit> && git push origin v0.2.0-rc.1
    ```
 
    The tag builds everything again and then makes the draft. **Wait until that Release run has
-   passed.** Then save its files and put the notes in the draft, which stays a draft:
+   passed.** Then save its files and put the notes in the draft, which stays a draft. The notes of 0.2.0 are in
+   `release-notes.md`. Start without a `reviewed/` folder, because the download stops at files that are there:
 
    ```sh
-   gh run list -R bigthonk/exograph --workflow release.yml --branch v0.2.0   # its number
+   gh run list -R bigthonk/exograph --workflow release.yml --branch v0.2.0-rc.1   # its number
    gh run download <number> -R bigthonk/exograph -n exograph-release -D reviewed
-   gh release edit v0.2.0 -R bigthonk/exograph --notes-file docs/launch/next-release/release-notes.md
+   gh release edit v0.2.0-rc.1 -R bigthonk/exograph --notes-file docs/launch/next-release/prerelease-notes.md
    ```
 
-   Repeat step 2's records and checks for the files in `reviewed/`, under the name `v0.2.0`.
-4. Publish the draft by hand on GitHub. That starts
-   [`publish.yml`](../../../.github/workflows/publish.yml), which pushes the Homebrew formula.
-   crates.io stays at 0.1.0 while `publish = false`.
+   Repeat step 2's records and checks for the files in `reviewed/`, under the name `v0.2.0-rc.1`.
+4. Publish the draft by hand on GitHub, and leave it marked as a prerelease. That starts
+   [`publish.yml`](../../../.github/workflows/publish.yml), which leaves the Homebrew tap alone for a
+   prerelease. For 0.2.0, which is a full release, it pushes the formula. crates.io stays at 0.1.0 while `publish = false`.
 5. Check the public files against the `reviewed/` of step 3, from a machine that is not signed in as well. The
    [guide](../next-release/README.md#after-publishing) has the rest, done by hand.
 
    ```sh
-   python3 docs/launch/next-release/post_publish.py v0.2.0 \
-       --revision "$(git rev-parse 'v0.2.0^{commit}')" --sums reviewed/SHA256SUMS
+   python3 docs/launch/next-release/post_publish.py v0.2.0-rc.1 \
+       --revision "$(git rev-parse 'v0.2.0-rc.1^{commit}')" --sums reviewed/SHA256SUMS
    ```
 
 **One platform is not enough to publish.** The installer, the formula and `post_publish.py` all
@@ -169,9 +190,11 @@ expect four archives. Offering fewer needs a change to them first.
 
 - **Before publishing:** leave the draft unpublished and use a new version. Never replace
   files under a tag.
-- **After publishing:** make 0.1.0 the latest release again, then revert the last commit of
-  `bigthonk/homebrew-tap`. `releases/latest`, the README's install command and `brew install`
-  then give 0.1.0.
+- **After publishing the prerelease:** the usual commands still give 0.1.0, and the tap was not
+  touched, so there is nothing to revert. Say in its notes what is wrong, and put the fix in a new version.
+- **After publishing 0.2.0:** make 0.1.0 the latest release again. Then revert the last commit of
+  `bigthonk/homebrew-tap`, if it is the one that brought in 0.2.0. `releases/latest`, the README's
+  install command and `brew install` then give 0.1.0.
 
   ```sh
   gh release edit v0.1.0 -R bigthonk/exograph --latest
