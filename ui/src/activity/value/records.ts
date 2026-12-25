@@ -1,0 +1,313 @@
+// The records of a reading, made ready to count: cut to the vaults the viewer reads,
+// each line once, and each with the span of time it can have been written in. A line of
+// a person's has only a day, in the server's time zone; what a day cannot settle stays
+// undecided instead of being guessed.
+
+import type { CodeLoc, CommitLoc, LinkEnd, NoteLoc, ObsLine } from '../../api/generated';
+import type {
+  Cited,
+  FeedName,
+  NoteRef,
+  PlaceRef,
+  Reason,
+  Role,
+  Snapshot,
+  Span,
+  Unread,
+  ValueInput,
+} from './types';
+
+export type Answer = 'yes' | 'no' | 'unsure';
+
+const SEP = '\u0000';
+
+export function noteKey(place: NoteRef): string {
+  return `${place.vault}${SEP}${place.note}`;
+}
+
+export function placeKey(place: PlaceRef): string {
+  return `${noteKey(place)}${SEP}${place.line_id ?? ''}`;
+}
+
+export function isNote(end: LinkEnd): end is NoteLoc {
+  return 'note' in end;
+}
+
+export function isCode(end: LinkEnd): end is CodeLoc | CommitLoc {
+  return 'commit' in end;
+}
+
+// ---- time ----
+
+/** When something happened: at some moment from `from` to `to`, in milliseconds. */
+export interface Moment {
+  from: number;
+  to: number;
+}
+
+const HOUR = 3_600_000;
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** The time an RFC 3339 text names, or undefined. */
+export function timeOf(text: string): number | undefined {
+  if (!RFC3339.test(text)) return undefined;
+  const t = Date.parse(text);
+  return Number.isNaN(t) ? undefined : t;
+}
+
+/**
+ * The span of a stamp's `YYYY`, `YYYY-MM` or `YYYY-MM-DD`. The server writes its local
+ * day, so the span reaches from the day's start in UTC+14 to its end in UTC-12.
+ */
+export function momentOfDay(text: string | undefined): Moment | undefined {
+  const m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(text ?? '');
+  if (!m) return undefined;
+  const year = Number(m[1]);
+  const month = m[2] === undefined ? undefined : Number(m[2]) - 1;
+  const day = m[3] === undefined ? undefined : Number(m[3]);
+  const start = Date.UTC(year, month ?? 0, day ?? 1);
+  const end =
+    month === undefined
+      ? Date.UTC(year + 1, 0, 1)
+      : day === undefined
+        ? Date.UTC(year, month + 1, 1)
+        : Date.UTC(year, month, day + 1);
+  return { from: start - 14 * HOUR, to: end + 12 * HOUR - 1 };
+}
+
+export function isBefore(a: Moment, b: Moment): Answer {
+  if (a.to < b.from) return 'yes';
+  return a.from >= b.to ? 'no' : 'unsure';
+}
+
+export interface Window {
+  since: number;
+  until: number;
+}
+
+export function isWithin(when: Moment, window: Window): Answer {
+  if (when.to <= window.since || when.from > window.until) return 'no';
+  // A line with no date was still written before it was read.
+  const begun = when.from > window.since || window.since === -Infinity;
+  return begun && when.to <= window.until ? 'yes' : 'unsure';
+}
+
+// ---- coverage ----
+
+/** What a feed can say about the window: nothing, or something with these reservations. */
+export interface Coverage {
+  usable: boolean;
+  reasons: Reason[];
+}
+
+export function coverageOf(
+  name: FeedName,
+  feed: Span<unknown> | Snapshot<unknown> | Unread | undefined,
+  window: Window,
+): Coverage {
+  if (feed === undefined || feed.state === 'unread') {
+    const why = feed?.why ?? 'not-asked';
+    return { usable: false, reasons: [{ kind: 'unread', feed: name, why }] };
+  }
+  const reasons: Reason[] = (feed.gaps ?? []).map((gap) => ({ kind: 'gap', feed: name, gap }));
+  const start = 'since' in feed ? feed.since : undefined;
+  const end = 'until' in feed ? feed.until : feed.at;
+  const from = start === undefined ? -Infinity : timeOf(start);
+  const to = timeOf(end);
+  if (
+    from === undefined ||
+    to === undefined ||
+    from >= window.until ||
+    to <= window.since ||
+    from > to
+  ) {
+    return { usable: false, reasons: [{ kind: 'outside', feed: name }] };
+  }
+  if (start !== undefined && from > window.since) {
+    reasons.push({ kind: 'starts', feed: name, at: start });
+  }
+  if (to < window.until) reasons.push({ kind: 'ends', feed: name, at: end });
+  return { usable: true, reasons };
+}
+
+// ---- lines ----
+
+/** One observation line, once, however often it was read or written again. */
+export interface Line {
+  key: string;
+  place: Required<PlaceRef>;
+  obs: ObsLine;
+  /** The session that wrote it; undefined for a line no recorded write made. */
+  session: string | undefined;
+  when: Moment;
+  /** Activity gives the time of its write; else only the day of its stamp is known. */
+  exact: boolean;
+}
+
+/** `8c41d2e09a7b.3` → `8c41d2e09a7b`. */
+export function sessionOf(writeId: string | undefined): string | undefined {
+  const dot = writeId?.lastIndexOf('.') ?? -1;
+  return dot > 0 ? writeId?.slice(0, dot) : undefined;
+}
+
+function orderInSession(writeId: string | undefined): number {
+  return Number(writeId?.slice(writeId.lastIndexOf('.') + 1));
+}
+
+/** Whether `a` was written before `b`; the writes of one session are numbered. */
+export function precedes(a: Line, b: Line): Answer {
+  if (a.session !== undefined && a.session === b.session) {
+    return orderInSession(a.obs.write_id) < orderInSession(b.obs.write_id) ? 'yes' : 'no';
+  }
+  return isBefore(a.when, b.when);
+}
+
+export interface Lines {
+  get: (place: PlaceRef) => Line | undefined;
+  of: (note: NoteRef) => readonly Line[];
+  all: readonly Line[];
+}
+
+/** The viewer's vaults, as a test. */
+export function reads(input: ValueInput): (vault: string | undefined) => boolean {
+  const vaults = new Set(input.readable);
+  return (vault) => vault !== undefined && vaults.has(vault);
+}
+
+/** The time a reading covers, when it left nothing out. */
+function wholeSpan(feed: Span<unknown>): Window | undefined {
+  const since = timeOf(feed.since);
+  const until = timeOf(feed.until);
+  if (since === undefined || until === undefined || (feed.gaps ?? []).length > 0) return undefined;
+  return { since, until };
+}
+
+export function linesOf(input: ValueInput): Lines {
+  const byKey = new Map<string, Line>();
+  const byNote = new Map<string, Line[]>();
+  if (input.lines.state === 'read') {
+    const can = reads(input);
+    const at = timeOf(input.lines.at) ?? Infinity;
+    const times = new Map<string, number>();
+    if (input.writes.state === 'read') {
+      for (const write of input.writes.records) {
+        const t = timeOf(write.t);
+        if (t !== undefined) times.set(`${write.vault}${SEP}${write.write_id}`, t);
+      }
+    }
+    // Activity lists every agent's write of the time it covers. An agent's line that a
+    // whole reading does not list was written before it.
+    const listed = input.writes.state === 'read' ? wholeSpan(input.writes) : undefined;
+    for (const obs of input.lines.records) {
+      const { vault, note, line_id } = obs.loc;
+      if (line_id === undefined || !can(vault)) continue;
+      const exact = times.get(`${vault}${SEP}${obs.write_id ?? ''}`);
+      // The write log keeps whole seconds.
+      const span =
+        exact === undefined
+          ? (momentOfDay(obs.written) ?? { from: -Infinity, to: Infinity })
+          : { from: exact, to: exact + 999 };
+      // What was read had been written.
+      const agents = obs.author.kind === 'ai' || obs.author.kind === 'mixed';
+      let to = Math.min(span.to, at);
+      if (exact === undefined && agents && obs.write_id !== undefined && listed !== undefined) {
+        if (span.from < listed.since && to <= listed.until) to = Math.min(to, listed.since);
+      }
+      const when = { from: span.from, to: Math.max(span.from, to) };
+      const place = { vault, note, line_id };
+      const line = {
+        key: placeKey(place),
+        place,
+        obs,
+        session: sessionOf(obs.write_id),
+        when,
+        exact: exact !== undefined,
+      };
+      // The same words written again to a note share an id: the first writing stands, by
+      // the latest moment each can have been made.
+      const known = byKey.get(line.key);
+      if (!known || when.to < known.when.to) byKey.set(line.key, line);
+    }
+    for (const line of byKey.values()) {
+      const key = noteKey(line.place);
+      const list = byNote.get(key);
+      if (list) list.push(line);
+      else byNote.set(key, [line]);
+    }
+  }
+  return {
+    get: (place) => byKey.get(placeKey(place)),
+    of: (note) => byNote.get(noteKey(note)) ?? [],
+    all: [...byKey.values()],
+  };
+}
+
+export function citeLine(role: Role, line: Line): Cited {
+  const { write_id, written } = line.obs;
+  const t = line.exact ? new Date(line.when.from).toISOString() : written;
+  return {
+    kind: 'place',
+    role,
+    ...line.place,
+    ...(t === undefined ? {} : { t }),
+    ...(write_id === undefined ? {} : { write_id }),
+  };
+}
+
+// ---- edges out of lines ----
+
+export interface Edges {
+  /** The ends of the relation edges of one name out of a line. */
+  relations: (line: Line) => ReadonlyArray<{ name: string; to: PlaceRef }>;
+  /** The notes the line's writer had been served. */
+  served: (line: Line) => ReadonlySet<string>;
+  /** The code the line is anchored to. */
+  code: (line: Line) => ReadonlyArray<CodeLoc | CommitLoc>;
+  /** Every relation edge of this name whose two ends are lines. */
+  between: (name: string) => ReadonlyArray<{ from: PlaceRef; to: PlaceRef }>;
+}
+
+function placeOf(loc: NoteLoc): PlaceRef {
+  const { vault, note, line_id } = loc;
+  return line_id === undefined ? { vault, note } : { vault, note, line_id };
+}
+
+export function edgesOf(input: ValueInput): Edges {
+  const relations = new Map<string, Map<string, { name: string; to: PlaceRef }>>();
+  const served = new Map<string, Set<string>>();
+  const code = new Map<string, Map<string, CodeLoc | CommitLoc>>();
+  const between = new Map<string, Map<string, { from: PlaceRef; to: PlaceRef }>>();
+  if (input.links.state === 'read') {
+    const can = reads(input);
+    for (const link of input.links.records) {
+      if (!isNote(link.from) || !can(link.from.vault) || link.from.line_id === undefined) continue;
+      const from = placeOf(link.from);
+      const key = placeKey(from);
+      if (isNote(link.to)) {
+        if (!can(link.to.vault)) continue;
+        const to = placeOf(link.to);
+        if (link.kind === 'evidence') {
+          const set = served.get(key) ?? new Set();
+          served.set(key, set.add(noteKey(to)));
+        } else if (link.kind === 'relation' && link.name !== undefined) {
+          const map = relations.get(key) ?? new Map<string, { name: string; to: PlaceRef }>();
+          relations.set(key, map.set(`${link.name}${SEP}${placeKey(to)}`, { name: link.name, to }));
+          if (to.line_id !== undefined) {
+            const pairs =
+              between.get(link.name) ?? new Map<string, { from: PlaceRef; to: PlaceRef }>();
+            between.set(link.name, pairs.set(`${key}${SEP}${placeKey(to)}`, { from, to }));
+          }
+        }
+      } else if (link.kind === 'anchor' && isCode(link.to)) {
+        const map = code.get(key) ?? new Map<string, CodeLoc | CommitLoc>();
+        code.set(key, map.set(JSON.stringify(link.to), link.to));
+      }
+    }
+  }
+  return {
+    relations: (line) => [...(relations.get(line.key)?.values() ?? [])],
+    served: (line) => served.get(line.key) ?? new Set(),
+    code: (line) => [...(code.get(line.key)?.values() ?? [])],
+    between: (name) => [...(between.get(name)?.values() ?? [])],
+  };
+}
