@@ -63,6 +63,8 @@
       <pre><code>exo="$PWD/exograph/rattle/rust/target/release/exograph"</code></pre>
       <p>Keep the checkout in place. The source build can report the same version as the release.
         Check that <code>"$exo" --help</code> lists <code>exograph ui</code>.</p>
+      <p>Before starting Claude, change to a separate empty folder in this shell.
+        The checkout’s README contains the answer.</p>
     </details>
     <p>Confirm the program runs. Stop on any error and see <a href="#help">Help</a>.</p>
     <pre><code>"$exo" --version</code></pre>
@@ -81,7 +83,7 @@
       You’ll play Alice.</p>
     <pre><code>sample=$(mktemp -d) &amp;&amp; echo "$sample"</code></pre>
     <pre><code>"$exo" init --root "${sample:?}" --name alice --client claude-code</code></pre>
-    <p>Look for <strong>Claude Code</strong> and <strong>registered</strong>.
+    <p>The Claude Code row should say <strong>registered (user scope)</strong>.
       Run <code>claude mcp get exograph</code> again and check that <code>--root</code>
       matches the folder printed above. Quit and restart Claude Code with <code>claude</code>.
       Type <code>/mcp</code> to check that Exograph is connected.</p>
@@ -149,11 +151,14 @@
   <section id="help">
     <h2>Help</h2>
     <details>
-      <summary>Command not found</summary>
+      <summary>Command not found or shell closed</summary>
       <p>For the release, run <code>export PATH="$HOME/.local/bin:$PATH"</code> in this
         shell and use the <code>exo</code> assignment in step 1. For the candidate,
         check the build finished and use its full path. If <code>command -v claude</code>
         finds nothing, fix the CLI’s PATH before retrying. Restart after changing client settings.</p>
+      <p>In a new shell, also set <code>sample</code> to the exact folder path you kept
+        in step 2. Check that it still contains your sample’s <code>exograph.toml</code>
+        before continuing.</p>
     </details>
     <details>
       <summary>Missing from /mcp</summary>

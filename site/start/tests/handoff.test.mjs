@@ -33,13 +33,14 @@ if [ "$2" = get ]; then
 fi
 ` + capture, { mode: 0o700 });
   assert.ok(html.includes('"$exo" ui --root "${sample:?}" --as person:alice'));
+  assert.ok(html.includes('"$exo" sync --root "${sample:?}" --no-fetch'));
   const started = performance.now();
   function register(client) {
     assert.ok(html.includes('"$exo" init --root "${sample:?}" --name alice --client ' + client));
     const init = execFileSync(exe, ['init', '--root', root, '--name', 'alice', '--client', client], {
       env: { HOME: home, PATH: home + ':/usr/bin:/bin' }, encoding: 'utf8',
     });
-    assert.match(init, client === 'codex' ? /Codex.*registered/ : /Claude Code.*registered/);
+    assert.match(init, client === 'codex' ? /Codex\s+registered \(/ : /Claude Code\s+registered \(user scope\)/);
     const who = ['--as', 'agent:' + client, '--for', 'person:alice'];
     const scope = client === 'codex' ? [] : ['--scope', 'user'];
     assert.deepEqual(readFileSync(join(home, 'registration'), 'utf8').trim().split('\n'), [
