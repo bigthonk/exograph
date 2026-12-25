@@ -108,10 +108,11 @@ export function indexOf(history: History, { readable, now }: Options): Index {
     if (!isNote(from) || !isNote(to)) continue;
     const near = refOf(from);
     const far = refOf(to);
-    if (!near || !readable.includes(to.vault)) continue;
+    if (!near) continue;
     const key = refKey(near);
     if (name === 'contradicts' && far) objects.set(key, [...(objects.get(key) ?? []), far]);
-    if (name === 'src') cites.set(key, [...(cites.get(key) ?? []), to.note]);
+    if (name === 'src' && readable.includes(to.vault))
+      cites.set(key, [...(cites.get(key) ?? []), to.note]);
   }
   const complete = history.notes.complete && whole;
   const linked = history.links?.complete === true;
@@ -190,7 +191,8 @@ function replacements(index: Index, line: Line): { found: Set<string>; unread: b
     for (const loc of next.record.superseded_by ?? []) {
       const ref = refOf(loc);
       const by = ref && index.lines.get(refKey(ref));
-      if (!by) unread = true;
+      // One out of reach is not mentioned, and not waited for either.
+      if (!by && index.readable.includes(loc.vault)) unread = true;
       if (!by || by.key === line.key || by.record.provenance !== 'stated') continue;
       if (found.has(by.key)) continue;
       if (neverApplied({ ...by.record, raw: by.raw, startOf })) never.add(by.key);
@@ -231,7 +233,7 @@ export function disputes(index: Index): Dispute[] {
     );
     const refs = [...claims.values()];
     const found = refs
-      .filter((ref) => refKey(ref) !== objection.key)
+      .filter((ref) => refKey(ref) !== objection.key && index.readable.includes(ref.vault))
       .map((ref): Dispute => {
         const claim = index.lines.get(refKey(ref));
         if (!claim) return unknown;

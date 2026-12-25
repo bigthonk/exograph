@@ -479,6 +479,21 @@ describe('first resolved conflict', () => {
     expect(of('conflict', from([edge], settled, '2025-02-13'))).toMatchObject({ complete: true });
   });
 
+  it('says nothing of a side or a correction out of reach', () => {
+    const from = (line: ReturnType<typeof objection>, vault: string) =>
+      history([note('n.md', [line, end()])], {
+        links: all({
+          ...link(['n.md', 'x'], ['n.md', 'c'], { name: 'contradicts' }),
+          to: { vault, note: 'n.md', line_id: 'c', checksum: '' },
+        }),
+      });
+    const theirs = { superseded_by: by('s').superseded_by.map((l) => ({ ...l, vault: PRIVATE })) };
+    const quiet = { milestones: [], limits: [NO_HANDOFFS] };
+    expect(milestonesOf(from(objection(by('s')), PRIVATE), OPTIONS)).toEqual(quiet);
+    expect(milestonesOf(from(objection(theirs), VAULT), OPTIONS)).toEqual(quiet);
+    expect(milestonesOf(from(objection(by('s')), VAULT), OPTIONS)).not.toEqual(quiet);
+  });
+
   it('is not taken as whole when a line outside the folder was cut short', () => {
     const scope = { vault: VAULT, folder: 'a' };
     const links = all(link(['a/x.md', 'x'], ['c/n.md', 'c'], { name: 'contradicts' }));

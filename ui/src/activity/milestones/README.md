@@ -70,7 +70,7 @@ those two dates for two things only. A line about something 30 days or more befo
 is taken for material brought in: a link in it connects nothing, and it does not count towards a size.
 A later line that links to it does connect: the material has been here since it was brought in. A
 replacement settles a conflict on the day it takes effect, if that is after it was written, and never
-if it was itself replaced before then.
+if it was itself replaced before then. A conflict belongs to the scope its objection is in.
 
 ## What a topic shows
 
@@ -85,8 +85,9 @@ Three measures side by side, each with its explanation and its lines, and no tot
 ## Once for each viewer and scope
 
 A visit shows at most one card. A milestone counts as shown when its card is on a visible page, and
-does not come back by itself, dismissed or not. The list keeps every one reached, each year and size too, and shows any again. **Stop
-showing milestones** ends the cards for that viewer in every scope.
+does not come back by itself, dismissed or not. The list keeps every one reached,
+each year and size too, and shows any again. **Stop showing milestones** ends the cards for that viewer
+in every scope.
 
 The browser remembers this under `exograph.milestones`: the viewer's identity, the vault and the
 folder's path, the kinds shown with their level, and the two choices. It keeps no note's path, line,
