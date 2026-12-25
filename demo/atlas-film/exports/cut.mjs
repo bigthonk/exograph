@@ -1,6 +1,14 @@
 // Run from a clean checkout after installing the UI dependencies and Chromium.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -8,6 +16,9 @@ import { FRAMINGS, record } from '../record.mjs';
 
 const here = import.meta.dirname;
 const repo = resolve(here, '../../..');
+const folder = join(repo, 'target/atlas-review');
+if (existsSync(folder))
+  throw new Error('Archive the existing target/atlas-review/ before recording.');
 const run = (tool, args) => execFileSync(tool, args, { cwd: repo, encoding: 'utf8' }).trim();
 const commit = run('git', ['rev-parse', 'HEAD']);
 if (run('git', ['status', '--porcelain'])) throw new Error('Record from a clean checkout.');
@@ -35,6 +46,10 @@ const binary = join(target, host, 'debug/exograph');
 
 // Keep the seeded repository available until all four disposable roots are gone.
 const scratch = mkdtempSync(join(tmpdir(), 'kestrel-'));
+const cleanup = () => rmSync(scratch, { recursive: true, force: true });
+process.once('exit', cleanup);
+process.once('SIGINT', () => process.exit(130));
+process.once('SIGTERM', () => process.exit(143));
 try {
   const from = join(scratch, 'sample');
   run('python3', ['demo/atlas-sample/seed.py', '--binary', binary, '--keep', from]);
@@ -53,7 +68,6 @@ try {
   Object.assign(FRAMINGS.landscape, { view: { width: 831, height: 660 }, map: 831, lines: 831 });
   FRAMINGS.vertical.lines = 468;
 
-  const folder = join(repo, 'target/atlas-review');
   mkdirSync(folder, { mode: 0o700 });
   const out = join(folder, 'media');
   const film = await record({ binary, from, out, ffmpeg: 'ffmpeg' });
@@ -70,5 +84,6 @@ try {
   writeFileSync(join(folder, 'film.json'), JSON.stringify({ ...film, ffmpeg }, null, 2) + '\n');
   console.log('Ready for human review in target/atlas-review/.');
 } finally {
-  rmSync(scratch, { recursive: true, force: true });
+  process.removeListener('exit', cleanup);
+  cleanup();
 }

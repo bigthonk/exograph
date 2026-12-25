@@ -2,8 +2,13 @@
 
 **Atlas preview for review only.** The [media manifest](film.json) identifies the
 clean build, browser, encoder, sizes and SHA-256 of the 17 assets in this take.
-Keep the media and review record together under `target/atlas-review/`, outside Git.
 The [founder draft](../../../docs/launch/stories/drafts.md#instagram) stays on hold.
+
+Before cleaning the build or removing the worktree, the owner should archive
+the whole `target/atlas-review/` folder in durable private storage outside
+the checkout. Reviewers should get that exact folder from the owner privately,
+restore it under `target/` and check the hashes below. Keep the review record
+with it. Never post this folder or commit it to Git.
 
 Both cuts run 27 seconds at 30 fps with captions in the picture and no audio.
 Use `atlas-vertical.mp4` upright and `atlas-landscape.mp4` in landscape.
@@ -18,16 +23,18 @@ between Launch week and Release checklist. A line connects it to each note.
 Each MP4 decoded to 810 frames. At simulated phone sizes (390 × 844
 and 844 × 390, fit without cropping), the preview label and captions stayed
 in frame. Look at 12 s for the two linked notes, 14.4 s for the crossed-out
-Thursday, 16 s for Friday and 21 s for the open Rollout call. Use the upright
-cut on phones for larger source text. A check on a real phone
-is pending. Preflight without a private word list returned 3 for 17 assets,
+Thursday, 16 s for Friday and 21 s for the open Rollout call. The focused
+note names and source were readable in both simulations, though small
+in landscape. Prefer the upright cut on phones. A real phone check is
+pending. Preflight without a private word list returned 3 for 17 assets,
 zero problems and 12 pending reviews.
 
 ## Repeat from the repository root
 
 Use Linux, Git, Rust, Python 3, Node 22.18+ and FFmpeg with libx264 on PATH.
-Start from the clean revision in `film.json` for the same inputs. The manifest
-and tests were added after recording. Move any earlier review folder aside.
+Start from the clean revision in `film.json` for the same inputs. This guide,
+the manifest, committed VTT and tests were added after recording.
+Move any earlier review folder aside.
 
 ```sh
 (cd ui && npm ci && npx playwright install chromium-headless-shell)
@@ -65,10 +72,12 @@ python3 scripts/launch-privacy/preflight.py check demo/atlas-film/exports/privac
 
 - [ ] Watch both cuts silently on a phone in their intended orientations. Read
   each caption before it changes. Check the preview and fictional labels,
-  edges and player controls. Compare both transcripts, stills, posters and VTT.
+  note names, source text, edges and player controls. Compare both transcripts,
+  stills, posters and VTT.
 - [ ] At 4 s follow Relay’s link, at 9 s open Launch plan, and at 13–23 s
-  follow Thursday through Friday to Alice’s words in Rollout call. Check
-  that both listings explain Friday and the link remains on return.
+  follow Thursday through Friday to Rollout call. Read Theo’s sentence about
+  the second listing opening on Thursday evening and Alice’s choice of Friday.
+  Check that the link remains on return.
 - [ ] On a large screen follow the full privacy checklist above. Step through
   cuts, resizing and scrolls. Check frames, thumbnails and every still for
   names, tokens, paths, chrome, real activity and reflections. Inspect network
