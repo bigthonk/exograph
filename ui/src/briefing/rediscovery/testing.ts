@@ -139,6 +139,25 @@ const AUTHOR: Author = {
   origin: 'record',
 };
 
+/** What `read` of one line, and `links` out of it, answer for a line made by `lineAt`. */
+export function answersFor(at: LineAt, source: string): (call: Call) => unknown {
+  return ({ route, args }) => {
+    if ((args as ReadArgs).note !== at.note) return undefined;
+    const { loc } = at.record;
+    if (route === 'read') {
+      return {
+        loc: { ...loc, line_id: undefined },
+        text: `${at.raw}\n`,
+        truncated: false,
+        lines: [at.record],
+      };
+    }
+    const to = { ...loc, note: source, lines: undefined, line_id: undefined };
+    const edge = { kind: 'relation', name: 'src', from: loc, to, depth: 1 };
+    return route === 'links' ? { edges: [edge], more: false } : undefined;
+  };
+}
+
 let made = 0;
 
 /**

@@ -22,7 +22,14 @@ async function reveal(
   if (!first) throw new Error('no candidate');
   const verdict = await checkCandidate(api, loaded, first, { day: TODAY, onThisDay: true, rules });
   if (!verdict.ok) throw new Error(verdict.why);
-  const shown = { ...loaded, listed: loaded.listed.filter((note) => listed(note.path)), gaps };
+  const shown = {
+    ...loaded,
+    // The titles of the reading may be old; the words use those the look gave.
+    listed: loaded.listed
+      .filter((note) => listed(note.path))
+      .map((note) => ({ ...note, title: 'An old title' })),
+    gaps,
+  };
   const map = revealMap(shown, verdict.pick, rules);
   if (!map) throw new Error('no map');
   return map;

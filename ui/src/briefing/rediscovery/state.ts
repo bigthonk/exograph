@@ -99,10 +99,48 @@ export function isResting(
   );
 }
 
+/** The vault of a project's key (`scopeKey`); undefined for a key of another form. */
+function vaultOf(project: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(project);
+    const vault: unknown = Array.isArray(parsed) ? parsed[0] : undefined;
+    return typeof vault === 'string' ? vault : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Forgets, for every project, the lines that no longer have to rest on `day`. A snooze
+ * whose line came back on one of the days forgotten goes with it: without that day, the
+ * line would be due once more.
+ */
+export function forgetOld(state: RediscoveryState, day: string): RediscoveryState {
+  const rests = (one: Shown) => Math.abs(daysBetween(one.day, day)) <= REST_DAYS;
+  const all = Object.entries(state.shown);
+  if (all.every(([, list]) => list.length > 0 && list.every(rests))) return state;
+  let next: RediscoveryState = {
+    ...state,
+    shown: Object.fromEntries(
+      all.map(([key, list]) => [key, list.filter(rests)] as const).filter(([, l]) => l.length > 0),
+    ),
+  };
+  for (const [key, list] of all) {
+    const vault = vaultOf(key);
+    const old = list.filter((one) => !rests(one));
+    const cameBack = (s: Snoozed) => old.some((one) => sameRef(one, s) && one.day >= s.until);
+    if (vault === undefined || !choicesOf(next, vault).snoozed.some(cameBack)) continue;
+    next = withChoices(next, vault, (c) => ({
+      ...c,
+      snoozed: c.snoozed.filter((s) => !cameBack(s)),
+    }));
+  }
+  return next;
+}
+
 /**
  * Records the line offered on `day`. The first one stands: a project has one a day,
- * whichever tab got there first. What no longer has to rest is dropped, and so is a snooze
- * whose line came back on an earlier day: without that day, it would be due once more.
+ * whichever tab got there first.
  */
 export function rememberShown(
   state: RediscoveryState,
@@ -112,17 +150,9 @@ export function rememberShown(
 ): RediscoveryState {
   const project = scopeKey(scope);
   if (state.off || shownOn(state, project, day)) return state;
-  const before = state.shown[project] ?? [];
-  const cameBack = (one: Snoozed) =>
-    day >= one.until && dueSince(state, scope.vault, project, day, one) === undefined;
-  const next = choicesOf(state, scope.vault).snoozed.some(cameBack)
-    ? withChoices(state, scope.vault, (c) => ({
-        ...c,
-        snoozed: c.snoozed.filter((one) => !cameBack(one)),
-      }))
-    : state;
-  const resting = before.filter((one) => Math.abs(daysBetween(one.day, day)) <= REST_DAYS);
-  return { ...next, shown: { ...state.shown, [project]: [...resting, { day, ...refOf(ref) }] } };
+  const next = forgetOld(state, day);
+  const resting = next.shown[project] ?? [];
+  return { ...next, shown: { ...next.shown, [project]: [...resting, { day, ...refOf(ref) }] } };
 }
 
 export function dismiss(state: RediscoveryState, vault: string, ref: LineRef): RediscoveryState {
@@ -145,12 +175,32 @@ export function snooze(
   }));
 }
 
-/** Takes back a dismissal or a snooze. */
-export function putBack(state: RediscoveryState, vault: string, ref: LineRef): RediscoveryState {
+/** The snooze a line has, also one that is over: it is why the line came back. */
+export function snoozeOf(
+  state: RediscoveryState,
+  vault: string,
+  ref: LineRef,
+): Snoozed | undefined {
+  return choicesOf(state, vault).snoozed.find((s) => sameRef(s, ref));
+}
+
+/**
+ * Takes back a dismissal or a snooze. `before` is the snooze the line had until then
+ * (`snoozeOf`), which may be the only reason it was offered.
+ */
+export function putBack(
+  state: RediscoveryState,
+  vault: string,
+  ref: LineRef,
+  before?: Snoozed,
+): RediscoveryState {
   return withChoices(state, vault, (c) => ({
     ...c,
     dismissed: without(c.dismissed, ref),
-    snoozed: without(c.snoozed, ref),
+    snoozed: [
+      ...without(c.snoozed, ref),
+      ...(before ? [{ ...refOf(ref), until: before.until }] : []),
+    ],
   }));
 }
 
@@ -170,7 +220,8 @@ export function setExcluded(
 
 /** The snooze of a line that is still running on `day`. */
 export function isSnoozed(state: RediscoveryState, vault: string, day: string, ref: LineRef) {
-  return choicesOf(state, vault).snoozed.some((s) => sameRef(s, ref) && day < s.until);
+  const snoozed = snoozeOf(state, vault, ref);
+  return snoozed !== undefined && day < snoozed.until;
 }
 
 /**
@@ -185,7 +236,7 @@ export function dueSince(
   day: string,
   ref: LineRef,
 ): string | undefined {
-  const snoozed = choicesOf(state, vault).snoozed.find((s) => sameRef(s, ref));
+  const snoozed = snoozeOf(state, vault, ref);
   if (!snoozed || day < snoozed.until) return undefined;
   const back = (state.shown[project] ?? []).some(
     (shown) => sameRef(shown, ref) && shown.day >= snoozed.until && shown.day < day,
@@ -263,14 +314,17 @@ export function parseState(value: unknown): RediscoveryState {
 
 // ---- the store ----
 
-/** What storage holds, by identity; null when it cannot be read at all. */
-function readStored(): Record<string, unknown> | null {
-  let text: string | null;
+/** What storage holds, as text; undefined when it cannot be read at all. */
+function readText(): string | null | undefined {
   try {
-    text = window.localStorage.getItem(REDISCOVERY_KEY);
+    return window.localStorage.getItem(REDISCOVERY_KEY);
   } catch {
-    return null;
+    return undefined;
   }
+}
+
+/** The entries of all identities in what storage holds. */
+function callersIn(text: string | null | undefined): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(text ?? 'null');
     if (isRecord(parsed) && parsed['v'] === 1 && isRecord(parsed['callers'])) {
@@ -292,17 +346,26 @@ function writeStored(callers: Record<string, unknown>): boolean {
   }
 }
 
-// What each identity's state is now. The card reads it from here, so a choice holds for
-// as long as the page when storage refuses it (`kept` false).
-const held = new Map<string, RediscoveryState>();
-let kept = true;
+// Storage is what holds, so it is read each time: another tab may have changed it while
+// nothing here was listening. The parsed states are kept for as long as the text is the
+// same one, and so are the same objects from one render to the next.
+let parsed: { text: string | null | undefined; states: Map<string, RediscoveryState> } = {
+  text: undefined,
+  states: new Map(),
+};
+/** By identity, what storage refused: it holds for as long as the page. */
+const refused = new Map<string, RediscoveryState>();
 const listeners = new Set<() => void>();
 
 function current(viewer: string): RediscoveryState {
-  let state = held.get(viewer);
+  const own = refused.get(viewer);
+  if (own) return own;
+  const text = readText();
+  if (text !== parsed.text) parsed = { text, states: new Map() };
+  let state = parsed.states.get(viewer);
   if (!state) {
-    state = parseState(readStored()?.[viewer]);
-    held.set(viewer, state);
+    state = parseState(callersIn(text)[viewer]);
+    parsed.states.set(viewer, state);
   }
   return state;
 }
@@ -312,11 +375,8 @@ function emit() {
 }
 
 function subscribe(listener: () => void): () => void {
-  // Another tab changed it: read it again. Not while this page holds what storage refused.
   const onStorage = (event: StorageEvent) => {
-    if ((event.key !== null && event.key !== REDISCOVERY_KEY) || !kept) return;
-    held.clear();
-    listener();
+    if (event.key === null || event.key === REDISCOVERY_KEY) listener();
   };
   listeners.add(listener);
   window.addEventListener('storage', onStorage);
@@ -326,27 +386,49 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-/**
- * Changes what is remembered for `viewer`. The change is made to what storage holds now,
- * so that a choice of another tab, whose event has not arrived yet, is not written over.
- */
-export function updateRediscovery(
-  viewer: string,
-  change: (state: RediscoveryState) => RediscoveryState,
-): void {
-  const callers = kept ? readStored() : null;
-  const before = callers ? parseState(callers[viewer]) : current(viewer);
+type Change = (state: RediscoveryState) => RediscoveryState;
+
+/** Makes `change` to what storage holds at this moment. False when it changes nothing. */
+function apply(viewer: string, change: Change): boolean {
+  const before = current(viewer);
   const after = change(before);
-  held.set(viewer, after);
-  if (after !== before) {
-    const all = callers ?? readStored() ?? {};
-    kept = writeStored(
-      after === START
-        ? Object.fromEntries(Object.entries(all).filter(([who]) => who !== viewer))
-        : { ...all, [viewer]: after },
-    );
-  }
+  if (after === before || JSON.stringify(after) === JSON.stringify(before)) return false;
+  const others = Object.entries(callersIn(readText())).filter(([who]) => who !== viewer);
+  const mine: Array<[string, unknown]> = after === START ? [] : [[viewer, after]];
+  if (writeStored(Object.fromEntries([...others, ...mine]))) refused.delete(viewer);
+  else refused.set(viewer, after);
+  return true;
+}
+
+// Changes made here that another tab may have written over: it can have read storage
+// before they were in it, and written after.
+let unsettled: Array<[string, Change]> = [];
+
+/** Makes the last changes once more, in their order, while no other tab does the same. */
+function settle(): void {
+  const changes = unsettled;
+  unsettled = [];
+  for (const [viewer, change] of changes) apply(viewer, change);
   emit();
+}
+
+/**
+ * Changes what is remembered for `viewer`: at once, and then again under a lock that the
+ * tabs of a browser share, so that two of them changing it in the same moment both keep
+ * their change. `change` may run more than once, and must come to the same when it does.
+ * A browser gives no lock to a page served over plain http from another machine; there
+ * the first time has to do.
+ */
+export function updateRediscovery(viewer: string, change: Change): void {
+  const changed = apply(viewer, change);
+  emit();
+  const locks = (navigator as { locks?: LockManager }).locks;
+  if (!changed || !locks) return;
+  unsettled.push([viewer, change]);
+  if (unsettled.length > 1) return;
+  locks.request(REDISCOVERY_KEY, settle).catch(() => {
+    unsettled = [];
+  });
 }
 
 /** Forgets everything the card remembers for `viewer`, exclusions included. */
@@ -356,8 +438,9 @@ export function forgetRediscovery(viewer: string): void {
 
 /** For tests: drops what the page holds, so the next read is from storage. */
 export function resetRediscovery(): void {
-  held.clear();
-  kept = true;
+  parsed = { text: undefined, states: new Map() };
+  refused.clear();
+  unsettled = [];
   emit();
 }
 
@@ -365,14 +448,14 @@ export interface RediscoveryHandle {
   state: RediscoveryState;
   /** False when the browser refused to store it: it lasts as long as the page. */
   kept: boolean;
-  update: (change: (state: RediscoveryState) => RediscoveryState) => void;
+  update: (change: Change) => void;
   forget: () => void;
 }
 
 /** What is remembered for the signed-in identity, and the ways to change it. */
 export function useRediscoveryState(viewer: string): RediscoveryHandle {
   const state = useSyncExternalStore(subscribe, () => current(viewer));
-  const isKept = useSyncExternalStore(subscribe, () => kept);
+  const isKept = useSyncExternalStore(subscribe, () => !refused.has(viewer));
   const update = useCallback<RediscoveryHandle['update']>(
     (change) => {
       updateRediscovery(viewer, change);

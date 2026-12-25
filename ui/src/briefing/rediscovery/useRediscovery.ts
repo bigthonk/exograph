@@ -20,6 +20,7 @@ import { rulesOf, type Exclusions, type Rules } from './exclusions';
 import {
   choicesOf,
   dueSince,
+  forgetOld,
   rememberShown,
   shownOn,
   useRediscoveryState,
@@ -83,6 +84,11 @@ export function useRediscovery(input: RediscoveryInput): Rediscovery {
   const [rules, setRules] = useState(asked);
   if (rules.key !== asked.key) setRules(asked);
 
+  // What no longer has to rest is not kept, in whichever project it was.
+  useEffect(() => {
+    update((before) => forgetOld(before, day));
+  }, [update, day]);
+
   const candidates = useMemo(
     () => (open && loaded ? candidatesOf(loaded, { viewer, day, state, rules }) : []),
     [open, loaded, viewer, day, state, rules],
@@ -110,6 +116,9 @@ export function useRediscovery(input: RediscoveryInput): Rediscovery {
   const key = target ? JSON.stringify([round, target.at.note, target.at.id]) : null;
 
   const [answer, setAnswer] = useState<{ key: string; verdict: Verdict } | null>(null);
+  // An answer goes as soon as it is not asked for: a vault that is readable again, or a
+  // card that is turned on again, is looked at first, and shows nothing until then.
+  if (answer && answer.key !== key) setAnswer(null);
   // A look starts for a line and a reading, with the rest as it is then. Recording the
   // line of the day changes the state, and does not start another.
   const latest = useRef({ target, rules, state, saved });
@@ -132,6 +141,8 @@ export function useRediscovery(input: RediscoveryInput): Rediscovery {
     }).then(
       (verdict) => {
         if (controller.signal.aborted) return;
+        // Nobody saw it: the page was left meanwhile. It is looked at again on return.
+        if (verdict.ok && !now.saved && document.visibilityState === 'hidden') return;
         setAnswer({ key, verdict });
         const ref = refOf(candidate);
         if (verdict.ok) {

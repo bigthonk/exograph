@@ -50,9 +50,9 @@ address, for a page that moves the real map instead.
 
 - it is `#stated`, and no question or contradiction;
 - it applies today, and no line replaces it, now or from a later day on;
-- no open contradiction among the notes that were read disputes it;
-- every date it gives is at least 30 days old, so an old fact written down this week is
-  news and not a memory;
+- no contradiction that is open today, among the notes that were read, disputes it;
+- every date it gives is at least 30 days old: when it was said, written down and began to
+  apply. An old fact written down this week is news and not a memory;
 - a source it cites can be opened, or code it cites is unchanged. If any code it cites has
   changed or is gone, it is left to Stale evidence;
 - nothing excludes it.
@@ -83,8 +83,10 @@ project, whatever is read later. It does not return for 30 days. If it is dismis
 snoozed, excluded or cannot be shown any more, the rest of the day stays empty.
 
 Before a line is shown, `check.ts` reads it again with the access the person has at that
-moment, together with the recent lines its reasons rest on and the paths of its sources.
-What the card says comes from those answers. A line that is refused, edited, replaced or
+moment, together with the recent lines its reasons rest on and the paths of what each
+cites.
+What the card says comes from those answers; the title of a note that changed is
+asked for again as well. A line that is refused, edited, replaced or
 excluded by now is not shown, nor is one the server gives no answer about. It is looked at
 again whenever the page comes back to the front or the project is read again. During that
 second look, what was on the screen stays until the answer is there.
@@ -94,8 +96,13 @@ second look, what was on the screen stays until the answer is there.
 `localStorage`, under `exograph.briefing.rediscovery`, per signed-in identity: the line of
 each of the last 30 days, and what was snoozed, dismissed or left out. These are vault ids,
 note paths, line ids and days. No words of a note, no title and no reason. Dismissals and
-exclusions hold for the vault, the line of the day for the project. A line's id changes
+exclusions hold for the vault, the line of the day for the project. Lines of older days are
+forgotten, for all projects, the next time the card is on a page. A line's id changes
 with its words, so an edited line that was dismissed can be offered again.
+
+A change is made at once, and made again under a Web Lock, so that two tabs that write in
+the same moment both keep theirs. Browsers have no such lock on a page served over plain
+http from another machine; there the later of the two would stand.
 
 ## What it cannot tell
 

@@ -8,6 +8,7 @@ import {
   choicesOf,
   dismiss,
   dueSince,
+  forgetOld,
   forgetRediscovery,
   isResting,
   isSnoozed,
@@ -19,6 +20,7 @@ import {
   setExcluded,
   shownOn,
   snooze,
+  snoozeOf,
   updateRediscovery,
   type RediscoveryState,
 } from './state';
@@ -115,6 +117,27 @@ describe('what a person decides', () => {
     expect(choicesOf(waiting, V).snoozed).toHaveLength(2);
   });
 
+  it('is forgotten after its rest in every project, not only in the one that is used', () => {
+    let state = rememberShown(START, SCOPE, '2026-12-10', A);
+    state = rememberShown(state, FOLDER, '2027-01-10', B);
+    expect(state.shown).toEqual({ [F]: [{ day: '2027-01-10', ...B }] });
+    expect(forgetOld(state, '2027-02-09')).toBe(state);
+    expect(forgetOld(state, '2027-02-10').shown).toEqual({});
+    // What the person decided is not old.
+    const decided = dismiss(setExcluded(state, V, 'folders', 'people', true), V, A);
+    expect(forgetOld(decided, '2028-01-01').vaults).toEqual(decided.vaults);
+  });
+
+  it('gives a line back the snooze it had, which may be all that speaks for it', () => {
+    const due = snooze(START, V, A, '2026-12-10');
+    const before = snoozeOf(due, V, A);
+    for (const changed of [dismiss(due, V, A), snooze(due, V, A, '2026-12-20')]) {
+      const back = putBack(changed, V, A, before);
+      expect(choicesOf(back, V)).toEqual(choicesOf(due, V));
+      expect(dueSince(back, V, P, '2026-12-13', A)).toBe('2026-12-10');
+    }
+  });
+
   it('takes a dismissal and a snooze back', () => {
     let state = dismiss(snooze(START, V, A, '2026-12-17'), V, A);
     expect(choicesOf(state, V)).toMatchObject({ dismissed: [A], snoozed: [] });
@@ -198,6 +221,40 @@ describe('what the browser keeps', () => {
     put({ v: 1, callers: { [ALICE]: other } });
     updateRediscovery(ALICE, (s) => dismiss(s, V, B));
     expect(choicesOf(stateOf(ALICE), V)).toMatchObject({ folders: ['people'], dismissed: [A, B] });
+  });
+
+  it('is read again when nothing on this page was listening while it changed', () => {
+    updateRediscovery(ALICE, (s) => dismiss(s, V, A));
+    put({ v: 1, callers: { [ALICE]: { ...stateOf(ALICE), off: true } } });
+    expect(stateOf(ALICE).off).toBe(true);
+  });
+
+  it('keeps both changes when two tabs write over each other', () => {
+    // The other tab read before this one wrote, and writes after it.
+    const granted: Array<() => void> = [];
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: (_name: string, run: () => void) => {
+          granted.push(run);
+          return Promise.resolve();
+        },
+      },
+    });
+    const theirs = rememberShown(START, SCOPE, '2026-12-10', B);
+    updateRediscovery(ALICE, (s) => setExcluded(s, V, 'folders', 'people', true));
+    updateRediscovery(ALICE, (s) => dismiss(s, V, A));
+    updateRediscovery(ALICE, (s) => putBack(s, V, A));
+    put({ v: 1, callers: { [ALICE]: theirs, [BOB]: { off: true } } });
+    expect(choicesOf(stateOf(ALICE), V).folders).toEqual([]);
+    expect(granted).toHaveLength(1);
+    granted[0]?.();
+    expect(stateOf(ALICE).shown).toEqual(theirs.shown);
+    expect(choicesOf(stateOf(ALICE), V)).toMatchObject({ folders: ['people'], dismissed: [] });
+    expect(stateOf(BOB).off).toBe(true);
+    // A change that changes nothing asks for no lock.
+    updateRediscovery(ALICE, (s) => setExcluded(s, V, 'folders', 'people', true));
+    expect(granted).toHaveLength(1);
+    vi.unstubAllGlobals();
   });
 
   it('holds for the page when the browser refuses to store it', () => {

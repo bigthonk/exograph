@@ -156,7 +156,7 @@ export function revealMap(loaded: Loaded, pick: PickedLine, rules: Rules): Revea
       step(
         'note',
         from
-          ? `It is a line of “${name}”. A line of “${from.note.title || noteName(from.note.path)}”, written down on ${trail.trail.written}, ${trail.says}.`
+          ? `It is a line of “${name}”. A line of “${trail.trail.title || noteName(trail.trail.note)}”, written down on ${trail.trail.written}, ${trail.says}.`
           : `It is a line of “${name}”.`,
         { vault, folder: folder || null, note: pick.note, line: pick.line },
         boundsOf(from ? [target, from] : [target], 40),

@@ -26,7 +26,7 @@ import { MapReveal } from './MapReveal';
 import type { MapStep } from './map';
 import type { Rules } from './exclusions';
 import { RediscoverySettings } from './RediscoverySettings';
-import { SNOOZE_DAYS, dismiss, putBack, setExcluded, snooze } from './state';
+import { SNOOZE_DAYS, dismiss, putBack, setExcluded, snooze, snoozeOf } from './state';
 import { useRediscovery, type RediscoveryInput } from './useRediscovery';
 import { originalText, reasonText, reasonTitle } from './words';
 
@@ -317,15 +317,17 @@ export function RediscoveryCard({ onOpen, onMapStep, ...input }: RediscoveryCard
           }}
           onSnooze={() => {
             const until = addDays(day, SNOOZE_DAYS);
+            const before = snoozeOf(state, vault, pick);
             update((s) => snooze(s, vault, pick, until));
             say(`Snoozed. It may come back from ${until}.`, () => {
-              update((s) => putBack(s, vault, pick));
+              update((s) => putBack(s, vault, pick, before));
             });
           }}
           onDismiss={() => {
+            const before = snoozeOf(state, vault, pick);
             update((s) => dismiss(s, vault, pick));
             say('Dismissed. This line is not offered again.', () => {
-              update((s) => putBack(s, vault, pick));
+              update((s) => putBack(s, vault, pick, before));
             });
           }}
           onLeaveOut={(what, path) => {

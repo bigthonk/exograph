@@ -8,7 +8,7 @@
 // no reason is not offered, however good it is. So some days have no line, and the card
 // stays away.
 
-import type { ObsLine } from '../../api/generated';
+import type { NoteLoc, ObsLine } from '../../api/generated';
 import { hashString } from '../../atlas/hash';
 import { isSuperseded, parseLine, standing, textParts } from '../../provenance';
 import type { Loaded } from '../load';
@@ -124,7 +124,8 @@ export function isExcluded(at: LineAt, rules: Rules): boolean {
   return (
     excludesPath(rules, at.note) ||
     excludesCategory(rules, at.record.category) ||
-    excludesText(rules, at.title, at.raw) ||
+    // As the file has it, and as it is shown: without its tokens, two words can meet.
+    (rules.words.length > 0 && excludesText(rules, at.title, at.raw, parseLine(at.raw).body)) ||
     at.record.sources.some((source) => excludesTarget(rules, source.target))
   );
 }
@@ -146,9 +147,12 @@ export function refusalOf(at: LineAt, day: string, rules: Rules): Refusal | unde
   if (state !== 'current' && state !== 'undated') return 'not in effect';
   const original = originalOf(record);
   if (!original || lastDay(original.date) === undefined) return 'no original date';
-  // By both dates: a line about last year that was written down this week is news.
+  // By all its dates: a line about last year that was written down this week is news, and
+  // so is one decided last year that starts to apply this week.
   const latest = addDays(day, -OLD_DAYS);
-  if ([record.date, record.written].some((date) => (lastDay(date) ?? '') > latest)) {
+  if (
+    [record.date, record.written, record.valid?.from].some((date) => (lastDay(date) ?? '') > latest)
+  ) {
     return 'too recent';
   }
   // Code that changed since may have taken the claim with it: that is Stale evidence.
@@ -300,13 +304,18 @@ export function titlesOf(loaded: Loaded): (title: string) => boolean {
 /**
  * The ids of lines an open contradiction disputes, whichever note of the project it is in.
  * By id alone: a line with the same words in another note is disputed with it.
+ * One that is to be replaced on a later day disputes them until then.
  */
 function disputedIds(lines: readonly LineAt[], day: string): Set<string> {
+  const starts = new Map(
+    lines.map(({ note, id, record }) => [`${note}\n${id}`, record.valid?.from]),
+  );
+  const startOf = ({ note, line_id = '' }: NoteLoc) => starts.get(`${note}\n${line_id}`);
   return new Set(
     lines
       .filter(
         ({ record, raw }) =>
-          !isSuperseded(record) && standing(record, day, { raw }).state !== 'ended',
+          !['replaced', 'ended'].includes(standing(record, day, { raw, startOf }).state),
       )
       .flatMap(({ record }) =>
         record.pointers.flatMap((p) => (p.type === 'contradicts' ? [p.line_id] : [])),

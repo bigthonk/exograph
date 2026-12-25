@@ -112,6 +112,16 @@ describe('the club’s year', () => {
       expect(ids(list), JSON.stringify(exclusions)).not.toContain(LINE.stipend);
       expect(ids(list)).toContain(LINE.loans);
     }
+    // Two words that only meet once the line's tokens are taken out, or its spaces are.
+    for (const raw of ['- [fact] salary  increase', '- [fact] salary #stated increase']) {
+      const at = lineAt({ raw, record: { date: '2025-12-10' } });
+      expect(ids(offered(reading(at)))).toEqual([at.id]);
+      expect(ids(offered(reading(at), { exclusions: { words: ['salary increase'] } }))).toEqual([]);
+    }
+    const titled = lineAt({ title: 'Salary  increase', record: { date: '2025-12-10' } });
+    expect(ids(offered(reading(titled), { exclusions: { words: ['salary increase'] } }))).toEqual(
+      [],
+    );
     const quiet = offered(loaded, { exclusions: { notes: [EVENINGS] } });
     expect(kinds(quiet, LINE.loans)).toEqual(['on-this-day', 'in-force']);
   });
@@ -156,6 +166,9 @@ describe('what cannot be offered', () => {
     expect(refused(dates('2025-01-01', undefined))).toBeUndefined();
     expect(refused(dates(undefined, '2025-01-01'))).toBeUndefined();
     expect(refused(dates(undefined, undefined))).toBe('no original date');
+    // Decided and written down last year, and in force since last week.
+    const starts = lineAt({ record: { valid: { from: '2026-12-01' } } });
+    expect(refused(starts)).toBe('too recent');
     // November as a whole may be ten days ago.
     expect(refused(dates('2026-11', undefined))).toBe('too recent');
     expect(refused(dates('2026-10', undefined))).toBeUndefined();
@@ -195,6 +208,30 @@ describe('what cannot be offered', () => {
         },
       });
     expect(ids(offered(reading(at)))).toEqual([at.id]);
+    // One that is to be replaced on the 20th disputes it until then.
+    const next = lineAt({
+      note: 'answers.md',
+      title: 'Answers',
+      record: { category: 'supersedes', valid: { from: '2026-12-20' } },
+    });
+    const replaced = dispute({
+      valid: { from: '2026-05-04', to: '2026-12-20' },
+      superseded_by: [next.record.loc],
+    });
+    const onceReplaced = reading(
+      { ...at, record: { ...at.record, category: 'decision' } },
+      replaced,
+      next,
+    );
+    expect(ids(offered(onceReplaced, { day: '2026-12-19' }))).not.toContain(at.id);
+    expect(ids(offered(onceReplaced, { day: '2026-12-20' }))).toContain(at.id);
+    // Also when it has an end of its own, which is not the day it is replaced.
+    const ending = {
+      ...replaced,
+      raw: '- [contradiction] @effective[2026-05-04,2027-06-01) It is not #stated',
+      record: { ...replaced.record, valid: { from: '2026-05-04', to: '2027-06-01' } },
+    };
+    expect(ids(offered(reading(at, ending, next), { day: '2026-12-10' }))).not.toContain(at.id);
     expect(ids(offered(reading(at, dispute())))).toEqual([]);
     const hidden = { exclusions: { notes: ['disputes.md'] } };
     expect(ids(offered(reading(at, dispute()), hidden))).toEqual([]);

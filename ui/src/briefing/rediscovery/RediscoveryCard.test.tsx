@@ -8,11 +8,11 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../api/client';
-import type { ReadArgs, ReadResult } from '../../api/generated';
+import type { LinksArgs, ReadArgs, ReadResult } from '../../api/generated';
 import { loadProject, type Loaded } from '../load';
 import { RediscoveryCard, type RediscoveryCardProps } from './RediscoveryCard';
 import { RediscoverySettings } from './RediscoverySettings';
-import { REDISCOVERY_KEY, resetRediscovery } from './state';
+import { REDISCOVERY_KEY, rememberShown, resetRediscovery, updateRediscovery } from './state';
 import {
   ALICE,
   EVENINGS,
@@ -22,6 +22,7 @@ import {
   PROJECT,
   VAULT,
   VOLUNTEERS,
+  answersFor,
   lanternClient,
   lineAt,
   reading,
@@ -78,6 +79,12 @@ const refuse = (note: string) => (call: Call) =>
     ? Promise.reject(new ApiError(404, 'not_found', 'no such note'))
     : undefined;
 
+const readLine = ({ note = '', lines }: ReadArgs) =>
+  Object.values(LANTERN.lines).find(
+    ({ loc }) => 'note' in loc && loc.note === note && loc.lines?.[0] === lines?.[0],
+  );
+const linksOf = ({ note = '', line_id = '' }: LinksArgs) => LANTERN.links[`${note}\n${line_id}`];
+
 describe('the memory of the day', () => {
   it('says what it is, why it matters today, when it is from, and leads to its source', async () => {
     const api = lanternClient();
@@ -107,11 +114,10 @@ describe('the memory of the day', () => {
   });
 
   it('is one, and stays the same however often the page is read again', async () => {
-    const { rerender, unmount } = render(card());
-    await shown(LOANS);
     // The project is read again, and now holds a line with more to say for itself.
     const better = lineAt({
       note: 'notes/new.md',
+      raw: '- [decision] The shop opens at nine #stated',
       record: { category: 'decision', valid: { from: '2025-12-10', to: '2026-12-12' } },
     });
     better.record.date = better.record.written = '2025-12-10';
@@ -121,8 +127,16 @@ describe('the memory of the day', () => {
       listed: [...club.listed, ...more.listed],
       notes: [...more.notes, ...club.notes],
     };
+    const api = lanternClient({ override: answersFor(better, 'sources/talk.md') });
+    // A day that starts with this reading has the new line.
+    const fresh = render(card({ api, loaded: grown }));
+    await shown('The shop opens at nine');
+    fresh.unmount();
+    window.localStorage.clear();
+    const { rerender, unmount } = render(card({ api }));
+    await shown(LOANS);
     for (let i = 0; i < 3; i += 1) {
-      rerender(card({ loaded: { ...grown } }));
+      rerender(card({ api, loaded: { ...grown } }));
       await settle();
       expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(1);
       expect(screen.getByRole('heading', { name: LOANS, level: 3 })).toBeInTheDocument();
@@ -130,7 +144,7 @@ describe('the memory of the day', () => {
     unmount();
     // The page is loaded again: nothing is left but what the browser stored.
     resetRediscovery();
-    render(card({ loaded: grown }));
+    render(card({ api, loaded: grown }));
     await shown(LOANS);
     expect(kept()).not.toMatch(/21 days|Lantern lending|Winter/);
   });
@@ -149,6 +163,17 @@ describe('the memory of the day', () => {
     vi.stubEnv('TZ', 'America/New_York');
     await comeBack();
     await shown(LOANS);
+  });
+
+  it('forgets the days of a project nobody opens any more', async () => {
+    const other = { vault: 'org', folder: null };
+    updateRediscovery(ALICE, (s) =>
+      rememberShown(s, other, '2026-11-09', { note: 'old-plans.md', line: LINE.boxes }),
+    );
+    expect(kept()).toContain('old-plans.md');
+    render(card({ loaded: reading() }));
+    await settle();
+    expect(kept()).not.toContain('old-plans.md');
   });
 
   it('is nothing at all when nothing is worth it', async () => {
@@ -188,6 +213,51 @@ describe('who may see it', () => {
     expect(container).toHaveTextContent('');
     // The focus stays where the card was, and does not fall to the top of the page.
     expect(document.activeElement).toBe(container.querySelector('[data-rediscovery]'));
+  });
+
+  it('looks again before it shows a line that was out of reach for a while', async () => {
+    const now: { answer?: Promise<unknown> } = {};
+    let refuseNow: (error: Error) => void = () => undefined;
+    const api = lanternClient({ override: () => now.answer });
+    const { rerender, container } = render(card({ api }));
+    await shown(LOANS);
+    now.answer = new Promise((_, reject) => {
+      refuseNow = reject;
+    });
+    rerender(card({ api, readable: ['org'] }));
+    expect(container).toHaveTextContent('');
+    rerender(card({ api }));
+    await settle();
+    // The server has not said yet whether it may be read.
+    expect(container).toHaveTextContent('');
+    refuseNow(new ApiError(404, 'not_found', 'no'));
+    await settle();
+    expect(container).toHaveTextContent('');
+  });
+
+  it('does not spend the day’s line on a page that was left before the answer came', async () => {
+    let answer: () => void = () => undefined;
+    const wait = new Promise<undefined>((resolve) => {
+      answer = () => {
+        resolve(undefined);
+      };
+    });
+    const api = lanternClient({
+      override: ({ route, args }) =>
+        wait.then(() =>
+          route === 'read' ? readLine(args as ReadArgs) : linksOf(args as LinksArgs),
+        ),
+    });
+    const { container } = render(card({ api }));
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    answer();
+    await settle();
+    expect(container).toHaveTextContent('');
+    expect(kept()).toBe('');
+    hidden.mockRestore();
+    await comeBack();
+    await shown(LOANS);
+    expect(kept()).toContain(LENDING);
   });
 
   it('shows nothing of a vault the session no longer reads, and asks for nothing', async () => {
@@ -308,6 +378,12 @@ describe('what a person can do with it', () => {
     await comeBack(new Date('2026-12-16T08:00:00Z'));
     expect(screen.queryByText(LOANS)).not.toBeInTheDocument();
     await comeBack(new Date('2026-12-17T08:00:00Z'));
+    await shown(LOANS);
+    expect(screen.getByText('You asked to see it again from 2026-12-17.')).toBeVisible();
+    // Undo gives it back with the only reason it may have: that the snooze is over.
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(memory()).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
     await shown(LOANS);
     expect(screen.getByText('You asked to see it again from 2026-12-17.')).toBeVisible();
     // And it is still there on a refresh of that day.

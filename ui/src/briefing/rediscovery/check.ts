@@ -4,7 +4,8 @@
 // person has at this moment, and everything the card says comes from that answer. The
 // same goes for the recent line a reason rests on, and for where the sources are.
 //
-// Read-only: `read` of one line, and `links` for what it cites. Any doubt is a no.
+// Read-only: `read` of one line, `links` for what it cites, and `graph` for the title of a
+// note that changed. Any doubt is a no.
 
 import { ApiError, type ApiClient } from '../../api/client';
 import type { NoteLoc, ObsLine } from '../../api/generated';
@@ -13,6 +14,7 @@ import type { Loaded } from '../load';
 import { noteName } from '../scope';
 import {
   isExcluded,
+  linesOf,
   originalOf,
   reasonsOf,
   recentOf,
@@ -65,11 +67,34 @@ function isNote(loc: unknown): loc is NoteLoc {
   return typeof loc === 'object' && loc !== null && 'note' in loc;
 }
 
+/**
+ * The title a note has now, from the list of its folder; empty when the list's first page
+ * does not have it, and the card then gives the file's name.
+ */
+async function titleOf(
+  api: ApiClient,
+  vault: string,
+  note: string,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  const slash = note.lastIndexOf('/');
+  const graph = await api.get(
+    'graph',
+    slash < 0 ? { vault } : { vault, folder: note.slice(0, slash) },
+    signal ? { signal } : {},
+  );
+  const listed = graph.vaults
+    .filter(({ id }) => id === vault)
+    .flatMap(({ folders = [] }) => folders.flatMap(({ notes }) => notes));
+  const now = listed.find(({ path }) => path === note);
+  return now && !now.cut ? now.title : '';
+}
+
 /** One line of a note as it is now; undefined when the note has no such line there. */
 async function readLine(
   api: ApiClient,
   vault: string,
-  at: { note: string; title: string; id: string; number: number },
+  at: LineAt,
   signal: AbortSignal | undefined,
 ): Promise<LineAt | undefined> {
   const read = await api.call(
@@ -82,28 +107,27 @@ async function readLine(
   }
   const record = read.lines?.find((line) => line.loc.line_id === at.id);
   const raw = textByLine(read).get(at.number);
-  return record && raw !== undefined ? { ...at, record, raw } : undefined;
+  if (!record || raw === undefined) return undefined;
+  // `read` gives no title. The one read before holds for the same file only.
+  const same = read.loc.checksum === at.record.loc.checksum;
+  const title = same ? at.title : await titleOf(api, vault, at.note, signal);
+  return { ...at, title, record, raw };
 }
 
 const slug = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
 
 /**
- * What the line cites that can be opened: each source by the path the server says it is
- * at, and unchanged code. Undefined when a source is excluded, or when the answer was
+ * Where the notes a line cites are. Undefined when one is excluded, or when the answer was
  * shortened, so that nobody can tell.
  */
-async function sourcesOf(
+async function citedPaths(
   api: ApiClient,
   vault: string,
   at: LineAt,
   rules: Rules,
   signal: AbortSignal | undefined,
-): Promise<PickSource[] | undefined> {
-  const code = at.record.anchors.flatMap((anchor): PickSource[] =>
-    anchor.drift === 'none' ? [{ kind: 'code', anchor: anchor.anchor }] : [],
-  );
-  const cited = at.record.sources.filter((source) => source.resolved);
-  if (cited.length === 0) return code;
+): Promise<string[] | undefined> {
+  if (!at.record.sources.some((source) => source.resolved)) return [];
   const links = await api.call(
     'links',
     {
@@ -123,22 +147,48 @@ async function sourcesOf(
       edge.name === 'src' && isNote(edge.to) && edge.to.vault === vault ? [edge.to.note] : [],
     ),
   );
-  if ([...paths].some((path) => excludesPath(rules, path))) return undefined;
-  const one = paths.size === 1 && new Set(cited.map((source) => source.target)).size === 1;
-  const notes = [...paths].map((path): PickSource => {
-    // The title and the place in it, where it is certain which citation led here. Else the
-    // file's name: the link is right either way.
-    const ref = cited.find(
-      ({ target }) => one || target === path || slug(target) === slug(noteName(path)),
-    );
+  return [...paths].some((path) => excludesPath(rules, path)) ? undefined : [...paths];
+}
+
+const isPathOf = (target: string, path: string) => target === path || `${target}.md` === path;
+
+/**
+ * What a line cites that can be opened: the notes at `paths`, and code that is unchanged.
+ * A note gets the title and the place its citation gives where it is certain which
+ * citation led to it, else its file's name: the link is right either way.
+ */
+function sourcesOf(at: LineAt, paths: readonly string[]): PickSource[] {
+  const cited = at.record.sources.filter((source) => source.resolved);
+  const targets = [...new Set(cited.map((source) => source.target))];
+  // A citation that is a path speaks for that path alone; the others, by title, for what
+  // is left.
+  const titles = targets.filter((target) => !paths.some((path) => isPathOf(target, path)));
+  const rest = paths.filter((path) => !targets.some((target) => isPathOf(target, path)));
+  const sameName = (path: string, target: string) => slug(target) === slug(noteName(path));
+  const citationOf = (path: string): string | undefined => {
+    if (!rest.includes(path)) return targets.find((target) => isPathOf(target, path));
+    if (rest.length === 1 && titles.length === 1) return titles[0];
+    const like = titles.filter((title) => sameName(path, title));
+    const [title] = like;
+    return title !== undefined &&
+      like.length === 1 &&
+      rest.filter((other) => sameName(other, title)).length === 1
+      ? title
+      : undefined;
+  };
+  const notes = paths.map((path): PickSource => {
+    const target = citationOf(path);
+    const places = new Set(cited.filter((s) => s.target === target).map((s) => s.at));
+    const [place] = places;
     return {
       kind: 'note',
       note: path,
-      title: ref?.target ?? noteName(path),
-      ...(ref?.at === undefined ? {} : { at: ref.at }),
+      title: target === undefined || isPathOf(target, path) ? noteName(path) : target,
+      ...(places.size === 1 && place !== undefined ? { at: place } : {}),
     };
   });
-  return [...notes, ...code];
+  const code = at.record.anchors.filter((a) => a.drift === 'none').map((a) => a.anchor);
+  return [...notes, ...[...new Set(code)].map((anchor): PickSource => ({ kind: 'code', anchor }))];
 }
 
 async function look(
@@ -154,18 +204,16 @@ async function look(
   if (!original) return undefined;
   // The recent lines the reasons rest on. One that cannot be read takes only its own
   // reason with it.
-  const numbers = new Map(
-    loaded.notes.flatMap((note) =>
-      note.lines.map((line) => [`${note.path}\n${line.loc.line_id ?? ''}`, line.loc.lines?.[0]]),
-    ),
-  );
+  const known = new Map(linesOf(loaded).map((line) => [`${line.note}\n${line.id}`, line]));
   const others = await Promise.all(
-    trailsOf(candidate.reasons).map(async ({ note, title, line }) => {
-      const number = numbers.get(`${note}\n${line}`);
-      if (number === undefined) return [];
+    trailsOf(candidate.reasons).map(async ({ note, line }) => {
+      const before = known.get(`${note}\n${line}`);
+      if (!before) return [];
       try {
-        const other = await readLine(api, vault, { note, title, id: line, number }, signal);
-        return other && !isSuperseded(other.record) && !isExcluded(other, rules) ? [other] : [];
+        const other = await readLine(api, vault, before, signal);
+        if (!other || isSuperseded(other.record) || isExcluded(other, rules)) return [];
+        // A line that cites something excluded is no reason either.
+        return (await citedPaths(api, vault, other, rules, signal)) ? [other] : [];
       } catch (error) {
         if (signal?.aborted) throw error;
         return [];
@@ -179,8 +227,9 @@ async function look(
   };
   const reasons = reasonsOf(at, original, ground);
   if (reasons.length === 0) return undefined;
-  const sources = await sourcesOf(api, vault, at, rules, signal);
-  if (!sources || sources.length === 0) return undefined;
+  const paths = await citedPaths(api, vault, at, rules, signal);
+  const sources = paths ? sourcesOf(at, paths) : [];
+  if (sources.length === 0) return undefined;
   return {
     vault,
     note: at.note,
