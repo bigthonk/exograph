@@ -1,0 +1,130 @@
+import { useId, useState } from 'react';
+import { composeReview, themes, type Citation, type ReviewInput } from './compose';
+
+export interface PeriodReviewProps extends ReviewInput {
+  mode?: 'draft' | 'presentation';
+}
+
+function Sources({ label, lines }: { label: string; lines: Citation[] }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className="mt-2 text-sm">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(!open)}
+        className="cursor-pointer rounded-sm py-1 font-medium text-accent hover:underline"
+      >
+        {open ? 'Hide' : 'Inspect'} sources ({lines.length})
+        <span className="sr-only"> for {label}</span>
+      </button>
+      <ul id={id} hidden={!open} role="list" className="mt-2 space-y-3 rounded-md bg-surface-2 p-4">
+        {lines.map(({ loc, excerpt, provenance, contrary }, index) => (
+          <li key={index}>
+            <p className="text-fg-muted">
+              {contrary && <strong className="text-warning">Conflicting account · </strong>}
+              {loc.vault}/{loc.note}
+              {loc.line_id && ' #^' + loc.line_id}
+              {loc.lines && ' · lines ' + loc.lines.join('–')} · {provenance ?? 'untagged'}
+            </p>
+            <blockquote className="mt-1 whitespace-pre-wrap font-mono text-mono">
+              {excerpt}
+            </blockquote>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Both modes are private and static. Presentation removes the source material from the DOM. */
+export function PeriodReview({ mode = 'draft', ...input }: PeriodReviewProps) {
+  const title = useId();
+  const draft = mode === 'draft';
+  // Re-resolve all dependencies on every render, including while a disclosure is open.
+  const review = composeReview(input);
+  const weekly = input.kind === 'week';
+  if (!review) return <p role="status">Coverage unavailable for this period.</p>;
+  const { window, highlights, metrics } = review;
+  return (
+    <article
+      aria-labelledby={title}
+      className="mx-auto max-w-3xl rounded-lg border border-line bg-surface text-md text-fg wrap-anywhere"
+    >
+      <header className="rounded-t-lg border-b border-line bg-accent-soft p-5 text-accent-soft-fg">
+        <p className="text-xs font-semibold uppercase tracking-wider">
+          {draft ? 'Private draft' : 'Private presentation · Read only'}
+        </p>
+        <h2 id={title} className="mt-2 text-2xl">
+          {weekly ? 'Weekly recap' : 'Annual review · ' + window.period.from.slice(0, 4)}
+        </h2>
+        <p className="mt-1 tabular-nums">
+          {window.period.from} – {window.period.through} · {input.timeZone}
+        </p>
+      </header>
+      {!window.full && (
+        <p className="bg-warning-soft px-5 py-3 text-sm text-warning">
+          <strong>Partial coverage</strong> · {window.from} – {window.through}. Some changes may be
+          missing.
+        </p>
+      )}
+      {highlights.length === 0 && metrics.length === 0 && (
+        <p className="p-5 text-fg-muted">No supported highlights for this period.</p>
+      )}
+      {highlights.length > 0 && (
+        <ol role="list" className="divide-y divide-line px-5">
+          {highlights.map(({ theme, day, summary, origin, sources }, i) => (
+            <li key={theme} className="flex gap-4 py-5">
+              <span aria-hidden="true" className="shrink-0 font-mono text-lg text-accent">
+                0{i + 1}
+              </span>
+              <div className="min-w-0 grow">
+                <h3 className="text-lg font-semibold">{themes[theme]}</h3>
+                <p className="mb-2 text-sm tabular-nums text-fg-muted">
+                  {origin === 'import' ? 'Imported' : 'New work'} ·{' '}
+                  <time dateTime={day}>{day}</time>
+                </p>
+                {sources.some((line) => line.contrary) && (
+                  <p className="font-medium text-warning">Sources disagree</p>
+                )}
+                <p>{summary}</p>
+                {draft && <Sources label={themes[theme]} lines={sources} />}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      {metrics.length > 0 && (
+        <section className="border-t border-line p-5">
+          <h3 className="text-lg font-semibold">In context</h3>
+          <div className="mt-3 grid gap-4 sm:grid-cols-2">
+            {metrics.map(({ record, previous }, index) => (
+              <div key={index} className="min-w-0 tabular-nums">
+                <p className="text-sm text-fg-muted">
+                  {record.origin === 'import' ? 'Imports' : 'New work'}
+                  {(!record.coverage.complete || !window.full) && ' · Partial coverage'}
+                </p>
+                <p>
+                  <strong className="text-xl">{record.value}</strong> {record.measure}
+                </p>
+                {draft && <Sources label={record.measure} lines={record.sources} />}
+                {previous && (
+                  <>
+                    <p className="mt-2 text-sm">
+                      Previous {weekly ? 'week' : 'year'} · {previous.value} {previous.measure}
+                    </p>
+                    {draft && (
+                      <Sources label={'previous ' + record.measure} lines={previous.sources} />
+                    )}
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </article>
+  );
+}
