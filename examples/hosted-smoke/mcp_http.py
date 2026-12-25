@@ -267,6 +267,13 @@ def http_failure(answer):
     return wrong("unexpected_status", "an MCP endpoint does not answer this request so", http_status=status)
 
 
+def not_refused(answer, reason, detail):
+    """The failure when a request that must be refused got another answer."""
+    if answer.status == 429 or answer.status >= 500:
+        return http_failure(answer)
+    return wrong(reason, detail, http_status=answer.status)
+
+
 class ToolError(Failure):
     def __init__(self, code):
         super().__init__(TOOL_ERRORS.get(code, "wrong_answer"),
@@ -326,7 +333,8 @@ class Client:
             raise wrong("not_mcp", "the answer is neither JSON nor an event stream")
         for message in messages:
             if isinstance(message, dict) and message.get("jsonrpc") == "2.0" \
-                    and message.get("id") == self.last_id and "method" not in message:
+                    and type(message.get("id")) is int and message["id"] == self.last_id \
+                    and "method" not in message:
                 return message
         if self.streamed:
             raise Failure("transport", "stream_cut", "the event stream ended without the answer")
@@ -379,7 +387,7 @@ class Client:
                 raise http_failure(answer)
         with self.post({"jsonrpc": "2.0", "id": 0, "method": "ping"}) as answer:
             if answer.status != 404:
-                raise wrong("session_not_closed", "a closed session still answers", http_status=answer.status)
+                raise not_refused(answer, "session_not_closed", "a closed session still answers")
         self.session = None
 
 

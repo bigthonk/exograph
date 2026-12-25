@@ -28,7 +28,7 @@ import urllib.parse
 
 from local_root import CHAINS, PUBLIC_NAME, VAULT, LocalRoot
 from mcp_http import (EVENTS, TOKEN, Client, Endpoint, Failure, ToolError, dig, http_failure,
-                      is_service_refusal, until, wrong)
+                      is_service_refusal, not_refused, until, wrong)
 
 SCHEMA = "exograph-hosted-smoke/1"
 # phase: (exit code, the phases it needs)
@@ -106,7 +106,7 @@ def arguments(argv):
         raise misused("--url needs --token-a and --token-b")
     elif options.allow_writes != (options.disposable_vault is not None):
         raise misused("a write needs both --allow-writes and --disposable-vault")
-    elif options.disposable_vault and not TEAM_VAULT.fullmatch(options.disposable_vault):
+    elif options.disposable_vault is not None and not TEAM_VAULT.fullmatch(options.disposable_vault):
         raise misused("--disposable-vault is a team's vault, such as team/smoke: org is everyone's"
                       " and the others are private")
     for chain in (options.expect_a, options.expect_b):
@@ -149,6 +149,8 @@ def endpoint(url, ca_file):
     if parts.scheme != "https" or not host or not port or parts.username is not None or parts.password is not None \
             or parts.query or parts.fragment or not re.fullmatch(r"[!-~]+", url):
         raise misused("--url is https://<name>[:port]/<path>, without a user, a query or a fragment")
+    if ca_file == "":
+        raise misused("--ca-file is empty")
     try:
         tls = ssl.create_default_context(cafile=ca_file)
     except (OSError, ValueError):
@@ -288,9 +290,8 @@ class Run:
             if reaches:
                 with self.a_ping(FOREIGN_HOST) as answer:
                     if answer.status != 403:
-                        raise wrong("foreign_host_served", "a Host that is not the service's was not refused:"
-                                    " does a proxy forward every name with a loopback Host?",
-                                    http_status=answer.status)
+                        raise not_refused(answer, "foreign_host_served", "a Host that is not the service's was not"
+                                          " refused: does a proxy forward every name with a loopback Host?")
         return {"allowed": len(allowed), "foreign_refused_by": "service" if reaches else "proxy"}
 
     def a_ping(self, host):
@@ -308,8 +309,7 @@ class Run:
         with self.b, self.endpoint.post(PING, self.options.timeout, self.b.token, self.a.session,
                                         version=self.b.version) as answer:
             if answer.status != 404:
-                raise wrong("session_not_bound", "B's token was not refused in A's session",
-                            http_status=answer.status)
+                raise not_refused(answer, "session_not_bound", "B's token was not refused in A's session")
         return {"opened": 2, "protocol": self.a.version, "bound_to_credential": True}
 
     def check_streaming(self):
@@ -437,7 +437,7 @@ class Run:
             page = self.a.tool("search", query)
             groups, more, cursor = page.get("groups"), page.get("more"), page.get("cursor")
             if not isinstance(groups, list) or not all(isinstance(dig(group, "key"), str) for group in groups) \
-                    or not isinstance(more, bool) or more and not isinstance(cursor, str):
+                    or not isinstance(more, bool) or more and not (isinstance(cursor, str) and cursor):
                 raise wrong("search", "a search by path lacks its groups or the way to the next page")
             if not all(group["key"].startswith(prefix) for group in groups):
                 raise Failure("permission", "vault_not_disposable",

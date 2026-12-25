@@ -353,8 +353,9 @@ class Remote(Case):
         self.proxy.change, self.proxy.answer = change, answer
         self.assertFailed(self.write()[1], "write", "permission", "vault_not_disposable")
         self.assertEqual(len([s for s in self.proxy.tools("search") if "cursor" in s["arguments"]]), 2)
-        self.proxy.change = lambda seen, body: seen["tool"] == "search" and "groups" in body and body.update(more=True)
-        self.assertFailed(self.write()[1], "write", "wrong_answer", "search")
+        for more in ({"more": True}, {"more": True, "cursor": ""}, {"more": None}):
+            self.proxy.change = lambda seen, body: seen["tool"] == "search" and "groups" in body and body.update(more)
+            self.assertFailed(self.write()[1], "write", "wrong_answer", "search")
         self.assertEqual(self.proxy.tools("note_append"), [])
 
     def test_what_is_asked_for_wrongly_sends_nothing(self):
@@ -371,6 +372,7 @@ class Remote(Case):
                      ["--token-a", "file:" + loose], ["--token-a", "env:SMOKE_B"], ["--token-a", "env:PATH"],
                      ["--url", plain], ["--url", self.proxy.url.replace("//", "//me:secret@")],
                      ["--url", self.proxy.url + "?a=b"], ["--url", "https://localhost:0/mcp"],
+                     ["--allow-writes", "--disposable-vault", ""], ["--ca-file", ""],
                      ["--ca-file", loose], ["--expect-a", "ada"]):
             code, verdict = self.check(*args)
             self.assertEqual((code, verdict["failure"]["kind"]), (2, "configuration"), args)
@@ -439,6 +441,9 @@ class Remote(Case):
     def test_a_host_that_is_not_checked_and_one_that_is_not_allowed(self):
         self.proxy.host = "localhost"
         self.assertFailed(self.check()[1], "hosts", "wrong_answer", "foreign_host_served")
+        self.proxy.answer = lambda seen: refused(503) if seen["host"] == smoke.FOREIGN_HOST and seen["token"] else None
+        self.assertFailed(self.check()[1], "hosts", "unavailable", "http_503")
+        self.proxy.answer = lambda _: None
         self.proxy.host = "memory.elsewhere"
         self.assertFailed(self.check()[1], "hosts", "permission", "forbidden")
         self.proxy.host = None
@@ -515,6 +520,10 @@ class Remote(Case):
 
         self.proxy.answer = shared
         self.assertFailed(self.check()[1], "sessions", "wrong_answer", "session_not_bound", "B")
+        self.proxy.seen.clear()
+        self.proxy.answer = lambda seen: refused(503) if seen["token"] == self.tokens["B"] and seen["session"] and (
+            seen["session"] == next(s["session"] for s in self.proxy.seen if s["session"])) else None
+        self.assertFailed(self.check()[1], "sessions", "unavailable", "http_503", "B")
         self.proxy.answer = lambda seen: (202, {}, b"") if seen["http"] == "DELETE" else None
         code, verdict = self.check()
         self.assertFailed(verdict, "cleanup", "wrong_answer", "session_not_closed", "A")
@@ -599,9 +608,11 @@ class Remote(Case):
         self.assertFalse(any("git rm" in step for step in verdict["cleanup"]["steps"]))
 
     def test_json_that_answers_another_request(self):
-        self.proxy.answer = lambda seen: (200, {"Content-Type": "application/json"}, b'{"jsonrpc": "2.0", "id": 999,'
-                                          b' "result": {}}') if seen["tool"] == "status" else None
-        self.assertFailed(self.check()[1], "status", "wrong_answer", "not_mcp", "A")
+        for method, name, number in ("tools/call", "status", b"999"), ("initialize", "sessions", b"true"):
+            self.proxy.answer = lambda seen: (
+                200, {"Content-Type": "application/json", "Mcp-Session-Id": "made-up"},
+                b'{"jsonrpc": "2.0", "id": %s, "result": {}}' % number) if seen["method"] == method else None
+            self.assertFailed(self.check()[1], name, "wrong_answer", "not_mcp", "A")
 
     def test_other_tools_and_an_identity_nobody_proved(self):
         self.proxy.change = lambda seen, body: seen["method"] == "tools/list" and body["tools"].pop()
