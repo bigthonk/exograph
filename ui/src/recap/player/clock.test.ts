@@ -23,6 +23,10 @@ function byHand() {
       waiting = null;
       tick?.();
     },
+    /** Time that passes between two frames. */
+    wait: (ms: number) => {
+      now += ms;
+    },
     idle: () => waiting === null,
   };
 }
@@ -83,6 +87,15 @@ describe('the clock', () => {
     expect(clock.getSnapshot()).toMatchObject({ ms: 1_000, playing: false });
     clock.restart();
     expect(clock.getSnapshot()).toMatchObject({ ms: 0, playing: true });
+  });
+
+  it('counts from the moment of a seek, not from the frame before it', () => {
+    const { clock, pass, wait } = clockOf(1_000);
+    clock.play();
+    wait(60);
+    clock.restart();
+    pass(10);
+    expect(clock.getSnapshot().ms).toBe(10);
   });
 
   it('does not leap over the time a hidden tab gave it no frames', () => {

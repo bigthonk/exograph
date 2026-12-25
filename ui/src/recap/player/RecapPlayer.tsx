@@ -44,7 +44,10 @@ export function RecapPlayer({
   const heading = useId();
   // Other changes are another recap, played from its own beginning. The same ones in a
   // new array are not: a parent that renders again does not interrupt.
-  const night = JSON.stringify([plan.duration, plan.changes.map(({ kind, id }) => [kind, id])]);
+  const night = JSON.stringify([
+    plan.duration,
+    plan.changes.map(({ kind, id, at }) => [kind, id, at]),
+  ]);
   return (
     <section
       aria-labelledby={heading}
@@ -113,7 +116,12 @@ function Playback({ plan, summary }: { plan: RecapPlan; summary: RecapSummary })
 
   return (
     <>
-      <RecapMap plan={plan} ms={ms} still={still} label={`Map of the recap. ${summary.headline}`} />
+      <RecapMap
+        plan={plan}
+        ms={still ? shown : ms}
+        still={still}
+        label={`Map of the recap. ${summary.headline}`}
+      />
       {duration > 0 && (
         <div className="flex flex-col gap-2 border-t border-line p-4">
           <div className="flex justify-between gap-4 text-sm text-fg-muted">

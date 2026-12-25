@@ -202,7 +202,8 @@ export function planRecap(given: readonly RecapChange[], graph?: RecapGraph): Re
   // A line or a link that was written before its note was plays once the note is there.
   const later: Array<Array<{ note: PlannedNote } | { id: string; ends: PlannedNote[] }>> =
     bursts.map(() => []);
-  const drawnEdges = new Set<string>();
+  // Never drawn from the graph: one that is hidden here would show its ends after all.
+  const changedEdges = new Set<string>();
   bursts.forEach((burst, k) => {
     for (const change of burst.changes) {
       if (change.kind === 'note') continue;
@@ -212,13 +213,13 @@ export function planRecap(given: readonly RecapChange[], graph?: RecapGraph): Re
         else hidden.add(change);
         continue;
       }
+      changedEdges.add(change.id);
       // Both ends or nothing: one end alone would say that a hidden note is linked to it.
       const known = (place: RecapPlace | null) =>
         place !== null && (notes.has(place.id) || placeable(place));
       const from = known(change.from) && known(change.to) ? noteAt(change.from) : null;
       const to = from && noteAt(change.to);
       if (from && to) {
-        drawnEdges.add(change.id);
         later[Math.max(k, from.burst ?? 0, to.burst ?? 0)]?.push({
           id: change.id,
           ends: [from, to],
@@ -234,7 +235,7 @@ export function planRecap(given: readonly RecapChange[], graph?: RecapGraph): Re
   for (const { id, from, to } of graph?.edges ?? []) {
     const a = notes.get(from);
     const b = notes.get(to);
-    if (!a || !b || drawnEdges.has(id)) continue;
+    if (!a || !b || changedEdges.has(id)) continue;
     edge(id, a, b, { start: Math.max(a.start, b.start), end: Math.max(a.end, b.end) }, null);
   }
   bursts.forEach((burst, k) => {

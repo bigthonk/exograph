@@ -33,7 +33,8 @@ export type RecapChange =
 
 /**
  * The map around the changes, as it was before them or as it is now. What a change adds
- * is kept back until that change plays, so today's graph will do.
+ * is kept back until that change plays, so today's graph will do. An edge whose change
+ * cannot be drawn is not drawn from here either.
  */
 export interface RecapGraph {
   notes: readonly RecapPlace[];

@@ -9,10 +9,13 @@ const NAMES: Record<RecapChange['kind'], string> = {
   observation: 'observation',
   edge: 'link',
 };
+/** The words around the numbers and dates are English, and so are these. */
+const LOCALE = 'en';
 /** Names listed before the rest are only counted. */
 const FEW = 3;
 
-const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+const plural = (n: number, word: string) =>
+  `${n.toLocaleString(LOCALE)} ${word}${n === 1 ? '' : 's'}`;
 
 function list(parts: readonly string[]): string {
   return parts.length < 2
@@ -22,7 +25,9 @@ function list(parts: readonly string[]): string {
 
 function few(names: readonly string[]): string {
   const rest = names.length - FEW;
-  return rest > 0 ? `${names.slice(0, FEW).join(', ')} and ${rest} more` : list(names);
+  return rest > 0
+    ? `${names.slice(0, FEW).join(', ')} and ${rest.toLocaleString(LOCALE)} more`
+    : list(names);
 }
 
 export function countsText(counts: Counts): string {
@@ -43,8 +48,8 @@ export function rangeText(
 ): string {
   if (first === null || last === null) return 'Time not known';
   const zone = timeZone === undefined ? {} : { timeZone };
-  const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', ...zone });
-  const time = new Intl.DateTimeFormat(undefined, {
+  const day = new Intl.DateTimeFormat(LOCALE, { month: 'short', day: 'numeric', ...zone });
+  const time = new Intl.DateTimeFormat(LOCALE, {
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
@@ -58,9 +63,10 @@ export function rangeText(
 }
 
 function nameOf(change: RecapChange): string | undefined {
-  if (change.kind !== 'edge') return change.place?.title;
-  const { from, to } = change;
-  return from?.title && to?.title ? `${from.title} → ${to.title}` : undefined;
+  if (change.kind !== 'edge') return change.place?.title?.trim() || undefined;
+  const from = change.from?.title?.trim();
+  const to = change.to?.title?.trim();
+  return from && to ? `${from} → ${to}` : undefined;
 }
 
 export interface RecapSummary {

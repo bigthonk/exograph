@@ -10,11 +10,13 @@ import { RecapPlayer } from './index';
 
 let frames: Array<() => void> = [];
 let now = 0;
+let painted = vi.fn();
 
 beforeEach(() => {
   frames = [];
   now = 0;
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  painted = vi.fn(() => null);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(painted);
   vi.spyOn(performance, 'now').mockImplementation(() => now);
   vi.stubGlobal('requestAnimationFrame', (tick: () => void) => frames.push(tick));
   vi.stubGlobal('cancelAnimationFrame', (id: number) => {
@@ -123,6 +125,27 @@ describe('the recap player', () => {
     expect(region).not.toHaveTextContent('Unplaced note');
   });
 
+  it('reads the same on a computer set to another language', () => {
+    const { DateTimeFormat } = Intl;
+    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locale, options) {
+      return new DateTimeFormat(locale ?? 'de', options);
+    });
+    render(player(syntheticNight(300)));
+    expect(screen.getByText(/ by 3 contributors, Dec 24, 22:40 to Dec 25, 05:14\.$/)).toBeVisible();
+  });
+
+  it('passes over a blank title', () => {
+    const at = '2026-12-25T01:00:00Z';
+    const changes = [' ', 'Harbor plan'].map((title, x) => ({
+      kind: 'note' as const,
+      id: title,
+      at,
+      place: { id: title, x, y: 0, title },
+    }));
+    render(player({ changes, graph: { notes: [], edges: [] } }));
+    expect(screen.getByText('Harbor plan')).toBeVisible();
+  });
+
   it('has nothing to play when nothing changed', () => {
     render(player(syntheticNight(0)));
     expect(screen.getByText('No changes to play.')).toBeVisible();
@@ -136,6 +159,12 @@ describe('the recap player', () => {
     fireEvent.change(slider(), { target: { value: '6000' } });
     rerender(player(syntheticNight(300)));
     expect(position()).toBe(6_000);
+    // The same changes at other times are other bursts.
+    const { changes, graph } = syntheticNight(300);
+    const at = new Date(Date.parse(changes[0]?.at ?? '') + 1).toISOString();
+    rerender(player({ graph, changes: changes.map((c, i) => (i === 0 ? { ...c, at } : c)) }));
+    expect(position()).toBe(0);
+    fireEvent.change(slider(), { target: { value: '6000' } });
     rerender(player(syntheticNight(200)));
     expect(position()).toBe(0);
   });
@@ -178,6 +207,8 @@ describe('with motion reduced', () => {
       pass(100);
     }
     expect(seen.size).toBe(8);
+    // The map is painted when the still changes, not on every frame.
+    expect(painted.mock.calls.length).toBeLessThan(20);
   });
 });
 

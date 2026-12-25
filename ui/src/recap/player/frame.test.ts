@@ -255,6 +255,15 @@ describe('missing ends', () => {
     expect(planRecap([{ ...change, from: null, to: HERE }]).notes).toEqual([]);
   });
 
+  it('does not draw a hidden link from the graph instead', () => {
+    const plan = planRecap(
+      [{ kind: 'edge', id: 'e', at: '2026-12-25T01:00:00Z', from: HERE, to: null }],
+      { notes: [HERE, THERE], edges: [{ id: 'e', from: 'a', to: 'b' }] },
+    );
+    expect(plan.hidden.size).toBe(1);
+    expect(plan.edges).toEqual([]);
+  });
+
   it('lets a link that was written before its note wait for it', () => {
     const born = plan.notes.find((n) => n.id === 'there');
     expect(born?.burst).toBe(plan.bursts.length - 1);

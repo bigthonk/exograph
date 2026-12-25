@@ -70,6 +70,11 @@ export class RecapClock {
 
   /** Goes to a moment, playing or not; the end stops it. */
   seek(ms: number) {
+    this.last = this.ticker.now();
+    this.move(ms);
+  }
+
+  private move(ms: number) {
     const to = Math.min(this.duration, Math.max(0, ms));
     this.set({ ms: to });
     if (to === this.duration) this.pause();
@@ -89,7 +94,7 @@ export class RecapClock {
     const passed = Math.min(LONGEST_FRAME_MS, Math.max(0, now - this.last));
     this.last = now;
     this.frame = this.ticker.request(this.tick);
-    this.seek(this.state.ms + passed * this.state.speed);
+    this.move(this.state.ms + passed * this.state.speed);
   };
 
   private set(change: Partial<ClockState>) {
