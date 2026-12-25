@@ -26,34 +26,35 @@ Every route gave the same state and the same citations.
 
 | History | raw, line by line | raw, whole notes | current-answer JSON | compact projection |
 | --- | --- | --- | --- | --- |
-| settled, 1 | 37,874 | 22,943 | 20,134 | 13,533 |
-| settled, 10 | 54,111 | 26,921 | 33,633 | 13,546 |
-| settled, 100 | 222,049 | 68,659 | 169,332 | 13,538 |
-| disputed, 1 | 40,489 | 24,871 | 21,445 | 14,106 |
-| disputed, 10 | 56,724 | 28,848 | 34,944 | 14,119 |
-| disputed, 100 | 224,677 | 70,591 | 170,645 | 14,113 |
-| unconfirmed, 1 | 40,885 | 25,052 | 21,599 | 14,926 |
-| unconfirmed, 10 | 57,122 | 29,030 | 35,098 | 14,978 |
-| unconfirmed, 100 | 225,075 | 70,774 | 170,799 | 15,488 |
+| settled, 1 | 37,874 | 22,943 | 20,134 | 13,570 |
+| settled, 10 | 54,111 | 26,921 | 33,633 | 13,583 |
+| settled, 100 | 222,049 | 68,659 | 169,332 | 13,575 |
+| disputed, 1 | 40,489 | 24,871 | 21,445 | 14,179 |
+| disputed, 10 | 56,724 | 28,848 | 34,944 | 14,192 |
+| disputed, 100 | 224,677 | 70,591 | 170,645 | 14,186 |
+| unconfirmed, 1 | 40,885 | 25,052 | 21,599 | 14,999 |
+| unconfirmed, 10 | 57,122 | 29,030 | 35,098 | 15,051 |
+| unconfirmed, 100 | 225,075 | 70,774 | 170,799 | 15,561 |
 
 - **The current-answer JSON is short only for a short history.** From 10 corrections on it costs
   more than reading the whole note, because it lists every line that ever held.
 - **A short form of it stays the same size** from 1 to 100 corrections. Only the leads of an
   unconfirmed history add to it.
 - **That moves work, it does not remove it.** For 100 corrections the client makes about 450 calls and the
-  server returns 1.1 MB, for a result of 590 to 2,540 bytes. The shortest raw route needs 7 to 9 calls.
+  server returns 1.1 MB, for a result of less than 3 kB. The shortest raw route needs 7 to 9 calls.
 
 The largest costs that can go with the same verified answer, for 100 corrections:
 
 | Avoidable cost, in bytes | settled, 100 | disputed, 100 | unconfirmed, 100 |
 | --- | --- | --- | --- |
-| raw: reading line by line, not whole notes | 153,390 | 154,086 | 154,301 |
+| raw: line by line, not whole notes | 153,390 | 154,086 | 154,301 |
 | JSON: settled history | 103,583 | 103,583 | 103,584 |
 | JSON: indentation | 46,601 | 46,989 | 47,040 |
 | JSON: leads | 5,134 | 5,134 | 0 |
-| JSON: repeated and empty fields | 518 | 868 | 4,729 |
+| JSON: fields | 481 | 795 | 4,656 |
 
-The first is a cost of the raw route alone. The steps on the JSON are taken in the order of
+The first is the whole difference between the two raw routes: one more search, both of them detailed, and
+a read for each line. The steps on the JSON are taken in the order of
 [project.py](project.py) and add up. A client that only runs the local command
 needs no tool definitions of Exograph either, which is 12,718 bytes less than the tables say.
 
@@ -92,11 +93,12 @@ only, so they would miss an objection to an earlier line that nobody settled. Th
 
 `project.py` works on the finished JSON. It never shortens a list: a line is shown, or counted under `omitted`.
 
-- Left out: settled earlier lines; leads, unless the state is `unknown`; indentation; empty fields; and
-  what the id or the line's own text already says.
+- Left out: settled earlier lines; leads, unless the state is `unknown`; indentation; empty fields;
+  what the id or the line's own text already says; and the checksums of the source files and of the
+  leads, which nothing else in the short form says.
 - Always kept: the state, its reason and the day; every line that holds, is unconfirmed, undated or
   still to come; an earlier line that only an unconfirmed one replaced, or that a shown line contradicts;
-  the last lines when nothing holds; and for each its text, place, checksum, writer, dates and
+  the last lines when nothing holds; and for each its text, place, checksum, writer and on whose behalf, dates and
   sources, with a plain `"has_source": false` where there is none.
 
 A question about the history itself needs the full JSON. The offline tests also try these rules on
@@ -126,13 +128,15 @@ turn pays for earlier results each time, so many calls cost more there than thes
 
 `run.py` removes the file named by `--out` first. It exits 1 and writes no report when
 
-- [judge.py](judge.py), which sees only what the model was given, finds another state than the key, or a line that holds or
-  is open without its exact place, id, checksum, text, writer, source file and message;
+- [judge.py](judge.py), which sees only what the model was given, finds another state or reason than the key, takes a
+  line that somebody only inferred for one that was stated, misses the exact place, id, checksum, text, writer,
+  source file or message of a line, or finds that two answers do not fit together;
 - a step of the projection loses any of that;
-- the index is deleted and rebuilt, and any call, byte or answer differs;
+- the index is deleted and rebuilt, and any request or answer of the server differs in a byte;
+- a timed run gives the model anything else than the checked one;
 - the command prints anything else than what was counted;
 - the tool list or an answer is not what the contract says;
-- the private line is served, or its own reader cannot find it;
+- an answer names or shows anything of the private vault, or its own reader cannot find the line in it;
 - a file of the root was changed;
 - a shortcut no longer looks right on a settled history, or no longer hides the dispute.
 

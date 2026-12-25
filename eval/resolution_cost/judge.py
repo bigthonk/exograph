@@ -4,8 +4,9 @@ the key. A route that fails here has no savings.
 Two readers: one of raw results, one of the current-answer JSON in its full or short form.
 Both give the state, the lines that hold, and the lines between which the record is open, each
 with what must be cited: place, line id, note checksum, exact text, writer, and the source with
-its file and message.
+its vault, file and message. What was given must also agree with itself.
 """
+import hashlib
 import json
 import re
 
@@ -15,18 +16,34 @@ LINE = re.compile(r"- \[(?P<category>[\w-]+)\] .*#(?P<provenance>stated|inferred
                   r"\((?P<day>[0-9-]+)\)$")
 
 
-def finding(state, holds, open_=()):
-    order = lambda lines: sorted(lines, key=lambda x: (str(x["vault"]), str(x["note"]), x["line"]))  # noqa: E731
-    return {"state": state, "holds": order(holds), "open": order(open_)}
+LINES = ("holds", "replaced", "unconfirmed")
+
+
+def finding(state, reason, holds=(), replaced=(), unconfirmed=(), problems=()):
+    """`replaced` was stated and then replaced by a line of `unconfirmed`, which nobody confirmed."""
+    def ordered(lines):
+        return sorted(lines, key=lambda x: (str(x["vault"]), str(x["note"]), x["line"]))
+    return {"state": state, "reason": reason, "holds": ordered(holds), "replaced": ordered(replaced),
+            "unconfirmed": ordered(unconfirmed), "problems": list(problems)}
 
 
 def from_raw(texts, day, words):
     """Reads the results of `search`, `read` and `links`, in any order."""
-    rows, ids, replaced, contradicted, files, writers = {}, {}, {}, {}, {}, {}
+    rows, ids, replaced, contradicted, files, writers, checksums, problems = {}, {}, {}, {}, {}, {}, {}, []
+
+    def note(facts, at, value):
+        """Every answer must say the same of one thing."""
+        if facts.setdefault(at, value) != value:
+            problems.append("%s: told both %s and %s" % (at, facts[at], value))
+
+    def whole(loc):
+        note(checksums, (loc["vault"], loc["note"]), loc["checksum"])
 
     def seen(loc):
-        ids[loc["vault"], loc["note"], loc["lines"][0]] = loc["line_id"], loc["checksum"]
-        return loc["vault"], loc["note"], loc["lines"][0]
+        at = loc["vault"], loc["note"], loc["lines"][0]
+        whole(loc)
+        note(ids, at, loc["line_id"])
+        return at
 
     for text in texts:
         body = json.loads(text)
@@ -34,22 +51,24 @@ def from_raw(texts, day, words):
             if "line_id" in hit["loc"]:
                 at = seen(hit["loc"])
                 if "text" in hit:
-                    rows[at], = hit["text"]
+                    note(rows, at, "\n".join(hit["text"]))
                 if "superseded_by" in hit:
-                    replaced[at] = [seen(x) for x in hit["superseded_by"]]
+                    note(replaced, at, [seen(x) for x in hit["superseded_by"]])
         if "text" in body:
             loc = body["loc"]
+            whole(loc)
             for number, row in enumerate(body["text"].removesuffix("\n").split("\n"), loc.get("lines", [1])[0]):
-                rows[loc["vault"], loc["note"], number] = row
+                note(rows, (loc["vault"], loc["note"], number), row)
             for item in body.get("superseded", []):
-                replaced[loc["vault"], loc["note"], item["line"]] = [seen(x) for x in item["by"]]
+                note(replaced, (loc["vault"], loc["note"], item["line"]), [seen(x) for x in item["by"]])
             for line in body.get("lines", []):
                 seen(line["loc"])
         for edge in body.get("edges", []):
             at = seen(edge["from"])
-            writers[at] = edge["by"]["actor"]
+            note(writers, at, edge["by"]["actor"])
+            whole(edge["to"])
             if edge["name"] == "src":
-                files[at] = edge["to"]["note"]
+                note(files, at, "%(vault)s:%(note)s" % edge["to"])
             elif edge["name"] == "contradicts":
                 contradicted.setdefault(seen(edge["to"]), []).append(at)
 
@@ -58,36 +77,43 @@ def from_raw(texts, day, words):
         return found if found and found["day"] <= day else None
 
     def cite(at):
-        found, (line_id, checksum) = parsed(at), ids.get(at, (None, None))
-        return dict(zip(CITED, (*at, line_id, checksum, rows.get(at), writers.get(at), files.get(at),
+        found, line_id = parsed(at), ids.get(at)
+        if line_id != hashlib.sha256(rows.get(at, "")[2:].encode()).hexdigest()[:12]:   # contract 4.4
+            problems.append("%s: its id %s is not that of its text" % (at, line_id))
+        return dict(zip(CITED, (*at, line_id, checksums.get(at[:2]), rows.get(at), writers.get(at), files.get(at),
                                 found and found["at"])))
 
     # every history that a line with the words belongs to, to its end
-    ends, todo, done = {}, [at for at, row in rows.items() if parsed(at) and all(w in row.lower() for w in words)], set()
+    ends, old, new, done = set(), set(), set(), set()
+    todo = [at for at, row in rows.items() if parsed(at) and all(w in row.lower() for w in words)]
     while todo:
         at = todo.pop()
         if at in done:
             continue
         done.add(at)
         by = replaced.get(at, [])
+        doubtful = [x for x in by if parsed(x) and parsed(x)["provenance"] != "stated"]
         todo += by
-        for other in by:
-            if parsed(other) and parsed(other)["provenance"] != "stated":
-                ends.setdefault(at, []).append(other)   # replaced, and nobody confirmed it
-        if not by:
-            ends.setdefault(at, [])
+        if doubtful:
+            old.add(at)
+            new.update(doubtful)
+        elif not by:
+            ends.add(at)
             todo += contradicted.get(at, [])
-    open_ = {at for old, new in ends.items() for at in ([old] + new if new else [])}
-    holds = [at for at in ends if at not in open_]
-    if open_:
-        return finding("unknown", map(cite, holds), map(cite, open_))
-    state = {0: "unknown", 1: "current"}.get(len(holds), "disputed")
-    return finding(state, map(cite, holds))
+    holds = ends - new
+    if old:
+        state = "unknown", "unconfirmed_replacement"
+    elif len(holds) > 1:
+        state = "disputed", "contradiction" if holds & set(contradicted) else "no_replacement"
+    else:
+        state = ("current", None) if holds else ("unknown", "no_evidence")
+    cited = [[cite(at) for at in lines] for lines in (holds, old, new)]
+    return finding(*state, *cited, problems)
 
 
-def from_answer(text):
-    """Reads what the client printed, in its full form or a shorter one. With no `state`, as in a
-    form that gives only claims, a reader has only their number to go by."""
+def from_answer(text, claims_only=False):
+    """Reads what the client printed, in its full form or a shorter one. `claims_only` is for the
+    shortcut that gives claims and no state: its reader has only their number to go by."""
     answer = json.loads(text)
 
     def cite(x):
@@ -96,23 +122,24 @@ def from_answer(text):
         source = x["sources"][0]
         file = source.get("file")
         return dict(zip(CITED, (vault, note, x["line"], line_id, x["checksum"], x["quote"], x["by"]["actor"],
-                                file["note"] if isinstance(file, dict) else file and file.split(":", 1)[1],
-                                source.get("at"))))
+                                "%(vault)s:%(note)s" % file if isinstance(file, dict) else file, source.get("at"))))
     holds = [cite(x) for x in answer.get("current", [])]
-    open_ = [cite(x) for x in answer.get("unconfirmed", [])] + [
-        cite(x) for x in answer.get("previous", []) if x["ended"]["how"] == "unconfirmed replacement"]
-    state = answer.get("state") or {0: "unknown", 1: "current"}.get(len(holds), "disputed")
-    if state == "disputed" and len(holds) < 2 or state == "current" and len(holds) != 1:
-        state += ", with %d lines" % len(holds)
-    return finding(state, holds, open_)
+    replaced = [cite(x) for x in answer.get("previous", []) if x["ended"]["how"] == "unconfirmed replacement"]
+    unconfirmed = [cite(x) for x in answer.get("unconfirmed", [])]
+    if claims_only:
+        state, reason = {0: "unknown", 1: "current"}.get(len(holds), "disputed"), None
+    else:
+        state, reason = answer.get("state", "not given"), answer.get("reason")
+    return finding(state, reason, holds, replaced, unconfirmed)
 
 
 def differences(key, found):
-    """What is wrong, in words. Empty when the state, every cited line and what is open agree."""
-    want, out = finding(key["state"], key["holds"], key["open"]), []
-    if found["state"] != want["state"]:
-        out.append("state is %s, not %s" % (found["state"], want["state"]))
-    for name in ("holds", "open"):
+    """What is wrong, in words. Empty when the state, its reason and every cited line agree."""
+    want, out = finding(**key), list(found["problems"])
+    for name in ("state", "reason"):
+        if found[name] != want[name]:
+            out.append("%s is %s, not %s" % (name, found[name], want[name]))
+    for name in LINES:
         lost = [x for x in want[name] if x not in found[name]]
         extra = [x for x in found[name] if x not in want[name]]
         out += ["%s: %s line %d %s" % (name, x["note"], x["line"], what)

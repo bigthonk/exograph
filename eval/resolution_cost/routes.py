@@ -4,6 +4,7 @@ A `Session` counts every call. What the model sees is counted apart: on the raw 
 model makes the calls and is given every result; on the client's routes a local program makes
 them, and the model is given what that prints.
 """
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -14,7 +15,7 @@ sys.path[:0] = [str(HERE.parent), str(HERE.parents[1] / "examples/current-answer
 import mcp  # noqa: E402
 from current_answer import current_answer  # noqa: E402
 from histories import DAY, QUERY, READER  # noqa: E402
-from project import dumps, project, short_lines  # noqa: E402
+from project import dumps, project, fewer_fields  # noqa: E402
 
 PAGE = 50   # hits per page, as the client asks
 
@@ -25,6 +26,10 @@ class Failed(Exception):
 
 def compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def sha256(value):
+    return hashlib.sha256(compact(value).encode()).hexdigest()
 
 
 def size(text):
@@ -83,9 +88,10 @@ class Session:
         return ok, body
 
     def ask(self, tool, **args):
-        """A call of a raw route. Nothing may be missing from its answer but further pages."""
+        """A call of a raw route. Nothing may be missing from its answer but further pages, and
+        any object in it can say that it was cut (contract 3.2)."""
         ok, body = self.call(tool, args)
-        if not ok or body.get("cut") or body.get("partial") or body.get("unindexed") or body.get("skipped"):
+        if not ok or '"cut":true' in compact(body) or body.get("partial") or body.get("unindexed") or body.get("skipped"):
             raise Failed("%s %s: %s" % (tool, compact(args), compact(body)[:500]))
         return body
 
@@ -217,19 +223,20 @@ def take(session, route):
 
 
 def timed(binary, root, route):
-    """Seconds from starting the server to the answer, and those of them inside tool calls."""
+    """Seconds from starting the server to the answer, those of them inside tool calls, and what
+    the model was given, for the caller to check."""
     start = time.perf_counter()
     with Session(binary, root, check=False) as session:
-        take(session, route)
+        _, given = take(session, route)
         total = time.perf_counter() - start
-    return total, sum(c["seconds"] for c in session.calls)
+    return total, sum(c["seconds"] for c in session.calls), given
 
 
 # ---- shortcuts that look like savings and are not ----
 
 def first_claim(session):
     """The claim that comes first in the current-answer JSON, without the state."""
-    answer = short_lines(client(session))
+    answer = fewer_fields(client(session))
     return [dumps({"on": answer["on"], "current": answer.get("current", [])[:1]})]
 
 

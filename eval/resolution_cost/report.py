@@ -30,7 +30,7 @@ def avoidable(case):
     """What could be left out with the same verified answer, largest first."""
     if any(step["wrong"] != [] for step in case["projection"]):
         raise Unverified("a step of the projection was not verified")
-    out = [("raw: reading line by line, not whole notes", saving(case, LINES, NOTES))]
+    out = [("raw: line by line, not whole notes", saving(case, LINES, NOTES))]
     out += [("JSON: " + step["removes"], step["bytes"]) for step in case["projection"]]
     return sorted(out, key=lambda x: -x[1])
 
@@ -120,12 +120,12 @@ def render(result):
                for c, r, _ in each_route(result)]),
         "## The largest avoidable costs",
         "Bytes that can go with the same verified answer, for each history. The steps on the JSON are "
-        "taken in the order of `project.py`, so they add up. Reading line by line is a cost of the raw "
-        "route alone.",
+        "taken in the order of `project.py`, so they add up. The raw row is the whole difference between "
+        "the two raw routes: one more search, both of them detailed, and a read for each line.",
         table(["Cost", *map(label, cases)],
               [[what, *(number(dict(avoidable(c))[what]) for c in cases)] for what, _ in avoidable(longest)]),
         "### Where the bytes of a long history are",
-        "The current-answer JSON of `%s`, by field over all %s bytes of its lines, without indentation:" % (
+        "The current-answer JSON of `%s`, by field over all %s bytes of the lines it lists, without indentation:" % (
             label(longest), number(listed)),
         table(["Field", "Bytes", "Share"],
               [[name, number(longest["answer_fields"][name]), percent(longest["answer_fields"][name], listed)]

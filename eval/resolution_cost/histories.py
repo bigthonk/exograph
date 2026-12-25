@@ -100,7 +100,7 @@ class History:
         return {"vault": vault, "note": path, "line": self.files[name].count("\n"), "quote": quote,
                 "line_id": sha(quote[2:].encode())[:12], "actor": "agent:" + agent,
                 "title": self.files[name].split("\n")[1].removeprefix("title: "),
-                "source": LOG, "at": "m%d" % self.messages}
+                "source": "%s:%s" % (vault, LOG), "at": "m%d" % self.messages}
 
     def write(self, root):
         for name, text in self.files.items():
@@ -110,7 +110,7 @@ class History:
 
     def cited(self, line):
         """What a reader must be able to say of a line: where it is, its exact text, who wrote
-        it and the file and message it rests on."""
+        it, and the vault, file and message it rests on."""
         checksum = "sha256:" + sha(self.files["vaults/%s/%s" % (line["vault"], line["note"])].encode())
         return {**{k: line[k] for k in ("vault", "note", "line", "line_id", "quote", "actor", "source", "at")},
                 "checksum": checksum}
@@ -139,13 +139,11 @@ def build(shape, revisions):
         day = (datetime.date(2026, 1, 5) + datetime.timedelta(days=3 * i)).isoformat()
         last = h.line("scout", NOTE, "supersedes" if last else "decision",
                       WORDINGS[wording(i)] % (30 + i), day, about=last)
-    holds, open_, state = [last], [], "current"
+    key = {"state": "current", "reason": None, "holds": [last], "replaced": [], "unconfirmed": []}
     if shape == "disputed":
-        holds.append(h.line("wren", AUDIT, "contradiction", "The auditors were promised 400 days.",
-                            "2026-12-01", about=last))
-        state = "disputed"
+        key.update(state="disputed", reason="contradiction", holds=[last, h.line(
+            "wren", AUDIT, "contradiction", "The auditors were promised 400 days.", "2026-12-01", about=last)])
     elif shape == "unconfirmed":
-        open_ = [last, h.line("wren", AUDIT, "supersedes", "The cleanup job looks set to 7 days.",
-                              "2026-12-01", "inferred", about=last)]
-        holds, state = [], "unknown"
-    return h, {"state": state, "holds": [h.cited(x) for x in holds], "open": [h.cited(x) for x in open_]}
+        key.update(state="unknown", reason="unconfirmed_replacement", holds=[], replaced=[last], unconfirmed=[h.line(
+            "wren", AUDIT, "supersedes", "The cleanup job looks set to 7 days.", "2026-12-01", "inferred", about=last)])
+    return h, {k: [h.cited(x) for x in v] if isinstance(v, list) else v for k, v in key.items()}

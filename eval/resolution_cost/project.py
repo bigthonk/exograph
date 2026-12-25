@@ -26,11 +26,15 @@ def pertinent(answer):
     - when nothing holds, the last lines of each history: they are the answer to "what was it".
       A replacement that is still to come does not make a line less than the last.
     """
-    objected = {at for name in LISTS[:-1] for x in answer[name] for at in x["contradicts"]}
     started = {x["id"] for name in ("current", "unconfirmed", "previous") for x in answer[name]}
-    return [x for x in answer["previous"]
-            if x["ended"]["how"] == "unconfirmed replacement" or x["id"] in objected
-            or answer["state"] in ("previous", "unknown") and not started & set(x["replaced_by"])]
+    kept = {x["id"] for x in answer["previous"] if x["ended"]["how"] == "unconfirmed replacement"
+            or answer["state"] in ("previous", "unknown") and not started & set(x["replaced_by"])}
+    shown = [x for name in LISTS[:-1] for x in answer[name]] + [x for x in answer["previous"] if x["id"] in kept]
+    while shown:   # what a kept line contradicts is kept, and can contradict another
+        objected = set(shown.pop()["contradicts"]) - kept
+        shown += [x for x in answer["previous"] if x["id"] in objected]
+        kept |= objected
+    return [x for x in answer["previous"] if x["id"] in kept]
 
 
 def without_settled_history(answer):
@@ -50,9 +54,10 @@ def omit(answer, name, kept):
     return {**answer, name: kept, **({"omitted": omitted} if omitted else {})}
 
 
-def short_lines(answer):
-    """Each line with its exact text, place, writer, dates and evidence, without empty fields
-    and without what its id or text already says."""
+def fewer_fields(answer):
+    """Each line with its exact text, place, writer, dates and evidence. Empty fields go, and what
+    the id or the text of the line says too. Two things go that nothing else here says: the
+    checksums of the source files and of the leads."""
     out = {k: v for k, v in answer.items() if v or k in ("state", "on")}
     for name in LISTS:
         if name in out:
@@ -74,7 +79,7 @@ def short(line):
                 **({"file": "%(vault)s:%(note)s" % x["file"]} if x["file"] else {"resolved": x["resolved"]})}
                for x in line["sources"]]
     out = {"id": line["id"], "line": line["line"], "checksum": line["checksum"], "quote": line["quote"],
-           "provenance": line["provenance"], "by": {k: line["by"][k] for k in ("actor", "kind")},
+           "provenance": line["provenance"], "by": line["by"],
            "from": line["from"], "to": line["to"], "sources": sources, "anchors": line["anchors"],
            "contradicts": line["contradicts"], "endorsed_by": line["endorsed_by"],
            "copies": [x["line"] for x in line["copies"]], "ended": line.get("ended")}
@@ -89,7 +94,7 @@ def short(line):
 STAGES = (("indentation", same),
           ("settled history", without_settled_history),
           ("leads", without_leads),
-          ("repeated and empty fields", short_lines))
+          ("fields", fewer_fields))
 
 
 def staged(answer):
@@ -101,7 +106,7 @@ def staged(answer):
 
 def project(answer):
     if "projects" in answer:   # several notes have one name, and each has an answer of its own
-        return {**short_lines({k: v for k, v in answer.items() if k != "projects"}), "projects": [
+        return {**fewer_fields({k: v for k, v in answer.items() if k != "projects"}), "projects": [
             {**x, "answer": project(x["answer"])} for x in answer["projects"]]}
     for _, answer in staged(answer):
         pass

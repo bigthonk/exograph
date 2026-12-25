@@ -32,10 +32,11 @@ import judge
 import project
 import report
 import routes
-from routes import Failed, compact, size
+from routes import Failed, compact, sha256, size
 
 REPO = routes.HERE.parents[1]
 CASES = [(shape, revisions) for shape in histories.SHAPES for revisions in histories.REVISIONS]
+READABLE = {"org", "person/dee", "agent/relay"}   # what the reader may read: the shared vault and its own two, which are empty
 STRANGER = ["--as", "agent:carol-bot", "--for", "person:carol"]
 
 
@@ -64,8 +65,12 @@ def on_disk(root, files):
 
 def found(route, given):
     if route in routes.RAW:
-        return judge.from_raw(given, histories.DAY, histories.QUERY.split())
+        return raw_finding(given)
     return judge.from_answer(given[0])
+
+
+def raw_finding(given):
+    return judge.from_raw(given, histories.DAY, histories.QUERY.split())
 
 
 def by_tool(calls):
@@ -90,13 +95,25 @@ def parts(texts):
 
 
 def fields(answer):
-    """The bytes of each field over all lines that the current-answer JSON lists, as compact JSON."""
-    out = {}
+    """The bytes of each field over all lines that the current-answer JSON lists, as compact JSON.
+    `(framing)` is the braces and commas of the lines."""
+    out, total = {}, 0
     for name in project.LISTS:
         for line in answer[name]:
+            total += size(compact(line))
             for key, value in line.items():
                 out[key] = out.get(key, 0) + size(compact({key: value})) - 2
-    return out
+    return {**out, "(framing)": total - sum(out.values())}
+
+
+def only_readable(calls):
+    """No answer may show or name anything of a vault that the reader may not read."""
+    for call in calls:
+        body = json.loads(call["text"])
+        vaults = {loc["vault"] for loc in routes.mcp.note_locs(body)} | set(body.get("vaults", []))
+        if not vaults <= READABLE or histories.SECRET in call["text"]:
+            raise Failed("%s %s: the reader was shown something of a private vault: %s" % (
+                call["tool"], compact(call["arguments"]), sorted(vaults - READABLE) or histories.SECRET))
 
 
 def measure(binary, root, route):
@@ -104,13 +121,15 @@ def measure(binary, root, route):
     with routes.Session(binary, root) as session:
         definitions = session.definitions()
         sent, given = routes.take(session, route)
-    if any(histories.SECRET in text for text in given + [c["text"] for c in session.calls]):
-        raise Failed("%s: the reader was shown a line of a private vault" % route)
+    only_readable(session.calls)
     model = {"definitions": size(definitions), "calls": sum(map(size, sent)), "results": sum(map(size, given))}
     row = {"route": route,
-           "model": {"tool_calls": len(sent), "bytes": {**model, "final_context": sum(model.values())}},
+           "model": {"tool_calls": len(sent), "bytes": {**model, "final_context": sum(model.values())},
+                     "results_sha256": sha256(given)},
            "backend": {"calls": len(session.calls), "bytes": sum(size(c["text"]) for c in session.calls),
-                       "by_tool": by_tool(session.calls)}}
+                       "by_tool": by_tool(session.calls),
+                       # every request and answer, in order
+                       "transcript_sha256": sha256([[c["tool"], c["arguments"], c["text"]] for c in session.calls])}}
     if route in routes.RAW:
         row["result_parts"] = parts([(c["tool"], c["text"]) for c in session.calls])
     return row, given
@@ -141,7 +160,7 @@ def shortcuts(binary, root, key, shape):
     for name, (shortcut, raw) in routes.SHORTCUTS.items():
         with routes.Session(binary, root) as session:
             given = shortcut(session)
-        got = found(next(iter(routes.RAW)) if raw else None, given)
+        got = raw_finding(given) if raw else judge.from_answer(given[0], claims_only=True)
         wrong = judge.differences(key, got)
         # On a settled history it must look right, or it would not tempt anyone; in a dispute it
         # must give the one answer that the checks are there to refuse.
@@ -189,8 +208,10 @@ def verify(binary, shape, revisions):
     return case
 
 
-def time_all(binary, work, samples):
-    """Every route of every case, one after another and never two at once, in turn."""
+def time_all(binary, work, samples, cases):
+    """Every route of every case, one after another and never two at once, in turn. A run counts
+    only if it gave the model just what the checked run gave it."""
+    checked = {(c["shape"], c["revisions"], r["route"]): r["model"]["results_sha256"] for c in cases for r in c["routes"]}
     roots = {}
     for shape, revisions in CASES:
         root = roots[shape, revisions] = work / ("%s-%d" % (shape, revisions))
@@ -200,7 +221,10 @@ def time_all(binary, work, samples):
     for _ in range(samples):
         for case, root in roots.items():
             for route in routes.ROUTES:
-                taken.setdefault((*case, route), []).append(routes.timed(binary, root, route))
+                *times, given = routes.timed(binary, root, route)
+                if sha256(given) != checked[(*case, route)]:
+                    raise Failed("%s, %d, %s: a timed run gave another answer than the checked one" % (*case, route))
+                taken.setdefault((*case, route), []).append(times)
     return {"samples": samples, "unit": "milliseconds", "rows": [
         {"shape": shape, "revisions": revisions, "route": route,
          "total": spread([t for t, _ in times]), "in_tool_calls": spread([t for _, t in times])}
@@ -218,15 +242,16 @@ def run(binary, work, samples, jobs, revision):
         order = sorted(CASES, key=lambda case: -case[1])
         done = dict(zip(order, pool.map(verify, [binary] * len(order), *zip(*order))))
     version = subprocess.run([str(binary), "--version"], capture_output=True, text=True, check=True).stdout.strip()
+    cases = [done[case] for case in CASES]
     return {
         "binary": {"name": binary.name, "version": version, "revision_as_given": revision,
                    "sha256": hashlib.sha256(binary.read_bytes()).hexdigest()},
         "question": histories.QUESTION, "query": histories.QUERY, "day": histories.DAY,
         "reader": " ".join(histories.READER),
         "commands": {name: command for name, (command, _) in routes.LOCAL.items()},
-        "cases": [done[case] for case in CASES],
+        "cases": cases,
         "timing": {"python": platform.python_version(), "system": platform.system(), "cpus": os.cpu_count(),
-                   **time_all(binary, work, samples)},
+                   **time_all(binary, work, samples, cases)},
         "measured_tokens": None,
     }
 
@@ -242,6 +267,7 @@ def main():
     if args.samples < 1 or args.jobs < 1:
         parser.error("--samples and --jobs are at least 1")
     if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.unlink(missing_ok=True)   # a run that fails must not leave an older report
     for name in list(os.environ):
         if name.startswith(("GIT_", "EXOGRAPH_")):

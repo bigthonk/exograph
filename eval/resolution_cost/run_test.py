@@ -10,7 +10,9 @@ import json
 from pathlib import Path
 import re
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -112,15 +114,18 @@ def receipt(line, **more):
     return {"id": "%(vault)s:%(note)s#^%(line_id)s" % line, "line": line["line"], "checksum": line["checksum"],
             "quote": line["quote"], "by": {"actor": line["actor"], "kind": "ai"},
             "sources": [{"target": "Retention log", "at": line["at"],
-                         "file": {"vault": "org", "note": line["source"], "checksum": "sha256:0"}}], **more}
+                         "file": {"vault": "org", "note": histories.LOG, "checksum": "sha256:0"}}], **more}
 
 
 def answer_of(key):
     """What the client should print of a key, as far as the judge reads it."""
-    unconfirmed = [x for x in key["open"] if "#inferred" in x["quote"]]
-    return {"state": key["state"], "current": [receipt(x) for x in key["holds"]],
-            "unconfirmed": [receipt(x) for x in unconfirmed],
-            "previous": [receipt(x, ended={"how": "unconfirmed replacement"}) for x in key["open"] if x not in unconfirmed]}
+    return {"state": key["state"], "reason": key["reason"], "current": [receipt(x) for x in key["holds"]],
+            "unconfirmed": [receipt(x) for x in key["unconfirmed"]],
+            "previous": [receipt(x, ended={"how": "unconfirmed replacement"}) for x in key["replaced"]]}
+
+
+def lines_of(key):
+    return [line for name in judge.LINES for line in key[name]]
 
 
 def judged(key, answer):
@@ -135,19 +140,19 @@ class Histories(unittest.TestCase):
             found = [row for row in rows if all(w in row.lower() for w in WORDS)]
             self.assertTrue(found)
             self.assertEqual(sum("[supersedes]" in row for row in rows), revisions)
-            for line in key["holds"] + key["open"]:
+            for line in lines_of(key):
                 self.assertNotIn(line["quote"], found)
 
     def test_the_key_cites_what_is_in_the_files(self):
         for shape, revisions in run.CASES:
             history, key = histories.build(shape, revisions)
-            self.assertEqual({"settled": (1, 0), "disputed": (2, 0), "unconfirmed": (0, 2)}[shape],
-                             (len(key["holds"]), len(key["open"])))
-            for x in key["holds"] + key["open"]:
+            self.assertEqual({"settled": (1, 0, 0), "disputed": (2, 0, 0), "unconfirmed": (0, 1, 1)}[shape],
+                             tuple(len(key[name]) for name in judge.LINES))
+            for x in lines_of(key):
                 text = history.files["vaults/%(vault)s/%(note)s" % x]
                 self.assertEqual(text.split("\n")[x["line"] - 1], x["quote"])
                 self.assertEqual(x["checksum"], "sha256:" + hashlib.sha256(text.encode()).hexdigest())
-                message = next(row for row in history.files["vaults/org/" + x["source"]].split("\n")
+                message = next(row for row in history.files["vaults/" + x["source"].replace(":", "/")].split("\n")
                                if row.startswith(x["at"] + " "))
                 self.assertIn(message.split(" ", 1)[1], x["quote"])
 
@@ -183,8 +188,45 @@ class Raw(unittest.TestCase):
             found = raw_finding(StandIn(history), routes.whole_notes, edges=2)
             self.assertEqual((found["state"], bool(judge.differences(key, found))), ("current", wrong))
 
+    def test_answers_that_do_not_fit_together_are_refused(self):
+        history, key = histories.build("disputed", 1)
+        end = key["holds"][0]["line_id"]
+        for tool, old, new in (("read", key["holds"][0]["checksum"], "sha256:" + "0" * 64), ("links", end, "0" * 12),
+                               ("read", "@%s " % key["holds"][0]["at"], "@m1 "), ("links", "agent:scout", "agent:wren")):
+            for name, route in routes.RAW.items():
+                _, texts = routes.raw(StandIn(history), route)
+                self.assertEqual(judge.differences(key, run.raw_finding(texts)), [])
+                field = {"read": '"text"', "links": '"edges"'}[tool]
+                at = max(i for i, text in enumerate(texts) if field in text and old in text and '"hits"' not in text)
+                texts[at] = texts[at].replace(old, new, 1)
+                with self.subTest(route=name, old=old):
+                    self.assertTrue(judge.differences(key, run.raw_finding(texts)))
+
+    def test_nothing_of_another_vault_may_be_named(self):
+        good = {"hits": [], "more": False, "vaults": ["org"]}
+        hit = {"loc": {"vault": "person/carol", "note": "exports.md", "checksum": "sha256:0"}}
+        for body, refused in ((good, False), ({**good, "vaults": ["org", "person/carol"]}, True),
+                              ({**good, "hits": [hit]}, True), ({**good, "note": histories.SECRET}, True)):
+            calls = [{"tool": "search", "arguments": {}, "text": routes.compact(body)}]
+            with self.subTest(body=body):
+                if refused:
+                    self.assertRaises(routes.Failed, run.only_readable, calls)
+                else:
+                    run.only_readable(calls)
+
+    def test_a_timed_run_with_another_answer_does_not_count(self):
+        cases = [{"shape": "settled", "revisions": 1, "routes": [
+            {"route": route, "model": {"results_sha256": routes.sha256(["right"])}} for route in routes.ROUTES]}]
+        for given, counts in (["right"], True), (["wrong"], False):
+            with mock.patch.object(run, "CASES", [("settled", 1)]), mock.patch.object(run, "sync"), \
+                    mock.patch.object(routes, "timed", return_value=(2, 1, given)), tempfile.TemporaryDirectory() as work:
+                if counts:
+                    self.assertEqual(len(run.time_all(None, Path(work), 1, cases)["rows"]), len(routes.ROUTES))
+                else:
+                    self.assertRaises(routes.Failed, run.time_all, None, Path(work), 1, cases)
+
     def test_an_answer_cut_short_is_refused(self):
-        for field in ({"cut": True}, {"partial": [{}]}, {"unindexed": {"notes": True}}, {"skipped": [{}]}):
+        for field in ({"cut": True}, {"lines": [{"cut": True}]}, {"partial": [{}]}, {"unindexed": {"notes": True}}, {"skipped": [{}]}):
             session = StandIn(histories.build("settled", 1)[0])
             session.do_links = lambda **_: {"edges": [], "more": False, **field}
             with self.assertRaises(routes.Failed):
@@ -197,9 +239,14 @@ class Answers(unittest.TestCase):
             key = histories.build(shape, 1)[1]
             good = answer_of(key)
             self.assertEqual(judged(key, good), [])
+            self.assertTrue(judged(key, {**good, "reason": "no_evidence"}))
+            self.assertTrue(judged(key, {k: v for k, v in good.items() if k != "state"}))
             name = "previous" if shape == "unconfirmed" else "current"
+            private = {"vault": "person/carol", "note": histories.LOG, "checksum": "sha256:0"}
             for change in (dict(id="org:x.md#^000000000000"), dict(line=1), dict(checksum="sha256:0"), dict(quote="- [x]"),
-                           dict(by={"actor": "agent:x"}), dict(sources=[{"target": "Retention log", "at": "m0"}])):
+                           dict(by={"actor": "agent:x"}), dict(sources=[{"target": "Retention log", "at": "m0"}]),
+                           dict(sources=[{**good[name][0]["sources"][0], "file": private}]),
+                           dict(sources=[{**good[name][0]["sources"][0], "file": "person/carol:" + histories.LOG}])):
                 bad = copy.deepcopy(good)
                 bad[name][0].update(change)
                 self.assertTrue(judged(key, bad), (shape, change))
@@ -207,13 +254,20 @@ class Answers(unittest.TestCase):
             bad[name].pop()
             self.assertTrue(judged(key, bad), shape)
 
+    def test_which_line_was_stated_and_which_only_inferred_is_part_of_the_answer(self):
+        key = histories.build("unconfirmed", 1)[1]
+        good = answer_of(key)
+        merged = {**good, "previous": [], "unconfirmed": good["unconfirmed"] + good["previous"]}
+        self.assertTrue(judged(key, merged))
+
     def test_one_side_of_a_dispute_is_one_answer(self):
         key = histories.build("disputed", 10)[1]
         for side in (0, 1):
             cut = {"current": [answer_of(key)["current"][side]]}
-            self.assertEqual(judge.from_answer(json.dumps(cut))["state"], "current")
-            self.assertTrue(judged(key, cut))
-            self.assertTrue(judged(key, {"state": "disputed", **cut}))   # and the word alone is not enough
+            found = judge.from_answer(json.dumps(cut), claims_only=True)
+            self.assertEqual(found["state"], "current")
+            self.assertTrue(judge.differences(key, found))
+            self.assertTrue(judged(key, {"state": "disputed", "reason": "contradiction", **cut}))   # and the word alone is not enough
 
 
 class Projection(unittest.TestCase):
@@ -258,12 +312,22 @@ class Projection(unittest.TestCase):
             for line in full["previous"]:
                 if line["id"] not in shown:
                     self.assertNotEqual(line["ended"]["how"], "unconfirmed replacement")
-                    self.assertFalse([x for name in project.LISTS[:-1] for x in full[name] if line["id"] in x["contradicts"]])
+                    self.assertFalse([x for name in project.LISTS for x in full[name]
+                                      if x["id"] in shown and line["id"] in x["contradicts"]])
             if full["state"] == "previous":   # that is then the answer
                 self.assertTrue(brief.get("previous"), full["previous"])
             self.assertEqual(len(full["leads"]), len(brief.get("leads", [])) + brief.get("omitted", {}).get("leads", 0))
             if full["state"] == "unknown":
                 self.assertNotIn("leads", brief.get("omitted", {}))
+
+    def test_what_a_kept_previous_line_contradicts_is_kept_too(self):
+        def line(name, how, contradicts=(), by=("d",)):
+            return {"id": name, "ended": {"how": how}, "contradicts": list(contradicts), "replaced_by": list(by)}
+        answer = {"state": "unknown", "current": [], "undated": [], "upcoming": [],
+                  "unconfirmed": [{"id": "d", "contradicts": []}], "previous": [
+                      line("a", "replaced"), line("b", "unconfirmed replacement", ["a"]), line("c", "replaced"),
+                      line("e", "unconfirmed replacement", ["b"])]}
+        self.assertEqual([x["id"] for x in project.pertinent(answer)], ["a", "b", "e"])
 
     def test_a_shown_line_keeps_its_citation_and_its_doubts(self):
         for full, brief in self.parts():
@@ -274,7 +338,7 @@ class Projection(unittest.TestCase):
                     self.assertEqual(short[key], line[key])
                 for key in ("provenance", "from", "to", "anchors", "contradicts", "endorsed_by", "ended"):
                     self.assertEqual(short.get(key) or None, line.get(key) or None)
-                self.assertEqual(short["by"], {k: line["by"][k] for k in ("actor", "kind")})
+                self.assertEqual(short["by"], line["by"])
                 self.assertEqual(short.get("copies", []), [x["line"] for x in line["copies"]])
                 self.assertEqual(short.get("has_source", True), line["has_source"])
                 self.assertEqual([(x["target"], x.get("at"), x.get("file"), x.get("resolved", True)) for x in short.get("sources", [])],
@@ -294,6 +358,19 @@ class Results(unittest.TestCase):
         readme = (HERE / "README.md").read_text(encoding="utf-8")
         for table in report.summary(self.results).split("\n\n"):
             self.assertIn(table, readme)
+
+    def test_the_words_of_the_readme_are_true_of_the_data(self):
+        for case in self.results["cases"]:
+            line, note, full, short = case["routes"]
+            size = {r["route"]: r["model"]["bytes"] for r in case["routes"]}
+            self.assertEqual({b["definitions"] for b in size.values()}, {12718})
+            self.assertLess(size[report.SHORT]["results"], 3000)
+            self.assertIn(note["backend"]["calls"], (7, 9))
+            longer = size[report.FULL]["final_context"] > size[report.NOTES]["final_context"]
+            self.assertEqual(longer, case["revisions"] >= 10)
+            if case["revisions"] == 100:
+                self.assertAlmostEqual(short["backend"]["calls"], 450, delta=5)
+                self.assertAlmostEqual(short["backend"]["bytes"], 1.1e6, delta=5e4)
 
     def test_they_are_of_the_histories_and_commands_as_they_are_now(self):
         self.assertEqual([(c["shape"], c["revisions"]) for c in self.results["cases"]], run.CASES)

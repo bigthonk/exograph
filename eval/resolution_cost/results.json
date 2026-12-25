@@ -29,7 +29,8 @@
        "calls": 594,
        "results": 24562,
        "final_context": 37874
-      }
+      },
+      "results_sha256": "292682aebac1b725c163f8fbdc213ddc99fe2bafce418d14e917b6ee5fa3de7c"
      },
      "backend": {
       "calls": 5,
@@ -50,7 +51,8 @@
         "argument_bytes": 96,
         "result_bytes": 936
        }
-      }
+      },
+      "transcript_sha256": "ffe8dba241d9f06ebe5386427c1d4197a895582e02cac4ed93c595a182f00038"
      },
      "result_parts": {
       "search.hits": 21088,
@@ -79,7 +81,8 @@
        "calls": 564,
        "results": 9661,
        "final_context": 22943
-      }
+      },
+      "results_sha256": "96fc8829395b8de37f3687783cb208ae0b6b06a2a52b5b79411f30c14c0fae8c"
      },
      "backend": {
       "calls": 7,
@@ -100,7 +103,8 @@
         "argument_bytes": 96,
         "result_bytes": 936
        }
-      }
+      },
+      "transcript_sha256": "aaccd3069ddde65abfd7923f52d84fe93d4523abadb7dbb91f166e995dea0a92"
      },
      "result_parts": {
       "search.hits": 4556,
@@ -128,7 +132,8 @@
        "calls": 188,
        "results": 7228,
        "final_context": 20134
-      }
+      },
+      "results_sha256": "c034258fb6dbfc3658154bcf3f8b374411feb95fd80803d7ddb4e9b7bf14a06a"
      },
      "backend": {
       "calls": 52,
@@ -149,7 +154,8 @@
         "argument_bytes": 428,
         "result_bytes": 3744
        }
-      }
+      },
+      "transcript_sha256": "eca046835e82ae8d2babdcb1975fa7fe3dead43415f1648a0203034f1e9e6942"
      },
      "wrong": []
     },
@@ -160,9 +166,10 @@
       "bytes": {
        "definitions": 12718,
        "calls": 230,
-       "results": 585,
-       "final_context": 13533
-      }
+       "results": 622,
+       "final_context": 13570
+      },
+      "results_sha256": "3abbcb18174bd9b6c3aeef1965c690493a03b5c36058192834c786880598d9cd"
      },
      "backend": {
       "calls": 52,
@@ -183,7 +190,8 @@
         "argument_bytes": 428,
         "result_bytes": 3744
        }
-      }
+      },
+      "transcript_sha256": "eca046835e82ae8d2babdcb1975fa7fe3dead43415f1648a0203034f1e9e6942"
      },
      "wrong": []
     }
@@ -208,9 +216,9 @@
      "wrong": []
     },
     {
-     "removes": "repeated and empty fields",
-     "bytes": 518,
-     "leaves": 585,
+     "removes": "fields",
+     "bytes": 481,
+     "leaves": 622,
      "wrong": []
     }
    ],
@@ -236,12 +244,13 @@
     "replaced_by": 78,
     "contradicts": 32,
     "endorsed_by": 32,
-    "ended": 44
+    "ended": 44,
+    "(framing)": 45
    },
    "shortcuts": [
     {
      "shortcut": "only the first claim",
-     "result_bytes": 530,
+     "result_bytes": 567,
      "state": "current",
      "wrong": []
     },
@@ -268,7 +277,8 @@
        "calls": 1656,
        "results": 39737,
        "final_context": 54111
-      }
+      },
+      "results_sha256": "025ac4b859a9e30bfbf22d7ec06b9815514afc634cc78a3185a73633a762e17c"
      },
      "backend": {
       "calls": 14,
@@ -289,7 +299,8 @@
         "argument_bytes": 96,
         "result_bytes": 936
        }
-      }
+      },
+      "transcript_sha256": "8a3b8e9a9bf7b21eda99caa3621f81c9ea281dc8516078c45ef27c4361c7eabb"
      },
      "result_parts": {
       "search.hits": 22847,
@@ -318,7 +329,8 @@
        "calls": 564,
        "results": 13639,
        "final_context": 26921
-      }
+      },
+      "results_sha256": "578670c875b0fc6e3c0501314b7331ed578585dcf6c9536108b02cb352372f27"
      },
      "backend": {
       "calls": 7,
@@ -339,7 +351,8 @@
         "argument_bytes": 96,
         "result_bytes": 936
        }
-      }
+      },
+      "transcript_sha256": "b45b2800c3d9ca32788f8e280eeb5d7a342164297b54a04b5f4f46729244fa95"
      },
      "result_parts": {
       "search.hits": 5198,
@@ -367,7 +380,8 @@
        "calls": 188,
        "results": 20727,
        "final_context": 33633
-      }
+      },
+      "results_sha256": "3b4eda51e44eef2341551773500bbcbbd8bc5a02a6aa18cb0107f8fdbb98e488"
      },
      "backend": {
       "calls": 88,
@@ -388,7 +402,8 @@
         "argument_bytes": 2354,
         "result_bytes": 28854
        }
-      }
+      },
+      "transcript_sha256": "06bfe798bb981b125f93ed29bbf729328bd00db948078e95f895d0d7f85ba533"
      },
      "wrong": []
     },
@@ -399,9 +414,10 @@
       "bytes": {
        "definitions": 12718,
        "calls": 230,
-       "results": 598,
-       "final_context": 13546
-      }
+       "results": 635,
+       "final_context": 13583
+      },
+      "results_sha256": "122dc8fdd001b248957bfc39596789944822af2c0edf199ac7f0f2b1c556c4be"
      },
      "backend": {
       "calls": 88,
@@ -422,7 +438,8 @@
         "argument_bytes": 2354,
         "result_bytes": 28854
        }
-      }
+      },
+      "transcript_sha256": "06bfe798bb981b125f93ed29bbf729328bd00db948078e95f895d0d7f85ba533"
      },
      "wrong": []
     }
@@ -447,9 +464,9 @@
      "wrong": []
     },
     {
-     "removes": "repeated and empty fields",
-     "bytes": 518,
-     "leaves": 598,
+     "removes": "fields",
+     "bytes": 481,
+     "leaves": 635,
      "wrong": []
     }
    ],
@@ -475,12 +492,13 @@
     "replaced_by": 636,
     "contradicts": 176,
     "endorsed_by": 176,
-    "ended": 440
+    "ended": 440,
+    "(framing)": 252
    },
    "shortcuts": [
     {
      "shortcut": "only the first claim",
-     "result_bytes": 542,
+     "result_bytes": 579,
      "state": "current",
      "wrong": []
     },
@@ -507,7 +525,8 @@
        "calls": 12310,
        "results": 197021,
        "final_context": 222049
-      }
+      },
+      "results_sha256": "9aea039016f96024dc25085536ae57b0a3fb5a6eef9cdef20e351cfb015aece6"
      },
      "backend": {
       "calls": 104,
@@ -528,7 +547,8 @@
         "argument_bytes": 96,
         "result_bytes": 942
        }
-      }
+      },
+      "transcript_sha256": "c50c68e000b2cd02abdca5065985fd58e644b42387055c3d32aa3ab70848f00f"
      },
      "result_parts": {
       "search.hits": 45793,
@@ -557,7 +577,8 @@
        "calls": 564,
        "results": 55377,
        "final_context": 68659
-      }
+      },
+      "results_sha256": "c3024dc4ab421c96e0912069e100a71ecd2fa9f68d5aebbb7025865049d541a4"
      },
      "backend": {
       "calls": 7,
@@ -578,7 +599,8 @@
         "argument_bytes": 96,
         "result_bytes": 942
        }
-      }
+      },
+      "transcript_sha256": "d626d149d7bc221e309770b95e86da435ac2623615e9d699f4bcfa60237c9748"
      },
      "result_parts": {
       "search.hits": 13561,
@@ -606,7 +628,8 @@
        "calls": 188,
        "results": 156426,
        "final_context": 169332
-      }
+      },
+      "results_sha256": "ea3a822e7ae9fca79753f245aa8b967e201ec7c0b74eb21ef3b2165a9efa3dc7"
      },
      "backend": {
       "calls": 448,
@@ -627,7 +650,8 @@
         "argument_bytes": 21614,
         "result_bytes": 280286
        }
-      }
+      },
+      "transcript_sha256": "59b75547f3d0b752f339ce5b21c7029bb59b8a68956d1bc1cc334570e19d29e1"
      },
      "wrong": []
     },
@@ -638,9 +662,10 @@
       "bytes": {
        "definitions": 12718,
        "calls": 230,
-       "results": 590,
-       "final_context": 13538
-      }
+       "results": 627,
+       "final_context": 13575
+      },
+      "results_sha256": "fe4025cf14935e1d09472a2a5f635ee26646de4a1a7182eea21d38a76f47aa1b"
      },
      "backend": {
       "calls": 448,
@@ -661,7 +686,8 @@
         "argument_bytes": 21614,
         "result_bytes": 280286
        }
-      }
+      },
+      "transcript_sha256": "59b75547f3d0b752f339ce5b21c7029bb59b8a68956d1bc1cc334570e19d29e1"
      },
      "wrong": []
     }
@@ -686,9 +712,9 @@
      "wrong": []
     },
     {
-     "removes": "repeated and empty fields",
-     "bytes": 518,
-     "leaves": 590,
+     "removes": "fields",
+     "bytes": 481,
+     "leaves": 627,
      "wrong": []
     }
    ],
@@ -714,12 +740,13 @@
     "replaced_by": 6216,
     "contradicts": 1616,
     "endorsed_by": 1616,
-    "ended": 4400
+    "ended": 4400,
+    "(framing)": 2322
    },
    "shortcuts": [
     {
      "shortcut": "only the first claim",
-     "result_bytes": 533,
+     "result_bytes": 570,
      "state": "current",
      "wrong": []
     },
@@ -746,7 +773,8 @@
        "calls": 815,
        "results": 26956,
        "final_context": 40489
-      }
+      },
+      "results_sha256": "e453b08bd314dd947726088ccce11e4f8027bcdcabdd80c0e44126754dc502ff"
      },
      "backend": {
       "calls": 7,
@@ -767,7 +795,8 @@
         "argument_bytes": 182,
         "result_bytes": 2294
        }
-      }
+      },
+      "transcript_sha256": "abddddf5a3746f8aca1aec609f360d1839fc1ee8783c0448f1c52d7e8771be38"
      },
      "result_parts": {
       "search.hits": 21089,
@@ -796,7 +825,8 @@
        "calls": 762,
        "results": 11391,
        "final_context": 24871
-      }
+      },
+      "results_sha256": "d646fe4bed9f24f8532d89ee09f155e14b3c9c041ad6494efe419da88bb35092"
      },
      "backend": {
       "calls": 9,
@@ -817,7 +847,8 @@
         "argument_bytes": 182,
         "result_bytes": 2294
        }
-      }
+      },
+      "transcript_sha256": "d361ff74b7bd3af111a8d3c575405ae6f0eb78e77a34ede5897a3e52afa4333c"
      },
      "result_parts": {
       "search.hits": 4557,
@@ -845,7 +876,8 @@
        "calls": 188,
        "results": 8539,
        "final_context": 21445
-      }
+      },
+      "results_sha256": "2d0c1cb9edfcc689f14030069077f642296a87ed7e1f5dc8a4cae649b38a5987"
      },
      "backend": {
       "calls": 58,
@@ -866,7 +898,8 @@
         "argument_bytes": 622,
         "result_bytes": 6460
        }
-      }
+      },
+      "transcript_sha256": "7e5a06a243b0c6f07a07094826397432326670d12fad5f251ebc361cf61fef3e"
      },
      "wrong": []
     },
@@ -877,9 +910,10 @@
       "bytes": {
        "definitions": 12718,
        "calls": 230,
-       "results": 1158,
-       "final_context": 14106
-      }
+       "results": 1231,
+       "final_context": 14179
+      },
+      "results_sha256": "3a81ccb5b8f8fc9c8d505e2ea72087f317f44520321b533c1c1bb289e0289c36"
      },
      "backend": {
       "calls": 58,
@@ -900,7 +934,8 @@
         "argument_bytes": 622,
         "result_bytes": 6460
        }
-      }
+      },
+      "transcript_sha256": "7e5a06a243b0c6f07a07094826397432326670d12fad5f251ebc361cf61fef3e"
      },
      "wrong": []
     }
@@ -925,9 +960,9 @@
      "wrong": []
     },
     {
-     "removes": "repeated and empty fields",
-     "bytes": 868,
-     "leaves": 1158,
+     "removes": "fields",
+     "bytes": 795,
+     "leaves": 1231,
      "wrong": []
     }
    ],
@@ -953,15 +988,17 @@
     "replaced_by": 94,
     "contradicts": 94,
     "endorsed_by": 48,
-    "ended": 44
+    "ended": 44,
+    "(framing)": 67
    },
    "shortcuts": [
     {
      "shortcut": "only the first claim",
-     "result_bytes": 530,
+     "result_bytes": 567,
      "state": "current",
      "wrong": [
       "state is current, not disputed",
+      "reason is None, not contradiction",
       "holds: reviews/audit.md line 6 is missing or wrongly cited"
      ]
     },
@@ -971,6 +1008,7 @@
      "state": "current",
      "wrong": [
       "state is current, not disputed",
+      "reason is None, not contradiction",
       "holds: reviews/audit.md line 6 is missing or wrongly cited"
      ]
     }
@@ -991,7 +1029,8 @@
        "calls": 1877,
        "results": 42129,
        "final_context": 56724
-      }
+      },
+      "results_sha256": "84fe39fc7647b09b68d0fbd3734c97a0e8a84f31e39c4fa424011ae42166c845"
      },
      "backend": {
       "calls": 16,
@@ -1012,7 +1051,8 @@
         "argument_bytes": 182,
         "result_bytes": 2294
        }
-      }
+      },
+      "transcript_sha256": "d4768ff8e07600d2b51a417982d7225fa67b49ea4a76ee599518c3895eb3728c"
      },
      "result_parts": {
       "search.hits": 22846,
@@ -1041,7 +1081,8 @@
        "calls": 762,
        "results": 15368,
        "final_context": 28848
-      }
+      },
+      "results_sha256": "a7bbdedca2531072d44904a172ee0ebb8d345ee98c7f6f9dd763cd7b27726d99"
      },
      "backend": {
       "calls": 9,
@@ -1062,7 +1103,8 @@
         "argument_bytes": 182,
         "result_bytes": 2294
        }
-      }
+      },
+      "transcript_sha256": "20955bc4201e5b6698e76949e73aa2f1ec803f1936c2f471fa0c75a113caf210"
      },
      "result_parts": {
       "search.hits": 5198,
@@ -1090,7 +1132,8 @@
        "calls": 188,
        "results": 22038,
        "final_context": 34944
-      }
+      },
+      "results_sha256": "5ba465a93b41979d0a7e6fb9c87cf8d9f323c50dcd38189c55b33bb39e663b80"
      },
      "backend": {
       "calls": 94,
@@ -1111,7 +1154,8 @@
         "argument_bytes": 2548,
         "result_bytes": 31570
        }
-      }
+      },
+      "transcript_sha256": "e4b324915687be4f40c04fc3ea8ce9ec821946d6048543101b6def42875ab3d4"
      },
      "wrong": []
     },
@@ -1122,9 +1166,10 @@
       "bytes": {
        "definitions": 12718,
        "calls": 230,
-       "results": 1171,
-       "final_context": 14119
-      }
+       "results": 1244,
+       "final_context": 14192
+      },
+      "results_sha256": "32ba9137ca96ab39da7d1446c8366550597666506dd2732260fe7728ae1bbefc"
      },
      "backend": {
       "calls": 94,
@@ -1145,7 +1190,8 @@
         "argument_bytes": 2548,
         "result_bytes": 31570
        }
-      }
+      },
+      "transcript_sha256": "e4b324915687be4f40c04fc3ea8ce9ec821946d6048543101b6def42875ab3d4"
      },
      "wrong": []
     }
@@ -1170,9 +1216,9 @@
      "wrong": []
     },
     {
-     "removes": "repeated and empty fields",
-     "bytes": 868,
-     "leaves": 1171,
+     "removes": "fields",
+     "bytes": 795,
+     "leaves": 1244,
      "wrong": []
     }
    ],
@@ -1198,15 +1244,17 @@
     "replaced_by": 652,
     "contradicts": 238,
     "endorsed_by": 192,
-    "ended": 440
+    "ended": 440,
+    "(framing)": 274
    },
    "shortcuts": [
     {
      "shortcut": "only the first claim",
-     "result_bytes": 542,
+     "result_bytes": 579,
      "state": "current",
      "wrong": [
       "state is current, not disputed",
+      "reason is None, not contradiction",
       "holds: reviews/audit.md line 6 is missing or wrongly cited"
      ]
     },
@@ -1216,6 +1264,7 @@
      "state": "current",
      "wrong": [
       "state is current, not disputed",
+      "reason is None, not contradiction",
       "holds: reviews/audit.md line 6 is missing or wrongly cited"
      ]
     }
@@ -1236,7 +1285,8 @@
        "calls": 12531,
        "results": 199428,
        "final_context": 224677
-      }
+      },
+      "results_sha256": "5ce59a6f4bbd3a3740489568de3a6a2193e25f1d5e4f6898e22ef56173d5d5b4"
      },
      "backend": {
       "calls": 106,
@@ -1257,7 +1307,8 @@
         "argument_bytes": 182,
         "result_bytes": 2304
        }
-      }
+      },
+      "transcript_sha256": "83ba3ed41302bdf597a9ab05f8bcc2e4cbcd45a519540bb24b00a78decbf3030"
      },
      "result_parts": {
       "search.hits": 45801,
@@ -1286,7 +1337,8 @@
        "calls": 762,
        "results": 57111,
        "final_context": 70591
-      }
+      },
+      "results_sha256": "0cbdd1cf59c700f874ad3a58ebe11b431cc431c2055325032dbeb0753e9f0b95"
      },
      "backend": {
       "calls": 9,
@@ -1307,7 +1359,8 @@
         "argument_bytes": 182,
         "result_bytes": 2304
        }
-      }
+      },
+      "transcript_sha256": "dab58235c913c6ac0ecadffc93552427b9d7f3e56934dc3022407309dce3a7b9"
      },
      "result_parts": {
       "search.hits": 13561,
@@ -1335,7 +1388,8 @@
        "calls": 188,
        "results": 157739,
        "final_context": 170645
-      }
+      },
+      "results_sha256": "f2d4272d3c0d19b2c7c5fb9a0a861504a84c0f3f68f311452db4e179a3610756"
      },
      "backend": {
       "calls": 454,
@@ -1356,7 +1410,8 @@
         "argument_bytes": 21808,
         "result_bytes": 283010
        }
-      }
+      },
+      "transcript_sha256": "b7ed989e8a6de48fa50bdc9be18ff887793ebb4b8a6a3ed4ebe4c183f67d2ea3"
      },
      "wrong": []
     },
@@ -1367,9 +1422,10 @@
       "bytes": {
        "definitions": 12718,
        "calls": 230,
-       "results": 1165,
-       "final_context": 14113
-      }
+       "results": 1238,
+       "final_context": 14186
+      },
+      "results_sha256": "318ba014d25f1c6b1f7d461d3cf097f93b7a0b12eb86d6b17b237a982680a61c"
      },
      "backend": {
       "calls": 454,
@@ -1390,7 +1446,8 @@
         "argument_bytes": 21808,
         "result_bytes": 283010
        }
-      }
+      },
+      "transcript_sha256": "b7ed989e8a6de48fa50bdc9be18ff887793ebb4b8a6a3ed4ebe4c183f67d2ea3"
      },
      "wrong": []
     }
@@ -1415,9 +1472,9 @@
      "wrong": []
     },
     {
-     "removes": "repeated and empty fields",
-     "bytes": 868,
-     "leaves": 1165,
+     "removes": "fields",
+     "bytes": 795,
+     "leaves": 1238,
      "wrong": []
     }
    ],
@@ -1443,15 +1500,17 @@
     "replaced_by": 6232,
     "contradicts": 1678,
     "endorsed_by": 1632,
-    "ended": 4400
+    "ended": 4400,
+    "(framing)": 2344
    },
    "shortcuts": [
     {
      "shortcut": "only the first claim",
-     "result_bytes": 533,
+     "result_bytes": 570,
      "state": "current",
      "wrong": [
       "state is current, not disputed",
+      "reason is None, not contradiction",
       "holds: reviews/audit.md line 6 is missing or wrongly cited"
      ]
     },
@@ -1461,6 +1520,7 @@
      "state": "current",
      "wrong": [
       "state is current, not disputed",
+      "reason is None, not contradiction",
       "holds: reviews/audit.md line 6 is missing or wrongly cited"
      ]
     }
@@ -1481,7 +1541,8 @@
        "calls": 815,
        "results": 27352,
        "final_context": 40885
-      }
+      },
+      "results_sha256": "ee43880a06def20b54aa19579560b40dcd91d0e86418560a6d47b151de7a6bc5"
      },
      "backend": {
       "calls": 7,
@@ -1502,7 +1563,8 @@
         "argument_bytes": 182,
         "result_bytes": 2292
        }
-      }
+      },
+      "transcript_sha256": "604540c744ad529b025ef5b53992d9a108a6ff370518e6b00543c68c017da0af"
      },
      "result_parts": {
       "search.hits": 21088,
@@ -1531,7 +1593,8 @@
        "calls": 762,
        "results": 11572,
        "final_context": 25052
-      }
+      },
+      "results_sha256": "ad40ddf92333cf57c0a2e66c9d334bb11d313775bca70be5d6a0208500ea1127"
      },
      "backend": {
       "calls": 9,
@@ -1552,7 +1615,8 @@
         "argument_bytes": 182,
         "result_bytes": 2292
        }
-      }
+      },
+      "transcript_sha256": "d27f7b361c83df6c8d5ce011c1cb9af426c6e474d48208c6bb49f60568eab13f"
      },
      "result_parts": {
       "search.hits": 4556,
@@ -1580,7 +1644,8 @@
        "calls": 188,
        "results": 8693,
        "final_context": 21599
-      }
+      },
+      "results_sha256": "e0696bd62e5d429ea4d6347a4f9664aa88200783e49548284fd96ce84bdb8917"
      },
      "backend": {
       "calls": 58,
@@ -1601,7 +1666,8 @@
         "argument_bytes": 622,
         "result_bytes": 6456
        }
-      }
+      },
+      "transcript_sha256": "5fd45ff971929a86d83fff9420a02ce92f83bbcf5538cdf118096649354fcf76"
      },
      "wrong": []
     },
@@ -1612,9 +1678,10 @@
       "bytes": {
        "definitions": 12718,
        "calls": 230,
-       "results": 1978,
-       "final_context": 14926
-      }
+       "results": 2051,
+       "final_context": 14999
+      },
+      "results_sha256": "2b5d1cdbf312373d91ae9e9dddd0403bdaa2919ce0cc610c2e6d1ccf90efe5ac"
      },
      "backend": {
       "calls": 58,
@@ -1635,7 +1702,8 @@
         "argument_bytes": 622,
         "result_bytes": 6456
        }
-      }
+      },
+      "transcript_sha256": "5fd45ff971929a86d83fff9420a02ce92f83bbcf5538cdf118096649354fcf76"
      },
      "wrong": []
     }
@@ -1660,9 +1728,9 @@
      "wrong": []
     },
     {
-     "removes": "repeated and empty fields",
-     "bytes": 3152,
-     "leaves": 1978,
+     "removes": "fields",
+     "bytes": 3079,
+     "leaves": 2051,
      "wrong": []
     }
    ],
@@ -1688,7 +1756,8 @@
     "replaced_by": 130,
     "contradicts": 48,
     "endorsed_by": 48,
-    "ended": 103
+    "ended": 103,
+    "(framing)": 68
    },
    "shortcuts": [
     {
@@ -1696,8 +1765,9 @@
      "result_bytes": 32,
      "state": "unknown",
      "wrong": [
-      "open: projects/export-service.md line 17 is missing or wrongly cited",
-      "open: reviews/audit.md line 6 is missing or wrongly cited"
+      "reason is None, not unconfirmed_replacement",
+      "replaced: projects/export-service.md line 17 is missing or wrongly cited",
+      "unconfirmed: reviews/audit.md line 6 is missing or wrongly cited"
      ]
     },
     {
@@ -1723,7 +1793,8 @@
        "calls": 1877,
        "results": 42527,
        "final_context": 57122
-      }
+      },
+      "results_sha256": "b4b8a34574d6f2466b8f6c5cd2155c1998bcb24c4b070129795cfda8d2d3301b"
      },
      "backend": {
       "calls": 16,
@@ -1744,7 +1815,8 @@
         "argument_bytes": 182,
         "result_bytes": 2292
        }
-      }
+      },
+      "transcript_sha256": "32f4ea997a969162543c2ce673904eb92f2e14511dad6e7e4bfe77cab767278a"
      },
      "result_parts": {
       "search.hits": 22847,
@@ -1773,7 +1845,8 @@
        "calls": 762,
        "results": 15550,
        "final_context": 29030
-      }
+      },
+      "results_sha256": "fd519584343c5d726a45366df977c4e662054be4f02ac19ba4e1200de9677e36"
      },
      "backend": {
       "calls": 9,
@@ -1794,7 +1867,8 @@
         "argument_bytes": 182,
         "result_bytes": 2292
        }
-      }
+      },
+      "transcript_sha256": "9c4fc1fd3b8349c94c178fabf4114f534310b989e2893cf95128740798ec3d2f"
      },
      "result_parts": {
       "search.hits": 5198,
@@ -1822,7 +1896,8 @@
        "calls": 188,
        "results": 22192,
        "final_context": 35098
-      }
+      },
+      "results_sha256": "162aed38f52641348785ee0f9d577b494f364edee7ba14a735c686153a084c4e"
      },
      "backend": {
       "calls": 94,
@@ -1843,7 +1918,8 @@
         "argument_bytes": 2548,
         "result_bytes": 31566
        }
-      }
+      },
+      "transcript_sha256": "3c43f50cbfa5fad1a57ab79ae008f30c152a2cf7096df8b4b4db8a1faac1dfab"
      },
      "wrong": []
     },
@@ -1854,9 +1930,10 @@
       "bytes": {
        "definitions": 12718,
        "calls": 230,
-       "results": 2030,
-       "final_context": 14978
-      }
+       "results": 2103,
+       "final_context": 15051
+      },
+      "results_sha256": "a5051f43e8f04cf0c3a851be3f19c94187c89d5d0c13b6ed405d6282dae73544"
      },
      "backend": {
       "calls": 94,
@@ -1877,7 +1954,8 @@
         "argument_bytes": 2548,
         "result_bytes": 31566
        }
-      }
+      },
+      "transcript_sha256": "3c43f50cbfa5fad1a57ab79ae008f30c152a2cf7096df8b4b4db8a1faac1dfab"
      },
      "wrong": []
     }
@@ -1902,9 +1980,9 @@
      "wrong": []
     },
     {
-     "removes": "repeated and empty fields",
-     "bytes": 3264,
-     "leaves": 2030,
+     "removes": "fields",
+     "bytes": 3191,
+     "leaves": 2103,
      "wrong": []
     }
    ],
@@ -1930,7 +2008,8 @@
     "replaced_by": 688,
     "contradicts": 192,
     "endorsed_by": 192,
-    "ended": 499
+    "ended": 499,
+    "(framing)": 275
    },
    "shortcuts": [
     {
@@ -1938,8 +2017,9 @@
      "result_bytes": 32,
      "state": "unknown",
      "wrong": [
-      "open: projects/export-service.md line 26 is missing or wrongly cited",
-      "open: reviews/audit.md line 6 is missing or wrongly cited"
+      "reason is None, not unconfirmed_replacement",
+      "replaced: projects/export-service.md line 26 is missing or wrongly cited",
+      "unconfirmed: reviews/audit.md line 6 is missing or wrongly cited"
      ]
     },
     {
@@ -1965,7 +2045,8 @@
        "calls": 12531,
        "results": 199826,
        "final_context": 225075
-      }
+      },
+      "results_sha256": "5de8a4d4b3835734f63e8c6eb52c68ff12f63478e895a25d179e7d01a764d49b"
      },
      "backend": {
       "calls": 106,
@@ -1986,7 +2067,8 @@
         "argument_bytes": 182,
         "result_bytes": 2302
        }
-      }
+      },
+      "transcript_sha256": "f155956af25734289a47e8d470193bbfa9e8ea601670937bfe71db04762d6dfd"
      },
      "result_parts": {
       "search.hits": 45801,
@@ -2015,7 +2097,8 @@
        "calls": 762,
        "results": 57294,
        "final_context": 70774
-      }
+      },
+      "results_sha256": "8df8d65068bc49537548a648e6154a8e1ea6c3fc93e3ddc0b7f1479215968bd2"
      },
      "backend": {
       "calls": 9,
@@ -2036,7 +2119,8 @@
         "argument_bytes": 182,
         "result_bytes": 2302
        }
-      }
+      },
+      "transcript_sha256": "5b051bb74689ceb33f239a747b5e1dca36099d90929c264519b31a1df876bb77"
      },
      "result_parts": {
       "search.hits": 13561,
@@ -2064,7 +2148,8 @@
        "calls": 188,
        "results": 157893,
        "final_context": 170799
-      }
+      },
+      "results_sha256": "d30df75d72985c60aa54009243800142886b449cd18391a1a8b4f9049beb565d"
      },
      "backend": {
       "calls": 454,
@@ -2085,7 +2170,8 @@
         "argument_bytes": 21808,
         "result_bytes": 283006
        }
-      }
+      },
+      "transcript_sha256": "bfefb0a600800af574a5705ca3ff3596d687fe6a6e1217963a6eb39afa610dc8"
      },
      "wrong": []
     },
@@ -2096,9 +2182,10 @@
       "bytes": {
        "definitions": 12718,
        "calls": 230,
-       "results": 2540,
-       "final_context": 15488
-      }
+       "results": 2613,
+       "final_context": 15561
+      },
+      "results_sha256": "6b880dbc07f0f9647c2d6c312ac72d130e977b0a24c5312601182424eb75aeaa"
      },
      "backend": {
       "calls": 454,
@@ -2119,7 +2206,8 @@
         "argument_bytes": 21808,
         "result_bytes": 283006
        }
-      }
+      },
+      "transcript_sha256": "bfefb0a600800af574a5705ca3ff3596d687fe6a6e1217963a6eb39afa610dc8"
      },
      "wrong": []
     }
@@ -2144,9 +2232,9 @@
      "wrong": []
     },
     {
-     "removes": "repeated and empty fields",
-     "bytes": 4729,
-     "leaves": 2540,
+     "removes": "fields",
+     "bytes": 4656,
+     "leaves": 2613,
      "wrong": []
     }
    ],
@@ -2172,7 +2260,8 @@
     "replaced_by": 6268,
     "contradicts": 1632,
     "endorsed_by": 1632,
-    "ended": 4459
+    "ended": 4459,
+    "(framing)": 2345
    },
    "shortcuts": [
     {
@@ -2180,8 +2269,9 @@
      "result_bytes": 32,
      "state": "unknown",
      "wrong": [
-      "open: projects/export-service.md line 116 is missing or wrongly cited",
-      "open: reviews/audit.md line 6 is missing or wrongly cited"
+      "reason is None, not unconfirmed_replacement",
+      "replaced: projects/export-service.md line 116 is missing or wrongly cited",
+      "unconfirmed: reviews/audit.md line 6 is missing or wrongly cited"
      ]
     },
     {
@@ -2205,14 +2295,14 @@
     "revisions": 1,
     "route": "raw, line by line",
     "total": {
-     "median": 58.7,
-     "min": 58.4,
-     "max": 60.5
+     "median": 59.1,
+     "min": 58.6,
+     "max": 62.6
     },
     "in_tool_calls": {
-     "median": 5.4,
-     "min": 5.3,
-     "max": 7.2
+     "median": 5.7,
+     "min": 5.4,
+     "max": 9.4
     }
    },
    {
@@ -2220,14 +2310,14 @@
     "revisions": 1,
     "route": "raw, whole notes",
     "total": {
-     "median": 58.4,
-     "min": 57.8,
-     "max": 59.9
+     "median": 58.1,
+     "min": 58.0,
+     "max": 62.9
     },
     "in_tool_calls": {
-     "median": 5.7,
-     "min": 5.1,
-     "max": 7.1
+     "median": 5.2,
+     "min": 5.0,
+     "max": 10.2
     }
    },
    {
@@ -2235,14 +2325,14 @@
     "revisions": 1,
     "route": "current-answer JSON",
     "total": {
-     "median": 102.2,
+     "median": 99.6,
      "min": 99.2,
-     "max": 260.0
+     "max": 258.1
     },
     "in_tool_calls": {
-     "median": 38.5,
-     "min": 35.9,
-     "max": 51.8
+     "median": 36.2,
+     "min": 36.0,
+     "max": 51.3
     }
    },
    {
@@ -2250,13 +2340,13 @@
     "revisions": 1,
     "route": "compact projection",
     "total": {
-     "median": 100.1,
-     "min": 98.3,
-     "max": 113.9
+     "median": 99.9,
+     "min": 99.4,
+     "max": 113.8
     },
     "in_tool_calls": {
-     "median": 36.6,
-     "min": 35.2,
+     "median": 36.7,
+     "min": 35.9,
      "max": 50.4
     }
    },
@@ -2265,14 +2355,14 @@
     "revisions": 10,
     "route": "raw, line by line",
     "total": {
-     "median": 65.8,
-     "min": 63.7,
-     "max": 67.9
+     "median": 64.7,
+     "min": 63.8,
+     "max": 68.4
     },
     "in_tool_calls": {
-     "median": 12.3,
+     "median": 10.7,
      "min": 10.3,
-     "max": 14.7
+     "max": 14.6
     }
    },
    {
@@ -2280,14 +2370,14 @@
     "revisions": 10,
     "route": "raw, whole notes",
     "total": {
-     "median": 58.2,
+     "median": 59.2,
      "min": 58.1,
-     "max": 60.3
+     "max": 62.3
     },
     "in_tool_calls": {
-     "median": 5.5,
-     "min": 5.4,
-     "max": 7.6
+     "median": 5.9,
+     "min": 5.3,
+     "max": 9.3
     }
    },
    {
@@ -2295,14 +2385,14 @@
     "revisions": 10,
     "route": "current-answer JSON",
     "total": {
-     "median": 134.6,
-     "min": 133.3,
-     "max": 162.0
+     "median": 135.9,
+     "min": 133.4,
+     "max": 159.5
     },
     "in_tool_calls": {
-     "median": 60.6,
-     "min": 59.2,
-     "max": 87.7
+     "median": 61.8,
+     "min": 59.4,
+     "max": 84.7
     }
    },
    {
@@ -2310,14 +2400,14 @@
     "revisions": 10,
     "route": "compact projection",
     "total": {
-     "median": 134.5,
+     "median": 133.1,
      "min": 132.9,
-     "max": 160.1
+     "max": 160.8
     },
     "in_tool_calls": {
-     "median": 60.0,
+     "median": 59.7,
      "min": 59.2,
-     "max": 86.2
+     "max": 86.5
     }
    },
    {
@@ -2325,14 +2415,14 @@
     "revisions": 100,
     "route": "raw, line by line",
     "total": {
-     "median": 142.6,
-     "min": 140.3,
-     "max": 189.1
+     "median": 143.7,
+     "min": 141.9,
+     "max": 192.1
     },
     "in_tool_calls": {
-     "median": 85.8,
-     "min": 83.7,
-     "max": 132.3
+     "median": 84.8,
+     "min": 83.5,
+     "max": 132.9
     }
    },
    {
@@ -2340,14 +2430,14 @@
     "revisions": 100,
     "route": "raw, whole notes",
     "total": {
-     "median": 64.0,
-     "min": 63.8,
-     "max": 67.0
+     "median": 64.4,
+     "min": 64.3,
+     "max": 69.6
     },
     "in_tool_calls": {
      "median": 10.3,
      "min": 10.3,
-     "max": 13.6
+     "max": 15.7
     }
    },
    {
@@ -2355,14 +2445,14 @@
     "revisions": 100,
     "route": "current-answer JSON",
     "total": {
-     "median": 577.5,
-     "min": 573.3,
-     "max": 811.2
+     "median": 578.0,
+     "min": 574.4,
+     "max": 824.7
     },
     "in_tool_calls": {
-     "median": 373.4,
-     "min": 370.5,
-     "max": 605.8
+     "median": 374.3,
+     "min": 371.7,
+     "max": 585.8
     }
    },
    {
@@ -2370,14 +2460,14 @@
     "revisions": 100,
     "route": "compact projection",
     "total": {
-     "median": 592.0,
-     "min": 571.5,
-     "max": 776.2
+     "median": 594.7,
+     "min": 577.5,
+     "max": 789.1
     },
     "in_tool_calls": {
-     "median": 373.0,
-     "min": 371.3,
-     "max": 574.3
+     "median": 374.5,
+     "min": 372.7,
+     "max": 583.0
     }
    },
    {
@@ -2385,8 +2475,8 @@
     "revisions": 1,
     "route": "raw, line by line",
     "total": {
-     "median": 59.8,
-     "min": 59.4,
+     "median": 60.0,
+     "min": 59.7,
      "max": 61.7
     },
     "in_tool_calls": {
@@ -2400,13 +2490,13 @@
     "revisions": 1,
     "route": "raw, whole notes",
     "total": {
-     "median": 59.1,
-     "min": 58.8,
-     "max": 61.5
+     "median": 59.2,
+     "min": 58.9,
+     "max": 61.7
     },
     "in_tool_calls": {
-     "median": 6.2,
-     "min": 6.1,
+     "median": 6.0,
+     "min": 6.0,
      "max": 8.8
     }
    },
@@ -2415,13 +2505,13 @@
     "revisions": 1,
     "route": "current-answer JSON",
     "total": {
-     "median": 104.2,
-     "min": 103.7,
-     "max": 121.4
+     "median": 105.2,
+     "min": 103.1,
+     "max": 121.7
     },
     "in_tool_calls": {
-     "median": 40.0,
-     "min": 39.4,
+     "median": 40.6,
+     "min": 38.7,
      "max": 56.9
     }
    },
@@ -2430,14 +2520,14 @@
     "revisions": 1,
     "route": "compact projection",
     "total": {
-     "median": 104.1,
-     "min": 103.4,
-     "max": 122.3
+     "median": 106.2,
+     "min": 104.3,
+     "max": 121.2
     },
     "in_tool_calls": {
-     "median": 39.7,
-     "min": 39.1,
-     "max": 57.8
+     "median": 41.9,
+     "min": 40.3,
+     "max": 56.6
     }
    },
    {
@@ -2445,14 +2535,14 @@
     "revisions": 10,
     "route": "raw, line by line",
     "total": {
-     "median": 65.3,
-     "min": 64.9,
+     "median": 65.5,
+     "min": 65.0,
      "max": 71.5
     },
     "in_tool_calls": {
-     "median": 11.5,
-     "min": 11.4,
-     "max": 17.9
+     "median": 11.7,
+     "min": 11.3,
+     "max": 17.5
     }
    },
    {
@@ -2460,12 +2550,12 @@
     "revisions": 10,
     "route": "raw, whole notes",
     "total": {
-     "median": 59.5,
+     "median": 59.6,
      "min": 59.1,
      "max": 62.4
     },
     "in_tool_calls": {
-     "median": 6.5,
+     "median": 6.4,
      "min": 6.4,
      "max": 9.4
     }
@@ -2476,13 +2566,13 @@
     "route": "current-answer JSON",
     "total": {
      "median": 138.3,
-     "min": 137.1,
-     "max": 165.7
+     "min": 137.3,
+     "max": 153.7
     },
     "in_tool_calls": {
-     "median": 62.5,
-     "min": 62.2,
-     "max": 90.2
+     "median": 63.1,
+     "min": 62.3,
+     "max": 77.4
     }
    },
    {
@@ -2490,14 +2580,14 @@
     "revisions": 10,
     "route": "compact projection",
     "total": {
-     "median": 138.2,
+     "median": 139.0,
      "min": 137.5,
-     "max": 167.3
+     "max": 153.8
     },
     "in_tool_calls": {
      "median": 63.0,
-     "min": 62.8,
-     "max": 91.9
+     "min": 62.3,
+     "max": 66.8
     }
    },
    {
@@ -2505,14 +2595,14 @@
     "revisions": 100,
     "route": "raw, line by line",
     "total": {
-     "median": 142.7,
-     "min": 142.1,
-     "max": 143.2
+     "median": 144.9,
+     "min": 144.5,
+     "max": 156.5
     },
     "in_tool_calls": {
-     "median": 85.9,
-     "min": 85.4,
-     "max": 86.5
+     "median": 85.8,
+     "min": 85.7,
+     "max": 97.4
     }
    },
    {
@@ -2520,14 +2610,14 @@
     "revisions": 100,
     "route": "raw, whole notes",
     "total": {
-     "median": 65.5,
-     "min": 65.1,
-     "max": 66.1
+     "median": 65.9,
+     "min": 65.4,
+     "max": 71.0
     },
     "in_tool_calls": {
-     "median": 11.7,
-     "min": 11.6,
-     "max": 12.3
+     "median": 11.8,
+     "min": 11.5,
+     "max": 17.0
     }
    },
    {
@@ -2535,14 +2625,14 @@
     "revisions": 100,
     "route": "current-answer JSON",
     "total": {
-     "median": 582.8,
-     "min": 582.7,
-     "max": 584.1
+     "median": 585.3,
+     "min": 582.6,
+     "max": 614.4
     },
     "in_tool_calls": {
-     "median": 377.5,
-     "min": 376.9,
-     "max": 377.9
+     "median": 378.7,
+     "min": 375.2,
+     "max": 398.9
     }
    },
    {
@@ -2550,14 +2640,14 @@
     "revisions": 100,
     "route": "compact projection",
     "total": {
-     "median": 581.7,
-     "min": 580.4,
-     "max": 584.2
+     "median": 582.9,
+     "min": 580.2,
+     "max": 593.0
     },
     "in_tool_calls": {
-     "median": 377.9,
-     "min": 376.4,
-     "max": 380.0
+     "median": 377.8,
+     "min": 375.2,
+     "max": 385.5
     }
    },
    {
@@ -2565,14 +2655,14 @@
     "revisions": 1,
     "route": "raw, line by line",
     "total": {
-     "median": 59.7,
-     "min": 59.4,
-     "max": 59.9
+     "median": 60.0,
+     "min": 60.0,
+     "max": 71.4
     },
     "in_tool_calls": {
-     "median": 6.4,
-     "min": 6.4,
-     "max": 6.7
+     "median": 6.7,
+     "min": 6.5,
+     "max": 18.0
     }
    },
    {
@@ -2581,13 +2671,13 @@
     "route": "raw, whole notes",
     "total": {
      "median": 59.0,
-     "min": 58.8,
-     "max": 60.1
+     "min": 58.9,
+     "max": 60.7
     },
     "in_tool_calls": {
      "median": 6.1,
      "min": 6.0,
-     "max": 7.1
+     "max": 7.4
     }
    },
    {
@@ -2595,14 +2685,14 @@
     "revisions": 1,
     "route": "current-answer JSON",
     "total": {
-     "median": 104.2,
-     "min": 103.9,
-     "max": 104.6
+     "median": 104.3,
+     "min": 103.3,
+     "max": 105.7
     },
     "in_tool_calls": {
      "median": 39.6,
-     "min": 39.3,
-     "max": 39.8
+     "min": 39.0,
+     "max": 40.9
     }
    },
    {
@@ -2610,14 +2700,14 @@
     "revisions": 1,
     "route": "compact projection",
     "total": {
-     "median": 104.4,
-     "min": 103.9,
-     "max": 105.8
+     "median": 105.2,
+     "min": 104.2,
+     "max": 108.5
     },
     "in_tool_calls": {
-     "median": 39.9,
+     "median": 40.6,
      "min": 39.3,
-     "max": 41.5
+     "max": 44.3
     }
    },
    {
@@ -2625,14 +2715,14 @@
     "revisions": 10,
     "route": "raw, line by line",
     "total": {
-     "median": 65.3,
-     "min": 64.6,
-     "max": 68.2
+     "median": 65.4,
+     "min": 64.9,
+     "max": 67.9
     },
     "in_tool_calls": {
-     "median": 11.6,
-     "min": 11.4,
-     "max": 14.6
+     "median": 11.5,
+     "min": 11.3,
+     "max": 14.0
     }
    },
    {
@@ -2640,14 +2730,14 @@
     "revisions": 10,
     "route": "raw, whole notes",
     "total": {
-     "median": 59.4,
-     "min": 59.0,
-     "max": 62.3
+     "median": 59.5,
+     "min": 59.2,
+     "max": 63.6
     },
     "in_tool_calls": {
      "median": 6.5,
-     "min": 6.4,
-     "max": 9.3
+     "min": 6.3,
+     "max": 10.6
     }
    },
    {
@@ -2655,44 +2745,44 @@
     "revisions": 10,
     "route": "current-answer JSON",
     "total": {
-     "median": 139.0,
-     "min": 138.1,
-     "max": 154.7
+     "median": 138.4,
+     "min": 137.6,
+     "max": 139.6
     },
     "in_tool_calls": {
-     "median": 63.4,
-     "min": 62.7,
-     "max": 79.2
-    }
-   },
-   {
-    "shape": "unconfirmed",
-    "revisions": 10,
-    "route": "compact projection",
-    "total": {
-     "median": 138.6,
-     "min": 138.3,
-     "max": 138.8
-    },
-    "in_tool_calls": {
-     "median": 63.4,
-     "min": 63.0,
+     "median": 63.1,
+     "min": 62.5,
      "max": 63.9
     }
    },
    {
     "shape": "unconfirmed",
+    "revisions": 10,
+    "route": "compact projection",
+    "total": {
+     "median": 139.0,
+     "min": 138.2,
+     "max": 156.4
+    },
+    "in_tool_calls": {
+     "median": 63.4,
+     "min": 63.0,
+     "max": 80.8
+    }
+   },
+   {
+    "shape": "unconfirmed",
     "revisions": 100,
     "route": "raw, line by line",
     "total": {
-     "median": 144.2,
-     "min": 142.6,
-     "max": 145.8
+     "median": 145.1,
+     "min": 144.5,
+     "max": 147.0
     },
     "in_tool_calls": {
-     "median": 87.2,
+     "median": 86.4,
      "min": 85.9,
-     "max": 88.9
+     "max": 88.2
     }
    },
    {
@@ -2700,14 +2790,14 @@
     "revisions": 100,
     "route": "raw, whole notes",
     "total": {
-     "median": 67.2,
-     "min": 65.5,
-     "max": 70.3
+     "median": 66.1,
+     "min": 65.9,
+     "max": 66.2
     },
     "in_tool_calls": {
-     "median": 13.4,
-     "min": 11.8,
-     "max": 16.4
+     "median": 11.7,
+     "min": 11.6,
+     "max": 11.9
     }
    },
    {
@@ -2715,14 +2805,14 @@
     "revisions": 100,
     "route": "current-answer JSON",
     "total": {
-     "median": 599.3,
-     "min": 585.7,
-     "max": 616.1
+     "median": 604.3,
+     "min": 588.9,
+     "max": 641.0
     },
     "in_tool_calls": {
-     "median": 379.5,
-     "min": 378.1,
-     "max": 387.4
+     "median": 381.2,
+     "min": 379.2,
+     "max": 394.1
     }
    },
    {
@@ -2730,14 +2820,14 @@
     "revisions": 100,
     "route": "compact projection",
     "total": {
-     "median": 585.5,
-     "min": 579.0,
-     "max": 599.7
+     "median": 584.3,
+     "min": 579.5,
+     "max": 609.2
     },
     "in_tool_calls": {
-     "median": 377.6,
-     "min": 374.4,
-     "max": 382.0
+     "median": 379.2,
+     "min": 376.3,
+     "max": 383.1
     }
    }
   ]
