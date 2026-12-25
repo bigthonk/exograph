@@ -11,6 +11,7 @@ import copy
 import io
 import json
 import pathlib
+import re
 import sys
 import tarfile
 import tempfile
@@ -36,6 +37,13 @@ def passed(target=LINUX):
     return {"target": target, "revision": REVISION,
             "archive_sha256": review.sums(PINNED)["exograph-%s-%s.tar.gz" % (NAME, target)],
             "checks": {c: {"result": "PASS"} for c in review.CHECKS}}
+
+
+def names_a_build(name, revision):
+    """A tag's run is named vX.Y.Z or vX.Y.Z-rc.N. A run by hand adds -dev and its commit."""
+    number = "(?:0|[1-9][0-9]*)"
+    return bool(re.fullmatch("[0-9a-f]{40}", revision)
+                and re.fullmatch(r"v{0}\.{0}\.{0}(-rc\.{0})?(-dev\.{1})?".format(number, revision[:12]), name))
 
 
 def verdicts(c, results):
@@ -145,6 +153,16 @@ class Journeys(unittest.TestCase):
 
 
 class Inputs(unittest.TestCase):
+    def test_a_candidate_is_named_as_a_release_run_names_it(self):
+        for name in ("v0.2.0", "v0.2.0-rc.1", "v0.10.0-rc.12", "v0.1.0-dev." + "a" * 12, "v0.2.0-rc.1-dev." + "a" * 12):
+            self.assertTrue(names_a_build(name, REVISION), name)
+        for name in ("0.2.0-rc.1", "v0.2", "v0.2.0-", "v0.2.0-rc", "v0.2.0-rc.", "v0.2.0-rc.01", "v0.2.0-rc1", "v0.2.0-RC.1",
+                     "v0.2.0-beta.1", "v0.2.0-rc.1.2", "v0.2.0-rc.1-rc.2", "v0.2.0-rc.1\n", "v0.2.0-rc.1-dev",
+                     "v0.2.0-rc.1-dev." + "b" * 12, "v0.2.0-rc.1-dev." + "a" * 11, "v0.2.0-dev.%s-rc.1" % ("a" * 12)):
+            self.assertFalse(names_a_build(name, REVISION), name)
+        for revision in ("a" * 11, "." * 40, "A" * 40, ""):
+            self.assertFalse(names_a_build("v0.2.0-rc.1-dev." + revision[:12], revision), revision)
+
     def test_only_the_candidates_own_archive_is_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             dist = pathlib.Path(tmp)
@@ -191,8 +209,7 @@ class Records(unittest.TestCase):
     def test_sums_name_the_candidates_files(self):
         wanted = {"exograph-%s-%s.tar.gz" % (self.candidate["name"], t) for t in review.TARGETS} | {"install.sh"}
         self.assertEqual(set(review.sums(self.pinned)), wanted)
-        # A run by hand names its commit. A tag's run has the plain version.
-        self.assertRegex(self.candidate["name"], r"^v\d+\.\d+\.\d+(-dev\.%s)?$" % self.candidate["revision"][:12])
+        self.assertTrue(names_a_build(self.candidate["name"], self.candidate["revision"]), self.candidate["name"])
 
     def test_every_hold_can_be_acted_on(self):
         for h in self.candidate["holds"]:

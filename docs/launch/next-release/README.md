@@ -90,10 +90,10 @@ changes. A part that no page opens does not belong in the notes.
 
 The second column is the workflow run's. The [handoff check](../../../eval/release_handoff/README.md)
 has to pass on all four before a release, and so do the other checks of the
-[release review](../release-review/README.md), which so far has an older candidate. It also
-holds macOS Intel until [#819](https://github.com/bigthonk/exograph/issues/819) says why the
-upgrade drill failed there once. No Homebrew upgrade or downgrade was tried: those steps in the
-notes follow from the formula. There is no Windows build.
+[release review](../release-review/README.md), which so far has an older candidate. Both
+candidates can leave a repository unindexed after a killed sync, which
+[#824](https://github.com/bigthonk/exograph/pull/824) has fixed on `main` since. No Homebrew upgrade
+or downgrade was tried: those steps in the notes follow from the formula. There is no Windows build.
 
 ## Prerelease or release
 
@@ -120,37 +120,18 @@ now comes before the copy was added later, and tried with the candidate's own pr
 
 ## Before the tag
 
-Two things stand in the way that this folder can't fix:
-
-- **Raising the version turns CI red.** 19 tests of the rewrite compare its answers with
-  [recorded ones](../../../fixtures/compat/README.md) that say `0.1.0`: 17 in
-  `rattle/rust/crates/exograph/tests/reference.rs` and 2 in the same file of `exo_cli`. They
-  pass at the candidate's commit and fail once its version is 0.2.0-rc.1. Every difference they
-  print comes from the version, so 0.2.0 would fail too. The comparison has to allow for the
-  version first.
-- **The handoff check refuses a version with a hyphen.** [run.py](../../../eval/release_handoff/run.py)
-  stops at `v0.2.0-rc.1` with "expected vX.Y.Z". This holds the prerelease only.
-
-Then:
+Steps 1 and 5 are for both versions. Steps 2 to 4 are for 0.2.0 alone, in the same pull request as step 1.
 
 1. Raise the version in `Cargo.toml` and `Cargo.lock` of `rattle/rust/`, in its
-   `crates/exo_cli/BUILD.bazel` and in `rattle/rt/crates/exo_cli/src/status_plan.rt`. Then make
-   a new candidate from green `main`:
-
-   ```sh
-   gh workflow run release.yml -R bigthonk/exograph --ref main
-   ```
-
-   Put its name, version, commit and the SHA-256 of its `SHA256SUMS` in `BUILDS` in
-   `compare.py`, run it, and compare the answers. Change the notes wherever an answer changed.
-2. For 0.2.0, apply the README patch in the pull request that raises the version. The archives
-   carry the README of their commit, so it can't wait until after publishing. Merge it shortly
-   before the tag: until the release is public, the README describes a version nobody can
+   `crates/exo_cli/BUILD.bazel`, and in `src/status_plan.rt` and `specs/Texts.antt` of
+   `rattle/rt/crates/exo_cli/`.
+2. Apply the README patch. The archives carry the README of their commit, so it can't wait
+   until after publishing. Merge it shortly before the tag: until the release is public, the README describes a version nobody can
    install. If the release is held, revert it. Its install section runs `init` only when the
    installed program says `exograph 0.2.0`, because 0.1.0 would replace Codex's server. Change
    that version with each later release.
-3. In the same pull request, read the [essays](../../../site/engineering/index.html) against
-   the new "Limits" section and change its digest in `site/engineering/essays.test.mjs` to
+3. Read the [essays](../../../site/engineering/index.html) against the new "Limits" section and
+   change its digest in `site/engineering/essays.test.mjs` to
    `f50c569445f91801af9af9a118163bcb37b795f9ed1230caeff7e67f8875d4e4`. That test fails until you do.
 4. These also name 0.1.0 as the current release, or say that Atlas has to be built from source.
    They need their own edits for 0.2.0:
@@ -162,6 +143,14 @@ Then:
 
    The patched README links to the guide's "Browse your memory: source build". If that heading
    changes, change the link too.
+5. Merge, and make a new candidate from green `main`:
+
+   ```sh
+   gh workflow run release.yml -R bigthonk/exograph --ref main
+   ```
+
+   Put its name, version, commit and the SHA-256 of its `SHA256SUMS` in `BUILDS` in
+   `compare.py`, run it, and compare the answers. Change the notes wherever an answer changed.
 
 ## After publishing
 
