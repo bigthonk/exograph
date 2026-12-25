@@ -37,10 +37,11 @@ class Candidate(unittest.TestCase):
             directory = Path(temp)
             sums = directory / "SHA256SUMS"
             entries = {}
-            for revision in (check.REVISION, "unknown"):
+            for bad_target in (None, *check.TARGETS):
                 for target in check.TARGETS:
                     stem = f"exograph-{check.NAME}-{target}"
                     path = directory / (stem + ".tar.gz")
+                    revision = "unknown" if target == bad_target else check.REVISION
                     binary = f"exograph-revision={revision};".encode()
                     with tarfile.open(path, "w:gz") as archive:
                         info = tarfile.TarInfo(stem + "/exograph")
@@ -48,10 +49,10 @@ class Candidate(unittest.TestCase):
                         archive.addfile(info, BytesIO(binary))
                     entries[path.name] = sha256(path.read_bytes()).hexdigest()
                 sums.write_text("".join(f"{v}  {k}\n" for k, v in entries.items()))
-                if revision == check.REVISION:
+                if bad_target is None:
                     check.verify(directory, sums)
                 else:
-                    with self.assertRaisesRegex(ValueError, "wrong revision"):
+                    with self.assertRaisesRegex(ValueError, f"wrong revision for {bad_target}"):
                         check.verify(directory, sums)
 
     def test_corruption(self):
