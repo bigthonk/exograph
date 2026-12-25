@@ -101,7 +101,9 @@ class History:
                 "line_id": sha(quote[2:].encode())[:12], "provenance": provenance, "from": day,
                 "actor": "agent:" + agent, "chain": ["person:" + OWNERS[agent], "agent:" + agent],
                 "title": self.files[name].split("\n")[1].removeprefix("title: "),
-                "sources": ["Retention log, m%d, %s:%s" % (self.messages, vault, LOG)], "has_source": True}
+                "sources": ["Retention log, m%d, %s:%s" % (self.messages, vault, LOG)], "has_source": True,
+                "to": None, "ended": None, "endorsed_by": [], "contradicts": [
+                    "%(vault)s:%(note)s#^%(line_id)s" % about] if category == "contradiction" else []}
 
     def write(self, root):
         for name, text in self.files.items():
@@ -111,7 +113,8 @@ class History:
 
     def cited(self, line):
         """What a reader must be able to say of a line: where it is, its exact text, whether it was
-        stated, from when, by whom and on whose behalf, and each source with its message and file."""
+        stated, from when to when, by whom and on whose behalf, what it contradicts, who endorsed
+        it, and each source with its message and file."""
         checksum = "sha256:" + sha(self.files["vaults/%s/%s" % (line["vault"], line["note"])].encode())
         return {**{k: v for k, v in line.items() if k != "title"}, "checksum": checksum}
 
@@ -146,4 +149,5 @@ def build(shape, revisions):
     elif shape == "unconfirmed":
         key.update(state="unknown", reason="unconfirmed_replacement", holds=[], replaced=[last], unconfirmed=[h.line(
             "wren", AUDIT, "supersedes", "The cleanup job looks set to 7 days.", "2026-12-01", "inferred", about=last)])
+        last["ended"] = {"how": "unconfirmed replacement", "on": "2026-12-01"}
     return h, {k: [h.cited(x) for x in v] if isinstance(v, list) else v for k, v in key.items()}

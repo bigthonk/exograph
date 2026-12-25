@@ -75,7 +75,11 @@ class StandIn(routes.Session):
         return [e["from"] for e in self.edges if e["name"] == "supersedes" and e["to"] == loc]
 
     def detailed(self, x):
-        return {**x["line"], **({"superseded_by": self.newer(x["loc"])} if self.newer(x["loc"]) else {})}
+        newer = self.newer(x["loc"])
+        if not newer:
+            return x["line"]
+        first = min(y["line"]["valid"]["from"] for y in self.lines if y["loc"] in newer)
+        return {**x["line"], "superseded_by": newer, "valid": {**x["line"]["valid"], "to": first}}
 
     def call(self, tool, args):
         body = getattr(self, "do_" + tool)(**args)
@@ -120,11 +124,15 @@ def raw_finding(session, route, **how):
     return judge.from_raw(routes.raw(session, route, **how)[1], histories.DAY, WORDS)
 
 
+def wrong(key, found, route):
+    return judge.differences(key, found, without_chain=route in routes.WITHOUT_CHAIN)
+
+
 def receipt(line, **more):
     """A cited line of the key as the client gives it."""
     target, at, _ = line["sources"][0].split(", ")
     return {"id": "%(vault)s:%(note)s#^%(line_id)s" % line, **{k: line[k] for k in (
-        "line", "checksum", "quote", "provenance", "from", "has_source")},
+        "line", "checksum", "quote", "provenance", "from", "has_source", "to", "contradicts", "endorsed_by")},
         "by": {"actor": line["actor"], "kind": "ai", "chain": line["chain"]},
         "sources": [{"target": target, "at": at, "resolved": True,
                      "file": {"vault": "org", "note": histories.LOG, "checksum": "sha256:0"}}], **more}
@@ -134,7 +142,7 @@ def answer_of(key):
     """What the client should print of a key, as far as the judge reads it."""
     return {"on": key["on"], "state": key["state"], "reason": key["reason"], "current": [receipt(x) for x in key["holds"]],
             "unconfirmed": [receipt(x) for x in key["unconfirmed"]],
-            "previous": [receipt(x, ended={"how": "unconfirmed replacement"}) for x in key["replaced"]]}
+            "previous": [receipt(x, ended=x["ended"]) for x in key["replaced"]]}
 
 
 def lines_of(key):
@@ -182,7 +190,9 @@ class Raw(unittest.TestCase):
             history, key = histories.build(shape, revisions)
             for name, route in routes.RAW.items():
                 with self.subTest(shape=shape, revisions=revisions, route=name):
-                    self.assertEqual(judge.differences(key, raw_finding(StandIn(history), route)), [])
+                    self.assertEqual(wrong(key, raw_finding(StandIn(history), route), name), [])
+                    if name in routes.WITHOUT_CHAIN:   # and it is not taken for told
+                        self.assertTrue(judge.differences(key, raw_finding(StandIn(history), route)))
 
     def test_a_hidden_objection_or_replacement_is_noticed(self):
         for shape, forget, state in (("disputed", "contradicts", "current"), ("settled", "supersedes", "disputed"),
@@ -193,14 +203,14 @@ class Raw(unittest.TestCase):
                 session.edges = [e for e in session.edges if e["name"] != forget]
                 found = raw_finding(session, route)
                 with self.subTest(forget=forget, route=name):
-                    self.assertTrue(judge.differences(key, found))
+                    self.assertTrue(wrong(key, found, name))
                     self.assertEqual(found["state"], state)
 
     def test_two_links_of_a_dispute_show_one_answer(self):
-        for shape, wrong in (("settled", False), ("disputed", True)):
+        for shape, bad in (("settled", False), ("disputed", True)):
             history, key = histories.build(shape, 10)
             found = raw_finding(StandIn(history), routes.whole_notes, edges=2)
-            self.assertEqual((found["state"], bool(judge.differences(key, found))), ("current", wrong))
+            self.assertEqual((found["state"], bool(wrong(key, found, "raw, whole notes"))), ("current", bad))
 
     def test_answers_that_do_not_fit_together_are_refused(self):
         history, key = histories.build("disputed", 1)
@@ -209,12 +219,12 @@ class Raw(unittest.TestCase):
                                ("read", "@m61 ", "@m1 "), ("links", "agent:scout", "agent:wren")):
             for name, route in routes.RAW.items():
                 _, texts = routes.raw(StandIn(history), route)
-                self.assertEqual(judge.differences(key, run.raw_finding(texts)), [])
+                self.assertEqual(wrong(key, run.raw_finding(texts), name), [])
                 field = {"read": '"text"', "links": '"edges"'}[tool]
                 at = max(i for i, text in enumerate(texts) if field in text and old in text and '"hits"' not in text)
                 texts[at] = texts[at].replace(old, new, 1)
                 with self.subTest(route=name, old=old):
-                    self.assertTrue(judge.differences(key, run.raw_finding(texts)))
+                    self.assertTrue(wrong(key, run.raw_finding(texts), name))
 
     def test_a_detailed_answer_or_a_link_that_says_otherwise_is_refused(self):
         history, key = histories.build("disputed", 1)
@@ -230,7 +240,8 @@ class Raw(unittest.TestCase):
                  "line_id": "0" * 12}
         for change in (line(provenance="inferred"), line(sources=[{"target": "Retention log", "at": "m1", "resolved": True}]),
                        line(author={"id": "00000000", "actor": "agent:wren", "chain": ["person:ben", "agent:wren"]}),
-                       line(written="2026-01-01"), line(valid={"from": "2026-01-01"}), line(pointers=[]),
+                       line(written="2026-01-01"), line(valid={"from": "2026-01-01"}),
+                       line(valid={"from": key["holds"][1]["from"], "to": "2026-12-02"}), line(pointers=[]),
                        line(superseded_by=[other])):
             self.assertTrue(judge.differences(key, run.raw_finding(tampered(*change))))
         self.assertEqual(judge.differences(key, run.raw_finding(tampered(lambda body: None, "lines"))), [])
@@ -260,7 +271,7 @@ class Raw(unittest.TestCase):
         key = histories.build("settled", 1)[1]
         full = {**answer_of(key), "undated": [], "upcoming": [], "leads": []}
         for x in full["current"]:
-            x.update(to=None, anchors=[], contradicts=[], endorsed_by=[], copies=[])
+            x.update(anchors=[], copies=[])
         short = project.dumps(project.project(full)) + "\n"
         self.assertEqual([x["wrong"] for x in run.steps(key, json.dumps(full), short)], [[]] * 4)
         self.assertRaises(routes.Failed, run.steps, key, json.dumps(full), short + " ")
@@ -277,16 +288,30 @@ class Raw(unittest.TestCase):
                 else:
                     routes.only_readable(calls)
 
-    def test_a_timed_run_with_another_answer_does_not_count(self):
+    def timed(self, change=lambda root: None, given="right", calls="right"):
+        """The rows of one timed case whose checked run gave and called what is "right"."""
         cases = [{"shape": "settled", "revisions": 1, "routes": [
-            {"route": route, "model": {"results_sha256": routes.sha256(["right"])}} for route in routes.ROUTES]}]
-        for given, counts in (["right"], True), (["wrong"], False):
-            with mock.patch.object(run, "CASES", [("settled", 1)]), mock.patch.object(run, "sync"), \
-                    mock.patch.object(routes, "timed", return_value=[(x, 2, 1, given) for x in routes.ROUTES]), tempfile.TemporaryDirectory() as work:
-                if counts:
-                    self.assertEqual(len(run.time_all(None, Path(work), 1, cases)["rows"]), len(routes.ROUTES))
-                else:
-                    self.assertRaises(routes.Failed, run.time_all, None, Path(work), 1, cases)
+            {"route": x, "model": {"results_sha256": routes.sha256(["right"])}, "backend": {"transcript_sha256": "right"}}
+            for x in routes.ROUTES]}]
+
+        def runs(binary, root):
+            change(root)
+            return [(x, 2, 1, [given], calls) for x in routes.ROUTES]
+        with mock.patch.object(run, "CASES", [("settled", 1)]), mock.patch.object(run, "sync"), \
+                mock.patch.object(routes, "timed", runs), tempfile.TemporaryDirectory() as work:
+            return run.time_all(None, Path(work), 1, cases)["rows"]
+
+    def test_a_timed_run_counts_only_if_it_did_what_the_checked_one_did(self):
+        self.assertEqual(len(self.timed()), len(routes.ROUTES))
+        self.assertRaises(routes.Failed, self.timed, given="wrong")
+        self.assertRaises(routes.Failed, self.timed, calls="wrong")
+
+    def test_a_timed_run_may_not_change_the_files(self):
+        carol = "vaults/person/carol/exports.md"
+        for change in (lambda root: (root / carol).unlink(), lambda root: (root / carol).write_text("x"),
+                       lambda root: (root / "vaults/org/new.md").write_text("x"),
+                       lambda root: (root / "exograph.toml").write_text("x")):
+            self.assertRaises(routes.Failed, self.timed, change)
 
     def test_an_answer_cut_short_is_refused(self):
         for field in ({"cut": True}, {"lines": [{"cut": True}]}, {"partial": [{}]}, {"unindexed": {"notes": True}}, {"skipped": [{}]}):
@@ -311,7 +336,9 @@ class Answers(unittest.TestCase):
                            dict(by={**good[name][0]["by"], "actor": "agent:x"}),
                            dict(by={**good[name][0]["by"], "chain": ["person:carol", "agent:scout"]}),
                            dict(by={"actor": good[name][0]["by"]["actor"]}), dict(provenance="hunch"),
-                           {"from": "2026-01-01"}, dict(has_source=False), dict(sources=[]),
+                           {"from": "2026-01-01"}, dict(to="2026-01-09"), dict(contradicts=["org:x.md#^000000000000"]),
+                           dict(endorsed_by=[{"id": "org:x.md#^000000000000", "actor": "person:dee"}]),
+                           dict(ended={"how": "unconfirmed replacement", "on": "2026-01-09"}), dict(has_source=False), dict(sources=[]),
                            dict(sources=good[name][0]["sources"] + [{"target": "Retention log", "at": "m1"}]),
                            dict(sources=[{"target": "Retention log", "at": "m0"}]),
                            dict(sources=[{**good[name][0]["sources"][0], "file": private}]),

@@ -52,13 +52,14 @@ def files_sha256(files):
     return digest.hexdigest()
 
 
-def on_disk(root, files):
-    """The files of the case as they are now. Nothing may have written to them, or beside them."""
+def unchanged(root, files):
+    """Refuses a root whose config or vaults are not as they were written."""
     names = {p.relative_to(root).as_posix() for top in ("vaults", "exograph.toml")
              for p in ([root / top] if (root / top).is_file() else (root / top).rglob("*")) if p.is_file()}
     if names != set(files):
         raise Failed("files came or went during the run: %s" % sorted(names ^ set(files)))
-    return files_sha256({name: (root / name).read_bytes().decode() for name in names})
+    if any((root / name).read_bytes() != text.encode() for name, text in files.items()):
+        raise Failed("the run changed the notes")
 
 
 def found(route, given):
@@ -116,8 +117,7 @@ def measure(binary, root, route):
                      "results_sha256": sha256(given)},
            "backend": {"calls": len(session.calls), "bytes": sum(size(c["text"]) for c in session.calls),
                        "by_tool": by_tool(session.calls),
-                       # every request and answer, in order
-                       "transcript_sha256": sha256([[c["tool"], c["arguments"], c["text"]] for c in session.calls])}}
+                       "transcript_sha256": routes.transcript(session.calls)}}
     if route in routes.RAW:
         row["result_parts"] = parts([(c["tool"], c["text"]) for c in session.calls])
     return row, given
@@ -147,9 +147,9 @@ def shortcuts(binary, root, key, shape):
         with routes.Session(binary, root) as session:
             given, left_out = shortcut(session)
         got = raw_finding(given) if raw else judge.from_answer(given[0], claims_only=True)
-        wrong = judge.differences(key, got)
+        wrong = judge.differences(key, got, without_chain=raw)
         if shape == "settled" and wrong or shape == "disputed" and not (
-                wrong and left_out and not judge.differences(one_side, got)):
+                wrong and left_out and not judge.differences(one_side, got, without_chain=raw)):
             raise Failed("the shortcut %r no longer shows what it is for: %s" % (name, wrong or got["state"]))
         out.append({"shortcut": name, "result_bytes": sum(map(size, given)), "left_out": left_out,
                     "state": got["state"], "wrong": wrong})
@@ -169,7 +169,7 @@ def verify(binary, shape, revisions):
         rows, texts = [], {}
         for route in routes.ROUTES:
             row, given = measure(binary, root, route)
-            row["wrong"] = judge.differences(key, found(route, given))
+            row["wrong"] = judge.differences(key, found(route, given), without_chain=route in routes.WITHOUT_CHAIN)
             rows.append(row)
             texts[route] = given
         for route, (command, _) in routes.LOCAL.items():
@@ -185,8 +185,7 @@ def verify(binary, shape, revisions):
             if measure(binary, root, route) != ({k: v for k, v in rows[routes.ROUTES.index(route)].items()
                                                  if k != "wrong"}, texts[route]):
                 raise Failed("%s: another answer after the index was rebuilt" % route)
-        if on_disk(root, history.files) != case["files_sha256"]:
-            raise Failed("the run changed the notes")
+        unchanged(root, history.files)
     for what in rows + case["projection"]:
         if what["wrong"]:
             raise Failed("%s, %d: %s: %s" % (shape, revisions, what.get("route") or "without " + what["removes"],
@@ -196,20 +195,25 @@ def verify(binary, shape, revisions):
 
 def time_all(binary, work, samples, cases):
     """Every route of every case, one after another and never two at once, in turn. A run counts
-    only if it gave the model just what the checked run gave it."""
-    checked = {(c["shape"], c["revisions"], r["route"]): r["model"]["results_sha256"] for c in cases for r in c["routes"]}
-    roots = {}
+    only if it made the calls of the checked run and gave the model just what that gave it."""
+    checked = {(c["shape"], c["revisions"], r["route"]): (r["model"]["results_sha256"], r["backend"]["transcript_sha256"])
+               for c in cases for r in c["routes"]}
+    roots, files = {}, {}
     for shape, revisions in CASES:
         root = roots[shape, revisions] = work / ("%s-%d" % (shape, revisions))
-        histories.build(shape, revisions)[0].write(root)
+        history = histories.build(shape, revisions)[0]
+        history.write(root)
+        files[shape, revisions] = history.files
         sync(binary, root)
     taken = {}
     for _ in range(samples):
         for case, root in roots.items():
-            for route, *times, given in routes.timed(binary, root):
-                if sha256(given) != checked[(*case, route)]:
+            for route, *times, given, calls in routes.timed(binary, root):
+                if (sha256(given), calls) != checked[(*case, route)]:
                     raise Failed("%s, %d, %s: a timed run gave another answer than the checked one" % (*case, route))
                 taken.setdefault((*case, route), []).append(times)
+    for case, root in roots.items():
+        unchanged(root, files[case])
     return {"samples": samples, "unit": "milliseconds", "rows": [
         {"shape": shape, "revisions": revisions, "route": route,
          "total": spread([t for t, _ in times]), "in_tool_calls": spread([t for _, t in times])}
@@ -266,7 +270,8 @@ def main():
     if args.out:
         args.out.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     print(report.render(result))
-    print("PASS: every route gave the state and citations of the key, before and after the index was rebuilt")
+    print("PASS: every route gave the state and citations of the key, before and after the index was rebuilt; only %s, "
+          "which is not told on whose behalf a line was written, was not asked for that" % ", ".join(routes.WITHOUT_CHAIN))
 
 
 if __name__ == "__main__":

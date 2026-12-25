@@ -22,7 +22,8 @@ same for the same binary. [results.md](results.md) has every table, written from
 ## Result
 
 Bytes in the model's context when it can answer, the tool definitions (12,718) included.
-Every route gave the same state and the same citations.
+Every route gave the same state and the same citations. Only whole notes do not tell on whose behalf a
+line was written.
 
 | History | raw, line by line | raw, whole notes | current-answer JSON | compact projection |
 | --- | --- | --- | --- | --- |
@@ -87,8 +88,6 @@ a private vault with another answer that this reader may not see.
 | current-answer JSON | Runs [current_answer.py](../../examples/current-answer/README.md) with `--json` |
 | compact projection | Pipes that into `project.py` |
 
-Whole notes give the writer of a line but not on whose behalf it was written. The other three give both.
-
 The raw routes are fixed rules, not a model's choices. They ask for the links of the last lines
 only, so they would miss an objection to an earlier line that nobody settled. The client asks for those too.
 
@@ -136,10 +135,10 @@ turn pays for earlier results each time, so many calls cost more there than thes
 
 - [judge.py](judge.py), which sees only what the model was given, finds another day, state or reason than the key,
   takes a line that somebody only inferred for one that was stated, misses or mistakes the place, id, checksum, text,
-  date, writer or any source of a line, or finds that two answers do not fit together;
+  dates, writer, endorsements or any source of a line, or finds that two answers do not fit together;
 - a step of the projection loses any of that;
 - the index is deleted and rebuilt, and the tool definitions, a call or an answer to one differs in a byte;
-- a timed run gives the model anything else than the checked one;
+- a timed run makes other calls than the checked one, or gives the model anything else;
 - the command prints anything else than what was counted;
 - the tool list or an answer is not what the contract says;
 - an answer names or shows anything of the private vault, or its own reader cannot find the line in it;

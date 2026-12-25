@@ -2350,8 +2350,8 @@
     "route": "raw, line by line",
     "total": {
      "median": 59.3,
-     "min": 58.5,
-     "max": 60.0
+     "min": 59.0,
+     "max": 60.2
     },
     "in_tool_calls": {
      "median": 5.7,
@@ -2364,9 +2364,9 @@
     "revisions": 1,
     "route": "raw, whole notes",
     "total": {
-     "median": 58.5,
-     "min": 57.9,
-     "max": 60.2
+     "median": 58.2,
+     "min": 58.2,
+     "max": 60.1
     },
     "in_tool_calls": {
      "median": 5.1,
@@ -2379,14 +2379,14 @@
     "revisions": 1,
     "route": "current-answer JSON",
     "total": {
-     "median": 339.7,
-     "min": 336.5,
-     "max": 345.0
+     "median": 335.5,
+     "min": 328.8,
+     "max": 344.1
     },
     "in_tool_calls": {
-     "median": 36.6,
+     "median": 37.2,
      "min": 36.0,
-     "max": 51.8
+     "max": 52.0
     }
    },
    {
@@ -2394,14 +2394,14 @@
     "revisions": 1,
     "route": "compact projection",
     "total": {
-     "median": 354.8,
-     "min": 336.3,
-     "max": 366.3
+     "median": 344.6,
+     "min": 332.3,
+     "max": 355.8
     },
     "in_tool_calls": {
-     "median": 36.6,
+     "median": 37.2,
      "min": 36.0,
-     "max": 51.8
+     "max": 52.0
     }
    },
    {
@@ -2409,14 +2409,14 @@
     "revisions": 10,
     "route": "raw, line by line",
     "total": {
-     "median": 65.1,
-     "min": 63.9,
-     "max": 68.8
+     "median": 64.5,
+     "min": 64.5,
+     "max": 68.6
     },
     "in_tool_calls": {
      "median": 10.8,
-     "min": 10.3,
-     "max": 15.0
+     "min": 10.5,
+     "max": 14.9
     }
    },
    {
@@ -2424,13 +2424,13 @@
     "revisions": 10,
     "route": "raw, whole notes",
     "total": {
-     "median": 60.6,
-     "min": 58.9,
-     "max": 60.6
+     "median": 58.9,
+     "min": 58.5,
+     "max": 60.8
     },
     "in_tool_calls": {
-     "median": 7.3,
-     "min": 5.8,
+     "median": 5.5,
+     "min": 5.4,
      "max": 7.6
     }
    },
@@ -2439,14 +2439,14 @@
     "revisions": 10,
     "route": "current-answer JSON",
     "total": {
-     "median": 375.9,
-     "min": 360.4,
-     "max": 390.0
+     "median": 367.8,
+     "min": 362.9,
+     "max": 407.7
     },
     "in_tool_calls": {
-     "median": 63.3,
-     "min": 59.7,
-     "max": 88.5
+     "median": 61.2,
+     "min": 59.9,
+     "max": 87.9
     }
    },
    {
@@ -2454,14 +2454,14 @@
     "revisions": 10,
     "route": "compact projection",
     "total": {
-     "median": 364.9,
-     "min": 360.0,
-     "max": 397.6
+     "median": 369.9,
+     "min": 364.1,
+     "max": 396.9
     },
     "in_tool_calls": {
-     "median": 63.3,
-     "min": 59.7,
-     "max": 88.5
+     "median": 61.2,
+     "min": 59.9,
+     "max": 87.9
     }
    },
    {
@@ -2469,14 +2469,14 @@
     "revisions": 100,
     "route": "raw, line by line",
     "total": {
-     "median": 144.4,
-     "min": 144.2,
-     "max": 191.6
+     "median": 143.7,
+     "min": 143.5,
+     "max": 193.5
     },
     "in_tool_calls": {
-     "median": 85.2,
-     "min": 85.0,
-     "max": 132.4
+     "median": 85.0,
+     "min": 84.8,
+     "max": 134.6
     }
    },
    {
@@ -2484,13 +2484,13 @@
     "revisions": 100,
     "route": "raw, whole notes",
     "total": {
-     "median": 64.8,
-     "min": 64.3,
-     "max": 68.1
+     "median": 64.5,
+     "min": 64.4,
+     "max": 67.9
     },
     "in_tool_calls": {
-     "median": 10.4,
-     "min": 10.4,
+     "median": 10.3,
+     "min": 10.3,
      "max": 13.6
     }
    },
@@ -2499,14 +2499,14 @@
     "revisions": 100,
     "route": "current-answer JSON",
     "total": {
-     "median": 792.0,
-     "min": 787.2,
-     "max": 792.9
+     "median": 789.0,
+     "min": 787.7,
+     "max": 796.5
     },
     "in_tool_calls": {
-     "median": 372.4,
-     "min": 371.7,
-     "max": 582.5
+     "median": 375.5,
+     "min": 373.8,
+     "max": 583.8
     }
    },
    {
@@ -2514,14 +2514,14 @@
     "revisions": 100,
     "route": "compact projection",
     "total": {
-     "median": 793.3,
-     "min": 793.0,
-     "max": 799.1
+     "median": 813.2,
+     "min": 789.1,
+     "max": 816.3
     },
     "in_tool_calls": {
-     "median": 372.4,
-     "min": 371.7,
-     "max": 582.5
+     "median": 375.5,
+     "min": 373.8,
+     "max": 583.8
     }
    },
    {
@@ -2529,189 +2529,9 @@
     "revisions": 1,
     "route": "raw, line by line",
     "total": {
-     "median": 60.1,
-     "min": 60.0,
-     "max": 60.2
-    },
-    "in_tool_calls": {
-     "median": 6.5,
-     "min": 6.5,
-     "max": 6.7
-    }
-   },
-   {
-    "shape": "disputed",
-    "revisions": 1,
-    "route": "raw, whole notes",
-    "total": {
-     "median": 58.9,
-     "min": 58.6,
-     "max": 59.2
-    },
-    "in_tool_calls": {
-     "median": 6.0,
-     "min": 5.9,
-     "max": 6.1
-    }
-   },
-   {
-    "shape": "disputed",
-    "revisions": 1,
-    "route": "current-answer JSON",
-    "total": {
-     "median": 338.8,
-     "min": 332.7,
-     "max": 349.4
-    },
-    "in_tool_calls": {
-     "median": 39.8,
-     "min": 39.4,
-     "max": 40.0
-    }
-   },
-   {
-    "shape": "disputed",
-    "revisions": 1,
-    "route": "compact projection",
-    "total": {
-     "median": 344.6,
-     "min": 338.3,
-     "max": 356.6
-    },
-    "in_tool_calls": {
-     "median": 39.8,
-     "min": 39.4,
-     "max": 40.0
-    }
-   },
-   {
-    "shape": "disputed",
-    "revisions": 10,
-    "route": "raw, line by line",
-    "total": {
-     "median": 65.6,
-     "min": 65.3,
-     "max": 66.2
-    },
-    "in_tool_calls": {
-     "median": 11.6,
-     "min": 11.5,
-     "max": 12.3
-    }
-   },
-   {
-    "shape": "disputed",
-    "revisions": 10,
-    "route": "raw, whole notes",
-    "total": {
-     "median": 59.7,
-     "min": 59.4,
-     "max": 61.1
-    },
-    "in_tool_calls": {
-     "median": 6.4,
-     "min": 6.3,
-     "max": 7.9
-    }
-   },
-   {
-    "shape": "disputed",
-    "revisions": 10,
-    "route": "current-answer JSON",
-    "total": {
-     "median": 373.0,
-     "min": 371.5,
-     "max": 373.7
-    },
-    "in_tool_calls": {
-     "median": 63.5,
-     "min": 62.9,
-     "max": 63.6
-    }
-   },
-   {
-    "shape": "disputed",
-    "revisions": 10,
-    "route": "compact projection",
-    "total": {
-     "median": 382.5,
-     "min": 380.4,
-     "max": 388.2
-    },
-    "in_tool_calls": {
-     "median": 63.5,
-     "min": 62.9,
-     "max": 63.6
-    }
-   },
-   {
-    "shape": "disputed",
-    "revisions": 100,
-    "route": "raw, line by line",
-    "total": {
-     "median": 145.6,
-     "min": 145.2,
-     "max": 147.4
-    },
-    "in_tool_calls": {
-     "median": 86.5,
-     "min": 86.2,
-     "max": 88.5
-    }
-   },
-   {
-    "shape": "disputed",
-    "revisions": 100,
-    "route": "raw, whole notes",
-    "total": {
-     "median": 66.3,
-     "min": 65.9,
-     "max": 66.7
-    },
-    "in_tool_calls": {
-     "median": 12.1,
-     "min": 11.7,
-     "max": 12.3
-    }
-   },
-   {
-    "shape": "disputed",
-    "revisions": 100,
-    "route": "current-answer JSON",
-    "total": {
-     "median": 803.9,
-     "min": 800.0,
-     "max": 806.7
-    },
-    "in_tool_calls": {
-     "median": 378.2,
-     "min": 377.7,
-     "max": 384.0
-    }
-   },
-   {
-    "shape": "disputed",
-    "revisions": 100,
-    "route": "compact projection",
-    "total": {
-     "median": 807.0,
-     "min": 795.4,
-     "max": 808.7
-    },
-    "in_tool_calls": {
-     "median": 378.2,
-     "min": 377.7,
-     "max": 384.0
-    }
-   },
-   {
-    "shape": "unconfirmed",
-    "revisions": 1,
-    "route": "raw, line by line",
-    "total": {
-     "median": 59.8,
-     "min": 59.8,
-     "max": 60.2
+     "median": 60.2,
+     "min": 60.1,
+     "max": 60.4
     },
     "in_tool_calls": {
      "median": 6.4,
@@ -2720,123 +2540,303 @@
     }
    },
    {
-    "shape": "unconfirmed",
+    "shape": "disputed",
     "revisions": 1,
     "route": "raw, whole notes",
     "total": {
-     "median": 59.0,
-     "min": 58.9,
-     "max": 59.1
+     "median": 59.3,
+     "min": 59.3,
+     "max": 59.4
     },
     "in_tool_calls": {
-     "median": 6.0,
+     "median": 6.1,
      "min": 6.0,
-     "max": 6.0
+     "max": 6.2
     }
    },
    {
-    "shape": "unconfirmed",
+    "shape": "disputed",
     "revisions": 1,
     "route": "current-answer JSON",
     "total": {
-     "median": 341.4,
-     "min": 332.0,
-     "max": 342.3
+     "median": 337.3,
+     "min": 336.0,
+     "max": 338.6
     },
     "in_tool_calls": {
-     "median": 40.2,
-     "min": 39.4,
-     "max": 40.4
+     "median": 40.6,
+     "min": 40.3,
+     "max": 40.6
     }
    },
    {
-    "shape": "unconfirmed",
+    "shape": "disputed",
     "revisions": 1,
     "route": "compact projection",
     "total": {
-     "median": 346.0,
-     "min": 332.3,
-     "max": 352.8
+     "median": 340.2,
+     "min": 339.7,
+     "max": 348.0
     },
     "in_tool_calls": {
-     "median": 40.2,
-     "min": 39.4,
-     "max": 40.4
+     "median": 40.6,
+     "min": 40.3,
+     "max": 40.6
     }
    },
    {
-    "shape": "unconfirmed",
+    "shape": "disputed",
     "revisions": 10,
     "route": "raw, line by line",
     "total": {
-     "median": 65.5,
-     "min": 65.4,
-     "max": 66.2
+     "median": 65.6,
+     "min": 65.5,
+     "max": 66.4
     },
     "in_tool_calls": {
      "median": 11.6,
-     "min": 11.5,
-     "max": 12.0
+     "min": 11.4,
+     "max": 12.1
     }
    },
    {
-    "shape": "unconfirmed",
+    "shape": "disputed",
     "revisions": 10,
     "route": "raw, whole notes",
     "total": {
-     "median": 59.8,
-     "min": 59.4,
-     "max": 62.2
+     "median": 60.0,
+     "min": 60.0,
+     "max": 60.1
     },
     "in_tool_calls": {
-     "median": 6.7,
-     "min": 6.3,
-     "max": 8.8
+     "median": 6.5,
+     "min": 6.5,
+     "max": 6.5
     }
    },
    {
-    "shape": "unconfirmed",
+    "shape": "disputed",
     "revisions": 10,
     "route": "current-answer JSON",
     "total": {
-     "median": 375.9,
-     "min": 375.6,
-     "max": 377.0
+     "median": 367.6,
+     "min": 365.6,
+     "max": 375.8
     },
     "in_tool_calls": {
-     "median": 63.1,
-     "min": 62.7,
-     "max": 63.7
+     "median": 63.4,
+     "min": 62.8,
+     "max": 63.5
     }
    },
    {
-    "shape": "unconfirmed",
+    "shape": "disputed",
     "revisions": 10,
     "route": "compact projection",
     "total": {
-     "median": 377.3,
-     "min": 376.2,
-     "max": 379.2
+     "median": 374.7,
+     "min": 372.1,
+     "max": 379.3
     },
     "in_tool_calls": {
-     "median": 63.1,
-     "min": 62.7,
-     "max": 63.7
+     "median": 63.4,
+     "min": 62.8,
+     "max": 63.5
     }
    },
    {
-    "shape": "unconfirmed",
+    "shape": "disputed",
     "revisions": 100,
     "route": "raw, line by line",
     "total": {
      "median": 146.0,
-     "min": 144.5,
-     "max": 147.8
+     "min": 145.3,
+     "max": 149.4
+    },
+    "in_tool_calls": {
+     "median": 87.0,
+     "min": 86.2,
+     "max": 90.1
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 100,
+    "route": "raw, whole notes",
+    "total": {
+     "median": 66.2,
+     "min": 66.1,
+     "max": 66.3
+    },
+    "in_tool_calls": {
+     "median": 11.7,
+     "min": 11.6,
+     "max": 11.7
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 100,
+    "route": "current-answer JSON",
+    "total": {
+     "median": 801.8,
+     "min": 801.6,
+     "max": 806.2
+    },
+    "in_tool_calls": {
+     "median": 380.0,
+     "min": 377.2,
+     "max": 380.5
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 100,
+    "route": "compact projection",
+    "total": {
+     "median": 800.3,
+     "min": 798.8,
+     "max": 804.3
+    },
+    "in_tool_calls": {
+     "median": 380.0,
+     "min": 377.2,
+     "max": 380.5
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 1,
+    "route": "raw, line by line",
+    "total": {
+     "median": 59.9,
+     "min": 59.9,
+     "max": 60.7
+    },
+    "in_tool_calls": {
+     "median": 6.5,
+     "min": 6.4,
+     "max": 6.9
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 1,
+    "route": "raw, whole notes",
+    "total": {
+     "median": 59.3,
+     "min": 59.2,
+     "max": 59.4
+    },
+    "in_tool_calls": {
+     "median": 6.1,
+     "min": 6.1,
+     "max": 6.2
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 1,
+    "route": "current-answer JSON",
+    "total": {
+     "median": 339.3,
+     "min": 336.4,
+     "max": 344.5
+    },
+    "in_tool_calls": {
+     "median": 39.3,
+     "min": 39.0,
+     "max": 39.7
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 1,
+    "route": "compact projection",
+    "total": {
+     "median": 340.5,
+     "min": 336.6,
+     "max": 345.2
+    },
+    "in_tool_calls": {
+     "median": 39.3,
+     "min": 39.0,
+     "max": 39.7
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 10,
+    "route": "raw, line by line",
+    "total": {
+     "median": 65.6,
+     "min": 65.5,
+     "max": 66.3
+    },
+    "in_tool_calls": {
+     "median": 11.7,
+     "min": 11.6,
+     "max": 12.3
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 10,
+    "route": "raw, whole notes",
+    "total": {
+     "median": 59.9,
+     "min": 59.6,
+     "max": 60.0
+    },
+    "in_tool_calls": {
+     "median": 6.5,
+     "min": 6.4,
+     "max": 6.5
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 10,
+    "route": "current-answer JSON",
+    "total": {
+     "median": 374.4,
+     "min": 361.0,
+     "max": 380.5
+    },
+    "in_tool_calls": {
+     "median": 63.1,
+     "min": 62.4,
+     "max": 64.9
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 10,
+    "route": "compact projection",
+    "total": {
+     "median": 381.5,
+     "min": 369.6,
+     "max": 403.5
+    },
+    "in_tool_calls": {
+     "median": 63.1,
+     "min": 62.4,
+     "max": 64.9
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 100,
+    "route": "raw, line by line",
+    "total": {
+     "median": 145.6,
+     "min": 145.4,
+     "max": 148.5
     },
     "in_tool_calls": {
      "median": 86.8,
-     "min": 85.6,
-     "max": 88.6
+     "min": 86.6,
+     "max": 89.4
     }
    },
    {
@@ -2844,14 +2844,14 @@
     "revisions": 100,
     "route": "raw, whole notes",
     "total": {
-     "median": 66.3,
+     "median": 66.1,
      "min": 65.7,
-     "max": 67.0
+     "max": 66.3
     },
     "in_tool_calls": {
-     "median": 11.8,
-     "min": 11.5,
-     "max": 12.9
+     "median": 11.7,
+     "min": 11.6,
+     "max": 11.9
     }
    },
    {
@@ -2859,14 +2859,14 @@
     "revisions": 100,
     "route": "current-answer JSON",
     "total": {
-     "median": 791.6,
-     "min": 791.3,
-     "max": 796.9
+     "median": 800.0,
+     "min": 797.1,
+     "max": 803.7
     },
     "in_tool_calls": {
-     "median": 381.2,
-     "min": 379.2,
-     "max": 382.1
+     "median": 380.4,
+     "min": 378.8,
+     "max": 383.7
     }
    },
    {
@@ -2874,14 +2874,14 @@
     "revisions": 100,
     "route": "compact projection",
     "total": {
-     "median": 808.9,
-     "min": 804.1,
-     "max": 810.4
+     "median": 803.6,
+     "min": 803.0,
+     "max": 813.3
     },
     "in_tool_calls": {
-     "median": 381.2,
-     "min": 379.2,
-     "max": 382.1
+     "median": 380.4,
+     "min": 378.8,
+     "max": 383.7
     }
    }
   ]

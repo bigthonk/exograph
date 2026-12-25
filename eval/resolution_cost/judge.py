@@ -10,8 +10,8 @@ import json
 import re
 
 CITED = ("vault", "note", "line", "line_id", "checksum", "quote", "provenance", "from", "actor", "chain",
-         "sources", "has_source")
-UNTOLD = "not told"   # the chain of a writer, which only detailed answers of the raw tools give
+         "sources", "has_source", "to", "ended", "endorsed_by", "contradicts")
+UNTOLD = "not told"   # the chain of a writer: only detailed answers of the raw tools give it
 LINES = ("holds", "replaced", "unconfirmed")
 LINE = re.compile(r"- \[(?P<category>[\w-]+)\] .*#(?P<provenance>stated|inferred|hunch) "
                   r"\(by:(?P<by>[\w-]+)@(?P<author>[0-9a-f]{8}) (?P<written>[0-9-]+)\)"
@@ -48,7 +48,7 @@ def told(line):
 def from_raw(texts, day, words):
     """Reads the results of `search`, `read` and `links`, in any order."""
     rows, ids, replaced, files, writers, chains, checksums = {}, {}, {}, {}, {}, {}, {}
-    contradicted, observed, supersedes, problems = {}, [], [], []
+    contradicted, endorsed, observed, supersedes, problems = {}, {}, [], [], []
 
     def note(facts, at, value):
         """Every answer must say the same of one thing."""
@@ -69,7 +69,7 @@ def from_raw(texts, day, words):
 
     def observe(line):
         at = seen(line["loc"])
-        observed.append((at, told(line)))
+        observed.append((at, told(line), line["valid"].get("to")))
         note(chains, at, line["author"]["chain"])
         by_others(at, line.get("superseded_by", []))
 
@@ -102,13 +102,18 @@ def from_raw(texts, day, words):
                 note(files, at, "%(vault)s:%(note)s" % edge["to"])
             elif edge["name"] == "contradicts":
                 contradicted.setdefault(seen(edge["to"]), []).append(at)
+            elif edge["name"] == "endorses":
+                endorsed.setdefault(seen(edge["to"]), []).append(edge["by"]["actor"])
             elif edge["name"] == "supersedes":
                 supersedes.append((at, seen(edge["to"])))
 
     lines = {at: said(row) for at, row in rows.items() if said(row)}
-    for at, line in observed:
+    for at, line, to in observed:
         if line != lines.get(at):
             problems.append("%s: its text says %s and the answer %s" % (at, lines.get(at), line))
+        by = replaced.get(at, [])
+        if all(x in lines for x in by) and to != min((lines[x]["from"] for x in by), default=None):
+            problems.append("%s: its end %s is not the first day of what replaced it" % (at, to))
     for new, old in supersedes:
         if new not in replaced.get(old, []):
             problems.append("%s: a link says that %s replaces it, and no list does" % (old, new))
@@ -119,9 +124,13 @@ def from_raw(texts, day, words):
             problems.append("%s: its id %s is not that of its text" % (at, ids.get(at)))
         if writers.get(at) != line.get("actor"):
             problems.append("%s: its stamp names %s and its links %s" % (at, line.get("actor"), writers.get(at)))
+        doubtful = [lines[x]["from"] for x in replaced.get(at, [])]   # of a cited line, none was stated
         return dict(zip(CITED, (*at, ids.get(at), checksums.get(at[:2]), row, line.get("provenance"), line.get("from"),
                                 writers.get(at), chains.get(at, UNTOLD),
-                                ["%s, %s, %s" % (*x, files.get(at)) for x in line.get("sources", [])], at in files)))
+                                ["%s, %s, %s" % (*x, files.get(at)) for x in line.get("sources", [])], at in files, None,
+                                {"how": "unconfirmed replacement", "on": min(doubtful)} if doubtful else None,
+                                endorsed.get(at, []),
+                                ["%s:%s#^%s" % (*x[:2], ids[x]) for x in contradicted if at in contradicted[x]])))
 
     # every history that a line with the words belongs to, to its end
     ends, old, new, done = set(), set(), set(), set()
@@ -166,7 +175,8 @@ def from_answer(text, claims_only=False):
             vault, note, x["line"], line_id, x["checksum"], x["quote"], x.get("provenance"), x.get("from"),
             x["by"]["actor"], x["by"].get("chain"),
             ["%s, %s, %s" % (s["target"], s.get("at"), name(s.get("file"))) for s in x.get("sources", [])],
-            x.get("has_source", True))))   # the short form says it only where there is none
+            x.get("has_source", True),   # the short form says it only where there is none
+            x.get("to"), x.get("ended"), x.get("endorsed_by") or [], x.get("contradicts") or [])))
     holds = [cite(x) for x in answer.get("current", [])]
     replaced = [cite(x) for x in answer.get("previous", []) if x["ended"]["how"] == "unconfirmed replacement"]
     unconfirmed = [cite(x) for x in answer.get("unconfirmed", [])]
@@ -177,22 +187,20 @@ def from_answer(text, claims_only=False):
     return finding(answer.get("on"), state, reason, holds, replaced, unconfirmed)
 
 
-def agree(want, got):
-    return got == want or got == {**want, "chain": UNTOLD}
-
-
-def differences(key, found):
-    """What is wrong, in words. Empty when the day, the state, its reason and every cited line agree."""
+def differences(key, found, without_chain=False):
+    """What is wrong, in words. Empty when the day, the state, its reason and every cited line agree.
+    `without_chain` is for the route that is never told on whose behalf a line was written."""
     want, out = finding(**key), list(found["problems"])
     for name in ("on", "state", "reason"):
         if found[name] != want[name]:
             out.append("%s is %s, not %s" % (name, found[name], want[name]))
     for name in LINES:
-        lost = [x for x in want[name] if not any(agree(x, y) for y in found[name])]
-        extra = [y for y in found[name] if not any(agree(x, y) for x in want[name])]
+        wanted = [{**x, "chain": UNTOLD} if without_chain else x for x in want[name]]
+        lost = [x for x in wanted if x not in found[name]]
+        extra = [x for x in found[name] if x not in wanted]
         out += ["%s: %s line %d %s" % (name, x["note"], x["line"], what)
                 for what, lines in (("is missing or wrongly cited", lost), ("should not be there", extra))
                 for x in lines]
-        if not lost and not extra and len(found[name]) != len(want[name]):
+        if not lost and not extra and len(found[name]) != len(wanted):
             out.append("%s: a line is listed twice" % name)
     return out

@@ -36,6 +36,11 @@ def sha256(value):
     return hashlib.sha256(compact(value).encode()).hexdigest()
 
 
+def transcript(calls):
+    """Every request and answer, in order."""
+    return sha256([[c["tool"], c["arguments"], c["text"]] for c in calls])
+
+
 def size(text):
     return len(text.encode())
 
@@ -215,6 +220,7 @@ def client(session):
 
 
 RAW = {"raw, line by line": follow_lines, "raw, whole notes": whole_notes}
+WITHOUT_CHAIN = ("raw, whole notes",)   # it gives the writer of a line, not on whose behalf
 # name -> (what the model sends, what it is given)
 LOCAL = {"current-answer JSON": (COMMAND, printed),
          "compact projection": (COMMAND + PROJECT, lambda answer: dumps(project(answer)) + "\n")}
@@ -248,8 +254,8 @@ def as_printed(binary, root, command):
 
 
 def timed(binary, root):
-    """For each route: seconds to the answer, those inside tool calls, and what the model was given,
-    for the caller to check. A raw route runs from the start of the server to its last answer. A
+    """For each route: seconds to the answer, those inside tool calls, and, for the caller to check,
+    what the model was given and the digest of the calls that were timed. A raw route runs from the start of the server to its last answer. A
     local route is the whole command, with Python, its pipe and the server. Both make the same
     tool calls, which are timed once, in this process."""
     for route in RAW:
@@ -257,13 +263,14 @@ def timed(binary, root):
         with Session(binary, root, check=False) as session:
             _, given = take(session, route)
             total = time.perf_counter() - start
-        yield route, total, sum(c["seconds"] for c in session.calls), given
+        yield route, total, sum(c["seconds"] for c in session.calls), given, transcript(session.calls)
     with Session(binary, root, check=False) as session:
         client(session)
     for route, (command, _) in LOCAL.items():
         start = time.perf_counter()
         given = [as_printed(binary, root, command)]
-        yield route, time.perf_counter() - start, sum(c["seconds"] for c in session.calls), given
+        total = time.perf_counter() - start
+        yield route, total, sum(c["seconds"] for c in session.calls), given, transcript(session.calls)
 
 
 # ---- shortcuts that look like savings and are not ----
