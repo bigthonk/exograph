@@ -16,8 +16,9 @@ hold that piece. The article can go ahead independently.
 Each block quote is copy. Keep the production notes and optional follow-up
 questions separate. Use a follow-up only in a later discussion, one at a time.
 Ask for invented examples, never transcripts, sign-in links or contact details.
-Have the founder confirm the personal account in Instagram and Show HN
-against [the opening of the essay](../../WHY.md) and approve the wording.
+Have the founder confirm all first-person statements, including how they use
+the LinkedIn example. Check the Instagram and Show HN introductions against
+[the opening of the essay](../../WHY.md).
 
 ## Source checks before use
 
@@ -39,9 +40,10 @@ against [the opening of the essay](../../WHY.md) and approve the wording.
   and [the essay correction](https://github.com/bigthonk/exograph/commit/f47ab336bc52090a0a9853b0dd2b0bc744f8cd0c).
   The essay retells the agents’ exchange. Who caught the mistake is unknown.
 - **Show HN.** v0.1.0 lacks the demo. Wait for a public stable release built
-  from the portable rewrite and the owner’s go decision. Check the download
-  link, match the archive to its published checksum and release tag, unpack
-  into a clean directory and repeat both commands below the title in
+  from the portable rewrite and the owner’s [go decision for each platform](https://github.com/bigthonk/exograph/issues/768).
+  On both macOS and Linux, use the draft’s link in a browser, match the
+  downloaded archive to its published checksum and release tag, unpack
+  into a clean directory and repeat both commands in
   [the draft](drafts.md#show-hn). Hold on any mismatch. Check the historical
   numbers and scope against [the comparison](../../BENCHMARKS.md) and the
   [run notes](../../../eval/compare/results/2026-12-18/README.md).
