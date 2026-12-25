@@ -313,37 +313,40 @@ function DirectoryLevel({
               : 'This directory holds no indexed files.'}
           </EmptyState>
         ) : (
-          <>
-            <div id="code-graph" />
-            <Structure
-              key={container.path ?? container.repo}
-              items={items}
-              repo={container.repo}
-              anchors={anchors}
-              partial={links.data?.more === true}
-              open={(path) => onOpen({ ...container, path })}
-            />
-            <div id="directory-list" />
-            <Tiles
-              tiles={tiles}
-              label={`In ${container.path ?? repository}`}
-              selected={null}
-              notesCut={links.data?.more === true}
-              focusOn={from === null ? null : tileOf(tiles, from)}
-              onOpen={(path) => {
-                onOpen({ ...container, path });
-              }}
-              more={more}
-              after={
-                cut ? (
-                  <p className="text-sm text-fg-muted">
-                    The server lists no more of this directory at once. Find code opens the other
-                    files that have text by path.
-                  </p>
-                ) : null
-              }
-            />
-          </>
+          <div className="flex flex-col">
+            {/* Keep the roving file list first in the keyboard order. */}
+            <div id="directory-list">
+              <Tiles
+                tiles={tiles}
+                label={`In ${container.path ?? repository}`}
+                selected={null}
+                notesCut={links.data?.more === true}
+                focusOn={from === null ? null : tileOf(tiles, from)}
+                onOpen={(path) => {
+                  onOpen({ ...container, path });
+                }}
+                more={more}
+                after={
+                  cut ? (
+                    <p className="text-sm text-fg-muted">
+                      The server lists no more of this directory at once. Find code opens the other
+                      files that have text by path.
+                    </p>
+                  ) : null
+                }
+              />
+            </div>
+            <div id="code-graph" className="order-first">
+              <Structure
+                key={container.path ?? container.repo}
+                items={items}
+                repo={container.repo}
+                anchors={anchors}
+                partial={links.data?.more === true}
+                open={(path) => onOpen({ ...container, path })}
+              />
+            </div>
+          </div>
         )
       }
       details={
