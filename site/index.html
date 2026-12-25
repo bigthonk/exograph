@@ -3,12 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- The page may load its own files and nothing else, and may connect to nothing: no
-     third party, and no Exograph server on the visitor's machine. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Exograph · The model is one node</title>
-<meta name="description" content="Exograph is open-source memory for people and AI agents. Share decisions and evidence across tools on your computer or your own server.">
+<title>Exograph · One memory for every AI you use</title>
+<meta name="description" content="Explore the Atlas demo. Share decisions you explicitly record across supported assistants like Claude Code and Cursor.">
 <link rel="canonical" href="https://exograph.ai/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -17,8 +15,8 @@
 <meta name="theme-color" content="#080808" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Exograph">
-<meta property="og:title" content="The model is one node.">
-<meta property="og:description" content="How do people, software and AI agents learn from one another? Exograph gives them a shared memory.">
+<meta property="og:title" content="One memory for every AI you use.">
+<meta property="og:description" content="Explore a fictional handoff in Atlas. Supported assistants can share decisions you explicitly record in Exograph.">
 <meta property="og:url" content="https://exograph.ai/">
 <meta property="og:image" content="https://exograph.ai/social/card.png">
 <meta property="og:image:width" content="1200">
@@ -58,47 +56,37 @@
  </div>
 </header>
 <main id="main" tabindex="-1">
-<section class="band hero" aria-labelledby="promise">
+<section class="band launch-hero" aria-labelledby="promise">
  <div class="pitch">
-  <p class="eyebrow">The Exograph project</p>
-  <h1 id="promise">The model is<br><em>one node.</em></h1>
-  <p class="intro">What if we put as much thought into how people, software and AI learn from one another as we put into making a single model smarter? <a href="#mission">Read the mission&nbsp;↓</a></p>
-  <p class="today">Exograph is open-source memory for people and AI agents. Trace a decision back to the person who made it and the evidence they saw.</p>
+  <h1 id="promise">One memory for <em>every AI</em> you use.</h1>
+  <p class="lead">Connect supported clients like Claude Code and Cursor to Exograph. They can look up decisions you or your agents explicitly record.</p>
   <div class="actions">
-    <a class="button" href="#install">Install Exograph <span aria-hidden="true">→</span></a>
-    <a class="button quiet" href="experience/index.html">Building Exograph with Exograph</a>
+    <a class="button" href="atlas/index.html">Explore the demo</a>
+    <a class="button quiet" href="early-access/index.html">Early access</a>
   </div>
-  <p class="small">macOS and Linux · <a href="#data">Local or self-hosted</a> · <a href="#limits">Pre-alpha</a></p>
+  <p><a href="#install">Install Exograph</a> · <a href="start/index.html">Quickstart</a></p>
+  <p class="small"><a href="#data">Free local use · Self-hosted preview</a> · <a href="#limits">Pre-alpha</a><br>Managed hosting is proposed. Sign-ups are closed.</p>
+  <p class="small"><a href="#mission">Mission</a> · <a href="experience/index.html">Building Exograph with Exograph</a></p>
+  <noscript><p class="small">Atlas shows the story without JavaScript. <a href="#file">Read the example</a></p></noscript>
  </div>
+ <figure data-poster>
+  <img src="launch-hero/atlas.svg" width="520" height="340" alt="Alice moves the launch from Thursday to Friday. Relay reads the corrected date.">
+  <figcaption class="small">Atlas · Fictional launch with a simulated reader</figcaption>
+ </figure>
+</section>
 
- <figure class="example" aria-label="An example of a release decision shared by a person, a test suite and an AI agent">
+<section class="band mission" id="mission" aria-labelledby="mission-title">
+ <p class="eyebrow">The mission</p>
+ <div class="mission-grid">
+  <div>
+   <h2 id="mission-title">The model is one node.</h2>
+   <p class="lead">How does a team know what it knows?</p>
+   <p><strong>Our mission is to build a shared memory that helps people, deterministic software and AI agents think together, while leaving people in control of what they share.</strong></p>
+   <p>“Ask Sarah. She was here when we tried that.” An org chart shows who Sarah reports to. A colleague knows she remembers why the first attempt failed. What if we designed for both?</p>
+   <p><a href="mission/index.html">Why I’m building Exograph</a></p>
+  </div>
+ <figure class="example" aria-label="A release decision shared by a person, tests and an AI agent">
   <div class="orbit">
-   <svg viewBox="0 0 500 320" aria-hidden="true" fill="none">
-    <g class="paths" stroke="currentColor">
-     <ellipse cx="250" cy="160" rx="216" ry="105" transform="rotate(-17 250 160)"/>
-     <ellipse cx="250" cy="160" rx="216" ry="105" transform="rotate(17 250 160)"/>
-     <ellipse cx="250" cy="160" rx="154" ry="119" stroke-dasharray="3 5"/>
-     <circle cx="250" cy="160" r="95"/>
-    </g>
-    <g stroke="currentColor" stroke-width="2">
-     <path d="M250 48V149M78 222Q159 238 250 155M422 222Q341 238 250 155"/>
-    </g>
-    <g fill="currentColor">
-     <circle cx="99" cy="66" r="4"/><circle cx="405" cy="72" r="4"/><circle cx="42" cy="114" r="3"/>
-     <circle cx="358" cy="205" r="5"/><circle cx="250" cy="88" r="5"/><circle cx="157" cy="219" r="5"/>
-     <circle cx="250" cy="279" r="4"/><circle cx="458" cy="206" r="3"/>
-    </g>
-    <g stroke="#111111" stroke-width="2" stroke-linejoin="round">
-     <path fill="#a6a6a6" d="M182 173l68-36 68 36v9l-68 36-68-36z"/>
-     <path fill="#ffffff" d="M182 173l68-36 68 36-68 36z"/>
-     <path fill="#cccccc" d="M182 155l68-36 68 36v9l-68 36-68-36z"/>
-     <path fill="#ffffff" d="M182 155l68-36 68 36-68 36z"/>
-     <path fill="#555555" d="M182 137l68-36 68 36v9l-68 36-68-36z"/>
-     <path fill="#080808" d="M182 137l68-36 68 36-68 36z"/>
-    </g>
-    <path d="M250 119l27 9v18l-27 9-27-9v-18zM250 119v18l27 9m-27-9-27 9" stroke="white" stroke-width="3"/>
-    <circle cx="250" cy="137" r="5" fill="white"/>
-   </svg>
    <button type="button" aria-pressed="true" aria-controls="decision">You</button>
    <button type="button" aria-pressed="false" aria-controls="build">Test suite</button>
    <button type="button" aria-pressed="false" aria-controls="release">AI agent</button>
@@ -108,22 +96,8 @@
    <div id="build"><strong>Test suite · Build 814</strong><p>Upgrade test passed. All 12,480 records match.</p></div>
    <div id="release"><strong>AI agent · Follow-up</strong><p>“The upgrade test passed. You asked for the final say. May I release build 814?”</p></div>
   </div>
-  <figcaption>Fictional example<span> · Choose a participant to read their side.</span></figcaption>
+  <figcaption>Fictional example<span> · Choose a participant.</span></figcaption>
  </figure>
-</section>
-
-<section class="band mission" id="mission" aria-labelledby="mission-title">
- <p class="eyebrow">The mission</p>
- <div class="mission-grid">
-  <div>
-   <h2 id="mission-title">How does a team know what it knows?</h2>
-   <p class="lead">“Ask Sarah. She was here when we tried that.”</p>
-  </div>
-  <div>
-   <p><strong>Our mission is to build a shared memory that helps people, deterministic software and AI agents think together, while leaving people in control of what they share.</strong></p>
-   <p>The org chart tells you who Sarah reports to. A colleague knows that she remembers why the first attempt failed. Every team has a network like this, and much of it grows by accident. What could a team learn if we designed it deliberately?</p>
-   <p><a href="mission/index.html">Why I’m building Exograph</a></p>
-  </div>
  </div>
 </section>
 
@@ -205,7 +179,7 @@
 <section class="sun" aria-labelledby="install-h" id="install">
  <div class="band">
   <h2 id="install-h">Install it, then run one command</h2>
-  <p class="lead">Pick one of these. You also need <code>git</code>.</p>
+  <p class="lead">Choose one method. Release 0.1.0 needs <code>git</code>. For Atlas, build the candidate in the <a href="start/index.html">quickstart</a>.</p>
   <div class="routes">
     <div class="route">
       <h3>macOS or Linux</h3>
@@ -263,7 +237,7 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
   <h3>Check that it remembers</h3>
   <p>Once your assistant says the launch is saved, start a new session, in the same client or
     another that <code>init</code> registered, and ask: <q>When does Kestrel launch? Check
-    Exograph.</q> The answer should be Thursday 2027-06-03, from a note in your memory. If it
+    Exograph.</q> Expect Thursday 2027-06-03 from your note. If it
     finds nothing, ask the first session which Exograph note it wrote: it may have used a
     memory of its own.</p>
   <p>One assistant is enough: a new chat in the same client reads the same memory. For any other
@@ -390,7 +364,10 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
 <footer class="field">
   <div class="band foot">
     <p><b>Exograph</b> is open source under Apache-2.0.</p>
-    <p><a href="scenarios/index.html">Decision stories</a>
+    <p><a href="atlas/index.html">Atlas demo</a>
+      <a href="start/index.html">Quickstart</a>
+      <a href="early-access/index.html">Early access</a>
+      <a href="scenarios/index.html">Decision stories</a>
       <a href="experience/index.html">Building Exograph with Exograph</a>
       <a href="mission/index.html">Mission</a>
       <a href="engineering/index.html">Engineering</a>

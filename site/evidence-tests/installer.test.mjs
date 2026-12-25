@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
-const install = read('../index.html').match(/<section[^>]* id="install">.*?<\/section>/s)[0];
+const home = process.env.SITE_DIR ? readFileSync(join(process.env.SITE_DIR, 'index.html'), 'utf8') : read('../index.html');
+const install = home.match(/<section[^>]* id="install">.*?<\/section>/s)[0];
 const commands = html => [...html.matchAll(/<pre[^>]*><code>(.*?)<\/code><\/pre>/gs)]
   .map(([, code]) => code.replaceAll('&amp;', '&'));
 const [details] = install.match(/<details>.*?<\/details>/s);

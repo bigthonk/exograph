@@ -85,18 +85,17 @@ export function NotePanel(props: NotePanelProps) {
     : !props.canWrite
       ? 'You can read this vault and cannot write to it.'
       : null;
-  // On a phone the map can be lower than the heading and the buttons are together, so there
-  // the whole panel scrolls, and not the part between them. Another note starts at its top.
+  // The panel or its details scroll, by its height. Another note starts at its top.
   const panel = useRef<HTMLElement>(null);
-  const contents = useRef<HTMLDivElement>(null);
+  const details = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    for (const box of [panel.current, contents.current]) if (box) box.scrollTop = 0;
+    for (const box of [panel.current, details.current]) if (box) box.scrollTop = 0;
   }, [placed.key]);
   return (
     <aside
       ref={panel}
       aria-labelledby="atlas-note-title"
-      className="flex h-full w-80 max-w-full shrink-0 flex-col border-l border-line bg-surface shadow-md max-md:overflow-y-auto max-[1100px]:absolute max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-20"
+      className="flex h-full w-80 max-w-full shrink-0 flex-col overflow-y-auto [container-type:size] border-l border-line bg-surface shadow-md max-[1100px]:absolute max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-20"
     >
       <header className="flex items-start gap-2 border-b border-line p-4">
         <div className="min-w-0 flex-1">
@@ -120,9 +119,11 @@ export function NotePanel(props: NotePanelProps) {
           <span className="sr-only">Clear the selection</span>
         </button>
       </header>
+      {/* The details scroll between the title and the buttons. A phone leaves too little height
+          for that: there the panel scrolls as one, and stays off the date controls below it. */}
       <div
-        ref={contents}
-        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 max-md:flex-none max-md:overflow-visible"
+        ref={details}
+        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 [@container(max-height:24rem)]:flex-none [@container(max-height:24rem)]:overflow-visible"
       >
         <dl className={props.lineFocused ? 'hidden' : 'flex flex-col gap-4'}>
           <Row label={asOf === null ? 'Lines' : `Lines valid on ${asOf}`}>

@@ -26,6 +26,12 @@ PAGE = """<!doctype html><html lang="en"><head><title>{0}</title>
 """
 SITE = {
     "index.html": PAGE.format(""),
+    "atlas/index.html": PAGE.format("atlas/"),
+    "early-access/index.html": PAGE.format("early-access/"),
+    "start/index.html": PAGE.format("start/"),
+    "launch-hero/atlas.svg": "<svg/>",
+    "robots.txt": "User-agent: *",
+    "sitemap.xml": "<urlset/>",
     "demo/index.html": PAGE.format("demo/"),
     "scenarios/index.html": "<!doctype html><title>Stories</title>",
     "favicon.svg": "<svg xmlns='http://www.w3.org/2000/svg'/>",
@@ -126,8 +132,12 @@ class Export(Repository):
 
     def test_refuses_a_missing_route_or_picture(self):
         self.commit(SITE)
-        self.commit({"scenarios/index.html": None})
-        self.assertEqual(self.export()[2], ["scenarios/index.html: missing from the export"])
+        for name in ("scenarios/index.html", "atlas/index.html", "start/index.html",
+                     "early-access/index.html", "launch-hero/atlas.svg", "sitemap.xml", "robots.txt"):
+            with self.subTest(name):
+                self.commit({name: None})
+                self.assertEqual(self.export()[2], [f"{name}: missing from the export"])
+                self.commit({name: SITE[name]})
 
 
 class Addresses(Repository):
@@ -163,9 +173,11 @@ class Addresses(Repository):
             self.assertEqual(problems, [
                 f"scenarios/index.html: {name} is 'https://exograph.ai/none.png', which the export does not hold"])
 
-    def test_the_homepage_must_give_its_address_and_picture(self):
-        problems = self.problems_with({"index.html": "<!doctype html><title>Home</title>"})
-        self.assertEqual(problems, [f"index.html: has no {what}" for what in ("canonical", "og:url", "og:image")])
+    def test_launch_pages_must_give_their_address_and_picture(self):
+        for name in ("index.html", "atlas/index.html", "start/index.html", "early-access/index.html"):
+            with self.subTest(name):
+                problems = self.problems_with({name: "<!doctype html><title>Page</title>"})
+                self.assertEqual(problems, [f"{name}: has no {what}" for what in ("canonical", "og:url", "og:image")])
 
 
 class Served(Repository):

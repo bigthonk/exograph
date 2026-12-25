@@ -148,7 +148,10 @@ async function open(t, path, options = {}, prepare = () => {}) {
   page.setDefaultTimeout(10_000);
   await page.route('**/*', route => {
     const url = route.request().url().split('#')[0];
-    const file = join(folder, url.slice(site.length));
+    // Pages excludes the specimen. Load its shared assets from the export under test.
+    const asset = url.slice(site.length);
+    const root = asset.startsWith('design/tests/') ? folder : process.env.SITE_DIR ?? folder;
+    const file = join(root, asset);
     if (url.startsWith(site) && existsSync(file)) return route.fulfill({ path: file });
     errors.push('No file for ' + url);
     return route.abort();

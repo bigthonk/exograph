@@ -5,13 +5,12 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { days, unnamed } from './page/gate.js';
+import { days, unnamed } from '../gate.js';
 
-// Where the page is until the site takes it in. Only these four lines, and the import above, know.
-export const folder = new URL('./page/', import.meta.url);
-export { understood } from './page/answers.js';
-export { problems, unnamed } from './page/gate.js';
-export { settings as committed } from './page/settings.js';
+export const folder = new URL('../', import.meta.url);
+export { understood } from '../answers.js';
+export { problems, unnamed } from '../gate.js';
+export { settings as committed } from '../settings.js';
 
 const site = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -139,10 +138,9 @@ export async function startSite(settings, policy, port) {
   return listen(async (request, reply) => {
     let path = normalize(decodeURIComponent(new URL(request.url, 'http://site').pathname));
     if (path.endsWith('/')) path += 'index.html';
-    const [, own] = path.match(/^\/early-access\/([^/]*)$/) ?? [];
     let file;
     try {
-      file = await readFile(own ? new URL(own, folder) : join(site, path));
+      file = await readFile(join(site, path));
     } catch {
       return reply.writeHead(404).end();
     }

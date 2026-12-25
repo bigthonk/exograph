@@ -539,6 +539,22 @@ for (const [device, viewport] of [
         await expect(page).toHaveURL(/[?&]note=kestrel\.md/, SHOWN);
         await expect(beside).toContainText(THURSDAY, SHOWN);
         await expectAccessible(page, `the first note on ${device}`);
+        if (viewport.width < 768) {
+          // The panel is short here. It scrolls as one, with no second scroller inside it.
+          const inner = await beside.evaluate(
+            (panel) =>
+              [...panel.querySelectorAll('*')].filter(
+                (e) =>
+                  /auto|scroll/.test(getComputedStyle(e).overflowY) &&
+                  e.scrollHeight > e.clientHeight,
+              ).length,
+          );
+          expect(inner).toBe(0);
+          await tabTo(page, beside.getByRole('button', { name: 'New observation' }));
+          await expect(beside.getByRole('button', { name: 'New observation' })).toBeInViewport({
+            ratio: 1,
+          });
+        }
         if (viewport.width >= 768) {
           await page.screenshot({ path: info.outputPath('first-note.png') });
         }
