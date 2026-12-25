@@ -87,8 +87,11 @@ test.describe('the panel of a note on the Atlas', () => {
       const listening = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/events');
       await open(page, ui, '/');
       await listening;
+      await page.getByRole('button', { name: 'Open Atlas' }).click();
+      await expect(page.getByRole('heading', { name: 'No notes on the map yet' })).toBeVisible();
 
-      // The first note opens its panel by itself, and the panel says what was saved.
+      // Beside the first steps left open, the first note opens its panel by itself, and the
+      // panel says what was saved.
       agent = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
       const first = await calls<Written>(agent, 'note_append', {
         ...AT,
@@ -97,6 +100,7 @@ test.describe('the panel of a note on the Atlas', () => {
       });
       await expect(options(page)).toHaveCount(1, SHOWN);
       await expect.poll(() => inSight(options(page).getByText(THURSDAY))).toBe(true);
+      expect(await unscrolled(page)).toBe(true);
 
       let checksum = '';
       await expect(async () => {

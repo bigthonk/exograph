@@ -625,39 +625,49 @@ describe('a selected note beside the atlas', () => {
   });
 });
 
-describe('a map left open overnight', () => {
+describe('the day the lines are ordered for', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('puts the line that holds from midnight first, with nothing read again', async () => {
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 25, 23, 50) });
-    const [old, , next] = (READ.lines ?? []).map((line) => ({ ...line }));
-    const client = withTools(graphClient({ world }), {
-      read: {
-        ...READ,
-        lines: [
-          { ...must(old), valid: { from: '2026-12-01', to: '2026-12-26' } },
-          { ...must(next), valid: { from: '2026-12-26' } },
-        ],
-      },
+  /** Today's line of 30 days, until the 26th, and the one of 45 days from then on. */
+  const [today, , next] = READ.lines ?? [];
+  const moved = (written?: string): ReadResult => ({
+    ...READ,
+    lines: [
+      { ...must(today), valid: { from: '2026-12-01', to: '2026-12-26' } },
+      { ...must(next), valid: { from: '2026-12-26' }, ...(written ? { written } : {}) },
+    ],
+  });
+  const days = async () =>
+    within(await screen.findByRole('listbox', { name: `Lines of ${first.title}` }))
+      .getAllByRole('option')
+      .map((o) => /30 days|45 days/.exec(o.textContent)?.[0]);
+
+  it('moves on at midnight while the map is open, with nothing read again', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout'],
+      now: new Date(2026, 11, 25, 23, 58),
+      shouldAdvanceTime: true,
     });
+    const client = withTools(graphClient({ world }), { read: moved() });
     renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}`);
-    const list = await screen.findByRole('listbox', { name: `Lines of ${first.title}` });
-    const words = () =>
-      within(list)
-        .getAllByRole('option')
-        .map((o) => /30 days|45 days/.exec(o.textContent)?.[0]);
     // The correction starts tomorrow, so today's line is still the one to read.
-    expect(words()).toEqual(['30 days', '45 days']);
+    expect(await days()).toEqual(['30 days', '45 days']);
     const reads = () => client.toolCalls.filter(([tool]) => tool === 'read').length;
     const before = reads();
     act(() => {
-      vi.setSystemTime(new Date(2026, 11, 26, 0, 10));
-      document.dispatchEvent(new Event('visibilitychange'));
+      vi.advanceTimersByTime(3 * 60_000);
     });
-    expect(words()).toEqual(['45 days', '30 days']);
+    expect(await days()).toEqual(['45 days', '30 days']);
     expect(reads()).toBe(before);
+  });
+
+  it('is the server’s where it is a day ahead of the reader', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 25, 20) });
+    const client = withTools(graphClient({ world }), { read: moved('2026-12-26') });
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}`);
+    expect(await days()).toEqual(['45 days', '30 days']);
   });
 });
 
