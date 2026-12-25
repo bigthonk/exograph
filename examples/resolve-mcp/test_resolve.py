@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "current-answer"))
@@ -41,10 +42,13 @@ def seed(source):
     repo = source.parent / "desk"
     repo.mkdir(parents=True)
 
+    # Hooks may set GIT_DIR, GIT_INDEX_FILE and other paths to the caller's checkout.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
     def git(*args):
         return subprocess.check_output(["git", "-c", "user.name=Test", "-c",
                                         "user.email=test@example.test", *args],
-                                       cwd=repo, text=True).strip()
+                                       cwd=repo, env=env, text=True).strip()
 
     git("init", "-q", "-b", "main")
     (repo / "schedule").write_text("Monday\n", encoding="utf-8")
@@ -59,7 +63,7 @@ def seed(source):
     with (source / "exograph.toml").open("a", encoding="utf-8") as config:
         config.write('\n[agents.limited]\nkind = "ai"\nowner = "person:alice"\nceiling = ["org"]\n'
                      '\n[[repo]]\nid = "example.test/team/desk"\n'
-                     f'url = {json.dumps(str(repo))}\nrefs = ["main"]\n')
+                     f'url = {json.dumps(str(repo), ensure_ascii=False)}\nrefs = ["main"]\n')
     (source / "vaults/org/desk.md").write_text(
         f"# Desk\n\n- [decision] Dispatch on Monday code://example.test/team/desk/schedule#L1@{pin} "
         "#stated (by:alice 2026-01-01) (2026-01-01)\n"
@@ -76,7 +80,11 @@ class Resolve(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         cls.addClassCleanup(work.cleanup)
         source = Path(work.name) / "fixture"
-        seed(source)
+        external = Path(work.name) / "outside-index"
+        with patch.dict(os.environ, GIT_INDEX_FILE=str(external)):
+            seed(source)
+        if external.exists():
+            raise AssertionError("fixture wrote an external Git index")
         root = fixture_root(BINARY, source)
         cls.root = root.__enter__()
         cls.addClassCleanup(root.__exit__, None, None, None)
@@ -90,8 +98,17 @@ class Resolve(unittest.TestCase):
 
     def test_interactive(self):
         # Keep stdin open while reading, as a client waiting for each reply would.
+        # Run Python as the backend. It opens the script named "serve" and stalls.
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        release = Path(work.name, "release")
+        Path(work.name, "serve").write_text(
+            "import os, time\n"
+            "for _ in range(500):\n"
+            "    if os.path.exists('release'): break\n"
+            "    time.sleep(0.01)\n", encoding="utf-8")
         with subprocess.Popen([sys.executable, HERE / "server.py", "--root", self.root,
-                               "--binary", BINARY, *ALICE], stdin=subprocess.PIPE,
+                               "--binary", sys.executable, *ALICE], cwd=work.name, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as child:
             timeout = threading.Timer(30, child.kill)
             timeout.start()
@@ -106,7 +123,23 @@ class Resolve(unittest.TestCase):
                 send(id=2, method="tools/list")
                 self.assertEqual(json.loads(child.stdout.readline())["result"]["tools"][0]["name"],
                                  "resolve")
+                params = {"name": "resolve", "arguments": {"query": "rota"}}
+                for ident in range(3, 12):
+                    send(id=ident, method="tools/call", params=params)
+                send(id=12, method="ping")
+                busy = json.loads(child.stdout.readline())
+                self.assertEqual((busy["id"], busy["error"]["code"]), (11, -32000))
+                self.assertEqual(json.loads(child.stdout.readline()),
+                                 {"jsonrpc": "2.0", "id": 12, "result": {}})
+                release.touch()
+                for ident in range(3, 11):
+                    failed = json.loads(child.stdout.readline())
+                    self.assertEqual(failed["id"], ident)
+                    self.assertEqual(failed["result"]["structuredContent"]["state"], "unknown")
+                send(id=13, method="tools/call", params=params)
+                self.assertIn("result", json.loads(child.stdout.readline()))
             finally:
+                release.touch()
                 timeout.cancel()
 
     def test_handshake(self):
@@ -164,9 +197,11 @@ class Resolve(unittest.TestCase):
             self.assertEqual(second["replaces"], [first["id"]])
 
     def test_renamed_handover(self):
-        args = dict(project="On-call", vault="org")
-        old = self.ask("support rota", day="2026-11-30", **args)["current"][0]
-        a = self.ask("support rota", day="2026-12-01", **args)
+        args = dict(query="support rota", project="On-call", vault="org")
+        earlier, later = self.request(*[{"name": "resolve", "arguments": dict(args, day=day)}
+                                        for day in ("2026-11-30", "2026-12-01")])
+        old = earlier["result"]["structuredContent"]["current"][0]
+        a = later["result"]["structuredContent"]
         self.assertEqual(a["state"], "current")
         line, = a["current"]
         self.assertIn("Tuesday", old["quote"])

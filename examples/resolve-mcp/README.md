@@ -91,7 +91,8 @@ twice with no delay because the rewrite checks files on each call. Its
 [limits](../current-answer/README.md#limits) apply, including concurrent edits,
 file metadata and bounded reads. Incomplete reads or backend failures give
 `unknown`, without forwarding diagnostics in the tool result. Invalid arguments
-give a JSON-RPC error. Requests run serially.
+give a JSON-RPC error. Up to eight resolutions can be outstanding. They run
+one at a time while the server continues answering pings. Match replies by ID.
 
 The tests use temporary roots, a local Git mirror and two people with different
 visibility. They also ask [the pager question](../../eval/current/README.md)

@@ -2,10 +2,12 @@
 """Serve the current-answer example as one opt-in, read-only MCP tool over stdio."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import json
 from pathlib import Path
 import sys
+import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "current-answer"))
 from current_answer import MAX_QUERY, REASONS, SPACE, STATES, current_answer, unknown
@@ -73,7 +75,8 @@ def error(code, message):
     return {"error": {"code": code, "message": message}}
 
 
-def dispatch(request, launch, phase):
+def dispatch(request, phase):
+    """Return an immediate response, or None to schedule a validated resolution."""
     method = request["method"]
     params = request.get("params", {})
     if not isinstance(params, dict):
@@ -99,14 +102,30 @@ def dispatch(request, launch, phase):
     if (params.get("name") != "resolve" or not valid(params.get("arguments"))
             or params.keys() - {"name", "arguments", "_meta"}):
         return error(-32602, "Expected resolve with query and optional project, vault, day")
-    return {"result": resolve(launch, params["arguments"])}
+    return None
 
 
 def reject_constant(value):
     raise ValueError(value)
 
 
-def serve(launch):
+def serve(launch, worker):
+    # Only resolutions queue. Keep pings responsive while a question retries reads.
+    output = threading.Lock()
+    slots = threading.BoundedSemaphore(8)
+
+    def send(reply):
+        frame = json.dumps(reply).encode() + b"\n"
+        with output:
+            sys.stdout.buffer.write(frame)
+            sys.stdout.buffer.flush()
+
+    def answer(reply, args):
+        try:
+            send({**reply, "result": resolve(launch, args)})
+        finally:
+            slots.release()
+
     phase = "new"
     for line in sys.stdin.buffer:
         reply = {"jsonrpc": "2.0", "id": None}
@@ -126,11 +145,16 @@ def serve(launch):
                 continue  # Notifications never call tools or receive replies.
             else:
                 reply["id"] = request["id"]
-                reply.update(dispatch(request, launch, phase))
+                response = dispatch(request, phase)
+                if response is None:
+                    if slots.acquire(blocking=False):
+                        worker.submit(answer, reply, request["params"]["arguments"])
+                        continue
+                    response = error(-32000, "Too many pending resolutions")
+                reply.update(response)
                 if request["method"] == "initialize" and "result" in reply:
                     phase = "starting"
-        sys.stdout.buffer.write(json.dumps(reply).encode() + b"\n")
-        sys.stdout.buffer.flush()
+        send(reply)
 
 
 def main():
@@ -145,7 +169,8 @@ def main():
     who = ["--as", args.actor]
     for identity in args.chain:
         who.extend(["--for", identity])
-    serve((args.binary, args.root, who))
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        serve((args.binary, args.root, who), worker)
 
 
 if __name__ == "__main__":
