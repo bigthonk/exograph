@@ -152,6 +152,62 @@ describe('loadTransferInput', () => {
     expect(calls).toEqual([read]);
   });
 
+  it('keeps nothing when somebody else was signed in meanwhile, even for a moment', async () => {
+    let token = 'alice';
+    let sent = 0;
+    const { api, count } = server({
+      activity: () => {
+        token = 'bob'; // signs in while the first page is on its way
+        return { writes: HANDOFF.writes, more: false };
+      },
+      trace: () => {
+        sent += 1;
+        return { events: HANDOFF.calls };
+      },
+    });
+    await expect(loadTransferInput(api, { getToken: () => token })).rejects.toThrow(AccessChanged);
+    expect([count('activity'), sent, count('session')]).toEqual([1, 0, 1]);
+
+    // Also when it happens during the very last answer.
+    token = 'alice';
+    let asked = 0;
+    const last = server({
+      session: () => {
+        asked += 1;
+        if (asked === 2) token = 'bob';
+        return { ...SESSION, vaults: { read: HANDOFF.readable, write: [] } };
+      },
+    });
+    await expect(loadTransferInput(last.api, { getToken: () => token })).rejects.toThrow(
+      AccessChanged,
+    );
+    expect(asked).toBe(2);
+  });
+
+  it('drops a note it read only for a call that is gone, and what the note lacked', async () => {
+    const [call] = HANDOFF.calls ?? [];
+    const hidden = { ...call, subject: { kind: 'note', vault: VAULT, note: 'plans.md' } };
+    const load = (first: unknown[], plans: Answer) => {
+      let asked = 0;
+      return loadTransferInput(
+        server({
+          activity: () => ({ writes: [], more: false }),
+          trace: () => {
+            asked += 1;
+            return { events: asked === 1 ? first : [] };
+          },
+          read: plans,
+        }).api,
+      );
+    };
+    const without = await load([], fails(404, 'not_found'));
+    const [note] = HANDOFF.reads ?? [];
+    expect(await load([hidden], () => note)).toEqual(without);
+    expect(await load([hidden], () => ({ ...note, truncated: true }))).toEqual(without);
+    expect(await load([hidden], fails(404, 'not_found'))).toEqual(without);
+    expect(without).toMatchObject({ reads: [], missing: [] });
+  });
+
   it('does not take a citation it could not look up for a write that names nothing', async () => {
     for (const over of [{ limits: { calls: 5 } }, {}]) {
       const { api } = server({ links: fails(404, 'not_found') });
@@ -163,7 +219,7 @@ describe('loadTransferInput', () => {
     }
   });
 
-  it('makes no more calls than its limit, whatever number that is', async () => {
+  it('makes only the two calls for the session when its limit allows no more', async () => {
     for (const calls of [Number.NaN, 0, 2]) {
       const { api, asked } = server();
       expect((await loadTransferInput(api, { limits: { calls } })).missing).toEqual(['call-limit']);

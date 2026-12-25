@@ -107,7 +107,11 @@ export interface Transfer {
   kind: TransferKind;
   /** For an action: what the receiver's line does to the source line. */
   action?: Pointer['type'];
-  source: LineRef & { author: Author; replaced: Replaced };
+  /**
+   * `original`: the first line of the note in which this author said the same, the line itself
+   * when it was written once. Count lines by it.
+   */
+  source: LineRef & { original: LineRef; author: Author; replaced: Replaced };
   /**
    * `actor` after aliases; `chain` as recorded, first the identity the work was for. The trace
    * does not give the kind of its caller, and the config may have a person under `agent:`. So
@@ -139,7 +143,7 @@ export type GapReason =
   | 'answer-missing'
   /** A read of a note that does not tell which of its lines were sent. */
   | 'read-lines-unknown'
-  /** A line whose text points at a line, for which the input has no link. */
+  /** A line that points at a line, for which the input has no link, or whose text was cut. */
   | 'pointer-unresolved'
   /** A line that is part of a link or a read, but whose record was not found. */
   | 'line-unknown'

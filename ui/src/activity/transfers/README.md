@@ -40,7 +40,8 @@ in the same note or in the same session is not enough.
 | `named-after-line` | A recorded read had sent it this very line before                 |
 
 A read and a citation of one line are two transfers. To count lines that crossed, count the
-distinct pairs of `source` and `receiver.actor`.
+distinct pairs of `source.original` and `receiver.actor`. `source` itself is the line the evidence
+names, which may be a second writing of the original.
 
 **Shown is not used, and listed is not shown.** This follows `eval/mixed_handoff`, where an id does
 not say what its line holds. So a search hit is no read. A call in the trace names the lines it
@@ -67,7 +68,8 @@ cannot be told: the trace does not give the kind of its caller, so a person conf
 name typed in a file, with no author record, is not taken for an author.
 
 **Not from the future.** A use recorded before its source is left out. With `asOf`, nothing later
-is looked at, replacements included. A stamp is a day in a time zone nobody recorded, so two
+is looked at, replacements included. The proof by line count uses the length a note has now, so
+lines added since can leave a read unproved. A stamp is a day in a time zone nobody recorded, so two
 records are ordered only when that is sure.
 
 **Replaced sources stay.** `source.replaced` says whether the line had been replaced when it was
@@ -79,8 +81,9 @@ count.
 The server cuts every answer to the viewer. On top, everything outside `readable` is dropped before
 anything is compared or counted, so a transfer goes as a whole when either side does, and no gap
 tells that something was there. The loader asks for the session and the trace again at its end.
-When the caller or their readable vaults changed meanwhile, it keeps nothing and throws
-`AccessChanged`. A result is of the moment it was loaded: load again when access may have changed.
+What it read only because of a call that is gone goes too. When the token of the tab, the caller or
+their readable vaults changed meanwhile, it keeps nothing and throws `AccessChanged`. A client with
+a token of its own passes `getToken`. A result is of the moment it was loaded: load again when access may have changed.
 Nothing is stored or sent anywhere.
 
 ## What the records cannot tell

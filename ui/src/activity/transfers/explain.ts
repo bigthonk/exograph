@@ -57,7 +57,7 @@ const GAPS: Record<GapReason, string> = {
   'answer-missing': 'A note that was asked for could not be read, or not all of it.',
   'read-lines-unknown': 'Lines in a note that was read, where the call does not tell which it sent',
   'pointer-unresolved':
-    'Lines that point at a line, with no link to it at hand: it may be gone, or was not looked up',
+    'Lines that point at a line with no link to it at hand, or whose text was cut',
   'line-unknown': 'Lines that a link or a call names, whose record was not found',
   'author-unverified': 'Lines whose author is only a name in the file',
   'time-unclear': 'Lines whose time does not tell what came first',

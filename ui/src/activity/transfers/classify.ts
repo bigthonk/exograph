@@ -60,7 +60,8 @@ function resolver(aliases: Readonly<Record<string, string>> = {}): (actor: strin
 }
 
 /** What an author record says: an agent's, a person's, or nobody's in particular. */
-function authorship(author: Author): 'agent' | 'person' | 'unverified' {
+type Authorship = 'agent' | 'person' | 'unverified';
+function authorship(author: Author): Authorship {
   if (author.kind === 'human') return 'person';
   if (author.kind === 'unknown' || author.origin !== 'record') return 'unverified';
   return author.actor.startsWith('agent:') ? 'agent' : 'person';
@@ -119,32 +120,49 @@ export function classifyTransfers(
     ...(input.missing ?? []),
   ]);
 
+  // A person configured as an agent has the kind `human` and the name `agent:…`. One record
+  // that says so holds for all their names, whatever other records say.
+  const kinds = new Map<string, AuthorKind>();
+  for (const { author, when } of facts.lines.values()) {
+    if (author.origin !== 'record' || author.kind === 'unknown') continue;
+    if (!when || known(when) !== 'yes') continue;
+    const actor = actorOf(author.actor);
+    if (kinds.get(actor) !== 'human') kinds.set(actor, author.kind);
+  }
+  const whose = ({ author }: Line): Authorship => {
+    const by = authorship(author);
+    return by === 'agent' && kinds.get(actorOf(author.actor)) === 'human' ? 'person' : by;
+  };
+
   /**
    * Whether `line` is another agent's, as seen by `receiver`. A line whose author has no
    * record is said to be open; a person's and the receiver's own line are not.
    */
   const isOthers = (line: Line, receiver: string): boolean => {
-    const by = authorship(line.author);
+    const by = whose(line);
     if (by === 'unverified') gaps.add('author-unverified', line.ref);
     return by === 'agent' && actorOf(line.author.actor) !== receiver;
   };
 
-  // A person configured as an agent has the kind `human` and the name `agent:…`.
-  const kinds = new Map<string, AuthorKind>();
-  for (const { author, when } of facts.lines.values()) {
-    if (author.origin !== 'record' || !when || known(when) !== 'yes') continue;
-    const actor = actorOf(author.actor);
-    if (kinds.get(actor) !== 'human') kinds.set(actor, author.kind);
-  }
-  const sayingOf = sayings(facts, actorOf);
-
-  const { reads, noteReads } = findReads(facts, known, actorOf, isOthers, kinds, gaps);
-  const pointings = findPointings(facts, known, actorOf, isOthers, sayingOf, gaps);
+  const { sayingOf, originalOf } = sayings(facts, known, actorOf);
+  const context: Context = {
+    facts,
+    known,
+    actorOf,
+    whose,
+    isOthers,
+    kinds,
+    sayingOf,
+    originalOf,
+    gaps,
+  };
+  const { reads, noteReads } = findReads(context);
+  const pointings = findPointings(context);
 
   // An author's retry leaves the same words in the note twice: reading both is one transfer.
   const sameWords = new Map<string, Array<Read & { receiver: string; line: Line }>>();
   for (const { receiver, line, seen } of reads.values()) {
-    const key = JSON.stringify([receiver, noteKey(line.ref), sayingOf(line)]);
+    const key = JSON.stringify([receiver, lineKey(originalOf(line))]);
     for (const read of seen) push(sameWords, key, { ...read, receiver, line });
   }
 
@@ -160,6 +178,7 @@ export function classifyTransfers(
       kind: 'read',
       source: {
         ...line.ref,
+        original: originalOf(line),
         author: line.author,
         replaced: replacedAt(line, first.when, facts, known),
       },
@@ -208,6 +227,7 @@ export function classifyTransfers(
       ...(isAction(name) ? { action: name } : {}),
       source: {
         ...to.ref,
+        original: originalOf(to),
         author: to.author,
         replaced: replacedAt(to, from.when, facts, known, same),
       },
@@ -220,7 +240,7 @@ export function classifyTransfers(
     });
   }
 
-  findUnlinkedWrites(facts, known, actorOf, reads, pointings, gaps);
+  findUnlinkedWrites(context, reads, pointings);
 
   return { transfers: sorted(transfers), gaps: gaps.list() };
 }
@@ -241,32 +261,74 @@ function sorted(transfers: Transfer[]): Transfer[] {
 const byTime = (a: RecordedCall, b: RecordedCall) => a.t.localeCompare(b.t) || a.seq - b.seq;
 const byRef = (a: Line, b: Line) => lineKey(a.ref).localeCompare(lineKey(b.ref));
 
+/** What each line points at, by the id in its text: more than one when notes share the id. */
+function targetsOf(facts: Facts): Map<string, Map<string, Line[]>> {
+  const targets = new Map<string, Map<string, Line[]>>();
+  for (const link of facts.links) {
+    const from = lineRef(link.from);
+    const to = lineRef(link.to);
+    if (link.kind !== 'relation' || !from || !to) continue;
+    const byId = targets.get(lineKey(from)) ?? new Map<string, Line[]>();
+    targets.set(lineKey(from), byId);
+    const line = facts.lines.get(lineKey(to));
+    const same = byId.get(to.line_id) ?? [];
+    byId.set(to.line_id, line && !same.includes(line) ? [...same, line] : same);
+  }
+  return targets;
+}
+
+/** The ids of the lines a line's text points at. */
+const pointedIds = (text: string): string[] =>
+  [...lineBody(text).matchAll(new RegExp(POINTER, 'g'))].map(([found]) => found.slice(2, 14));
+
 /**
- * What a line says and whose it is, without its stamp: a retry on another day, or after a
- * change of model or client, has another stamp and so another line id. A line whose text was
- * not read stands for itself.
+ * What a line says and whose it is, without its stamp, and the first line of its note that
+ * says the same. A retry on another day, or after a change of model or client, has another
+ * stamp and so another line id. A line whose text was not read stands for itself.
  */
-function sayings(facts: Facts, actorOf: (actor: string) => string): (line: Line) => string {
-  const say = (line: Line, body: (text: string) => string) =>
-    JSON.stringify([
+function sayings(
+  facts: Facts,
+  known: Known,
+  actorOf: (actor: string) => string,
+): Pick<Context, 'sayingOf' | 'originalOf'> {
+  const targets = targetsOf(facts);
+  let originals = new Map<string, LineRef>();
+  const originalOf = (line: Line) => originals.get(lineKey(line.ref)) ?? line.ref;
+  // A pointer at a line and one at that line's retry say the same: both get the id of the first.
+  const sayingOf = (line: Line) => {
+    const pointed = targets.get(lineKey(line.ref));
+    const body = (text: string) =>
+      lineBody(text).replace(/#\^([0-9a-f]{12})/g, (all, id: string) => {
+        const [to, ...more] = pointed?.get(id) ?? [];
+        return to && more.length === 0 ? `#^${originalOf(to).line_id}` : all;
+      });
+    return JSON.stringify([
       actorOf(line.author.actor),
       line.category,
       line.text === undefined ? lineKey(line.ref) : body(line.text),
     ]);
-  // A pointer at a line and one at that line's retry say the same: both get the id of the first.
-  const ids = new Map<string, string>();
-  for (const [note, lines] of facts.byNote) {
-    const first = new Map<string, string>();
-    for (const line of lines) {
-      const key = `${note}\n${say(line, lineBody)}`;
-      const id = first.get(key) ?? line.ref.line_id;
-      first.set(key, id);
-      ids.set(line.ref.line_id, id);
+  };
+
+  const inOrder = [...facts.lines.values()]
+    .filter((line) => !(line.when && known(line.when) === 'no'))
+    .sort((a, b) => {
+      const [x, y] = [a.when?.from ?? Infinity, b.when?.from ?? Infinity];
+      return x === y ? byRef(a, b) : x - y;
+    });
+  // Lines found to say the same can make lines that point at them say the same, and so on.
+  for (let found = -1; found !== originals.size;) {
+    found = originals.size;
+    const first = new Map<string, LineRef>();
+    const next = new Map<string, LineRef>();
+    for (const line of inOrder) {
+      const key = `${noteKey(line.ref)}\n${sayingOf(line)}`;
+      const original = first.get(key);
+      if (original) next.set(lineKey(line.ref), original);
+      else first.set(key, line.ref);
     }
+    originals = next;
   }
-  const body = (text: string) =>
-    lineBody(text).replace(/#\^([0-9a-f]{12})/g, (_, id: string) => `#^${ids.get(id) ?? id}`);
-  return (line) => say(line, body);
+  return { sayingOf, originalOf };
 }
 
 const readKey = (receiver: string, line: Line) => `${receiver}\n${lineKey(line.ref)}`;
@@ -280,7 +342,20 @@ const supportOf = (call: RecordedCall, shown: 'named' | 'counted' | 'note'): Sup
 });
 
 type Known = ReturnType<typeof cutoff>;
-type IsOthers = (line: Line, receiver: string) => boolean;
+
+/** What every step below needs. */
+interface Context {
+  facts: Facts;
+  known: Known;
+  actorOf: (actor: string) => string;
+  whose: (line: Line) => Authorship;
+  isOthers: (line: Line, receiver: string) => boolean;
+  kinds: ReadonlyMap<string, AuthorKind>;
+  sayingOf: (line: Line) => string;
+  originalOf: (line: Line) => LineRef;
+  gaps: Gaps;
+}
+
 type Reads = Map<string, { receiver: string; line: Line; seen: Read[] }>;
 
 /** How many places a recorded call holds at most (`touched` in api-v1.json). */
@@ -308,14 +383,10 @@ function noteRead(call: RecordedCall): NoteRef | undefined {
  * raise p and T - p and never lower them. A read that sent more lines than the note has now
  * shows that lines were taken out since, and then the numbers prove nothing.
  */
-function findReads(
-  facts: Facts,
-  known: Known,
-  actorOf: (actor: string) => string,
-  isOthers: IsOthers,
-  kinds: ReadonlyMap<string, AuthorKind>,
-  gaps: Gaps,
-): { reads: Reads; noteReads: Map<string, Array<{ call: RecordedCall; when: When }>> } {
+function findReads({ facts, known, actorOf, isOthers, kinds, gaps }: Context): {
+  reads: Reads;
+  noteReads: Map<string, Array<{ call: RecordedCall; when: When }>>;
+} {
   const reads: Reads = new Map();
   const noteReads = new Map<string, Array<{ call: RecordedCall; when: When }>>();
   const open: Array<{ receiver: string; line: Line; reason: GapReason }> = [];
@@ -396,14 +467,8 @@ const replaces = (line: Line) => line.category === 'supersedes' || line.category
  * The pointers from an agent's line at another agent's line, those that say the same of the
  * same line under one key, earliest first.
  */
-function findPointings(
-  facts: Facts,
-  known: Known,
-  actorOf: (actor: string) => string,
-  isOthers: IsOthers,
-  sayingOf: (line: Line) => string,
-  gaps: Gaps,
-): Map<string, Pointing[]> {
+function findPointings(context: Context): Map<string, Pointing[]> {
+  const { facts, known, actorOf, whose, isOthers, sayingOf, originalOf, gaps } = context;
   // One line can point at another more than once; what it does to it counts, not the mention.
   const pairs = new Map<string, Pointing>();
   const noteOnly = new Map<string, LineRef>();
@@ -418,7 +483,8 @@ function findPointings(
       gaps.add('line-unknown', at);
       continue;
     }
-    const by = authorship(from.author);
+    if (from.when && known(from.when) === 'no') continue;
+    const by = whose(from);
     if (by === 'unverified') gaps.add('author-unverified', at);
     if (by !== 'agent') continue;
     const receiver = actorOf(from.author.actor);
@@ -433,7 +499,10 @@ function findPointings(
     const target = lineRef(link.to);
     if (!target) {
       const others = (facts.byNote.get(noteKey(link.to)) ?? []).filter(
-        (line) => !before(from.when, line.when) && isOthers(line, receiver),
+        (line) =>
+          !before(from.when, line.when) &&
+          !(line.when && known(line.when) === 'no') &&
+          isOthers(line, receiver),
       );
       if (others.length > 0) noteOnly.set(`${lineKey(at)}\n${noteKey(link.to)}`, at);
       continue;
@@ -462,8 +531,7 @@ function findPointings(
     const { from, to, name } = pointing;
     const key = JSON.stringify([
       sayingOf(from),
-      noteKey(to.ref),
-      sayingOf(to),
+      lineKey(originalOf(to)),
       isAction(name) ? name : 'citation',
     ]);
     push(same, key, pointing);
@@ -505,32 +573,28 @@ function replacedAt(
  * on it and they may not: the records do not say.
  */
 function findUnlinkedWrites(
-  facts: Facts,
-  known: Known,
-  actorOf: (actor: string) => string,
+  { facts, known, actorOf, whose, gaps }: Context,
   reads: Reads,
   pointings: Map<string, Pointing[]>,
-  gaps: Gaps,
 ): void {
   const linked = new Set([...pointings.values()].flat().map((p) => lineKey(p.from.ref)));
-  // Lines that say they point somewhere, and nobody gave the link: not known to name nothing.
-  const looked = new Set(
-    facts.links.flatMap((link) => {
-      const at = link.kind === 'relation' && link.to.line_id ? lineRef(link.from) : undefined;
-      return at ? [lineKey(at)] : [];
-    }),
-  );
+  // A pointer in a line's text that no link follows: the line is not known to name nothing.
+  const targets = targetsOf(facts);
   for (const line of facts.lines.values()) {
     const key = lineKey(line.ref);
-    if (authorship(line.author) !== 'agent' || looked.has(key)) continue;
-    if (!line.when || known(line.when) !== 'yes') continue;
-    if (line.text !== undefined && !POINTER.test(line.text)) continue;
+    if (whose(line) !== 'agent' || !line.when || known(line.when) !== 'yes') continue;
+    const followed = targets.get(key);
+    const open =
+      line.text === undefined
+        ? !linked.has(key) // the text was cut, and may point at more
+        : pointedIds(line.text).some((id) => !followed?.has(id));
+    if (!open) continue;
     linked.add(key);
     gaps.add('pointer-unresolved', line.ref);
   }
   const unlinked = (line: Line, receiver?: string) =>
     !linked.has(lineKey(line.ref)) &&
-    authorship(line.author) === 'agent' &&
+    whose(line) === 'agent' &&
     (receiver === undefined || actorOf(line.author.actor) === receiver) &&
     line.when !== undefined &&
     known(line.when) === 'yes';
@@ -556,7 +620,7 @@ function findUnlinkedWrites(
     const receiver = actorOf(line.author.actor);
     const others = (facts.byNote.get(noteKey(link.to)) ?? []).some(
       (other) =>
-        authorship(other.author) === 'agent' &&
+        whose(other) === 'agent' &&
         actorOf(other.author.actor) !== receiver &&
         before(other.when, line.when),
     );

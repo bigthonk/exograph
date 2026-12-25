@@ -41,8 +41,8 @@ export interface StoryLine {
   session?: string;
   vault?: string;
   note?: string;
-  /** What the line points at: a relation name and a line, or a whole note. */
-  points?: Array<{ name: string; to: string | { note: string } }>;
+  /** What the line points at: a relation name and a line by its id, or a note or a line of it. */
+  points?: Array<{ name: string; to: string | { note: string; line_id?: string } }>;
   /** Notes the write log says were served to the session before the line. */
   served?: string[];
 }
@@ -80,7 +80,6 @@ export function story(lines: StoryLine[], calls: StoryRead[] = []): Required<Tra
     const number = FIRST + inNote(at).indexOf(line);
     return { ...at, checksum: checksum(textOf(at)), lines: [number, number], line_id: line.id };
   };
-  const byId = (id: string) => lines.find((line) => line.id === id);
   const writeId = (line: StoryLine) => `${line.session ?? `s-${line.by.actor}`}.1`;
 
   const notes = lines.map(place).filter((at, i, all) => all.findIndex((b) => same(at, b)) === i);
@@ -119,10 +118,15 @@ export function story(lines: StoryLine[], calls: StoryRead[] = []): Required<Tra
     };
     return [
       ...(line.points ?? []).flatMap(({ name, to }): Link[] => {
-        const target = typeof to === 'string' ? byId(to) : undefined;
-        if (typeof to === 'string' && !target) return []; // a pointer that finds no line
-        const end = target ? locOf(target) : whole((to as { note: string }).note);
-        return [{ kind: 'relation', name, from, to: end, depth: 1, by }];
+        const line_id = typeof to === 'string' ? to : to.line_id;
+        if (typeof to !== 'string' && line_id === undefined) {
+          return [{ kind: 'relation', name, from, to: whole(to.note), depth: 1, by }];
+        }
+        const target = lines.find(
+          (l) => l.id === line_id && (typeof to === 'string' || (l.note ?? LAUNCH) === to.note),
+        );
+        if (!target) return []; // a pointer that finds no line
+        return [{ kind: 'relation', name, from, to: locOf(target), depth: 1, by }];
       }),
       ...(line.served ?? []).map((note): Link => ({
         kind: 'evidence',

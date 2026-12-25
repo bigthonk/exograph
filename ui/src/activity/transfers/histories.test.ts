@@ -27,7 +27,7 @@ function history(seed: number) {
   const { next, below } = random(seed);
   const lines: StoryLine[] = [];
   const calls: StoryRead[] = [];
-  /** Each line that each agent was really sent. */
+  /** Each line that each agent was really sent, by the time of the call that sent it. */
   const sent = new Set<string>();
   for (let step = 0; step < 25; step += 1) {
     const second = String(step).padStart(2, '0');
@@ -59,7 +59,7 @@ function history(seed: number) {
     const from = next() < 0.4 ? 1 : 1 + below(length);
     const to = from === 1 && next() < 0.5 ? length : from + below(length - from + 1);
     const span = inNote.filter((_, i) => from <= FIRST + i && FIRST + i <= to);
-    for (const line of span) sent.add(`${by.actor} ${line.id}`);
+    for (const line of span) sent.add(`${by.actor} ${second} ${line.id}`);
     const replacing = inNote.filter((line) =>
       line.points?.some((p) => p.name === 'supersedes' && span.some((old) => old.id === p.to)),
     );
@@ -82,13 +82,30 @@ describe('over random histories', () => {
     for (let seed = 1; seed <= 400; seed += 1) {
       const { lines, calls, sent } = history(seed);
       const input = { ...story(lines, calls), readable: [VAULT, HIDDEN] };
-      for (const { kind, receiver, source } of classifyTransfers(input).transfers) {
-        if (kind !== 'read') continue;
-        reported += 1;
-        expect(sent, `seed ${seed}`).toContain(`${receiver.actor} ${source.line_id}`);
+      for (const { receiver, source, support, time, kind } of classifyTransfers(input).transfers) {
+        for (const proof of support) {
+          if (proof.kind !== 'read' || proof.shown === 'note') continue;
+          reported += 1;
+          const second = proof.t.slice(17, 19);
+          expect(sent, `seed ${seed}`).toContain(`${receiver.actor} ${second} ${source.line_id}`);
+          if (kind === 'read') expect(proof.t).toBe(time.at);
+        }
       }
     }
     expect(reported).toBeGreaterThan(1000);
+  });
+
+  it('gives the same citations for a time as if nothing had been written since', () => {
+    let compared = 0;
+    for (let seed = 1; seed <= 400; seed += 1) {
+      const { lines } = history(seed);
+      const asOf = '2026-12-01T10:00:15Z';
+      const now = classifyTransfers(story(lines), { asOf: '2026-12-01T10:00:15.999Z' });
+      const then = classifyTransfers(story(lines.filter((line) => (line.t ?? '') <= asOf)));
+      compared += then.transfers.length;
+      expect(now, `seed ${seed}`).toEqual(then);
+    }
+    expect(compared).toBeGreaterThan(200);
   });
 
   it('gives the same as if what the viewer may not read did not exist', () => {
