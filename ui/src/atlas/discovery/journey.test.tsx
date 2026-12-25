@@ -4,6 +4,7 @@ import { StrictMode, useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { KeyboardContext } from '../../keyboard/context';
 import { ThemeProvider } from '../../theme/theme';
 import type { Camera } from '../camera';
 import { cameraStore, type CameraStore } from './example/camera-store';
@@ -150,6 +151,18 @@ describe('from the overview to the evidence', () => {
     expect(screen.getByRole('button', { name: 'Play again' })).toBeVisible();
   });
 
+  it('shows nothing of a line before the camera is there', () => {
+    show(mixed);
+    press('Next');
+    for (const kind of ['established', 'unconfirmed', 'gap']) {
+      press('Next');
+      const line = document.querySelector(`[data-testid="journey-map"] [data-leg="${kind}"]`);
+      expect(line).toHaveAttribute('opacity', '0');
+      run(ARRIVE);
+      expect(line).toHaveAttribute('opacity', '1');
+    }
+  });
+
   it('asks nothing of the host while it plays', () => {
     show(mixed);
     run(20 * REST_MS);
@@ -285,6 +298,59 @@ describe('interrupted', () => {
     expect(status()).toMatch(/^Overview/);
     expect(screen.getByRole('button', { name: 'Play' })).toBeVisible();
   });
+});
+
+it('leaves on Escape after the map took the focus, unless a dialog is open', () => {
+  const keyboard = {
+    characterKeys: true,
+    setCharacterKeys: vi.fn(),
+    overlayOpen: true,
+    openKeyboardMap: vi.fn(),
+  };
+  const app = (overlayOpen: boolean) => (
+    <KeyboardContext value={{ ...keyboard, overlayOpen }}>{page(mixed, access)}</KeyboardContext>
+  );
+  const { rerender } = render(app(true));
+  press('Show journey');
+  run(ARRIVE);
+  act(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    store.drag({ x: 1, y: 2, zoom: 3 });
+  });
+  const behind = vi.fn();
+  window.addEventListener('keydown', behind);
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  run(ARRIVE);
+  expect(onExit).not.toHaveBeenCalled();
+  rerender(app(false));
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  window.removeEventListener('keydown', behind);
+  expect(behind.mock.calls.map(([e]) => (e as KeyboardEvent).defaultPrevented)).toEqual([
+    false,
+    true,
+  ]);
+  run(ARRIVE);
+  expect(onExit).toHaveBeenCalledTimes(1);
+  expect(store.read()).toEqual(BEFORE);
+});
+
+it('names what the map does not draw', () => {
+  render(
+    <ThemeProvider>
+      <Journey
+        suggestion={linked}
+        access={access}
+        map={{ ...map, locate: (p) => (p.title === 'Incident review' ? null : map.locate(p)) }}
+        camera={store}
+        onExit={onExit}
+        {...actions}
+      />
+    </ThemeProvider>,
+  );
+  expect(screen.getByText('Not on the map: “Incident review”.')).toBeVisible();
+  press('Show step 3 on the map');
+  run(ARRIVE);
+  expect(drawn()).toEqual(['established']);
 });
 
 describe('by keyboard alone', () => {
@@ -501,21 +567,21 @@ describe('a source that changes on the way', () => {
     expect(status()).toMatch(/^Step 1 of 1\. Inferred gap/);
     expect(drawn()).toEqual(['gap']);
   });
-});
 
-it('frames the step it lands on when the one in view goes', () => {
-  reduceMotion();
-  const { change } = show(linked);
-  press('Show step 2 on the map');
-  const before = store.read();
-  change(accessAfter('org', 'decisions/queue-limits.md', null));
-  expect(status()).toMatch(/^Step 2 of 2\. Established: “Checkout timeouts” cites/);
-  const camera = store.read();
-  expect(camera).not.toEqual(before);
-  // As if the person had gone there.
-  press('Back');
-  press('Next');
-  expect(store.read()).toEqual(camera);
+  it('frames the step it lands on when the one in view goes', () => {
+    reduceMotion();
+    const { change } = show(linked);
+    press('Show step 2 on the map');
+    const before = store.read();
+    change(accessAfter('org', 'decisions/queue-limits.md', null));
+    expect(status()).toMatch(/^Step 2 of 2\. Established: “Checkout timeouts” cites/);
+    const camera = store.read();
+    expect(camera).not.toEqual(before);
+    // As if the person had gone there.
+    press('Back');
+    press('Next');
+    expect(store.read()).toEqual(camera);
+  });
 });
 
 describe('what the person can do', () => {

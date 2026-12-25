@@ -33,7 +33,7 @@ const CASES: ReadonlyArray<{ name: string; suggestion: Suggestion; access: Acces
   },
 ];
 
-/** Stands in for the atlas canvas: land, notes and repositories, by the same camera. */
+/** Stands in for the atlas canvas: land, notes, sources and repositories, by the same camera. */
 function SmallMap({ store }: { store: CameraStore }) {
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ width: 640, height: 440 });
@@ -71,6 +71,28 @@ function SmallMap({ store }: { store: CameraStore }) {
           className="fill-land stroke-coast"
         />
       ))}
+      {[...scene.vaults.values()].flatMap(({ shelf }) =>
+        shelf.map((cell) => {
+          const { x, y } = at(cell.x, cell.y);
+          return (
+            <rect
+              key={cell.path}
+              x={x}
+              y={y}
+              width={cell.w * camera.zoom}
+              height={cell.h * camera.zoom}
+              className="fill-surface stroke-edge-citation"
+            />
+          );
+        }),
+      )}
+      {scene.world.reefs.map((reef) => {
+        const { x, y } = at(reef.x, reef.y);
+        const r = reef.r * camera.zoom;
+        return (
+          <circle key={reef.repo} cx={x} cy={y} r={r} className="fill-surface stroke-edge-anchor" />
+        );
+      })}
       {[...scene.notes.values()].map((note) => {
         const { x, y } = at(note.x, note.y);
         return (

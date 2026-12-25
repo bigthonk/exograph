@@ -3,6 +3,8 @@
 // `onExit` says so.
 
 import {
+  useContext,
+  useEffect,
   useEffectEvent,
   useId,
   useLayoutEffect,
@@ -10,16 +12,16 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type KeyboardEvent,
   type RefObject,
 } from 'react';
 
 import { Button } from '../../components/Button';
+import { KeyboardContext } from '../../keyboard/context';
 import { useTheme } from '../../theme/theme-context';
 import { JourneyChoices, JourneyDetails, JourneyHeading } from './JourneyDetails';
 import { JourneyMap } from './JourneyMap';
 import { JourneyPlayer, type Durations } from './player';
-import { planRoute, type Leg } from './route';
+import { planRoute, stopsOf } from './route';
 import { aim, stepsOf, type View } from './steps';
 import type { Access, CameraPort, JourneyActions, JourneyMapInput, Suggestion } from './types';
 import { stepText } from './words';
@@ -193,21 +195,31 @@ function OneJourney({
     }
   }, [at]);
 
-  const pause = () => {
-    player.pause();
-  };
   const close = () => {
     player.close(onExit);
   };
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || event.defaultPrevented) return;
-    // Handled here, so the map behind does not also clear its selection.
+  // Escape leaves from wherever the focus is: a person who drags the map takes it out of the
+  // panel. On the document, it comes after anything on the page that uses the key itself and
+  // before the atlas, which listens on the window and leaves alone a key dealt with here.
+  const overlayOpen = useContext(KeyboardContext)?.overlayOpen ?? false;
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || overlayOpen) return;
     event.preventDefault();
     close();
+  });
+  useEffect(() => {
+    const listen = (event: KeyboardEvent) => {
+      onKeyDown(event);
+    };
+    document.addEventListener('keydown', listen);
+    return () => {
+      document.removeEventListener('keydown', listen);
+    };
+  }, []);
+
+  const pause = () => {
+    player.pause();
   };
-  const offMap = (leg: Leg) => [
-    ...new Set([leg.from, leg.to].filter((p) => !map.locate(p)).map((p) => p.title)),
-  ];
 
   return (
     <div ref={box} className="@container pointer-events-none absolute inset-0 overflow-hidden">
@@ -217,7 +229,6 @@ function OneJourney({
       <section
         ref={panel}
         aria-labelledby={headingId}
-        onKeyDown={onKeyDown}
         onFocus={() => {
           inside.current = true;
         }}
@@ -285,7 +296,7 @@ function OneJourney({
                 onLeg={(index) => {
                   player.choose(steps.findIndex((s) => 'leg' in s && s.index === index));
                 }}
-                offMap={offMap}
+                offMap={stopsOf(route).flatMap((p) => (map.locate(p) ? [] : [p.title]))}
                 onInspect={onInspect}
               />
               <JourneyChoices

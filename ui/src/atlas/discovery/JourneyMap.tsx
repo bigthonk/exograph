@@ -24,7 +24,7 @@ function namedAt(step: Step, route: Route): JourneyPlace[] {
   const ideas = [placeOf(route.from), placeOf(route.to)];
   if ('leg' in step) return [...ideas, step.leg.from, step.leg.to];
   const stops = stopsOf(route);
-  return step.id === 'route' && stops.length <= NAMED_STOPS ? stops : ideas;
+  return step.id === 'route' && stops.length <= NAMED_STOPS ? [...ideas, ...stops] : ideas;
 }
 
 function LegLine({
@@ -45,7 +45,11 @@ function LegLine({
   const established = leg.status === 'established';
   const head = link && placeKey(link.to) === placeKey(leg.from) ? curve.start : curve.end;
   return (
-    <g className={lineColour(leg)} data-leg={leg.status} opacity={established ? 1 : drawn}>
+    <g
+      className={lineColour(leg)}
+      data-leg={leg.status}
+      opacity={established && drawn > 0 ? 1 : drawn}
+    >
       <path
         d={curve.d}
         fill="none"

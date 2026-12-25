@@ -144,8 +144,8 @@ export interface DetailsProps extends JourneyActions {
   current?: number;
   onLeg?: (index: number) => void;
   legRef?: Ref<HTMLLIElement>;
-  /** Names a place the map does not draw. */
-  offMap?: (leg: Leg) => string[];
+  /** The titles of the places the map does not draw. */
+  offMap?: readonly string[];
 }
 
 /** The panel's heading and what stands under it when nothing of a suggestion may be shown. */
@@ -178,7 +178,7 @@ export function JourneyDetails({
   current,
   onLeg,
   legRef,
-  offMap,
+  offMap = [],
   onInspect,
 }: Omit<DetailsProps, 'onDismiss' | 'onReview'>) {
   const legsId = useId();
@@ -200,61 +200,62 @@ export function JourneyDetails({
         Step by step
       </h3>
       <p className="text-fg-muted">{summary(route)}</p>
-      <ol aria-labelledby={legsId} hidden={route.legs.length === 0} className="flex flex-col gap-2">
-        {route.legs.map((leg, i) => {
-          const heading: ReactNode = (
-            <>
-              <span className="flex items-center gap-2 font-medium">
-                <LineSample leg={leg} />
-                {i + 1}. {STATUS_WORD[leg.status]}
-              </span>
-              {leg.links.length > 0 ? null : <span>{legText(leg)}. This step is a guess.</span>}
-            </>
-          );
-          const missing = offMap?.(leg) ?? [];
-          return (
-            <li
-              key={leg.id}
-              ref={i === current ? legRef : undefined}
-              aria-current={i === current ? 'step' : undefined}
-              data-leg={leg.status}
-              className="flex flex-col gap-2 rounded-md border border-line p-2 aria-[current=step]:border-accent aria-[current=step]:bg-accent-soft"
-            >
-              <div className="flex flex-col gap-1 text-fg">{heading}</div>
-              {leg.links.map((link, j) => (
-                <div key={j} className="flex flex-col gap-1">
-                  <p className="text-fg">{linkText(link)}</p>
-                  <span>
-                    <ProvenanceChip provenance={link.provenance} />
-                  </span>
-                  {link.doubts.map((doubt) => (
-                    <p key={doubt} className="text-warning">
-                      {DOUBT_TEXT[doubt]}
-                    </p>
-                  ))}
-                  <Evidence items={link.evidence} onInspect={onInspect} />
-                </div>
-              ))}
-              {missing.map((title) => (
-                <p key={title} className="text-fg-muted">
-                  “{title}” is not on the map.
-                </p>
-              ))}
-              {onLeg ? (
-                <button
-                  type="button"
-                  className={`${LINK_BUTTON} self-start`}
-                  onClick={() => {
-                    onLeg(i);
-                  }}
-                >
-                  Show step {i + 1} on the map
-                </button>
-              ) : null}
-            </li>
-          );
-        })}
-      </ol>
+      {offMap.length > 0 ? (
+        <p className="text-fg-muted">
+          Not on the map: {offMap.map((title) => `“${title}”`).join(', ')}.
+        </p>
+      ) : null}
+      {route.legs.length > 0 ? (
+        <ol aria-labelledby={legsId} className="flex flex-col gap-2">
+          {route.legs.map((leg, i) => {
+            const heading: ReactNode = (
+              <>
+                <span className="flex items-center gap-2 font-medium">
+                  <LineSample leg={leg} />
+                  {i + 1}. {STATUS_WORD[leg.status]}
+                </span>
+                {leg.links.length > 0 ? null : <span>{legText(leg)}. This step is a guess.</span>}
+              </>
+            );
+            return (
+              <li
+                key={leg.id}
+                ref={i === current ? legRef : undefined}
+                aria-current={i === current ? 'step' : undefined}
+                data-leg={leg.status}
+                className="flex flex-col gap-2 rounded-md border border-line p-2 aria-[current=step]:border-accent aria-[current=step]:bg-accent-soft"
+              >
+                <div className="flex flex-col gap-1 text-fg">{heading}</div>
+                {leg.links.map((link, j) => (
+                  <div key={j} className="flex flex-col gap-1">
+                    <p className="text-fg">{linkText(link)}</p>
+                    <span>
+                      <ProvenanceChip provenance={link.provenance} />
+                    </span>
+                    {link.doubts.map((doubt) => (
+                      <p key={doubt} className="text-warning">
+                        {DOUBT_TEXT[doubt]}
+                      </p>
+                    ))}
+                    <Evidence items={link.evidence} onInspect={onInspect} />
+                  </div>
+                ))}
+                {onLeg ? (
+                  <button
+                    type="button"
+                    className={`${LINK_BUTTON} self-start`}
+                    onClick={() => {
+                      onLeg(i);
+                    }}
+                  >
+                    Show step {i + 1} on the map
+                  </button>
+                ) : null}
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
     </div>
   );
 }

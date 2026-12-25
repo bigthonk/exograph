@@ -60,7 +60,7 @@ alone. If that happens on the way, it gives the map back at once.
 
 - Panning or zooming stops the journey where it is. Play goes back to its step.
 - Choosing a step, or reading in the list, stops it from going on by itself.
-- Escape or Close flies back. A second press is there at once, and moving the map on the way
+- Escape, wherever the focus is, or Close flies back. A second press is there at once, and moving the map on the way
   back leaves it where the person put it.
 - With reduced motion it does not play by itself, and each step jumps.
 

@@ -14,7 +14,7 @@ import {
 } from './example/testing';
 import { hasChanged, planRoute, stopsOf, type Route } from './route';
 import type { Access, JourneyEdge, NotePlace, Suggestion } from './types';
-import { headline, legText, linkText, summary } from './words';
+import { headline, legText, linkText, locatorText, summary } from './words';
 
 function plan(suggestion: Suggestion, as: Access = access): Route {
   const route = planRoute(suggestion, as);
@@ -217,4 +217,30 @@ describe('a source that changed', () => {
     expect(route.fromState).toBe('unchecked');
     expect(route.legs[0]?.links[0]?.evidence[0]?.state).toBe('unchecked');
   });
+});
+
+it('says where each kind of evidence is', () => {
+  const repo = 'example.test/shop';
+  const commit = 'a'.repeat(40);
+  const note = { vault: 'org', note: 'b.md', checksum: checksum('b.md') };
+  const code = { repo, commit, path: 'pay.ts' };
+  expect(
+    [
+      { ...note, line_id: '0a1b2c3d4e5f' },
+      { ...note, lines: [3, 5] as [number, number] },
+      note,
+      { ...code, symbol: 'charge', lines: [7, 9] as [number, number] },
+      { ...code, lines: [7, 9] as [number, number] },
+      code,
+      { repo, commit },
+    ].map((loc) => locatorText({ loc, title: '' })),
+  ).toEqual([
+    'org · b.md #0a1b2c3d4e5f',
+    'org · b.md line 3',
+    'org · b.md',
+    'example.test/shop/pay.ts#charge@aaaaaaaaaaaa',
+    'example.test/shop/pay.ts#L7@aaaaaaaaaaaa',
+    'example.test/shop/pay.ts@aaaaaaaaaaaa',
+    'example.test/shop@aaaaaaaaaaaa',
+  ]);
 });
