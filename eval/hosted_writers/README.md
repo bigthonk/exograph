@@ -1,0 +1,194 @@
+# Several workers finish together
+
+A few factory workers finish at the same moment, and each hands one finding to the same
+hosted Exograph. What does the server keep, what is a worker told, and what must it do when
+no answer comes? This evaluation runs real `exograph serve --http` processes, with a credential
+and an MCP session for every worker. No model, no account, and no network but loopback.
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked --release -p exograph
+python3 eval/hosted_writers/run.py                        # about a minute
+python3 eval/hosted_writers/run.py --only "a new note"    # the parts with this in their name
+python3 eval/hosted_writers/run.py --only latency --rounds 10
+python3 eval/hosted_writers/run.py --out report.json
+python3 eval/hosted_writers/hosted_writers_test.py        # checks the evaluation itself, no binary needed
+```
+
+Python 3.9 or later and git. The last line is `PASS` or `FAIL`, and a failure exits 1. Every
+root is temporary and synthetic; `--keep DIR` leaves them for you to look at.
+
+## In short
+
+- **The server guarantees one thing: a write lands on the version it names, or not at all.** Of
+  several writes with one `expected_checksum`, one lands.
+- **It does not know attempts.** A marker in the text is only text. On a fresh checksum the
+  server takes the same marker again, and it should: it cannot tell a repeat from a second line.
+- **So "once" is the client's work:** look for the marker, and write on the checksum of that
+  very look. The two together are safe, also when the first request arrives late.
+- **No answer means nothing.** A timeout, a lost connection and a 504 look the same whether the line
+  landed or not, and `internal` does not say. Only a read tells.
+- **Sometimes nothing tells yet.** The client then ends with `unknown`, not with a guess.
+
+## The rule for a client
+
+`Delivery` in [`client.py`](client.py) is the rule the evaluation tests. Give each finding a
+marker of its own (`attempt:` and 16 hex digits here), keep it over every retry and restart, and
+put it at the end of the words.
+
+1. Read the whole note (`read`, `verbosity: "detailed"`).
+2. The marker ends the words of one line, with your words and your identity: it landed. It ends
+   any other line, or several: stop, a person decides. Inside other words it is only a quote.
+3. It is not there: `note_append`, with the checksum of **this** read. For a note that is not
+   there, give a `title` and no checksum.
+4. Told that the note changed: go to 1. No answer: wait a little, and go to 1.
+
+An answer that the note changed is `stale_checksum`. For a note you wanted to create it is
+`invalid_argument` on `title`: somebody else created it first. Do not take the new checksum from
+the `stale_checksum` answer. That skips step 1, and the control shows it writing the line twice.
+
+If the note is as it was, step 3 sends the same call again. Only one of the two can land. Once
+the note has moved on without the marker, a request still on its way can never land.
+
+### How it ends
+
+| End | What is true |
+|---|---|
+| `written` | the server said so |
+| `found` | a later read shows the line |
+| `not written` | the line is not there, and nothing that was sent can still put it there |
+| `unknown` | a write had no answer, and may have landed or may still land |
+| `refused` | the server will not take this call; the same call would be refused again |
+| `conflict` | the note says something else about this attempt, or could not be read whole |
+
+After `not written` and `unknown` it is safe to deliver again later, with the same marker.
+`refused` and `conflict` go to a person.
+
+### How long it waits
+
+| | Default | Why |
+|---|---|---|
+| one answer | 40 s | a write waits up to 30 s for its turn, and then says `internal` |
+| a whole delivery | 120 s | then it ends with `unknown` or `not written`; opening a connection can add one more wait |
+| writes | 10 | at least the number of workers that can write to one note at once |
+| pause after no answer | 0.1 s, doubling to 5 s, with jitter | none after `stale_checksum`: somebody else was served |
+
+- **Keep the session after a timeout.** A session's calls run one at a time (contract 7.4), so a
+  read in it is answered after a write that reached the server before it. A new session does not
+  wait, and can miss a write that is still under way.
+- **End the session when you stop.** A request that comes to the server after that is answered
+  `404` and never lands. One that already waits there still does.
+- **Reconcile with `read`, not with `search`.** The contract lets search lag behind a write.
+
+## What happens
+
+Each part has a new root. Afterwards the server is stopped, the files and the Git history are
+judged, a new server reads every note back, and all is judged again.
+
+- **Finishing together.** Seven workers on one checksum, seven creating one note, and seven with a
+  note each. The first writes are all under way before any can land. Then seven that may write only
+  twice, and one attempt delivered from two sessions at once.
+- **Lost answers**, on a note and on a new one. A relay stands where a TLS proxy would. It drops the
+  answer, cuts it, sits on it, or says 504 after the write landed; or it drops the request, or says 504 and
+  never passes it on; or it holds the request back until the client has written again, and the
+  late request must then be told that the note changed.
+- **The control.** A client that repeats with the same marker and does not look.
+- **Slow turns.** A write waits longer than its client. A write's turn does not come in 30 s.
+- **A slow index.** 4,001 notes, and a client that waits a third of what a read takes. Then a
+  stopped process that holds the indexer lease.
+- **Restarts.** Killed with seven writes waiting. Killed after four writes landed and before they were
+  committed, with a `.git/index.lock` left behind. And each of the ten states of a half-made write
+  from [`eval/interrupted_writes/`](../interrupted_writes/README.md), which a new server first
+  commits as it is.
+- **What a worker cannot settle.** Its credential is revoked before it can look. Calls the server
+  never takes. The marker in a line that is not its own. A service that never answers. A write that
+  comes after its client gave up. More sessions than one credential may have.
+
+## What is checked
+
+`judge.py` asks no server. It works from the vault's files and `git`:
+
+- Each line is in its note as often as it should be, once but in the control, and no line is there
+  that nobody sent. The write log accounts for every version of the note.
+- Each line has the right author id, author record (chain, owner, `credential`) and credential.
+- The history names every write once, in the commit that adds it, by `exograph`. No commit holds a
+  note in a state that no write left, or a temporary file. The last commit is what is on disk.
+- After a restart, `read` gives the same text, lines, write ids and authors.
+- Each worker was told the truth, and the write id it was given is that of its line.
+
+## What it found
+
+No write was lost, doubled or credited to the wrong worker, and the history was whole after each
+restart. Things to know:
+
+- **Racing workers come back together.** All that were too late read the same new version and race
+  again, and about one lands in each round. Seven workers took 28 writes in nearly every run. With
+  two writes each, five of the seven usually ended `not written`.
+- **The history names writes that never landed.** The log entry is made before the note, and a
+  commit names every entry it adds. In five of the ten states of a half-made write, a commit names
+  one whose line is not in the note. An `Exograph-Write` line does not prove that a write landed.
+- **In the portable build, search does not lag.** A session builds its index of notes anew on the first
+  read after a write. That read is slow instead, and then a short deadline is what fails.
+
+## Latency
+
+One run of 2026-12-25 with the release build, on a shared 64-core virtual machine that was about half
+busy with other work. Five rounds each; all workers start a round at once. Times are in milliseconds:
+for one call of `note_append`, and from a worker's first write until its line landed.
+
+| Workers | Notes | Writes sent | One write: median, p95, max | Until landed: median, p95, max |
+|---|---|---|---|---|
+| 1 | one each | 5 | 10, 22, 22 | 10, 22, 22 |
+| 2 | one each | 10 | 28, 54, 54 | 28, 54, 54 |
+| 4 | one each | 20 | 39, 82, 82 | 39, 82, 82 |
+| 8 | one each | 40 | 70, 186, 210 | 70, 186, 210 |
+| 16 | one each | 80 | 95, 229, 254 | 95, 229, 254 |
+| 1 | one | 5 | 11, 40, 40 | 11, 40, 40 |
+| 2 | one | 15 | 11, 21, 21 | 22, 39, 39 |
+| 4 | one | 50 | 16, 24, 30 | 42, 95, 95 |
+| 8 | one | 180 | 12, 19, 22 | 72, 142, 160 |
+| 16 | one | 680 | 17, 38, 94 | 226, 695, 812 |
+
+Writes run one at a time over the whole server (7.4), and each is flushed to disk, so the wait grows
+with the number of workers. On one note the number of calls grows too, by about half the square of
+the workers. In the vault of 4,001 notes, the first read after a write took 651 ms, and one with
+nothing changed 95 ms. With the same machine overloaded, all of these were three to five times
+higher.
+
+These are measurements, not limits. Nothing is judged by its time, except that a delivery must end
+when its policy says.
+
+## For the Factory adapter
+
+What an adapter that delivers approved handoffs has to deal with. All of it is tried here but the
+last row and the write cut short behind `internal`, which are in
+[`eval/interrupted_writes/`](../interrupted_writes/README.md).
+
+| Case | What the server does | What the adapter should do |
+|---|---|---|
+| A note name without `.md`, such as `issues/7.jsonl` | `invalid_argument` on `note` | name notes `*.md` |
+| Two adapters create the same note | the second gets `invalid_argument` on `title`, not `stale_checksum` | treat it as "changed", and read again |
+| More workers on one note than writes allowed | `stale_checksum` each time | allow as many writes as workers, or use one note per worker |
+| The answer is lost | nothing more | read in the same session; never write again unseen |
+| The adapter gives up while its write waits | the write may land later | report `unknown`; deliver again with the same marker |
+| The credential is revoked after a lost answer | `401` | report `unknown`; another reader of the vault can look |
+| The same attempt under another worker's credential | takes it as another author's line | stop: `conflict` |
+| `read` gives a note cut at 2,000 lines | `truncated: true` | conclude nothing; keep notes short |
+| A stamp, such as `(by:`, in the words | `invalid_line` | fix the text; a retry will not help |
+| All workers share one credential | the 33rd session gets `429` | a credential for each worker; end sessions |
+| The server restarts | the session is `404`, the credential still good | open a new session, then read |
+| `internal` | nothing written, or a write cut short | read, as after no answer |
+| Someone deletes the line by hand | nothing | it is written again; a journal of delivered attempts prevents that |
+
+A local journal and a lock, as an adapter may keep, stop its own repeats. They do not stop another
+machine, and they are not the server's guarantee.
+
+## What it does not show
+
+- One machine, one server process on a root, and one file system. Two servers on one root are not
+  tried, nor is a proxy that sends requests twice by itself; the late request is the nearest case.
+- Processes die here, not machines: what the disk keeps after a power loss is not tested.
+- TLS, and proxies with rules of their own. [`examples/hosted-smoke/`](../../examples/hosted-smoke/README.md)
+  checks a deployment.
+- A run across midnight in UTC is judged for both days. A run across the end of a month is not tested.
+- The workers follow a fixed rule. Whether a model would is another question.
+- Seven stdio writers are in [`eval/writers/`](../writers/README.md).

@@ -1,0 +1,896 @@
+#!/usr/bin/env python3
+"""Several workers hand their findings to one hosted Exograph at once, and answers get lost.
+
+    python3 eval/hosted_writers/run.py [--binary rattle/rust/target/release/exograph]
+                                       [--only TEXT] [--jobs 6] [--out report.json] [--keep DIR]
+
+Python 3.9 or later, git, and the standard library. No model, no account, and no network but
+this machine's loopback. Every root is temporary and every name in it is invented.
+
+Each part has a root and a real `exograph serve --http` of its own, and a credential and an MCP
+session for every worker. After a part the server is stopped, the files and the vault's Git
+history are judged (`judge.py`), and a new server must read back the same lines. The parts run
+side by side; then the latency is measured, alone. Exits 1 when anything does not hold.
+"""
+
+import argparse
+import concurrent.futures
+import contextlib
+import dataclasses
+import datetime
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import client  # noqa: E402
+import judge  # noqa: E402
+from client import Delivery, Handoff, Policy, Session  # noqa: E402
+from judge import durable  # noqa: E402
+from mcp_http import Endpoint, Failure  # noqa: E402
+from relay import FAULTS, Relay  # noqa: E402
+
+REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
+BINARY = os.path.join(REPO_ROOT, "rattle", "rust", "target", "release", "exograph")
+VAULT = "team/floor"
+STATIONS = ["cutting", "drilling", "welding", "painting", "assembly", "inspection", "packing"]
+OWNER = "person:alice"
+SHARED = "handoffs/line-1.md"
+HARNESS = "hosted-smoke-worker 1"       # the name mcp_http.py gives for a client labelled so
+SERVING = re.compile(r"over HTTP at http://127\.0\.0\.1:(\d+)/mcp\n")
+START, STOP = 30, 60        # seconds; a stopping server waits up to 35 for its calls (7.4)
+HELD = 0.7                  # seconds that writes are made to wait together
+QUIET = 4                   # seconds after which the server trusts the times of the files again
+SLACK = 2.0                 # seconds a delivery may end after its time, on a busy machine
+QUICK = Policy(total=60, call=5, pause=0.05)    # nothing here waits 30 seconds for its turn
+
+
+class Host:
+    """A root, its credentials and the server on it."""
+
+    def __init__(self, binary, folder, agents=STATIONS, commit_seconds=1):
+        self.binary, self.folder, self.root = binary, folder, os.path.join(folder, "root")
+        self.directory = os.path.join(self.root, "vaults", *VAULT.split("/"))
+        self.agents, self.process, self.relays, self.days = list(agents), None, [], set()
+        # A HOME of its own, so that nobody's git configuration takes part.
+        self.env = {"HOME": folder, "LANG": "C.UTF-8", "TZ": "UTC", "PATH": os.environ.get("PATH", os.defpath)}
+        os.mkdir(self.root, 0o700)
+        self.configure(commit_seconds)
+        self.tokens = {}
+        for name in self.agents:
+            issued = self.command("credential", "issue", "--root", self.root, "--as", "agent:" + name,
+                                  "--for", OWNER, "--expires", "1h")
+            self.tokens[name] = issued["token"]
+        listed = self.command("credential", "list", "--root", self.root)
+        rows = listed if isinstance(listed, list) else listed["credentials"]
+        self.refs = {row["id"]: row["ref"] for row in rows}
+
+    def configure(self, commit_seconds):
+        with open(os.path.join(self.root, "exograph.toml"), "w") as f:
+            f.write('schema = 2\norganisation = "example"\n\n[hosted]\ncommit_seconds = %d\n' % commit_seconds)
+            f.write('\n[people.alice]\nteams = ["floor"]\n\n[people.bob]\nteams = ["floor"]\n')
+            f.writelines('\n[agents.%s]\nkind = "ai"\nowner = "%s"\n' % (name, OWNER) for name in self.agents)
+
+    def command(self, *args):
+        done = subprocess.run([self.binary, *args], env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=START)
+        if done.returncode:
+            raise RuntimeError("exograph %s: %s" % (" ".join(args[:2]), done.stderr.strip()))
+        return json.loads(done.stdout)
+
+    def ref(self, name):
+        return self.refs[self.tokens[name].split("_")[1]]
+
+    def start(self):
+        self.days.add(today())
+        log = os.path.join(self.folder, "server.log")
+        with open(log, "wb") as out:
+            self.process = subprocess.Popen([self.binary, "serve", "--root", self.root, "--http", "127.0.0.1:0"],
+                                            env=self.env, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                                            start_new_session=True)
+        end = time.monotonic() + START
+        while time.monotonic() < end and self.process.poll() is None:
+            with open(log, errors="replace") as said:
+                serving = SERVING.search(said.read())
+            if serving:
+                self.port = int(serving.group(1))
+                for relay in self.relays:
+                    relay.upstream = ("127.0.0.1", self.port)
+                return
+            time.sleep(0.01)
+        raise RuntimeError("the server did not start")
+
+    def stop(self):
+        """Stops it as an operator does: it finishes its writes and commits once more."""
+        self.process.send_signal(signal.SIGTERM)
+        code = self.process.wait(STOP)
+        self.days.add(today())
+        if code:
+            raise RuntimeError("the server stopped with status %d" % code)
+
+    def kill(self):
+        self.process.kill()
+        self.process.wait()
+
+    def relay(self):
+        """A relay in front of this server, for one worker."""
+        self.relays.append(Relay(("127.0.0.1", self.port)))
+        return self.relays[-1]
+
+    def close(self):
+        for relay in self.relays:
+            relay.close()
+        if self.process and self.process.poll() is None:
+            self.kill()
+
+    # -- workers --
+
+    def connect(self, name, policy=QUICK, relay=None):
+        """What `Delivery` opens its sessions with, for this worker."""
+        def opened(until):
+            port = relay.port if relay else self.port
+            one = Session("worker", Endpoint("127.0.0.1", port, "/mcp", None), self.tokens[name], policy.call)
+            one.until = until
+            one.initialize()
+            return one
+        return opened
+
+    def session(self, name, seconds=30):
+        return self.connect(name, Policy(call=seconds))(None)
+
+    @contextlib.contextmanager
+    def held(self):
+        """Holds the root's write lock, as a long write of another process would. Writes wait."""
+        with open(os.path.join(self.root, ".lock"), "a") as turn:
+            fcntl.flock(turn, fcntl.LOCK_EX)
+            yield
+
+    def content(self, note):
+        try:
+            with open(os.path.join(self.directory, note), "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def lines(self, handoff):
+        """How often the marker stands in the note, on disk, now."""
+        return (self.content(handoff.note) or b"").decode().count(handoff.attempt)
+
+
+def today():
+    return datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+
+
+def handoff(name, note, what="finding"):
+    """A finding of a worker. The marker is made of what it is, so that it is the same over a retry."""
+    title = os.path.basename(note)[:-3].replace("-", " ").capitalize()
+    attempt = "attempt:" + hashlib.sha256(("%s/%s/%s" % (name, note, what)).encode()).hexdigest()[:16]
+    return Handoff(VAULT, note, title, (OWNER, "agent:" + name),
+                   "%s reports a %s for %s" % (name.capitalize(), what, title), attempt)
+
+
+class Part:
+    """One part: its host, what should be in the notes at the end, and what went wrong."""
+
+    def __init__(self, binary, work, name, **options):
+        self.folder = tempfile.mkdtemp(dir=work, prefix="part-")
+        self.host = Host(binary, self.folder, **options)
+        self.name, self.expected, self.problems, self.facts = name, [], [], {}
+
+    def check(self, what, got, wanted):
+        if got != wanted:
+            self.problems.append("%s: got %r, expected %r" % (what, got, wanted))
+        return got == wanted
+
+    def expect(self, item, times=1):
+        name = item.chain[-1].partition(":")[2]
+        by = judge.author(item.chain, {item.chain[-1]: OWNER}, HARNESS)
+        self.expected.append((item, by, self.host.ref(name), times))
+        return item
+
+    def delivery(self, item, policy=QUICK, relay=None, meet=lambda: None, stay=False):
+        name = item.chain[-1].partition(":")[2]
+        return Delivery(self.host.connect(name, policy, relay), item, policy, meet, stay)
+
+    def deliver(self, *args, **options):
+        return self.delivery(*args, **options).run()
+
+    def under_way(self, deliveries):
+        """Waits until each has sent its first write, and then a little for the server to have them."""
+        until = time.monotonic() + 30
+        while not all(d.tries for d in deliveries) and time.monotonic() < until:
+            time.sleep(0.01)
+        time.sleep(HELD)
+
+    def together(self, items, policy=QUICK):
+        """Delivers all at once: all read the notes, then all send their first write while the
+        root's write lock is held, so that all are under way before the first can land."""
+        barrier = threading.Barrier(len(items) + 1)
+        with concurrent.futures.ThreadPoolExecutor(len(items)) as pool:
+            try:
+                with self.host.held():
+                    all_of_them = [self.delivery(x, policy, None, lambda: barrier.wait(30)) for x in items]
+                    jobs = [pool.submit(d.run) for d in all_of_them]
+                    barrier.wait(30)
+                    self.under_way(all_of_them)
+                    released = time.monotonic()
+            except BaseException:
+                barrier.abort()
+                raise
+            outcomes = [job.result() for job in jobs]
+        firsts = [o.tries[0] for o in outcomes]
+        self.check("first writes under way together", sum(t["sent"] < released < t["answered"] for t in firsts), len(items))
+        return outcomes
+
+    def begin_note(self, note=SHARED):
+        """The note that a race starts from, as its first worker leaves it."""
+        first = self.expect(handoff(self.host.agents[0], note, "start"))
+        self.check("the note was begun", self.deliver(first).state, "written")
+
+    def landed(self, note):
+        """The log entries that landed in a note, first to last, from the files as they are now."""
+        held = durable.files(self.host.root)
+        entries, _ = durable.log(held)
+        return durable.landed([e for e in entries if e["note"] == note], held.get("%s/%s" % (VAULT, note)))
+
+    def versions(self, note):
+        return [e["after"] for e in self.landed(note)]
+
+    def write_ids(self, items, outcomes):
+        """What each worker was told of its write, against the note as the files have it."""
+        for item, outcome in zip(items, outcomes):
+            mine = [e["id"] for e in self.landed(item.note) if item.attempt in e["lines"][0]]
+            if outcome.state in ("written", "found"):
+                self.check("%s: the write it names" % item.attempt, [outcome.write_id], mine)
+
+    def finish(self):
+        """Stops the server, judges the files and the history, and reads all back after a restart."""
+        self.host.stop()
+        self.judge("after the server stopped")
+        self.host.start()
+        reader = self.host.session(self.host.agents[-1])
+        for note in sorted({item.note for item, _, _, _ in self.expected}):
+            ok, body = reader.call("read", {"vault": VAULT, "note": note, "verbosity": "detailed"})
+            if not ok:
+                self.check("read %s" % note, body["error"]["code"], "not_found")
+                body = None
+            self.problems += ["after a restart: " + p for p in judge.check_read(self.host.root, VAULT, note, body)
+                              + judge.check_authors(note, body, self.expected)]
+        self.host.stop()
+        self.judge("after a restart")
+
+    def judge(self, when):
+        self.problems += ["%s: %s" % (when, p) for p in
+                          judge.check_files(self.host.root, VAULT, self.expected, self.host.days)
+                          + judge.check_history(self.host.root, VAULT)]
+
+
+# ---- the parts: workers that finish together ----
+
+def one_note(part, creating):
+    """All on one checksum, or all creating the note: one is first, and the others look again."""
+    if not creating:
+        part.begin_note()
+    items = [part.expect(handoff(name, SHARED)) for name in part.host.agents]
+    outcomes = part.together(items, dataclasses.replace(QUICK, writes=len(items)))
+    firsts = [o.tries[0] for o in outcomes]
+    part.check("the first writes", sorted(t["outcome"] for t in firsts), ["stale"] * (len(items) - 1) + ["written"])
+    codes = {t["why"] for t in firsts if t["outcome"] == "stale"}
+    part.check("what the others were told", codes, {"invalid_argument" if creating else "stale_checksum"})
+    versions = part.versions(SHARED)[0 if creating else 1:]     # what the race made of the note
+    [won] = [t["answer"]["checksum"] for t in firsts if t["outcome"] == "written"]
+    part.check("the version the first one left", won, versions[0])
+    if not creating:
+        # One that was told late can meet a version of the second round already.
+        told = {t["answer"]["error"]["checksum"] for t in firsts if t["outcome"] == "stale"}
+        part.check("checksums the others were given that the note never had", told - set(versions), set())
+    part.check("how they ended", {o.state for o in outcomes}, {"written"})
+    part.write_ids(items, outcomes)
+    part.facts["writes sent"] = sum(len(o.tries) for o in outcomes)
+
+
+def own_notes(part):
+    """A note for each: nobody is in the way, so every first write lands."""
+    items = [part.expect(handoff(name, "handoffs/%s.md" % name)) for name in part.host.agents]
+    outcomes = part.together(items)
+    part.check("the writes", [[t["outcome"] for t in o.tries] for o in outcomes], [["written"]] * len(items))
+    part.write_ids(items, outcomes)
+
+
+def two_writes_each(part):
+    """A worker that may write only twice can end without its line. It must then know that."""
+    part.begin_note()
+    items = [handoff(name, SHARED) for name in part.host.agents]
+    outcomes = part.together(items, dataclasses.replace(QUICK, writes=2))
+    for item, outcome in zip(items, outcomes):
+        part.expect(item, 1 if outcome.state == "written" else 0)
+    part.check("how they ended", {o.state for o in outcomes} <= {"written", "not written"}, True)
+    part.write_ids(items, outcomes)
+    part.facts["not written"] = sum(o.state == "not written" for o in outcomes)
+
+
+def delivered_twice(part):
+    """The same attempt from two sessions at once, as a queue that delivers again does."""
+    part.begin_note()
+    item = part.expect(handoff("welding", SHARED))
+    outcomes = part.together([item, item])
+    part.check("how they ended", sorted(o.state for o in outcomes), ["found", "written"])
+    part.write_ids([item, item], outcomes)
+
+
+# ---- the parts: answers that are lost ----
+
+def fault(part, name, creating):
+    """One fault on the way of one write. The line is there once, and the client knows."""
+    if not creating:
+        part.begin_note()
+    lands = FAULTS[name][0]
+    late, silent = name == "request held back", "held back" in name
+    item, relay = part.expect(handoff("welding", SHARED)), part.host.relay()
+    relay.arm(name)
+    # It stays in its session, so that nothing but the checksum is in the way of a late request.
+    outcome = part.deliver(item, dataclasses.replace(QUICK, call=1.5) if silent else QUICK, relay, stay=True)
+    first = outcome.tries[0]
+    part.check("the first write, to the client", first["outcome"], "uncertain")
+    # What it sees depends on the way the answer was lost, and not on whether the line landed.
+    part.check("what the client saw", first["why"], "http_504" if "504" in name else "timeout" if silent else "connection_lost")
+    part.facts["the client saw"] = first["why"]
+    part.check("the armed fault struck", relay.armed, None)
+    if late:        # it goes on only now, after the client has written again
+        part.check("lines before the late request", part.host.lines(item), 1)
+        relay.release.set()
+        part.check("the late request was answered", relay.done.wait(10), True)
+        code = b'"invalid_argument"' if creating else b'"stale_checksum"'
+        part.check("the late request was told that the note changed", code in relay.answer, True)
+    part.check("how it ended", outcome.state, "found" if lands and not late else "written")
+    part.check("writes sent", len(outcome.tries), 1 if lands and not late else 2)
+    part.write_ids([item], [outcome])
+    # The note has moved on, so the very same call can never land a second time.
+    ok, body = part.host.session("welding").call("note_append", item.call(first["expected"]))
+    part.check("the same call once more", body.get("error", {}).get("code"),
+               "invalid_argument" if creating else "stale_checksum")
+
+
+def no_memory(part):
+    """The control. The server does not know attempts: on a fresh checksum it takes the same
+    marker again, and in another note too. This client gets that checksum from the stale answer
+    and never looks. The checks must see the line twice."""
+    part.begin_note()
+    item, relay = handoff("welding", SHARED), part.host.relay()
+    version = judge.durable.checksum(part.host.content(SHARED))
+    blind = part.host.connect("welding", relay=relay)(None)
+    relay.arm("answer lost")
+    try:
+        blind.call("note_append", item.call(version))
+        part.problems.append("the answer was not lost")
+    except Failure:
+        pass
+    ok, stale = blind.call("note_append", item.call(version))
+    part.check("the same call again", stale.get("error", {}).get("code"), "stale_checksum")
+    ok, _ = blind.call("note_append", item.call(stale["error"]["checksum"]))
+    part.check("the same marker on the checksum of the stale answer lands", ok, True)
+    other = part.expect(dataclasses.replace(item, note="handoffs/line-2.md", title="Line 2"))
+    ok, _ = blind.call("note_append", other.call(None))
+    part.check("the same marker in another note lands", ok, True)
+    once = part.expected + [(item, *part.expected[0][1:3], 1)]
+    once[-1] = (item, judge.author(item.chain, {item.chain[-1]: OWNER}, HARNESS), part.host.ref("welding"), 1)
+    found = judge.check_files(part.host.root, VAULT, once, part.host.days | {today()})
+    part.check("the problems the checks see", [p.split(": ", 1)[1] for p in found], ["its line landed 2 times, not 1"])
+    part.expect(item, 2)
+    part.check("a client that looks now", part.deliver(item).state, "conflict")
+
+
+def slow_turn(part):
+    """A write that waits longer for its turn than the client waits for it. Another session sees
+    nothing yet and cannot know. A read in the same session is answered after the write."""
+    part.begin_note()
+    item = part.expect(handoff("welding", SHARED))
+    impatient = Policy(total=4, call=1.5, pause=0.05)
+    with part.host.held():
+        outcome = part.deliver(item, impatient)
+        part.check("the client that gives up", outcome.state, "unknown")
+        reader = part.host.session("packing")
+        _, body = reader.call("read", {"vault": VAULT, "note": SHARED, "verbosity": "detailed"})
+        part.check("another session while it waits", client.locate(body, item), None)
+    until = time.monotonic() + 10
+    while not part.host.lines(item) and time.monotonic() < until:
+        time.sleep(0.02)
+    part.check("lines after the client gave up", part.host.lines(item), 1)
+    # The same again, with a client that stays: its read waits behind its write.
+    second = part.expect(handoff("welding", SHARED, "second finding"))
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        with part.host.held():
+            stays = part.delivery(second, Policy(total=60, call=1.5, pause=0.05))
+            job = pool.submit(stays.run)
+            part.under_way([stays])
+            time.sleep(1.5)     # until it no longer waits for the answer
+        outcome = job.result()
+    part.check("the client that stays", (outcome.state, len(outcome.tries)), ("found", 1))
+    part.write_ids([second], [outcome])
+    part.check("the first one, delivered again", part.deliver(item).state, "found")
+
+
+def turn_never_comes(part):
+    """The write lock stays taken for longer than the server waits. It answers `internal` after 30
+    seconds, and that is not the end: the note decides."""
+    part.begin_note()
+    item = part.expect(handoff("welding", SHARED))
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        with part.host.held():
+            job = pool.submit(part.deliver, item, Policy())
+            until = time.monotonic() + 32
+            while not job.done() and time.monotonic() < until:
+                time.sleep(0.1)
+            part.check("lines while the lock is taken", part.host.lines(item), 0)
+        outcome = job.result()
+    part.check("the writes", [t.get("why") for t in outcome.tries], ["internal", None])
+    first = outcome.tries[0]
+    part.facts["seconds to `internal`"] = round(first["answered"] - first["sent"], 1)
+    part.check("how it ended", outcome.state, "written")
+    part.write_ids([item], [outcome])
+
+
+# ---- the parts: a slow index ----
+
+def slow_index(part, notes=4000):
+    """After a write, a session builds its index of all notes anew on its next read. In a big
+    vault that takes longer than an impatient client waits, who must not take silence for `not
+    there`."""
+    archive = os.path.join(part.host.directory, "archive")
+    part.begin_note()
+    part.host.stop()
+    os.makedirs(archive)
+    for i in range(notes):
+        with open(os.path.join(archive, "day-%04d.md" % i), "w") as f:
+            f.write("---\ntitle: Day %d\ntype: log\n---\n# Day %d\n\n## Observations\n\n" % (i, i))
+            f.writelines("- [fact] Batch %d of day %d had %d parts #stated (by:floor) (unsourced) (2026-11-01)\n"
+                         % (n, i, n + i) for n in range(20))
+    part.host.start()
+    probe, item = part.host.session("packing"), part.expect(handoff("welding", SHARED))
+
+    def read():
+        began = time.monotonic()
+        _, body = probe.call("read", {"vault": VAULT, "note": SHARED, "verbosity": "detailed"})
+        return time.monotonic() - began, body
+    read()
+    time.sleep(QUIET)
+    relay, patient = part.host.relay(), Policy(total=30, call=30, pause=0.05)
+    relay.arm("answer lost")
+    outcome = part.deliver(item, patient, relay)
+    part.check("a patient client whose answer is lost", (outcome.state, len(outcome.tries)), ("found", 1))
+    slow, body = read()
+    part.check("the first read after a write has the line", bool(client.locate(body, item)), True)
+    _, hits = probe.call("search", {"query": item.attempt, "scope": ["notes"], "vault": [VAULT]})
+    part.check("a search after it", len(hits["hits"]), 1)
+    time.sleep(QUIET)
+    part.facts.update({"notes": notes + 1, "first read after a write, ms": round(1000 * slow),
+                       "a read when nothing changed, ms": round(1000 * read()[0])})
+    # Someone else writes, so that every session's index is old, and the worker looks in a hurry.
+    other = part.expect(handoff("packing", SHARED, "second finding"))
+    part.check("another write", part.deliver(other, patient).state, "written")
+    outcome = part.deliver(item, dataclasses.replace(patient, call=slow / 3))
+    part.check("a client that waits a third of that for an answer", (outcome.state, len(outcome.tries)), ("found", 0))
+    part.facts["its reads without an answer"] = len(outcome.lost_reads)
+    if not outcome.lost_reads:
+        part.problems.append("no read was too slow for it, so the index was not slow")
+
+
+def indexer_stopped(part):
+    """Another process holds the indexer lease and has stopped. Notes do not wait for it."""
+    part.host.stop()
+    args = [part.host.binary, "serve", "--root", part.host.root, "--as", OWNER]
+    other = subprocess.Popen(args, env=part.host.env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE)
+    try:
+        said = b""
+        while b"as indexer" not in said:        # it has the lease; the part's time bounds this
+            line = other.stderr.readline()
+            if not line:
+                raise RuntimeError("the other process did not take the lease: %r" % said)
+            said += line
+        other.send_signal(signal.SIGSTOP)
+        part.host.start()
+        reader = part.host.session("packing")
+        part.check("the role of the hosted server", reader.call("status", {})[1]["server"]["role"], "reader")
+        part.begin_note()
+        items = [part.expect(handoff(name, SHARED)) for name in part.host.agents[:3]]
+        outcomes = part.together(items)
+        part.check("how they ended", {o.state for o in outcomes}, {"written"})
+        _, body = reader.call("read", {"vault": VAULT, "note": SHARED, "verbosity": "detailed"})
+        part.check("read, at once", [bool(client.locate(body, x)) for x in items], [True] * 3)
+        for item in items:
+            _, hits = reader.call("search", {"query": item.attempt, "scope": ["notes"], "vault": [VAULT]})
+            part.check("search, at once", len(hits["hits"]), 1)
+    finally:
+        other.kill()
+        other.communicate()
+
+
+# ---- the parts: restarts ----
+
+def killed_waiting(part):
+    """The server dies with every worker's write under way, before any landed. The workers hold
+    on over the restart: their sessions are gone, their credentials are not."""
+    part.begin_note()
+    items = [part.expect(handoff(name, SHARED)) for name in part.host.agents]
+    relays = [part.host.relay() for _ in items]
+    barrier = threading.Barrier(len(items) + 1)
+    policy = dataclasses.replace(QUICK, writes=len(items) + 1)
+    with concurrent.futures.ThreadPoolExecutor(len(items)) as pool:
+        with part.host.held():
+            deliveries = [part.delivery(x, policy, r, lambda: barrier.wait(30)) for x, r in zip(items, relays)]
+            jobs = [pool.submit(d.run) for d in deliveries]
+            barrier.wait(30)
+            part.under_way(deliveries)
+            part.host.kill()
+        part.check("lines when it died", [part.host.lines(x) for x in items], [0] * len(items))
+        part.host.start()
+        outcomes = [job.result() for job in jobs]
+    part.check("the first writes", {o.tries[0]["outcome"] for o in outcomes}, {"uncertain"})
+    part.check("sessions that the restart ended", sum("session_lost" in o.lost_reads for o in outcomes), len(items))
+    part.check("how they ended", {o.state for o in outcomes}, {"written"})
+    part.write_ids(items, outcomes)
+
+
+def killed_uncommitted(part):
+    """The server dies after writes landed and before it committed them, and a git it ran left
+    its lock behind. The next server commits them, and the workers find their lines."""
+    part.begin_note()
+    items = [part.expect(handoff(name, SHARED)) for name in part.host.agents[:3]]
+    outcomes = part.together(items)
+    lost = part.expect(handoff("packing", SHARED))
+    relay = part.host.relay()
+    relay.arm("answer lost")
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        job = pool.submit(part.deliver, lost, QUICK, relay)
+        relay.done.wait(10)
+        part.host.kill()
+        part.check("the history when it died", git_ids(part.host), [])
+        with open(os.path.join(part.host.directory, ".git", "index.lock"), "w"):
+            pass
+        time.sleep(0.05)        # the lock must be older than the next server
+        part.host.configure(1)
+        part.host.start()
+        last = job.result()
+    part.check("the worker whose answer was lost", (last.state, len(last.tries)), ("found", 1))
+    until = time.monotonic() + 10
+    while len(git_ids(part.host)) < 5 and time.monotonic() < until:
+        time.sleep(0.05)
+    part.check("writes in the history while the new server runs", len(git_ids(part.host)), 5)
+    part.write_ids(items + [lost], outcomes + [last])
+
+
+def git_ids(host):
+    """The write ids the vault's history names."""
+    return [x[len(judge.TRAILER):] for _, _, message in judge.history(host.directory)
+            for x in message.split("\n") if x.startswith(judge.TRAILER)]
+
+
+def cut_short(part):
+    """Every state a write can be in when its server dies (`cuts` of eval/interrupted_writes), under
+    a restarted server. A log entry without its line is not a write, though the history names it."""
+    part.begin_note()
+    item, host = handoff("welding", SHARED), part.host
+    # A write leaves a read line too when its session was served a note that not everyone who
+    # reads the vault may read (5.2). Here that is one of the owner's own.
+    private = dict(handoff("welding", "notes/worry.md", "worry").call(None), vault=OWNER.replace(":", "/"))
+    writer = host.session("welding")
+    ok, body = writer.call("note_append", private)
+    part.check("the private note", ok, True)
+    before = durable.files(host.root)
+    ok, _ = writer.call("read", {"vault": private["vault"], "note": private["note"]})
+    part.check("the private note is served", ok, True)
+    ok, answer = writer.call("note_append", item.call(durable.checksum(host.content(SHARED))))
+    part.check("the write that is taken apart", ok, True)
+    host.stop()
+    states = durable.cuts(before, durable.files(host.root), VAULT, SHARED)
+    clean, facts, start = os.path.join(part.folder, "clean"), {}, part.expected
+    # `before` again: without the files of the write, the index, and the history that has it.
+    for path in set(durable.files(host.root)) - set(before):
+        os.remove(os.path.join(host.root, "vaults", path))
+    durable.lay(host.root, before)
+    shutil.rmtree(os.path.join(host.root, "index"))
+    homes = [os.path.join("vaults", *v.split("/")) for v in (VAULT, private["vault"])]
+    for home in homes:
+        shutil.rmtree(os.path.join(host.root, home, ".git"))
+    os.rename(host.root, clean)
+    for name, changed in states:
+        shutil.copytree(clean, host.root)
+        for home in homes:      # the server does this only for a vault it creates itself
+            judge.git(os.path.join(host.root, home), "init", "-q")
+        durable.lay(host.root, changed)
+        part.expected = list(start)
+        part.expect(item)
+        host.start()
+        until = time.monotonic() + 10       # what the dead server left is committed as it is
+        while not judge.history(host.directory) and time.monotonic() < until:
+            time.sleep(0.05)
+        outcome = part.deliver(item)
+        whole = name == "note"
+        part.check("%s: how the client ended" % name, outcome.state, "found" if whole else "written")
+        host.stop()
+        named = answer["write_id"] in git_ids(host)
+        logged = name in ("log entry without its line end", "log entry", "half a read line", "read line", "note not renamed", "note")
+        part.check("%s: the history names the write that stopped" % name, named, logged)
+        if named and not whole:
+            facts[name] = "in the history, not in the note"
+        host.start()
+        count = len(part.problems)
+        part.finish()
+        part.problems[count:] = ["%s: %s" % (name, p) for p in part.problems[count:]]
+        shutil.rmtree(host.root)
+    part.facts["named by a commit though it never landed"] = len(facts)
+    part.facts["states"] = len(states)
+    part.done = True
+
+
+# ---- the parts: what a worker cannot settle alone ----
+
+def revoked(part):
+    """The answer is lost and the credential ends before the worker can look."""
+    part.begin_note()
+    item, relay = part.expect(handoff("welding", SHARED)), part.host.relay()
+    relay.arm("answer held back")
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        job = pool.submit(part.deliver, item, dataclasses.replace(QUICK, call=30), relay)
+        part.check("the server answered", relay.passed.wait(30), True)
+        ident = part.host.tokens["welding"].split("_")[1]
+        subprocess.run([part.host.binary, "credential", "revoke", "--root", part.host.root, ident],
+                       env=part.host.env, capture_output=True, check=True, timeout=START)
+        relay.release.set()     # the connection ends without the answer, and the worker looks
+        outcome = job.result()
+    part.check("the worker", (outcome.state, outcome.why.split(":")[0]), ("unknown", "token_refused"))
+    _, body = part.host.session("packing").call("read", {"vault": VAULT, "note": SHARED, "verbosity": "detailed"})
+    part.check("someone else who looks finds it", bool(client.locate(body, item)), True)
+
+
+def never_taken(part):
+    """Calls the server refuses for good: told at once, written nowhere, sent once."""
+    base = handoff("welding", SHARED)
+    cases = {
+        "a note that is not .md": (dataclasses.replace(base, note="handoffs/7.jsonl"), "invalid_argument"),
+        "a note under sources/": (dataclasses.replace(base, note="sources/line-1.md"), "refused"),
+        "a stamp inside the words": (dataclasses.replace(base, text="Done (by:packing@01234567 2026-12-01)"), "invalid_line"),
+        "a vault out of reach": (dataclasses.replace(base, vault="team/office"), "refused"),
+    }
+    part.begin_note()
+    before = durable.files(part.host.root)
+    for name, (item, code) in cases.items():
+        outcome = part.deliver(item)
+        part.check(name, (outcome.state, code in outcome.why.split(": "), len(outcome.tries) <= 1), ("refused", True, True))
+        part.facts[name] = outcome.why.split(": ")[0]
+    part.check("what the refused calls changed", durable.files(part.host.root) == before, True)
+
+
+def not_mine(part):
+    """The marker in another line: quoted by a colleague it means nothing, and at the end of
+    somebody else's words, or of other words, a person decides. A note cut by `read` too."""
+    part.begin_note()
+    item = handoff("welding", SHARED)
+    quote = dataclasses.replace(handoff("packing", SHARED), text="Waiting for %s, see there" % item.attempt)
+    part.check("a colleague's quote", part.deliver(part.expect(quote)).state, "written")
+    part.check("the attempt after the quote", part.deliver(part.expect(item)).state, "written")
+    other = dataclasses.replace(item, text="Welding now reports something else")
+    part.check("the same attempt with other words", part.deliver(other).state, "conflict")
+    taken = dataclasses.replace(item, chain=(OWNER, "agent:packing"))
+    part.check("the same attempt from another worker", part.deliver(taken).state, "conflict")
+    ok, _ = part.host.session("packing").call("note_append", part.expect(taken).call(durable.checksum(
+        part.host.content(SHARED))))
+    part.check("the server takes the attempt from another worker", ok, True)
+    path = os.path.join(part.host.directory, "handoffs", "long.md")
+    with open(path, "w") as f:
+        f.write("# Long\n" + "A line.\n" * client.MAX_LINES)
+    part.check("a note longer than one read", part.deliver(handoff("welding", "handoffs/long.md")).state, "conflict")
+    os.remove(path)
+
+
+def bounded(part):
+    """However the service fails, the worker ends in time and says what it knows."""
+    part.begin_note()
+    policy, item, relay = Policy(total=4, call=1.5, pause=0.05), handoff("welding", SHARED), part.host.relay()
+
+    def ends(what, state, policy=policy, stay=False):
+        outcome = part.deliver(item, policy, relay, stay=stay)
+        part.check(what, outcome.state, state)
+        if outcome.seconds > policy.total + SLACK:
+            part.problems.append("%s: it ended after %.1f seconds, not %g" % (what, outcome.seconds, policy.total))
+    relay.silent = True
+    ends("a service that never answers", "not written")
+    relay.silent = False
+    working, relay.upstream = relay.upstream, ("127.0.0.1", 1)
+    ends("a proxy with nothing behind it", "not written")
+    relay.upstream = working
+    for stay, status, lines in ((False, b"404", 0), (True, b"200", 1)):
+        relay.arm("request held back")
+        ends("one write, never answered", "unknown", dataclasses.replace(policy, writes=1), stay)
+        relay.release.set()     # only now does it come to the server
+        relay.done.wait(10)
+        what = "a write that comes after the client gave up, in a session it %s" % ("left open" if stay else "ended")
+        part.check(what, (relay.answer.split(b" ")[1:2], part.host.lines(item)), ([status], lines))
+    part.expect(item)
+
+
+def one_credential(part):
+    """32 sessions for one credential is the most (7.4). One worker more waits, and gets in when
+    another ends its session."""
+    part.begin_note()
+    item, opened = part.expect(handoff("welding", SHARED)), []
+    while len(opened) < 32:
+        opened.append(part.host.session("welding"))
+    outcome = part.deliver(item, Policy(total=3, call=3, pause=0.05))
+    part.check("one session too many", (outcome.state, set(outcome.lost_reads)), ("not written", {"http_429"}))
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        job = pool.submit(part.deliver, item)
+        time.sleep(0.5)
+        opened.pop().close()
+        outcome = job.result()
+    part.check("after another ended its session", outcome.state, "written")
+    part.check("a worker with its own credential", part.deliver(part.expect(handoff("packing", SHARED))).state, "written")
+
+
+PARTS = {
+    "seven workers, one note, one checksum": (lambda p: one_note(p, False), {}),
+    "seven workers create one note": (lambda p: one_note(p, True), {}),
+    "seven workers, a note each": (own_notes, {}),
+    "seven workers with two writes each": (two_writes_each, {}),
+    "one attempt delivered twice at once": (delivered_twice, {}),
+    **{"%s: %s" % ("a new note" if creating else "a note", name):
+       (lambda p, n=name, c=creating: fault(p, n, c), {}) for creating in (False, True) for name in FAULTS},
+    "control: the same marker, without looking": (no_memory, {}),
+    "a write that waits longer than its client": (slow_turn, {}),
+    "a write whose turn never comes": (turn_never_comes, {}),
+    "an index slower than the client": (slow_index, {}),
+    "another process holds the index and stopped": (indexer_stopped, {}),
+    "killed with seven writes waiting": (killed_waiting, {}),
+    "killed before the writes were committed": (killed_uncommitted, {"commit_seconds": 3600}),
+    "killed in the middle of a write": (cut_short, {}),
+    "revoked before the worker could look": (revoked, {}),
+    "calls the server never takes": (never_taken, {}),
+    "the marker on a line that is not mine": (not_mine, {}),
+    "every wait ends": (bounded, {}),
+    "more sessions than one credential may have": (one_credential, {}),
+}
+
+
+def run_part(binary, work, name):
+    """Runs one part. What stops it is a problem like any other."""
+    act, options = PARTS[name]
+    began, part = time.monotonic(), None
+    try:
+        part = Part(binary, work, name, **options)
+        part.host.start()
+        act(part)
+        if not getattr(part, "done", False):
+            part.finish()
+        problems, facts = part.problems, part.facts
+    except Exception as e:
+        problems = (part.problems if part else []) + ["it stopped: %s: %s" % (type(e).__name__, e)]
+        facts = part.facts if part else {}
+    finally:
+        if part:
+            part.host.close()
+    return {"part": name, "problems": problems, "facts": facts, "seconds": round(time.monotonic() - began, 1)}
+
+
+# ---- latency ----
+
+def measure(binary, work, counts, rounds):
+    """How long the calls take when `n` workers finish together, each count on a new root. Not
+    judged, but for the lines, which must all be there."""
+    rows, problems = [], []
+    for shared in (False, True):
+        for n in counts:
+            part = Part(binary, work, "latency", agents=["worker-%d" % i for i in range(n)])
+            try:
+                part.host.start()
+                rows.append(burst(part, n, rounds, shared))
+                part.finish()
+                problems += part.problems
+            except Exception as e:
+                problems.append("latency, %d workers: %s: %s" % (n, type(e).__name__, e))
+            finally:
+                part.host.close()
+    return rows, problems
+
+
+def burst(part, n, rounds, shared):
+    """`rounds` times: all at once, on one note or on a note each."""
+    policy, writes, whole, sent = Policy(writes=4 * n + 4), [], [], 0
+    with concurrent.futures.ThreadPoolExecutor(n) as pool:
+        for r in range(rounds):
+            barrier = threading.Barrier(n)
+            note = "handoffs/%s-%d.md"
+            items = [part.expect(handoff(name, note % ("shared" if shared else name, 0), "finding %d" % r))
+                     for name in part.host.agents]
+            outcomes = list(pool.map(lambda x: part.deliver(x, policy, None, lambda: barrier.wait(30)), items))
+            part.check("round %d" % r, {o.state for o in outcomes}, {"written"})
+            for o in outcomes:
+                writes += [t["answered"] - t["sent"] for t in o.tries]
+                whole.append(o.tries[-1]["answered"] - o.tries[0]["sent"])
+                sent += len(o.tries)
+    return {"workers": n, "notes": "one" if shared else "one each", "rounds": rounds, "writes_sent": sent,
+            "write_ms": spread(writes), "landed_ms": spread(whole)}
+
+
+def spread(seconds):
+    ordered = sorted(1000 * s for s in seconds)
+    return {"median": round(statistics.median(ordered), 1),
+            "p95": round(ordered[min(len(ordered) - 1, int(0.95 * len(ordered)))], 1), "max": round(ordered[-1], 1)}
+
+
+def show(result):
+    print("%-5s %s (%.1f s)%s" % ("FAIL" if result["problems"] else "ok", result["part"], result["seconds"], "".join(
+        "\n      %s: %s" % x for x in result["facts"].items())))
+    for problem in result["problems"]:
+        print("      PROBLEM %s" % problem)
+    sys.stdout.flush()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--binary", default=BINARY, help="default: the release build in rattle/rust")
+    parser.add_argument("--only", metavar="TEXT", help="only the parts with this in their name; `latency` for that")
+    parser.add_argument("--jobs", type=int, default=6, help="parts run at once, each with a server of its own")
+    parser.add_argument("--rounds", type=int, default=5, help="rounds of the latency measurement")
+    parser.add_argument("--out", help="write the report as JSON")
+    parser.add_argument("--keep", metavar="DIR", help="build the roots in this new directory and leave them there")
+    args = parser.parse_args()
+    if args.jobs < 1 or args.rounds < 1:
+        parser.error("--jobs and --rounds are at least 1")
+    names = [n for n in PARTS if not args.only or args.only in n]
+    latency = not args.only or args.only == "latency"
+    if not names and not latency:
+        parser.error("no part has %r in its name" % args.only)
+    binary = os.path.abspath(args.binary)
+    try:
+        version = subprocess.run([binary, "--version"], capture_output=True, text=True, check=True, timeout=START).stdout.strip()
+        out = open(args.out, "w") if args.out else None     # now, not after the work is done
+        if args.keep:
+            os.mkdir(args.keep, 0o700)
+    except (OSError, subprocess.SubprocessError) as e:
+        print("%s\nFAIL" % e)
+        return 1
+    print(version)
+    work = os.path.abspath(args.keep) if args.keep else tempfile.mkdtemp(prefix="exograph-hosted-writers-")
+    results, rows = [], []
+    try:
+        # The longest first, so that no core waits for them at the end.
+        order = sorted(names, key=lambda n: n not in ("a write whose turn never comes", "killed in the middle of a write"))
+        with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+            for job in concurrent.futures.as_completed([pool.submit(run_part, binary, work, n) for n in order]):
+                results.append(job.result())
+                show(results[-1])
+        if latency:
+            began = time.monotonic()
+            rows, problems = measure(binary, work, (1, 2, 4, 8, 16), args.rounds)
+            results.append({"part": "latency", "problems": problems, "facts": {}, "seconds": round(time.monotonic() - began, 1)})
+            show(results[-1])
+            print("      workers  notes     writes sent  one write, ms: median  p95  max   until landed, ms: median  p95  max")
+            for row in rows:
+                print("      %7d  %-8s  %11d  %21s %5s %5s  %24s %5s %5s" % (
+                    row["workers"], row["notes"], row["writes_sent"], *row["write_ms"].values(), *row["landed_ms"].values()))
+    finally:
+        if not args.keep:
+            shutil.rmtree(work, ignore_errors=True)
+    if out:
+        with out:
+            json.dump({"version": version, "parts": results, "latency": rows}, out, indent=1)
+            out.write("\n")
+    failed = any(r["problems"] for r in results)
+    print("FAIL" if failed else "PASS")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
