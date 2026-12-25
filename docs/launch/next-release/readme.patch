@@ -1,6 +1,22 @@
 --- a/README.md
 +++ b/README.md
-@@ -148,10 +148,15 @@
+@@ -142,16 +142,30 @@ See the [tool schemas](docs/contract/tools-v2.json) and [access rules](docs/CONT
+ 
+ ```sh
+ curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh
+-~/.local/bin/exograph init
+ ```
+ 
++Then make your memory, if the program that is installed now is 0.2.0:
++
++```sh
++~/.local/bin/exograph --version | grep -Fx 'exograph 0.2.0' && ~/.local/bin/exograph init
++```
++
++If it doesn't print `exograph 0.2.0`, the download failed or gave you another release. Don't
++run `init` on its own then, though the installer suggests it: 0.1.0 replaces a server named
++`exograph` that Codex already has ([what to do](docs/GUIDE.md#set-up-for-one-person)).
++
  You need macOS or Linux on a 64-bit Intel, AMD or Arm machine, `curl` and `git`. `init`
  makes your memory, in `~/exograph` by default, connects it to whichever of Claude Code,
  Claude Desktop, Cursor and Codex you have, and prints the result for each. One that
@@ -20,7 +36,7 @@
  
  ### Your first prompt
  
-@@ -166,18 +172,29 @@
+@@ -166,18 +180,29 @@ tried it. Your assistant may ask you to allow the tool. Then pick either route:
    Exograph.*
  - **Several:** restart another registered one, and ask it the same thing.
  
@@ -53,7 +69,7 @@
  
  ## The handoff
  
-@@ -275,13 +292,14 @@
+@@ -275,13 +300,14 @@ Exograph is pre-alpha. Before you rely on it:
    by import and name, not by a compiler.
  - **Not built yet:** embeddings, pull requests and issues, symbol history across renames,
    roles inside a vault, erasing a line from history, and Windows support.
@@ -74,7 +90,7 @@
    code, to the owner's brief ([KICKOFF.md](KICKOFF.md)).
  
  ## Does it work?
-@@ -292,7 +310,7 @@
+@@ -292,7 +318,7 @@ the strongest alternative overall. It used the fewest input tokens per exact ans
  
  Exograph's row is a December 18, 2026 source build of the original Rust implementation
  (`6bc1419`), with shorter tool descriptions than release 0.1.0. We didn't measure

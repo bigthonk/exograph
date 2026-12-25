@@ -30,15 +30,31 @@ For macOS or Linux, on 64-bit Intel, AMD or Arm, with `git`. There is no Windows
 set -e
 trial="$(mktemp -d ~/exograph-rc.XXXXXX)"
 echo "Trial folder: $trial"
+memory=~/exograph
+links="$(
+  [ -d "$memory" ] || exit 0
+  cd "$memory" || exit 1
+  for d in . ./credentials ./index ./mirrors ./vaults ./vaults/person ./vaults/team ./vaults/agent; do
+    if [ "$d" = . ] || [ -L "$d" ]; then
+      find -H "$d" -type l ! -path ./exograph.toml ! -path ./credentials ! -path ./index ! -path ./mirrors \
+        ! -path ./vaults ! -path ./vaults/person ! -path ./vaults/team ! -path ./vaults/agent || exit 1
+    fi
+  done
+)"
+if [ -n "$links" ]; then
+  printf '%s\n' "Nothing was copied. There are links in $memory:" "$links"
+  exit 1
+fi
 curl -fsSL -o "$trial/install.sh" https://github.com/bigthonk/exograph/releases/download/v0.2.0-rc.1/install.sh
 EXOGRAPH_VERSION=v0.2.0-rc.1 EXOGRAPH_INSTALL_DIR="$trial/bin" sh "$trial/install.sh"
-cp -RLp ~/exograph "$trial/memory"
+cp -RLp "$memory" "$trial/memory"
 "$trial/bin/exograph" ui --root "$trial/memory" --open
 )
 ```
 
 - The installer ends by suggesting a change to your `PATH` and `exograph init`. Skip both here.
-- If your memory is not in `~/exograph`, use its folder in the `cp` line.
+- If your memory is not in `~/exograph`, use its folder in the `memory=` line.
+- If it stops because of links, move those out of your memory and paste the lines again. A copy would take in the files they lead to. Only these may be links: your memory folder itself and, in it, `exograph.toml`, `credentials`, `index`, `mirrors`, `vaults`, `vaults/person`, `vaults/team` and `vaults/agent`.
 - If you have no memory yet, replace the `cp` line with `"$trial/bin/exograph" init --root "$trial/memory" --no-clients`.
 - `SHA256SUMS` below has the checksum of every file. The installer checks the archive it downloads against it.
 

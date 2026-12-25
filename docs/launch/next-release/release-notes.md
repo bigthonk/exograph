@@ -41,13 +41,33 @@ grep ' install.sh$' SHA256SUMS | sha256sum -c - && less install.sh
 ## Upgrade from 0.1.0
 
 1. Quit every assistant that uses Exograph, and any server you started yourself.
-2. Copy your memory to a new folder that only you can open. If your memory is not in `~/exograph`, use its folder in the `cp`. A Git remote is no substitute, because Exograph does not commit local notes.
+2. Copy your memory to a new folder that only you can open. If your memory is not in `~/exograph`, use its folder in the `memory=` line. A Git remote is no substitute, because Exograph does not commit local notes.
 
    ```sh
-   backup="$(mktemp -d ~/exograph-before-0.2.0.XXXXXX)" && cp -RLp ~/exograph "$backup/memory" && echo "Copied to $backup/memory"
+   (
+   set -e
+   memory=~/exograph
+   links="$(
+     [ -d "$memory" ] || exit 0
+     cd "$memory" || exit 1
+     for d in . ./credentials ./index ./mirrors ./vaults ./vaults/person ./vaults/team ./vaults/agent; do
+       if [ "$d" = . ] || [ -L "$d" ]; then
+         find -H "$d" -type l ! -path ./exograph.toml ! -path ./credentials ! -path ./index ! -path ./mirrors \
+           ! -path ./vaults ! -path ./vaults/person ! -path ./vaults/team ! -path ./vaults/agent || exit 1
+       fi
+     done
+   )"
+   if [ -n "$links" ]; then
+     printf '%s\n' "Nothing was copied. There are links in $memory:" "$links"
+     exit 1
+   fi
+   backup="$(mktemp -d ~/exograph-before-0.2.0.XXXXXX)"
+   cp -RLp "$memory" "$backup/memory"
+   echo "Copied to $backup/memory"
+   )
    ```
 
-   Go on once it says `Copied to` and a folder.
+   Go on once it says `Copied to` and a folder. If it stops because of links, move those out of your memory and paste the lines again. A copy would take in the files they lead to. Only these may be links: your memory folder itself and, in it, `exograph.toml`, `credentials`, `index`, `mirrors`, `vaults`, `vaults/person`, `vaults/team` and `vaults/agent`.
 3. Run the `curl … | sh` line above. If you used Homebrew, run `brew update && brew upgrade bigthonk/tap/exograph` instead.
 4. Check that `exograph --version` says 0.2.0 (`~/.local/bin/exograph --version` if the command is not found), then start your assistants again. You don't need to run `init` again.
 

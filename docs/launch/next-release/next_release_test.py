@@ -12,6 +12,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import textwrap
 import unittest
 import urllib.error
 
@@ -28,14 +29,31 @@ PATCH = (HERE / "readme.patch").read_text()
 EVIDENCE = json.loads((HERE / "evidence.json").read_text())
 
 
-def patched_readme():
+def applied(text, *options):
+    """A README with the patch applied, or taken out with -R, and what git said if that fails."""
     with tempfile.TemporaryDirectory() as tmp:
         copy = pathlib.Path(tmp) / "README.md"
-        copy.write_bytes((REPO / "README.md").read_bytes())
-        r = subprocess.run(["git", "apply", str(HERE / "readme.patch")], cwd=tmp, capture_output=True, text=True)
-        if r.returncode:
-            raise AssertionError("README.md has changed since the patch was made:\n" + r.stderr)
-        return copy.read_text()
+        copy.write_text(text)
+        r = subprocess.run(["git", "apply", *options, str(HERE / "readme.patch")], cwd=tmp, capture_output=True, text=True)
+        return (None if r.returncode else copy.read_text()), r.stderr
+
+
+def readmes(text):
+    """The README without the patch and with it, made from whichever of the two this is.
+
+    The pull request that raises the version applies the patch, and the tests have to hold there too.
+    """
+    patched, why = applied(text)
+    original, why_not_back = applied(text, "-R")
+    if (patched is None) == (original is None):
+        raise AssertionError("README.md has changed since the patch was made:\n" + why + why_not_back)
+    pair = (text, patched) if original is None else (original, text)
+    if applied(pair[0])[0] != pair[1] or applied(pair[1], "-R")[0] != pair[0] or pair[0] == pair[1]:
+        raise AssertionError("The patch does not lead from one README to the other and back")
+    return pair
+
+
+ORIGINAL, PATCHED = readmes((REPO / "README.md").read_text())
 
 
 def anchors(text):
@@ -138,18 +156,37 @@ class Drafts(unittest.TestCase):
         })
 
     def test_the_patch_applies_and_its_links_work(self):
-        self.assertEqual(broken(patched_readme(), REPO), [])
+        self.assertEqual(broken(PATCHED, REPO), [])
+
+    def test_the_patch_is_known_before_and_after_it_is_applied(self):
+        self.assertNotEqual(ORIGINAL, PATCHED)
+        for text in (ORIGINAL, PATCHED):
+            self.assertEqual(readmes(text), (ORIGINAL, PATCHED))
+
+    def test_a_readme_that_the_patch_no_longer_fits_is_refused(self):
+        old, new = (post_publish.changed(PATCH, sign) for sign in "-+")
+        both = [line for line in ORIGINAL.splitlines() if line.startswith("You need macOS or Linux on")]
+        self.assertEqual(len(both), 1)
+        for text, touched in ((ORIGINAL, old + both), (PATCHED, new + both)):
+            for line in touched:
+                self.assertIn(line + "\n", text)
+                for other in ("", line + " Changed.\n"):
+                    with self.assertRaisesRegex(AssertionError, "has changed since", msg=line):
+                        readmes(text.replace(line + "\n", other))
+        # A patch that went in by half.
+        first = PATCHED[:PATCHED.index("### Your first prompt\n")]
+        with self.assertRaisesRegex(AssertionError, "has changed since"):
+            readmes(first + ORIGINAL[ORIGINAL.index("### Your first prompt\n"):])
 
     def test_the_guide_has_the_digest_that_the_essays_need(self):
-        readme = patched_readme()
+        readme = PATCHED
         start = readme.index("## Limits\n")
         limits = readme[start:readme.index("## Does it work?\n", start)]
         self.assertIn("`%s`" % hashlib.sha256(limits.encode()).hexdigest(), GUIDE)
         # The other passages that the essays hold are as they were.
         for first, last in (("## The mission\n", "## For AI agents\n"),
                             ("## The handoff\n", "## What is on your disk\n")):
-            old = (REPO / "README.md").read_text()
-            self.assertEqual(*(t[t.index(first):t.index(last)] for t in (old, readme)))
+            self.assertEqual(*(t[t.index(first):t.index(last)] for t in (ORIGINAL, readme)))
 
     def test_links(self):
         for page in ("README.md", "release-notes.md", "prerelease-notes.md", "social-preview.md"):
@@ -226,6 +263,61 @@ def archive(tag, target, revision):
     return out.getvalue()
 
 
+class Install(unittest.TestCase):
+    """The patched README's install commands, run in a made-up home that has 0.1.0 and a Codex server."""
+
+    # Stand-ins: curl hands out an installer, whose program connects Codex as 0.1.0 does.
+    PROGRAM = """#!/bin/sh
+case "$*" in
+--version) echo "exograph %s" ;;
+init) echo "server of %s" > "$HOME/.codex/config.toml" ;;
+*) exit 2 ;;
+esac
+"""
+    INSTALLER = """#!/bin/sh
+[ "$*" = "-fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh" ] || exit 22
+cat <<'INSTALLER'
+mkdir -p "$HOME/.local/bin"
+cat > "$HOME/.local/bin/exograph" <<'PROGRAM'
+%sPROGRAM
+chmod +x "$HOME/.local/bin/exograph"
+INSTALLER
+"""
+
+    def installed(self, before, curl):
+        """What Codex has after the commands, pasted one block after the other."""
+        section = PATCHED[PATCHED.index("## Install\n"):PATCHED.index("### Your first prompt\n")]
+        blocks = re.findall(r"^```sh\n(.*?)^```", section, re.M | re.S)
+        self.assertEqual([("install.sh" in b, "exograph init" in b) for b in blocks], [(True, False), (False, True)])
+        with tempfile.TemporaryDirectory() as tmp:
+            home, tools = pathlib.Path(tmp) / "home", pathlib.Path(tmp) / "tools"
+            for d in (home / ".local/bin", home / ".codex", tools):
+                d.mkdir(parents=True)
+            (home / ".codex/config.toml").write_text("mine\n")
+            (tools / "curl").write_text(curl)
+            (tools / "curl").chmod(0o755)
+            if before:
+                (home / ".local/bin/exograph").write_text(self.PROGRAM % (before, before))
+                (home / ".local/bin/exograph").chmod(0o755)
+            for block in blocks:
+                subprocess.run(["bash", "-c", block], capture_output=True, text=True, env={
+                    **os.environ, "HOME": str(home), "PATH": "%s:%s" % (tools, os.environ["PATH"])})
+            return (home / ".codex/config.toml").read_text()
+
+    def latest(self, version):
+        return self.INSTALLER % (self.PROGRAM % (version, version))
+
+    def test_init_runs_for_0_2_0_alone(self):
+        for before in (None, "0.1.0"):
+            self.assertEqual(self.installed(before, self.latest("0.2.0")), "server of 0.2.0\n")
+            for other in ("0.1.0", "0.2.0-rc.1", "0.12.0"):
+                self.assertEqual(self.installed(before, self.latest(other)), "mine\n", other)
+
+    def test_a_failed_download_leaves_codex_alone(self):
+        for before in (None, "0.1.0"):
+            self.assertEqual(self.installed(before, "#!/bin/sh\nexit 22\n"), "mine\n")
+
+
 class Trial(unittest.TestCase):
     """The commands that touch somebody's memory, run in a made-up home."""
 
@@ -281,8 +373,12 @@ INSTALLER
         self.assertEqual(r.stdout.splitlines()[0], "Trial folder: %s" % trial)
         return r, trial
 
+    def backup(self):
+        (block,) = re.findall(r"^   ```sh\n(.*?)^   ```", NOTES[STABLE], re.M | re.S)
+        return textwrap.dedent(block)
+
     def test_the_backup_is_whole_private_and_new_each_time(self):
-        (command,) = re.findall(r"^ +(backup=.*)$", NOTES[STABLE], re.M)
+        command = self.backup()
         (self.home / "exograph").symlink_to(self.real)
         before = self.files()
         for _ in range(2):
@@ -318,6 +414,73 @@ INSTALLER
         r, trial = self.tried()
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(list(trial.iterdir()), [])
+
+    def both_copies(self):
+        """Runs the backup and the trial. Yields each run and the copy it made, or None."""
+        folders = set(self.home.iterdir())
+        r = subprocess.run(["bash", "-c", self.backup()], capture_output=True, text=True,
+                           env={**os.environ, "HOME": str(self.home)})
+        made = [d / "memory" for d in set(self.home.iterdir()) - folders]
+        yield r, made[0] if made else None
+        r, trial = self.tried()
+        yield r, trial / "memory" if (trial / "memory").exists() else None
+
+    def test_no_copy_follows_a_link_out_of_the_memory(self):
+        outside = self.home / "private"
+        outside.mkdir()
+        (outside / "marker.txt").write_text("not for a copy")
+        (self.home / "exograph").symlink_to(self.real)
+        # What may be a link is one here, so the search has to go on behind each.
+        vaults, people = self.home / "my-vaults", self.home / "people"
+        (self.real / "vaults").unlink()
+        (self.real / "notes").rename(vaults)
+        (self.real / "vaults").symlink_to(vaults)
+        (people / "alice/deep").mkdir(parents=True)
+        (vaults / "person").symlink_to(people)
+        others = {self.real: ("credentials", "index", "mirrors"), vaults: ("team", "agent")}
+        for parent, names in others.items():
+            for name in names:
+                (self.home / name).mkdir()
+                (parent / name).symlink_to(self.home / name)
+        places = [self.real / name for name in ("private", "with space", ".hidden", "exograph.toml.old")]
+        places += [vaults / name for name in ("private", "org", "exograph.toml", "mirrors")]
+        places += [people / name for name in ("bob", "person", "alice/deep/private")]
+        places += [self.home / name / "private" for names in others.values() for name in names]
+        for link in places:
+            for target in (outside, outside / "marker.txt", outside / "gone"):
+                link.symlink_to(target)
+                before = self.files()
+                for r, copy in self.both_copies():
+                    self.assertNotEqual(r.returncode, 0, link)
+                    self.assertIsNone(copy, link)
+                    self.assertIn("Nothing was copied", r.stdout)
+                    self.assertIn(link.name, r.stdout)
+                self.assertEqual(self.files(), before)
+                link.unlink()
+        for r, copy in self.both_copies():
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue((copy / "vaults/person/alice/deep").is_dir())
+
+    def test_what_may_be_a_link_is_copied_whole(self):
+        (self.real / "vaults").unlink()
+        moved, own = self.home / "moved", {}
+        (self.real / "vaults").mkdir()
+        (self.real / "vaults/note.md").write_text("my note\n")
+        for name in ("credentials", "index", "mirrors", "vaults/person", "vaults/team", "vaults/agent"):
+            folder = moved / name.replace("/", "-")
+            folder.mkdir(parents=True)
+            (folder / "kept.txt").write_text(name)
+            (self.real / name).symlink_to(folder)
+            own[name + "/kept.txt"] = name
+        (self.real / "exograph.toml").rename(moved / "dotfile.toml")
+        (self.real / "exograph.toml").symlink_to(moved / "dotfile.toml")
+        (self.home / "exograph").symlink_to(self.real)
+        for r, copy in self.both_copies():
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual({n: (copy / n).read_text() for n in own}, own)
+            self.assertTrue((copy / "exograph.toml").is_file())
+            self.assertFalse(any(p.is_symlink() for p in copy.rglob("*")))
+        self.assertEqual((moved / "dotfile.toml").read_text(), "mine")
 
     def test_it_can_start_without_a_memory(self):
         (init,) = re.findall(r"replace the `cp` line with `([^`]+)`", NOTES[RC])
@@ -359,7 +522,7 @@ class Published:
         self.old_files["SHA256SUMS"] = "".join("%s  %s\n" % (d, n) for n, d in self.public["files"].items()).encode()
         self.latest = {"tag_name": tag if stable else "v0.1.0"}
         self.latest_script = self.files["install.sh"] if stable else old
-        self.readme = patched_readme().encode() if stable else (REPO / "README.md").read_bytes()
+        self.readme = (PATCHED if stable else ORIGINAL).encode()
         self.formula = formula(*((tag, self.files) if stable else ("v0.1.0", self.old_files)))
         self.crate = {"crate": {"max_version": "0.1.0"}}
 
@@ -403,9 +566,9 @@ class PostPublish(unittest.TestCase):
         self.damaged(["the tag is at the reviewed commit"], commit={"sha": "cd" * 20})
         self.damaged(["the notes are the reviewed ones"], release={"body": NOTES[STABLE].replace("pre-alpha", "stable")})
         self.damaged(["the notes are the reviewed ones"], release={"body": None})
-        self.damaged(["the tag's README has the patch"], readme=(REPO / "README.md").read_bytes())
+        self.damaged(["the tag's README has the patch"], readme=ORIGINAL.encode())
         old = post_publish.changed(PATCH, "-")[0]
-        self.damaged(["the tag's README has the patch"], readme=(patched_readme() + old + "\n").encode())
+        self.damaged(["the tag's README has the patch"], readme=(PATCHED + old + "\n").encode())
         self.damaged(["it is the latest release"], latest={"tag_name": "v0.1.0"})
         self.damaged(["the README's command gets this installer"], latest_script=b"another")
         good = Published()
@@ -428,7 +591,7 @@ class PostPublish(unittest.TestCase):
                      readme=good.readme.decode().replace(usual, direct).encode())
         self.damaged(["the tag's README has the usual install command and no other"], tag,
                      readme=good.readme.replace(b"bigthonk/exograph/releases/latest", b"other/exograph/releases/latest"))
-        self.damaged(["the tag's README does not have the patch"], tag, readme=patched_readme().encode())
+        self.damaged(["the tag's README does not have the patch"], tag, readme=PATCHED.encode())
         for script in (good.files["install.sh"], good.latest_script + b"exit 1\n"):
             self.damaged(["the README's command still gets the installer of v0.1.0"], tag, latest_script=script)
         self.damaged(["the notes are the reviewed ones"], tag, release={"body": NOTES[STABLE]})
