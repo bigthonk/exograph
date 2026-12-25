@@ -47,6 +47,7 @@ Until unlock succeeds, events are dropped. Hiding the document cancels playback.
 The owner supplies preferences. Nothing is stored or sent, and volume (0–1)
 controls only this instance.
 
-Each 100 ms batch plays its longest cue, with at most three voices active.
+Each 100 ms batch selects its longest cue. A low layer yields its slot if
+needed. When three event cues are already playing, the batch is dropped.
 Four or more events can add one soft low tone every two seconds when `layers`
 is enabled. Quiet mode skips this layer and quarters the gain.

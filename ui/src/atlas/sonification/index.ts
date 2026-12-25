@@ -35,7 +35,8 @@ export function createGraphSound(preferences: Partial<SoundPreferences> = {}) {
   let master: GainNode | undefined;
   let unlocked = false;
   let disposed = false;
-  const voices = new Map<OscillatorNode, () => void>();
+  const voices = new Set<() => void>();
+  let stopLayer: (() => void) | undefined;
   let timer: number | undefined;
   let leading: GraphSoundKind | undefined;
   let count = 0;
@@ -46,10 +47,7 @@ export function createGraphSound(preferences: Partial<SoundPreferences> = {}) {
     timer = undefined;
     leading = undefined;
     count = 0;
-    for (const [voice, release] of voices) {
-      voice.stop();
-      release();
-    }
+    for (const cancel of voices) cancel();
   }
 
   function visibilityChanged() {
@@ -59,8 +57,9 @@ export function createGraphSound(preferences: Partial<SoundPreferences> = {}) {
   function close() {
     stop();
     unlocked = false;
-    document.removeEventListener('visibilitychange', visibilityChanged);
+    nextLayer = 0;
     if (context) {
+      document.removeEventListener('visibilitychange', visibilityChanged);
       context.onstatechange = null;
       void context.close().catch(() => undefined);
       context = undefined;
@@ -108,15 +107,15 @@ export function createGraphSound(preferences: Partial<SoundPreferences> = {}) {
   }
 
   function pluck(audio: AudioContext, output: GainNode, [from, to, duration]: Pluck, peak: number) {
-    if (voices.size >= 3) return;
-    const now = audio.currentTime;
-    const end = now + duration;
+    // Give the audio thread a little lead time to preserve the soft attack.
+    const start = audio.currentTime + 0.01;
+    const end = start + duration;
     const voice = audio.createOscillator();
     const envelope = audio.createGain();
-    voice.frequency.setValueAtTime(from, now);
-    voice.frequency.exponentialRampToValueAtTime(to, now + duration * 0.45);
-    envelope.gain.setValueAtTime(0, now);
-    envelope.gain.linearRampToValueAtTime(peak, now + 0.012);
+    voice.frequency.setValueAtTime(from, start);
+    voice.frequency.exponentialRampToValueAtTime(to, start + duration * 0.45);
+    envelope.gain.setValueAtTime(0, start);
+    envelope.gain.linearRampToValueAtTime(peak, start + 0.012);
     envelope.gain.exponentialRampToValueAtTime(0.0001, end - 0.01);
     envelope.gain.linearRampToValueAtTime(0, end);
     voice.connect(envelope);
@@ -125,12 +124,18 @@ export function createGraphSound(preferences: Partial<SoundPreferences> = {}) {
       voice.onended = null;
       voice.disconnect();
       envelope.disconnect();
-      voices.delete(voice);
+      voices.delete(cancel);
+      if (stopLayer === cancel) stopLayer = undefined;
+    };
+    const cancel = () => {
+      voice.stop();
+      release();
     };
     voice.onended = release;
-    voice.start(now);
-    voices.set(voice, release);
+    voice.start(start);
+    voices.add(cancel);
     voice.stop(end);
+    return cancel;
   }
 
   function audible() {
@@ -150,6 +155,8 @@ export function createGraphSound(preferences: Partial<SoundPreferences> = {}) {
     leading = undefined;
     count = 0;
     if (!kind || !audible() || !context || !master) return;
+    if (voices.size >= 3) stopLayer?.();
+    if (voices.size >= 3) return;
     pluck(context, master, palette[kind], 0.04);
     if (
       busy &&
@@ -158,7 +165,7 @@ export function createGraphSound(preferences: Partial<SoundPreferences> = {}) {
       context.currentTime >= nextLayer &&
       voices.size < 3
     ) {
-      pluck(context, master, [196, 196, 0.38], 0.012);
+      stopLayer = pluck(context, master, [196, 196, 0.38], 0.012);
       nextLayer = context.currentTime + 2;
     }
   }

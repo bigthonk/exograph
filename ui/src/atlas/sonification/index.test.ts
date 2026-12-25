@@ -102,7 +102,7 @@ it('gives the six cues distinct contours and fades each pluck back to silence', 
     flush();
     const voice = audio.lastVoice;
     const envelope = audio.lastGain;
-    const start = audio.currentTime;
+    const start = audio.currentTime + 0.01;
     const end = envelope.gain.linearRampToValueAtTime.mock.calls[1]?.[1] ?? 0;
     expect(end - start).toBeGreaterThan(0.1);
     expect(end - start).toBeLessThan(0.4);
@@ -132,7 +132,7 @@ it('combines 100 live events into one cue and ignores replays on either side', a
   send('resolution');
   expect(vi.getTimerCount()).toBe(1);
   flush();
-  const start = audio.currentTime;
+  const start = audio.currentTime + 0.01;
   sound.play({ kind: 'resolution', replayed: true });
   flush();
   expect(audio.createOscillator).toHaveBeenCalledOnce();
@@ -251,6 +251,7 @@ it('does not revive after unmount during resume', async () => {
 });
 
 it('releases listeners, nodes and timers over repeated mounts', async () => {
+  const add = vi.spyOn(document, 'addEventListener');
   const remove = vi.spyOn(document, 'removeEventListener');
   for (let i = 0; i < 4; i++) {
     audio = new FakeAudio();
@@ -270,7 +271,9 @@ it('releases listeners, nodes and timers over repeated mounts', async () => {
     expect(vi.getTimerCount()).toBe(0);
   }
   expect(open).toHaveBeenCalledTimes(4);
-  expect(remove).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+  const added = add.mock.calls.filter(([name]) => name === 'visibilitychange');
+  expect(added).toHaveLength(4);
+  expect(remove.mock.calls.filter(([name]) => name === 'visibilitychange')).toEqual(added);
 });
 
 it('stops pending and active cues without locking future playback', async () => {
@@ -299,4 +302,38 @@ it('drops interrupted playback and does not resume audio on incoming events', as
   flush();
   expect(audio.resume).not.toHaveBeenCalled();
   expect(audio.createOscillator).toHaveBeenCalledOnce();
+});
+
+it('makes a busy layer yield its slot to a resolution', async () => {
+  sound.configure({ layers: true });
+  await sound.unlock(click);
+  send('note', 4);
+  flush();
+  const layer = audio.lastVoice;
+  send();
+  flush();
+  send('resolution');
+  flush();
+  expect(layer.disconnect).toHaveBeenCalledOnce();
+  expect(audio.lastVoice.frequency.setValueAtTime).toHaveBeenCalledWith(
+    587,
+    audio.currentTime + 0.01,
+  );
+});
+
+it('uses the replacement audio clock after a failed resume', async () => {
+  sound.configure({ layers: true });
+  await sound.unlock(click);
+  audio.currentTime = 600;
+  send('note', 4);
+  flush();
+  expect(audio.createOscillator).toHaveBeenCalledTimes(2);
+  audio.state = 'suspended';
+  audio.resume.mockRejectedValueOnce(new Error('device lost'));
+  expect(await sound.unlock(click)).toBe(false);
+  audio = new FakeAudio();
+  await sound.unlock(click);
+  send('note', 4);
+  flush();
+  expect(audio.createOscillator).toHaveBeenCalledTimes(2);
 });
