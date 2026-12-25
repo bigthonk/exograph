@@ -20,6 +20,14 @@ function Findings({ report }: { report: ImpactReport }) {
   const kind = filter === 'citation' || filter === 'read' || filter === 'action' ? filter : '';
   const state = useLocation().state as { shown?: number } | null;
   const limit = state?.shown ?? PAGE;
+  const list = useRef<HTMLOListElement>(null);
+  const nextRow = useRef<number | null>(null);
+  useEffect(() => {
+    if (nextRow.current === null) return;
+    const row = list.current?.children[nextRow.current];
+    nextRow.current = null;
+    if (row instanceof HTMLElement) row.focus();
+  }, [limit]);
   const { transfers, gaps } = report;
   const items = transfers.filter((t) => !kind || t.kind === kind);
   const citations = transfers.filter((t) => t.kind === 'citation').length;
@@ -79,7 +87,7 @@ function Findings({ report }: { report: ImpactReport }) {
         </details>
         {items.length ? (
           <>
-            <ol aria-label="Knowledge transfers" className="space-y-3">
+            <ol ref={list} aria-label="Knowledge transfers" className="space-y-3">
               {items.slice(0, limit).map((t) => (
                 <TransferRow key={t.id} transfer={t} report={report} />
               ))}
@@ -87,6 +95,7 @@ function Findings({ report }: { report: ImpactReport }) {
             {items.length > limit && (
               <Button
                 onClick={() => {
+                  nextRow.current = limit;
                   setParams(params, { replace: true, state: { shown: limit + PAGE } });
                 }}
               >

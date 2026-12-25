@@ -94,7 +94,10 @@ export function TransferRow({ transfer, report }: { transfer: Transfer; report: 
   const flight = handoff(transfer, report);
   const read = transfer.support.find((s) => s.kind === 'read');
   return (
-    <li className="space-y-3 rounded-lg border border-line bg-surface p-4 wrap-anywhere">
+    <li
+      tabIndex={-1}
+      className="space-y-3 rounded-lg border border-line bg-surface p-4 wrap-anywhere"
+    >
       <h3 className="text-md font-medium">
         {transfer.kind === 'read'
           ? `${identityName(transfer.receiver.actor)} was sent a line by ${identityName(transfer.source.author.actor)}. A read alone cannot prove later use.${transfer.repeats ? ' Repeated reads counted once.' : ''}`

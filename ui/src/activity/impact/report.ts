@@ -7,6 +7,7 @@ import {
   AccessChanged,
   classifyTransfers,
   loadTransferInput,
+  type GapReason,
   type TransferInput,
 } from '../transfers';
 import { callsFrom, measureValue, type PlaceRef, type ValueInput } from '../value';
@@ -43,7 +44,7 @@ export async function loadImpact(api: ApiClient, viewer: Session, signal: AbortS
   );
   const reads = [...(input.reads ?? [])];
   const seen = new Set(reads.flatMap(({ loc }) => ('note' in loc ? [placeKey(loc)] : [])));
-  const missing = new Set(input.missing);
+  const missing = new Set<GapReason>();
   let left = EXTRA_READS;
   for (const { from } of input.links ?? []) {
     if (!('note' in from) || from.cut || !input.readable.includes(from.vault)) continue;
@@ -90,7 +91,13 @@ export async function loadImpact(api: ApiClient, viewer: Session, signal: AbortS
   }
   if (left < EXTRA_READS) await session();
   check();
-  return reportOf({ ...input, missing: [...missing] }, reads, viewer, until);
+  const report = reportOf(input, reads, viewer, until);
+  // The supplement can limit previews and metrics, never the detector's totals.
+  for (const reason of missing) {
+    if (!report.gaps.some((gap) => gap.reason === reason))
+      report.gaps.push({ reason, count: 0, examples: [] });
+  }
+  return report;
 }
 
 export interface RecordDetails {
@@ -157,6 +164,18 @@ function reportOf(input: TransferInput, reads: ReadResult[], viewer: Session, un
   // A dated stamp alone isn't an exact event time for the counters.
   const partial = { state: 'read', gaps: ['more'], at: until } as const;
   const cross = transfers.filter((t) => t.time.basis !== 'stamp');
+  const uncertain = (...reasons: GapReason[]) => gaps.some((gap) => reasons.includes(gap.reason));
+  const either = uncertain(
+    'call-limit',
+    'answer-missing',
+    'line-unknown',
+    'time-unclear',
+    'author-unverified',
+    'writes-partial',
+  );
+  const readsUnknown =
+    !events?.length || either || uncertain('trace-missing', 'trace-partial', 'read-lines-unknown');
+  const writesUnknown = either || uncertain('links-partial', 'pointer-unresolved');
   const values: ValueInput = {
     window,
     readable,
@@ -177,7 +196,7 @@ function reportOf(input: TransferInput, reads: ReadResult[], viewer: Session, un
     baseline: unread,
     relations: unread,
     crossAgent:
-      !cross.length && (!events?.length || missing.includes('writes-partial'))
+      !cross.length && (readsUnknown || writesUnknown || transfers.length > 0)
         ? unread
         : {
             state: 'read',
@@ -201,12 +220,8 @@ function reportOf(input: TransferInput, reads: ReadResult[], viewer: Session, un
     links,
     metrics: measureValue(values),
     hasStamps: cross.length !== transfers.length,
-    readsUnknown:
-      !events?.length || missing.includes('call-limit') || missing.includes('answer-missing'),
-    writesUnknown:
-      missing.includes('writes-partial') ||
-      missing.includes('links-partial') ||
-      missing.includes('call-limit'),
+    readsUnknown,
+    writesUnknown,
   };
 }
 

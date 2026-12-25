@@ -56,6 +56,7 @@ function show(
   path = '/activity?prov=stated',
   viewer = session,
   failure?: (tool: string, args: unknown) => Error | undefined,
+  older?: string,
 ) {
   const api = fakeApi((route, args) => {
     const error = failure?.(route, args);
@@ -64,7 +65,7 @@ function show(
       case 'activity':
         return { writes: data.writes, more: false };
       case 'trace':
-        return { events: data.calls };
+        return { events: data.calls, older };
       case 'links':
         return {
           more: false,
@@ -338,4 +339,50 @@ it('picks up a refresh that arrives while waiting for the session', async () => 
     expect(api.calls.filter((c) => c.tool === 'trace')).toHaveLength(4);
   });
   expect(await screen.findByRole('list', { name: 'Knowledge transfers' })).toBeVisible();
+});
+
+it.each([
+  ['older calls', { ...read, by: FIRST_AGENT.actor }, 'previous', /Not all recorded calls/],
+  [
+    'a short unnamed read',
+    { by: read.by, t: read.t, lines: 1 },
+    undefined,
+    /does not tell which it sent/,
+  ],
+] as const)('leaves reads unknown for %s', async (_, call, older, reason) => {
+  const { user } = show(story([source], [call]), reuse, session, undefined, older);
+  expect(await screen.findByText(/Citations 0/)).toHaveTextContent('Recorded reads unknown');
+  expect(screen.getByRole('article', { name: 'Used by another agent' })).toHaveTextContent(
+    'Unavailable',
+  );
+  await user.click(screen.getByText('What the records can show'));
+  expect(screen.getByText(reason)).toBeVisible();
+});
+
+it('leaves uses unknown when the pointer has no matching relation yet', async () => {
+  const data = story([source, { ...receiver, points: [] }], [read]);
+  show(data, reuse);
+  expect(await screen.findByText(/Citations unknown/)).toHaveTextContent(
+    'Linked actions unknown · Recorded reads 1',
+  );
+  expect(screen.queryByRole('link', { name: 'Destination in Atlas' })).toBeNull();
+});
+
+it('moves focus to the first newly shown row and restores the length on Back', async () => {
+  const sources = Array.from({ length: 11 }, (_, i) => ({
+    ...source,
+    text: 'Task ' + String(i),
+    id: String(i).padStart(12, 'a'),
+  }));
+  const { user } = show(story(sources, [{ ...read, names: sources.map((s) => s.id) }]), reuse);
+  (await screen.findByRole('button', { name: 'Show more transfers' })).focus();
+  await user.keyboard('{Enter}');
+  const list = screen.getByRole('list', { name: 'Knowledge transfers' });
+  const last = within(list).getAllByRole('listitem')[10];
+  expect(last).toHaveFocus();
+  await user.tab();
+  await user.keyboard('{Enter}');
+  await user.click(screen.getByRole('button', { name: /Back from \/inspect/ }));
+  const restored = await screen.findByRole('list', { name: 'Knowledge transfers' });
+  expect(within(restored).getAllByRole('listitem')).toHaveLength(11);
 });
