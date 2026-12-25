@@ -284,6 +284,16 @@ describe('the optional parts of the briefing', () => {
     await user.click(button('Back to the recap'));
     folder(false);
     expect(await within(part()).findByText(WORDS.sailing)).toBeVisible();
+    // Nothing is left out any more, so a week that is over is covered whole again.
+    await user.click(button('Earlier week'));
+    expect(part()).not.toHaveTextContent('Partial coverage');
+    folder(true);
+    await settle();
+    expect(part()).toHaveTextContent('Partial coverage');
+    folder(false);
+    await settle();
+    expect(part()).not.toHaveTextContent('Partial coverage');
+    await user.click(button('Later week'));
     act(() => {
       updateChoices(ALICE, VAULT, (choices) =>
         excludeTopic(choices, { key: termOf('sailing'), label: 'sailing' }),

@@ -10,7 +10,7 @@ import { folderTopics } from '../../activity/milestones';
 import { plainText } from '../../compose/plain';
 import { standing, textParts } from '../../provenance';
 import type { RecapReviewProps, SourceLine } from '../../recap/review';
-import { placesOf, withoutLeftOut, type LeftOut } from '../discover/leave-out';
+import { needsPlaces, placesOf, withoutLeftOut, type LeftOut } from '../discover/leave-out';
 import type { Gap, Loaded, LoadedNote } from '../load';
 import { excludesTarget, excludesText } from '../rediscovery/exclusions';
 import { noteName } from '../scope';
@@ -195,20 +195,20 @@ function claimsOf(loaded: Loaded, today: string): { claims: Claims; placed: bool
 
 /** What a line cites, points to or links to, each by the notes it can mean. */
 function citesOf({ line, raw }: Entry, places: LeftOut['places']): SourceLine['cites'] {
-  const links = [...(raw ?? '').matchAll(/\[\[([^\]#|]+)/g)].map(([, target = '']) => ({
-    target,
-    resolved: true,
-  }));
-  return [...line.sources, ...line.pointers, ...links].flatMap(
-    ({ target, resolved }): SourceLine['cites'] => {
-      // Not a note of the vault: it is given as it is written.
-      if (!resolved || target.includes('://')) return [{ note: target, title: target }];
-      const meant = places ? placesOf(places, target) : [];
-      return meant.length > 0
-        ? meant.map(([note, title]) => ({ note, title }))
-        : [{ note: undefined, title: undefined }];
-    },
+  // The server says of its own sources and pointers whether they lead to a note.
+  const known = [...line.sources, ...line.pointers];
+  const told = new Set(known.map(({ target }) => target));
+  const links = [...(raw ?? '').matchAll(/\[\[([^\]#|]+)/g)].flatMap(([, target = '']) =>
+    told.has(target) ? [] : [{ target, resolved: true }],
   );
+  return [...known, ...links].flatMap(({ target, resolved }): SourceLine['cites'] => {
+    // Not a note of the vault: it is given as it is written.
+    if (!resolved || target.includes('://')) return [{ note: target, title: target }];
+    const meant = places ? placesOf(places, target) : [];
+    return meant.length > 0
+      ? meant.map(([note, title]) => ({ note, title }))
+      : [{ note: undefined, title: undefined }];
+  });
 }
 
 /** The lines the review may quote: `kept` is the reading without what the person left out. */
@@ -245,7 +245,7 @@ export function reviewInput(loaded: Loaded, { leftOut, today, fresh }: ReviewOpt
   const { claims, placed } = claimsOf(loaded, today);
   // The review also leaves out what only links to something left out.
   const linked =
-    places !== undefined &&
+    needsPlaces(leftOut) &&
     [...entriesOf(kept).values()].some((entry) =>
       citesOf(entry, places).some(
         ({ note, title }) =>
@@ -277,7 +277,7 @@ export function reviewInput(loaded: Loaded, { leftOut, today, fresh }: ReviewOpt
         scope: loaded.scope,
         notes: { records: [...kept.notes, ...cited], complete: whole },
       },
-      topics: folderTopics(kept.notes),
+      topics: folderTopics(kept.notes.filter(({ lines }) => lines.length > 0)),
       now: new Date(`${today}T12:00:00Z`),
     },
   };

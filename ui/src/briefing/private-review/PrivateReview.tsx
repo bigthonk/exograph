@@ -70,7 +70,9 @@ function Review({ session, loaded, error }: PrivateReviewProps & { loaded: Loade
     [exclusions, excluded],
   );
   const needed = needsPlaces(leftOut);
-  const places = usePlaces(api, loaded, today, needed);
+  const listed = usePlaces(api, loaded, today, needed);
+  // It still has the list after the last exclusion is taken back. Nothing turns on it then.
+  const places = needed ? listed : undefined;
   // The titles come after each reading. Until they do, the one before stays, held to what is
   // left out by now: the period, an open preview and "Hide sources" outlast a new reading.
   const [held, setHeld] = useState<Reading>();

@@ -345,6 +345,31 @@ describe('what the person left out', () => {
     expect(only('As in [[B]]')).toBe(true);
   });
 
+  it('asks nothing of a link while nothing is left out', () => {
+    const loaded = project([note('a.md', 'A', { a: { text: 'See [[Nowhere]]' } })]);
+    expect(input(loaded, { places }).coverage.complete).toBe(true);
+    expect(input(loaded, { left: { folders: ['pay'] }, places }).coverage.complete).toBe(false);
+  });
+
+  it('takes the server’s word for a pointer that leads to no note', () => {
+    const gone = { type: 'relates_to', target: 'Gone', line_id: 'x', resolved: false };
+    const loaded = project([
+      note('a.md', 'A', { a: { text: 'As in [[Gone#^x]]', points: [gone as never] } }),
+    ]);
+    const of = input(loaded, { left: { folders: ['pay'] }, places });
+    const [loc] = of.evidence[0]?.sources ?? [];
+    if (!loc) throw new Error('no line');
+    expect(of.readSource(loc)?.cites).toEqual([{ note: 'Gone', title: 'Gone' }]);
+    expect(of.coverage.complete).toBe(true);
+  });
+
+  it('names no folder of which every line was left out', () => {
+    const topics = (left: Exclusions) =>
+      input(loaded, { left, places }).milestones?.topics?.map(({ label }) => label);
+    expect(topics({})).toContain('pay');
+    expect(topics({ notes: ['pay/raise.md'] })).not.toContain('pay');
+  });
+
   it('leaves out an excluded topic', () => {
     expect(shown(input(loaded, { topics: ['ramp'] }))).not.toContain('Paint the ramp');
     expect(shown(input(loaded, { topics: ['ramp'] }))).toContain('Buy lamps');
