@@ -1,7 +1,7 @@
 // The recap as a person uses it: a first visit, a quiet night, a night of two agents, a
 // reload, less motion, and access that is taken away (issue 695; eval/briefing, briefing-5).
 
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -16,11 +16,14 @@ import { SEEN_KEY, readSeen, resetSeen, viewerOf } from './seen';
 import {
   ALICE,
   EVENING,
+  FRIDAY,
   HARBOR,
   LEDGER,
   MORNING,
   PRIVATE,
   SCOUT,
+  THURSDAY,
+  corrected,
   eveningMemory,
   overnight,
   written,
@@ -280,6 +283,162 @@ describe('while you were away', () => {
     const all = screen.getAllByRole('article');
     expect(all).toHaveLength(63);
     expect(all[55]?.closest('li')).toHaveFocus();
+  });
+});
+
+describe('a line that a later one replaced', () => {
+  /** The row of a line, by its own words. */
+  const row = async (words: string) => {
+    const source = await screen.findByRole('link', { name: `Inspect source: ${words}` });
+    const item = source.closest('li');
+    if (!item) throw new Error(`no row for ${words}`);
+    return item;
+  };
+  const mark = (item: Element) => item.querySelector('[data-mark="superseded"]');
+
+  it.each([0, 4, 12, 40])(
+    'is marked, with its correction beside it, when that comes after %i other writes',
+    async (later) => {
+      const memory = eveningMemory();
+      corrected(memory, later);
+      visit(memory);
+      const old = await row(THURSDAY);
+      expect(mark(old)).toHaveTextContent(/^superseded$/);
+      expect(screen.getAllByRole('article')[0]).toContainElement(old);
+      expect(within(old).getByText(THURSDAY).parentElement).toHaveClass('line-through');
+      expect(old).toHaveTextContent('Replaced by');
+      expect(within(old).getByText(FRIDAY)).toBeVisible();
+      expect(
+        within(old).getByRole('link', { name: `Open replacement: ${FRIDAY}` }),
+      ).toHaveAttribute('href', '/inspect?vault=team%2Fharbor&note=kestrel.md&line=new-0');
+      // Nothing else is marked: not the correction, and no line that still holds.
+      expect(document.querySelectorAll('[data-mark="superseded"]')).toHaveLength(1);
+      expect(text()).not.toContain('Not checked');
+      expect(counts()[1]).toBe(String(later + 2));
+    },
+  );
+
+  it('names a correction that a person wrote, which no agent write shows', async () => {
+    const memory = eveningMemory();
+    memory.writes.push(written('old', '2026-12-25T01:00:00Z', SCOUT, 'tides.md', [THURSDAY]));
+    memory.byHand.push(written('hand', '2026-12-25T03:00:00Z', SCOUT, 'berths.md', [FRIDAY]));
+    memory.replacedBy['old-0'] = ['hand-0'];
+    visit(memory);
+    const old = await row(THURSDAY);
+    expect(mark(old)).toBeVisible();
+    // It is in another note, so the note is named.
+    expect(old).toHaveTextContent('Replaced in Berth plan by');
+    expect(old).toHaveTextContent(FRIDAY);
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+  });
+
+  it('marks a write that arrived late as well', async () => {
+    const memory = eveningMemory();
+    const { unmount } = visit(memory, EVENING);
+    await userEvent.click(await find('Mark as seen'));
+    unmount();
+    memory.writes.push(
+      written('old', '2026-12-24T20:59:00Z', SCOUT, 'tides.md', [THURSDAY]),
+      written('new', '2026-12-25T03:00:00Z', SCOUT, 'tides.md', [FRIDAY]),
+    );
+    memory.replacedBy['old-0'] = ['new-0'];
+    visit(memory);
+    const old = await row(THURSDAY);
+    expect(await screen.findByRole('region', { name: /^Arrived late/ })).toContainElement(old);
+    expect(mark(old)).toBeVisible();
+    expect(old).toHaveTextContent(FRIDAY);
+  });
+
+  it('still holds until the day its replacement starts, and is marked from midnight on', async () => {
+    const memory = eveningMemory();
+    corrected(memory, 0);
+    memory.records['old-0'] = { valid: { from: '2026-12-25', to: '2026-12-26' } };
+    memory.records['new-0'] = { valid: { from: '2026-12-26' } };
+    visit(memory);
+    const old = await row(THURSDAY);
+    expect(mark(old)).toBeNull();
+    expect(old).toHaveTextContent('Still holds. Will be replaced from 2026-12-26 by');
+    expect(old).toHaveTextContent(FRIDAY);
+    vi.setSystemTime(MORNING + 86_400_000);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(mark(await row(THURSDAY))).toBeVisible();
+    expect(await row(THURSDAY)).not.toHaveTextContent('Still holds');
+  });
+
+  it('counts replacements that disagree and names each of the first three', async () => {
+    const memory = eveningMemory();
+    corrected(memory, 0);
+    const days = ['Monday', 'Tuesday', 'Wednesday', 'Sunday'];
+    memory.writes.push(written('more', '2026-12-25T04:00:00Z', LEDGER, 'kestrel.md', days));
+    memory.replacedBy['old-0'] = days.map((_, i) => `more-${String(i)}`);
+    visit(memory);
+    const old = await row(THURSDAY);
+    expect(mark(old)).toHaveTextContent('superseded ×4');
+    expect(within(old).getAllByRole('link', { name: /^Open replacement: / })).toHaveLength(3);
+    expect(old).toHaveTextContent('And 1 more line: see the source.');
+  });
+
+  it('is marked, with a way to its replacement, when that could not be read', async () => {
+    const memory = eveningMemory();
+    memory.writes.push(written('old', '2026-12-25T01:00:00Z', SCOUT, 'tides.md', [THURSDAY]));
+    memory.byHand.push(written('hand', '2026-12-25T03:00:00Z', SCOUT, 'berths.md', [FRIDAY]));
+    memory.replacedBy['old-0'] = ['hand-0'];
+    memory.override = (route, { note }) =>
+      route === 'read' && note === 'berths.md' ? new ApiError(503, 'network', 'busy') : undefined;
+    visit(memory);
+    const old = await row(THURSDAY);
+    expect(mark(old)).toBeVisible();
+    expect(old).toHaveTextContent('Replaced in Berth plan by a line that was not read');
+    expect(within(old).getByRole('link', { name: 'Open replacement' })).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fharbor&note=berths.md&line=hand-0',
+    );
+  });
+
+  it('says of a line it could not check that it did not, and why', async () => {
+    const memory = eveningMemory();
+    corrected(memory, 0);
+    let down = true;
+    memory.override = (route) =>
+      down && route === 'read' ? new ApiError(503, 'network', 'busy') : undefined;
+    visit(memory);
+    const old = await row(THURSDAY);
+    expect(old).toHaveTextContent('Not checked for a replacement');
+    expect(mark(old)).toBeNull();
+    expect(screen.getByText(/^Replaced lines: the server did not say of every line/)).toBeVisible();
+    // The counts are whole, so the recap can be marked as seen all the same.
+    expect(button('Mark as seen')).toBeVisible();
+    down = false;
+    await userEvent.click(button('Read the recap again'));
+    await screen.findByText('Replaced by');
+    expect(text()).not.toMatch(/Not checked|Replaced lines:/);
+  });
+
+  it('checks more notes when asked, once the limit on reads left some out', async () => {
+    const memory = eveningMemory();
+    for (let i = 0; i < 70; i += 1) {
+      const note = `n${String(i).padStart(2, '0')}.md`;
+      const id = `n${String(i)}`;
+      Object.assign(memory.vaults[HARBOR]?.notes ?? {}, { [note]: `Note ${String(i)}` });
+      memory.writes.push(
+        written(id, '2026-12-25T01:00:00Z', SCOUT, note, [`Old ${id}`, `New ${id}`]),
+      );
+      memory.replacedBy[`${id}-0`] = [`${id}-1`];
+    }
+    visit(memory);
+    expect(await screen.findByText(/^Replaced lines: one reading does not take/)).toBeVisible();
+    // What is in sight first was read first.
+    expect(text()).not.toContain('Not checked');
+    expect(document.querySelectorAll('[data-mark="superseded"]')).toHaveLength(5);
+    await userEvent.click(button('Read further'));
+    await waitFor(() => {
+      expect(text()).not.toContain('Replaced lines:');
+    });
+    await userEvent.click(button('Show 50 more: Agent writes'));
+    await userEvent.click(button('Show 15 more: Agent writes'));
+    expect(document.querySelectorAll('[data-mark="superseded"]')).toHaveLength(70);
   });
 });
 
@@ -560,6 +719,18 @@ describe('access that is taken away', () => {
     expect(await screen.findByRole('alert')).toBeVisible();
     await userEvent.click(button('Skip the replay'));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows nothing of a vault taken away while the notes were read for replacements', async () => {
+    const memory = await withPrivate();
+    memory.replacedBy['p-0'] = ['w1-0'];
+    memory.override = (route) => {
+      if (route === 'read') memory.viewer = { ...ALICE, vaults: { read: [HARBOR], write: [] } };
+      return undefined;
+    };
+    visit(memory);
+    expect(await screen.findByText(/vaults you can read have changed since then/)).toBeVisible();
+    expect(text()).not.toMatch(/private thought|diary/i);
   });
 
   it('starts again for the access of now when it changes during a reading', async () => {

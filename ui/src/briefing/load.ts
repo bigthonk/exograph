@@ -275,7 +275,10 @@ async function readQueue(
 }
 
 /** Runs `tasks` in order, at most `limit` at once, and gives their results in order. */
-async function inTurn<T>(tasks: ReadonlyArray<() => Promise<T>>, limit: number): Promise<T[]> {
+export async function inTurn<T>(
+  tasks: ReadonlyArray<() => Promise<T>>,
+  limit: number,
+): Promise<T[]> {
   const results: T[] = [];
   let at = 0;
   const worker = async () => {

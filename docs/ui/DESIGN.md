@@ -1655,6 +1655,9 @@ though made before it, is listed as late and not counted.
   reduced it opens on the outcome and goes from burst to burst when asked.
 - Each line, new note and new connection has "Inspect source", which opens the
   Inspector on it.
+- A line that a later one replaced is marked "superseded", and the words of the line that
+  holds instead stand under it with a link, whoever wrote that and however far down it
+  comes. A line whose replacement could not be looked for says so.
 - "Mark as seen" alone moves the start of the next recap. Opening the page,
   watching, leaving in the middle and a reload do not. An incomplete reading
   cannot be marked as seen.

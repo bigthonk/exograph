@@ -1,12 +1,17 @@
 // While you were away: what the viewer's memory gained since the last recap they marked as
 // seen, how much of it was read, and the way to each line's source. The replay is the
 // player's (../player). Only "Mark as seen" moves the start of the next recap.
+//
+// A line that a later one replaced says so, with the words of the line that holds instead:
+// the replacement may be many writes further down, or a person's, and then not listed at all.
 
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
 
 import { ApiError } from '../../api/client';
 import type { GraphEdge } from '../../api/generated';
+import { decisionText } from '../../atlas/decisionText';
+import { useLocalDay } from '../../briefing/rediscovery/day';
 import { noteName } from '../../briefing/scope';
 import { Button } from '../../components/Button';
 import { ErrorState, LoadingState } from '../../components/states';
@@ -16,15 +21,19 @@ import {
   LINK,
   LineText,
   ProvenanceChip,
+  SupersededMark,
+  currentDay,
   inspectHref,
+  inspectLineHref,
   parseLine,
 } from '../../provenance';
 import { useTheme } from '../../theme/theme-context';
 import { RecapPlayer } from '../player';
 import type { RecapChange, RecapWindow, WriteChange } from '../window';
-import type { Reading } from './read';
+import { isCut, type Reading } from './read';
+import type { Fate, Successor } from './replaced';
 import { forgetSeen, markSeen, useSeen, viewerOf } from './seen';
-import { isCut, type Morning } from './useMorning';
+import type { Morning } from './useMorning';
 
 /** The words around the dates are English, and so are these. */
 const TIME = {
@@ -56,13 +65,26 @@ const GAPS: Record<
   incomplete: { words: 'the server’s answers do not add up to a whole listing', help: null },
 };
 
-function gapsOf({ coverage }: RecapWindow) {
-  return (
+/** Why some lines say that nothing was checked about their replacement. */
+const UNCHECKED: Record<'budget' | 'unavailable', (typeof GAPS)['budget']> = {
+  budget: {
+    words: 'one reading does not take as many notes as it needs to tell which lines were replaced',
+    help: 'further',
+  },
+  unavailable: {
+    words: 'the server did not say of every line whether a later one replaced it',
+    help: 'again',
+  },
+};
+
+function gapsOf({ window: { coverage }, replaced: { gap } }: Reading) {
+  const gaps = (
     [
       ['Agent writes', coverage.activity],
       ['Notes and connections', coverage.graph],
     ] as const
   ).flatMap(([part, state]) => (state === 'complete' ? [] : [{ part, ...GAPS[state] }]));
+  return gap ? [...gaps, { part: 'Replaced lines', ...UNCHECKED[gap] }] : gaps;
 }
 
 /** One sentence that says what the night brought, and never "nothing" when it is unsure. */
@@ -172,7 +194,59 @@ function Source({
   );
 }
 
-function Write({ write, reading }: { write: WriteChange; reading: Reading }) {
+/** Replacements named under one line. A line has more only where writers disagree. */
+const NAMED = 3;
+
+/** What holds instead of a line, or will: the words of the replacement, and the way to it. */
+function Replacement({
+  fate,
+  note,
+  titleOf,
+}: {
+  fate: Extract<Fate, { by: Successor[] }>;
+  /** The note of the line replaced. */
+  note: string;
+  titleOf: Reading['titleOf'];
+}) {
+  const rest = fate.by.length - NAMED;
+  return (
+    <span className="flex min-w-0 basis-full flex-col gap-1 border-s-2 border-line ps-3 text-sm text-fg-muted">
+      {fate.by.slice(0, NAMED).map(({ loc, record }) => {
+        const words = record ? decisionText(record) : null;
+        const where = loc.note === note ? '' : ` in ${titleOf(loc) ?? noteName(loc.note)}`;
+        return (
+          <span
+            key={JSON.stringify([loc.note, loc.line_id])}
+            className="flex min-w-0 flex-wrap items-center gap-2"
+          >
+            <span>
+              {fate.state === 'replaced'
+                ? `Replaced${where} by`
+                : `Still holds. Will be replaced${where}${fate.from ? ` from ${fate.from}` : ''} by`}
+              {words === null ? ' a line that was not read' : ''}
+            </span>
+            {record ? <ProvenanceChip provenance={record.line.provenance} /> : null}
+            <Link
+              className={LINK}
+              to={inspectLineHref(loc)}
+              aria-label={`Open replacement${words === null ? '' : `: ${words}`}`}
+            >
+              Open replacement
+            </Link>
+            {words === null ? null : (
+              <span className="min-w-0 basis-full">
+                <LineText text={words} />
+              </span>
+            )}
+          </span>
+        );
+      })}
+      {rest > 0 ? <span>And {plural(rest, 'more line')}: see the source.</span> : null}
+    </span>
+  );
+}
+
+function Write({ write, reading, day }: { write: WriteChange; reading: Reading; day: string }) {
   const row = reading.rowOf(write);
   const title = reading.titleOf(write) ?? noteName(write.note);
   return (
@@ -194,14 +268,24 @@ function Write({ write, reading }: { write: WriteChange; reading: Reading }) {
         <ul className="mt-2 flex flex-col gap-2">
           {row.lines.map((line) => {
             const words = parseLine(line.text).body || line.text;
+            const fate = reading.replaced.of(write.vault, write.note, line.line_id, day);
             return (
               <li key={line.line_id} className="flex min-w-0 flex-wrap items-center gap-2">
                 <CategoryTag category={line.category} />
                 <ProvenanceChip provenance={line.provenance} />
+                {fate.state === 'replaced' ? (
+                  <SupersededMark {...(fate.count === undefined ? {} : { count: fate.count })} />
+                ) : null}
+                {fate.state === 'unchecked' ? (
+                  <span className="text-sm text-fg-muted">Not checked for a replacement</span>
+                ) : null}
                 <Source of={words} vault={write.vault} note={write.note} line={line.line_id} />
                 <span className="min-w-0 basis-full">
-                  <LineText text={words} />
+                  <LineText text={words} struck={fate.state === 'replaced'} />
                 </span>
+                {'by' in fate ? (
+                  <Replacement fate={fate} note={write.note} titleOf={reading.titleOf} />
+                ) : null}
               </li>
             );
           })}
@@ -223,12 +307,15 @@ const LINK_WORDS: Record<GraphEdge['kind'], string> = {
 };
 
 function Changes({ reading }: { reading: Reading }) {
-  const { window, titleOf } = reading;
+  const { window, titleOf, replaced } = reading;
+  // A replacement counts from the day it starts, also when that comes while the page is open.
+  useLocalDay();
+  const day = currentDay(replaced.written);
   const of = <K extends RecapChange['kind']>(kind: K) =>
     window.changes.filter(
       (change): change is Extract<RecapChange, { kind: K }> => change.kind === kind,
     );
-  const write = (change: WriteChange) => <Write write={change} reading={reading} />;
+  const write = (change: WriteChange) => <Write write={change} reading={reading} day={day} />;
   return (
     <>
       <Rows title="Agent writes" items={of('write')} keyOf={(change) => change.id}>
@@ -326,7 +413,7 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
   const watch = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const said = useRef<HTMLParagraphElement>(null);
-  const gaps = gapsOf(window);
+  const gaps = gapsOf(reading);
   const says = verdict(window);
   const first = coverage.baseline === 'first-visit';
   return (

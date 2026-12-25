@@ -24,6 +24,7 @@ and the card are apart so that the page can move between its states without a ne
 | File               | What it holds                                                                                                                                                              |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `read.ts`          | One reading: [`../window`](../window/README.md) for what changed, and the titles, lines and places from the same answers, as [`../player`](../player/README.md) takes them |
+| `replaced.ts`      | What became of the lines the recap shows: whether a later line replaced one, and which holds instead                                                                       |
 | `seen.ts`          | The last recap marked as seen, in `localStorage`                                                                                                                           |
 | `useMorning.ts`    | The viewer's access as it is now, and the reading that goes with it                                                                                                        |
 | `MorningRecap.tsx` | The card                                                                                                                                                                   |
@@ -34,6 +35,16 @@ and the card are apart so that the page can move between its states without a ne
   notes. Citations and code anchors are drawn only where they are new.
 - **Order.** A line plays at its write. A new note or connection has no recorded time or
   author, and is given none: it plays with the first agent write to its note, or last.
+- **Replaced lines.** Activity does not say that a line was replaced, and lists no line a
+  person wrote. So the notes of the writes are read (`read`, at `detailed`) for their
+  `superseded_by`, except a note whose listing counts no replaced line. A replaced line is
+  marked "superseded" and struck out, and the words of the line that holds instead stand
+  under it, with a link: the correction may be many writes further down, or in none. A line
+  corrected twice leads to the last correction. A replacement that starts on a later day is
+  named with that day, and the line is not marked until then.
+- **What was not checked says so.** A recap makes at most 60 of these reads, in the order of
+  the page, and "Read further" allows more. A line whose record could not be read says "Not
+  checked for a replacement", and the card says why.
 - **Late writes**, indexed after the last recap though made before it, are listed apart.
   They are not in the counts or the replay.
 
