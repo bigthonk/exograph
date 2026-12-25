@@ -54,7 +54,7 @@ function MapView({
   return (
     <>
       <PresenceOverlay rows={rows} project={project} />
-      <PresenceList rows={rows} onFollow={follow} />
+      <PresenceList status={status} rows={rows} onFollow={follow} />
     </>
   );
 }
@@ -177,22 +177,77 @@ it('drops the previous viewer immediately and never resurrects a revoked session
   expect(screen.queryByRole('button')).toBeNull();
 });
 
-it.each(['lost', 'denied', 'connecting', 'idle'] as const)(
-  'clears on %s and waits for fresh activity',
-  (status) => {
-    const view = render(<MapView />);
-    send(write(1));
-    view.rerender(<MapView status={status} />);
-    send(write(2));
-    expect(markers()).toHaveLength(0);
-    view.rerender(<MapView />);
-    expect(screen.queryByRole('listitem')).toBeNull();
-    send(write(3));
-    expect(screen.getByRole('listitem')).toHaveTextContent('1 call');
-    view.unmount();
-    expect(vi.getTimerCount()).toBe(0);
-  },
-);
+it.each([
+  ['lost', 'Live connection lost.'],
+  ['denied', 'Live activity unavailable.'],
+  ['connecting', 'Connecting to live activity…'],
+  ['idle', 'Live activity is off.'],
+] as const)('clears on %s and waits for fresh activity', (status, message) => {
+  const view = render(<MapView />);
+  send(write(1));
+  screen.getByRole('button').focus();
+  view.rerender(<MapView status={status} />);
+  send(write(2));
+  expect(screen.getByText(message)).toBeVisible();
+  expect(screen.getByRole('region')).toHaveFocus();
+  expect(markers()).toHaveLength(0);
+  view.rerender(<MapView />);
+  expect(screen.getByText('No recent agent activity.')).toBeVisible();
+  expect(screen.queryByRole('listitem')).toBeNull();
+  send(write(3));
+  expect(screen.getByRole('listitem')).toHaveTextContent('1 call');
+  act(() => {
+    vi.advanceTimersByTime(0);
+  });
+  view.unmount();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each([false, true])('keeps focus in the region on expiry (second session: %s)', (second) => {
+  render(<MapView />);
+  send(write(1));
+  screen.getByRole('button').focus();
+  act(() => {
+    vi.advanceTimersByTime(1000);
+  });
+  if (second) send(write(2, { session: 'two' }));
+  act(() => {
+    vi.advanceTimersByTime(PRESENCE_MS - 1000);
+  });
+  expect(screen.getByRole('region')).toHaveFocus();
+  expect(screen.queryAllByRole('button')).toHaveLength(second ? 1 : 0);
+  expect(follow).not.toHaveBeenCalled();
+});
+
+it('bounds clock skew and rejects invalid times', () => {
+  render(<MapView />);
+  send(
+    write(1, { t: 'invalid' }),
+    write(2, { t: new Date(Date.now() + PRESENCE_MS + 1).toISOString() }),
+  );
+  expect(markers()).toHaveLength(0);
+  send(write(3, { t: new Date(Date.now() + 5000).toISOString() }));
+  expect(markers()).toHaveLength(1);
+  act(() => {
+    vi.advanceTimersByTime(PRESENCE_MS);
+  });
+  expect(markers()).toHaveLength(0);
+});
+
+it('counts calls arriving out of time order without moving back, then accepts a new epoch', () => {
+  render(<MapView />);
+  const late = write(12, {
+    cursor: 'aaa-12',
+    t: new Date(Date.now() - 1).toISOString(),
+    write: { ...other, line_ids: [] },
+  });
+  send(write(11, { cursor: 'aaa-11' }), late, late);
+  expect(screen.getByRole('listitem')).toHaveTextContent('2 calls');
+  expect(screen.getByRole('listitem')).toHaveTextContent(note.note);
+  send(write(1, { cursor: 'bbb-1', write: { ...other, line_ids: [] } }));
+  expect(screen.getByRole('listitem')).toHaveTextContent('1 call');
+  expect(screen.getByRole('listitem')).toHaveTextContent(other.note);
+});
 
 it('never infers an agent or location from an idle connection, client name, refusal or hidden place', () => {
   render(<MapView />);

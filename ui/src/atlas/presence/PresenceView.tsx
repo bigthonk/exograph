@@ -1,4 +1,7 @@
+import { useCallback, useRef } from 'react';
+
 import { Button } from '../../components/Button';
+import type { StreamStatus } from '../../live/types';
 import type { FiringPlace } from '../firing';
 import type { AgentTarget, PresenceRow } from './presence';
 
@@ -33,9 +36,9 @@ export function PresenceOverlay({
 
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-      {[...groups].map(([key, { x, y, badges }]) => (
+      {[...groups.values()].map(({ x, y, badges }) => (
         <div
-          key={key}
+          key={badges[0]}
           style={{ left: x, top: y }}
           className="absolute flex -translate-x-1/2 -translate-y-full gap-1 pb-1"
         >
@@ -54,45 +57,72 @@ function location({ vault, note, repo }: FiringPlace) {
   return note && vault ? `${vault} / ${note}` : (repo ?? vault);
 }
 
+const empty: Record<StreamStatus, string> = {
+  idle: 'Live activity is off.',
+  connecting: 'Connecting to live activity…',
+  live: 'No recent agent activity.',
+  lost: 'Live connection lost.',
+  denied: 'Live activity unavailable.',
+};
+
 export function PresenceList({
+  status,
   rows,
   onFollow,
 }: {
+  status: StreamStatus;
   rows: readonly PresenceRow[];
   onFollow?: FollowAgent;
 }) {
-  if (!rows.length) return <p className="text-sm text-fg-muted">No recent agent activity.</p>;
+  const region = useRef<HTMLElement>(null);
+  // A focused Follow button may disappear even while someone is using the list.
+  const keepFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement === button) region.current?.focus({ preventScroll: true });
+    };
+  }, []);
   return (
-    <ul
-      aria-label="Recent agent activity"
-      aria-live="off"
-      className="divide-y divide-line text-sm text-fg"
-    >
-      {rows.map(({ badge, actor, session, chain, owner, target, calls }) => (
-        <li key={badge} className="flex flex-wrap items-center gap-2 py-2">
-          <span className="sr-only">Session </span>
-          <Badge number={badge} />
-          <div className="min-w-0 flex-1 wrap-anywhere">
-            <strong>{actor}</strong> · {calls} {calls === 1 ? 'call' : 'calls'}
-            <p>{location(target)}</p>
-            {chain.length > 1 && (
-              <p className="text-fg-muted">
-                For {chain[0]}
-                {chain.length > 2 && ` via ${chain.slice(1, -1).join(' → ')}`}
-              </p>
-            )}
-            {owner && <p className="text-fg-muted">Owned by {owner}</p>}
-          </div>
-          {onFollow && (
-            <Button
-              aria-label={`Follow ${actor}, session ${badge}`}
-              onClick={() => onFollow({ actor, session, target })}
+    <section aria-label="Agent activity" ref={region} tabIndex={-1}>
+      {status !== 'live' || !rows.length ? (
+        <p className="text-sm text-fg-muted">{empty[status]}</p>
+      ) : (
+        <ul
+          aria-label="Recent agent activity"
+          aria-live="off"
+          className="divide-y divide-line text-sm text-fg"
+        >
+          {rows.map(({ badge, actor, session, chain, owner, target, calls }) => (
+            <li
+              key={JSON.stringify([actor, session, badge])}
+              className="flex flex-wrap items-center gap-2 py-2"
             >
-              Follow
-            </Button>
-          )}
-        </li>
-      ))}
-    </ul>
+              <span className="sr-only">Session </span>
+              <Badge number={badge} />
+              <div className="min-w-0 flex-1 wrap-anywhere">
+                <strong>{actor}</strong> · {calls} {calls === 1 ? 'call' : 'calls'}
+                <p>{location(target)}</p>
+                {chain.length > 1 && (
+                  <p className="text-fg-muted">
+                    For {chain[0]}
+                    {chain.length > 2 && ` via ${chain.slice(1, -1).join(' → ')}`}
+                  </p>
+                )}
+                {owner && <p className="text-fg-muted">Owned by {owner}</p>}
+              </div>
+              {onFollow && (
+                <Button
+                  ref={keepFocus}
+                  aria-label={`Follow ${actor}, session ${badge}`}
+                  onClick={() => onFollow({ actor, session, target })}
+                >
+                  Follow
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

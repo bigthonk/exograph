@@ -25,6 +25,7 @@ export interface PresenceCall extends AgentTarget {
   chain: readonly string[];
   owner: string | undefined;
   seq: number;
+  epoch: string | undefined;
   finished: number;
   expires: number;
 }
@@ -64,6 +65,7 @@ export function presenceCall(
     chain: [...chain],
     owner: scope.ownerOf?.(event),
     seq: event.seq,
+    epoch: event.cursor?.split('-')[0],
     finished,
     expires,
   };
@@ -89,7 +91,10 @@ function update(
   if (action.type === 'clear') return null;
   if (status !== 'live') return state;
   if (action.type === 'call' && action.scope !== scope) return state;
-  const rows = state?.scope === scope ? state.rows.filter((row) => row.expires > action.now) : [];
+  // A new event file restarts seq. The first live call after reset belongs to it.
+  const reset = action.type === 'call' && action.call.epoch !== state?.rows[0]?.epoch;
+  const rows =
+    !reset && state?.scope === scope ? state.rows.filter((row) => row.expires > action.now) : [];
   if (action.type === 'expire') return state && rows.length ? { ...state, rows } : null;
 
   const { call } = action;
@@ -100,8 +105,10 @@ function update(
     rows.push({ ...call, badge, calls: 1 });
     return { scope, rows, nextBadge: badge + 1 };
   }
-  if (call.seq <= previous.seq || call.finished < previous.finished) return state;
-  rows[index] = { ...call, badge: previous.badge, calls: previous.calls + 1 };
+  if (call.seq <= previous.seq) return state;
+  // File order counts calls. Completion time determines the most recent target.
+  const latest = call.finished < previous.finished ? previous : call;
+  rows[index] = { ...latest, seq: call.seq, badge: previous.badge, calls: previous.calls + 1 };
   return { ...state, rows };
 }
 
