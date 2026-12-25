@@ -1,7 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffectEvent, useLayoutEffect, useMemo, useRef } from 'react';
 import type { Session } from '../../api/generated';
 import { subscribeLiveEvents } from '../../live/bus';
 import { readLiveState, subscribeLiveState } from '../../live/state';
+import type { LiveEvent } from '../../live/types';
 import {
   activityFromPulse,
   frameFromScene,
@@ -10,23 +11,46 @@ import {
   type PrivateSource,
 } from '../display';
 import { pulseFor } from '../live/pulse';
-import { LiveStory } from '../liveOverlay/story';
+import { LATE_MS } from '../liveOverlay/story';
 import { passes } from '../model';
 import type { MapView } from './ring';
 
 // Never open a second stream. The frame has already applied viewer and trace filters.
-function follow(timing: LiveStory, send: DisplaySink['activity']) {
-  return subscribeLiveEvents((event, meta) => {
-    const { status, replaying } = readLiveState();
-    if (meta.replayed || replaying || document.visibilityState === 'hidden' || status !== 'live')
-      return;
-    // Last-Event-ID can deliver old calls after the stream reopens. Apply
-    // the live overlay's clock-skew allowance before either a pulse or a cue.
-    if (timing.isLate(event.t, Date.now())) return;
-    const pulse = pulseFor(event);
-    const activity = pulse && activityFromPulse(pulse);
-    if (activity) send(activity);
+function follow(send: (event: LiveEvent) => void) {
+  let quickest = Infinity;
+  let learning = readLiveState().status === 'lost';
+  let sample: { at: number; lag: number } | null = null;
+  const stopStatus = subscribeLiveState(({ status }) => {
+    if (status === 'lost' && (learning || quickest === Infinity)) {
+      learning = true;
+      sample = null;
+    }
   });
+  const stopCalls = subscribeLiveEvents((event, { replayed }) => {
+    if (replayed) return;
+    // Measure every call, even while muted. As in LiveStory, the quickest
+    // arrival accounts for the difference between the two clocks.
+    const now = Date.now();
+    const lag = now - Date.parse(event.t);
+    if (!Number.isFinite(lag)) return;
+    quickest = Math.min(quickest, lag);
+    if (lag - quickest > LATE_MS) return;
+
+    // Without a pre-loss sample, every call in an oldest-first backlog can
+    // look quicker than the last. Wait for the lag to hold within the live
+    // tolerance for one window. Never play the calls used to catch up.
+    if (learning) {
+      if (!sample || sample.lag - lag > LATE_MS) sample = { at: now, lag };
+      if (now - sample.at < LATE_MS) return;
+      learning = false;
+    }
+    const { status, replaying } = readLiveState();
+    if (!replaying && document.visibilityState !== 'hidden' && status === 'live') send(event);
+  });
+  return () => {
+    stopCalls();
+    stopStatus();
+  };
 }
 
 export function useFeed(
@@ -36,7 +60,6 @@ export function useFeed(
 ) {
   const viewer = JSON.stringify([session.caller.actor, session.caller.chain, session.vaults.read]);
   const sink = useRef<DisplaySink | null>(null);
-  const [timing] = useState(() => new LiveStory());
   // The map already knows its filters. Defer building a frame until "Show my graph".
   const visible = useMemo(() => {
     const readable = new Set(session.vaults.read);
@@ -52,12 +75,15 @@ export function useFeed(
   useLayoutEffect(() => {
     sink.current?.frame(frame());
   }, [frame]);
-  useLayoutEffect(() => {
-    if (!play) return;
-    return follow(timing, ({ nodes, kind }) => {
-      if (nodes.some(visible)) play(kind);
-    });
-  }, [play, timing, visible]);
+  const send = useEffectEvent((event: LiveEvent) => {
+    if (!play && !sink.current) return;
+    const pulse = pulseFor(event);
+    const activity = pulse && activityFromPulse(pulse);
+    if (!activity) return;
+    sink.current?.activity(activity);
+    if (play && activity.nodes.some(visible)) play(activity.kind);
+  });
+  useLayoutEffect(() => follow(send), []);
   return useMemo<PrivateSource>(
     () => ({
       viewer,
@@ -72,18 +98,16 @@ export function useFeed(
         target.frame(frame());
         sink.current = target;
         const stopStatus = subscribeLiveState(reportStatus);
-        const stop = follow(timing, target.activity);
         signal.addEventListener(
           'abort',
           () => {
             sink.current = null;
             stopStatus();
-            stop();
           },
           { once: true },
         );
       },
     }),
-    [viewer, frame, timing],
+    [viewer, frame],
   );
 }
