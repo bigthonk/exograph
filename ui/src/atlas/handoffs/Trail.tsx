@@ -13,6 +13,15 @@ interface TrailProps {
   viewport: Viewport;
 }
 
+function Ring({ point, radius, stroke }: { point: Point; radius: number; stroke: string }) {
+  return (
+    <g>
+      <circle cx={point.x} cy={point.y} r={radius} stroke="var(--surface)" strokeWidth="6" />
+      <circle cx={point.x} cy={point.y} r={radius} stroke={stroke} />
+    </g>
+  );
+}
+
 function Flight({ source, destination }: { source: Point; destination: Point }) {
   const { reducedMotion } = useTheme();
   const [progress, setProgress] = useState(reducedMotion ? 1 : 0);
@@ -36,7 +45,7 @@ function Flight({ source, destination }: { source: Point; destination: Point }) 
     <g>
       <path d={tip.d} fill="none" stroke="var(--surface)" strokeWidth="5" />
       <path d={tip.d} fill="none" stroke="var(--edge-evidence)" strokeWidth="2.5" />
-      {progress === 1 && <circle cx={tip.x} cy={tip.y} r="11" stroke="var(--edge-evidence)" />}
+      {progress === 1 && <Ring point={tip} radius={11} stroke="var(--edge-evidence)" />}
       <circle
         data-traveller=""
         cx={tip.x}
@@ -67,12 +76,7 @@ export function Trail({ source, destination, viewport }: TrailProps) {
       strokeWidth="3"
     >
       {destination && !crowded && <Flight source={source} destination={destination} />}
-      {showSource && (
-        <g stroke="var(--firing)">
-          <circle cx={source.x} cy={source.y} r="13" stroke="var(--surface)" strokeWidth="6" />
-          <circle cx={source.x} cy={source.y} r="13" />
-        </g>
-      )}
+      {showSource && <Ring point={source} radius={13} stroke="var(--firing)" />}
       {destination && showDestination && (
         <rect
           data-destination=""

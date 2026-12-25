@@ -69,7 +69,14 @@ function Selection({
   }
   useLayoutEffect(() => {
     if (!map || stopped) return;
-    const stop = () => setStopped(true);
+    const stop = (event: Event) => {
+      if (
+        event instanceof KeyboardEvent &&
+        ['Tab', 'Shift', 'Alt', 'Control', 'Meta'].includes(event.key)
+      )
+        return;
+      setStopped(true);
+    };
     const events = ['pointerdown', 'wheel', 'keydown'];
     for (const event of events) map.addEventListener(event, stop, true);
     return () => {
@@ -97,9 +104,9 @@ function Selection({
         {note.loc.vault}/{note.loc.note}
         {note.loc.lines && ` · ${lineRange(note.loc.lines)}`}
       </p>
-      <time className="text-xs text-fg-muted" dateTime={at}>
-        {at}
-      </time>
+      <p className="text-xs text-fg-muted">
+        {role === 'Source' ? 'Written at' : 'Used at'} <time dateTime={at}>{at}</time>
+      </p>
     </li>
   );
 

@@ -1,7 +1,9 @@
+import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { useTheme } from '../../theme/theme-context';
 import { ThemeProvider } from '../../theme/theme';
 import { MOTION_KEY } from '../../theme/initial';
 import { citationExample as citation, readExample } from './examples';
@@ -10,7 +12,7 @@ import { Handoff, type HandoffProps } from './index';
 const camera = { x: 12, y: 32, zoom: 2 };
 const { source, destination } = citation;
 
-function show(patch: Partial<HandoffProps> = {}) {
+function show(patch: Partial<HandoffProps> = {}, controls?: ReactNode) {
   const map = document.createElement('div');
   const props: HandoffProps = {
     map,
@@ -22,13 +24,19 @@ function show(patch: Partial<HandoffProps> = {}) {
     onReturn: vi.fn(),
     ...patch,
   };
-  const view = render(<Handoff {...props} />, { wrapper: ThemeProvider });
+  const content = (next: Partial<HandoffProps> = {}) => (
+    <>
+      <Handoff {...props} {...next} />
+      {controls}
+    </>
+  );
+  const view = render(content(), { wrapper: ThemeProvider });
   return {
     map,
     onOpen: props.onOpen,
     onReturn: props.onReturn,
     update: (next: Partial<HandoffProps>) => {
-      view.rerender(<Handoff {...props} {...next} />);
+      view.rerender(content(next));
     },
   };
 }
@@ -70,6 +78,8 @@ it('lets a reader inspect both exact records and explicitly restore the initial 
   const user = userEvent.setup();
   const { map, update, onOpen, onReturn } = show();
   expect(screen.getByText('Cited use')).toBeVisible();
+  expect(screen.getByText('Written at')).toBeVisible();
+  expect(screen.getByText('Used at')).toBeVisible();
   for (const stamp of [citation.writtenAt, citation.readAt, citation.usedAt]) {
     expect(screen.getByText(stamp)).toBeVisible();
   }
@@ -162,7 +172,8 @@ it.each(['pointerdown', 'wheel', 'keydown'])(
   (type) => {
     vi.useFakeTimers();
     const { map, update, onReturn } = show();
-    fireEvent(map, new Event(type));
+    if (type === 'keydown') fireEvent.keyDown(map, { key: 'ArrowRight', shiftKey: true });
+    else fireEvent(map, new Event(type));
     expect(map.childElementCount).toBe(0);
     update({});
     expect(map.childElementCount).toBe(0);
@@ -193,4 +204,35 @@ it('accepts a citation edge from the graph, but no unrelated or truncated path',
   expect(map.childElementCount).toBe(0);
   update({ transfer: { ...citation, edge: { ...edge, cut: true } } });
   expect(map.childElementCount).toBe(0);
+});
+
+it('keeps the marks while tabbing from the map to the explanation', () => {
+  const { map } = show();
+  for (const key of ['Tab', 'Shift', 'Alt', 'Control', 'Meta']) fireEvent.keyDown(map, { key });
+  expect(map.querySelector('[data-traveller]')).toBeTruthy();
+});
+
+it('finishes an active flight immediately when motion is reduced', async () => {
+  vi.useFakeTimers();
+  function MotionSwitch() {
+    const { setMotion, reducedMotion } = useTheme();
+    return (
+      <button onClick={() => setMotion(reducedMotion ? 'full' : 'reduce')}>Toggle motion</button>
+    );
+  }
+  const cancel = vi.spyOn(window, 'cancelAnimationFrame');
+  const frame = vi.spyOn(window, 'requestAnimationFrame');
+  const { map } = show({}, <MotionSwitch />);
+  await act(() => vi.advanceTimersByTime(800));
+  const dot = map.querySelector('[data-traveller]');
+  expect(dot).toHaveAttribute('cx', '160');
+  const pending: unknown = frame.mock.results.at(-1)?.value;
+  frame.mockClear();
+  for (const toggle of ['reduce', 'full']) {
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle motion' }));
+    expect(document.documentElement.dataset['motion']).toBe(toggle);
+    expect(dot).toHaveAttribute('cx', '260');
+    expect(cancel).toHaveBeenCalledWith(pending);
+    expect(frame).not.toHaveBeenCalled();
+  }
 });

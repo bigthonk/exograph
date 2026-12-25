@@ -29,11 +29,16 @@ import { citationExample, readExample } from './handoffs/examples';
   Clear the selection with `null` when the viewer changes or evidence disappears.
 - The caller establishes the strength and chronology. A read has no destination.
   A citation or linked action also needs a matching existing graph citation or
-  evidence link from destination to source. A note-level edge alone cannot
+  evidence link from destination to source. For a `src` citation pass the
+  graph's `citation` edge. The `links` tool groups citations with other
+  `relation` edges, which this component rejects. A note-level edge alone cannot
   establish which line was used. Supply exact authorized locators from the
   detector. An absent, cut or mismatched edge hides the presentation.
-- Keep the selection mounted while opening records to retain the original
-  camera. Map input, camera movement and opening a record stop the overlay.
+- Select once the camera has settled. Keep the selection mounted while
+  opening records to retain the original camera. Withdrawal resets the
+  selection, so a routine refresh should keep the currently authorized edge
+  until replaced, unless evidence or permission is lost. Map navigation and
+  opening a record stop the overlay.
   Only **Return to original view** asks the host to restore that camera.
   Use local callbacks for the examples and keep them out of live navigation.
 
