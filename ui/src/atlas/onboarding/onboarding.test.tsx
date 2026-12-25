@@ -5,11 +5,11 @@ import { StrictMode, type ComponentProps } from 'react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { Session } from '../../api/generated';
 import { publishLiveEvent } from '../../live/bus';
-import { publishMemoryChange } from '../../live/changes';
+import { publishMemoryChange, subscribeMemoryReadings } from '../../live/changes';
 import { NO_FILTERS } from '../model';
 import { quietCanvas } from '../test-helpers';
 import { Mount } from './example/Mount';
@@ -56,6 +56,19 @@ const write = (vault: string, note = NOTE) => ({
   ...WRITTEN,
   write: { vault, note, line_ids: ['58944434dae2'] },
 });
+
+// Readings are at least a second apart. That gap can use up waitFor's entire
+// timeout, so wait for the scheduled reading before checking the map.
+function readAfter(change: () => void) {
+  return new Promise<void>((resolve) => {
+    const stop = subscribeMemoryReadings(() => {
+      stop();
+      resolve();
+    });
+    onTestFinished(stop); // Even if no reading comes.
+    act(change);
+  });
+}
 
 describe('an empty map', () => {
   it('gives a prompt that names Exograph, and copies exactly what it shows', async () => {
@@ -323,7 +336,7 @@ describe('the first write', () => {
     vi.spyOn(memory, 'graph').mockImplementation(
       Object.assign(new LocalMemory(), { indexed: 0 }).graph,
     );
-    act(() => {
+    await readAfter(() => {
       publishMemoryChange('look');
     });
     await waitFor(() => {
@@ -399,7 +412,7 @@ describe('the first write', () => {
     const onFirstMemory = vi.fn();
     const { memory } = open({ onFirstMemory });
     await title(EMPTY_TITLE);
-    act(() => {
+    await readAfter(() => {
       memory.save();
     });
     await waitFor(() => {
@@ -419,7 +432,7 @@ describe('the first write', () => {
   it('says the first note once, not again when an emptied map has another', async () => {
     const { memory } = open();
     await title(EMPTY_TITLE);
-    act(() => {
+    await readAfter(() => {
       memory.save();
     });
     await waitFor(() => {
@@ -431,7 +444,7 @@ describe('the first write', () => {
     });
     await title(EMPTY_TITLE);
     empty.mockRestore();
-    act(() => {
+    await readAfter(() => {
       publishLiveEvent(write('person/alice', 'projects/other.md'));
       publishMemoryChange('look');
     });
