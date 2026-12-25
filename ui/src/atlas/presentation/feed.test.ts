@@ -81,6 +81,30 @@ it('learns the clock silently after a loss with no previous live call', () => {
   }
 });
 
+it('learns the clock after a loss even when calls land at opposite ends of the poll interval', () => {
+  publishLiveState({ status: 'lost' });
+  const play = vi.fn();
+  const { unmount } = renderHook(() => useFeed(inputs, session, play));
+  const start = Date.now();
+  const wall = vi.spyOn(Date, 'now');
+  try {
+    publishLiveState({ status: 'live', polling: true });
+    for (let elapsed = 0; elapsed <= LATE_MS; elapsed += 1000) {
+      const lag = elapsed % 2000 === 0 ? 900 : 150;
+      wall.mockReturnValue(start + elapsed);
+      publishLiveEvent({ ...hit, t: new Date(start + elapsed - lag).toISOString() });
+    }
+    expect(play).toHaveBeenCalledOnce();
+    publishLiveState({ polling: false });
+    publishLiveEvent({ ...hit, t: new Date(Date.now() - 20).toISOString() });
+    expect(play).toHaveBeenCalledTimes(2);
+  } finally {
+    wall.mockRestore();
+    unmount();
+    resetLiveState();
+  }
+});
+
 it('keeps learning across a stall between two bursts of missed calls', () => {
   publishLiveState({ status: 'live' });
   const play = vi.fn();
