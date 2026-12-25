@@ -618,7 +618,8 @@ class Drill:
         head = self.home.run("git", "-C", code, "rev-parse", "HEAD").strip()
         with (code / ".git/packed-refs").open("a", encoding="utf-8") as f:
             f.writelines("%s refs/tags/sailing-%05d\n" % (head, n) for n in range(TAGS))
-        lock = self.root / "mirrors" / (CODE + ".git") / "packed-refs.lock"
+        refs = self.root / "mirrors" / (CODE + ".git") / "packed-refs"
+        lock = refs.with_name("packed-refs.lock")
         self.home.index()
         self.home.save("many tags")
         ends = {}
@@ -626,10 +627,11 @@ class Drill:
             by = "a client" if server else "sync"
             for n in range(AIMED):
                 self.home.load("many tags")
+                written = refs.stat().st_ino
                 process = self.start_indexing(server)
-                until = time.monotonic() + (2 if server else DEADLINE)      # a server syncs once, and stays
-                while not lock.exists() and process.poll() is None and time.monotonic() < until:
-                    pass
+                until = time.monotonic() + DEADLINE
+                while not lock.exists() and refs.stat().st_ino == written:      # a new file: it went past
+                    require(time.monotonic() < until, by, "does not write the refs")
                 process.kill()
                 process.wait()
                 process.stdin.close()
