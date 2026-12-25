@@ -43,6 +43,10 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+# The release that people get now, and have to keep getting after a prerelease.
+PUBLIC = json.loads((HERE / "evidence.json").read_text())["builds"]["public"]
+
+
 def notes_for(tag):
     """The reviewed text of a tag's release. One with a hyphen is a prerelease, as in release.yml."""
     return HERE / ("prerelease-notes.md" if "-" in tag else "release-notes.md")
@@ -69,7 +73,7 @@ def changed(patch, sign):
             if line.startswith(sign) and not line.startswith(sign * 3) and line[1:].strip()]
 
 
-def checks(tag, revision, sums, notes, patch, crate, get, public="v0.1.0"):
+def checks(tag, revision, sums, notes, patch, crate, get, public=PUBLIC):
     """Yields (what, whether it holds, what to look at) for each check."""
     stable = "-" not in tag
     release = json.loads(get(API + "/releases/tags/" + tag))
@@ -113,11 +117,13 @@ def checks(tag, revision, sums, notes, patch, crate, get, public="v0.1.0"):
                get(DOWNLOAD + "latest/download/install.sh") == script, "it gets another")
         yield "the Homebrew tap has it", all(held), "the formula is another version's"
     else:
-        yield "latest is still " + public, latest == public, "latest is " + latest
-        yield ("the README's command still installs " + public,
-               b'\nSCRIPT_VERSION="%s"\n' % public.encode() in get(DOWNLOAD + "latest/download/install.sh"),
-               "it installs another")
-        yield "the Homebrew tap does not have it", not any(held), "a prerelease is in the tap"
+        name, files = public["name"], public["files"]
+        yield "latest is still " + name, latest == name, "latest is " + latest
+        yield ("the README's command still gets the installer of " + name,
+               sha256(get(DOWNLOAD + "latest/download/install.sh")) == files["install.sh"], "it gets another")
+        kept = ['version "%s"' % name[1:]] + [d for n, d in files.items() if n.endswith(".tar.gz")]
+        yield ("the Homebrew tap still has " + name,
+               all(k in formula for k in kept) and not any(held), "the formula is another version's")
     newest = json.loads(get(CRATE))["crate"]["max_version"]
     yield "crates.io has %s, as the notes say" % crate, newest == crate, "it has " + newest
 

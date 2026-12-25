@@ -96,7 +96,7 @@ class Drafts(unittest.TestCase):
 
     def test_both_notes_say_the_same_of_the_program(self):
         def shared(tag):
-            self.assertEqual(set(re.findall(r"v0\.2\.0(?:-rc\.\d+)?", NOTES[tag])), {tag})
+            self.assertEqual(set(re.findall(r"v0\.2\.0(?:-\w+(?:\.\w+)*)?", NOTES[tag])), {tag})
             text = NOTES[tag].replace(tag, "TAG")
             parts = dict(re.findall(r"^## ([^\n]*)\n(.*?)(?=^## |\Z)", text, re.M | re.S))
             return {h: p for h, p in parts.items() if h not in ("Install", "Upgrade from 0.1.0", "Try this prerelease")}
@@ -221,7 +221,7 @@ mkdir -p "${EXOGRAPH_INSTALL_DIR:-$HOME/.local/bin}"
 cat > "${EXOGRAPH_INSTALL_DIR:-$HOME/.local/bin}/exograph" <<'PROGRAM'
 #!/bin/sh
 [ "$2" = --root ] || exit 2
-[ "$1" != init ] || exec mkdir "$3"
+[ "$1" != init ] || { [ "$4" = --no-clients ] && exec mkdir -p "$3/vaults"; exit 2; }
 cat "$3/vaults/note.md" 2>/dev/null
 echo changed | tee "$3/exograph.toml" "$3/vaults/note.md" > /dev/null
 PROGRAM
@@ -284,7 +284,8 @@ INSTALLER
 
     def test_it_can_start_without_a_memory(self):
         (init,) = re.findall(r"replace the `cp` line with `([^`]+)`", NOTES[RC])
-        _, trial = self.tried(lambda block: re.sub(r"^cp .*$", lambda _: init, block, flags=re.M))
+        r, trial = self.tried(lambda block: re.sub(r"^cp .*$", lambda _: init, block, flags=re.M))
+        self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((trial / "memory/exograph.toml").read_text(), "changed\n")
 
 
@@ -302,10 +303,15 @@ class Published:
         self.release = {"draft": False, "prerelease": not stable, "tag_name": tag,
                         "body": NOTES[tag].replace("\n", "\r\n"), "assets": [{"name": n} for n in self.files]}
         self.commit = {"sha": self.REVISION}
+        old = b'#!/bin/sh\nSCRIPT_VERSION="v0.1.0"\n'
+        self.public = {"name": "v0.1.0", "files": {
+            "install.sh": post_publish.sha256(old),
+            **{"exograph-v0.1.0-%s.tar.gz" % t: post_publish.sha256(t.encode()) for t in post_publish.TARGETS}}}
         self.latest = {"tag_name": tag if stable else "v0.1.0"}
-        self.latest_script = self.files["install.sh"] if stable else b'#!/bin/sh\nSCRIPT_VERSION="v0.1.0"\n'
+        self.latest_script = self.files["install.sh"] if stable else old
         self.readme = patched_readme().encode() if stable else b"# Exograph\n"
-        self.formula = 'version "%s"\n%s' % (tag[1:] if stable else "0.1.0", self.sums.decode() if stable else "")
+        self.formula = 'version "%s"\n%s' % (tag[1:] if stable else "0.1.0",
+                                             self.sums.decode() if stable else "\n".join(self.public["files"].values()))
         self.crate = {"crate": {"max_version": "0.1.0"}}
 
     def get(self, url):
@@ -324,7 +330,7 @@ class Published:
 
     def failures(self):
         return [what for what, holds, _ in post_publish.checks(
-            self.tag, self.REVISION, self.sums, NOTES[self.tag], PATCH, "0.1.0", self.get) if not holds]
+            self.tag, self.REVISION, self.sums, NOTES[self.tag], PATCH, "0.1.0", self.get, self.public) if not holds]
 
 
 class PostPublish(unittest.TestCase):
@@ -360,12 +366,15 @@ class PostPublish(unittest.TestCase):
         self.damaged(["it is a prerelease"], tag, release={"prerelease": False})
         for other in (tag, "v0.0.9"):
             self.damaged(["latest is still v0.1.0"], tag, latest={"tag_name": other})
-        self.damaged(["the README's command still installs v0.1.0"], tag,
-                     latest_script=Published(tag).files["install.sh"])
+        good = Published(tag)
+        for script in (good.files["install.sh"], good.latest_script + b"exit 1\n"):
+            self.damaged(["the README's command still gets the installer of v0.1.0"], tag, latest_script=script)
         self.damaged(["the notes are the reviewed ones"], tag, release={"body": NOTES[STABLE]})
-        # Its version alone or one of its archives is enough.
-        for formula in ('version "%s"' % tag[1:], 'version "0.1.0"\n' + Published(tag).sums.decode().split()[0]):
-            self.damaged(["the Homebrew tap does not have it"], tag, formula=formula)
+        # Beside a good formula, the prerelease's version or one of its archives is enough.
+        digest = good.public["files"]["exograph-v0.1.0-%s.tar.gz" % post_publish.TARGETS[0]]
+        for formula in ("", good.formula.replace("0.1.0", "0.0.9"), good.formula.replace(digest, ""),
+                        good.formula + 'version "%s"' % tag[1:], good.formula + good.sums.decode().split()[0]):
+            self.damaged(["the Homebrew tap still has v0.1.0"], tag, formula=formula)
 
     def test_other_files_are_seen(self):
         target = post_publish.TARGETS[0]

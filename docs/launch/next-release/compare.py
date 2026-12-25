@@ -347,7 +347,7 @@ def returning(old, new):
     m.sync()
     config, note = (m.root / "exograph.toml").read_bytes(), note_file(m).read_bytes()
     backup = m.home / "exograph-backup"
-    m.run("cp", "-Rp", m.root, backup)
+    m.run("cp", "-RLp", m.root, backup)
 
     answers = {}
     m.install(new.release)

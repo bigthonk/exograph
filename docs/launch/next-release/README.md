@@ -73,9 +73,10 @@ local and hosted, on 25 December 2026. All 51 runs in their five files passed, i
 | Display and sound | [graph-growth](../../../ui/e2e/graph-growth.e2e.ts): "idle at 1,200 notes, mute and reconnect on the second display" |
 | Nothing moves with reduced motion | [motion-a11y](../../../ui/e2e/motion-a11y.e2e.ts): "the system setting sets every duration to 0 and nothing on any view moves" |
 
-`reachable.py` finds no folder of UI code that the app leaves out, except `ui/src/test`, which
-holds test helpers. Run it again when the candidate changes. A part that no page opens does
-not belong in the notes.
+From 0.1.0, which has no web UI, to the candidate, `reachable.py` finds three folders of UI
+code that no page opens: `ui/src/test`, `ui/src/atlas/perf` and `ui/src/briefing/fixture`. They
+are for tests, measurements and a prototype. It looks at whole folders, not at single files.
+Run it again when the candidate changes. A part that no page opens does not belong in the notes.
 
 ### Platforms
 
@@ -170,8 +171,8 @@ python3 docs/launch/next-release/post_publish.py v0.2.0 \
 `reviewed/SHA256SUMS` is the one from the tag's own workflow run, saved before publishing. The
 script reads the release, its six files, the tag's README, the tap and crates.io. It needs
 no account and changes nothing. For the prerelease, put `v0.2.0-rc.1` in both places. The
-script then wants the prerelease notes, a tap without the prerelease, and 0.1.0 still as the
-latest release and as what the usual command installs.
+script then wants the prerelease notes, and 0.1.0 still as the latest release, in the tap and
+behind the usual command, with the files recorded in `evidence.json`.
 
 As a control, against v0.1.0 it passes 11 checks and fails the three that 0.1.0 cannot pass:
 it has no commit stamp, these notes or this README patch.
@@ -207,7 +208,8 @@ one question, Codex. `compare.py` takes about 20 seconds.
 gh release download v0.1.0 -R bigthonk/exograph -D target/next/pub
 gh run download 51811787923 -R bigthonk/exograph -n exograph-release -D target/next/cand
 python3 docs/launch/next-release/compare.py --public target/next/pub --candidate target/next/cand
-python3 docs/launch/next-release/reachable.py b3ca5fb28 origin/main
+python3 docs/launch/next-release/reachable.py v0.1.0 b3ca5fb28        # the candidate
+python3 docs/launch/next-release/reachable.py b3ca5fb28 origin/main   # what came after it
 python3 docs/launch/next-release/next_release_test.py
 ```
 
