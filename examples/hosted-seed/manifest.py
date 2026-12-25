@@ -132,7 +132,7 @@ def check(value):
         need(isinstance(thing, dict) and set(needed) <= set(thing) <= set(needed) | set(optional), "its members")
 
     members(value, ("version", "to", "notes"))
-    need(value["version"] == VERSION, "its version")
+    need(type(value["version"]) is int and value["version"] == VERSION, "its version")
     members(value["to"], ("organisation", "vault"))
     need(one_line(value["to"]["organisation"]), "the organisation")
     need(isinstance(value["to"]["vault"], str) and VAULT.fullmatch(value["to"]["vault"]), "the vault")
@@ -157,6 +157,7 @@ def check(value):
             need("sources" not in line or 0 < len(line["sources"]) <= MAX_SOURCES, "how many sources a line has")
             need(all(note_path(s["title"], True) and placed(s.get("at", "m1")) for s in line.get("sources", ())), "a source")
             need(not ("sources" in line and "unsourced" in line), "a line with sources that says it has none")
+            need("sources" in line or "unsourced" in line or "code://" in line["text"], "a line with nothing behind it")
             need(CATEGORY.fullmatch(line["category"]) and line["category"] not in REVIEWS + ("x",), "a category")
             need(line["provenance"] in ("stated", "inferred", "hunch"), "a provenance")
             need(ATTRIBUTION.fullmatch(line["attribution"]), "an attribution")

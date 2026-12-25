@@ -173,16 +173,21 @@ class Selection:
             raise Refused("%s is chosen twice" % entry["from"])
 
 
-def front(text, key):
-    """A value of the frontmatter, which ends at its closing `---`. "" when it has none."""
-    lines = [line.rstrip("\r") for line in text.split("\n")]
+def front(text):
+    """The frontmatter and the rest: {key: all that stands under it, on one line}, body. A value
+    may go on below its key, wrapped or as a list (contract 4.1)."""
+    lines = [line.rstrip() for line in text.removeprefix("\ufeff").split("\n")]
     if lines[0] != "---" or "---" not in lines[1:]:
-        return ""
-    for line in lines[1:lines.index("---", 1)]:
-        name, colon, value = line.partition(":")
-        if colon and name.strip() == key:
-            return value.strip().strip("\"'").strip()
-    return ""
+        return {}, text
+    end, values, key = lines.index("---", 1), {}, None
+    for line in lines[1:end]:
+        top = re.match(r"([^\s:#-][^:]*):(?:\s+(.*))?$", line)
+        if top:
+            key = top.group(1).strip("\"'")
+            values[key] = top.group(2) or ""
+        elif key and not line.lstrip().startswith("#"):
+            values[key] += " " + line.strip()
+    return {key: value.strip(" [],>|-\"'") for key, value in values.items()}, "\n".join(lines[end + 1:])
 
 
 def names_on_disk(root):
@@ -202,8 +207,9 @@ def names_on_disk(root):
                     head = f.read(65536).decode("utf-8", "replace")
             except OSError:
                 head = ""
-            heading = re.search(r"^#{1,6}[ \t]+(.+?)[ \t#]*\r?$", head, re.M)
-            found |= {front(head, "title"), heading.group(1) if heading else ""}
+            values, body = front(head)
+            heading = re.search(r"^#{1,6}[ \t]+(.+?)[ \t#]*\r?$", body, re.M)
+            found |= {values.get("title", ""), heading.group(1) if heading else ""}
             names[os.path.relpath(path, vaults).replace(os.sep, "/")] = found - {""}
     return names
 
@@ -265,7 +271,7 @@ class Planner:
         body = self.ask("read", note=path, max_lines=200)
         if not body or body["loc"]["note"] != path:
             raise Refused("%s holds no note %s" % (self.selection.vault, path))
-        kinds = re.findall(r"[a-z]+", front(body["text"], "type").casefold())
+        kinds = re.findall(r"[a-z]+", front(body["text"])[0].get("type", "").casefold())
         if {part.casefold() for part in path.split("/")[:-1]} & CHATS or CHATS & set(kinds):
             raise Refused("%s is a chat or a transcript, which is never %s of an import" % (path, what))
 
@@ -303,7 +309,7 @@ class Planner:
         def hold(name, why):
             reasons.setdefault(name, why)
 
-        words, targets, links = self.words(line, carried, hold)
+        words, links = self.words(line, carried, hold)
         made = {"category": choice.get("category", obs["category"]), "text": words,
                 "attribution": attribution(obs), "provenance": obs["provenance"], "date": obs.get("date") or obs.get("written")}
         if "category" not in choice:
@@ -317,7 +323,7 @@ class Planner:
             if period[-1].group(3):
                 made["effective_to"] = period[-1].group(3)
 
-        self.evidence(line, made, targets, hold)
+        self.evidence(line, made, hold)
         if not made["provenance"]:
             hold("form", "it has no provenance tag")
         if not made["date"]:
@@ -342,7 +348,7 @@ class Planner:
 
     def words(self, line, carried, hold):
         """The line's own words: without what the server writes itself, and without links that
-        would lead nowhere. Also the citations taken out, and the targets of links."""
+        would lead nowhere. Also the targets of the links taken out."""
         text = re.sub(r"^\[[^\]]+\]\s*", "", line.text)
         if line.obs.get("date"):
             text = re.sub(r"\s*%s\s*$" % DATES, "", text)
@@ -369,14 +375,14 @@ class Planner:
         words = TOKEN.sub(take, text).strip()
         if LEFT_OVER.search(words) or sorted(targets) != sorted(source["target"] for source in line.obs["sources"]):
             hold("form", "it is not written as contract 4.2 has it, so its words cannot be told from its tags")
-        return words, targets, links
+        return words, links
 
-    def evidence(self, line, made, targets, hold):
+    def evidence(self, line, made, hold):
         """What stands behind the line in the hosted vault: the sources that were allowed, by
         their names there; else its code; else that the import shares none."""
         obs, cited = line.obs, []
-        for source, target in zip(obs["sources"], (source["target"] for source in obs["sources"])):
-            path = self.leads_to(target)
+        for source in obs["sources"]:
+            path = self.leads_to(source["target"])
             if path in self.selection.sources:
                 entry = {"title": self.selection.sources[path], **({"at": source["at"]} if source.get("at") else {})}
                 if entry not in cited:
@@ -412,25 +418,25 @@ class Planner:
             hold("maybe-credential", "it may hold a credential, or a random identifier")
             secret = True
 
-        def quoted(words):
-            """What a finding is about, but no word of a line that may hold a secret."""
-            return "" if secret else ": " + words
+        def quoted(found):
+            """All that a finding is about, but no word of a line that may hold a secret."""
+            return "" if secret else ": " + "; ".join(dict.fromkeys(found))
 
         for anchor in anchors:
             if not any(anchor.startswith((repo + "/", repo + "#")) or anchor == repo for repo in self.selection.repos):
                 hold("code", "it names code outside `repos`")
-        plain = ANCHOR.sub(" ", text)
-        path = next((found for found in [PRIVATE_PATH.search(plain), MAIL.search(plain)] + [
-            PRIVATE_PATH.search("/" + urllib.parse.unquote(anchor)) for anchor in anchors] if found), None)
-        if path:
-            hold("path", "it names a private place or address" + quoted(path.string[path.start():].split()[0]))
+        plain = re.sub(r"code://\S+", " ", text)
+        # Everything that is found is named: who accepts a finding accepts all of it.
+        paths = [found.string[found.start():].split()[0] for found in PRIVATE_PATH.finditer(plain)]
+        paths += [found.group() for found in MAIL.finditer(plain)]
+        paths += [anchor for anchor in anchors if PRIVATE_PATH.search("/" + urllib.parse.unquote(anchor))]
+        if paths:
+            hold("path", "it names a private place or address" + quoted(paths))
         unlinked = re.sub(r"\[\[[^\[\]]+\]\]", " ", plain)       # the links left lead to notes that go too
-        lean = LEANS.search(unlinked)
-        named = self.elsewhere and self.elsewhere.search(unlinked)
-        if links:
-            hold("reference", "it links to what is not in this import" + quoted(links[0]))
-        elif lean or named:
-            hold("reference", "it leans on what is not in this import" + quoted((lean or named).group()))
+        leans = links + [found.group() for found in LEANS.finditer(unlinked)]
+        leans += [found.group() for found in self.elsewhere.finditer(unlinked)] if self.elsewhere else []
+        if leans:
+            hold("reference", "it leans on what is not in this import" + quoted(leans))
         if any(map(UNSAFE.search, texts)):
             hold("form", "it holds a character the server refuses")
         elif any(unseen(ch) for ch in "".join(texts)):

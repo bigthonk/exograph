@@ -190,7 +190,7 @@ class Planning(Private):
         self.put("personal/zebra.md", "# Zebrafish\n")
         self.put("personal/tokyo.md", "# \u6771\u4eac\n")
         os.mkfifo(os.path.join(self.home, "vaults/person/alex/pipe.md"))
-        self.put("personal/plan.md", "---\ntitle: The Lisbon plan\n---\n# Other\n")
+        self.put("personal/plan.md", "---\n# a remark\ntitle:\n  The Lisbon\n  plan\n---\n# Project Cedar\n")
         cases = {
             "The queue is drained at night": [],
             "The key of the map is a commit, and tokens are counted": [],
@@ -215,6 +215,9 @@ class Planning(Private):
             "The zebrafish tank is fine": [],
             "Zebrafish starts in May": ["reference"],
             "It waits for the lisbon plan": ["reference"],
+            "It waits for project cedar": ["reference"],
+            "A remark: go to [[Moving away|the timeline]] by https://example.test/y for the Lisbon plan": ["reference"],
+            "It is in ~/one, ~/two and at eve@example.test": ["path"],
             "\u5148\u9031\u6771\u4eac\u3067\u6c7a\u3081\u305f": ["reference"],
             "\u5148\u9031\u6c7a\u3081\u305f": [],
             "Flagged #stated-later, see doc#hunch": [],
@@ -234,6 +237,8 @@ class Planning(Private):
         self.assertIn("Flagged #stated-later, see doc#hunch", [line["text"] for line in made])
         for (text, wanted), got in zip(cases.items(), found):
             self.assertEqual(sorted(got), sorted(wanted), text[:60])
+        self.assertIn("Moving away; https://example.test/y; the Lisbon plan.", said)
+        self.assertIn("~/one,; ~/two; eve@example.test\n", said)
         for secret in ("hunter2", "AKIAABC", "ghp_", "k-1234567", "abcdefghijklmnop1234", "Zm9v"):
             self.assertNotIn(secret, said)
 
@@ -296,7 +301,6 @@ class Planning(Private):
         good = "[fact] Goes by [[Second]] %s %s" % (STAMP, SAID)
         text = HEAD % ("[]", "", "projects/own.md") + '[[note]]\nfrom = "projects/second.md"\nto = "decisions/second.md"\ntitle = "Second"\n'
         self.chosen(good)
-        self.chosen("[fact] Fine %s %s" % (STAMP, SAID), path="projects/second.md")
         self.put("projects/second.md", "# Second\n\n- [fact] Fine %s %s\n" % (STAMP, SAID))
         code, said, data = self.plan(text)
         self.assertEqual(code, 0, said)
@@ -304,7 +308,7 @@ class Planning(Private):
         self.put("projects/second.md", "# Second\n\n- [fact] Look in ~/x %s %s\n" % (STAMP, SAID))
         code, said, data = self.plan(text, "--skip-held")
         self.assertEqual((code, data), (1, None), said)
-        self.assertIn("links to what is not in this import: Second", said)
+        self.assertIn("leans on what is not in this import: Second", said)
 
     def test_code_only_from_the_repositories_named(self):
         repo = os.path.join(self.folder, "queue")
@@ -353,7 +357,9 @@ class Planning(Private):
         self.put("notes/talk.md", "---\ntype: transcript\n---\n# Talk\n")
         self.put("sessions/one.md", "# One\n")
         self.put("notes/windows.md", "---\r\ntitle: W\r\ntype: 'chat log'\r\n---\r\n# W\r\n")
-        self.put("notes/schema.md", "---\ntitle: Schema\n---\n# Schema\n\ntype: message\n\n- [fact] Fine %s %s\n" % (STAMP, SAID))
+        self.put("notes/list.md", "---\ntitle:\n  A walk\ntype:\n  - chat\ntags: [a]\n---\n# Walk\n")
+        self.put("sources/meetings/wrapped.md", "---\ntype:\n  Transcript\n---\n# Walk\n")
+        self.put("notes/schema.md", "---\ntitle: Schema\nshape:\n  type: message\n---\n# Schema\n\ntype: message\n\n- [fact] Fine %s %s\n" % (STAMP, SAID))
         self.assertEqual(self.plan(HEAD % ("[]", "", "notes/schema.md"))[0], 0)
         good = HEAD % ("[]", "", "projects/own.md")
         source = '[[source]]\nfrom = "%s"\nto = "%s"\n'
@@ -371,6 +377,8 @@ class Planning(Private):
             "a source is a file under sources/": good.replace("repos = []", "repos = []\n" + source % ("projects/own.md", "sources/x.md")),
             "is a chat or a transcript, which is never a source": good.replace("repos = []", "repos = []\n" + source % ("sources/chats/walk-with-robin.md", "sources/x.md")),
             "is a chat or a transcript, which is never a note": good.replace("projects/own.md", "notes/talk.md"),
+            "notes/list.md is a chat": good.replace("projects/own.md", "notes/list.md"),
+            "sources/meetings/wrapped.md is a chat": good.replace("repos = []", "repos = []\n" + source % ("sources/meetings/wrapped.md", "sources/x.md")),
             "notes/windows.md is a chat": good.replace("projects/own.md", "notes/windows.md"),
             "looks like a credential": good.replace('"Chosen"', '"password: hunter2222"'),
             "sessions/one.md is a chat": good.replace("projects/own.md", "sessions/one.md"),
@@ -516,6 +524,8 @@ class Applying(unittest.TestCase):
             (edited(lambda note, line: line.update(category="supersedes"), True), "a category"),
             (edited(lambda note, line: note.update(note="sources/x.md"), True), "the path"),
             (manifest.spell(twice), "a note is in it twice"), (manifest.spell(titled), "two notes of one title"),
+            (self.data.replace(b'"version": 1', b'"version": true'), "its version"),
+            (manifest.spell(self.value(unsourced="x")).replace(b',\n          "unsourced": "x"', b""), "nothing behind it"),
             (self.data.replace(b"\n", b"\r\n"), "not spelled"), (self.data[:-20], "not JSON"), (b"[1]", "its members"),
         ]
         for data, wanted in cases:
@@ -678,6 +688,15 @@ class Applying(unittest.TestCase):
         self.assertIn("token_refused", said)
         self.assertNotIn(wrong, said)
         self.assertEqual(self.truth(), before)
+
+    def test_a_line_that_cannot_be_found_again_is_not_written_twice(self):
+        value, data = self.value(1), manifest.spell(self.value(1))
+        self.addCleanup(setattr, manifest, "arguments", manifest.arguments)
+        manifest.arguments = lambda line: {"category": "fact", "text": "Changed on its way", "provenance": "stated", "unsourced": "x"}
+        code, said = self.apply(data=data)
+        self.assertEqual(code, 1, said)
+        self.assertIn("is not in it as it was sent", said)
+        self.assertEqual(self.shared.text(value["notes"][0]["note"]).count("Changed on its way"), 1)
 
     def test_what_a_title_already_names(self):
         note = {"note": "decisions/a.md", "title": "A"}

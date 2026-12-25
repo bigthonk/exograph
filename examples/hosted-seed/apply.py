@@ -31,6 +31,12 @@ WRITE = 40          # seconds, at least: a write may wait 30 for the root's lock
 PAGE = 2000         # lines of one read, the most the server gives
 
 
+def seconds(text):
+    if not 1 <= int(text) <= 600:
+        raise ValueError
+    return int(text)
+
+
 class Stopped(Exception):
     """The hosted vault is not as the manifest needs it. What was written before stays."""
 
@@ -60,7 +66,7 @@ class Hosted:
 
     def read(self, note):
         """The text of a note and its checksum, or (None, None) when there is no such note."""
-        page = PAGE
+        page, changed = PAGE, 0
         while True:
             args = {"vault": self.to["vault"], "note": note, "max_lines": page}
             text, checksum, body = "", None, {"truncated": True}
@@ -75,15 +81,18 @@ class Hosted:
                 if loc["note"] != note:         # a title that is spelled like the path
                     return None, None
                 if body.get("cut") or checksum not in (None, loc["checksum"]):
+                    changed += not body.get("cut")
                     break
                 text, checksum = text + body["text"], loc["checksum"]
                 args["lines"] = body.get("next")
             else:
                 if manifest.digest(text.encode()) == checksum:
                     return text, checksum
-            if page == 1:
+                changed += 1
+            if changed > TRIES or (page == 1 and body.get("cut")):
                 raise Stopped("%s cannot be read whole, or keeps changing" % note)
-            page = max(1, page // 4)            # what does not fit one answer is read in smaller parts
+            if body.get("cut"):
+                page = max(1, page // 4)        # what does not fit one answer is read in smaller parts
 
     def named(self, name):
         """The path of the note that has this path or title, or None."""
@@ -164,7 +173,7 @@ def main(argv=None):
     parser.add_argument("--token", required=True, metavar="REFERENCE", help="env:NAME or file:PATH, never the token")
     parser.add_argument("--approve", metavar="DIGEST", help="write; the digest names the manifest you looked at")
     parser.add_argument("--ca-file", help="a PEM file of the authorities to trust instead of the system's")
-    parser.add_argument("--timeout", type=int, choices=range(1, 601), default=30, metavar="SECONDS", help="for one request")
+    parser.add_argument("--timeout", type=seconds, default=30, metavar="SECONDS", help="for one request")
 
     def say(*lines):
         for line in lines:
