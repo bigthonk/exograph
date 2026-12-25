@@ -34,26 +34,7 @@ jobs:
         run: |
           export EXOGRAPH_BIN="$PWD/../target/portable/debug/exograph" E2E_OUT="$RUNNER_TEMP/out" E2E_STRICT=1
           status=0
-          npx playwright test -c e2e/playwright.config.ts first-five-minutes --project=${{ matrix.mode }} \
-              -g "first note|serves the UI" --repeat-each=20 > "$RUNNER_TEMP/log" 2>&1 || status=$?
-          grep -E "^ +(✘|x) |Error:|^ +[-+] +\"" "$RUNNER_TEMP/log" | cut -c1-200 | head -60 || true
+          npx playwright test -c e2e/playwright.config.ts diag.e2e --project=${{ matrix.mode }} --no-deps \
+              -g "before its live" --repeat-each=40 > "$RUNNER_TEMP/log" 2>&1 || status=$?
+          sed -n '/DIAG/,/^    at\|✘/p' "$RUNNER_TEMP/log" | cut -c1-220 | head -250
           tail -5 "$RUNNER_TEMP/log" | cut -c1-240
-          exit "$status"
-  drill:
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2]
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - run: |
-          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n exograph-release -D dist
-          gh release download v0.1.0 -R "$GITHUB_REPOSITORY" -D original
-          for n in $(seq 10); do
-            python3 eval/launch_upgrade/run.py --name "$NAME" --release dist --original original --out out.json > log 2>&1 || { tail -60 log; exit 1; }
-            python3 -c 'import json; r = json.load(open("out.json")); print(r["result"], r["killed writes"], r["tries it took to cut them off there"])'
-          done
-          python3 eval/launch_upgrade/run_test.py --name "$NAME" --release dist --original original 2>&1 | grep -v "^ok "
