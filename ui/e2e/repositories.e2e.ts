@@ -527,6 +527,90 @@ test.describe('exploring a repository on the Atlas', () => {
     });
   });
 
+  test('the code map fills its panel and keeps its height, with the files below it', async ({
+    page,
+  }) => {
+    const root = bareRoot('map-height', (at) => {
+      addRepository(at);
+      // A mention adds a button to the bar over the map, which then wraps in less room.
+      write(at, 'team/platform/shop.md', '- [fact] The shop is called tidepool #stated');
+    });
+    await serving(root, [ALICE], async (alice) => {
+      const map = page.getByRole('region', { name: 'Code map' });
+      const field = map.getByLabel('Repository, folders, files and linked notes');
+      // Every height the map has in a second, as laid out: it is drawn smaller while it
+      // arrives. And how far it is from filling the panel, or from its least height.
+      const watched = () =>
+        field.evaluate(async (svg) => {
+          const height = () => svg.parentElement?.offsetHeight ?? 0;
+          const seen = new Set<number>();
+          const start = performance.now();
+          while (performance.now() - start < 1000) {
+            seen.add(height());
+            await new Promise(requestAnimationFrame);
+          }
+          const bars = [
+            ...(svg.closest('section')?.querySelectorAll<HTMLElement>('.ink-bar') ?? []),
+          ]
+            .map((bar) => bar.offsetHeight)
+            .reduce((sum, bar) => sum + bar, 0);
+          const panel = svg.closest('[data-code-panel]')?.clientHeight ?? window.innerHeight;
+          return { heights: [...seen], off: height() + bars - Math.max(panel, 340 + bars) };
+        });
+      const settles = async (what: string) => {
+        await expect(async () => {
+          const { heights, off } = await watched();
+          expect(heights, what).toHaveLength(1);
+          expect(Math.abs(off), what).toBeLessThanOrEqual(2);
+        }).toPass({ timeout: 8000 });
+        await expect(field.getByText('tidepool', { exact: true }), what).toBeInViewport();
+      };
+      for (const [width, height] of [
+        [1101, 800],
+        [1280, 720],
+        [1366, 768],
+        [1440, 900],
+        [1920, 960],
+      ] as const) {
+        const size = `${String(width)}×${String(height)}`;
+        await page.setViewportSize({ width, height });
+        await open(page, alice, place({ repo: TIDEPOOL }));
+        await expect(map.getByRole('button', { name: '1 mentions' })).toBeVisible();
+        await settles(size);
+        await map.getByRole('button', { name: 'File list' }).click();
+        await expect(
+          level(page, `In ${TIDEPOOL}`).getByRole('button', { name: 'src' }),
+        ).toBeInViewport();
+      }
+
+      // The window changes while the map is open, and so does the room beside it. At this
+      // size the bars wrap beside the details, and the map is higher than its least height.
+      const resized = async (height: number) => {
+        const before = await field.evaluate((svg) => svg.parentElement?.offsetHeight);
+        await page.setViewportSize({ width: 1280, height });
+        await expect
+          .poll(() => field.evaluate((svg) => svg.parentElement?.offsetHeight))
+          .not.toBe(before);
+      };
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await open(page, alice, place({ repo: TIDEPOOL }));
+      await expect(map.getByRole('button', { name: '1 mentions' })).toBeVisible();
+      await settles('1280×900');
+      await map.getByRole('button', { name: 'Expand map' }).click();
+      await settles('expanded');
+      await map.getByRole('button', { name: 'Notes' }).click();
+      await settles('beside the details again');
+      await resized(720);
+      await settles('made lower');
+      await resized(900);
+      await settles('made higher');
+      await map.getByRole('button', { name: 'Full screen' }).click();
+      await settles('full screen');
+      await resized(720);
+      await settles('full screen, made lower');
+    });
+  });
+
   test('beside a full vault that never mentions it, a symbol is found without its notes', async ({
     page,
   }) => {
