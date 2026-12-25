@@ -4,11 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { publishLiveEvent } from '../../live/bus';
 import * as source from '../../live/source';
+import { readLiveState, subscribeLiveState } from '../../live/state';
 import type { StreamHandlers } from '../../live/types';
 import { SESSION } from '../../test/fixtures';
 import * as palette from '../sonification';
 import { answerFromWorld, makeFixtureWorld } from '../fixture';
-import { activity, replay } from './stream';
+import { subscribeActivity } from './stream';
 import { fakePage } from '../display/testing';
 import { graphClient, quietCanvas, renderApp } from '../test-helpers';
 
@@ -44,7 +45,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function open(cut = false) {
+async function open(cut = false, live = false) {
   let project = world;
   const client = graphClient({
     answer: (query) => {
@@ -53,7 +54,7 @@ async function open(cut = false) {
     },
     session: { ...SESSION, vaults: { read: ['team/orchard'], write: [] } },
   });
-  const router = renderApp(client, '/atlas?vault=team%2Forchard');
+  const router = renderApp(client, '/atlas?vault=team%2Forchard' + (live ? '&live=1' : ''));
   const user = userEvent.setup();
   const opener = await screen.findByRole('button', { name: 'Display and sound' });
   opener.focus();
@@ -72,13 +73,20 @@ async function open(cut = false) {
 }
 
 it('returns to the same Atlas view after a quiet keyboard presentation', async () => {
-  const { user, router, opener } = await open();
+  const { user, router, opener } = await open(false, true);
+  const overlay = screen.getByTestId('live-overlay');
+  await user.click(button('Done'));
+  const live = within(overlay).getByRole('button', { name: /^Live:/ });
+  await user.click(live);
+  expect(live).toHaveAttribute('aria-expanded', 'true');
+  await user.click(opener);
   const original = router.state.location;
   expect(screen.queryByText(/Preview growth/)).toBeNull();
   expect(screen.queryByTestId('atlas-ambient')).toBeNull();
   expect(button('Atlas sound')).toHaveAttribute('aria-pressed', 'false');
   await user.click(screen.getByLabelText('Idle motion'));
   await user.click(button('Open display'));
+  expect(overlay).not.toBeVisible();
   const display = within(screen.getByRole('dialog', { name: 'Graph display' }));
   expect(display.getByText('Illustration, not your graph')).toBeVisible();
   expect(screen.queryByTestId('atlas-ambient')).toBeNull();
@@ -108,6 +116,8 @@ it('returns to the same Atlas view after a quiet keyboard presentation', async (
   expect(opener).toHaveFocus();
   expect(screen.getByTestId('atlas-ambient')).toBeInTheDocument();
   expect(router.state.location).toBe(original);
+  expect(overlay).toBeVisible();
+  expect(live).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(opener);
   await user.click(screen.getByLabelText('Idle motion'));
   expect(screen.queryByTestId('atlas-ambient')).toBeNull();
@@ -202,9 +212,9 @@ it('uses one sound path across a burst, replay, a private view and teardown', as
 it('reports activity before filtering without forwarding a hidden call', async () => {
   const { user } = await open();
   const poke = vi.fn();
-  const stop = activity.subscribe(poke);
+  const stop = subscribeActivity(poke);
   const states: boolean[] = [];
-  const release = replay.subscribe(() => states.push(replay.get()));
+  const release = subscribeLiveState(({ replaying }) => states.push(replaying));
   try {
     await user.click(button('Done'));
     act(() => feed.onEvent({ ...hit, chain: ['person:alice'], via: 'ui' }));
@@ -212,7 +222,7 @@ it('reports activity before filtering without forwarding a hidden call', async (
     act(() => feed.onEvent({ ...hit, seq: 2 }));
     await user.click(document.querySelector('[data-trace-drawer] button') as HTMLButtonElement);
     await user.click(screen.getByRole('button', { name: /^Replay/ }));
-    expect(replay.get()).toBe(true);
+    expect(readLiveState().replaying).toBe(true);
     await waitFor(() => expect(states.slice(-2)).toEqual([true, false]));
   } finally {
     stop();

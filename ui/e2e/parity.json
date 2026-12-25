@@ -274,6 +274,31 @@
       "areas": ["keyboard"]
     },
     {
+      "file": "live-story.e2e.ts",
+      "title": "live on the atlas › two writers and a reader are one story, each call told once",
+      "areas": ["live activity", "graph", "attribution", "keyboard", "accessibility"]
+    },
+    {
+      "file": "live-story.e2e.ts",
+      "title": "live on the atlas › turned off, it leaves nothing on the map and asks nothing more",
+      "areas": ["live activity"]
+    },
+    {
+      "file": "live-story.e2e.ts",
+      "title": "live on the atlas › another person sees nothing of what they may not read",
+      "areas": ["live activity", "access"]
+    },
+    {
+      "file": "live-story.e2e.ts",
+      "title": "live on the atlas › with reduced motion the same calls are told, and nothing moves",
+      "areas": ["live activity", "accessibility"]
+    },
+    {
+      "file": "live-story.e2e.ts",
+      "title": "live at 1,200 notes › panning and zooming stay within the frame budget while agents work",
+      "areas": ["live activity", "performance"]
+    },
+    {
       "file": "live.e2e.ts",
       "title": "live agent activity › a stdio agent’s calls show in the trace drawer within 500ms",
       "areas": ["live activity"]

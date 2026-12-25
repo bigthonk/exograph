@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { Session } from '../../api/generated';
 import { subscribeLiveEvents } from '../../live/bus';
+import { readLiveState, subscribeLiveState } from '../../live/state';
 import {
   activityFromPulse,
   frameFromScene,
@@ -11,12 +12,12 @@ import {
 import { pulseFor } from '../live/pulse';
 import { passes } from '../model';
 import type { MapView } from './ring';
-import { connection } from './stream';
 
 // Never open a second stream. The frame has already applied viewer and trace filters.
 function follow(send: DisplaySink['activity']) {
   return subscribeLiveEvents((event, meta) => {
-    if (meta.replayed || document.visibilityState === 'hidden' || connection.get() !== 'live')
+    const { status, replaying } = readLiveState();
+    if (meta.replayed || replaying || document.visibilityState === 'hidden' || status !== 'live')
       return;
     const pulse = pulseFor(event);
     const activity = pulse && activityFromPulse(pulse);
@@ -57,12 +58,15 @@ export function useFeed(
       viewer,
       loadedOnly: true,
       open(target, signal) {
-        const status = () => target.status(connection.get());
-        status();
+        const reportStatus = () => {
+          const { status } = readLiveState();
+          target.status(status === 'idle' ? 'connecting' : status);
+        };
+        reportStatus();
         if (signal.aborted) return;
         target.frame(frame());
         sink.current = target;
-        const stopStatus = connection.subscribe(status);
+        const stopStatus = subscribeLiveState(reportStatus);
         const stop = follow(target.activity);
         signal.addEventListener(
           'abort',

@@ -2,12 +2,12 @@ import { renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 
 import { publishLiveEvent } from '../../live/bus';
+import { publishLiveState, resetLiveState } from '../../live/state';
 import { SESSION } from '../../test/fixtures';
 import { ambientScene, restingInputs } from '../ambient/fixture';
 import { DisplayEngine } from '../display/engine';
 import { fakePage, fakeSize, paperCanvases } from '../display/testing';
 import { useFeed } from './feed';
-import { connection } from './stream';
 
 it('runs eight hours of filtered calls with reduced motion and forgets the private source on denial', () => {
   const scene = ambientScene(['org', 'team/hidden'], 1200);
@@ -39,13 +39,17 @@ it('runs eight hours of filtered calls with reduced motion and forgets the priva
   });
   const play = vi.fn();
   try {
-    connection.publish('live');
+    publishLiveState({ status: 'live' });
     engine.setSource(result.current);
     engine.setSound({ start: vi.fn(), play, stop: vi.fn() });
     engine.showPrivate();
     vi.advanceTimersByTime(100);
     expect(engine.getState().notes?.drawn).toBe(notes.length);
     engine.toggleSound();
+    publishLiveState({ replaying: true });
+    publishLiveEvent(search);
+    publishLiveState({ replaying: false });
+    expect(play).not.toHaveBeenCalled();
     for (let minute = 0; minute < 480; minute++) {
       publishLiveEvent(search, { replayed: true });
       publishLiveEvent({ ...search, seq: minute + 1 });
@@ -57,9 +61,9 @@ it('runs eight hours of filtered calls with reduced motion and forgets the priva
       expect(vi.getTimerCount()).toBe(0);
     }
     expect(play).toHaveBeenCalledTimes(480);
-    connection.publish('denied');
+    publishLiveState({ status: 'denied' });
     expect(engine.getState()).toMatchObject({ view: 'illustration', notes: null, sound: false });
-    connection.publish('live');
+    publishLiveState({ status: 'live' });
     publishLiveEvent(search);
     vi.advanceTimersByTime(1000);
     expect(play).toHaveBeenCalledTimes(480);
@@ -67,7 +71,7 @@ it('runs eight hours of filtered calls with reduced motion and forgets the priva
   } finally {
     detach();
     unmount();
-    connection.publish('connecting');
+    resetLiveState();
     delete document.documentElement.dataset['motion'];
     vi.useRealTimers();
   }

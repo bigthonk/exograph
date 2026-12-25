@@ -1,8 +1,8 @@
 // The steps the overlay and its text show, from the frame's one live stream
-// (live/bus.ts). It takes the place of useLiveFiring where the overlay is mounted: with
-// both, every call would be painted twice, past the limit of pulses in a region.
+// (live/bus.ts). Nothing else may paint them: a call also fired into the engine (firing.ts)
+// would be painted twice, past the limit of pulses in a region.
 //
-// The one call it can make is the evidence lookup useLiveFiring makes (live/evidence.ts):
+// The one call it can make is the evidence lookup of a write (live/evidence.ts):
 // `links` for the new lines of a live write, as the viewer, kept for its replay.
 // The stream publishes no such lookup, live or replayed (live/useLiveTrace.ts), so none is
 // a step here.

@@ -3,21 +3,15 @@
 // every keyboard path, and this canvas draws the tree's focus as a ring. The engine
 // (engine.ts) owns the camera and the frame loop; this component only mounts it.
 
-import {
-  useSyncExternalStore,
-  useState,
-  useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
-  useRef,
-  type Ref,
-} from 'react';
+import { useState, useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
 
 import { AmbientCanvas, engineView, type AmbientHandle } from './ambient';
-import { activity, replay } from './presentation/stream';
+import { useLiveState } from '../live/state';
+import { subscribeActivity } from './presentation/stream';
 import { SelectionGraph } from './SelectionGraph';
 import { AtlasEngine, type EngineInputs } from './engine';
 import type { ShelfCell } from './layout';
+import { LiveOverlay, LiveStory } from './liveOverlay';
 
 export type { ViewInfo } from './engine';
 
@@ -38,15 +32,26 @@ export interface AtlasCanvasHandle {
   frameFolder: (vault: string, folder: string) => void;
 }
 
+/** Where everything is until there is an engine to ask. */
+const OFF_MAP = { x: -10_000, y: -10_000 };
+
 export function AtlasCanvas({
   ref,
+  live = false,
   idleMotion = false,
+  displayOpen = false,
   ...inputs
-}: EngineInputs & { ref?: Ref<AtlasCanvasHandle>; idleMotion?: boolean }) {
+}: EngineInputs & {
+  ref?: Ref<AtlasCanvasHandle>;
+  /** Tell over the map what each live call does (liveOverlay/). */
+  live?: boolean;
+  idleMotion?: boolean;
+  displayOpen?: boolean;
+}) {
   const ambient = useRef<AmbientHandle>(null);
-  const replaying = useSyncExternalStore(replay.subscribe, replay.get);
+  const { replaying } = useLiveState();
   useLayoutEffect(() => {
-    if (idleMotion) return activity.subscribe(() => ambient.current?.activity());
+    if (idleMotion) return subscribeActivity(() => ambient.current?.activity());
   }, [idleMotion]);
   const [traceOnly, setTraceOnly] = useState(false);
   const [legend, setLegend] = useState(false);
@@ -54,6 +59,15 @@ export function AtlasCanvas({
   const boxRef = useRef<HTMLDivElement>(null);
   const engine = useRef<AtlasEngine | null>(null);
   const latest = useRef(inputs);
+  const [story] = useState(() => new LiveStory());
+  const [camera] = useState(() => ({
+    project: (point: { x: number; y: number }) => engine.current?.project(point) ?? OFF_MAP,
+    get zoom() {
+      return engine.current?.zoom ?? 1;
+    },
+    revealNote: (key: string) => engine.current?.revealNote(key),
+    revealVault: (id: string) => engine.current?.revealVault(id),
+  }));
   const [previousSelection, setPreviousSelection] = useState(inputs.selected);
   const [detail, setDetail] = useState<string | null>(null);
   const dismiss = useRef<((done: () => void) => void) | null>(null);
@@ -89,6 +103,7 @@ export function AtlasCanvas({
         inputs.onCamera?.(camera);
       },
       onSelectNote: choose,
+      ...(live ? { onGrowth: story.grew } : {}),
     };
     engine.current?.update(latest.current);
   });
@@ -143,6 +158,17 @@ export function AtlasCanvas({
         replaying={replaying}
         view={() => engineView(engine.current, canvasRef.current)}
       />
+      {live && (
+        <LiveOverlay
+          story={story}
+          scene={inputs.scene}
+          filters={inputs.filters}
+          focusedVault={inputs.focusedVault}
+          asOf={inputs.asOf}
+          camera={camera}
+          covered={!!selected || displayOpen}
+        />
+      )}
       <div
         hidden={!!selected}
         className="absolute right-3 bottom-3 flex items-center gap-1 rounded-full border border-map-line bg-map px-2 py-1 text-xs text-map-ink"

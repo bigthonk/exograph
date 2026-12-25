@@ -1,16 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { useReadySession } from '../../app/session-context';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { useOverlay } from '../../keyboard/useOverlay';
+import { useLiveState } from '../../live/state';
 import type { GraphExport } from '../../sharing/privacy';
 import { AmbientDisplay } from '../display';
 import type { SoundPreferences } from '../sonification';
 import { useFeed } from './feed';
 import { confirmedRing, type MapView } from './ring';
 import { graphAudio } from './sound';
-import { connection } from './stream';
 
 interface Props extends MapView {
   hasNotes: boolean;
@@ -24,7 +24,7 @@ interface Props extends MapView {
 export function Presentation(props: Props) {
   const { idleMotion, setIdleMotion, display, setDisplay } = props;
   const session = useReadySession();
-  const status = useSyncExternalStore(connection.subscribe, connection.get);
+  const { status } = useLiveState();
   const opener = useRef<HTMLButtonElement>(null);
   const [settings, setSettings] = useState(false);
   useOverlay(settings);

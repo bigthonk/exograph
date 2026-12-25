@@ -39,7 +39,7 @@ const source: PrivateSource = {
 - `sink.status` needs the live stream's own status: `connecting`, `live`, `lost` and
   `denied`. The live bus (`subscribeLiveEvents`) carries calls. The Atlas adapter in
   [presentation/feed.ts](../presentation/feed.ts) reads connection status from
-  [presentation/stream.ts](../presentation/stream.ts), published by `useLiveTrace`.
+  [live/state.ts](../../live/state.ts), published by `useLiveTrace`.
 - `sink.frame` replaces the whole picture. Send a new one when the graph changes, and
   send it before the activity on a new note.
 - `privateSource={null}` when nobody is signed in: then there is no private view.

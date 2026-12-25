@@ -6,6 +6,7 @@ import { Link } from 'react-router';
 
 import { Button } from '../../components/Button';
 import { eventTime } from '../../live/format';
+import { useRepositoryNames } from '../code/names';
 import { codeHref } from '../code/place';
 import type { FiringPlace } from '../firing';
 import { inspectorHref } from '../url';
@@ -20,9 +21,9 @@ function hrefOf(place: FiringPlace): string | null {
   return inspectorHref(place.vault, place.note, null);
 }
 
-/** Its path and vault, which no two notes share. */
-function nameOf(place: FiringPlace): string {
-  if (place.repo !== undefined) return place.repo;
+/** Its path and vault, which no two notes share; a repository as the map calls it. */
+function nameOf(place: FiringPlace, repoName: (id: string) => string): string {
+  if (place.repo !== undefined) return repoName(place.repo);
   return place.note === undefined ? (place.vault ?? '') : `${place.note} in ${place.vault ?? ''}`;
 }
 
@@ -81,6 +82,7 @@ function linesOf(step: TrailStep, linked: Linked, project: Project): Line[] {
 }
 
 function Places({ places, project }: { places: readonly FiringPlace[]; project: Project }) {
+  const { of } = useRepositoryNames();
   const readable = places.filter((place) => project(place).state !== 'refused');
   const refused = places.length - readable.length;
   return (
@@ -92,10 +94,10 @@ function Places({ places, project }: { places: readonly FiringPlace[]; project: 
             {i > 0 && ', '}
             {href ? (
               <Link to={href} className="font-medium text-accent underline underline-offset-2">
-                {nameOf(place)}
+                {nameOf(place, of)}
               </Link>
             ) : (
-              nameOf(place)
+              nameOf(place, of)
             )}
             {project(place).state === 'missing' && ' (not on this map)'}
           </span>

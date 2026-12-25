@@ -80,7 +80,6 @@ import { liveBackendServed } from '../live/source';
 import { COMPARE_OPEN } from '../timeline';
 import { isTraceStepState } from './live/pulse';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
-import { useLiveFiring } from './live/useLiveFiring';
 import { AsOfBanner, Scrubber } from './Scrubber';
 import { MapBar, SourcesPanel } from './SourcesPanel';
 import { folderRowId, noteRowId, pathTo, treeRows, vaultRowId, type TreeRow } from './tree';
@@ -785,12 +784,12 @@ function LiveAtlas({
   }, [hood, selectedKey, scene]);
 
   // Live firing (spec 8.6): off by default, and in the address as live=1 (spec 2).
-  // While on, events paint on the map. Until M4's routes are served, Live is hidden.
+  // While on, the map tells what each call did (liveOverlay/). Until M4's routes are
+  // served, Live is hidden.
   const liveServed = liveBackendServed();
   const live = liveServed && loc.live;
   const [idleMotion, setIdleMotion] = useState(false);
   const [display, setDisplay] = useState(false);
-  useLiveFiring(live && !display, api);
   const toggleLive = useCallback(() => {
     update({ live: !locRef.current.live });
   }, [update]);
@@ -1690,6 +1689,8 @@ function LiveAtlas({
                   onView={onView}
                   start={kept?.camera ?? null}
                   onCamera={onCamera}
+                  live={live}
+                  displayOpen={display}
                 />
                 {(snapshot.status === 'loading' && !overview) ||
                 (groups === null && focusedState?.status === 'loading' && only !== null) ||
