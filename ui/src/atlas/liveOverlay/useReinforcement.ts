@@ -20,7 +20,7 @@ import { lineOf, noteId, pointersOf, weigh, type Weighed } from './reinforce';
 export const MAX_CLAIMS = 3;
 /** Writes waiting to be looked at. In a burst, those past it are left out. */
 export const MAX_WRITES = 6;
-/** Claims read for one write. */
+/** Claims read for one write, beside those shown already. */
 const CLAIMS_A_WRITE = 2;
 /** For how long a call of this page's may take to come back on the stream. */
 const OWN_READ_MS = 15_000;
@@ -35,6 +35,8 @@ export interface Reinforced extends Weighed {
 }
 
 const NONE: readonly Reinforced[] = [];
+/** Never counted anew: the map tells news by its number, whatever the session. */
+let count = 0;
 
 interface Reinforcement {
   claims: readonly Reinforced[];
@@ -48,6 +50,8 @@ export function useReinforcement(
   viewer: readonly string[],
   /** Starts over, and forgets everything, when it changes. */
   scope: string,
+  /** Whether a call came too late to be news (`LiveStory.isLate`). */
+  isLate: (time: string, wall: number) => boolean,
 ): Reinforcement {
   const [claims, setClaims] = useState(NONE);
   const [own] = useState(() => new Set<string>());
@@ -59,7 +63,6 @@ export function useReinforcement(
     const shown = new Map<string, Reinforced>();
     /** The notes read here whose call has not come back yet, with when. */
     const reading = new Map<string, number>();
-    let count = 0;
     let waiting = 0;
     let last = Promise.resolve();
 
@@ -88,7 +91,13 @@ export function useReinforcement(
         .slice(0, EVIDENCE_LINES)
         .map((line_id) => ({ vault: write.vault, note: write.note, line_id }));
       const links = [...evidence];
-      for (const line of lines) links.push(...(await pointersOf(api, line, signal)));
+      for (const line of lines) {
+        // An aborted lookup of evidence answers like one that found nothing.
+        if (signal.aborted) return;
+        const pointers = await pointersOf(api, line, signal);
+        if (!pointers) return;
+        links.push(...pointers);
+      }
       const endorsed = links
         .filter(({ kind, name }) => kind === 'relation' && name === 'endorses')
         .map(({ to }) => lineOf(to));
@@ -100,15 +109,16 @@ export function useReinforcement(
         )
         .map(({ resonance }) => resonance.claim);
       const about = new Map(
-        [...endorsed, ...touched].flatMap((claim) => (claim ? [[lineKey(claim), claim]] : [])),
+        [...touched, ...endorsed].flatMap((claim) => (claim ? [[lineKey(claim), claim]] : [])),
       );
-      for (const claim of [...about.values()].slice(0, Math.max(CLAIMS_A_WRITE, touched.length))) {
+      for (const claim of [...about.values()].slice(0, touched.length + CLAIMS_A_WRITE)) {
         await look(claim, lines, links);
       }
     };
 
     const stop = subscribeLiveEvents((event, { replayed }) => {
       if (replayed) return;
+      const late = isLate(event.t, Date.now());
       const { subject } = event;
       if (event.tool === 'read' && subject?.vault && subject.note && isOwnCall(event, viewer)) {
         const note = { vault: subject.vault, note: subject.note };
@@ -120,7 +130,7 @@ export function useReinforcement(
         }
         reading.delete(noteId(note));
       }
-      if (!event.ok || !event.write?.line_ids.length || waiting >= MAX_WRITES) return;
+      if (late || !event.ok || !event.write?.line_ids.length || waiting >= MAX_WRITES) return;
       waiting += 1;
       last = last
         .then(() => (signal.aborted ? undefined : study(event)))
@@ -135,7 +145,7 @@ export function useReinforcement(
       abort();
       setClaims(NONE);
     };
-  }, [on, api, viewer, scope, own]);
+  }, [on, api, viewer, scope, own, isLate]);
 
   const isOwnRead = useCallback(
     ({ tool, time, pulse }: TrailStep) => {

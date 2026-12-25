@@ -27,11 +27,14 @@ export function Markers({
   rows,
   claim,
   project,
+  hidden = false,
 }: {
   rows: readonly PresenceRow[];
   /** The claim reinforced last. */
   claim: Reinforced | undefined;
   project: Project;
+  /** Not seen now, so nothing follows the camera. The time of each mark runs on. */
+  hidden?: boolean;
 }) {
   const [, redraw] = useState('');
   const spot = (place: FiringPlace): (Point & { r: number }) | null => {
@@ -49,7 +52,7 @@ export function Markers({
   const none = rows.length === 0 && !about;
 
   useEffect(() => {
-    if (none) return;
+    if (none || hidden) return;
     let frame = 0;
     let last = '';
     const look = () => {
@@ -67,7 +70,7 @@ export function Markers({
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [none, rows, about, project]);
+  }, [none, hidden, rows, about, project]);
 
   const at = about ? spot({ vault: about.vault, note: about.note }) : null;
   return (

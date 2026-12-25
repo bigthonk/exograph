@@ -34,14 +34,17 @@ export function lineOf(end: LinkEnd): LineId | null {
     : null;
 }
 
-/** What a new line points at and is anchored to. Its evidence has been asked for already. */
+/**
+ * What a new line points at and is anchored to, or null when the answer is not whole. Its
+ * evidence has been asked for already.
+ */
 export async function pointersOf(api: Caller, at: LineId, signal: AbortSignal) {
   const answer = await api.call(
     'links',
     { ...at, kind: ['relation', 'anchor'], direction: 'out', limit: MAX_EDGES },
     { signal },
   );
-  return answer.edges ?? [];
+  return answer.cut || answer.more ? null : (answer.edges ?? []);
 }
 
 /**

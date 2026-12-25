@@ -79,7 +79,8 @@ export function LiveOverlay(props: LiveOverlayProps) {
   const trails = useTrails(true, api);
   const rows = useAgentPresence(status, scope);
   // The past does not change: a claim is reinforced now.
-  const { claims, isOwnRead } = useReinforcement(asOf === null, api, viewer, filter);
+  const isLate = useCallback((time: string, wall: number) => story.isLate(time, wall), [story]);
+  const { claims, isOwnRead } = useReinforcement(asOf === null, api, viewer, filter, isLate);
   const { clear } = trails;
 
   useEffect(() => {
@@ -90,8 +91,10 @@ export function LiveOverlay(props: LiveOverlayProps) {
       if (now.stopped !== before.stopped) clear('replay');
       if (now.replaying === before.replaying) return;
       window.clearTimeout(timer);
-      setEnding(!now.replaying);
-      if (now.replaying) return;
+      // A replay that was stopped has left no marks to wait for.
+      const ends = !now.replaying && now.stopped === before.stopped;
+      setEnding(ends);
+      if (!ends) return;
       timer = window.setTimeout(() => {
         setEnding(false);
       }, REPLAY_TAIL_MS);
@@ -124,6 +127,13 @@ export function LiveOverlay(props: LiveOverlayProps) {
     story.follow(steps, { scene, project, replay }, browserClock.now(), Date.now());
   }, [story, steps, scene, project, replay]);
 
+  useLayoutEffect(
+    () => () => {
+      story.reset();
+    },
+    [story],
+  );
+
   const { focus } = useAtlasFiring();
   const onFollow = ({ target }: AgentTarget) => {
     const place = standing(target, scene);
@@ -148,7 +158,7 @@ export function LiveOverlay(props: LiveOverlayProps) {
         still={reducedMotion}
       />
       <div hidden={played}>
-        <Markers rows={rows} claim={shownClaims[0]} project={atVault} />
+        <Markers rows={rows} claim={shownClaims[0]} project={atVault} hidden={covered || played} />
       </div>
       {/* As wide as the map: on a narrow one the panel leaves the top row to growth's label. */}
       <div className="@container pointer-events-none absolute inset-0">

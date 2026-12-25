@@ -29,8 +29,9 @@ A badge says who called last and where. It is no highlight and does not move.
 - `Markers.tsx`: badges and ink, which follow the camera on each frame.
 - `Panel.tsx`: the same in words, with Follow, closed at first.
 - `reinforce.ts`, `useReinforcement.ts`: at most three `links` calls for a write's new
-  lines. Only when one endorses a claim is the claim read, with at most 24 calls, and at
-  most six writes wait at once. A replay, a past day and a failed write ask nothing.
+  lines. A claim is read, with at most 24 calls, only when one of them endorses it, or
+  when it is shown already and the write touches it or a note behind it. At most six writes
+  wait at once. A replay, a late call, a past day and a failed write ask nothing.
 
 ## Limits
 

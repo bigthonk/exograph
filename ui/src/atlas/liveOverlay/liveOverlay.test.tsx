@@ -130,6 +130,7 @@ async function openMap(first: MapProps = {}, memory = memoryApi(REINFORCED)) {
   return {
     user,
     camera,
+    story,
     ...memory,
     ...view,
     show: (props: MapProps) => {
@@ -220,6 +221,19 @@ describe('a claim that a live write reinforces', () => {
     await user.click(claim);
     expect(claim).toHaveAttribute('aria-expanded', 'true');
     expect(claims).toHaveTextContent('It does not show that the claim is true');
+  });
+
+  it('is not marked for a write the stream brings late', async () => {
+    const { asked } = await openMap();
+    send(read(READER, 'beds.md'));
+    act(() => handlers?.onLost());
+    act(() => handlers?.onOpen());
+    send({ ...visit(), t: new Date(Date.now() - 60_000).toISOString() });
+    await frames(150);
+    expect(screen.queryByTestId('reinforced-mark')).toBeNull();
+    expect(screen.queryByText(NEWS)).toBeNull();
+    // The words say what it wrote and what it had read.
+    expect(asked.every(({ args }) => args.kind?.join() === 'evidence')).toBe(true);
   });
 
   it('keeps its mark on the map for seconds, and its words longer', async () => {
@@ -417,7 +431,7 @@ describe('turned off in the middle', () => {
     const [hear, watch] = [bus.subscribeLiveEvents, liveState.subscribeLiveState];
     vi.spyOn(bus, 'subscribeLiveEvents').mockImplementation((to) => count(hear(to)));
     vi.spyOn(liveState, 'subscribeLiveState').mockImplementation((to) => count(watch(to)));
-    const { show, asked, container } = await openMap();
+    const { show, asked, container, story } = await openMap();
     send(visit(), read(READER, 'beds.md'));
     await frames(30);
     expect(marks()).not.toEqual([]);
@@ -426,6 +440,7 @@ describe('turned off in the middle', () => {
     show({ live: false });
     expect(screen.queryByTestId('live-overlay')).toBeNull();
     expect(listening).toBe(0);
+    expect(story.playing()).toEqual([]);
     const before = asked.length;
     requested.mockClear();
     send(visit(), read(READER, 'pump.md'));
@@ -473,6 +488,10 @@ describe('the words', () => {
     show({ covered: true });
     await frames();
     expect(marks()).toEqual([]);
+    // Nor does it follow the camera for nobody.
+    const requested = vi.spyOn(window, 'requestAnimationFrame');
+    await frames();
+    expect(requested).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: /^Live: / })).toBeNull();
   });
 });

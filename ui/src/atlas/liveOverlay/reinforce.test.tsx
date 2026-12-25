@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { publishLiveEvent } from '../../live/bus';
 import type { LiveEvent } from '../../live/types';
 import { forgetEvidence } from '../live/evidence';
-import { burst, DISPUTED } from '../resonance/testing';
+import { burst, DISPUTED, type Observation } from '../resonance/testing';
 import { trailPulse, trailStep } from '../trails/step';
 import { MAX_CALLS, weigh } from './reinforce';
 import {
@@ -31,6 +31,8 @@ beforeEach(() => {
   forgetEvidence();
 });
 
+const isLate = vi.fn(() => false);
+
 async function settle() {
   for (let i = 0; i < 12; i += 1) await act(() => new Promise((go) => setTimeout(go, 0)));
 }
@@ -44,9 +46,12 @@ async function publish(...events: LiveEvent[]) {
 
 function watching(memory: Parameters<typeof memoryApi>[0], hidden?: readonly string[]) {
   const made = memoryApi(memory, hidden);
-  const hook = renderHook(({ on, scope }) => useReinforcement(on, made.api, VIEWER, scope), {
-    initialProps: { on: true, scope: 'a' },
-  });
+  const hook = renderHook(
+    ({ on, scope }) => useReinforcement(on, made.api, VIEWER, scope, isLate),
+    {
+      initialProps: { on: true, scope: 'a' },
+    },
+  );
   return { ...made, ...hook, claims: () => hook.result.current.claims };
 }
 
@@ -93,7 +98,7 @@ describe('a claim is reinforced', () => {
   it('once by two writers at once, in the order they wrote', async () => {
     const { claims } = watching(DISPUTED);
     await publish(write(WRITER, 'review.md', 'a9ee00000001'), visit());
-    expect(claims().map(({ id }) => id)).toEqual([1]);
+    expect(claims()).toHaveLength(1);
   });
 });
 
@@ -124,7 +129,90 @@ it('looks at no more than so many writes of a burst', async () => {
   expect(looked.size).toBe(MAX_WRITES);
 });
 
+it('says nothing of a write that came late, and asks nothing', async () => {
+  const { claims, asked } = watching(REINFORCED);
+  isLate.mockReturnValueOnce(true);
+  await publish(visit());
+  expect(claims()).toEqual([]);
+  expect(asked).toEqual([]);
+});
+
+it('reads a claim shown again even when the write endorses two others', async () => {
+  const other = (n: number) => ({
+    id: `e0000000000${n}`,
+    says: `Claim ${n}`,
+    src: ['sources/pump-log.md'],
+  });
+  const review = DISPUTED['review.md'];
+  if (!Array.isArray(review)) throw new Error('no review');
+  const { claims, state } = watching(REINFORCED);
+  await publish(visit());
+  state.memory = {
+    ...DISPUTED,
+    'others.md': [other(1), other(2)],
+    'review.md': [
+      ...(review as readonly Observation[]),
+      { id: 'f00000000001', says: 'One', endorses: 'e00000000001' },
+      { id: 'f00000000002', says: 'Two', endorses: 'e00000000002' },
+    ],
+  };
+  const line_ids = ['f00000000001', 'f00000000002', 'd15a00000001'];
+  const wrote = write(WRITER, 'review.md');
+  await publish({ ...wrote, write: { vault: VAULT, note: 'review.md', line_ids } });
+  const shown = claims().find(({ resonance }) => resonance.claim.line_id === CLAIM.line_id);
+  expect(shown?.resonance.reactions.some(({ state: of }) => of === 'contradiction')).toBe(true);
+});
+
+it('does not judge by a part of what a new line points at', async () => {
+  const { api } = memoryApi(REINFORCED);
+  const calls: string[] = [];
+  const short = {
+    call: async (...args: Parameters<typeof api.call>) => {
+      calls.push(args[0]);
+      const answer = await api.call(...args);
+      const { kind } = args[1] as { kind?: string[] };
+      return kind?.join() === 'relation,anchor' ? { ...answer, more: true } : answer;
+    },
+  } as unknown as typeof api;
+  const { result } = renderHook(() => useReinforcement(true, short, VIEWER, 'a', isLate));
+  await publish(visit());
+  expect(result.current.claims).toEqual([]);
+  expect(calls).toHaveLength(2);
+});
+
 describe('stopping', () => {
+  it('never numbers news as before: the map would take it for what has faded', async () => {
+    const { claims, rerender } = watching(REINFORCED);
+    await publish(visit());
+    const [first] = claims();
+    rerender({ on: true, scope: 'b' });
+    await publish(visit());
+    const [second] = claims();
+    expect(second?.id).toBeGreaterThan(first?.id ?? Infinity);
+  });
+
+  it('asks nothing more when the lookup it waits for is aborted', async () => {
+    const asked: string[] = [];
+    const api = {
+      call: (_tool: string, args: { kind: string[] }, { signal }: { signal: AbortSignal }) => {
+        asked.push(args.kind.join());
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            reject(new DOMException('aborted', 'AbortError'));
+          });
+        });
+      },
+    } as unknown as Parameters<typeof useReinforcement>[1];
+    const { rerender } = renderHook(({ on }) => useReinforcement(on, api, VIEWER, 'a', isLate), {
+      initialProps: { on: true },
+    });
+    await publish(visit());
+    expect(asked).toEqual(['evidence']);
+    rerender({ on: false });
+    await settle();
+    expect(asked).toEqual(['evidence']);
+  });
+
   it('ends the calls on their way and forgets the claims', async () => {
     const { claims, asked, rerender } = watching(REINFORCED);
     await publish(visit());

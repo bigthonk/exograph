@@ -25,6 +25,8 @@ export const SAME_LINK_MS = 20_000;
 const SAME_NOTE_MS = 1_000;
 /** How long evidence waits for the note it starts from to come onto the map. */
 export const WAIT_MS = 20_000;
+/** The calls whose lateness is remembered: many more than are kept as steps. */
+const MOST_HEARD = 500;
 /** A call this much later than the quickest one is not news any more. */
 export const LATE_MS = 8_000;
 
@@ -67,14 +69,18 @@ export class LiveStory {
   private seen = new Set<string>();
   private drawn = NONE;
   private waiting: Array<{ step: TrailStep; since: number }> = [];
-  /** When growth drew each new note, and each link, and evidence each link. */
+  /** When growth drew each new note no write was seen of, each link, and evidence each link. */
   private readonly bloomed = new Map<string, number>();
+  /** Writes to notes the map did not have: growth's bloom of each is theirs. */
+  private readonly unseen = new Map<string, number>();
   private readonly grown = new Map<string, number>();
   private readonly told = new Map<string, number>();
   /** The shortest time a call took to get here: what the two clocks differ by, at most. */
   private lag = Infinity;
-  /** When the calls that came late finished: their evidence is no news either. */
-  private late = new Set<string>();
+  /** When the calls that came late finished: what follows from them is no news either. */
+  private readonly late = new Set<string>();
+  /** The times asked about, newest last. */
+  private readonly heard = new Set<string>();
   private readonly listeners = new Set<() => void>();
 
   readonly subscribe = (listener: () => void) => {
@@ -92,12 +98,11 @@ export class LiveStory {
    * clock of the steps, `wall` the time of day.
    */
   follow(steps: readonly TrailStep[], view: StoryView, now: number, wall: number) {
-    for (const times of [this.bloomed, this.grown, this.told]) forget(times, now);
+    for (const times of [this.bloomed, this.unseen, this.grown, this.told]) forget(times, now);
     const playing = view.replay === 'playing';
     const kept = new Set(steps.map(({ id }) => id));
     const fresh = steps.filter(({ id }) => !this.seen.has(id));
     this.seen = kept;
-    this.late = new Set(steps.flatMap(({ time }) => (this.late.has(time) ? [time] : [])));
 
     const shows = ({ source }: TrailStep) =>
       source === 'replay' ? view.replay !== 'none' : !playing;
@@ -108,7 +113,7 @@ export class LiveStory {
     ];
     this.waiting = [];
     for (const { step, since } of coming) {
-      const late = step.source === 'live' && this.isLate(step, wall);
+      const late = step.source === 'live' && this.isLate(step.time, wall);
       if (late || !shows(step)) continue;
       const played = this.cast(step, view, now);
       if (played === 'later') this.waiting.push({ step, since });
@@ -127,7 +132,8 @@ export class LiveStory {
   /** Hears what growth is about to draw; gives back the links evidence has drawn. */
   readonly grew = (changes: Additions, now = performance.now()): ReadonlySet<SceneEdge> => {
     for (const { note } of changes.notes) {
-      this.bloomed.set(placeKey({ vault: note.vault, note: note.path }), now);
+      const key = placeKey({ vault: note.vault, note: note.path });
+      if (!take(this.unseen, key)) this.bloomed.set(key, now);
     }
     const told = new Set<SceneEdge>();
     const drawn: string[] = [];
@@ -142,15 +148,34 @@ export class LiveStory {
     return told;
   };
 
-  /** After a stream was away it brings what it missed. Clocks that differ count for nothing. */
-  private isLate(step: TrailStep, wall: number): boolean {
-    if (step.pulse.kind === 'evidence') return this.late.has(step.time);
-    const lag = wall - Date.parse(step.time);
+  /**
+   * Whether a live call that finished at `time` is no news: after a stream was away it brings
+   * what it missed. Asked when the call comes, and answered the same from then on. Clocks
+   * that differ count for nothing.
+   */
+  isLate(time: string, wall: number): boolean {
+    if (this.heard.has(time)) return this.late.has(time);
+    this.heard.add(time);
+    // As many as could still be asked about: the steps kept, and the writes looked at.
+    for (const old of this.heard) {
+      if (this.heard.size <= MOST_HEARD) break;
+      this.heard.delete(old);
+      this.late.delete(old);
+    }
+    const lag = wall - Date.parse(time);
     if (!Number.isFinite(lag)) return false;
     this.lag = Math.min(this.lag, lag);
     if (lag - this.lag <= LATE_MS) return false;
-    this.late.add(step.time);
+    this.late.add(time);
     return true;
+  }
+
+  /** Live was turned off: nothing of it is told when it is on again. */
+  reset() {
+    this.seen.clear();
+    this.drawn = NONE;
+    this.waiting = [];
+    for (const times of [this.bloomed, this.unseen, this.grown, this.told]) times.clear();
   }
 
   /** The step as the map plays it: null when another layer does, or there is no place for it. */
@@ -165,9 +190,17 @@ export class LiveStory {
     const isLive = step.source === 'live';
     const stand = distinct(places.map(at));
     if (kind === 'write') {
-      const bloomed = (place: FiringPlace) =>
-        isLive && now - (this.bloomed.get(placeKey(place)) ?? -Infinity) < SAME_NOTE_MS;
-      const news = stand.filter((place) => isUp(place) && !bloomed(place));
+      const news = stand.filter((place) => {
+        const key = placeKey(place);
+        if (!isUp(place)) {
+          if (isLive) this.unseen.set(key, now);
+          return false;
+        }
+        const bloomed = isLive ? this.bloomed.get(key) : undefined;
+        // One bloom answers for one write.
+        this.bloomed.delete(key);
+        return bloomed === undefined || now - bloomed >= SAME_NOTE_MS;
+      });
       return news.length > 0 ? { ...step, pulse: { kind, places: news } } : null;
     }
     if (!from) return { ...step, pulse: { kind, places: stand } };

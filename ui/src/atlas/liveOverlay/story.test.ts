@@ -87,9 +87,9 @@ describe('a write', () => {
     const { changes } = index(mapOf([...NOTES, 'new.md']));
     expect(changes.notes).toHaveLength(1);
     expect(playing()).toEqual([]);
-    // A later write to the same note is an event of its own.
+    // The bloom was that write's. The next is an event of its own, however soon it comes.
     add(step('write', [at('new.md')]));
-    expect(playing()).toEqual([]);
+    expect(playing()).toEqual([['live', 'write', ['new.md']]]);
   });
 
   it('of a new note that growth drew first is not rung again; the next one is', () => {
@@ -98,7 +98,7 @@ describe('a write', () => {
     pass(200);
     add(step('write', [at('new.md')]));
     expect(playing()).toEqual([]);
-    pass(2_000);
+    pass(200);
     add(step('write', [at('new.md')]));
     expect(playing()).toEqual([['live', 'write', ['new.md']]]);
   });
@@ -255,6 +255,17 @@ describe('a stream that was away', () => {
     add(step('read', [at('beds.md')], { time: -119_000 }));
     expect(playing()).toHaveLength(2);
   });
+});
+
+it('takes nothing along when Live is turned off and on again', () => {
+  const { add, index, story, state, playing } = telling();
+  add(step('evidence', [at('beds.md')], { from: at('scout.md') }));
+  add(step('evidence', [at('beds.md')], { from: at('new.md') }));
+  story.reset();
+  state.steps = [];
+  const { told } = index(mapOf([...NOTES, 'new.md'], [edge('scout.md', 'beds.md')]));
+  expect(told.size).toBe(0);
+  expect(playing()).toEqual([]);
 });
 
 it('keeps no step that was cleared, and tells its listeners only of a change', () => {
