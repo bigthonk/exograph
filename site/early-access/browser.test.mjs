@@ -141,8 +141,8 @@ describe('the early-access page', { concurrency: 8 }, () => {
     await answer(page, ' reader@example.test ');
     await page.getByLabel('What would you use it for?').fill('  Our incident notes  ');
     await page.getByLabel('Maybe').check();
-    // Two presses in a row, before the page can answer.
-    await page.locator('#send').evaluate(button => { button.click(); button.click(); });
+    // Sent twice in a row, before the page can answer.
+    await page.locator('form').evaluate(form => { form.requestSubmit(); form.requestSubmit(); });
     await outcome(page, 'We have your request. Thank you.');
     const [sent, ...more] = posts(endpoint);
     assert.deepEqual(more, []);
