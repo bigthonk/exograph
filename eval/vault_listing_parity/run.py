@@ -77,6 +77,15 @@ def cargo(directory, **options):
     return made[0]
 
 
+def settings():
+    """The variables that change what Cargo makes. A flag can hold a path, so only a
+    profile's values are printed."""
+    names = sorted(k for k in os.environ if re.fullmatch(
+        r"CARGO_PROFILE_\w+|CARGO_INCREMENTAL|CARGO_BUILD_\w+|(CARGO_(ENCODED|TARGET_\w+)_)?RUSTFLAGS", k))
+    return "with " + ", ".join(f"`{k}={os.environ[k]}`" if k.startswith("CARGO_PROFILE_") else f"`{k}` set"
+                               for k in names) if names else "with no settings from the environment"
+
+
 def build():
     """Builds the binary and returns it with the revision it was built from."""
     before = source_state()
@@ -87,7 +96,7 @@ def build():
     return binary, {
         "Source revision": f"`{revision}`" + (", **with uncommitted changes**" if changes else ""),
         "`rattle/rust` tree": f"`{tree}`" + (" at that revision" if changes else ""),
-        "Built with": f"`{' '.join(BUILD)}`, {output('rustc', '--version')}",
+        "Built with": f"`{' '.join(BUILD)}`, {output('rustc', '--version')}, " + settings(),
     }
 
 
