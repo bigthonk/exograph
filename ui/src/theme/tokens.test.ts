@@ -200,6 +200,19 @@ describe('the components', () => {
       ['../atlas/render.ts', '#808080'],
       ['../recap/player/draw.ts', 'black'],
       ['../recap/player/draw.ts', 'white'],
+      // Pictures that leave the app: no token sheet exists there, so each has its own palette.
+      ['../sharing/movie/draw.ts', '#ffffff'],
+      ['../sharing/movie/draw.ts', '#9a9a9a'],
+      ['../sharing/movie/draw.ts', '#141414'],
+      ['../sharing/movie/draw.ts', '#3a3a3a'],
+      ['../sharing/movie/draw.ts', '#0e0e0e'],
+      ['../sharing/movie/draw.ts', '#6a6a6a'],
+      ['../sharing/movie/draw.ts', '#f0f0f0'],
+      ['../sharing/movie/draw.ts', '#c8c8c8'],
+      ['../sharing/portrait/index.ts', '#181818'],
+      ['../sharing/portrait/index.ts', '#fafafa'],
+      ['../sharing/portrait/index.ts', '#fafafa'],
+      ['../sharing/portrait/index.ts', '#181818'],
     ]);
   });
 
