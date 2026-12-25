@@ -246,7 +246,10 @@ async function linksOf(
       return undefined;
     }
     for (const { from, to, ...rest } of edges) {
-      if (isNote(from) && isNote(to)) links.push({ ...rest, from, to });
+      // Paths are compared from here on, and another vault can have the same ones.
+      if (isNote(from) && isNote(to) && from.vault === vault && to.vault === vault) {
+        links.push({ ...rest, from, to });
+      }
     }
     if (!answer.more) return links;
     if (answer.cursor === undefined) return undefined;

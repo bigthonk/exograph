@@ -319,6 +319,15 @@ describe('the look before it is shown', () => {
     expect(await found(cut)).toBeUndefined();
   });
 
+  it('does not take a note of another vault for one of the same path', async () => {
+    const elsewhere = linksWith(SURVEY, 'in', (edges) => {
+      for (const { from } of edges) {
+        if ('note' in from && from.note === EAST_QUAY) from.vault = 'org';
+      }
+    });
+    expect((await found(elsewhere))?.older.note).toBe(NIGHT_SHIFT);
+  });
+
   it('sees a direct link, and a route that is gone, since the first look', async () => {
     const direct = linksWith(EAST_QUAY, 'both', (edges) => {
       const [edge] = edges;
