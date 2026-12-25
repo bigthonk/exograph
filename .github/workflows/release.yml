@@ -1,7 +1,8 @@
 name: Release
 
 # Scratch branch only, never merged: the release checks on the native runners of macOS and Linux arm64, for the
-# files of one Release run. It publishes nothing.
+# files of one Release run. It publishes nothing. With `drill`, it runs only the upgrade drill of that commit, again
+# and again on macOS Intel, and keeps every log (#819).
 on:
   workflow_dispatch:
     inputs:
@@ -13,13 +14,17 @@ on:
         required: true
       packet:
         description: "The commit that has docs/launch/release-review"
-        required: true
+        required: false
+      drill:
+        description: "Only the upgrade drill, from this commit"
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   native:
+    if: inputs.drill == ''
     strategy:
       fail-fast: false
       matrix:
@@ -61,3 +66,43 @@ jobs:
         with:
           name: result-${{ matrix.os }}
           path: results/*.json
+
+  drill:
+    if: inputs.drill != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4]
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ inputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.drill }}
+          path: source
+      - name: Files
+        run: |
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n exograph-release -D dist
+          gh release download v0.1.0 -R "$GITHUB_REPOSITORY" -D original
+      - name: Drill
+        run: |
+          mkdir logs
+          (sysctl -n machdep.cpu.brand_string hw.ncpu; sw_vers; shasum -a 256 dist/*x86_64-apple-darwin*) | tee logs/machine.txt
+          name=$(basename dist/exograph-*-x86_64-apple-darwin.tar.gz -x86_64-apple-darwin.tar.gz)
+          bad=0
+          for n in 1 2 3 4 5; do
+            start=$(date +%s)
+            python3 source/eval/launch_upgrade/run.py --release dist --name "${name#exograph-}" --original original > "logs/$n.log" 2>&1 && ended=0 || ended=$?
+            echo "run $n: exit $ended, $(($(date +%s) - start)) s" | tee -a logs/summary.txt
+            [ "$ended" = 0 ] || { bad=1; tail -5 "logs/$n.log"; }
+          done
+          exit "$bad"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drill-macos-15-intel-${{ matrix.machine }}
+          path: logs
