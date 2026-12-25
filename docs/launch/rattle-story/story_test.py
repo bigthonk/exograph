@@ -51,14 +51,14 @@ def listing(text):
 
 # Stands in for Bazel: judges the listing in the worktree by the contract beside it.
 BAZEL = """#!/usr/bin/env python3
-import os, sys
+import json, os, sys
 text = open("../" + os.environ["GATE"], encoding="utf-8").read()
 start = text.index("    pub fn notes(&self, vault: VVault)")
 listing = text[start:text.index("\\n    }\\n", start)]
 complete = "ensures complete {" in listing
 kind = "empty" if "out.push(" not in listing else "first" if "out.is_empty()" in listing else "whole"
 with open(os.environ["CALLS"], "a", encoding="utf-8") as calls:
-    print(complete, kind, *sys.argv[1:], file=calls)
+    print(json.dumps([complete, kind, *sys.argv[1:]]), file=calls)
 if os.environ["MODE"] == "accepts all" or kind == "whole" or not complete:
     sys.exit(0)
 if os.environ["MODE"] == "breaks":
@@ -183,21 +183,21 @@ class Experiment(unittest.TestCase):
             calls.touch()
             (folder / "tmp").mkdir()
             env = dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", GATE=GATE, CALLS=str(calls),
-                       MODE=mode, TMPDIR=str(folder / "tmp"), BAZEL_FLAGS="--disk_cache=CACHE")
+                       MODE=mode, TMPDIR=str(folder / "tmp"), BAZEL_FLAGS="--disk_cache=CACHE --jobs=2")
             done = subprocess.run(["bash", "docs/launch/rattle-story/reproduce.sh", str(rattle)], cwd=clone, env=env,
                                   capture_output=True, encoding="utf-8")
             self.assertEqual(list((folder / "tmp").iterdir()), [], "the script leaves files behind")
             self.assertEqual(len(git("worktree", "list", cwd=clone).splitlines()), 1)
             made = calls.read_text(encoding="utf-8").replace(str(rattle), "RATTLE").replace(str(folder / "tmp"), "TMP")
-            return done, [re.sub(r"TMP/[^/ ]+/", "SCRATCH/", call) for call in made.splitlines()]
+            return done, [json.loads(re.sub(r"TMP/[^/ ]+/", "SCRATCH/", call)) for call in made.splitlines()]
 
     def test_the_script_makes_the_six_builds_and_prints_the_guides_output(self):
         done, calls = self.run_script("judges")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn(f"```text\n{done.stdout}```", README)
-        command = ("--batch --output_base=SCRATCH/out build --override_module=rattle=RATTLE/rattle --disk_cache=CACHE"
-                   " //rt/crates/exo_notes_gate:exo_notes_gate_rt")
-        self.assertEqual(calls, [f"{complete} {kind} {command}" for complete in (False, True) for kind in ("whole", "empty", "first")])
+        command = ["--batch", "--output_base=SCRATCH/out", "build", "--override_module=rattle=RATTLE/rattle",
+                   "--disk_cache=CACHE", "--jobs=2", "//rt/crates/exo_notes_gate:exo_notes_gate_rt"]
+        self.assertEqual(calls, [[complete, kind, *command] for complete in (False, True) for kind in ("whole", "empty", "first")])
 
     def test_the_script_fails_on_any_other_outcome(self):
         for mode in ("accepts all", "breaks"):
