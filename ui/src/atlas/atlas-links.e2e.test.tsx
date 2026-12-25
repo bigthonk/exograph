@@ -822,6 +822,30 @@ describe('the day the lines are ordered and marked for', () => {
     expect(within(focus).getByText('Will be replaced from 2027-01-14 by')).toBeVisible();
   });
 
+  it('shows the replacement that starts soonest when none has started', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 25, 12) });
+    const [old, , next] = READ.lines ?? [];
+    const last = { ...must(next), loc: at(first.path, 11, 'cccccccccccc') };
+    const client = withTools(graphClient({ world }), {
+      read: {
+        ...READ,
+        lines: [
+          {
+            ...must(old),
+            valid: { from: '2026-12-01', to: '2027-01-14' },
+            superseded_by: [last.loc, must(next).loc],
+          },
+          { ...must(next), valid: { from: '2027-01-14' } },
+          { ...last, valid: { from: '2027-02-01' } },
+        ],
+      },
+    });
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`);
+    const focus = await screen.findByRole('region', { name: 'Decision focus' });
+    expect(focus).toHaveTextContent('Current 2026-12-01 until 2027-01-14');
+    expect(within(focus).getByText('Will be replaced from 2027-01-14 by')).toBeVisible();
+  });
+
   it('says the same of a replacement in another note, also where that note is listed', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 25, 12) });
     const by = at(second.path, 12, 'eeeeeeeeeeee');

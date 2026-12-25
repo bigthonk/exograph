@@ -357,7 +357,8 @@ function Excerpt({ line, state, day }: { line: MatchLine; state: SearchState; da
   const text = line.line ? lineBody(line.raw) || line.raw : line.raw;
   const record = { valid: line.line?.valid, superseded_by: line.replacements };
   const known = {
-    raw: line.raw,
+    // Empty when the server sent no text, which is not a line without an end of its own.
+    raw: line.raw || undefined,
     startOf: (loc: NoteLoc) => line.starts[line.replacements.indexOf(loc)],
   };
   const count = replacedCount(record, day, known);

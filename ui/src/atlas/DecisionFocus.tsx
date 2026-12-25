@@ -257,9 +257,14 @@ export function DecisionFocus({
   const started = on.filter((by) => by.started).length;
   const replaced = replacedCount(selection.line, lineDay, { raw: selection.raw, startOf });
   const laterOf = (loc: NoteLoc) => on.find((by) => by.loc === loc && !by.started);
-  // What holds now is shown before what only holds later.
+  // What holds now is shown first, else what starts soonest.
   const [index, setIndex] = useState<number | null>(null);
-  const next = (index === null ? choices.find((by) => !laterOf(by)) : choices[index]) ?? choices[0];
+  const starts = (loc: NoteLoc) => {
+    const later = laterOf(loc);
+    return later ? (later.from ?? '9999') : '';
+  };
+  const [soonest] = [...choices].sort((a, b) => starts(a).localeCompare(starts(b)));
+  const next = (index === null ? soonest : choices[index]) ?? choices[0];
   const later = next && laterOf(next);
   const replacement = next && lines.find((l) => sameLine(l.line.loc, next));
   // Each line chosen mounts its own card. In a low window its start may be past the edge of

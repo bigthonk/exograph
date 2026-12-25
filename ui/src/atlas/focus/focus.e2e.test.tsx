@@ -7,7 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../api/client';
-import type { Session, SymbolInfo } from '../../api/generated';
+import type { ReadResult, Session, SymbolInfo } from '../../api/generated';
 import { publishMemoryChange } from '../../live/changes';
 import { SESSION } from '../../test/fixtures';
 import { answerFromWorld, makeFixtureWorld } from '../fixture';
@@ -240,6 +240,29 @@ describe('replaced lines on the map', () => {
     const lines = within(screen.getByRole('list', { name: 'Matching lines' }));
     expect(lines.getByText('Will be replaced from 2999-01-14')).toBeVisible();
     expect(lines.queryByText('superseded')).toBeNull();
+  });
+
+  it('takes the end of a line for no replacement when its text was not sent', async () => {
+    const { memory, user } = open('/atlas', [{ ...orchid, lines: [{ text: 'Monday' }] }]);
+    const loc = { vault: 'org', note: 'orchid.md', checksum: 'x', line_id: 'orchid.md:0' };
+    const line = memory.answer('read', { vault: 'org', note: 'orchid.md' }) as ReadResult;
+    memory.extra = {
+      hits: [
+        {
+          loc,
+          scope: 'notes',
+          score: 1,
+          line: { ...line.lines?.[0], valid: { from: '2026-10-01', to: '2999-03-01' } },
+          superseded_by: [{ ...loc, note: 'dates.md', line_id: 'dates.md:0' }],
+        },
+      ],
+    };
+    await user.type(await field(), 'Monday{Enter}');
+    await section(/^Matching notes/);
+    await user.click(row(/^Orchid/));
+    const lines = within(screen.getByRole('list', { name: 'Matching lines' }));
+    expect(lines.getByText('superseded')).toBeVisible();
+    expect(lines.queryByText(/Will be replaced/)).toBeNull();
   });
 
   it('counts and links the replacement that holds, and not one still to come', async () => {
