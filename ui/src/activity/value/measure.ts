@@ -1,0 +1,681 @@
+// The seven values. Each counts distinct things, never calls, reads or minutes, and each
+// keeps the records it counted. `words.ts` says the same rules to the reader; README.md
+// holds the table of events and denominators.
+
+import type { GraphEdge } from '../../api/generated';
+import { isOwnCall } from '../../live/own';
+import { isPerson } from '../../provenance';
+import {
+  citeLine,
+  coverageOf,
+  edgesOf,
+  isWithin,
+  linesOf,
+  noteKey,
+  placeKey,
+  precedes,
+  reads,
+  timeOf,
+  type Answer,
+  type Edges,
+  type Line,
+  type Lines,
+  type Window,
+} from './records';
+import type {
+  Cited,
+  FeedName,
+  Item,
+  Miss,
+  NoteRef,
+  PlaceRef,
+  Reason,
+  SourceTrace,
+  Value,
+  ValueId,
+  ValueInput,
+  ValueReport,
+} from './types';
+
+interface Context {
+  input: ValueInput;
+  window: Window;
+  can: (vault: string | undefined) => boolean;
+  lines: Lines;
+  edges: Edges;
+}
+
+/** An event lists at most this many places (docs/ui/DESIGN.md, section 8.6). */
+const PLACES = 50;
+/** Relation edges that are pointers or mentions, not a relationship someone recorded. */
+const NOT_RELATIONSHIPS = new Set(['mentions', 'src', 'endorses', 'supersedes', 'contradicts']);
+
+/** The items of one value, each in one of three lists, once. */
+class Tally {
+  readonly counted = new Map<string, Item>();
+  readonly missed = new Map<string, Item>();
+  readonly undecided = new Map<string, Item>();
+
+  /** Adds an item, or its records to the item already there. */
+  add(list: 'counted' | 'missed' | 'undecided', item: Item) {
+    const cited = new Map<string, Cited>();
+    for (const record of [...(this[list].get(item.key)?.cited ?? []), ...item.cited]) {
+      cited.set(JSON.stringify(record), record);
+    }
+    this[list].set(item.key, { ...item, cited: [...cited.values()] });
+  }
+
+  value(id: Exclude<ValueId, 'avoided'>, reasons: readonly Reason[]): Value {
+    // Counted beats missed, and both beat undecided: one memory may have several records.
+    const counted = [...this.counted.values()];
+    const missed = [...this.missed.values()].filter((i) => !this.counted.has(i.key));
+    const undecided = [...this.undecided.values()].filter(
+      (i) => !this.counted.has(i.key) && !this.missed.has(i.key),
+    );
+    const all: Reason[] = undecided.length > 0 ? [...reasons, { kind: 'undecided' }] : [...reasons];
+    return {
+      id,
+      state: all.length > 0 ? 'partial' : 'complete',
+      count: counted.length,
+      of: counted.length + missed.length,
+      counted,
+      missed,
+      undecided,
+      reasons: all,
+    };
+  }
+}
+
+/** The reservations of the feeds a value needs, and of those that only sharpen it. */
+function cover(
+  { input, window }: Context,
+  needed: readonly FeedName[],
+  helpful: readonly FeedName[] = [],
+): { blocked: Reason[] | null; reasons: Reason[] } {
+  const blocked: Reason[] = [];
+  const reasons: Reason[] = [];
+  for (const name of needed) {
+    const coverage = coverageOf(name, input[name], window);
+    (coverage.usable ? reasons : blocked).push(...coverage.reasons);
+  }
+  for (const name of helpful) reasons.push(...coverageOf(name, input[name], window).reasons);
+  return { blocked: blocked.length > 0 ? blocked : null, reasons };
+}
+
+function unavailable(id: ValueId, reasons: readonly Reason[]): Value {
+  return { id, state: 'unavailable', reasons };
+}
+
+function noteOf({ vault, note }: NoteRef): NoteRef {
+  return { vault, note };
+}
+
+function anyOf(answers: readonly Answer[]): Answer {
+  return answers.includes('yes') ? 'yes' : answers.includes('unsure') ? 'unsure' : 'no';
+}
+
+// ---- recalled ----
+
+/** Notes an agent opened with `read`, of those a search showed it or it opened. */
+function recalled(ctx: Context): Value {
+  const { input, window, can } = ctx;
+  const { blocked, reasons } = cover(ctx, ['calls']);
+  if (blocked || input.calls.state !== 'read') return unavailable('recalled', blocked ?? []);
+  const opened = new Map<string, { place: NoteRef; cited: Map<string, Cited> }>();
+  const shown = new Map<string, { place: NoteRef; cited: Map<string, Cited> }>();
+  // A note the session wrote to is its own work: opening it again is no recall.
+  const own = new Set<string>();
+  let cut = false;
+  const calls = [...input.calls.records].sort((a, b) => a.seq - b.seq);
+  for (const call of calls) {
+    if (!call.ok || !call.chain?.at(-1)?.startsWith('agent:')) continue;
+    if (isOwnCall(call, input.viewer)) continue;
+    const { session } = call;
+    if (call.write) own.add(`${session}\u0000${noteKey(call.write)}`);
+    const t = timeOf(call.t);
+    if (t === undefined || isWithin({ from: t, to: t }, window) !== 'yes') continue;
+    const reading = call.tool === 'read';
+    if (!reading && call.tool !== 'search') continue;
+    const places = reading ? (call.subject ? [call.subject] : []) : (call.touched ?? []);
+    if (!reading && Math.max(places.length, call.counts?.hits ?? 0) >= PLACES) cut = true;
+    for (const { kind, vault, note } of places) {
+      if (kind !== 'note' || vault === undefined || note === undefined || !can(vault)) continue;
+      const place = { vault, note };
+      const key = noteKey(place);
+      if (own.has(`${session}\u0000${key}`)) continue;
+      const into = reading ? opened : shown;
+      const entry = into.get(key) ?? { place, cited: new Map<string, Cited>() };
+      into.set(key, entry);
+      // One call per session is enough to show it; repeats and retries say nothing more.
+      if (!entry.cited.has(session)) {
+        const { seq, tool } = call;
+        entry.cited.set(session, { kind: 'call', seq, session, tool, t: call.t });
+      }
+    }
+  }
+  const tally = new Tally();
+  for (const [key, { place, cited }] of opened) {
+    tally.add('counted', { key, place, cited: [...cited.values()] });
+  }
+  for (const [key, { place, cited }] of shown) {
+    tally.add('missed', { key, place, miss: 'only-shown', cited: [...cited.values()] });
+  }
+  if (cut && !reasons.some((r) => r.kind === 'gap' && r.feed === 'calls' && r.gap === 'cut')) {
+    reasons.push({ kind: 'gap', feed: 'calls', gap: 'cut' });
+  }
+  return tally.value('recalled', reasons);
+}
+
+// ---- reused ----
+
+/**
+ * Notes that a line names, of the notes its writer had been served, where another session
+ * had written the note's line before. Serving alone and naming alone are not enough.
+ */
+function reused(ctx: Context): Value {
+  const { window, lines, edges } = ctx;
+  const { blocked, reasons } = cover(ctx, ['lines', 'links'], ['writes']);
+  if (blocked) return unavailable('reused', blocked);
+  const tally = new Tally();
+  for (const line of lines.all) {
+    const { session } = line;
+    if (session === undefined) continue;
+    const inside = isWithin(line.when, window);
+    if (inside === 'no') continue;
+    const served = edges.served(line);
+    const named = edges.relations(line).filter(({ name }) => name !== 'src');
+    const about = new Map<string, NoteRef>();
+    for (const key of served) {
+      const [vault = '', note = ''] = key.split('\u0000');
+      about.set(key, { vault, note });
+    }
+    for (const { to } of named) about.set(noteKey(to), noteOf(to));
+
+    for (const [key, place] of about) {
+      const written = lines.of(place).filter((l) => l.session !== undefined && l.key !== line.key);
+      const others = written.filter((l) => l.session !== session);
+      const earlier = anyOf(others.map((l) => precedes(l, line)));
+      if (earlier === 'no') continue;
+      const targets = named.filter(({ to }) => noteKey(to) === key);
+      const pointed = targets.flatMap(({ to }) => {
+        const target = to.line_id === undefined ? undefined : lines.get(to);
+        return target?.session !== undefined && target.session !== session ? [target] : [];
+      });
+      // A link to the whole note is a use of the other session's work only when this
+      // session had not written to the note itself.
+      const whole =
+        targets.some(({ to }) => to.line_id === undefined) &&
+        !written.some((l) => l.session === session && precedes(l, line) !== 'no')
+          ? others
+          : [];
+      const sources = [...pointed, ...whole];
+      const used = anyOf(sources.map((l) => precedes(l, line)));
+      const cited = [
+        ...sources.filter((l) => precedes(l, line) !== 'no').map((l) => citeLine('memory', l)),
+        citeLine('used-in', line),
+      ];
+      if (inside === 'unsure' || (earlier === 'unsure' && used !== 'yes')) {
+        tally.add('undecided', { key, place, miss: 'time-unknown', cited });
+      } else if (!served.has(key)) {
+        if (used !== 'no') tally.add('undecided', { key, place, miss: 'not-served', cited });
+      } else if (used === 'yes') {
+        tally.add('counted', { key, place, cited });
+      } else if (used === 'unsure') {
+        tally.add('undecided', { key, place, miss: 'time-unknown', cited });
+      } else {
+        tally.add('missed', { key, place, miss: 'not-named', cited });
+      }
+    }
+  }
+  return tally.value('reused', reasons);
+}
+
+// ---- replacements ----
+
+interface Replacement {
+  line: Line | undefined;
+  /** Whether the replacement was written, and applied, by the end of the window. */
+  holds: Answer;
+}
+
+function replacementsOf(ctx: Context, line: Line): Replacement[] {
+  const { window, lines, can } = ctx;
+  const lastDay = new Date(window.until).toISOString().slice(0, 10);
+  return (line.obs.superseded_by ?? []).flatMap((loc): Replacement[] => {
+    if (!can(loc.vault)) return [];
+    const by = lines.get(loc);
+    if (!by) return [{ line: undefined, holds: 'unsure' }];
+    if ((by.obs.valid?.from ?? '') > lastDay) return [{ line: by, holds: 'no' }];
+    return [{ line: by, holds: isWithin(by.when, { since: -Infinity, until: window.until }) }];
+  });
+}
+
+function stands(ctx: Context, line: Line): boolean {
+  return replacementsOf(ctx, line).every(({ holds }) => holds === 'no');
+}
+
+// ---- reinforced ----
+
+interface Origins {
+  /** The ends of the citations that could be followed. */
+  roots: Map<string, Cited>;
+  /** Every citation was followed to its end. */
+  sure: boolean;
+}
+
+function originReader(ctx: Context): (line: Line) => Origins {
+  const { input, can, edges } = ctx;
+  const traces = new Map<string, SourceTrace>();
+  if (input.origins.state === 'read') {
+    for (const trace of input.origins.records) {
+      if (!can(trace.vault)) continue;
+      const known = traces.get(noteKey(trace));
+      if (!known || (known.complete && !trace.complete)) traces.set(noteKey(trace), trace);
+    }
+  }
+  const follow = (place: NoteRef, path: ReadonlySet<string>, done: Set<string>, out: Origins) => {
+    const key = noteKey(place);
+    const trace = traces.get(key);
+    // A citation that comes back to itself, or was not followed, has no known origin.
+    if (path.has(key) || !trace) {
+      out.sure = false;
+      return;
+    }
+    if (done.has(key)) return;
+    done.add(key);
+    const cites = trace.cites.filter(({ vault }) => can(vault));
+    if (!trace.complete || cites.length < trace.cites.length) out.sure = false;
+    else if (cites.length === 0) {
+      out.roots.set(key, { kind: 'place', role: 'origin', ...noteOf(place) });
+    }
+    const next = new Set(path).add(key);
+    for (const cite of cites) follow(cite, next, done, out);
+  };
+  return (line) => {
+    const { obs } = line;
+    const out: Origins = { roots: new Map(), sure: true };
+    const cited = edges.relations(line).filter(({ name }) => name === 'src');
+    const code = edges.code(line);
+    const files = new Map<string, Cited>();
+    for (const loc of code) {
+      const { repo } = loc;
+      const whole = !('path' in loc);
+      const key = whole ? `${repo}\u0000@${loc.commit}` : `${repo}\u0000${loc.path}`;
+      files.set(key, {
+        kind: 'code',
+        repo,
+        ...(whole ? { commit: loc.commit } : { path: loc.path }),
+      });
+    }
+    const targets = new Set(obs.sources.map(({ target }) => target));
+    if (
+      obs.sources.some(({ resolved }) => !resolved) ||
+      new Set(cited.map(({ to }) => noteKey(to))).size < targets.size ||
+      code.length < new Set(obs.anchors.map(({ anchor }) => anchor)).size ||
+      obs.unsourced !== undefined
+    ) {
+      out.sure = false;
+    }
+    const done = new Set<string>();
+    for (const { to } of cited) follow(to, new Set(), done, out);
+    for (const [key, record] of files) out.roots.set(key, record);
+    if (out.roots.size === 0) out.sure = false;
+    return out;
+  };
+}
+
+/** Standing claims whose endorsement cites an origin nothing before it cited. */
+function reinforced(ctx: Context): Value {
+  const { window, lines, edges } = ctx;
+  const { blocked, reasons } = cover(ctx, ['lines', 'links', 'origins'], ['writes']);
+  if (blocked) return unavailable('reinforced', blocked);
+  const tally = new Tally();
+  const originsOf = originReader(ctx);
+  const claims = new Map<string, { place: PlaceRef; endorsements: Line[] }>();
+  for (const { from, to } of edges.between('endorses')) {
+    const endorsement = lines.get(from);
+    const key = placeKey(to);
+    if (!endorsement) {
+      tally.add('undecided', { key, place: to, miss: 'line-missing', cited: [] });
+      continue;
+    }
+    // An endorsement that was itself replaced no longer speaks for the claim.
+    if (!stands(ctx, endorsement)) continue;
+    const entry = claims.get(key) ?? { place: to, endorsements: [] };
+    entry.endorsements.push(endorsement);
+    claims.set(key, entry);
+  }
+  for (const [key, { place, endorsements }] of claims) {
+    const inside = endorsements.filter((e) => isWithin(e.when, window) === 'yes');
+    const unsure = endorsements.filter((e) => isWithin(e.when, window) === 'unsure');
+    if (inside.length === 0 && unsure.length === 0) continue;
+    const claim = lines.get(place);
+    const cited = [...inside, ...unsure].map((e) => citeLine('endorsement', e));
+    if (!claim) {
+      tally.add('undecided', { key, place, miss: 'line-missing', cited });
+      continue;
+    }
+    if (!stands(ctx, claim)) continue;
+    cited.unshift(citeLine('claim', claim));
+    if (inside.length === 0) {
+      tally.add('undecided', { key, place, miss: 'time-unknown', cited });
+      continue;
+    }
+    // Everything that may have been cited before the window counts as known already.
+    const before = endorsements.filter(
+      (e) =>
+        !inside.includes(e) && isWithin(e.when, { since: -Infinity, until: window.until }) !== 'no',
+    );
+    const known = [claim, ...before].map(originsOf);
+    const have = new Set(known.flatMap(({ roots }) => [...roots.keys()]));
+    const fresh = new Map<string, Cited>();
+    const added = inside.map(originsOf);
+    for (const { roots } of added) {
+      for (const [root, record] of roots) if (!have.has(root)) fresh.set(root, record);
+    }
+    if (known.every(({ sure }) => sure) && fresh.size > 0) {
+      tally.add('counted', { key, place, cited: [...cited, ...fresh.values()] });
+    } else {
+      const sure = [...known, ...added].every((o) => o.sure);
+      const miss: Miss = sure ? 'same-origin' : 'origin-unknown';
+      tally.add('missed', { key, place, miss, cited });
+    }
+  }
+  return tally.value('reinforced', reasons);
+}
+
+// ---- settled ----
+
+/** Disputed lines whose dispute ended in the window, of those disputed at some time in it. */
+function settled(ctx: Context): Value {
+  const { window, lines, edges } = ctx;
+  const { blocked, reasons } = cover(ctx, ['lines', 'links'], ['writes']);
+  if (blocked) return unavailable('settled', blocked);
+  const tally = new Tally();
+  const disputed = new Map<string, { place: PlaceRef; disputes: Line[] }>();
+  for (const { from, to } of edges.between('contradicts')) {
+    const dispute = lines.get(from);
+    const key = placeKey(to);
+    if (!dispute || !lines.get(to)) {
+      tally.add('undecided', { key, place: to, miss: 'line-missing', cited: [] });
+      continue;
+    }
+    const entry = disputed.get(key) ?? { place: to, disputes: [] };
+    entry.disputes.push(dispute);
+    disputed.set(key, entry);
+  }
+  const upTo = { since: -Infinity, until: window.until };
+  for (const [key, { place, disputes }] of disputed) {
+    const target = lines.get(place);
+    if (!target) continue;
+    const cited = new Map<string, Cited>();
+    const outcomes = new Set<'open' | 'settled' | 'unsure' | 'missing'>();
+    for (const dispute of disputes) {
+      const begun = isWithin(dispute.when, upTo);
+      if (begun === 'no') continue;
+      // A dispute ends when a later line replaces the disputed line or the dispute.
+      const ends = [...replacementsOf(ctx, dispute), ...replacementsOf(ctx, target)].filter(
+        ({ holds }) => holds !== 'no',
+      );
+      const how = ends.map(({ line, holds }) => {
+        if (!line) return 'missing';
+        const after = precedes(dispute, line);
+        const inside = isWithin(line.when, window);
+        // The line was replaced before anyone disputed it, or the dispute ended before
+        // the window: either way nothing was open in it.
+        if (after === 'no' || inside === 'no') return 'over';
+        return after === 'yes' && inside === 'yes' && holds === 'yes' ? 'settled' : 'unsure';
+      });
+      if (how.includes('over')) continue;
+      cited.set(dispute.key, citeLine('dispute', dispute));
+      for (const { line } of ends) if (line) cited.set(line.key, citeLine('replacement', line));
+      if (how.includes('missing')) outcomes.add('missing');
+      else if (how.includes('unsure') || begun === 'unsure') outcomes.add('unsure');
+      else outcomes.add(how.length > 0 ? 'settled' : 'open');
+    }
+    if (outcomes.size === 0) continue;
+    const item = { key, place, cited: [citeLine('disputed', target), ...cited.values()] };
+    if (outcomes.has('open')) tally.add('missed', { ...item, miss: 'open' });
+    else if (outcomes.has('missing')) tally.add('undecided', { ...item, miss: 'line-missing' });
+    else if (outcomes.has('unsure')) tally.add('undecided', { ...item, miss: 'time-unknown' });
+    else tally.add('counted', item);
+  }
+  return tally.value('settled', reasons);
+}
+
+// ---- connected ----
+
+interface Relationship {
+  from: NoteRef;
+  to: NoteRef;
+}
+
+function relationshipOf(edge: GraphEdge, can: Context['can']): Relationship | undefined {
+  const { from, to } = edge;
+  if (edge.kind !== 'relation' || edge.name === undefined || NOT_RELATIONSHIPS.has(edge.name)) {
+    return undefined;
+  }
+  if (to.vault === undefined || to.note === undefined) return undefined;
+  if (
+    !can(from.vault) ||
+    !can(to.vault) ||
+    noteKey(from) === noteKey({ vault: to.vault, note: to.note })
+  ) {
+    return undefined;
+  }
+  return { from: noteOf(from), to: { vault: to.vault, note: to.note } };
+}
+
+function pairKey({ from, to }: Relationship): string {
+  return [noteKey(from), noteKey(to)].sort().join('\u0001');
+}
+
+/** Pairs of notes joined since the baseline, by a write that had been served the other note. */
+function connected(ctx: Context): Value {
+  const { input, window, can, lines, edges } = ctx;
+  const { blocked, reasons } = cover(ctx, ['relations', 'lines', 'links'], ['writes']);
+  const { baseline, relations } = input;
+  const stop: Reason[] = [...(blocked ?? [])];
+  if (baseline.state === 'unread') {
+    stop.push({ kind: 'unread', feed: 'baseline', why: baseline.why });
+  } else {
+    const at = timeOf(baseline.at);
+    // A pair missing from a cut reading may not be new.
+    for (const gap of baseline.gaps ?? []) stop.push({ kind: 'gap', feed: 'baseline', gap });
+    if (at === undefined || at >= window.until) stop.push({ kind: 'outside', feed: 'baseline' });
+    else if (at < window.since) stop.push({ kind: 'baseline-early' });
+    else if (at > window.since) reasons.push({ kind: 'starts', feed: 'baseline', at: baseline.at });
+  }
+  if (relations.state === 'read' && (timeOf(relations.at) ?? 0) > window.until) {
+    stop.push({ kind: 'relations-late' });
+  }
+  if (stop.length > 0 || baseline.state !== 'read' || relations.state !== 'read') {
+    return unavailable('connected', stop);
+  }
+  const covered = new Set(baseline.vaults);
+  const old = new Set<string>();
+  for (const edge of baseline.records) {
+    const pair = relationshipOf(edge, can);
+    if (pair) old.add(pairKey(pair));
+  }
+  const fresh = new Map<string, Relationship[]>();
+  for (const edge of relations.records) {
+    const pair = relationshipOf(edge, can);
+    if (!pair || old.has(pairKey(pair))) continue;
+    fresh.set(pairKey(pair), [...(fresh.get(pairKey(pair)) ?? []), pair]);
+  }
+  const tally = new Tally();
+  const { since } = window;
+  const from = Math.max(since, timeOf(baseline.at) ?? since);
+  for (const [key, pairs] of fresh) {
+    const [first] = pairs;
+    if (!first) continue;
+    const ends: Cited[] = [
+      { kind: 'place', role: 'from', ...first.from },
+      { kind: 'place', role: 'to', ...first.to },
+    ];
+    const item = { key, place: first.from, other: first.to };
+    if (!covered.has(first.from.vault) || !covered.has(first.to.vault)) {
+      tally.add('undecided', { ...item, miss: 'not-in-baseline', cited: ends });
+      continue;
+    }
+    const writers = pairs.flatMap((pair) =>
+      lines
+        .of(pair.from)
+        .filter((l) => l.session !== undefined && edges.served(l).has(noteKey(pair.to))),
+    );
+    const made = writers.map((l) => isWithin(l.when, { since: from, until: window.until }));
+    const answer = anyOf(made);
+    const cited = [
+      ...ends,
+      ...writers.filter((_, i) => made[i] !== 'no').map((l) => citeLine('write', l)),
+    ];
+    if (answer === 'yes') tally.add('counted', { ...item, cited });
+    else if (answer === 'unsure') tally.add('undecided', { ...item, miss: 'time-unknown', cited });
+    else tally.add('missed', { ...item, miss: 'no-write', cited });
+  }
+  return tally.value('connected', reasons);
+}
+
+// ---- transferred ----
+
+/** Notes one agent wrote and another cited or acted on, of those it was served or used. */
+function transferred(ctx: Context): Value {
+  const { input, window, can } = ctx;
+  const { blocked, reasons } = cover(ctx, ['crossAgent']);
+  if (blocked || input.crossAgent?.state !== 'read')
+    return unavailable('transferred', blocked ?? []);
+  const tally = new Tally();
+  // The same use reported again, by a retry or under another time, is one record.
+  const uses = new Set<string>();
+  for (const { from, to, t, source, destination, strength } of input.crossAgent.records) {
+    if (from === to || !can(source.vault) || (destination && !can(destination.vault))) continue;
+    const time = timeOf(t);
+    if (time === undefined || isWithin({ from: time, to: time }, window) !== 'yes') continue;
+    const key = noteKey(source);
+    const place = noteOf(source);
+    const memory: Cited = { kind: 'place', role: 'memory', ...source };
+    if (strength === 'read' || !destination) {
+      tally.add('missed', { key, place, miss: 'only-read', cited: [memory] });
+      continue;
+    }
+    const use = `${placeKey(source)}\u0001${placeKey(destination)}`;
+    if (uses.has(use)) continue;
+    uses.add(use);
+    const used: Cited = { kind: 'place', role: 'used-in', ...destination, t };
+    tally.add('counted', { key, place, cited: [memory, used] });
+  }
+  return tally.value('transferred', reasons);
+}
+
+// ---- avoided ----
+
+/** Reuses: each memory once for each session that used it. */
+function reuses(value: Value, lines: Lines): number {
+  if (value.state === 'unavailable' || value.id !== 'reused') return 0;
+  let count = 0;
+  for (const { cited } of value.counted) {
+    const sessions = new Set<string>();
+    for (const record of cited) {
+      if (record.kind !== 'place' || record.role !== 'used-in') continue;
+      const session = lines.get(record)?.session;
+      if (session !== undefined) sessions.add(session);
+    }
+    count += sessions.size;
+  }
+  return count;
+}
+
+/** Never measured: an estimate from people's word or a checked comparison, or nothing. */
+function avoided(ctx: Context, reuse: Value): Value {
+  const { input, window, can, lines } = ctx;
+  const { confirmations, counterfactual } = input;
+  const why: Reason[] = [];
+  if (confirmations) {
+    const { blocked, reasons } = cover(ctx, ['confirmations']);
+    const items = new Map<string, Item>();
+    if (!blocked && confirmations.state === 'read') {
+      for (const { by, t, session, memory } of confirmations.records) {
+        const time = timeOf(t);
+        if (!isPerson(by) || !can(memory.vault) || time === undefined) continue;
+        if (isWithin({ from: time, to: time }, window) !== 'yes') continue;
+        const key = `${noteKey(memory)}\u0000${session}`;
+        const cited: Cited[] = [{ kind: 'confirmation', by, session, t }];
+        items.set(key, { key, place: noteOf(memory), cited });
+      }
+    }
+    if (items.size > 0) {
+      return {
+        id: 'avoided',
+        state: 'estimate',
+        basis: 'confirmed',
+        low: items.size,
+        high: items.size,
+        counted: [...items.values()],
+        reasons,
+      };
+    }
+    why.push(...(blocked ?? []));
+  }
+  if (!counterfactual) return unavailable('avoided', [...why, { kind: 'no-basis' }]);
+  const { perReuse, sessions, validated } = counterfactual;
+  if (!validated) return unavailable('avoided', [...why, { kind: 'not-validated' }]);
+  const { low, high } = perReuse;
+  if (!(sessions > 0 && low >= 0 && low <= high && high <= 1)) {
+    return unavailable('avoided', [...why, { kind: 'bad-study' }]);
+  }
+  if (reuse.state === 'unavailable') return unavailable('avoided', [...why, ...reuse.reasons]);
+  const count = reuses(reuse, lines);
+  return {
+    id: 'avoided',
+    state: 'estimate',
+    basis: 'counterfactual',
+    low: Math.floor(count * low),
+    high: Math.ceil(count * high),
+    counted: reuse.state === 'estimate' ? [] : reuse.counted,
+    study: counterfactual,
+    reasons: reuse.reasons,
+  };
+}
+
+const IDS: readonly ValueId[] = [
+  'recalled',
+  'reused',
+  'reinforced',
+  'settled',
+  'connected',
+  'transferred',
+  'avoided',
+];
+
+/** What the records say memory was worth in the window, value by value. Pure. */
+export function measureValue(input: ValueInput): ValueReport {
+  const since = timeOf(input.window.since);
+  const until = timeOf(input.window.until);
+  if (since === undefined || until === undefined || since >= until) {
+    return {
+      window: input.window,
+      values: IDS.map((id) => unavailable(id, [{ kind: 'window' }])),
+    };
+  }
+  const ctx: Context = {
+    input,
+    window: { since, until },
+    can: reads(input),
+    lines: linesOf(input),
+    edges: edgesOf(input),
+  };
+  const reuse = reused(ctx);
+  return {
+    window: input.window,
+    values: [
+      recalled(ctx),
+      reuse,
+      reinforced(ctx),
+      settled(ctx),
+      connected(ctx),
+      transferred(ctx),
+      avoided(ctx, reuse),
+    ],
+  };
+}
