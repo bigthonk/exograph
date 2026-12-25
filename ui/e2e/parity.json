@@ -198,7 +198,7 @@
     {
       "file": "graph-growth.e2e.ts",
       "title": "graph growth › idle at 1,200 notes, mute and reconnect on the second display",
-      "areas": ["graph", "live activity", "keyboard", "performance"]
+      "areas": ["graph", "live activity", "keyboard"]
     },
     {
       "file": "graph-growth.e2e.ts",

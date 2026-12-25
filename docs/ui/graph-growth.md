@@ -42,9 +42,10 @@ older decision and the source documents are in `seed` in the journey.
 | Atlas → Vendor shortlist → Compare | Check the estimate and the replacement side by side. Escape returns focus to Compare. Tab to **Timelapse**, step a day, switch from effective time to **When written down** and read **Every day in words**. |
 | Briefing → Rediscover something older | The old procurement decision and the correction both cite Terms. Open the suggested connection and return with Escape. It remains a suggestion. |
 | Briefing → Review a week or a year | Switch from the week to the year and choose a public picture. No vault starts selected. Select Alice's vault, choose SVG, approve, inspect and save once. Compare the drawing with the preview and the whole file with the public capture below. |
-| Atlas → Display and sound | On 1,200 notes, opt into idle motion. Open the display. The idle layer goes away and an explicitly labelled illustration comes first. Show the private graph, turn on Sound and search. Mute, interrupt the stream and search again after reconnection. Expect a disconnected label, a resumed cursor, two searches and only one oscillator. |
+| Atlas → Display and sound | On 1,200 notes, opt into idle motion. Open the display. The idle layer goes away and an explicitly labelled illustration comes first. Show the private graph, turn on Sound and search. Interrupt the stream, search during the outage and reconnect after the step has aged. Search once more, then mute and search again. Expect a disconnected label, a resumed cursor, four searches and only two oscillators. |
 
 The morning run uses a 390 × 844 viewport, reduced motion and keyboard controls.
+Tab to a control in each open panel and check that the panel fits and the control is in view.
 Only the replay keeps the evening's browser state. Activity, history and discovery
 each open in a fresh context on the same root. The test watches for requests outside
 the UI origin and for writes, counts downloads and compares digests of every vault
@@ -86,3 +87,7 @@ in [issue 592](https://github.com/bigthonk/exograph/issues/592) is unchanged.
 - This journey saves one SVG. Other formats, cancelling and losing access
   during export have [separate checks](../../ui/src/sharing/export/SharePanel.test.tsx).
   A saved copy cannot be recalled.
+- The wider release check at `3835acdd9` found a phone layout issue after
+  selecting the first note. The footer covered part of the date slider. See
+  [issue 812](https://github.com/bigthonk/exograph/issues/812) for the separate
+  reproduction and the affected main build.

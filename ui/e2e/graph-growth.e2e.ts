@@ -72,11 +72,43 @@ const button = (where: Page | Locator, name: string) =>
 const recap = (page: Page) => page.getByRole('region', { name: 'While you were away' });
 const live = (page: Page) => page.getByRole('button', { name: /^Live: / });
 
+// Use the real tab order inside each open surface, before navigation or closing
+// it can hide an overflow. A programmatic press alone could reach a clipped control.
+async function tabTo(page: Page, panel: Locator, control: Locator) {
+  await expect(control).toBeVisible();
+  await expect
+    .poll(
+      async () => {
+        await page.keyboard.press('Tab');
+        return control.evaluate((el) => document.activeElement === el);
+      },
+      { intervals: [30], timeout: 5000 },
+    )
+    .toBe(true);
+  await expect(control).toBeInViewport({ ratio: 0.99 });
+  expect(
+    await panel.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return (
+        box.left >= 0 &&
+        box.right <= innerWidth &&
+        el.scrollWidth <= el.clientWidth &&
+        document.documentElement.scrollWidth <= innerWidth
+      );
+    }),
+    'the open panel fits the phone',
+  ).toBe(true);
+}
+
 async function night(page: Page, root: string, alice: UiServer) {
   await open(page, alice, '/briefing');
   await button(recap(page), 'Mark as seen').press('Enter');
   await expect(recap(page)).toContainText('Marked as seen.');
-  await open(page, alice, '/atlas' + project + '&live=1');
+  await open(page, alice, '/atlas' + project);
+  const toggle = button(page, 'Live firing');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await toggle.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(live(page)).toHaveText('Live: no recent agent');
   await expect(page.getByRole('button', { name: /preview growth/i })).toHaveCount(0);
   // Activity stamps have one-second resolution. Leave the baseline second.
@@ -181,7 +213,8 @@ async function replay(page: Page, alice: UiServer) {
   await button(morning, 'Watch your brain grow').press('Enter');
   const slider = morning.getByRole('slider', { name: 'Position in the recap' });
   await expect(slider).toHaveAttribute('aria-valuetext', /After the changes/);
-  await slider.press('Home');
+  await tabTo(page, morning, slider);
+  await page.keyboard.press('Home');
   await expect(slider).toHaveAttribute('aria-valuetext', /Before the changes/);
   await slider.press('ArrowRight');
   await expect(slider).toHaveAttribute('aria-valuetext', /Burst 1 of /);
@@ -202,7 +235,8 @@ async function reuse(page: Page, alice: UiServer) {
   await action.getByRole('button', { name: /Show handoff/ }).press('Enter');
   const evidence = page.getByRole('region', { name: 'Handoff evidence' });
   await expect(evidence).toBeVisible();
-  await evidence.getByRole('button', { name: /^Source/ }).press('Enter');
+  await tabTo(page, evidence, evidence.getByRole('button', { name: /^Source/ }));
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('option', { selected: true })).toContainText(claim);
   await page.goBack();
   await action.getByRole('link', { name: new RegExp(support) }).press('Enter');
@@ -215,6 +249,7 @@ async function history(page: Page, alice: UiServer) {
   const pair = page.getByRole('region', { name: /^Before and after/ });
   await expect(pair.getByRole('article', { name: /^Before/ })).toContainText(estimate);
   await expect(pair.getByRole('article', { name: /^After/ })).toContainText(correction);
+  await tabTo(page, pair, button(pair, 'Close'));
   await page.keyboard.press('Escape');
   await expect(button(page, 'Compare')).toBeFocused();
   await page.keyboard.press('Tab');
@@ -224,7 +259,8 @@ async function history(page: Page, alice: UiServer) {
   const day = sheet.getByTestId('timelapse-day');
   await expect(day).toBeVisible();
   const first = await day.innerText();
-  await button(sheet, 'Next day').press('Enter');
+  await tabTo(page, sheet, button(sheet, 'Next day'));
+  await page.keyboard.press('Enter');
   await expect(day).not.toHaveText(first);
   await sheet.getByLabel('Read time by').selectOption({ label: 'When written down' });
   await button(sheet, 'Show').press('Enter');
@@ -243,7 +279,8 @@ async function discoverAndSave(page: Page, alice: UiServer) {
   await expect(part).toContainText(old);
   await expect(part).toContainText(correction);
   await button(part, 'Explore the connection').press('Enter');
-  await expect(page.locator('[data-discover-journey]')).toBeVisible();
+  const journey = page.locator('[data-discover-journey]');
+  await tabTo(page, journey, button(journey, 'Close'));
   await page.keyboard.press('Escape');
   await button(part, 'Review a week or a year').press('Enter');
   await expect(part.getByRole('heading', { name: 'Weekly recap' })).toBeVisible();
@@ -252,14 +289,16 @@ async function discoverAndSave(page: Page, alice: UiServer) {
   await part.getByRole('button', { name: /public picture/ }).press('Enter');
   const selected = part.getByRole('checkbox', { name: /^person\/alice/ });
   await expect(selected).not.toBeChecked();
-  await selected.press('Space');
+  await tabTo(page, part, selected);
+  await page.keyboard.press('Space');
   await part.getByRole('radio', { name: /^SVG/ }).press('Space');
   await part.getByRole('button', { name: /^Approve these notes/ }).press('Enter');
   const preview = part.getByRole('region', { name: 'This is all that others will see' });
   await expect(preview).toBeVisible();
   const drawing = await preview.getByRole('img').locator('svg').innerHTML();
+  await tabTo(page, part, button(part, 'Save to this device'));
   const file = page.waitForEvent('download');
-  await button(part, 'Save to this device').press('Enter');
+  await page.keyboard.press('Enter');
   const download = await file;
   expect(download.suggestedFilename()).toBe('graph-portrait.svg');
   const svg = readFileSync(await download.path(), 'utf8');
@@ -292,13 +331,27 @@ test.describe('graph growth', () => {
         }
       };
       const request = window.fetch.bind(window);
-      window.fetch = (input, init) => {
+      let outage: Promise<void> | undefined;
+      window.fetch = async (input, init) => {
         if (typeof input !== 'string' || !input.startsWith('/api/events'))
           return request(input, init);
+        if (outage) {
+          await outage;
+          return request(input, init);
+        }
         const cut = new AbortController();
         window.addEventListener(
           'cut-stream',
           () => {
+            outage = new Promise((resolve) => {
+              window.addEventListener(
+                'restore-stream',
+                () => {
+                  resolve();
+                },
+                { once: true },
+              );
+            });
             cut.abort(new TypeError('stream interrupted'));
           },
           { once: true },
@@ -357,24 +410,33 @@ test.describe('graph growth', () => {
       await expect(sound).toHaveAttribute('aria-pressed', 'true');
       await search();
       await expect.poll(count).toBe(1);
-      await sound.press('Enter');
-      await expect(sound).toHaveAttribute('aria-pressed', 'false');
       expect(streams).toEqual([false]);
       await page.evaluate(() => window.dispatchEvent(new Event('cut-stream')));
       await expect(display).toContainText('disconnected, as of');
+      await search();
+      // Past LiveStory's eight-second allowance, this step belongs only in
+      // the trace. It must not play again as fresh news, even with sound on.
+      await page.waitForTimeout(9500);
+      await page.evaluate(() => window.dispatchEvent(new Event('restore-stream')));
       await expect.poll(() => streams.length).toBe(2);
       await expect(display).not.toContainText(/disconnected|connecting/);
       expect(streams).toEqual([false, true]);
+      await page.waitForTimeout(1000);
+      expect(await count()).toBe(1);
+      await search();
+      await expect.poll(count).toBe(2);
+      await sound.press('Enter');
+      await expect(sound).toHaveAttribute('aria-pressed', 'false');
       await search();
       // Leave the display open beyond the audio batch and the trace latency budget.
       await page.waitForTimeout(1000);
-      expect(await count()).toBe(1);
+      expect(await count()).toBe(2);
       await page.keyboard.press('Escape');
       await expect(settings).toBeFocused();
       await page.locator('[data-trace-drawer=collapsed] button').press('Enter');
       const steps = page.getByRole('log', { name: 'Live trace' }).getByRole('listitem');
-      await expect(steps.filter({ hasText: 'search' })).toHaveCount(2);
-      expect(await count()).toBe(1);
+      await expect(steps.filter({ hasText: 'search' })).toHaveCount(4);
+      expect(await count()).toBe(2);
     } finally {
       await agent.stop();
     }
@@ -384,8 +446,8 @@ test.describe('graph growth', () => {
     page,
     browser,
   }) => {
-    const root = makeFixtureRoot('growth', { atlasNotes: 3 });
     const other = await newContext(browser, {});
+    const root = makeFixtureRoot('growth', { atlasNotes: 3 });
     let servers: UiServer[] = [];
     try {
       seed(root);
@@ -411,7 +473,19 @@ test.describe('graph growth', () => {
       ).toBeVisible();
       const received = JSON.stringify(await seen.answers()).toLowerCase();
       expect(received).toContain(AI_LINES.train.toLowerCase());
-      for (const word of [...ALICE_SECRETS, 'renewal.md', 'audit.md', 'checker', correction])
+      for (const word of [
+        ...ALICE_SECRETS,
+        'renewal.md',
+        'audit.md',
+        'checker',
+        claim,
+        estimate,
+        support,
+        old,
+        'Renewal date',
+        'Invoice check',
+        correction,
+      ])
         expect(received).not.toContain(word.toLowerCase());
 
       const before = vaultDigest(root);
@@ -437,9 +511,6 @@ test.describe('graph growth', () => {
           await view.setViewportSize({ width: 390, height: 844 });
           await view.clock.setSystemTime(morning);
           await visit(view, alice);
-          expect(
-            await view.evaluate(() => document.documentElement.scrollWidth),
-          ).toBeLessThanOrEqual(390);
         } finally {
           await fresh?.close();
         }
