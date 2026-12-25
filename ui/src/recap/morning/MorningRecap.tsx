@@ -1,0 +1,512 @@
+// While you were away: what the viewer's memory gained since the last recap they marked as
+// seen, how much of it was read, and the way to each line's source. The replay is the
+// player's (../player). Only "Mark as seen" moves the start of the next recap.
+
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Link } from 'react-router';
+
+import { ApiError } from '../../api/client';
+import type { GraphEdge } from '../../api/generated';
+import { noteName } from '../../briefing/scope';
+import { Button } from '../../components/Button';
+import { ErrorState, LoadingState } from '../../components/states';
+import {
+  AuthorChip,
+  CategoryTag,
+  LINK,
+  LineText,
+  ProvenanceChip,
+  inspectHref,
+  parseLine,
+} from '../../provenance';
+import { useTheme } from '../../theme/theme-context';
+import { RecapPlayer } from '../player';
+import type { RecapChange, RecapWindow, WriteChange } from '../window';
+import type { Reading } from './read';
+import { forgetSeen, markSeen, useSeen, viewerOf } from './seen';
+import type { Morning } from './useMorning';
+
+/** The words around the dates are English, and so are these. */
+const DATE = new Intl.DateTimeFormat('en', {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+const when = (ms: number) => DATE.format(ms);
+
+const plural = (n: number, one: string, many = `${one}s`) =>
+  `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+
+/** What stands in the way of a complete recap, and whether asking again can help. */
+const GAPS: Record<
+  Exclude<RecapWindow['coverage']['graph'], 'complete'>,
+  { words: string; help: 'again' | 'further' | null }
+> = {
+  budget: { words: 'there is more than one reading takes', help: 'further' },
+  cursor: { words: 'the memory changed while it was read', help: 'again' },
+  unavailable: { words: 'the server stopped answering', help: 'again' },
+  denied: { words: 'the server refused a vault, so your access may have changed', help: 'again' },
+  cut: { words: 'the server shortened an answer', help: null },
+  incomplete: { words: 'the server’s answers do not add up to a whole listing', help: null },
+};
+
+function gapsOf({ coverage }: RecapWindow) {
+  return (
+    [
+      ['Agent writes', coverage.activity],
+      ['Notes and connections', coverage.graph],
+    ] as const
+  ).flatMap(([part, state]) => (state === 'complete' ? [] : [{ part, ...GAPS[state] }]));
+}
+
+/** One sentence that says what the night brought, and never "nothing" when it is unsure. */
+function verdict(window: RecapWindow): string {
+  const { changes, late, candidate, coverage } = window;
+  if (changes.length > 0) return '';
+  const alsoLate = late.length > 0 ? ' Some earlier writes arrived late.' : '';
+  if (candidate === null) return `Nothing new was found in what could be read.${alsoLate}`;
+  if (coverage.baseline !== 'acknowledged') {
+    return `No agent wrote anything in this time. New notes and connections cannot be told yet.${alsoLate}`;
+  }
+  return late.length > 0
+    ? `Nothing new was written in this time.${alsoLate}`
+    : 'Nothing changed while you were away.';
+}
+
+function Tile({ label, count, about }: { label: string; count: number | null; about?: string }) {
+  return (
+    <div className="min-w-0 rounded-md border border-line bg-surface-2 p-3">
+      <dt className="text-sm text-fg-muted">{label}</dt>
+      <dd className="mt-1 text-2xl text-fg tabular-nums">
+        {count === null ? 'Unknown' : count.toLocaleString('en')}
+      </dd>
+      {about ? <dd className="text-sm text-fg-muted">{about}</dd> : null}
+    </div>
+  );
+}
+
+const FEW = 5;
+const STEP = 50;
+
+/** The first few of a list, and more of it as the person asks. */
+function Rows<T>({
+  title,
+  about,
+  items,
+  keyOf,
+  children,
+}: {
+  title: string;
+  about?: string;
+  items: readonly T[];
+  keyOf: (item: T) => string;
+  children: (item: T) => ReactNode;
+}) {
+  const heading = useId();
+  const [shown, setShown] = useState(FEW);
+  const list = useRef<HTMLUListElement>(null);
+  // The first row that "Show more" brought takes the focus: the button may be gone.
+  const [brought, setBrought] = useState<number | null>(null);
+  useEffect(() => {
+    if (brought !== null) (list.current?.children[brought] as HTMLElement | undefined)?.focus();
+  }, [brought]);
+  if (items.length === 0) return null;
+  const left = items.length - shown;
+  return (
+    <section aria-labelledby={heading} className="mt-6">
+      <h3 id={heading} className="text-md font-semibold text-fg">
+        {title} <span className="text-fg-muted tabular-nums">{items.length}</span>
+      </h3>
+      {about ? <p className="mt-1 text-sm text-fg-muted">{about}</p> : null}
+      <ul ref={list} aria-labelledby={heading} className="mt-3 flex flex-col gap-3">
+        {items.slice(0, shown).map((item) => (
+          <li key={keyOf(item)} tabIndex={-1} className="min-w-0">
+            {children(item)}
+          </li>
+        ))}
+      </ul>
+      {left > 0 ? (
+        <Button
+          className="mt-3"
+          aria-label={`Show ${String(Math.min(left, STEP))} more: ${title}`}
+          onClick={() => {
+            setBrought(shown);
+            setShown(shown + STEP);
+          }}
+        >
+          Show {Math.min(left, STEP)} more
+        </Button>
+      ) : null}
+    </section>
+  );
+}
+
+/** The way to a line's evidence, or to the note a change is in. */
+function Source({
+  of,
+  vault,
+  note,
+  line,
+}: {
+  of: string;
+  vault: string;
+  note: string;
+  line?: string;
+}) {
+  const href = inspectHref({ vault, note, ...(line === undefined ? {} : { line }) });
+  return (
+    <Link
+      className={`${LINK} text-sm`}
+      to={line === undefined ? href : `${href}#evidence`}
+      aria-label={`Inspect source: ${of}`}
+    >
+      Inspect source
+    </Link>
+  );
+}
+
+function Write({ write, reading }: { write: WriteChange; reading: Reading }) {
+  const row = reading.rowOf(write);
+  const title = reading.titleOf(write) ?? noteName(write.note);
+  return (
+    <article
+      aria-label={`${write.contributor} wrote to ${title}`}
+      className="rounded-md border border-line p-3"
+    >
+      <p className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
+        <time dateTime={new Date(write.at).toISOString()} className="tabular-nums">
+          {when(write.at)}
+        </time>
+        {row ? <AuthorChip author={row.author} /> : write.contributor}
+        <span className="min-w-0 break-words">
+          in <span className="font-medium text-fg">{title}</span>
+          {write.on === 'new' ? ', a new note' : ''} ({write.vault})
+        </span>
+      </p>
+      <ul className="mt-2 flex flex-col gap-2">
+        {(row?.lines ?? []).map((line) => {
+          const words = parseLine(line.text).body || line.text;
+          return (
+            <li key={line.line_id} className="flex min-w-0 flex-wrap items-center gap-2">
+              <CategoryTag category={line.category} />
+              <ProvenanceChip provenance={line.provenance} />
+              <Source of={words} vault={write.vault} note={write.note} line={line.line_id} />
+              <span className="min-w-0 basis-full">
+                <LineText text={words} />
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {row?.lines.length ? null : (
+        <p className="mt-2 text-sm text-fg-muted">
+          The note no longer holds what this write added.{' '}
+          <Source of={title} vault={write.vault} note={write.note} />
+        </p>
+      )}
+    </article>
+  );
+}
+
+const LINK_WORDS: Record<GraphEdge['kind'], string> = {
+  relation: 'relation',
+  citation: 'cites a source',
+  anchor: 'points to code',
+};
+
+function Changes({ reading }: { reading: Reading }) {
+  const { window, titleOf } = reading;
+  const of = <K extends RecapChange['kind']>(kind: K) =>
+    window.changes.filter(
+      (change): change is Extract<RecapChange, { kind: K }> => change.kind === kind,
+    );
+  const write = (change: WriteChange) => <Write write={change} reading={reading} />;
+  return (
+    <>
+      <Rows title="Agent writes" items={of('write')} keyOf={(change) => change.id}>
+        {write}
+      </Rows>
+      <Rows
+        title="Arrived late"
+        about="Written before this recap starts and not in the last one. They are not in the counts or the replay."
+        items={window.late}
+        keyOf={(change) => change.id}
+      >
+        {write}
+      </Rows>
+      <Rows
+        title="New notes"
+        about="In your vaults now, and not when you last marked a recap as seen."
+        items={of('note')}
+        keyOf={(change) => change.id}
+      >
+        {(change) => {
+          const title = titleOf(change) ?? noteName(change.note);
+          return (
+            <p className="flex flex-wrap items-baseline gap-x-2 text-md text-fg">
+              <span className="min-w-0 break-words">{title}</span>
+              <span className="text-sm text-fg-muted">{change.vault}</span>
+              <Source of={title} vault={change.vault} note={change.note} />
+            </p>
+          );
+        }}
+      </Rows>
+      <Rows title="New connections" items={of('link')} keyOf={(change) => change.id}>
+        {({ edge, vault, note }) => {
+          const from = titleOf(edge.from) ?? noteName(note);
+          const to = titleOf(edge.to) ?? edge.to.repo ?? noteName(edge.to.note ?? '');
+          return (
+            <p className="flex flex-wrap items-baseline gap-x-2 text-md text-fg">
+              <span className="min-w-0 break-words">
+                {from} → {to}
+              </span>
+              <span className="text-sm text-fg-muted">{edge.name ?? LINK_WORDS[edge.kind]}</span>
+              <Source of={`${from} to ${to}`} vault={vault} note={note} />
+            </p>
+          );
+        }}
+      </Rows>
+    </>
+  );
+}
+
+/** Presses one of the player's own buttons: it plays when asked, and takes no order otherwise. */
+function press(box: RefObject<HTMLElement | null>, name: 'Play' | 'Restart') {
+  [...(box.current?.querySelectorAll('button') ?? [])]
+    .find((button) => button.textContent === name)
+    ?.click();
+}
+
+/** The player, playing from the start. With motion reduced it opens on the outcome and waits. */
+function Replay({ play }: { play: NonNullable<Reading['play']> }) {
+  const { reducedMotion } = useTheme();
+  const [still] = useState(reducedMotion);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!still) press(box, 'Play');
+  }, [still]);
+  return (
+    <div ref={box} data-recap-replay>
+      <RecapPlayer changes={play.changes} graph={play.graph} title="Your brain, growing" />
+    </div>
+  );
+}
+
+function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
+  const { window, play } = reading;
+  const { counts, coverage, candidate } = window;
+  const { session } = morning;
+  const viewer = viewerOf(session);
+  const seen = useSeen(viewer);
+  const marked = candidate !== null && seen.until !== null && seen.until >= candidate.at;
+  const [open, setOpen] = useState(false);
+  const watch = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const said = useRef<HTMLParagraphElement>(null);
+  const gaps = gapsOf(window);
+  const says = verdict(window);
+  const first = coverage.baseline === 'first-visit';
+  return (
+    <>
+      <p className="mt-1 text-md text-fg-muted" data-recap-window>
+        {first
+          ? `The 24 hours up to ${when(window.until)}. This browser remembers no recap you marked as seen.`
+          : `From ${when(window.since)}, the last recap you marked as seen, to ${when(window.until)}.`}
+      </p>
+      {says ? <p className="mt-3 text-lg text-fg">{says}</p> : null}
+      <dl className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Tile label="New notes" count={counts.newNotes} />
+        <Tile
+          label="Observations"
+          count={counts.observations}
+          {...(counts.appended
+            ? { about: `${plural(counts.appended, 'line')} on earlier notes` }
+            : {})}
+        />
+        <Tile label="New connections" count={counts.newLinks} />
+        <Tile label="Contributors" count={counts.contributors} />
+      </dl>
+      <div
+        className="mt-3 text-md text-fg-muted"
+        data-recap-coverage={gaps.length ? 'partial' : 'complete'}
+      >
+        {gaps.length === 0 ? (
+          <p>
+            Complete: every agent write and every note of the{' '}
+            {plural(session.vaults.read.length, 'vault')} you can read.
+          </p>
+        ) : (
+          <div className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-fg">
+            <p>Incomplete. What could not be counted says “Unknown”.</p>
+            <ul className="mt-1 list-disc ps-5">
+              {gaps.map(({ part, words }) => (
+                <li key={part}>
+                  {part}: {words}.
+                </li>
+              ))}
+            </ul>
+            {gaps.some(({ help }) => help === 'further') ? (
+              <Button className="mt-2" onClick={morning.readFurther}>
+                Read further
+              </Button>
+            ) : null}
+          </div>
+        )}
+        {first ? (
+          <p className="mt-1">
+            New notes and connections are known once there is a recap to compare with. Mark this one
+            as seen to start.
+          </p>
+        ) : coverage.baseline === 'scope-changed' ? (
+          <p className="mt-1">
+            The vaults you can read have changed since then, so new notes and connections cannot be
+            told this time. The next recap can.
+          </p>
+        ) : null}
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {play ? (
+          <Button
+            ref={watch}
+            variant="primary"
+            onClick={() => {
+              // What it shows has to be the viewer's to see now, not when it was read.
+              morning.checkAccess();
+              if (open) press(box, 'Restart');
+              else setOpen(true);
+            }}
+          >
+            {open ? 'Replay' : 'Watch your brain grow'}
+          </Button>
+        ) : null}
+        {play && open ? (
+          <Button
+            onClick={() => {
+              setOpen(false);
+              watch.current?.focus();
+            }}
+          >
+            Skip the replay
+          </Button>
+        ) : null}
+        {candidate && !marked ? (
+          <Button
+            onClick={() => {
+              // This button goes away: the sentence that takes its place has the focus.
+              said.current?.focus();
+              markSeen(viewer, candidate);
+            }}
+          >
+            Mark as seen
+          </Button>
+        ) : null}
+        <Button variant="ghost" onClick={morning.reload}>
+          Read the recap again
+        </Button>
+      </div>
+      <p ref={said} tabIndex={-1} role="status" className="mt-2 text-md text-fg-muted">
+        {marked && seen.until !== null
+          ? `Marked as seen. The next recap starts at ${when(seen.until)}.${
+              seen.kept
+                ? ''
+                : ' This browser refused to store it, so that holds only for this page.'
+            }`
+          : candidate
+            ? 'Not marked as seen yet: leaving, or reading it again, loses nothing.'
+            : 'It cannot be marked as seen, because not everything was read. The next recap starts at the same time as this one.'}
+      </p>
+
+      {play && open ? (
+        <div ref={box} className="mt-4">
+          <Replay play={play} />
+        </div>
+      ) : null}
+      <Changes reading={reading} />
+      <details className="mt-6 text-md text-fg-muted">
+        <summary className="cursor-pointer text-fg">
+          What the recap counts, and what it keeps
+        </summary>
+        <p className="mt-2">
+          Observations and contributors come from what agents wrote. Lines a person wrote by hand,
+          lines edited or removed since, and renames are not among them. Two people who use the same
+          agent count as one contributor. New notes and connections are the difference between two
+          listings of your vaults, so nothing says when they were made or by whom: in the replay
+          they appear with the first agent write to their note, or last.
+        </p>
+        <p className="mt-2">
+          Marking a recap as seen keeps, in this browser only and for {session.caller.actor}: the
+          time, and the paths, links and write ids to compare with next time. No note text and no
+          token.
+        </p>
+        {seen.until !== null ? (
+          <Button
+            className="mt-2"
+            onClick={() => {
+              said.current?.focus();
+              forgetSeen(viewer);
+            }}
+          >
+            Forget the last recap
+          </Button>
+        ) : null}
+      </details>
+    </>
+  );
+}
+
+function Failure({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  if (error instanceof ApiError) return <ErrorState error={error} onRetry={onRetry} />;
+  return (
+    <div
+      role="alert"
+      className="rounded-lg border border-danger bg-danger-soft p-4 text-md text-fg"
+    >
+      <p>
+        {error instanceof RangeError
+          ? 'This browser’s clock is behind the last recap you marked as seen. Check the clock, then read again.'
+          : 'What you can read changed while the recap was read, so this reading was dropped.'}
+      </p>
+      <Button className="mt-2" onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
+export function MorningRecap({ morning }: { morning: Morning }) {
+  const heading = useId();
+  const { reading, error, loading, reload } = morning;
+  return (
+    <section
+      aria-labelledby={heading}
+      data-morning-recap
+      className="mb-8 rounded-lg border border-line bg-surface p-4 shadow-sm wrap-anywhere"
+    >
+      <h2 id={heading} className="text-lg text-fg">
+        While you were away
+      </h2>
+      {error ? (
+        <div className="mt-3">
+          <Failure error={error} onRetry={reload} />
+        </div>
+      ) : null}
+      {reading ? (
+        <>
+          {loading ? (
+            <p role="status" className="mt-1 text-md text-fg-muted">
+              Reading the recap again…
+            </p>
+          ) : null}
+          <Recap morning={morning} reading={reading} />
+        </>
+      ) : loading ? (
+        <div className="mt-3">
+          <LoadingState label="Reading what changed while you were away" lines={3} />
+        </div>
+      ) : null}
+    </section>
+  );
+}

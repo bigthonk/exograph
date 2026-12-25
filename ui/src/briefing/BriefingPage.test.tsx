@@ -3,6 +3,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useEffect, type ReactElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,6 +11,7 @@ import { ApiError, type ApiClient } from '../api/client';
 import type { Graph, GraphNote, ReadResult, Session } from '../api/generated';
 import { SessionContext } from '../app/session-context';
 import { KeyboardContext } from '../keyboard/context';
+import type { DiscoveryProps } from '../recap/morning';
 import BriefingPage from './BriefingPage';
 import { BUDGET } from './load';
 import { STORAGE_KEY, resetMemory, seenKey, type Memory } from './memory';
@@ -43,7 +45,11 @@ function At() {
 
 function open(
   path: string = HERE,
-  { api = harborClient(), session = HARBOR.session }: { api?: ApiClient; session?: Session } = {},
+  {
+    api = harborClient(),
+    session = HARBOR.session,
+    page = <BriefingPage />,
+  }: { api?: ApiClient; session?: Session; page?: ReactElement } = {},
 ) {
   return render(
     <SessionContext.Provider
@@ -65,7 +71,7 @@ function open(
       >
         <MemoryRouter initialEntries={[path]}>
           <Routes>
-            <Route path="/briefing" element={<BriefingPage />} />
+            <Route path="/briefing" element={page} />
             <Route path="*" element={<At />} />
           </Routes>
         </MemoryRouter>
@@ -155,8 +161,10 @@ describe('what needs my attention since my last visit (eval/briefing)', () => {
     expect(screen.queryByText('The Harbor desk opens at eight')).not.toBeInTheDocument();
     expect(screen.queryByText('The desk is busiest on Mondays')).not.toBeInTheDocument();
     expect(screen.queryByText(/second Harbor desk/)).not.toBeInTheDocument();
-    // Read-only, and without a search.
-    expect([...new Set(api.calls.map((c) => c.route))]).toEqual(['graph', 'read', 'review']);
+    // Read-only, and without a search. Activity is for the recap above the project.
+    expect(new Set(api.calls.map((c) => c.route))).toEqual(
+      new Set(['activity', 'graph', 'read', 'review']),
+    );
   });
 
   it('briefing-2: keeps the day a line was written down apart from the days it applies', async () => {
@@ -564,7 +572,9 @@ describe('the project', () => {
       'href',
       '/briefing?vault=team%2Fharbor',
     );
-    expect(api.calls).toEqual([]);
+    // The recap is of the whole memory, so it needs no project. No project was read.
+    expect(await screen.findByText(/^The 24 hours up to /)).toBeInTheDocument();
+    expect(new Set(api.calls.map((c) => c.route))).toEqual(new Set(['activity', 'graph']));
   });
 
   it('opens the only vault of a person who reads one', async () => {
@@ -582,7 +592,8 @@ describe('the project', () => {
       'That is not in a vault you can read.',
     );
     expect(screen.queryByText('team/secret')).not.toBeInTheDocument();
-    expect(api.calls).toEqual([]);
+    await screen.findByText(/^The 24 hours up to /);
+    expect(JSON.stringify(api.calls)).not.toContain('team/secret');
   });
 
   it('says that a project holds no note, instead of calling an empty briefing complete', async () => {
@@ -943,5 +954,73 @@ describe('reading', () => {
     expect(document.activeElement).toHaveAccessibleName(`Open evidence: ${LATE_SAID}`);
     await user.keyboard('k');
     expect(document.activeElement).toHaveAccessibleName(`Open evidence: ${SATURDAYS}`);
+  });
+});
+
+describe('with the recap above the project', () => {
+  /** The server's answer to who the caller is, which a test may change. */
+  function changing(session: Session) {
+    const api = harborClient();
+    const now = { session };
+    api.session = () => Promise.resolve(now.session);
+    return { api, now };
+  }
+
+  it('keeps the project’s visit and the recap’s apart: opening the page marks no recap', async () => {
+    open();
+    await group('Changes');
+    const mark = await screen.findByRole('button', { name: 'Mark as seen' });
+    const recaps = () =>
+      Object.keys(window.localStorage).filter((key) => key.startsWith('exograph.recap'));
+    expect(kept()?.visits[scopeKey(PROJECT)]?.day).toBe(TODAY);
+    expect(recaps()).toEqual([]);
+    await userEvent.click(mark);
+    expect(recaps()).toHaveLength(1);
+    // One Forget takes away both.
+    await userEvent.click(screen.getByText('Kept in this browser'));
+    await userEvent.click(screen.getByRole('button', { name: 'Forget what this browser keeps' }));
+    expect(recaps()).toEqual([]);
+    expect(kept()).toBeUndefined();
+  });
+
+  it('takes a project off the page when its vault is taken away', async () => {
+    const { api, now } = changing(HARBOR.session);
+    open(HERE, { api });
+    await group('Changes');
+    const read = HARBOR.session.vaults.read.filter((vault) => vault !== VAULT);
+    now.session = { ...HARBOR.session, vaults: { read, write: [] } };
+    window.dispatchEvent(new Event('focus'));
+    expect(await screen.findByText('That is not in a vault you can read.')).toBeInTheDocument();
+    expect(screen.queryByText(LATE)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: VAULT })).not.toBeInTheDocument();
+  });
+
+  it('has a place for a discovery card, told of the viewer, the project and the window', async () => {
+    const told: DiscoveryProps[] = [];
+    function Card(props: DiscoveryProps) {
+      useEffect(() => {
+        told.push(props);
+      });
+      return <p>A discovery in {props.scope.folder}</p>;
+    }
+    returning();
+    open(HERE, { page: <BriefingPage discovery={Card} /> });
+    await group('Changes');
+    await screen.findByRole('button', { name: 'Mark as seen' });
+    const card = screen.getByText('A discovery in decisions');
+    const recap = screen.getByRole('region', { name: 'While you were away' });
+    expect(recap.compareDocumentPosition(card)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const last = told.at(-1);
+    expect(last?.session.caller.actor).toBe(ALICE);
+    expect(last?.scope).toEqual(PROJECT);
+    expect(last?.loaded?.notes.length).toBeGreaterThan(0);
+    expect(last?.window?.until).toBe(new Date(2026, 2, 11, 9, 0).getTime());
+  });
+
+  it('shows no empty place without one, and none before a project is chosen', async () => {
+    const Card = () => <p>A discovery</p>;
+    open('/briefing', { page: <BriefingPage discovery={Card} /> });
+    await screen.findByRole('heading', { name: 'Choose a project' });
+    expect(screen.queryByText('A discovery')).not.toBeInTheDocument();
   });
 });

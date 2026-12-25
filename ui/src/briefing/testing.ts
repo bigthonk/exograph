@@ -8,6 +8,7 @@
 
 import { ApiError, type ApiClient } from '../api/client';
 import type {
+  Activity,
   GetQuery,
   GetResult,
   GetRouteName,
@@ -32,6 +33,8 @@ interface Capture {
   /** `read` at `detailed`, by vault, a line feed and the note's path. */
   reads: Record<string, ReadResult>;
   review: { inference: Review[]; drift: Review[] };
+  /** `GET /api/activity`: the root's notes are typed by hand, so it lists no write. */
+  activity: Activity[];
 }
 
 /** The captured answers, typed as the contract types them. */
@@ -110,8 +113,8 @@ function graphOf(query: GetQuery['graph']): Graph {
 
 /**
  * A client that answers as the captured server did, and records every call. It serves
- * the session, the graph, `read` of a whole note and the two review queues; anything
- * else is refused, as a call the briefing has no business making.
+ * the session, the graph, `read` of a whole note, the two review queues and Activity;
+ * anything else is refused, as a call the briefing has no business making.
  */
 export function harborClient(options: HarborOptions = {}): ApiClient & { calls: HarborCall[] } {
   const calls: HarborCall[] = [];
@@ -141,6 +144,7 @@ export function harborClient(options: HarborOptions = {}): ApiClient & { calls: 
     get: <K extends GetRouteName>(route: K, query?: GetQuery[K], call?: { signal?: AbortSignal }) =>
       answer<GetResult[K]>({ route, args: query ?? {} }, call?.signal, () => {
         if (route === 'graph') return graphOf((query ?? {}) as GetQuery['graph']) as GetResult[K];
+        if (route === 'activity') return HARBOR.activity[0] as GetResult[K];
         if (route === 'review') {
           const { kind, cursor } = (query ?? {}) as GetQuery['review'];
           if (kind !== 'inference' && kind !== 'drift') {

@@ -1495,5 +1495,11 @@
         "total": 0
       }
     ]
-  }
+  },
+  "activity": [
+    {
+      "more": false,
+      "writes": []
+    }
+  ]
 }
