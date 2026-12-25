@@ -31,7 +31,7 @@ RANK = {kind: at for at, kind in enumerate(KINDS)}
 
 CLAIMS = ["decision", "supersedes", "contradiction"]
 PAGE = 100         # lines asked for in one search
-SCAN = 2000        # lines read of each of the two scans
+SCAN = 2000        # lines read of each of the three groups in `load`
 PER_ITEM = 10      # entries of any list inside one item
 TEXT = 400         # characters shown of a line
 CITED = 2000       # characters shown of an anchor or a source name
@@ -153,7 +153,7 @@ class Claim:
         if self.start is None and self.category == "supersedes":
             self.start = first_day(line.get("written"))   # as the server dates it (contract 4.4)
         self.endorsed_by = []
-        self.replacements = []
+        self.replacements, self.unread = [], False   # the lines that replace it, and if any is missing here
         self.state = None
 
     @property
@@ -168,8 +168,9 @@ class Claim:
         return self.start is None or self.start <= on
 
     def own_end(self):
-        """The end the line gives itself. The server also ends it with its first replacement."""
-        if self.end in {other.start for other in self.replacements}:
+        """The end the line gives itself. The server also ends it with its first replacement,
+        so where that can be the reason, only what the line says counts."""
+        if self.unread or self.end in {other.start for other in self.replacements}:
             written = re.findall(r"@effective\[[0-9-]+,([0-9-]*)\)", self.text)
             return self.end if written and first_day(written[-1]) == self.end else None
         return self.end
@@ -382,7 +383,8 @@ def shown(claim, on):
         out["until"] = claim.own_end()
     if claim.replacements:
         fill(out, "replaced_by", [
-            {**r.loc(), "from": r.start, "confirmed": r.confirmed, "in_effect": bool(r.start) and r.start <= on}
+            {**r.loc(), "from": r.start, "confirmed": r.confirmed, "withdrawn": r.state == "withdrawn",
+             "in_effect": bool(r.start) and r.start <= on and r.state != "withdrawn"}
             for r in claim.replacements])
     return out
 
@@ -390,6 +392,7 @@ def shown(claim, on):
 def competing(active, ties, claims):
     """What makes these statements compete: the pointers that join them, in words."""
     out = {"kind": "competing", "why": KINDS["competing"], "cited": None}
+    ties = sorted(ties, key=lambda tie: claims[tie[0]].state != "active")   # those that still speak first
     fill(out, "lines", [claim.loc() for claim in active])
     fill(out, "because", [
         {"line": claims[one].loc(), "does": verb, "to": claims[other].loc(),
@@ -414,6 +417,14 @@ def load(call, coverage, on, vault, budget):
     changes = scan(call, coverage, "replacements and objections", CLAIMS[1:], vault, budget)
     decisions = scan(call, coverage, "decisions", CLAIMS[:1], vault, budget)
     lines = claims_of(reviews + changes + decisions, coverage)
+    # A line about a decision can be written while the decisions are read.
+    again = scan(call, coverage, "endorsements", ["endorsed"], vault, budget) + scan(
+        call, coverage, "replacements and objections", CLAIMS[1:], vault, budget)
+    first, second = ({(key_of(hit["loc"]), hit["loc"]["lines"][0], hit["loc"]["checksum"]) for hit in hits}
+                     for hits in (reviews + changes, again))
+    if first != second:
+        coverage.partial("endorsements, replacements or objections changed while the notes were read, "
+                         "so run this again")
     if not coverage.vaults:
         coverage.partial(f"no vault{f' {vault}' if vault else ''} was read: there is none, or not for this caller")
     check_status(call, coverage)
@@ -427,7 +438,9 @@ def load(call, coverage, on, vault, budget):
             if key in lines:
                 claim.replacements.append(lines[key])
             else:
-                coverage.partial(f"a line that replaces {where(claim.loc())} was not read")
+                claim.unread = True
+                coverage.partial(f"a line that replaces {where(claim.loc())} was not read, "
+                                 "so it is taken as not replaced")
         claim.replacements.sort(key=lambda other: other.order)
     for by in sorted(lines.values(), key=lambda line: line.order):
         if by.category == "endorsed" and endorses(by, on):
@@ -465,6 +478,9 @@ def items_of(group, ties, claims, on):
     for claim in group:
         for found in findings_of(claim, rechecked_places(claim)):
             is_open = claim.state == "active" and "rechecked_by" not in found[2]
+            if found[0] == "pointer_missing" and claim.state == "superseded":
+                # Its replacement says nothing of the line it meant, unless it leads to a decision.
+                is_open = bool(active) and all(other.category != "decision" for other in group)
             (now if is_open else past).append((claim, found))
     findings, work, history = listed(now), None, None
     if len(active) > 1:
@@ -586,6 +602,8 @@ def show_statements(item, name="statements"):
         print("       " + display(claim["text"]) + (" …" if claim.get("text_cut") else ""))
         for by in claim.get("replaced_by", []):
             word = "replaced" if by["in_effect"] else "to be replaced"
+            if by["withdrawn"]:
+                word = "never replaced, as this was withdrawn before its first day:"
             print(display(f'       {word} by {where(by)} from {by["from"] or "no date"}'
                           + ("" if by["confirmed"] else ", unconfirmed")))
     omitted(item, name)

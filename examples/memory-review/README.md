@@ -43,7 +43,7 @@ and line. `Why here` names the comparison with the item before.
 | Kind | What was found |
 | --- | --- |
 | `competing` | Two or more statements about the decision hold on the day: one contradicts another, two replace the same line, or a replacement is only `#inferred` or a `#hunch` and no person has endorsed it. |
-| `pointer_missing` | A `[supersedes]` or `[contradiction]` line names a line that is not there, for example because somebody edited it. The line it meant may still read as current. |
+| `pointer_missing` | A `[supersedes]` or `[contradiction]` line names a line that is not there, for example because somebody edited it. The line it meant may still read as current. This stays open when that line is replaced in turn, until a replacement names a decision. |
 | `source_missing` | A cited source is not in the vault. |
 | `code_unavailable` | The repository or commit of a code pin is not here (`unresolved`), so nothing was compared. |
 | `code_gone` | The pinned file or symbol is not at the indexed head. |
@@ -68,7 +68,7 @@ until somebody replaces it. To see pinned and current code side by side, use
   `withdrawn` before its first day, or `upcoming`), apart from the open work.
 - It also has code that a person has rechecked: a stated `[endorsed]` line that points at the
   decision and pins the same place as it is now. If that code changes again, the decision is
-  back in the queue. An agent's endorsement does not do this.
+  back in the queue. A person's endorsement also answers `no_evidence`. An agent's does neither.
 
 ## Before and after
 
@@ -91,12 +91,13 @@ python3 examples/memory-review/memory_review.py --root myroot --as person:alex
   writes, endorses, supersedes, syncs or fetches. To act on an item, a person writes the
   line with `note_append`.
 - It reads all endorsements, replacements and objections, then the decisions, at most 2,000 lines
-  in each of these three searches (`--scan`, up to 20,000). It shows 10 decisions (`--limit`, up to 50), and
+  of each of these three groups (`--scan`, up to 20,000). It shows 10 decisions (`--limit`, up to 50), and
   `--skip` passes over the first ones. A list inside an item stops at 10 and a line at 400 characters.
   What was left out is counted.
 - `Coverage: PARTIAL` comes with the reasons: the scan stopped, an answer was cut, a note changed
   while it was read, the server left out a note or could not search one, or a repository is
-  behind. Then more decisions can need a look, and the order can change.
+  behind. Then more decisions can need a look, and the order can change. A decision whose
+  replacement was not read is shown as if it still held.
 - `--vault` reads one vault. Pointers do not leave a vault, so no replacement is missed.
 - `--on` sets the day for the notes. Code is always compared with the indexed head.
 
@@ -109,8 +110,8 @@ python3 examples/memory-review/memory_review.py --root myroot --as person:alex
 - "Complete" speaks of the lines the caller may read. It does not say that there are vaults they
   may not.
 - With no date at all, a line counts as holding, and a replacement ends nothing. Both are then shown.
-- An objection or replacement of a line that is no `[decision]` is only counted
-  (`lines_that_name_no_decision`).
+- An objection to or replacement of a line that is no `[decision]`, or one that points at no line
+  at all, is only counted (`lines_that_name_no_decision`).
 - Where an unconfirmed line replaces only a change that is still to come, this shows both as
   competing. `current-answer` gives the older decision as current.
 
@@ -118,12 +119,12 @@ python3 examples/memory-review/memory_review.py --root myroot --as person:alex
 
 *What does each of two callers have to recheck in the print shop, in what order, and what is only
 history?* The expected queues are written out by hand in `test_memory_review.py`. Before this
-client, `drift-review` came closest: it leaves out all four disputes, lists a decision that was
-already replaced, and does not list the two lines that replaced it. A test keeps that comparison.
+client, `drift-review` came closest: it leaves out all four disputes, lists two decisions that were
+already replaced among the open ones, and does not list the two lines that replaced one of them. A test keeps that comparison.
 
 ```sh
 python3 examples/memory-review/test_memory_review.py
 ```
 
-The tests take about 25 seconds and use a real server throughout. They also compare the disputes
+The tests take about 30 seconds and use a real server throughout. They also compare the disputes
 found in 80 small random histories with `current-answer`. CI does not run them.

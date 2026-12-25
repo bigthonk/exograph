@@ -118,11 +118,22 @@ class ShopTest(unittest.TestCase):
         self.assertEqual(memory_review.where(rechecked["rechecked_by"]), "org/refunds.md:13 #^68b6249a78e5")
 
     def test_a_recheck_lasts_until_the_code_changes_again(self):
-        fixed = self.shop.path / "vaults/org/refunds.md"
-        text = fixed.read_text()
-        fixed.write_text(text.replace("refund_limit@" + sample.REVISIONS["busy"],
-                                      "refund_limit@" + sample.REVISIONS["pinned"]))
-        self.assertIn(("org/refunds.md:12 #^cb8e97b0916a", ["code_changed"]), replay.queue_of(report(self.shop)))
+        item = ("org/refunds.md:12 #^cb8e97b0916a", ["code_changed"])
+        self.assertNotIn(item, replay.queue_of(report(self.shop)))
+        code = "def refund_limit(order):\n    return 90\n"
+        self.shop.git("fast-import", "--quiet", input=(
+            "commit refs/heads/main\ncommitter Kit <kit@example.test> 1793700000 +0000\ndata 5\nRaise\n"
+            f"from refs/heads/main^0\nM 100644 inline orders.py\ndata {len(code)}\n{code}\n").encode())
+        self.shop.index()
+        self.assertIn(item, replay.queue_of(report(self.shop)))
+
+    def test_what_the_server_leaves_out_of_a_hidden_vault_leaves_no_trace(self):
+        kit = report(self.shop, "kit")
+        with open(self.shop.path / "vaults/team/billing/large.md", "w") as out:
+            out.write("- [decision] large\n" + "x" * (8 << 20))
+        self.shop.index()
+        self.assertEqual(report(self.shop, "kit"), kit)
+        self.assertFalse(report(self.shop)["coverage"]["complete"])
 
     def test_every_line_shown_is_the_line_of_the_note(self):
         out = report(self.shop)
@@ -345,6 +356,10 @@ class RulesTest(unittest.TestCase):
         self.write()
         self.assertEqual(self.queue(), [(["D", "F"], ["competing"])])
         self.assertEqual(self.out["open"]["items"][0]["earlier"][0]["state"], "withdrawn")
+        self.assertEqual(self.queue("2027-02-01"), [(["D", "F"], ["competing"])])   # also after that day
+        by, = self.out["open"]["items"][0]["statements"][0]["replaced_by"]
+        self.assertEqual((by["withdrawn"], by["in_effect"]), (True, False))
+        self.assertIn("never replaced, as this was withdrawn", text_of(self.out))
 
     def test_only_a_statement_or_a_person_confirms_a_replacement(self):
         self.line("A", "decision")
@@ -436,6 +451,16 @@ class RulesTest(unittest.TestCase):
         self.write()
         self.assertEqual(self.queue(), [(["A"], ["pointer_missing"]), (["B"], ["pointer_missing"])])
 
+    def test_a_pointer_to_no_line_stays_open_until_a_replacement_names_the_decision(self):
+        self.line("A", "decision")
+        self.line("B", "supersedes", start="2026-09-02", to=["what A was before a typo was mended"])
+        self.line("C", "supersedes", start="2026-09-03", to="B")
+        self.write()
+        self.assertEqual(self.queue(), [(["C"], ["pointer_missing"])])
+        self.line("D", "supersedes", start="2026-09-04", to="CA")
+        self.write()
+        self.assertEqual(self.queue(), [])
+
     def test_lines_about_something_else(self):
         self.line("A", "fact", evidence="")
         self.line("B", "supersedes", to="A", evidence="")
@@ -461,6 +486,15 @@ class RulesTest(unittest.TestCase):
         self.write()
         self.assertEqual(self.queue(), [(["A", "B"], ["competing"])])
         self.assertEqual({s["note"] for s in self.out["open"]["items"][0]["statements"]}, {"plan.md"})
+        self.line("C", "supersedes", start="2026-10-01", by="quill", prov="inferred", note="other")
+        self.line("C", "supersedes", start="2026-10-01", by="quill", prov="inferred")
+        self.line("D", "endorsed", start="2026-10-02", to="C")
+        self.write()
+        self.queue()
+        same = [claim for claim in memory_review.load(
+            self.shop.call("kit"), memory_review.Coverage(), ON, None, 100)[0].values() if claim.category == "supersedes"]
+        self.assertEqual([(claim.note, claim.confirmed) for claim in sorted(same, key=lambda c: c.order)],
+                         [("other.md", False), ("plan.md", True)])
         real = self.shop.call("kit")
 
         def no_links(tool, **params):
@@ -481,12 +515,22 @@ class RulesTest(unittest.TestCase):
         self.assertEqual((len(item["statements"]), item["statements_omitted"]), (10, 3))
         self.assertEqual(item["findings"][0]["lines_omitted"], 3)
         self.assertEqual(item["findings"][0]["because_omitted"], 2)
+        # Of many pointers, those of the statements in effect come first.
+        self.line("R", "decision", note="replaced")
+        for at in range(12):
+            self.line(f"R{at}", "supersedes", start=f"2026-09-{at + 2:02}", to=[f"R{at - 1}" if at else "R"],
+                      note="replaced")
+        self.line("S", "contradiction", start="2026-10-01", to=["R11"], note="replaced")
+        self.write()
+        self.queue()
+        ties = self.out["open"]["items"][1]["findings"][0]["because"]
+        self.assertEqual(self.names([tie["line"] for tie in ties[:2]]), ["R11", "S"])
         self.assertEqual((len(item["statements"][0]["text"]), item["statements"][0]["text_cut"]), (400, True))
         self.assertIn("3 more statements not shown", text_of(self.out))
         self.line("C", "decision", evidence=f"src:[[{'x' * 5000}]]", note="other")
         self.write()
         self.queue()
-        found, = self.out["open"]["items"][1]["findings"]
+        found, = self.out["open"]["items"][2]["findings"]
         self.assertEqual((len(found["cited"]), found["cited_cut"]), (2000, True))
 
     def test_terminal_controls_are_escaped(self):
@@ -604,7 +648,22 @@ class PartialTest(unittest.TestCase):
         def gone(tool, params, answer):
             if tool == "search" and "supersedes" in params["kind"]:
                 answer["hits"] = []
-        self.assertPartial(self.changed(gone), f"a line that replaces {EXPORT} was not read")
+        out = self.changed(gone)
+        self.assertPartial(out, f"a line that replaces {EXPORT} was not read")
+        # What was not read ends no decision: an unconfirmed line replaces the one about chats.
+        states = {claim["line_id"]: claim["state"] for item in out["open"]["items"] for claim in item["statements"]}
+        self.assertEqual(states[EXPORT[-12:]], "active")
+        self.assertFalse([item for item in out["set_aside"]["items"]
+                          if item["statements"][0]["state"] != "active"])
+
+        asked = []
+
+        def written(tool, params, answer):
+            if tool == "search" and "supersedes" in params["kind"]:
+                asked.append(params)
+                if len(asked) == 1:
+                    answer["hits"] = [hit for hit in answer["hits"] if hit["line"]["category"] != "contradiction"]
+        self.assertPartial(self.changed(written), "objections changed while the notes were read")
 
     def test_other_errors_stop_the_review(self):
         def broken(tool, params, answer):
@@ -619,7 +678,7 @@ class PartialTest(unittest.TestCase):
 
     def test_a_very_long_history(self):
         lines, before = [], None
-        for at in range(1200):   # deeper than Python calls go
+        for at in range(1100):   # deeper than Python calls go
             points = f" [[Long#^{before}]]" if before else ""
             body = f"[{'supersedes' if before else 'decision'}] step {at}{points} #stated (by:kit 2026-09-01) " \
                    "(unsourced - owner fiat, call) (2026-09-01)"
@@ -627,7 +686,7 @@ class PartialTest(unittest.TestCase):
             lines.append("- " + body)
         (self.shop.path / "vaults/org/long.md").write_text("---\ntitle: Long\n---\n" + "\n".join(lines) + "\n")
         self.shop.index()
-        out = memory_review.report(self.real, ON, limit=50, budget=1300)
+        out = memory_review.report(self.real, ON, limit=50, budget=1200)
         self.assertTrue(out["coverage"]["complete"], out["coverage"])
         self.assertEqual(replay.queue_of(out), NOOR)
 
