@@ -44,9 +44,10 @@ What it does itself:
 - It reads only the fields in `types.ts`. A title, path or author on the same objects is
   never looked at. Ids match a point between frames, and are not drawn or written out.
 - Frames and captions outside `period` leave no trace: not a point, nor a change of scale. The
-  one exception is the last frame at or before its start, which is the opening picture.
+  exception is what stands when the period starts: the last frame at or before it is the
+  opening picture, and the last caption at or before it is shown until the next one.
 - A caption is refused when it looks like an address, a path, a file, an account, an id, a
-  full date or a clock time, or holds characters that do not show. A private name in plain
+  full date, a network address or a clock time, or holds characters that do not show. A private name in plain
   words passes: the caller answers for its captions.
 - A line to a point that is not in its frame is refused, since it would say that something is
   hidden. An error names a place in the input by number and repeats nothing of it.
@@ -74,7 +75,7 @@ knows it.
 
 ## Limits, and the still in place of a video
 
-A movie lasts 5 to 60 seconds, at 10 to 60 pictures a second and at most 1920 by 1080. It is
+A movie lasts 5 to 60 seconds, at 10 to 60 pictures a second, with at most the pixels of 1920 by 1080. It is
 made from at most 1,000 frames, 5,000 points, 10,000 lines and 20 captions, each shown for at
 least a second. The work holds one canvas, one picture at a time, at most four waiting for the
 encoder, and a file of at most 48 MiB (`maxBytes`). All of it is let go when the export ends,
@@ -92,8 +93,8 @@ Where no video can be made, the result is the closing picture as a PNG (`kind: '
 | `too-large`      | The file grew past `maxBytes`                                                                   |
 
 The file is WebM. Some programs, mostly on Apple's systems, open only MP4; it has to be
-converted for them. The drawing runs on the page's own thread and gives way after every
-picture, so a page stays usable. The largest graph takes much longer: see below.
+converted for them. The drawing runs on the page's own thread and gives way between two
+pictures whenever 12 milliseconds have passed, so a page stays usable. The largest graph takes much longer: see below.
 
 ## Check it
 

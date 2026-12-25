@@ -29,9 +29,12 @@ type State =
   | { step: 'running'; done: number; total: number }
   | { step: 'ready'; result: MovieResult; url: string };
 
-const reducedMotion = () =>
-  document.documentElement.dataset['motion'] === 'reduce' ||
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** The choice made in the app, else the system's. */
+function reducedMotion(): boolean {
+  const chosen = document.documentElement.dataset['motion'];
+  if (chosen === 'reduce' || chosen === 'full') return chosen === 'reduce';
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 export function MovieDemo({ input }: { input: MovieInput }) {
   const [gentle, setGentle] = useState(reducedMotion);
@@ -67,39 +70,41 @@ export function MovieDemo({ input }: { input: MovieInput }) {
 
   // The button that was pressed goes away: the focus moves to what took its place.
   const { step } = state;
-  const moved = useRef(false);
+  const before = useRef(step);
   useEffect(() => {
+    // Not when the page opens: nothing was pressed then.
+    if (before.current === step) return;
+    before.current = step;
     if (step === 'running') cancel.current?.focus();
     else if (step === 'ready') save.current?.focus();
-    else if (moved.current) make.current?.focus();
-    moved.current = true;
+    else make.current?.focus();
   }, [step]);
 
   async function start(format: 'video' | 'still') {
+    // One export at a time: a second press before the buttons are gone replaces the first.
+    running.current?.abort();
     const controller = new AbortController();
     running.current = controller;
     setState({ step: 'running', done: 0, total: plan.pictures });
+    const { signal } = controller;
     let next: State;
     try {
       const result = await exportMovie(input, {
         ...look,
         format,
-        signal: controller.signal,
+        signal,
         onProgress({ done, total }) {
           // About one update for each percent: a screen reader and React need no more.
           if (done % Math.ceil(total / 100) === 0) setState({ step: 'running', done, total });
         },
       });
-      controller.signal.throwIfAborted();
+      signal.throwIfAborted();
       next = { step: 'ready', result, url: URL.createObjectURL(result.blob) };
     } catch (error) {
       const why = error instanceof MovieError ? error.message : 'The export stopped.';
-      next = {
-        step: 'idle',
-        note: controller.signal.aborted ? 'Cancelled. Nothing was kept.' : why,
-      };
+      next = { step: 'idle', note: signal.aborted ? 'Cancelled. Nothing was kept.' : why };
     }
-    // Another export, or none, may be the page's own by now.
+    // One that was replaced was cancelled first: it has no file, and the page is not its own.
     if (running.current === controller) setState(next);
   }
 

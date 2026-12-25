@@ -49,6 +49,9 @@ export async function exportMovie(
 ): Promise<MovieResult> {
   const { signal, format = 'video', maxBytes = MAX_BYTES } = options;
   signal?.throwIfAborted();
+  if (!(Number.isFinite(maxBytes) && maxBytes > 0)) {
+    throw new MovieError('bad-options', 'The largest file has a number of bytes above 0.');
+  }
   const plan = planMovie(input, options);
   const canvas = document.createElement('canvas');
   try {
@@ -175,7 +178,7 @@ async function encodeVideo(
       });
       onProgress?.({ done: i + 1, total: pictures });
       while (running.encodeQueueSize >= QUEUE) {
-        await room(running);
+        await room(running, signal);
         check();
         turn = performance.now();
       }
@@ -188,7 +191,10 @@ async function encodeVideo(
     await finished(running, signal);
     check();
     if (writer.pictures !== pictures) throw new NoVideo('encoder-failed');
-    return writer.finish(plan.durationMs);
+    const file = writer.finish(plan.durationMs);
+    // The pictures were held to the limit as they came: this counts what is around them.
+    if (file.size > maxBytes) throw new NoVideo('too-large');
+    return file;
   } finally {
     if (encoder && encoder.state !== 'closed') encoder.close();
   }
@@ -227,16 +233,18 @@ function attempt<T>(step: () => T): T {
   }
 }
 
-/** Until the encoder has begun a picture it held, failed, or some time has passed. */
-function room(encoder: VideoEncoder): Promise<void> {
+/** Until the encoder has begun a picture it held, a cancel, or some time has passed. */
+function room(encoder: VideoEncoder, signal: AbortSignal | undefined): Promise<void> {
   return new Promise((done) => {
     const end = () => {
       clearTimeout(timer);
       encoder.removeEventListener('dequeue', end);
+      signal?.removeEventListener('abort', end);
       done();
     };
     const timer = setTimeout(end, 50);
     encoder.addEventListener('dequeue', end);
+    signal?.addEventListener('abort', end);
   });
 }
 
@@ -264,6 +272,7 @@ function nextTask(): Promise<void> {
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = () => {
       port1.close();
+      port2.close();
       done();
     };
     port2.postMessage(null);

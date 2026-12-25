@@ -207,6 +207,7 @@ describe('what stays out', () => {
     { width: 1281 },
     { height: 100 },
     { width: 1920, height: 1920 },
+    { width: 1920, height: 1088 },
   ])('refuses the look %o', (look) => {
     expect(refusal(fictionalProject(), look).code).toBe('bad-options');
   });
@@ -251,6 +252,8 @@ describe('captions', () => {
     'fix parse_header',
     'at 09:41',
     'on 2026-12-25',
+    'on 25.12.2026',
+    'Host 192.0.2.10',
     'commit 57d5d5685a',
     'ticket 12345678',
   ])('refuses %j without repeating it', (text) => {
@@ -270,6 +273,19 @@ describe('captions', () => {
     'draws %j',
     (text) => expect(shown([{ at: 0, text }]).captions[0]?.text).toBe(text),
   );
+
+  it('open on the last one at or before the period, and drop the others before it', () => {
+    const plan = shown(
+      [
+        { at: 1, text: 'Long over' },
+        { at: 2, text: 'Still true at the start' },
+        { at: 7, text: 'Inside' },
+      ],
+      { period: { from: 4, to: 10 } },
+    );
+    expect(plan.captions.map((c) => c.text)).toEqual(['Still true at the start', 'Inside']);
+    expect(plan.captions[0]?.start).toBe(-Infinity);
+  });
 
   it('checks a caption outside the period too', () => {
     expect(refusal({ frames, captions: [{ at: 99, text: 'a@b' }] }).code).toBe('bad-caption');

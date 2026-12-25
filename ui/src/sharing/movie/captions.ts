@@ -15,6 +15,7 @@ const REFUSED: ReadonlyArray<readonly [RegExp, string]> = [
   [/\d:\d/, 'a clock time'],
   [/\d{4}-\d{2}-\d{2}/, 'a full date'],
   [/(?=[a-z\d]*\d)(?=[a-z\d]*[a-z])[a-z\d]{8,}/i, 'a run of letters and digits, as in an id'],
+  [/\d+\.\d+\.\d/, 'numbers joined by dots, as in a network address or a full date'],
   [/\d{7,}/, 'a long number'],
 ];
 

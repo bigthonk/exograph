@@ -291,8 +291,9 @@ async function decodeAll({ look, codec, video, blocks }) {
   const pixels = () => ctx.getImageData(0, 0, width, height).data;
   const difference = (a, b) => {
     let sum = 0;
-    for (let i = 0; i < a.length; i += 4) sum += Math.abs(a[i] - b[i]);
-    return sum / (a.length / 4);
+    // Red, green and blue: the fourth is always full.
+    for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+    return sum / ((a.length / 4) * 3);
   };
   const drawn = (ms) => {
     drawMovie(ctx, plan, ms);

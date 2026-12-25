@@ -220,6 +220,14 @@ describe('the still in its place', () => {
     expect(await still()).toBe('encoder-failed');
   });
 
+  it('is given when only what is around the pictures takes the file past its limit', async () => {
+    const { blob } = await exportMovie(fictionalProject(), small);
+    expect((await exportMovie(fictionalProject(), { ...small, maxBytes: blob.size })).kind).toBe(
+      'video',
+    );
+    expect(await still({ maxBytes: blob.size - 1 })).toBe('too-large');
+  });
+
   it('is given when the file grows past its limit, and the work stops there', async () => {
     chunkBytes = 1000;
     expect(await still({ maxBytes: 10_000 })).toBe('too-large');
@@ -253,7 +261,8 @@ describe('an end before the end', () => {
       behave = (_, n) => (n >= from ? 'hang' : 'give');
       const controller = new AbortController();
       const ended = exportMovie(fictionalProject(), { ...small, signal: controller.signal });
-      setTimeout(() => controller.abort(), 200);
+      await vi.waitFor(() => expect(encoders.at(-1)?.taken).toBeGreaterThan(from));
+      controller.abort();
       await expect(ended).rejects.toMatchObject({ name: 'AbortError' });
     }
   });
@@ -290,6 +299,13 @@ describe('an end before the end', () => {
     await expect(exportMovie(fictionalProject(), small)).rejects.toMatchObject({
       code: 'no-canvas',
     });
+  });
+
+  it.each([NaN, 0, -1, Infinity])('refuses a limit of %d bytes', async (maxBytes) => {
+    await expect(exportMovie(fictionalProject(), { ...small, maxBytes })).rejects.toMatchObject({
+      code: 'bad-options',
+    });
+    expect(canvases).toEqual([]);
   });
 
   it('refuses an input before it takes a canvas', async () => {

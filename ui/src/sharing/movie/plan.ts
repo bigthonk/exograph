@@ -148,8 +148,10 @@ function checkedLook(look: MovieLook) {
       throw bad('Width and height are even numbers from 160 to 1920.');
     }
   }
-  // 1920 by 1080, either way up: the most the codec level asked for covers.
-  if (width * height > 1920 * 1088) throw bad('A picture is at most 1920 by 1080.');
+  // Either way up, or any shape with as many pixels: the codec level asked for covers it.
+  if (width * height > 1920 * 1080) {
+    throw bad('A picture has at most as many pixels as one of 1920 by 1080.');
+  }
   return { width, height, fps, pictures: Math.round((durationMs * fps) / 1000), theme, motion };
 }
 
@@ -291,6 +293,7 @@ function captionsOf(
     if (at > to) return;
     const start = at <= from ? -Infinity : movieTime(at);
     const before = planned.at(-1);
+    // As with frames, the last one at or before the start still stands when the movie opens.
     if (start === -Infinity) planned.length = 0;
     else if (before) before.end = start;
     planned.push({ text: line, start, end: Infinity });

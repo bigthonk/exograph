@@ -45,7 +45,10 @@ export interface MovieLook {
   durationMs?: number | undefined;
   /** 10 to 60; 30 without it. */
   fps?: number | undefined;
-  /** Even numbers from 160 to 1920; 1280 by 720 without them. */
+  /**
+   * Even numbers from 160 to 1920, with at most the pixels of 1920 by 1080; 1280 by 720
+   * without them.
+   */
   width?: number | undefined;
   height?: number | undefined;
   theme?: 'light' | 'dark' | undefined;
@@ -59,7 +62,7 @@ export interface MovieOptions extends MovieLook {
   signal?: AbortSignal | undefined;
   /** Called after each picture of the video is handed over: `done` of `total`. */
   onProgress?: ((progress: { done: number; total: number }) => void) | undefined;
-  /** The most the video file may take; 48 MiB without it. */
+  /** The most bytes the video file may have; 48 MiB without it. */
   maxBytes?: number | undefined;
 }
 

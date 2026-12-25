@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -80,14 +80,37 @@ it('stops the export when the page is left', async () => {
   expect(asked[0]?.options.signal?.aborted).toBe(true);
 });
 
-it('fades only, for somebody who asked for less motion', async () => {
-  document.documentElement.dataset['motion'] = 'reduce';
+it('leaves the focus alone when it opens', () => {
+  show();
+  expect(document.body).toHaveFocus();
+});
+
+it('runs one export when two are asked for at once', async () => {
+  show();
+  const buttons = ['Make the video', 'Make a picture'].map((name) =>
+    screen.getByRole('button', { name }),
+  );
+  act(() => {
+    for (const button of buttons) button.click();
+  });
+  expect(asked.map((a) => a.options.signal?.aborted)).toEqual([true, false]);
+  asked[1]?.done(video);
+  expect(await screen.findByText('The video is ready.')).toBeInTheDocument();
+});
+
+it.each([
+  ['reduce', false, 'reduced'],
+  ['full', true, 'full'],
+  [undefined, true, 'reduced'],
+  [undefined, false, 'full'],
+])('with motion %s in the app and %s in the system, is %s', async (app, system, motion) => {
+  vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: system } as MediaQueryList);
+  if (app !== undefined) document.documentElement.dataset['motion'] = app;
   try {
     const user = userEvent.setup();
     show();
-    expect(screen.getByRole('checkbox', { name: 'Fade only, no movement' })).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Make the video' }));
-    expect(asked[0]?.options.motion).toBe('reduced');
+    expect(asked[0]?.options.motion).toBe(motion);
   } finally {
     delete document.documentElement.dataset['motion'];
   }
