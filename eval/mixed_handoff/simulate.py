@@ -151,6 +151,7 @@ def play(argv):
     """The client itself, started by `trial.start` with the arguments of the recipe."""
     name = os.environ["SIMULATED_PLAY"]
     if name == "hangs":
+        print(json.dumps({"pid": os.getpid()}), flush=True)
         time.sleep(600)
     if argv[0] == "exec":
         import tomllib      # Python 3.11

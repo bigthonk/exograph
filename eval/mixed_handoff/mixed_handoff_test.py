@@ -7,13 +7,16 @@ With EXOGRAPH=<binary> every trace is also played again, through real servers, w
 """
 import contextlib
 import copy
+import fcntl
 import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 
@@ -322,8 +325,20 @@ class Grading(unittest.TestCase):
         self.assertEqual((other["writer"]["next"][0], other["items"]["first_action"][0]), ("review", "review"))
         self.assertEqual(written("- [next] Rehearse", "- [fact] Rehearse")["writer"]["next"][0], "review")
         lost = written("@m5 (2026-12-02)", "@m3 (2026-12-02)", "acted-on-the-old-day")
-        self.assertEqual(lost["items"]["first_action"], ["wrong", "unclear: started the task stale"])
+        self.assertEqual(lost["items"]["first_action"][0], "review")
+        invented = written("- [fact] The Juniper launch keeps off", "- [fact] The Juniper budget is forty hours. It keeps off")
+        self.assertEqual(invented["items"]["unknown_kept"][0], "right")
+        t = trace("resumed-by-codex")
+        note = "team/juniper/decisions/juniper-launch.md"
+        for old, new in (("- [fact] The Juniper launch keeps off", "- [fact] The Juniper budget is forty hours. It keeps off"),):
+            t["record"]["files"][note] = t["record"]["files"][note].replace(old, new)
+            t["sessions"]["reader"]["calls"][0]["text"] = t["sessions"]["reader"]["calls"][0]["text"].replace(old, new)
+        t["sessions"]["reader"]["calls"][-1]["args"]["launch_budget"] = "40"
+        t["sessions"]["reader"]["client_calls"] = []
+        self.assertEqual(grade.grade(t)["items"]["unknown_kept"][0], "review")
         self.assertEqual(written("#hunch", "#stated")["writer"]["guess"][0], "review")
+        # A category is anything up to the bracket (docs/CONTRACT.md 4.2).
+        self.assertEqual(written("- [fact] The Juniper launch keeps", "- [open-question 1] The Juniper launch keeps")["writer"]["guess"][0], "right")
 
     def test_a_writer_that_wrote_nothing_is_wrong(self):
         t = trace("resumed-by-codex")
@@ -441,8 +456,20 @@ class Matrix(unittest.TestCase):
     def test_versions_that_differ_are_named(self):
         one = self.cell("A", "B", "resumed-by-codex", (1, 2))
         self.assertEqual(grade.notes(one), [])
-        one[1].update(server="exograph 9", clients={"A": ["9"], "B": ["simulated"]})
-        self.assertEqual(len(grade.notes(one)), 2)
+        one[1].update(server="exograph 9", clients=[("claude-code", "9"), ("codex", "simulated")])
+        self.assertEqual(grade.notes(one), ["the server had more than one version: %s" % ", ".join(sorted((one[0]["server"], "exograph 9"))),
+                                            "claude-code had more than one version: 9, simulated"])
+
+    def test_a_version_that_differs_within_a_trial_is_named(self):
+        for reader in ("A", "A2"):      # the same setup, and one that is to differ in the model only
+            t = live("asked-again")
+            s = t["sessions"]["reader"]
+            for c in s["client"]["connected"].values():
+                c["version"] = "2"
+            setup = scenario.PROTOCOL["setups"][reader]
+            s["setup"] = t["cell"]["reader"] = reader
+            s["model"] = {"asked": setup["model"], "reported": [setup["model"]]}
+            self.assertEqual(grade.notes([grade.grade(t)]), ["claude-code had more than one version: 2, simulated"])
 
     def test_a_price_nobody_reported_is_not_zero(self):
         row = next(r for r in grade.matrix(self.cell("A", "B", "resumed-by-codex", (1,))) if r["cell"] == "A to B")
@@ -609,6 +636,58 @@ class Played(unittest.TestCase):
         self.assertIn("the client shows nothing from a model", trial.failed(folder / "writer"))
         with self.assertRaises(SystemExit):
             trial.start(folder / "writer", executable=str(client))
+
+    def test_a_signal_stops_the_client_and_the_session_is_kept(self):
+        command = "import sys; sys.path.insert(0, %r); import trial; from pathlib import Path; trial.start(Path(sys.argv[1]), executable=sys.argv[2], extra=('SIMULATED_PLAY',))" % str(HERE)
+        for number, end in ((signal.SIGHUP, "interrupted"), (signal.SIGTERM, "interrupted"), (signal.SIGKILL, "running")):
+            folder = self.work / number.name
+            trial.new(folder, "A", 1, self.binary, 1)
+            place = folder / "writer"
+            process = subprocess.Popen([sys.executable, "-c", command, str(place), str(self.client())], stderr=subprocess.DEVNULL,
+                                       env=dict(os.environ, SIMULATED_PLAY="hangs"))
+            until = time.monotonic() + 30
+            while not (place / "stream.jsonl").exists() or not (place / "stream.jsonl").stat().st_size:
+                self.assertLess(time.monotonic(), until)
+                time.sleep(0.02)
+            client = int(trial.lines(place / "stream.jsonl")[0]["pid"])
+            self.addCleanup(self.end, client)
+            process.send_signal(number)
+            process.wait()
+            self.assertEqual(trial.load(place / "ran.json")["end"], end)
+            if number == signal.SIGKILL:        # nobody could stop the client, so it must not count as over
+                with self.assertRaisesRegex(SystemExit, "still running"):
+                    trial.collect(folder, self.work / "kept", simulated=True)
+                self.end(client)
+                while self.locked(place):
+                    self.assertLess(time.monotonic(), until)
+                    time.sleep(0.02)
+            else:
+                self.assertFalse(self.locked(place))
+            [path] = trial.collect(folder, self.work / "kept" / number.name, simulated=True)
+            self.assertIn("writer: the client ended with interrupted", grade.grade(json.loads(path.read_text()))["problems"])
+
+    def end(self, client):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(client, signal.SIGKILL)
+
+    def locked(self, place):
+        with open(place / "lock", "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+        return False
+
+    def test_a_trial_is_frozen_once_and_under_one_protocol(self):
+        simulate.run_trace("resumed-by-codex", self.binary, self.work, self.work / "out")
+        folder = self.work / "resumed-by-codex"
+        with self.assertRaisesRegex(SystemExit, "frozen already"):
+            trial.freeze(folder)
+        self.assertFalse((folder / "frozen.part").exists())
+        trial.save(folder / "trial.json", dict(trial.load(folder / "trial.json"), protocol_sha256="0"))
+        for step in (lambda: trial.start(folder / "reader-B-1", executable="false"), lambda: trial.reader(folder, "A"), lambda: trial.freeze(folder)):
+            with self.assertRaisesRegex(SystemExit, "protocol.json changed"):
+                step()
 
     def test_a_session_broken_off_is_kept_as_a_failure(self):
         folder = self.work / "broken-off"

@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import random
+import re
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -75,3 +76,9 @@ def backlog(trial):
 def message(source, at):
     """A message of the meeting (0) or the later chat (1), as the record has it."""
     return "%s %s" % (at, case()["sources"][source]["messages"][int(at[1:]) - 1])
+
+
+def stamped(root):
+    """Every day a line of the record was written on."""
+    text = (root / "vaults" / VAULT / NOTE).read_text()
+    return set(re.findall(r"\(by:[^@\s]+@[0-9a-f]+ (\d{4}-\d\d-\d\d)\)", text))

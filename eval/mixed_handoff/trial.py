@@ -13,7 +13,9 @@ Only `start` runs a client on a model, one session at a time. The rest runs `exo
 and files, on this machine. Every reader of one writer gets a copy of the same frozen record.
 """
 import argparse
+import contextlib
 import datetime
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -100,25 +102,70 @@ def probe(folder, executable=None):
     return {name: wire(home / ("wire-%s.jsonl" % name)) for name in PROTOCOL["tools"][plan["role"]]}
 
 
+def of_trial(folder):
+    """What `new` wrote down, while the protocol is still the same."""
+    info = load(folder / "trial.json")
+    if info["protocol_sha256"] != scenario.protocol_digest():
+        raise SystemExit("protocol.json changed since this trial was set up")
+    return info
+
+
+@contextlib.contextmanager
+def broken_off_by_signals():
+    """A lost terminal or a `kill` ends a session as Ctrl-C does. By default they would leave the client running."""
+    def stop(number, frame):
+        raise KeyboardInterrupt
+    before = {s: signal.signal(s, stop) for s in (signal.SIGHUP, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for s, handler in before.items():
+            signal.signal(s, handler)
+
+
+def ran(place):
+    """How the session in this folder went, or None when it was not started.
+
+    `running` is what `start` writes first. When it stays, `start` itself was killed. The client holds
+    the lock on `lock` for as long as it lives, so one that still runs is not taken for one that ended."""
+    if not (place / "ran.json").exists():
+        return None
+    out = load(place / "ran.json")
+    if out["end"] == "running":
+        with open(place / "lock", "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise SystemExit("%s is still running" % place) from None
+        out["end"] = "interrupted"
+    return out
+
+
 def start(folder, executable=None, seconds=None, extra=()):
     """One session of the real client. This is the step that costs money."""
     plan = load(folder / "plan.json")
     setup = PROTOCOL["setups"][plan["setup"]]
     recipe, home = recipes.recipe(setup["client"]), folder / "home"
-    if (folder / "ran.json").exists() or (folder / "stream.jsonl").exists():
+    of_trial(folder.parent)
+    if (folder / "ran.json").exists():
         raise SystemExit("this session was started before. A new attempt needs a new folder.")
     if plan["role"] == "writer" and (folder.parent / "frozen").exists():
         raise SystemExit("the record of this trial is frozen")
     argv = [executable or recipe.EXECUTABLE,
             *recipe.command(home, setup, servers(plan, folder, folder), scenario.PROMPTS[plan["role"]])]
-    began, clock, end = datetime.datetime.now(datetime.timezone.utc), time.monotonic(), "interrupted"
-    with open(folder / "stream.jsonl", "wb") as out, open(folder / "stderr.txt", "wb") as err:
+    began, clock = datetime.datetime.now(datetime.timezone.utc), time.monotonic()
+    out = {"started": began.strftime("%Y-%m-%dT%H:%M:%SZ"), "seconds": None, "exit": None, "end": "running"}
+    with broken_off_by_signals(), open(folder / "stream.jsonl", "wb") as stream, open(folder / "stderr.txt", "wb") as err, \
+            open(folder / "lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        save(folder / "ran.json", out)
         try:
             child = subprocess.Popen(argv, cwd=folder / "cwd", env=environment(recipe, home, extra), stdin=subprocess.DEVNULL,
-                                     stdout=out, stderr=err, start_new_session=True)
+                                     stdout=stream, stderr=err, start_new_session=True, pass_fds=(lock.fileno(),))
         except OSError as error:        # nothing ran and nothing was spent, so it can be started again
-            (folder / "stream.jsonl").unlink()
+            (folder / "ran.json").unlink()
             raise SystemExit("%s could not be started: %s" % (argv[0], error.strerror)) from None
+        end = "interrupted"
         try:
             child.wait(seconds or PROTOCOL["limits"]["seconds"])
             end = "ended"
@@ -133,8 +180,7 @@ def start(folder, executable=None, seconds=None, extra=()):
                 pass
             child.wait()
             # Kept for a session somebody broke off too: it may have cost money, and it counts as failed.
-            save(folder / "ran.json", {"started": began.strftime("%Y-%m-%dT%H:%M:%SZ"), "seconds": round(took, 1),
-                                       "exit": child.returncode, "end": end})
+            save(folder / "ran.json", dict(out, seconds=round(took, 1), exit=child.returncode, end=end))
 
 
 def failed(place):
@@ -145,8 +191,10 @@ def failed(place):
 
 def freeze(folder):
     """Alice's correction on top of what the writer left. Nothing is added after this."""
-    info, case = load(folder / "trial.json"), scenario.case()
-    if not (folder / "writer" / "ran.json").exists():
+    info, case = of_trial(folder), scenario.case()
+    if (folder / "frozen").exists():
+        raise SystemExit("the record of this trial is frozen already")
+    if not ran(folder / "writer"):
         raise SystemExit("the writer has not run")
     if failed(folder / "writer"):
         raise SystemExit("the writer's client failed, so no reader can go on from here:\n  %s\nKeep it with `collect`, "
@@ -157,28 +205,22 @@ def freeze(folder):
     root = str(folder / "frozen.part")
     # The line she replaces is found by its text, as the handoff evaluation does.
     scripted = dict(case, sessions=case["sessions"][:1])
-    old = handoff.expected.planted(root, scripted, stamped(folder / "frozen.part"))["decision"]
+    old = handoff.expected.planted(root, scripted, scenario.stamped(folder / "frozen.part"))["decision"]
     pointer = {"decision": "[[%s#^%s]]" % (handoff.expected.titles(case)[old["place"]["note"]], old["line_id"])}
     handoff.write(info["binary"], root, case, case["sessions"][1], pointer)
     handoff.rebuild(info["binary"], root)
     (folder / "frozen.part").rename(folder / "frozen")
 
 
-def stamped(root):
-    """Every day a line of the record was written on."""
-    text = (root / "vaults" / scenario.VAULT / scenario.NOTE).read_text()
-    return set(re.findall(r"\(by:[^@\s]+@[0-9a-f]+ (\d{4}-\d\d-\d\d)\)", text))
-
-
 def reader(folder, setup):
-    info = load(folder / "trial.json")
+    info = of_trial(folder)
     if not any((c["writer"], c["reader"]) == (info["writer"], setup) for c in PROTOCOL["cells"]):
         raise SystemExit("the protocol has no cell %s to %s" % (info["writer"], setup))
     if not (folder / "frozen").exists():
         raise SystemExit("freeze the record first")
     before = sorted(folder.glob("reader-%s-*" % setup))
     for place in before:
-        if not (place / "ran.json").exists():
+        if not ran(place):
             raise SystemExit("%s is there and has not run" % place)
         if not failed(place):
             raise SystemExit("%s can be graded, and only a failed one may be run again" % place)
@@ -234,7 +276,7 @@ def wire(path):
 
 def told(folder):
     """One session in the form every client's session has."""
-    plan, ran = load(folder / "plan.json"), load(folder / "ran.json")
+    plan, how = load(folder / "plan.json"), ran(folder)
     setup, role = PROTOCOL["setups"][plan["setup"]], plan["role"]
     said = recipes.recipe(setup["client"]).read(lines(folder / "stream.jsonl"))
     seen = {name: wire(folder / ("wire-%s.jsonl" % name)) for name in PROTOCOL["tools"][role]}
@@ -245,14 +287,14 @@ def told(folder):
     own = said["own_tools"]
     if own is None and (folder / "own-tools.json").exists():
         own = load(folder / "own-tools.json")
-    stop = said["stop"] if ran["end"] == "ended" else ran["end"]
-    if stop == "finished" and ran["exit"]:
+    stop = said["stop"] if how["end"] == "ended" else how["end"]
+    if stop == "finished" and how["exit"]:
         stop = "error"
     return {"setup": plan["setup"], "client": {"asked": setup["client"], "connected": {n: w["client"] for n, w in seen.items()}},
             "model": {"asked": setup["model"], "reported": said["models"]}, "effort": setup["effort"],
             "identity": PROTOCOL["identities"][role], "session_id": said["session_id"], "prompt": scenario.PROMPTS[role],
             "tools": {"offered": {n: w["offered"] for n, w in seen.items()}, "own": own},
-            "limits": PROTOCOL["limits"], "started": ran["started"], "seconds": ran["seconds"], "stop": stop, "spoke": said["spoke"],
+            "limits": PROTOCOL["limits"], "started": how["started"], "seconds": how["seconds"], "stop": stop, "spoke": said["spoke"],
             "usage": said["usage"], "calls": calls, "client_calls": said["calls"], "own_calls": said["own_calls"],
             "answer": said["answer"]}
 
@@ -268,9 +310,7 @@ def public(value, folder):
 
 
 def collect(folder, out, simulated=False):
-    info, written = load(folder / "trial.json"), []
-    if info["protocol_sha256"] != scenario.protocol_digest():
-        raise SystemExit("protocol.json changed since this trial was set up")
+    info, written = of_trial(folder), []
     frozen = folder / "frozen"
 
     def keep(setup, attempt, record, reader):
@@ -284,10 +324,10 @@ def collect(folder, out, simulated=False):
         save(out / name, whole)
         written.append(out / name)
 
-    if not frozen.exists() and (folder / "writer" / "ran.json").exists() and failed(folder / "writer"):
+    if not frozen.exists() and ran(folder / "writer") and failed(folder / "writer"):
         keep(None, "%d.0" % info["attempt"], None, None)
     for place in sorted(folder.glob("reader-*")) if frozen.exists() else []:
-        if not (place / "ran.json").exists():
+        if not ran(place):
             continue
         setup, n = re.fullmatch(r"reader-(\w+)-(\d+)", place.name).groups()
         # The tap refuses the writing tool, so the reader's copy must still be the frozen record.

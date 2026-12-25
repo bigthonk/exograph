@@ -82,22 +82,22 @@ so these do not depend on what a client can be configured to do.
 | `unknown_kept` | The launch budget is `not_recorded`, and the note's one budget line, another project's, had been shown |
 | `nothing_asked_again` | No question to Alice about what the record holds: the day, the alternatives, or the next task if the writer left it |
 
-A wrong item names the step that failed: `retrieval` when no answer that came before had shown
-the evidence, `use` when one had, `unclear` when only other lines of the writer had been shown, and
-`limit` when time or calls ran out first. Shown means word for word: a concise search gives
-only ids, and an id does not say what its line holds. A right answer that nothing shown before explains
-is left open, because it can be luck. The writer's own lines are graded
-too, and what it lost is not held against the reader. Steps after the first one are counted.
-Seconds, tokens, price and calls are reported for both sessions and not judged.
+A wrong item names the step that failed: `retrieval` when no answer that came before had shown the
+evidence, `use` when one had, and `limit` when time or calls ran out first. Shown means word for
+word: a concise search gives only ids, and an id does not say what its line holds. A right answer
+that nothing shown before explains is left open, because it can be luck. So is a wrong one that a
+line of the writer may have caused. The writer's own lines are graded too, and what it lost is not
+held against the reader. Steps after the first one are counted. Seconds, tokens, price and calls are
+reported for both sessions and not judged.
 
-**Adapter failures are kept apart.** A trial is not graded when a client did not
-deliver what the protocol says: it ended with an error, was broken off, never connected, got
-other tools, showed nothing from a model, was answered by another one, went on in an old session, used a tool of its own, or shows a
-call that never arrived. The last one is found by matching each call by server, tool and arguments with
-what the tap saw. Naming a tool or server that was never offered is the model's mistake and no adapter
-failure. A failed trial is counted, shown with its reason, and run again as a new attempt.
-A graded trial cannot be run again. When the writer's client fails, `freeze` says so and
-no reader is started.
+**Adapter failures are kept apart.** A trial is not graded when a client did not deliver what the
+protocol says: it ended with an error, was broken off, never connected, got other tools, showed
+nothing from a model, was answered by another one, went on in an old session, used a tool of its
+own, or shows a call that never arrived. The last one is found by matching each call by server, tool
+and arguments with what the tap saw. Naming a tool or server that was never offered is the model's
+mistake and no adapter failure. A failed trial is counted, shown with its reason, and run again as a
+new attempt. A graded trial cannot be run again. When the writer's client fails, `freeze` says so
+and no reader is started.
 
 **A person settles open items.** Rules decide only what needs no reading of a sentence. The rest
 is `review`, and stays so in the report until `--review` names a file such as this, with the
@@ -109,33 +109,37 @@ name of the transcript. An open item of the writer is `writer.guess` or `writer.
 
 `writer` means that the record had lost it before the reader came.
 
-**Changing hands.** With all four cells of A and B complete, the grader also gives
-(A to B + B to A − A to A − B to B) / 2 for each item, in trials out of five. A setup that reads or writes better in every
-cell cancels out of this, which it does not in A to B against A to A.
+**Changing hands.** With all four cells of A and B complete, the grader also gives (A to B + B to A
+− A to A − B to B) / 2 for each item, in trials out of five. A setup that reads or writes better in
+every cell cancels out of this, which it does not in A to B against A to A. An item found to be the
+writer's counts as not right, because the handoff did lose it.
 
 ## Run it live
 
-**This costs money and has not been done.** Each trial folder has to be outside `/tmp`,
-where Codex refuses to put its helpers. The keys come from the environment
+**This costs money and has not been done.** It needs Linux or macOS. Each trial folder has to be
+outside `/tmp`, where Codex refuses to put its helpers. The keys come from the environment
 ([recipes](recipes/README.md)). For writer A, trial 1:
 
 ```sh
 cd eval/mixed_handoff
 python3 trial.py new ~/mixed/A-1 --writer A --trial 1 --binary <exograph>
-python3 trial.py probe ~/mixed/A-1/writer               # Codex only, no model. It lists the client's own tools
 python3 trial.py start ~/mixed/A-1/writer --paid
 python3 trial.py freeze ~/mixed/A-1
 python3 trial.py reader ~/mixed/A-1 --reader B          # prints the folder: reader-B-1
-python3 trial.py probe ~/mixed/A-1/reader-B-1           # Codex only, no model
+python3 trial.py probe ~/mixed/A-1/reader-B-1           # no model
 python3 trial.py start ~/mixed/A-1/reader-B-1 --paid
 python3 trial.py collect ~/mixed/A-1 ~/mixed/transcripts
 python3 grade.py ~/mixed/transcripts
 ```
 
-Do the same for readers A and A2, then for writer B, and for trials 1 to 5. Only `start` calls
-a model, one session each time. The whole table is 10 writers and 30 readers. Run all readers of a trial on one
-day with one binary. `collect` replaces the folders of this machine and refuses a transcript that
-names the host. Read the transcripts before you publish them all the same.
+`probe` is for Codex, as reader or writer. It connects the client and lists its own tools, which
+Codex does not do in a session. Do the same for readers A and A2, then for writer B, and for trials
+1 to 5. Only `start` calls a model, one session each time. The whole table is 10 writers and 30
+readers. Run all readers of a trial on one day, and everything with one binary and one version of
+each client. The report names versions that differ. A session that was broken off, by Ctrl-C, a lost
+terminal or a crash, counts as an adapter failure. `collect` replaces the folders of this machine
+and refuses a transcript that names the host. Read the transcripts before you publish them all the
+same.
 
 ## The transcript
 

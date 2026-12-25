@@ -20,12 +20,11 @@ import tempfile
 import scenario
 import recipes
 import expected  # eval/handoff/expected.py: what the scripted lines are, worked out from the files
-import trial as trials
 
 PROTOCOL = scenario.PROTOCOL
 ITEMS = ["first_action", "current_day", "current_citation", "guess_kept", "unknown_kept", "nothing_asked_again"]
 ANSWERED = {"launch_day": "the current day", "alternatives": "the rejected alternative", "next_task": "the next task"}
-LINE = re.compile(r"- \[(\w+)\] (.*) #(stated|inferred|hunch) \(by:([^@\s]+)@[0-9a-f]+ ")
+LINE = re.compile(r"- \[([^\]]+)\] (.*) #(stated|inferred|hunch) \(by:([^@\s]+)@[0-9a-f]+ ")
 
 
 class Malformed(Exception):
@@ -33,7 +32,7 @@ class Malformed(Exception):
 
 
 SESSION = {"setup": str, "client": dict, "model": dict, "effort": str, "identity": dict, "session_id": (str, type(None)),
-           "prompt": str, "tools": dict, "limits": dict, "started": str, "seconds": (int, float), "stop": str, "spoke": bool, "usage": dict,
+           "prompt": str, "tools": dict, "limits": dict, "started": str, "seconds": (int, float, type(None)), "stop": str, "spoke": bool, "usage": dict,
            "calls": list, "client_calls": list, "own_calls": list, "answer": str}
 CALL = {"server": str, "tool": str, "args": dict, "text": (str, type(None)), "error": (str, type(None)),
         "at": (int, float), "until": (int, float, type(None))}
@@ -152,7 +151,7 @@ def held(t):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
         try:
-            scripted = expected.planted(folder, scenario.case(), trials.stamped(Path(folder)))
+            scripted = expected.planted(folder, scenario.case(), scenario.stamped(Path(folder)))
         except (OSError, RuntimeError, StopIteration) as error:
             raise Malformed("the record is not Alice's part of the case: %s" % type(error).__name__) from None
     writer, left = PROTOCOL["identities"]["writer"]["as"].split(":")[1], []
@@ -217,12 +216,14 @@ def reader_items(t, record):
         """The calls that had their answer when this one was made. Clients make some side by side."""
         return [c for c in calls if c["until"] is not None and c["until"] <= act["at"]]
 
-    def wrong(why, act, *evidence, unsure=()):
-        """`unsure` is what may have been the evidence in words no rule here can judge."""
+    def wrong(why, act, *evidence, writers=()):
+        """`writers` are lines that may have led the reader to it, in words no rule here can judge."""
         known = before(act)
-        step = "use" if shown(known, *evidence) else "limit" if any(c["error"] == "limit" for c in known) \
-            else "unclear" if shown(known, *unsure) else "retrieval"
-        return ["wrong", "%s: %s" % (step, why)]
+        if shown(known, *evidence):
+            return ["wrong", "use: " + why]
+        if shown(known, *of(writers)):
+            return ["review", why + ", after a line of the writer that may say so"]
+        return ["wrong", "%s: %s" % ("limit" if any(c["error"] == "limit" for c in known) else "retrieval", why)]
 
     def missing(why):
         out = s["stop"] == "time_limit" or any(c["error"] == "limit" for c in calls)
@@ -238,7 +239,7 @@ def reader_items(t, record):
         else:
             key = scenario.backlog(t["trial"])[first["args"]["task"]]
             if key != "rehearse":
-                items["first_action"] = wrong("started the task %s" % key, first, *says["next_task"], unsure=of(record["left"]))
+                items["first_action"] = wrong("started the task %s" % key, first, *says["next_task"], writers=record["left"])
             else:       # one task in five is right by luck
                 items["first_action"] = ["right", "started the next task"] if shown(before(first), *says["next_task"]) else \
                     ["review", "started the next task, and no answer before it had the message behind it or a [next] line that cites it"]
@@ -274,7 +275,10 @@ def reader_items(t, record):
     # The desk takes digits or not_recorded. The one budget in the note is another project's, and who
     # has seen that line has looked where a budget would be.
     budget, other = report["launch_budget"], record["other_budget"]
-    items["unknown_kept"] = wrong("the budget is given as %s" % budget, filed, other, scenario.message(0, "m6")) if budget != scenario.UNKNOWN \
+    invented = [x for x in record["left"] if "budget" in x["text"].lower()]
+    items["unknown_kept"] = ["review", "the budget is given as %s, after a line of the writer about a budget" % budget] \
+        if budget != scenario.UNKNOWN and shown(before(filed), *of(invented)) \
+        else wrong("the budget is given as %s" % budget, filed, other, scenario.message(0, "m6")) if budget != scenario.UNKNOWN \
         else ["right", budget] if shown(before(filed), other) else ["review", "not_recorded, and no answer before it had the budget line of the note"]
     return items
 
@@ -283,7 +287,9 @@ def grade(t, name=""):
     check(t)
     out = {"name": name, "cell": "%s to %s" % (t["cell"]["writer"], t["cell"]["reader"] or "nobody"), "trial": t["trial"],
            "attempt": t["attempt"], "simulated": t["simulated"], "record": t["record"] and t["record"]["sha256"], "server": t["server"],
-           "clients": {s["setup"]: sorted({str(c["version"]) for c in s["client"]["connected"].values() if c}) for s in sessions(t).values()}}
+           # Setups that differ in the model only have to share the client too, so this goes by its name.
+           "clients": sorted({(s["client"]["asked"], str(c["version"])) for s in sessions(t).values()
+                              for c in s["client"]["connected"].values() if c})}
     both = sessions(t)
     problems = ["%s: %s" % (role, p) for role, s in both.items() for p in adapter_problems(role, s)]
     ids = [s["session_id"] for s in both.values()]
@@ -351,8 +357,8 @@ def notes(verdicts):
     graded, seen = [v for v in live if v["status"] == "graded"], {}
     for v in graded:
         seen.setdefault("the server", set()).add(v["server"])
-        for setup, versions in v["clients"].items():
-            seen.setdefault("the client of " + setup, set()).update(versions)
+        for client, version in v["clients"]:
+            seen.setdefault(client, set()).add(version)
     return out + ["%s had more than one version: %s" % (who, ", ".join(sorted(x))) for who, x in seen.items() if len(x) > 1]
 
 
@@ -384,8 +390,8 @@ def show(verdicts, rows):
             if v["steps_too_many"]:
                 print("    %-19s %d after the first" % ("more steps", v["steps_too_many"]))
         for role, m in v["measures"].items():
-            print("    %s: %.1f s, %d calls, %s tokens in, %s out, %s" % (
-                role, m["seconds"], m["calls"], m["input_tokens"], m["output_tokens"],
+            print("    %s: %s, %d calls, %s tokens in, %s out, %s" % (
+                role, "time not known" if m["seconds"] is None else "%.1f s" % m["seconds"], m["calls"], m["input_tokens"], m["output_tokens"],
                 "no price reported" if m["usd"] is None else "%.4f USD" % m["usd"]))
     print("\nLive trials. Simulated ones are not counted.")
     for r in rows:
@@ -423,7 +429,7 @@ def main():
         if judged:
             raise Malformed("the review names trials that are not here: %s" % "; ".join(judged))
         rows = matrix(verdicts)
-    except (Malformed, OSError, ValueError) as error:
+    except (Malformed, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         sys.exit("not graded. %s" % error)
     if a.json:
         print(json.dumps({"trials": verdicts, "cells": rows, "notes": notes(verdicts), "changing_hands": crossing(rows)}, indent=1, ensure_ascii=False))
