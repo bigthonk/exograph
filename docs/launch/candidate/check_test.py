@@ -1,7 +1,9 @@
 """The recorded checksums must cover exactly the four archives and installer."""
 
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
 
@@ -29,6 +31,28 @@ class Candidate(unittest.TestCase):
             sums.write_text(sha256(script.read_bytes()).hexdigest() + "  install.sh\n")
             with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
                 check.verify(directory)
+
+    def test_binary_stamps(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            sums = directory / "SHA256SUMS"
+            entries = {}
+            for revision in (check.REVISION, "unknown"):
+                for target in check.TARGETS:
+                    stem = f"exograph-{check.NAME}-{target}"
+                    path = directory / (stem + ".tar.gz")
+                    binary = f"exograph-revision={revision};".encode()
+                    with tarfile.open(path, "w:gz") as archive:
+                        info = tarfile.TarInfo(stem + "/exograph")
+                        info.size = len(binary)
+                        archive.addfile(info, BytesIO(binary))
+                    entries[path.name] = sha256(path.read_bytes()).hexdigest()
+                sums.write_text("".join(f"{v}  {k}\n" for k, v in entries.items()))
+                if revision == check.REVISION:
+                    check.verify(directory, sums)
+                else:
+                    with self.assertRaisesRegex(ValueError, "wrong revision"):
+                        check.verify(directory, sums)
 
     def test_corruption(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -1,6 +1,6 @@
 # Which build can we ship?
 
-**Hold distribution and retirement.** On 2026-12-25 the candidate was the
+**Recommendation: hold distribution and retirement.** On 2026-12-25 the candidate was the
 [Release run 51730738049, attempt 1](https://github.com/bigthonk/exograph/actions/runs/51730738049/attempts/1)
 on main at `57d5d5685eea0df479f9e1d4ec7f440a34df5cda` (A).
 The [workflow at A](https://github.com/bigthonk/exograph/blob/57d5d5685eea0df479f9e1d4ec7f440a34df5cda/.github/workflows/release.yml)
@@ -37,18 +37,25 @@ a reviewed prerelease to collect evidence.
 
 | Check and owner | Reproduction and impact | Next check |
 |---|---|---|
-| [#744](https://github.com/bigthonk/exograph/issues/744), hosted MCP maintainer | B, distribution. Remove Alice from a team while keeping her HTTP MCP session. Reads, search and appends still succeed. The original cuts access. | Start `"$bin" serve --http "$addr" --root "$root"` with the synthetic organisation in the issue. Repeat in the same session after the edit. Require hidden reads, no hits and refused writes, then test adding Bob. |
-| [#745](https://github.com/bigthonk/exograph/issues/745), original test maintainer | B, retirement and clean CI. The original's queued calls race on the announced client. [CI](https://github.com/bigthonk/exograph/actions/runs/51735169156) missed the demo. No product failure established. | `cargo test --locked --lib --no-run`, then repeat the printed test binary on two cores as in the issue. Require green CI including demo. |
+| [#744](https://github.com/bigthonk/exograph/issues/744), hosted MCP maintainer | B, distribution. Remove Alice from a team while keeping her HTTP MCP session. Reads, search and appends still succeed. The original cuts access. | Start `"$bin" serve --http "$addr" --root "$root"` with the [synthetic team](../../GUIDE.md#self-hosted-quickstart), `root=$PWD/shared` and `addr=localhost:8080`. Repeat in the same session after the edit. Require hidden reads, no hits and refused writes, then test adding Bob. |
+| [#745](https://github.com/bigthonk/exograph/issues/745), original test maintainer | B, retirement. A green rerun suffices for distribution. Retirement removes this test. The original's queued calls race on the announced client. [CI](https://github.com/bigthonk/exograph/actions/runs/51735169156) missed the demo. No product failure established. | `cargo test --locked --lib --no-run`, then repeat the printed test binary on two cores as in the issue. Require green CI including demo. |
 | [#704](https://github.com/bigthonk/exograph/issues/704), [Atlas #739](https://github.com/bigthonk/exograph/pull/739) | A, distribution. Open a repository at 1280 × 720. The growing map hides the graph and files. | Run the repository journeys below with #739. Verify stable panel height over time. |
 | [#705](https://github.com/bigthonk/exograph/issues/705), [Atlas #741](https://github.com/bigthonk/exograph/pull/741) | A, distribution. Switch to dark mode at 1440 and 390 px. The key becomes unreadable on white. | Run the repository journeys with #741. Check contrast, key, subgraph and code map in both themes. |
 | [#706](https://github.com/bigthonk/exograph/issues/706), [Atlas #738](https://github.com/bigthonk/exograph/pull/738) | A, distribution. Swipe up from the toolbar then over the map at 390 × 844. The graph moves and files stay unreachable. | Run the repository journeys with #738. Reach a file and linked note and pan in full screen. |
-| [#571](https://github.com/bigthonk/exograph/issues/571), [benchmark #742](https://github.com/bigthonk/exograph/pull/742) | Retirement. The [offline replay at b8c22a3](https://github.com/bigthonk/exograph/blob/b8c22a304153428078fcce59b4cbad8b3f28d839/eval/compare/retirement/README.md) pairs package `51fc99ea220be5a67d2ab98da5c12a4ddf3eab7b` with `6bc1419e83f798681edb7e5dbfbb7c39be430622`. Neither 423 tool outcomes nor historical 199/199 establish agent accuracy on A. | `gh pr view 742 --comments`. Check matched trials, holds, costs and recommendation against the actual package hash. Resolve any revision gap with the owner. Do not rerun paid trials. |
+| [#571](https://github.com/bigthonk/exograph/issues/571), [benchmark #742](https://github.com/bigthonk/exograph/pull/742) | Retirement. The [offline replay at b8c22a3](https://github.com/bigthonk/exograph/blob/b8c22a304153428078fcce59b4cbad8b3f28d839/eval/compare/retirement/README.md) pairs package `51fc99ea220be5a67d2ab98da5c12a4ddf3eab7b` with `6bc1419e83f798681edb7e5dbfbb7c39be430622`. No new paid trials at that revision. Neither 423 tool outcomes nor historical 199/199 establish agent accuracy on A. | `gh pr view 742 --comments`. Confirm the owner’s decision and check the benchmark worker’s results when available. Match trials, holds, costs and recommendation to the actual package hash. Resolve revision gaps with the owner. Do not start paid trials here. |
 | [#350](https://github.com/bigthonk/exograph/issues/350), UI integration and release owner | Retirement. [216/216](../../ui/parity/rewrite-x86_64-unknown-linux-musl.md) on A's installed Linux x86-64 artifact, including three process scenarios. Public v0.1.0 rejects `ui`. | From the published tag run `(cd ui && npm run parity -- --binary "$bin" --revision "$tag" --record)`. Repeat [package, opener, routes and plain MCP checks](../../ui/PARITY.md), recording target, hashes and limits. |
+| Native handoffs, release owner | A, distribution. No replay result yet for `aarch64-unknown-linux-musl`, `aarch64-apple-darwin` or `x86_64-apple-darwin`. Installer checks alone miss restore and team isolation. | Repeat both blocks below on each host with its target. Require replay v1 to pass. |
 
-Run the Atlas tests from the matching fixed checkout after building the UI
-and installing Playwright's Chromium. Set `bin` to the absolute installed path.
+Build from the clean fixed checkout for #744 or the Atlas PR under test.
+For Atlas require the journeys for panel height (#739), theme (#741) and
+phone swipes (#738) to run on their respective fixes. Repeat all three
+on the installed release candidate by setting `bin` to its absolute path
+and running the last command again.
 
 ```sh
+EXOGRAPH_REVISION=$(git rev-parse HEAD) packaging/build-ui.sh --release
+bin="$PWD/rattle/rust/target/release/exograph"
+(cd ui && npx playwright install chromium)
 (cd ui && EXOGRAPH_BIN="$bin" E2E_STRICT=1 npx playwright test -c e2e/playwright.config.ts repositories.e2e.ts)
 ```
 
@@ -56,18 +63,31 @@ and installing Playwright's Chromium. Set `bin` to the absolute installed path.
 
 From the repository root with Python 3 and GitHub CLI, stage in fresh directories.
 The unit tests need no network. After the downloads the rest works offline.
-Use the matching source at A or B for the packaging and handoff scripts.
+Compare the printed executable hashes to the table above.
 
 ```sh
 set -eu
 python3 docs/launch/candidate/check_test.py
 name=v0.1.0-dev.57d5d5685eea
 target=x86_64-unknown-linux-musl
-gh run download 51730738049 -n exograph-release -D dist
-gh release download v0.1.0 -p "exograph-v0.1.0-$target.tar.gz" -D original
-python3 docs/launch/candidate/check.py dist
-python3 packaging/test_install.py --release dist --name "$name" --original original
-python3 eval/release_handoff/run.py --release dist --name "$name" --target "$target" --original original
+stage=$(mktemp -d)
+gh run download 51730738049 -n exograph-release -D "$stage/dist"
+gh release download v0.1.0 -p "exograph-v0.1.0-$target.tar.gz" -D "$stage/original"
+python3 docs/launch/candidate/check.py "$stage/dist"
+```
+
+In the same shell use A’s packaging and handoff scripts, so later
+workspace version changes cannot affect this check. Fetch A first if
+the checkout is shallow.
+
+```sh
+git worktree add --detach "$stage/source" 57d5d5685eea0df479f9e1d4ec7f440a34df5cda
+(
+  cd "$stage/source"
+  python3 packaging/test_install.py --release "$stage/dist" --name "$name" --original "$stage/original"
+  python3 eval/release_handoff/run.py --release "$stage/dist" --name "$name" --target "$target" --original "$stage/original"
+)
+git worktree remove "$stage/source"
 ```
 
 At B on Linux x86-64 both scripts passed against A. The first checked
