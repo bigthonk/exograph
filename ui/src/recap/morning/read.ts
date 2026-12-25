@@ -3,7 +3,8 @@
 //
 // The window reader gives references only. So the client it reads through keeps the pages
 // it was given: the titles, the lines and the map then come from the very answers the
-// counts were made from, and nothing is asked for twice.
+// counts were made from, and nothing is asked for twice. Only what replaced a line is read
+// from the notes themselves (replaced.ts).
 
 import { ApiError, type ApiClient } from '../../api/client';
 import type { Activity, ActivityWrite, Graph, Session } from '../../api/generated';
@@ -12,6 +13,8 @@ import { buildScene, buildWorld, onlyVault, type LoadedVault } from '../../atlas
 import type { GraphEdge, GraphFolder, GraphNote } from '../../atlas/types';
 import type { RecapChange, RecapGraph, RecapPlace } from '../player';
 import { loadWindow, type RecapWindow, type Visit, type WriteChange } from '../window';
+import { READS, readReplaced, type Replaced } from './replaced';
+import { viewerOf } from './seen';
 
 export interface Reading {
   window: RecapWindow;
@@ -19,6 +22,8 @@ export interface Reading {
   rowOf: (write: WriteChange) => ActivityWrite | undefined;
   /** What a note, a source or a repository is called, when the listing names it. */
   titleOf: (end: GraphEdge['to']) => string | undefined;
+  /** What became of the lines of the writes: whether a later line replaced one. */
+  replaced: Replaced;
   /** What the player shows; null when there is no change, or no map to show it on. */
   play: { changes: RecapChange[]; graph: RecapGraph } | null;
 }
@@ -33,6 +38,14 @@ export interface ReadingRequest {
   further?: number;
   signal?: AbortSignal;
 }
+
+/** Whether the server shortened its answer: then it does not say all the viewer may read. */
+export const isCut = ({ cut, caller, vaults }: Session) =>
+  [cut, caller.cut, vaults.cut].includes(true);
+
+/** Who reads, and what they may read: a reading holds for one such access. */
+export const accessOf = (session: Session) =>
+  JSON.stringify([viewerOf(session), [...session.vaults.read].sort(), isCut(session)]);
 
 const PAGES = { activityPages: 20, graphPages: 30 };
 
@@ -109,8 +122,7 @@ interface RecapMap {
 }
 
 /** The listings on the map the Atlas draws of them: the same layout, so the same places. */
-function mapOf(graphs: ReadonlyMap<string, readonly Graph[]>): RecapMap {
-  const loaded = [...graphs].map(([id, pages]) => merged(id, pages));
+function mapOf(loaded: readonly LoadedVault[], graphs: ReadonlyMap<string, Graph[]>): RecapMap {
   const sizes = loaded.map(({ id, folders }) => ({
     id,
     notes: folders.reduce((n, folder) => n + folder.notes.length, 0),
@@ -207,7 +219,7 @@ function playOf({ changes }: RecapWindow, { places, notes, edges }: RecapMap): R
 
 /** Reads what changed since `acknowledged`. It writes nothing and moves no cutoff. */
 export async function readMorning(
-  api: Pick<ApiClient, 'get' | 'session'>,
+  api: Pick<ApiClient, 'get' | 'session' | 'call'>,
   { session, root, now, acknowledged, further = 1, signal }: ReadingRequest,
 ): Promise<Reading> {
   const pages = recorded(api);
@@ -220,11 +232,35 @@ export async function readMorning(
     graphPages: PAGES.graphPages * further,
     ...(signal ? { signal } : {}),
   });
-  const map = mapOf(pages.graphs);
+  const loaded = [...pages.graphs].map(([id, answers]) => merged(id, answers));
+  const map = mapOf(loaded, pages.graphs);
+  // The notes in the order of the page, so that a limit leaves out what is shown last.
+  const listed = new Map(
+    loaded.flatMap(({ id, folders }) =>
+      folders.flatMap(({ notes }) => notes.map((note) => [noteKey(id, note.path), note] as const)),
+    ),
+  );
+  const replaced = await readReplaced(
+    api,
+    [...window.changes, ...window.late].filter((change) => change.kind === 'write'),
+    (vault, path) => {
+      const note = listed.get(noteKey(vault, path));
+      return note?.cut ? undefined : note?.superseded;
+    },
+    { budget: READS * further, ...(signal ? { signal } : {}) },
+  );
+  // The window reader made sure of the access before these reads. They took time as well.
+  if (
+    replaced.reads > 0 &&
+    accessOf(await api.session(signal ? { signal } : {})) !== accessOf(session)
+  )
+    throw new Error('Recap viewer changed during the reading.');
+  signal?.throwIfAborted();
   return {
     window,
     rowOf: ({ vault, writeId }) => pages.writes.get(writeKey(vault, writeId)),
     titleOf: (end) => map.places.get(endKey(end))?.title,
+    replaced,
     play: playOf(window, map),
   };
 }
