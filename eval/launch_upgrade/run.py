@@ -826,7 +826,7 @@ class Drill:
     def ui(self):
         server = subprocess.Popen(["exograph", "ui", "--port", "0"], env=self.home.env, cwd=self.home.home, text=True,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        timer = threading.Timer(DEADLINE, server.kill)
+        timer = threading.Timer(DEADLINE, made.kill, [server])
         timer.start()
         try:
             link = None

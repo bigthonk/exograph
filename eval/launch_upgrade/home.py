@@ -198,7 +198,7 @@ class Session(mcp.Server):
             raise
 
     def within(self, act, *args):
-        timer = threading.Timer(DEADLINE, self.proc.kill)
+        timer = threading.Timer(DEADLINE, self.kill)
         timer.start()
         try:
             return act(*args)
