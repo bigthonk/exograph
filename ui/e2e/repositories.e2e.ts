@@ -471,7 +471,13 @@ test.describe('exploring a repository on the Atlas', () => {
         const full = await drawing.getAttribute('transform');
         await swipe(400);
         await expect(drawing).not.toHaveAttribute('transform', String(full));
-        await exit.tap();
+        // Escape can remove the full screen SVG before the drag ends.
+        await page.mouse.move(30, 400);
+        await page.mouse.down();
+        await page.mouse.move(30, 350);
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        await expect(exit).toBeHidden();
 
         const file = level(page, `In ${TIDEPOOL}`).getByRole('button', { name: /^README\.md/ });
         const note = linked(page).getByRole('link', { name: 'pricing' });
@@ -480,6 +486,7 @@ test.describe('exploring a repository on the Atlas', () => {
         const inline = await drawing.getAttribute('transform');
         const y = await map.evaluate((el) => el.getBoundingClientRect().top + 235);
         await page.mouse.move(30, y);
+        await expect(drawing).toHaveAttribute('transform', String(inline));
         await page.mouse.down();
         await page.mouse.move(30, y - 60);
         await page.mouse.up();

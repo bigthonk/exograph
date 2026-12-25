@@ -586,8 +586,8 @@ export function Structure({
           {partial ? ' (partial)' : ''}
         </span>
         <span className="ink-meta">
-          {hubs.length < entries.length ? 'Largest entries · ' : ''}Scroll to zoom · Drag to pan
-          {full ? '' : ' with a mouse or in full screen'} · Hover to trace
+          {hubs.length < entries.length ? 'Largest entries · ' : ''}
+          {full ? 'Drag to pan' : 'Mouse pan'} · Wheel zoom · Hover to trace
         </span>
         {!full && (
           <button onClick={() => document.getElementById('directory-list')?.scrollIntoView()}>
