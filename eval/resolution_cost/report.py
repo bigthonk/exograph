@@ -150,8 +150,8 @@ def render(result):
         "CPUs, Python %s. The total of a raw route runs from starting the server to its last answer. That of "
         "the other two is the whole command, with starting Python and the pipe. Each run gave the "
         "model just what the checked run gave. The time in tool calls of these two is from another run of the client "
-        "without the command. The calls of the command itself are not seen: if it had to ask again it would wait half "
-        "a second first, which would show in the slowest time. No model is in any of this, nor the 7 seconds that "
+        "without the command. The calls of the command itself are not seen, so a "
+        "run in which it had to ask again would not be told apart. No model is in any of this, nor the 7 seconds that "
         "the client waits by default between its two passes (`--settle 0`)." % (
             timing["samples"], timing["system"], timing["cpus"], timing["python"]),
         table(["History", "Route", "Total", "In tool calls"],
