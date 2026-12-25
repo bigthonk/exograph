@@ -216,6 +216,21 @@ describe('recap since the last acknowledgment', () => {
     });
   });
 
+  it('keeps note citations and repository anchors as distinct evidence', async () => {
+    const citation: GraphEdge = { kind: 'citation', from: edge.from, to: edge.to };
+    const anchor: GraphEdge = { kind: 'anchor', from: edge.from, to: { repo: 'harbor' } };
+    const paths = [note, 'schedule.md'];
+    const acknowledged = await visit(pages([empty], [graph(paths)]));
+    const api = pages([empty], [graph(paths, [citation, anchor])]);
+    const result = await loadWindow(api, { ...options, acknowledged });
+    expect(result.counts.newLinks).toBe(2);
+    expect(result.changes).toMatchObject([
+      { kind: 'link', edge: anchor },
+      { kind: 'link', edge: citation },
+    ]);
+    expect(result.candidate).not.toBeNull();
+  });
+
   it('starts with a rolling day and never treats a newly read folder as growth', async () => {
     const first = await loadWindow(
       pages([{ writes: [write('recent'), write('boundary', now - 86_400_000)], more: false }]),

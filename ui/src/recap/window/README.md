@@ -40,14 +40,16 @@ readable on both visits.
   Otherwise writes are in `(since, until]`, oldest first with a stable ID tie
   break. `late` separately lists previously unseen writes in the preceding day
   through the cutoff, including a newly indexed tie. It contributes nothing
-  to interval counts. Longer indexing delays can go undetected. A clock behind
+  to interval counts. If the viewer's clock runs ahead of the server, new
+  writes may appear in `late`. Longer indexing delays can go undetected. A clock behind
   the cutoff raises `RangeError`. Check the clock and retry when it catches up.
 - A `write` has one contributor (the agent actor), its delegation chain and the
   surviving line IDs. Two people using the same agent count as one contributor.
   Open the Inspector with its vault, note and a line ID. `observations` counts
   those lines and `appended` counts the subset on previously present paths.
-  Activity omits human-only changes, removed or edited lines and writes without
-  indexed observations. A returned write with no lines leaves line counts unknown.
+  Activity omits human-only changes, removed or edited lines, writes to notes
+  that moved and writes without indexed observations. A returned write with
+  no lines leaves line counts unknown.
 - `note` and `link` compare two complete graph listings. They identify newly
   visible derived paths and distinct outgoing relations, citations and repository
   anchors. Graph omits supersessions and endorsements. Inspect the note or
@@ -61,8 +63,9 @@ readable on both visits.
 ## Coverage and recovery
 
 Treat `null` as unknown, including growth on a first visit. A partial list can
-offer evidence but has no candidate. Only a complete comparison supports an
-empty night. Check both Activity and graph coverage.
+offer evidence but has no candidate. An empty night requires an acknowledged
+baseline, complete Activity and graph coverage, and empty `changes` and `late`
+lists. Show late arrivals even when every interval count is zero.
 
 - For `budget`, retry with a larger positive `activityPages` (default 20 pages
   of up to 100 writes) or `graphPages` (default 30 total across all vaults).

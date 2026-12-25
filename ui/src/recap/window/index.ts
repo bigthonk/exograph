@@ -40,7 +40,7 @@ export interface WriteChange extends Change {
   contributor: string;
   chain: string[];
   lineIds: string[];
-  /** Whether the path was in the acknowledged graph. */
+  /** Whether the path was in the acknowledged graph. Late arrivals always stay unknown. */
   on: 'existing' | 'new' | 'unknown';
 }
 
