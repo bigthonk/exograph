@@ -84,7 +84,13 @@ export function LiveOverlay(props: LiveOverlayProps) {
   const rows = useAgentPresence(status, scope);
   // The past does not change: a claim is reinforced now.
   const isLate = useCallback((time: string, wall: number) => story.isLate(time, wall), [story]);
-  const { claims, isOwnRead } = useReinforcement(asOf === null, api, viewer, filter, isLate);
+  const { claims, newest, isOwnRead } = useReinforcement(
+    asOf === null,
+    api,
+    viewer,
+    filter,
+    isLate,
+  );
   const { clear } = trails;
 
   useEffect(() => {
@@ -152,6 +158,7 @@ export function LiveOverlay(props: LiveOverlayProps) {
   const shownClaims = claims.filter(({ vaults }) =>
     [...vaults].every((vault) => scene.world.byId.has(vault)),
   );
+  const news = shownClaims.find(({ id }) => id === newest);
   const played = replaying || drawn.some(({ source }) => source === 'replay');
   return (
     <div hidden={covered} data-testid="live-overlay">
@@ -162,7 +169,7 @@ export function LiveOverlay(props: LiveOverlayProps) {
         still={reducedMotion}
       />
       <div hidden={played}>
-        <Markers rows={rows} claim={shownClaims[0]} project={atVault} hidden={covered || played} />
+        <Markers rows={rows} claim={news} project={atVault} hidden={covered || played} />
       </div>
       {/* As wide as the map: on a narrow one the panel leaves the top row to growth's label. */}
       <div className="@container pointer-events-none absolute inset-0">
@@ -172,6 +179,7 @@ export function LiveOverlay(props: LiveOverlayProps) {
           rows={rows}
           onFollow={onFollow}
           claims={shownClaims}
+          news={news?.id}
           steps={steps}
           project={project}
           linked={linked}

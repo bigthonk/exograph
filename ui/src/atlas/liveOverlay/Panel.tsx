@@ -65,6 +65,7 @@ export function Panel({
   rows,
   onFollow,
   claims,
+  news,
   steps,
   project,
   linked,
@@ -76,6 +77,8 @@ export function Panel({
   rows: readonly PresenceRow[];
   onFollow: FollowAgent;
   claims: readonly Reinforced[];
+  /** The number of the claim that is news, to be announced once. */
+  news: number | undefined;
   steps: readonly TrailStep[];
   project: Project;
   linked: Linked;
@@ -84,7 +87,6 @@ export function Panel({
   const [open, setOpen] = useState(false);
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
-  const news = claims[0];
   return (
     <section
       aria-label="Live activity"
@@ -116,7 +118,7 @@ export function Panel({
       </div>
       {/* Always in the page, so that what comes into it is announced. */}
       <p role="status" className="sr-only">
-        {news ? <span key={news.id}>{NEWS}</span> : null}
+        {news === undefined ? null : <span key={news}>{NEWS}</span>}
       </p>
       {open ? (
         <div

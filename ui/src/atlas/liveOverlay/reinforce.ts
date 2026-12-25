@@ -41,7 +41,7 @@ const KINDS: NonNullable<LinksArgs['kind']> = ['relation', 'anchor', 'evidence']
 export async function linksOf(api: Caller, at: LineId, signal: AbortSignal) {
   const answer = await api.call(
     'links',
-    { ...at, kind: KINDS, direction: 'out', limit: MAX_EDGES },
+    { ...at, kind: KINDS, direction: 'out', depth: 1, limit: MAX_EDGES },
     { signal },
   );
   return answer.cut || answer.more ? null : (answer.edges ?? []);

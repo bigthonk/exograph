@@ -131,9 +131,10 @@ export class LiveStory {
 
   /** Hears what growth is about to draw; gives back the links evidence has drawn. */
   readonly grew = (changes: Additions, now = performance.now()): ReadonlySet<SceneEdge> => {
-    for (const { note } of changes.notes) {
+    for (const [i, { note }] of changes.notes.entries()) {
       const key = placeKey({ vault: note.vault, note: note.path });
-      if (!take(this.unseen, key)) this.bloomed.set(key, now);
+      // Past those that growth draws, a write that comes yet has its ring.
+      if (!take(this.unseen, key) && i < GROWN_AT_ONCE) this.bloomed.set(key, now);
     }
     const told = new Set<SceneEdge>();
     const drawn: string[] = [];

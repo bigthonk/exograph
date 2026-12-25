@@ -117,9 +117,11 @@ it('reads a claim again when a later write disputes it, without calling that new
 });
 
 it('no longer lists a claim once what reinforced it was replaced', async () => {
-  const { claims, state } = watching(REINFORCED);
+  const { claims, state, result } = watching(REINFORCED);
   await publish(visit());
   expect(claims()).toHaveLength(1);
+  const { newest } = result.current;
+  expect(newest).toBe(claims()[0]?.id);
   const next = { id: '715170000002', says: 'It was the fuse.', by: 'person:priya' };
   state.memory = {
     ...REINFORCED,
@@ -127,6 +129,8 @@ it('no longer lists a claim once what reinforced it was replaced', async () => {
   };
   await publish(write(OTHER, 'visit.md', next.id));
   expect(claims()).toEqual([]);
+  // So that a claim listed before it does not become news again.
+  expect(result.current.newest).toBe(newest);
 });
 
 it('looks at no more than so many writes of a burst', async () => {

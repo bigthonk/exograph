@@ -26,7 +26,7 @@ const CLAIMS_A_WRITE = 2;
 const OWN_READ_MS = 15_000;
 
 export interface Reinforced extends Weighed {
-  /** Counts the times something new came. The map marks the claim with the highest. */
+  /** Counts the times something new came. The map marks the newest. */
   id: number;
   /** When that was (`performance.now()`). */
   at: number;
@@ -34,12 +34,14 @@ export interface Reinforced extends Weighed {
   read: Date;
 }
 
-const NONE: readonly Reinforced[] = [];
+const NONE: { claims: readonly Reinforced[]; newest: number } = { claims: [], newest: 0 };
 /** Never counted anew: the map tells news by its number, whatever the session. */
 let count = 0;
 
 interface Reinforcement {
   claims: readonly Reinforced[];
+  /** The number of the last news. When its claim is gone, an older one is no news again. */
+  newest: number;
   /** Whether a step is one of the reads made here, which are no assistant's. */
   isOwnRead: (step: TrailStep) => boolean;
 }
@@ -53,7 +55,7 @@ export function useReinforcement(
   /** Whether a call came too late to be news (`LiveStory.isLate`). */
   isLate: (time: string, wall: number) => boolean,
 ): Reinforcement {
-  const [claims, setClaims] = useState(NONE);
+  const [{ claims, newest }, setClaims] = useState(NONE);
   const [own] = useState(() => new Set<string>());
 
   useEffect(() => {
@@ -84,7 +86,7 @@ export function useReinforcement(
       if (!found.resonance.reinforced) shown.delete(key);
       const kept = [...shown].sort(([, a], [, b]) => b.id - a.id).slice(0, MAX_CLAIMS);
       for (const each of shown.keys()) if (!kept.some(([k]) => k === each)) shown.delete(each);
-      setClaims(kept.map(([, each]) => each));
+      setClaims({ claims: kept.map(([, each]) => each), newest: count });
     };
 
     const study = async (event: LiveEvent) => {
@@ -168,7 +170,7 @@ export function useReinforcement(
     },
     [own],
   );
-  return { claims, isOwnRead };
+  return { claims, newest, isOwnRead };
 }
 
 function stepKey(time: string, note: { vault: string; note: string }): string {

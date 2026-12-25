@@ -92,6 +92,14 @@ describe('a write', () => {
     expect(playing()).toEqual([['live', 'write', ['new.md']]]);
   });
 
+  it('of a new note past those growth draws has its ring', () => {
+    const { add, playing, index } = telling();
+    const many = Array.from({ length: GROWN_AT_ONCE + 1 }, (_, i) => `n${i}.md`);
+    const { changes } = index(mapOf([...NOTES, ...many]));
+    for (const { note } of changes.notes) add(step('write', [at(note.path)]));
+    expect(playing()).toEqual([['live', 'write', [changes.notes.at(-1)?.note.path]]]);
+  });
+
   it('of a new note that growth drew first is not rung again; the next one is', () => {
     const { add, playing, index, pass } = telling();
     index(mapOf([...NOTES, 'new.md']));
