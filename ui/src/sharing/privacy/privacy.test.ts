@@ -112,11 +112,13 @@ describe('graph export boundary', () => {
     (count) => {
       const clean = request(count);
       const mixed = request(count);
-      mixed.selection.unshift(
-        ...notes(201, hidden),
-        ...notes(201, 'org').map((row) => ({ ...row, visible: false })),
-        ...notes(201, 'org').map((row) => ({ ...row, selected: false })),
-      );
+      const filtered = notes(201, 'org').map((row) => ({ ...row, visible: false }));
+      const unselected = notes(201, 'org').map((row) => ({ ...row, selected: false }));
+      at(filtered, 0).note.cut = true;
+      at(unselected, 0).note.cut = true;
+      Reflect.deleteProperty(at(filtered, 1), 'selected');
+      Reflect.deleteProperty(at(unselected, 1), 'visible');
+      mixed.selection.unshift(...notes(201, hidden), ...filtered, ...unselected);
       mixed.edges.push({
         kind: 'citation',
         from: { vault: readable, note: 'canary-folder/canary-file-0.md' },
@@ -190,13 +192,25 @@ describe('graph export boundary', () => {
     expect(buildGraphExport(input)).toBeNull();
   });
 
-  it('requires affirmative flags on the records themselves', () => {
-    const input = request(10);
-    const row = at(input.selection, 0);
-    Reflect.deleteProperty(row, 'selected');
-    Object.setPrototypeOf(row, { selected: true });
-    expect(buildGraphExport(input)).toBeNull();
-  });
+  it.each(['confirmed', 'selected', 'visible', 'vault', 'path', 'read'] as const)(
+    'rejects inherited %s',
+    (key) => {
+      const input = request(10);
+      const row = at(input.selection, 0);
+      const records = {
+        confirmed: input,
+        selected: row,
+        visible: row,
+        vault: row.note,
+        path: row.note,
+        read: input.viewer.session.vaults,
+      };
+      const record = records[key];
+      Object.setPrototypeOf(record, { ...record });
+      Reflect.deleteProperty(record, key);
+      expect(buildGraphExport(input)).toBeNull();
+    },
+  );
 
   it('fails closed on malformed data and never relays a private exception', () => {
     const input = request(10);

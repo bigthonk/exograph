@@ -36,7 +36,8 @@ fallback to a screenshot or raw data.
 
 Only selected, visible notes in `session.vaults.read` count. A single such
 note marked `cut`, under `sources/` or with an invalid path cancels the entire
-export. Missing or ambiguous flags on a candidate also stop the export.
+export. An explicit `false` for either flag excludes the row. Otherwise,
+missing or ambiguous flags on a readable note stop the export.
 
 Count each path once per vault, drop vaults below ten notes, then pool the rest.
 The threshold of ten limits disclosure from small groups. It cannot guarantee
