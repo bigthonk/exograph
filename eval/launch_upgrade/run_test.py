@@ -212,7 +212,7 @@ new="$HOME/exograph/index/rattle-v1"; repo="$new/repos/%s"
 mkdir -p "$repo/facts"; touch "$new/sync.lock"
 for n in 1 2 3 4 5 6 7 8 9; do touch "$repo/facts/$n"; %%s; done
 mkdir -p "$repo/refs/r"; %%s; touch "$repo/state"; %%s; mkdir -p "$new/vault"; %%s; touch "$new/vault/index" "$new/vault/stamp"
-[ "$1" = sync ] || [ "$1" = ends ] || exec sleep 9
+case "$1" in serve) exec sleep 9 ;; tidy) rm "$new/sync.lock"; exec sleep 9 ;; esac
 """ % run.CODE
 
 
@@ -255,17 +255,22 @@ class Stopping(unittest.TestCase):
 
     def test_a_turn_that_goes_past(self):
         """The whole index in one turn is another try, not a fault: `sync` has ended then, and a
-        server is still there."""
-        sleep, stamp = run.time.sleep, self.home.root / "index/rattle-v1/vault/stamp"
+        server is still there, also one that takes its lock file away."""
+        sleep, new = run.time.sleep, self.home.root / "index/rattle-v1"
 
-        def ended(seconds):
-            while not subprocess.run(["ps", "-o", "stat=", "-p", self.pid], capture_output=True, text=True).stdout.startswith("Z"):
-                sleep(0.01)
-
-        def whole(seconds):
-            while not stamp.exists():
-                sleep(0.01)
-        for command, turn in ("sync", ended), ("serve", whole):
+        def until(there):
+            def turn(seconds):
+                for _ in range(1000):
+                    if there():
+                        return
+                    sleep(0.01)
+                self.fail("the script did not get there")
+            return turn
+        ended = until(lambda: subprocess.run(["ps", "-o", "stat=", "-p", self.pid], capture_output=True,
+                                             text=True).stdout.strip().startswith("Z"))
+        whole = until((new / "vault/stamp").exists)
+        tidy = until(lambda: whole(0) or not (new / "sync.lock").exists())
+        for command, turn in ("sync", ended), ("serve", whole), ("tidy", tidy):
             with unittest.mock.patch.object(run.time, "sleep", turn):
                 for goal in [("facts", 3), ("facts", 9), ("refs", 0), ("state", 0), ("vault", 0), ("lock", 0)]:
                     with self.subTest(command, goal=goal):

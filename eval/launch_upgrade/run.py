@@ -551,7 +551,7 @@ class Drill:
                 require(process.returncode == 0 and process.args[1:] == ["sync"] and stamp.exists(),
                         "the program ended by itself with", process.returncode, said())
                 return False
-            if self.at(goal):           # as is every goal once the index is whole
+            if self.at(goal) or stamp.exists():
                 process.kill()
                 process.wait()
                 return not stamp.exists()
