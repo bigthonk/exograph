@@ -59,10 +59,11 @@ Everything is read with the viewer's session, and every open of the sheet reads 
 session is asked for with each range, when the memory changes, and when a call for evidence
 is refused. No day is shown before it has answered, and after a refusal the days are held
 back until it has answered again. They do not play on meanwhile. Once an answer tells of a
-closed vault, no request that was out by then can open it again: its answer may be older than
-the closure, so the session is asked once more. If a vault that the days tell of has closed, all of the
-days leave the screen, and the sheet names that vault. A call for evidence goes on when the
-reader returns to the days, so that a refusal is still heard. It ends with the sheet.
+closed vault, no request that was out by then can open it again: its answer may be older
+than the closure, so the session is asked once more. If a vault that the days tell of has
+closed, all of the days leave the screen, and the sheet names that vault. A call for
+evidence goes on when the reader returns to the days, so that a refusal is still heard. It
+ends with the sheet.
 `absent` and `places` of a history hold names that no day shows yet. They are never shown.
 
 ## Limits
