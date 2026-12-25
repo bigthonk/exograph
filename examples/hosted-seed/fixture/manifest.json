@@ -1,0 +1,100 @@
+{
+  "notes": [
+    {
+      "lines": [
+        {
+          "attribution": "written by person:alex on 2026-11-20, by its stamp alone",
+          "category": "decision",
+          "date": "2026-11-20",
+          "effective_from": "2026-12-01",
+          "key": "741970e13987",
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m9",
+              "title": "sources/meetings/queue-review-2026-11-12.md"
+            }
+          ],
+          "text": "Parked jobs are kept for thirty days"
+        },
+        {
+          "attribution": "written by agent:helper on 2026-11-21, by its stamp alone",
+          "category": "decision",
+          "date": "2026-11-21",
+          "key": "bbfa0f2e83bd",
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m9",
+              "title": "sources/meetings/queue-review-2026-11-12.md"
+            }
+          ],
+          "text": "A parked job goes back through [[decisions/queue.md]], never around it"
+        }
+      ],
+      "note": "decisions/storage.md",
+      "title": "Parked jobs"
+    },
+    {
+      "lines": [
+        {
+          "attribution": "written by agent:helper on 2026-11-12, by its stamp alone",
+          "category": "decision",
+          "date": "2026-11-12",
+          "key": "de7cc313f939",
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m3",
+              "title": "sources/meetings/queue-review-2026-11-12.md"
+            }
+          ],
+          "text": "Two workers drain the release queue, one per region"
+        },
+        {
+          "attribution": "written by person:alex on 2026-11-12, by its stamp alone",
+          "category": "decision",
+          "date": "2026-11-12",
+          "key": "32c13850e27a",
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m5",
+              "title": "sources/meetings/queue-review-2026-11-12.md"
+            }
+          ],
+          "text": "A failed job is tried three times, then parked"
+        },
+        {
+          "attribution": "written by person:alex on 2026-11-13, by its stamp alone",
+          "category": "rule",
+          "date": "2026-11-13",
+          "key": "ab91a9b385ad",
+          "provenance": "stated",
+          "text": "Nobody drains the queue by hand on a Friday",
+          "unsourced": "imported, said in: release retro 2026-11-13"
+        },
+        {
+          "attribution": "written by agent:helper on 2026-11-14, by its stamp alone",
+          "category": "risk",
+          "date": "2026-11-14",
+          "key": "40e08f529068",
+          "provenance": "hunch",
+          "sources": [
+            {
+              "title": "sources/meetings/queue-review-2026-11-12.md"
+            }
+          ],
+          "text": "The parked jobs may pile up over a holiday"
+        }
+      ],
+      "note": "decisions/queue.md",
+      "title": "Release queue"
+    }
+  ],
+  "to": {
+    "organisation": "acme",
+    "vault": "team/engineering"
+  },
+  "version": 1
+}
