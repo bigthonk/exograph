@@ -120,26 +120,18 @@ now comes before the copy was added later, and tried with the candidate's own pr
 
 ## Before the tag
 
-Step 1 is for both versions, and steps 2 to 4 are for 0.2.0 alone.
+Steps 1 and 5 are for both versions. Steps 2 to 4 are for 0.2.0 alone, in the same pull request as step 1.
 
 1. Raise the version in `Cargo.toml` and `Cargo.lock` of `rattle/rust/`, in its
    `crates/exo_cli/BUILD.bazel`, and in `src/status_plan.rt` and `specs/Texts.antt` of
-   `rattle/rt/crates/exo_cli/`. Then make a new candidate from green `main`:
-
-   ```sh
-   gh workflow run release.yml -R bigthonk/exograph --ref main
-   ```
-
-   Put its name, version, commit and the SHA-256 of its `SHA256SUMS` in `BUILDS` in
-   `compare.py`, run it, and compare the answers. Change the notes wherever an answer changed.
-2. Apply the README patch in the pull request that raises the version. The archives
-   carry the README of their commit, so it can't wait until after publishing. Merge it shortly
-   before the tag: until the release is public, the README describes a version nobody can
+   `rattle/rt/crates/exo_cli/`.
+2. Apply the README patch. The archives carry the README of their commit, so it can't wait
+   until after publishing. Merge it shortly before the tag: until the release is public, the README describes a version nobody can
    install. If the release is held, revert it. Its install section runs `init` only when the
    installed program says `exograph 0.2.0`, because 0.1.0 would replace Codex's server. Change
    that version with each later release.
-3. In the same pull request, read the [essays](../../../site/engineering/index.html) against
-   the new "Limits" section and change its digest in `site/engineering/essays.test.mjs` to
+3. Read the [essays](../../../site/engineering/index.html) against the new "Limits" section and
+   change its digest in `site/engineering/essays.test.mjs` to
    `f50c569445f91801af9af9a118163bcb37b795f9ed1230caeff7e67f8875d4e4`. That test fails until you do.
 4. These also name 0.1.0 as the current release, or say that Atlas has to be built from source.
    They need their own edits for 0.2.0:
@@ -151,6 +143,14 @@ Step 1 is for both versions, and steps 2 to 4 are for 0.2.0 alone.
 
    The patched README links to the guide's "Browse your memory: source build". If that heading
    changes, change the link too.
+5. Merge, and make a new candidate from green `main`:
+
+   ```sh
+   gh workflow run release.yml -R bigthonk/exograph --ref main
+   ```
+
+   Put its name, version, commit and the SHA-256 of its `SHA256SUMS` in `BUILDS` in
+   `compare.py`, run it, and compare the answers. Change the notes wherever an answer changed.
 
 ## After publishing
 

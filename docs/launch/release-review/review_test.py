@@ -42,7 +42,8 @@ def passed(target=LINUX):
 def names_a_build(name, revision):
     """A tag's run is named vX.Y.Z or vX.Y.Z-rc.N. A run by hand adds -dev and its commit."""
     number = "(?:0|[1-9][0-9]*)"
-    return bool(re.fullmatch(r"v{0}\.{0}\.{0}(-rc\.{0})?(-dev\.{1})?".format(number, revision[:12]), name))
+    return bool(re.fullmatch("[0-9a-f]{40}", revision)
+                and re.fullmatch(r"v{0}\.{0}\.{0}(-rc\.{0})?(-dev\.{1})?".format(number, revision[:12]), name))
 
 
 def verdicts(c, results):
@@ -159,6 +160,8 @@ class Inputs(unittest.TestCase):
                      "v0.2.0-beta.1", "v0.2.0-rc.1.2", "v0.2.0-rc.1-rc.2", "v0.2.0-rc.1\n", "v0.2.0-rc.1-dev",
                      "v0.2.0-rc.1-dev." + "b" * 12, "v0.2.0-rc.1-dev." + "a" * 11, "v0.2.0-dev.%s-rc.1" % ("a" * 12)):
             self.assertFalse(names_a_build(name, REVISION), name)
+        for revision in ("a" * 11, "." * 40, "A" * 40, ""):
+            self.assertFalse(names_a_build("v0.2.0-rc.1-dev." + revision[:12], revision), revision)
 
     def test_only_the_candidates_own_archive_is_run(self):
         with tempfile.TemporaryDirectory() as tmp:

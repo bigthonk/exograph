@@ -590,14 +590,39 @@ describe('the report', () => {
   });
 
   it('shows the version of a prerelease, which changes no verdict', () => {
-    const { run, markdown, ...judged } = assess(matrix, {
+    const suite = {
+      title: 'a.e2e.ts',
+      specs: [
+        {
+          file: 'a.e2e.ts',
+          title: 'group › does it',
+          tests: MODES.map((m) => played(m, 'expected', [{ status: 'passed' }])),
+        },
+      ],
+    };
+    const browser = { status: 0, report: report([setupsPass, suite]) };
+    /** @type {import('./judge.mjs').Raw} */
+    const passing = {
       ...saying('x'),
-      version: 'exograph 0.2.0-rc.1\n',
-    });
-    expect(run.exograph).toBe('0.2.0-rc.1');
-    expect(markdown).toContain('| Versions | exograph 0.2.0-rc.1, Node ');
-    const { ok, verdict } = assess(matrix, { ...saying('x'), version: 'exograph 0.2.0\n' });
-    expect(judged).toEqual({ ok, verdict });
+      clean: true,
+      scenarioList: { status: 0, stdout: 'works: test\n\n1 test, 0 benchmarks\n' },
+      scenarioRuns: new Map([
+        ['works', { done: { status: 0, stdout: 'test works ... ok\n' }, starts: ['given'] }],
+      ]),
+      browserList: { status: 0, stdout: browser.report },
+      browser,
+    };
+    for (const [raw, passed] of /** @type {const} */ ([
+      [passing, true],
+      [saying('x'), false],
+    ])) {
+      const { ok, verdict } = assess(matrix, { ...raw, version: 'exograph 0.2.0\n' });
+      const rc = assess(matrix, { ...raw, version: 'exograph 0.2.0-rc.1\n' });
+      expect(rc.run.exograph).toBe('0.2.0-rc.1');
+      expect(rc.markdown).toContain('| Versions | exograph 0.2.0-rc.1, Node ');
+      expect(ok).toBe(passed);
+      expect({ ok: rc.ok, verdict: rc.verdict }).toEqual({ ok, verdict });
+    }
   });
 
   it('names what failed and what was omitted, each with its code', () => {

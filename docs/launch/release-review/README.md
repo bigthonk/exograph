@@ -148,8 +148,10 @@ The commands are for the prerelease, `v0.2.0-rc.1`. For 0.2.0, go through all fi
 1. Raise the version in a pull request ([Releasing](../../../CONTRIBUTING.md#releasing)), and get CI and
    Web green on `main`. Leave the README alone for the prerelease. For 0.2.0, the same pull request applies the
    README patch, with the edits that [its guide](../next-release/README.md#before-the-tag) lists.
-2. Make the new candidate and take its evidence. Put its name, commit, run and `SHA256SUMS` in
-   this folder, delete `results/`, and run the command above on all four platforms. Pin it in
+2. Make the new candidate and take its evidence. Put its name, commit, runs and `SHA256SUMS` in
+   this folder. Take VERSION out of the holds in `candidate.json` once the archives have their own version, and
+   delete `results/`. Then run the [commands above](#on-each-platform) on all four platforms, with the new run
+   and commit in place of the old ones, and put the new decision in this page. Pin the candidate in
    [`compare.py`](../next-release/README.md#before-the-tag) too, and compare the answers with the notes.
 
    ```sh
@@ -174,7 +176,7 @@ The commands are for the prerelease, `v0.2.0-rc.1`. For 0.2.0, go through all fi
    Repeat step 2's records and checks for the files in `reviewed/`, under the name `v0.2.0-rc.1`.
 4. Publish the draft by hand on GitHub, and leave it marked as a prerelease. That starts
    [`publish.yml`](../../../.github/workflows/publish.yml), which leaves the Homebrew tap alone for a
-   prerelease. For 0.2.0, which is a full release, it pushes the formula. crates.io stays at 0.1.0 while `publish = false`.
+   prerelease. For 0.2.0 it pushes the formula, if the secret `HOMEBREW_TAP_DEPLOY_KEY` is set. crates.io stays at 0.1.0 while `publish = false`.
 5. Check the public files against the `reviewed/` of step 3, from a machine that is not signed in as well. The
    [guide](../next-release/README.md#after-publishing) has the rest, done by hand.
 
