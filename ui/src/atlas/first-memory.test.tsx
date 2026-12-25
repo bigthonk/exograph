@@ -563,7 +563,7 @@ describe('the bars around the map', () => {
     expect(bars()).toEqual(ALL);
   }, 15_000);
 
-  it('stay away under a filter and through a failure, and are there on a past date', async () => {
+  it('stay away through a failure, and are there under a filter and on a past date', async () => {
     const user = userEvent.setup();
     const memory = new LocalMemory();
     const { router } = open('/atlas?live=1', memory.graph);
@@ -572,8 +572,9 @@ describe('the bars around the map', () => {
     const filters = screen.getByRole('region', { name: 'Atlas filters' });
     await user.click(within(filters).getByRole('checkbox', { name: 'Drifted code anchors' }));
     expect(kind()).toBe('filtered');
-    expect(bars()).toEqual(NONE);
+    expect(bars()).toEqual(ALL);
     await user.click(within(panel() as HTMLElement).getByRole('button', { name: 'Clear filters' }));
+    expect(bars()).toEqual(NONE);
     memory.failure = new ApiError(0, 'network', 'The Exograph server could not be reached.');
     await user.click(screen.getByRole('button', { name: 'Check again' }));
     await screen.findByRole('heading', { name: 'Not connected to Exograph' });
@@ -583,6 +584,10 @@ describe('the bars around the map', () => {
     await screen.findByRole('heading', { name: STEPS });
     await act(() => router.navigate('/atlas?as_of=2026-01-01'));
     await screen.findByRole('heading', { name: 'No notes on the map at this date' });
+    expect(bars()).toEqual(ALL);
+    // A link to a note that is not there, with the comparison that opens from the dates.
+    await act(() => router.navigate('/atlas?vault=person%2Falice&note=gone.md&compare=1'));
+    await screen.findByRole('heading', { name: STEPS });
     expect(bars()).toEqual(ALL);
   });
 

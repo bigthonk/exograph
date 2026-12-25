@@ -1293,9 +1293,10 @@ function LiveAtlas({
     !firstRun.show &&
     firstRun.settled;
   if (mayAsk && !codeReady) setCodeReady(true);
-  // In a memory still waiting for its first note there is nothing to move, search, filter or
-  // go back to. The room of the bars for that goes to the first steps. They come back with the
-  // note. One the person has been in is not taken from them, unless the welcome page did.
+  // In a memory still waiting for its first note there is nothing to move, search or go back
+  // to. The room of the bars for that goes to the first steps, also while a failure is told in
+  // their place. The bars are back with the note, or a filter. One the person has been in is
+  // not taken from them, unless the welcome page did.
   const [barsUsed, setBarsUsed] = useState(resumed);
   if (firstRun.show && barsUsed) setBarsUsed(false);
   const barsAway =
@@ -1306,7 +1307,9 @@ function LiveAtlas({
     !overview.cut &&
     snapshot.asOfError === null &&
     asOf === null &&
+    loc.note === null &&
     code === null &&
+    filterCount === 0 &&
     !sourcesOpen &&
     !barsUsed;
   const bar = {
@@ -2042,22 +2045,21 @@ function LiveAtlas({
             </NotePanel>
           ) : null}
         </div>
-        <div {...bar}>
-          <Scrubber
-            ticks={overview?.ticks ?? []}
-            asOf={asOf}
-            resolved={resolved}
-            pending={snapshot.pendingAsOf !== undefined}
-            error={snapshot.asOfError}
-            onChange={(next) => {
-              store.clearAsOfError();
-              update({ asOf: next });
-            }}
-            onDismissError={() => {
-              store.clearAsOfError();
-            }}
-          />
-        </div>
+        <Scrubber
+          bar={bar}
+          ticks={overview?.ticks ?? []}
+          asOf={asOf}
+          resolved={resolved}
+          pending={snapshot.pendingAsOf !== undefined}
+          error={snapshot.asOfError}
+          onChange={(next) => {
+            store.clearAsOfError();
+            update({ asOf: next });
+          }}
+          onDismissError={() => {
+            store.clearAsOfError();
+          }}
+        />
       </div>
     </Page>
   );

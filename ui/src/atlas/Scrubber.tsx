@@ -2,7 +2,7 @@
 // scrubber produces dates only: its ticks are the observation dates of the loaded
 // notes, oldest on the left, and "Now" at the right end.
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type HTMLAttributes } from 'react';
 
 import type { ApiError } from '../api/client';
 import { Button } from '../components/Button';
@@ -23,6 +23,11 @@ export interface ScrubberProps {
   error: ApiError | null;
   onChange: (asOf: string | null) => void;
   onDismissError: () => void;
+  /**
+   * For the bar's own box, as when the page puts it away. No box goes around it: the sheets
+   * over the map find the map right above it.
+   */
+  bar?: Pick<HTMLAttributes<HTMLDivElement>, 'hidden' | 'onFocus'>;
 }
 
 /** How long the slider waits after the last step before asking for the date. */
@@ -81,7 +86,7 @@ export function Scrubber(props: ScrubberProps) {
   };
 
   return (
-    <div className="relative shrink-0 border-t border-line bg-surface">
+    <div {...props.bar} className="relative shrink-0 border-t border-line bg-surface">
       {props.error ? (
         <div
           inert={timelapse.open}

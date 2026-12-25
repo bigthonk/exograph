@@ -27,7 +27,8 @@ smaller host, with the real store and canvas.
   have nothing to act on yet. So **Copy prompt** and the prompt are in sight without scrolling
   from 1280×650 up and on phones from 360×640 (#810). The vaults, the repositories and the
   filters stay in reach. A bar that has had the focus stays, unless the welcome page took
-  its place. On a past date, over open code and in any other memory the bars are there.
+  its place. Under a filter, on a past date, over open code, with a link to a note and in any
+  other memory the bars are there.
 - **Filters** have this panel on every memory, without the steps, and also when the map is
   empty anyway. A **past date** has it on a memory with nothing in it.
 - **A live write** is a first note only in a memory that was seen with nothing in it. In any
