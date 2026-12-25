@@ -40,21 +40,21 @@ version, the mode and the window. The Atlas journeys also leave `steps.png` and
 
 ## Measured
 
-One run on 2026-12-25, on Linux x64 (kernel 7.0.0, Ubuntu 24.04), at revision `68ff2afc7`,
+One run on 2026-12-25, on Linux x64 (kernel 7.0.0, Ubuntu 24.04), at revision `5608340bd`,
 `exograph 0.1.0` built as above, with the other journeys running beside it. Milliseconds,
-`local` / `hosted`. On the map means drawn, not only counted.
+`local` / `hosted`. On the map means that the note's title was painted there.
 
 | Step                                    | Done by          |      Time |
 | --------------------------------------- | ---------------- | --------: |
-| Quickstart: connect                     | guide commands   |       101 |
-| Quickstart: record                      | simulated client |       100 |
-| Quickstart: correct                     | simulated client |        18 |
-| Quickstart: restart and cited recall    | simulated client |        76 |
-| Quickstart: start the UI, find the note | browser          |       424 |
-| Desktop: from the link to the steps     | browser          | 660 / 768 |
-| Desktop: record, until it is on the map | simulated client | 360 / 359 |
-| Phone: from the link to the steps       | browser          | 629 / 610 |
-| Phone: record, until it is on the map   | simulated client | 834 / 324 |
+| Quickstart: connect                     | guide commands   |        87 |
+| Quickstart: record                      | simulated client |        84 |
+| Quickstart: correct                     | simulated client |        14 |
+| Quickstart: restart and cited recall    | simulated client |        67 |
+| Quickstart: start the UI, find the note | browser          |       335 |
+| Desktop: from the link to the steps     | browser          | 602 / 643 |
+| Desktop: record, until it is on the map | simulated client | 330 / 338 |
+| Phone: from the link to the steps       | browser          | 607 / 601 |
+| Phone: record, until it is on the map   | simulated client | 325 / 820 |
 
 These are the program's times. They leave out the build, reading, typing, approving tool
 requests and every answer of a model. Whether a person gets through in five minutes has
