@@ -6,8 +6,10 @@ and is not wired into a page: a view imports it from `src/timeline/history`.
 
 **Evaluation question.** `known-feb-20` of [`eval/time_axes`](../../../../eval/time_axes/README.md):
 "On 20 February, which refund limit did the notes give for that day?" No tool answers it. A
-`knowledge` frame of that day does, as far as stamps can: the 50 euro line, still applying,
-although the server's `valid.to` for it is 16 February today.
+`knowledge` frame of that day says which line that was, as far as stamps can: the refunds
+note has one line, still applying, although the server's `valid.to` for it is 16 February
+today. A frame has no text. `applyingIds` names the line, and a `read` of the note has its
+words: 50 euros.
 
 ## Use
 
@@ -107,7 +109,13 @@ proves nothing about when the vault first held the line
 - At most 2,000 notes of a vault are listed, fewer when `maxRequests` is small for the
   number of vaults. The rest are counted in `coverage.total`.
 - An edit that leaves the vault's listing as it was (a date moved between two days that
-  other lines also use, say) is seen after a minute, or after `forget()`.
+  other lines also use, say) is seen after a minute, or after `forget()`. The same edit made
+  while a history loads can leave two versions of the note in it, and so date a link that
+  moved between a line and the Relations section wrongly. The server gives nothing to tell
+  the versions apart by.
+- By date of effect, a frame has a note's counts. A line replaced by one of the same category,
+  provenance and kind of author changes none of them, so `compareFrames` does not list the
+  note as changed. By stamp it does, from `applyingIds`.
 - `absent` and `places` name notes that no frame shows yet. Do not show those names.
 
 ## Check it
@@ -120,6 +128,6 @@ npx vitest run src/timeline/history
 EXOGRAPH_BIN=../rattle/rust/target/debug/exograph npx vitest run src/timeline/history/history.server
 ```
 
-The tests use invented vaults only (`synthetic.ts`). The second command writes the Harbor case
+The tests use invented vaults only (`synthetic.ts`, `testing.ts`). The second command writes the Harbor case
 to a temporary folder, starts `exograph ui` on it, and holds its frames against those of the
-synthetic server, request for request.
+synthetic server: every note, link, id, count and date, and the requests themselves.

@@ -12,7 +12,7 @@ import { span, stampedBy, type Side } from '../model';
 import { dayBefore } from './days';
 import { noneOf, type Link, type PartFrame, type PartHistory } from './frame';
 import { add, listsAll, type HistorySource, type Listing, type Part } from './listing';
-import type { Requests } from './requests';
+import { MAX_IN_FLIGHT, type Requests } from './requests';
 import type { Absence, Gap, HistoryNode } from './types';
 
 /** Lines asked for at once, and the fewest worth asking for when answers come back cut. */
@@ -23,6 +23,7 @@ const LINKS_PAGE = 200;
 
 /** A note as read: every observation line, and every link with the line that carries it. */
 export interface NoteRecord {
+  checksum: string;
   lines: readonly Side[];
   links: ReadonlyArray<{ edge: GraphEdge; line: Side | undefined }>;
   /** Why some of its links are missing. */
@@ -56,20 +57,22 @@ export async function readCorpus(
   // A note that is not found was removed, or its vault closed. The server words the two
   // alike, so one request is kept back to ask for the vault at the end.
   requests.keepBack(1);
-  await Promise.all(
-    now.notes.map(async ({ path, lines }) => {
-      if (lines === 0) return;
-      const had = held.get(path);
-      const read: Read<NoteRecord> = had
-        ? { ok: true, value: had }
-        : await readNote(source, requests, part.vault, path, cut || linking.has(path));
-      if (read.ok) records.set(path, read.value);
-      else {
+  const waiting = now.notes.filter(({ lines }) => lines > 0).values();
+  // Each note is read with its links before the next is begun, so a load that runs out of
+  // requests has whole notes to show.
+  const work = async () => {
+    for (const { path, lines } of waiting) {
+      const hasLinks = cut || linking.has(path);
+      const read = await readNote(source, requests, part.vault, path, hasLinks, held.get(path));
+      if (!read.ok) {
         unread.set(path, read.gap);
         if (read.gone) gone.push(path);
-      }
-    }),
-  );
+        // Another version of the note than was listed: it is not known what else changed.
+      } else if (read.value.lines.length !== lines) unread.set(path, 'changed');
+      else records.set(path, read.value);
+    }
+  };
+  await Promise.all(Array.from({ length: MAX_IN_FLIGHT }, work));
   const still =
     gone.length === 0
       ? null
@@ -80,7 +83,15 @@ export async function readCorpus(
     const closed = still.error?.code === 'not_found' ? 'access' : still.gap;
     return { records: new Map(), unread, closed };
   }
-  for (const path of gone) unread.set(path, 'removed');
+  const page = still.value;
+  const there = page.vaults.flatMap((v) => v.folders?.flatMap((f) => f.notes) ?? []);
+  for (const path of gone) {
+    // Removed only if this listing got past its place without it. One that is there again
+    // was away for a moment.
+    const passed = !page.more || there.some((note) => note.path > path);
+    const back = there.some((note) => note.path === path);
+    unread.set(path, passed && !back ? 'removed' : 'changed');
+  }
   return { records, unread, closed: null };
 }
 
@@ -90,7 +101,10 @@ async function readNote(
   vault: string,
   note: string,
   hasLinks: boolean,
+  had: NoteRecord | undefined,
 ): Promise<Read<NoteRecord>> {
+  if (had && !had.linksGap) return { ok: true, value: had };
+  if (had) return withLinks(source, requests, vault, note, had);
   const lines: Side[] = [];
   let checksum: string | undefined;
   let next: [number, number] | undefined;
@@ -119,16 +133,29 @@ async function readNote(
     if (!read.next) return { ok: false, gap: 'failed' };
     next = read.next;
   }
-  if (!hasLinks) return { ok: true, value: { lines, links: [], linksGap: null } };
+  const record: NoteRecord = { checksum, lines, links: [], linksGap: null };
+  return hasLinks ? withLinks(source, requests, vault, note, record) : { ok: true, value: record };
+}
+
+/** `record` with its links, or with the reason that they are missing. */
+async function withLinks(
+  source: HistorySource,
+  requests: Requests,
+  vault: string,
+  note: string,
+  { checksum, lines }: NoteRecord,
+): Promise<Read<NoteRecord>> {
   const links = await readLinks(source, requests, vault, note, checksum);
   if (!links.ok) {
-    if (links.gone) return links;
-    return { ok: true, value: { lines, links: [], linksGap: links.gap } };
+    // Its lines are of a version that is no longer there.
+    if (links.gone || links.gap === 'changed') return links;
+    return { ok: true, value: { checksum, lines, links: [], linksGap: links.gap } };
   }
   const byNumber = new Map(lines.map((side) => [side.line.loc.lines?.[0], side]));
   return {
     ok: true,
     value: {
+      checksum,
       lines,
       links: links.value.map(({ edge, at }) => ({
         edge,
@@ -234,18 +261,22 @@ function standingOn({ line, raw }: Side, day: string, find: Find): Standing {
   return unclear ? 'unclear' : 'applies';
 }
 
-/** The days on which a line starts to count, or its standing changes. */
+/**
+ * The days on which a line starts to count, or its standing changes; and the first day of a
+ * stamp of a month or a year, from when it is not known whether the line counts.
+ */
 function changeDays(side: Side, find: Find): string[] {
   const { line } = side;
-  const stamp = span(line.written)?.last;
-  if (stamp === undefined) return [];
+  const written = span(line.written);
+  if (written === undefined) return [];
+  const stamp = written.last;
   const later = (line.superseded_by ?? []).map((loc) => find(loc)?.line);
   const days = [
     line.valid?.from,
     line.valid?.to,
     ...later.flatMap((l) => {
-      const written = span(l?.written);
-      return [l?.valid?.from, written?.first, written?.last];
+      const its = span(l?.written);
+      return [l?.valid?.from, its?.first, its?.last];
     }),
   ];
   const changed = days.filter(
@@ -254,7 +285,7 @@ function changeDays(side: Side, find: Find): string[] {
       day > stamp &&
       standingOn(side, day, find) !== standingOn(side, dayBefore(day), find),
   );
-  return [stamp, ...changed];
+  return [written.first, stamp, ...changed];
 }
 
 // ---- frames ----
@@ -275,10 +306,7 @@ export function knowledgeOf(part: Part, now: Listing, corpus: Corpus, today: str
     add(gaps, why === 'removed' ? 'changed' : (why as Gap));
   }
   const changes = new Set<string>();
-  for (const { path, lines: count } of now.notes) {
-    const record = corpus.records.get(path);
-    if (!record) continue;
-    if (record.lines.length !== count) add(gaps, 'changed');
+  for (const record of corpus.records.values()) {
     if (record.linksGap) add(gaps, record.linksGap);
     for (const side of record.lines) for (const day of changeDays(side, find)) changes.add(day);
   }
@@ -370,12 +398,15 @@ function nodeOf(
   const prov = { stated: 0, inferred: 0, hunch: 0, none: 0 };
   const kinds = { human: 0, ai: 0 };
   const count: Record<Standing, number> = { applies: 0, 'does-not': 0, unclear: 0 };
+  const applying: string[] = [];
   for (const side of held) {
     const { provenance, author } = side.line;
     prov[provenance ?? 'none'] += 1;
     if (author.kind === 'human') kinds.human += 1;
     else if (author.kind === 'ai' || author.kind === 'mixed') kinds.ai += 1;
-    count[standingOn(side, day, find)] += 1;
+    const standing = standingOn(side, day, find);
+    count[standing] += 1;
+    if (standing === 'applies') applying.push(side.line.loc.line_id ?? '');
   }
   return {
     id,
@@ -388,6 +419,7 @@ function nodeOf(
     lines: held.length,
     applies: count.applies,
     unclear: count.unclear,
+    applyingIds: applying.filter((line) => line !== ''),
     stamps: [...new Set(held.flatMap((side) => side.line.written ?? []))].sort(),
   };
 }

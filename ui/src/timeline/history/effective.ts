@@ -49,7 +49,7 @@ export function effectiveFrame(
     else if (at.valid_lines === 0) absent.set(id, 'no-evidence');
     else {
       const { vault, path, title, prov, kinds, categories, valid_lines: lines } = at;
-      const counts = { lines, applies: lines, unclear: 0, stamps: null };
+      const counts = { lines, applies: lines, unclear: 0, applyingIds: null, stamps: null };
       nodes.push({ id, vault, path, title, prov, kinds, categories, ...counts });
     }
   }

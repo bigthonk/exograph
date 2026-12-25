@@ -3,15 +3,19 @@
 import { describe, expect, it } from 'vitest';
 
 import { noteKey } from '../../atlas/layout';
-import { daysFrom, linksOf, notesOf, on, readerFor, YEAR } from './testing';
 import {
   HARBOR,
   HARBOR_VAULTS,
   REFUNDS,
   SHIPPING,
-  SyntheticServer,
-  type SyntheticNote,
-} from './synthetic';
+  daysFrom,
+  linksOf,
+  notesOf,
+  on,
+  readerFor,
+  YEAR,
+} from './testing';
+import { SyntheticServer, type SyntheticNote } from './synthetic';
 import type { HistoryRequest } from './types';
 
 const HARBOR_YEAR: Omit<HistoryRequest, 'time'> = { scope: { vaults: [HARBOR] }, ...YEAR };
@@ -56,13 +60,15 @@ describe('a late correction', () => {
       lines: 1,
       applies: 1,
       unclear: 0,
-      categories: ['fact'],
+      categories: ['decision'],
+      applyingIds: ['limit-50'],
       stamps: ['2026-02-02'],
     });
     const after = on(frames, '2026-03-10');
     expect(after.nodes[0]).toMatchObject({
       lines: 2,
       applies: 1,
+      applyingIds: ['limit-80'],
       stamps: ['2026-02-02', '2026-03-10'],
     });
     expect(after.sourceDates).toEqual(['2026-02-02', '2026-02-03', '2026-03-10']);
@@ -84,29 +90,70 @@ describe('a late correction', () => {
 });
 
 describe('later evidence never appears early', () => {
-  it.each(['effective', 'knowledge'] as const)('on any day of the year, by %s', async (time) => {
-    const lines = Object.values(HARBOR_VAULTS).flatMap((notes) =>
-      notes.flatMap((note) => note.lines.map((line) => ({ note: note.path, line }))),
-    );
-    const dayOf = ({ line }: (typeof lines)[number]) =>
-      time === 'knowledge' ? line.written : (line.effective?.from ?? line.date);
+  // Worked out by hand from the lines of HARBOR_VAULTS, not from the reader's rules: what
+  // may be shown from each day on, until the next.
+  const [fifty, weekdays] = ['decision 1 stated', 'decision 1 stated'];
+  const dispute = 'contradiction,decision 1 stated 1 inferred';
+  const sync = ['harbor-refunds citation harbor-sync-2026-02-02'];
+  const call = ['harbor-refunds citation harbor-call-2026-02-13'];
+  const parcels = ['harbor-shipping citation harbor-sync-2026-02-02'];
+  const disputed = 'harbor-shipping citation harbor-call-2026-02-13';
+  const periods = {
+    effective: [
+      { from: '2026-01-28', notes: [], links: [] },
+      { from: '2026-02-02', notes: [fifty, weekdays], links: [...sync, ...parcels] },
+      {
+        from: '2026-02-16',
+        notes: ['supersedes 1 stated', weekdays],
+        links: [...call, ...parcels],
+      },
+      {
+        from: '2026-04-01',
+        notes: ['supersedes 1 stated', dispute],
+        links: [...call, disputed, ...parcels],
+      },
+    ],
+    knowledge: [
+      { from: '2026-01-28', notes: [], links: [] },
+      { from: '2026-02-02', notes: [fifty], links: sync },
+      { from: '2026-02-03', notes: [fifty, weekdays], links: [...sync, ...parcels] },
+      {
+        from: '2026-03-10',
+        notes: ['decision,supersedes 2 stated', weekdays],
+        links: [...call, ...sync, ...parcels],
+      },
+      {
+        from: '2026-04-01',
+        notes: ['decision,supersedes 2 stated', dispute],
+        links: [
+          ...call,
+          ...sync,
+          disputed,
+          ...parcels,
+          'harbor-shipping contradicts harbor-refunds',
+        ],
+      },
+    ],
+  };
+
+  it.each(['effective', 'knowledge'] as const)('on any of 70 days, by %s', async (time) => {
     const server = new SyntheticServer(HARBOR_VAULTS);
     for (const day of daysFrom('2026-01-28', 70)) {
       const request = { ...HARBOR_YEAR, from: day, to: day, time };
       const { frames } = await readerFor(server, [HARBOR]).load(request);
       const frame = on(frames, day);
-      const due = lines.filter((l) => (dayOf(l) ?? '') <= day);
-      for (const node of frame.nodes) {
-        const own = due.filter((l) => l.note === node.path);
-        expect(own.length, `${node.path} on ${day}`).toBeGreaterThanOrEqual(node.lines);
-      }
-      for (const edge of frame.edges) {
-        const carried = due.some(
-          ({ note, line }) =>
-            note === edge.from.note && line.links?.some((link) => link.note === edge.to.note),
+      const due = periods[time].filter((p) => p.from <= day).at(-1);
+      const notes = frame.nodes.map(({ categories, prov }) => {
+        const counts = Object.entries(prov).flatMap(([k, n]) =>
+          Number(n) > 0 ? [`${String(n)} ${k}`] : [],
         );
-        expect(carried, `${edge.id} on ${day}`).toBe(true);
-      }
+        return `${categories.join()} ${counts.join(' ')}`;
+      });
+      expect({ day, notes, links: linksOf(frame.edges) }).toEqual({
+        day,
+        notes: due?.notes,
+        links: due?.links,
+      });
       expect(frame.sourceDates.filter((date) => date > day)).toEqual([]);
     }
   });
@@ -228,9 +275,11 @@ describe('lines that cannot be placed', () => {
 
   it('counts a month’s stamp from the end of the month', async () => {
     const lines = [{ id: 'x', written: '2026-02', date: '2026-02-01' }];
-    const { frames } = await load(lines, '2026-02-10', '2026-03-10');
+    const { frames } = await load(lines, '2026-01-20', '2026-03-10');
     expect(frames.map((f) => [f.day, f.nodes.length, f.coverage[0]?.unplacedLines])).toEqual([
-      ['2026-02-10', 0, 1],
+      ['2026-01-20', 0, 0],
+      // From here on it cannot be told, so the frame is not the one before.
+      ['2026-02-01', 0, 1],
       ['2026-02-28', 1, 0],
       ['2026-03-10', 1, 0],
     ]);

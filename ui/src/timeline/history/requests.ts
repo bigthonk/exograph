@@ -26,6 +26,8 @@ export class Requests {
   constructor(
     readonly max: number,
     readonly signal: AbortSignal,
+    /** Told at once when the server asks for time, also by a load that is superseded. */
+    private readonly onRest: (seconds: number) => void = () => undefined,
   ) {}
 
   get left(): number {
@@ -65,12 +67,15 @@ export class Requests {
       this.signal.throwIfAborted();
       return { ok: true, value };
     } catch (error) {
+      const busy = error instanceof ApiError && (error.status === 429 || error.status === 503);
+      const rest = busy ? Math.min(error.retryAfter ?? 0, MAX_RETRY_AFTER) : 0;
+      if (rest > 0) this.onRest(rest);
       this.signal.throwIfAborted();
       if (isAbort(error)) throw error;
       if (!(error instanceof ApiError)) return { ok: false, gap: 'failed' };
       if (error.unauthorized) throw error;
-      if (error.status === 429 || error.status === 503) {
-        this.stop('busy', Math.min(error.retryAfter ?? 0, MAX_RETRY_AFTER));
+      if (busy) {
+        this.stop('busy', rest);
         return { ok: false, gap: 'busy', error };
       }
       // With no server to answer, the rest of the ceiling would only be spent on failures.

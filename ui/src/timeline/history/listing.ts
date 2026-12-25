@@ -33,7 +33,7 @@ export function isListing(listed: Listed | undefined): listed is Listing {
   return listed !== undefined && !('none' in listed);
 }
 
-/** Lists at most about `maxNotes` notes of `part`, as they are on `day`, or now. */
+/** Lists at most `maxNotes` notes of `part`, as they are on `day`, or now. */
 export async function listPart(
   source: HistorySource,
   requests: Requests,
@@ -87,6 +87,11 @@ async function listOnce(
     listing.edges.push(...page.edges);
     listing.pages += 1;
     if (page.cut || vault.cut) add(listing.gaps, 'cut');
+    if (listing.notes.length > maxNotes) {
+      listing.notes.length = maxNotes;
+      add(listing.gaps, 'pages');
+      return listing;
+    }
     if (!page.more || page.cursor === undefined) {
       if (page.more) add(listing.gaps, 'failed');
       return listing;

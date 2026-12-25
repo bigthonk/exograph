@@ -12,6 +12,7 @@ import { knowledgeOf, readCorpus, type NoteRecord } from './knowledge';
 import {
   isListing,
   listPart,
+  listsAll,
   type HistorySource,
   type Listed,
   type Listing,
@@ -117,7 +118,9 @@ export class HistoryReader {
     signal: AbortSignal,
   ): Promise<GraphHistory> {
     const { from, to, time, maxFrames = DEFAULT_FRAMES, maxRequests = DEFAULT_REQUESTS } = request;
-    const requests = new Requests(maxRequests, signal);
+    const requests = new Requests(maxRequests, signal, (seconds) => {
+      this.restUntil = Math.max(this.restUntil, Date.now() + seconds * 1000);
+    });
     const rest = Math.ceil((this.restUntil - Date.now()) / 1000);
     if (rest > 0) requests.stop('busy', rest);
     const today = this.today();
@@ -147,7 +150,9 @@ export class HistoryReader {
       );
     } else {
       const ticks = loading.flatMap(({ now }) => (isListing(now) ? now.ticks : []));
-      let max = maxFrames;
+      // No more days than there are to show, or than could be asked for or were kept.
+      const kept = loading.reduce((n, l) => n + (l.kept?.days.size ?? 0), 0);
+      let max = Math.min(maxFrames, new Set(ticks).size + 2, requests.left + kept + 2);
       days = plan(ticks, max);
       // Fewer frames, each of them whole, rather than more with holes in them.
       while (max > 1 && costOf(loading, days, from) > requests.left) {
@@ -156,11 +161,11 @@ export class HistoryReader {
       }
       const asked = days;
       histories = await Promise.all(loading.map((l) => this.effective(l, asked, from, requests)));
+      // The days of change of a vault that closed on the way are not told either.
+      const told = new Set([from, to, ...histories.flatMap((h) => h.changes)]);
+      days = days.filter((day) => told.has(day));
     }
     signal.throwIfAborted();
-    if (requests.retryAfter !== undefined) {
-      this.restUntil = Math.max(this.restUntil, Date.now() + requests.retryAfter * 1000);
-    }
 
     const changes = daysWithin(
       histories.flatMap((h) => h.changes),
@@ -197,9 +202,9 @@ export class HistoryReader {
     if (!isListing(now)) return this.nothing(part, now.none, 'knowledge');
     const corpus = await readCorpus(this.source, requests, part, now, kept?.records ?? new Map());
     if (corpus.closed) return this.nothing(part, corpus.closed, 'knowledge');
-    for (const [path, record] of corpus.records) {
-      if (!record.linksGap) kept?.records.set(path, record);
-    }
+    for (const [path, record] of corpus.records) kept?.records.set(path, record);
+    // What was kept of a note that changed is of a version that is gone.
+    for (const path of corpus.unread.keys()) kept?.records.delete(path);
     return knowledgeOf(part, now, corpus, today);
   }
 
@@ -216,7 +221,9 @@ export class HistoryReader {
     await Promise.all(
       wanted.map(async (day) => {
         const had = kept?.days.get(day);
-        const listed = had ?? (await listPart(this.source, requests, part, day, now.notes.length));
+        // As far as the first listing went: past its end, a note would be new.
+        const most = listsAll(now) ? Infinity : now.notes.length;
+        const listed = had ?? (await listPart(this.source, requests, part, day, most));
         answers.set(day, listed);
         const complete =
           isListing(listed) && listed.gaps.every((gap) => gap === 'cut' || gap === 'pages');
@@ -302,7 +309,7 @@ function partsOf({ scope, from, to, maxFrames, maxRequests }: HistoryRequest): P
   if (!isDay(from) || !isDay(to)) throw new RangeError('from and to are days: YYYY-MM-DD');
   if (from > to) throw new RangeError('from is after to');
   for (const max of [maxFrames ?? 1, maxRequests ?? 1]) {
-    if (!Number.isInteger(max) || max < 1) {
+    if (!Number.isSafeInteger(max) || max < 1) {
       throw new RangeError('maxFrames and maxRequests are whole numbers from 1');
     }
   }

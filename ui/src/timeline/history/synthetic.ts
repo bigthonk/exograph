@@ -43,6 +43,10 @@ export interface SyntheticLine {
   /** The line it replaces: `<path>#<id>`, of the same vault. */
   supersedes?: string;
   links?: readonly SyntheticLink[];
+  /** `fact` when not given; a line that replaces another is `supersedes`. */
+  category?: string;
+  /** `stated` when not given. */
+  provenance?: 'stated' | 'inferred' | 'hunch';
 }
 
 export interface SyntheticNote {
@@ -62,6 +66,15 @@ export type SyntheticCall =
   | { route: 'links'; args: LinksArgs };
 
 const FIRST_LINE = 5;
+
+function countOf(lines: readonly SyntheticLine[]) {
+  const counts = { stated: 0, inferred: 0, hunch: 0 };
+  for (const { provenance = 'stated' } of lines) counts[provenance] += 1;
+  return counts;
+}
+
+const categoryOf = (line: SyntheticLine) =>
+  line.supersedes === undefined ? (line.category ?? 'fact') : 'supersedes';
 
 export class SyntheticServer implements HistorySource {
   readonly calls: SyntheticCall[] = [];
@@ -196,11 +209,9 @@ export class SyntheticServer implements HistorySource {
         valid_lines: lines.length,
         cites: false,
         anchored: false,
-        prov: { stated: lines.length, inferred: 0, hunch: 0, none: 0 },
+        prov: { ...countOf(lines), none: 0 },
         kinds: { human: lines.length, ai: 0 },
-        categories: [
-          ...new Set(lines.map((l) => (l.supersedes === undefined ? 'fact' : 'supersedes'))),
-        ].sort(),
+        categories: [...new Set(lines.map(categoryOf))].sort(),
         drifted: 0,
         superseded: note.lines.filter((l) => this.laterLines(vault, note.path, l.id).length > 0)
           .length,
@@ -279,8 +290,8 @@ export class SyntheticServer implements HistorySource {
     const by = this.laterLines(vault, note.path, line.id);
     return {
       loc: this.locOf(vault, note, line.id),
-      category: line.supersedes === undefined ? 'fact' : 'supersedes',
-      provenance: 'stated',
+      category: categoryOf(line),
+      provenance: line.provenance ?? 'stated',
       author: {
         id: '00000000',
         kind: 'human',
@@ -346,58 +357,3 @@ export class SyntheticServer implements HistorySource {
     };
   }
 }
-
-/**
- * The late correction of eval/time_axes, invented there: a refund limit set on 2 February,
- * changed from the 16th, and written down only on 10 March. Beside it a shipping note whose
- * first line is of February, and which disputes the limit on 1 April.
- */
-export const HARBOR = 'team/harbor';
-export const REFUNDS = 'decisions/harbor-refunds.md';
-export const SHIPPING = 'decisions/harbor-shipping.md';
-const SYNC = 'sources/meetings/harbor-sync-2026-02-02.md';
-const CALL = 'sources/meetings/harbor-call-2026-02-13.md';
-
-export const HARBOR_VAULTS: SyntheticVaults = {
-  [HARBOR]: [
-    {
-      path: REFUNDS,
-      title: 'Harbor refunds',
-      lines: [
-        {
-          id: 'limit-50',
-          written: '2026-02-02',
-          date: '2026-02-02',
-          links: [{ note: SYNC }],
-        },
-        {
-          id: 'limit-80',
-          written: '2026-03-10',
-          date: '2026-02-13',
-          effective: { from: '2026-02-16' },
-          supersedes: `${REFUNDS}#limit-50`,
-          links: [{ note: CALL }],
-        },
-      ],
-      relations: [{ name: 'relates_to', note: SHIPPING }, { repo: 'example.test/harbor/pay' }],
-    },
-    {
-      path: SHIPPING,
-      title: 'Harbor shipping',
-      lines: [
-        {
-          id: 'weekdays',
-          written: '2026-02-03',
-          date: '2026-02-02',
-          links: [{ note: SYNC }],
-        },
-        {
-          id: 'dispute',
-          written: '2026-04-01',
-          date: '2026-04-01',
-          links: [{ name: 'contradicts', note: REFUNDS }, { note: CALL }],
-        },
-      ],
-    },
-  ],
-};

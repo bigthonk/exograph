@@ -90,12 +90,17 @@ export function buildFrame(
 ): HistoryFrame {
   const nodes = parts.flatMap((p) => p.nodes).sort(byId);
   const shown = new Set(nodes.map((n) => n.id));
+  // Another vault may have named a note of one that closed since: that goes with it.
+  const closed = new Set(
+    parts.flatMap(({ coverage: { vault, gaps } }) => (gaps.includes('access') ? [vault] : [])),
+  );
   const edges = new Map<string, HistoryEdge>();
   const undated = new Map<string, HistoryEdge>();
   for (const { edge, dated, since } of parts.flatMap((p) => p.links)) {
     const { note } = edge.to;
     const vault = edge.to.vault ?? edge.from.vault;
     const far = farEnd(edge);
+    if (note !== undefined && closed.has(vault)) continue;
     if (!shown.has(noteKey(edge.from.vault, edge.from.note))) continue;
     // A line about another line of its own note is no link between notes.
     if (far === noteKey(edge.from.vault, edge.from.note)) continue;

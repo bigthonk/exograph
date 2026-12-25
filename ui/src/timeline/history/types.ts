@@ -100,6 +100,11 @@ export interface HistoryNode extends Pick<
    */
   unclear: number;
   /**
+   * Knowledge frames: the ids of the lines that apply on the day, in note order, to find
+   * them in a `read` of the note. Null in effective frames: a listing does not name them.
+   */
+  applyingIds: readonly string[] | null;
+  /**
    * Knowledge frames: the days its lines were stamped, oldest first. Null in effective
    * frames: a listing dates the scope (`HistoryFrame.sourceDates`), not each note.
    */

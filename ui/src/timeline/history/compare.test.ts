@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { noteKey } from '../../atlas/layout';
 import { compareFrames } from './compare';
 import { describeHistory } from './example';
-import { linksOf, on, readerFor, YEAR } from './testing';
-import { HARBOR, HARBOR_VAULTS, REFUNDS, SyntheticServer, type SyntheticVaults } from './synthetic';
+import { HARBOR, HARBOR_VAULTS, REFUNDS, linksOf, on, readerFor, YEAR } from './testing';
+import { SyntheticServer, type SyntheticVaults } from './synthetic';
 import type { HistoryRequest } from './types';
 
 const ENG: HistoryRequest = { scope: { vaults: ['eng'] }, ...YEAR, time: 'effective' };
