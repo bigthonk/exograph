@@ -670,6 +670,23 @@ describe('a memory with a repository and nothing else', () => {
     expect(panel()).toBeNull();
   }, 10_000);
 
+  it('tells of a map that never came in the middle, and is beside it once it is there', async () => {
+    const user = userEvent.setup();
+    const memory = new LocalMemory();
+    memory.failure = new ApiError(500, 'internal', 'Broken');
+    const { client } = open('/', memory.graph, WITH_CODE);
+    await screen.findByRole('heading', { name: 'The map could not be read' });
+    await waitFor(() =>
+      expect(client.calls).toContainEqual({ tool: 'status', args: { verbosity: 'detailed' } }),
+    );
+    await pause(50);
+    expect(beside()).toBe(false);
+    memory.failure = null;
+    await user.click(within(panel() as HTMLElement).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: STEPS })).toBeVisible();
+    expect(beside()).toBe(true);
+  });
+
   it('asks someone who can only read for no note', async () => {
     const reader = { ...SESSION, vaults: { ...SESSION.vaults, write: [] } };
     open('/', () => Promise.resolve(EMPTY), WITH_CODE, reader);

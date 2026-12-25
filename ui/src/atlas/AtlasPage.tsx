@@ -1349,8 +1349,8 @@ function LiveAtlas({
     (asOf === null ? !begun : !noteless);
   const onboarding =
     failure !== null || (overview !== null && unread === null && !asking && !notNew);
-  // With code to explore, the map keeps a place of its own beside the panel.
-  const besideMap = onboarding && !onMap && (isNew || noteless) && hasCode;
+  // With code to explore, the map keeps a place of its own beside the panel, once there is one.
+  const besideMap = onboarding && overview !== null && !onMap && (isNew || noteless) && hasCode;
   const onFirstMemory = ({ vault, note }: FirstMemory) => {
     setWelcomed(false);
     if (note === undefined) return;
