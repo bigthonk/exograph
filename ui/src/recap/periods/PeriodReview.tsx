@@ -11,7 +11,7 @@ function Support({ lines, label, draft }: { lines: Citation[]; label: string; dr
   );
   return (
     <>
-      {!tags.has('stated') && (
+      {(tags.size > 1 || !tags.has('stated')) && (
         <p className="text-sm text-fg-muted">Evidence · {[...tags].join(', ')}</p>
       )}
       {draft && (

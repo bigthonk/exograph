@@ -58,7 +58,7 @@ Keep the original effective date in the evidence if relevant.
   Name the unit and projects in `measure`, such as “handoffs at Harbor”.
   The private `scope` key is used for matching and never displayed.
   Supply at most one value per measure and origin per period. The first two
-  unambiguous measures with matching dates and zone are shown. A comparison
+  unambiguous, readable measures with matching dates and zone are shown. A comparison
   additionally requires complete, equal-length adjacent periods with the
   same measure, scope, zone and origin. A leap year beside an ordinary year
   has no comparison. Mark gaps with `complete: false`.

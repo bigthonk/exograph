@@ -176,7 +176,7 @@ it('keeps presentation private and removes all source material and controls', ()
 });
 
 it('marks tentative evidence even in presentation', () => {
-  render(
+  const { rerender } = render(
     <PeriodReview
       {...week}
       mode="presentation"
@@ -184,6 +184,18 @@ it('marks tentative evidence even in presentation', () => {
     />,
   );
   expect(screen.getByText(/Evidence · hunch/)).toBeVisible();
+  expect(screen.queryByText('A possibility')).toBeNull();
+  rerender(
+    <PeriodReview
+      {...week}
+      mode="presentation"
+      evidence={[{ ...decision, sources: [call, ledger] }]}
+      readSource={(loc) =>
+        loc === call ? week.readSource(loc) : { excerpt: 'A possibility', provenance: 'hunch' }
+      }
+    />,
+  );
+  expect(screen.getByText('Evidence · stated, hunch')).toBeVisible();
   expect(screen.queryByText('A possibility')).toBeNull();
 });
 
@@ -196,13 +208,16 @@ it('keeps a disclosure local to the claim the reader opened', async () => {
   rerender(
     <PeriodReview
       {...week}
-      evidence={[{ ...decision, sources: [ledger], summary: 'A different decision.' }]}
+      evidence={[{ ...decision, sources: [ledger] }]}
       metrics={metrics}
       readSource={(loc) => (loc === call ? undefined : week.readSource(loc))}
     />,
   );
   expect(screen.queryByRole('button', { expanded: true })).toBeNull();
   expect(screen.getAllByRole('button', { expanded: false })).toHaveLength(2);
+  await user.click(screen.getByRole('button', { name: /for A decision/ }));
+  rerender(<PeriodReview {...week} kind="year" evidence={[{ ...decision, sources: [ledger] }]} />);
+  expect(screen.getByRole('button', { expanded: false })).toHaveAccessibleName(/for A decision/);
 });
 
 describe('optional context', () => {
