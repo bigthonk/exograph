@@ -5,7 +5,7 @@ import { StrictMode, type ComponentProps } from 'react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { Session } from '../../api/generated';
 import { publishLiveEvent } from '../../live/bus';
@@ -65,6 +65,7 @@ function readAfter(change: () => void) {
       stop();
       resolve();
     });
+    onTestFinished(stop); // Even if no reading comes.
     act(change);
   });
 }
@@ -335,7 +336,7 @@ describe('the first write', () => {
     vi.spyOn(memory, 'graph').mockImplementation(
       Object.assign(new LocalMemory(), { indexed: 0 }).graph,
     );
-    act(() => {
+    await readAfter(() => {
       publishMemoryChange('look');
     });
     await waitFor(() => {
@@ -411,7 +412,7 @@ describe('the first write', () => {
     const onFirstMemory = vi.fn();
     const { memory } = open({ onFirstMemory });
     await title(EMPTY_TITLE);
-    act(() => {
+    await readAfter(() => {
       memory.save();
     });
     await waitFor(() => {
