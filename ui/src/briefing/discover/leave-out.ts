@@ -5,7 +5,6 @@
 import { parseLine } from '../../provenance';
 import type { Loaded } from '../load';
 import { isExcluded, type LineAt } from '../rediscovery/candidates';
-import type { LineRef } from '../memory';
 import { excludesPath, excludesText, type Rules } from '../rediscovery/exclusions';
 import { topicsOf, wordsOf } from '../themes/words';
 
@@ -135,8 +134,8 @@ export function forMemory(loaded: Loaded, leftOut: LeftOut): Loaded {
   };
 }
 
-/** The reading without some lines, such as those found to be disputed since it was made. */
-export function withoutLines(loaded: Loaded, refs: readonly LineRef[]): Loaded {
-  if (refs.length === 0) return loaded;
-  return keepLines(loaded, ({ note, id }) => !refs.some((r) => r.note === note && r.line === id));
+/** The reading without the lines found to be disputed since it was made, by id: copies too. */
+export function withoutLines(loaded: Loaded, ids: readonly string[]): Loaded {
+  if (ids.length === 0) return loaded;
+  return keepLines(loaded, ({ id }) => !ids.includes(id));
 }

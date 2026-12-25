@@ -63,9 +63,12 @@ export function useAccess(
   // By person and vault: what is said of one takes nothing back that was said of another.
   const about = JSON.stringify([viewer, vault]);
   const [doubts, setDoubts] = useState<Doubts>(new Map());
-  const [confirmed, setConfirmed] = useState<Loaded>();
+  // For whom a reading was confirmed: another person has to be asked about, reading or not.
+  const [confirmed, setConfirmed] = useState<{ about: string; loaded: Loaded | undefined }>();
   const gates = useRef(new Map<string, Gate>());
   const asking = useRef<AbortController>(null);
+  // The one check that may be under way: of the person, vault and reading on the screen.
+  const now = useRef<{ about: string; ask: () => void }>(null);
 
   const mark = useCallback(
     (as: 'doubted' | 'refused' | undefined) => {
@@ -96,7 +99,7 @@ export function useAccess(
       gates.current.delete(about);
       mark(open ? undefined : 'refused');
       if (!open) return;
-      setConfirmed(loaded);
+      setConfirmed({ about, loaded });
       gate?.open();
     };
     api.session({ signal }).then(
@@ -109,9 +112,13 @@ export function useAccess(
     );
   }, [api, viewer, vault, about, loaded, mark]);
 
+  useLayoutEffect(() => {
+    now.current = { about, ask };
+  }, [about, ask]);
+
   // A reading that was refused in part is not seen at all until the access is confirmed for
   // it. No part of the panel goes on either: the gate is there before any of them asks.
-  const unsure = wasRefused(loaded) && confirmed !== loaded;
+  const unsure = wasRefused(loaded) && !(confirmed?.about === about && confirmed.loaded === loaded);
   useLayoutEffect(() => {
     if (unsure) shut();
   }, [unsure, shut]);
@@ -125,8 +132,10 @@ export function useAccess(
   const onRefused = useCallback(() => {
     shut();
     mark('doubted');
-    ask();
-  }, [ask, shut, mark]);
+    // One that comes late, from a project that is no longer shown, leaves the check of the
+    // present one alone. Its own is made when that project is shown again.
+    if (now.current?.about === about) now.current.ask();
+  }, [about, shut, mark]);
   const settled = useCallback(async () => {
     for (let gate = gates.current.get(about); gate; gate = gates.current.get(about)) {
       await gate.passed;

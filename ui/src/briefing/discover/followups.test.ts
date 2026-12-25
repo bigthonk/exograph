@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import type { ObsLine } from '../../api/generated';
 import { buildFollowups } from '../followups';
 import type { Loaded } from '../load';
 import type { LineRef } from '../memory';
@@ -107,6 +108,58 @@ describe('questions a later line speaks to', () => {
     expect(byQuestion(twice).get(LINE.howManyLamps)?.status).toBe('conflict');
   });
 
+  /** The project with a copy of a note, each line changed by `change`. */
+  const withCopy = (
+    from: string,
+    path: string,
+    change: (line: ObsLine) => ObsLine = (line) => line,
+  ): Loaded => {
+    const note = project.notes.find((one) => one.path === from);
+    if (!note) throw new Error('no note');
+    const lines = note.lines.map((line) => change({ ...line, loc: { ...line.loc, note: path } }));
+    const copy = { ...note, path, title: `${note.title} (copy)`, lines };
+    return { ...project, notes: [...project.notes, copy] };
+  };
+  const ended = (id: string) => (line: ObsLine) =>
+    line.loc.line_id === id
+      ? { ...line, valid: { from: line.written ?? '', to: '2026-12-01' } }
+      : line;
+
+  it.each(['archive', 'zone'])(
+    'keeps an open dispute beside a copy in %s that is over',
+    (folder) => {
+      const copied = withCopy(RAMP_LAMPS, `${folder}/lamps.md`, ended(LINE.tooDark));
+      const item = byQuestion(copied).get(LINE.howManyLamps);
+      expect(item?.status).toBe('conflict');
+      expect(item?.evidence.map(({ line, role }) => [line, role])).toEqual([
+        [LINE.fourLamps, 'candidate'],
+        [LINE.tooDark, 'candidate'],
+      ]);
+    },
+  );
+
+  it.each(['archive', 'zone'])('keeps an answer beside a copy in %s that is over', (folder) => {
+    const copied = withCopy(FOG_CALLS, `${folder}/calls.md`, ended(LINE.skipper));
+    expect(byQuestion(copied).get(LINE.whoCancels)).toMatchObject({
+      status: 'candidate',
+      evidence: [{ note: FOG_CALLS, role: 'candidate' }],
+    });
+  });
+
+  it.each([
+    [LINE.whoCancels, FOG_CALLS],
+    [LINE.howManyLamps, RAMP_LAMPS],
+  ])('stays dismissed when a copy of what speaks to %s is added', (question, from) => {
+    const item = byQuestion().get(question);
+    if (!item) throw new Error('nothing to dismiss');
+    for (const folder of ['archive', 'zone']) {
+      const copied = withCopy(from, `${folder}/copy.md`);
+      expect(byQuestion(copied).has(question)).toBe(true);
+      const left = items(copied, TODAY, leftOut(), [followupRef(item)]);
+      expect(left.map(({ original }) => original.line)).not.toContain(question);
+    }
+  });
+
   it('does not guess between two notes of one title', () => {
     const fog = project.notes.find(({ path }) => path === FOG);
     if (!fog) throw new Error('no note');
@@ -114,7 +167,12 @@ describe('questions a later line speaks to', () => {
     const lines = fog.lines.map((line) => ({ ...line, loc: { ...line.loc, note: path } }));
     const two = { ...project, notes: [...project.notes, { ...fog, path, lines }] };
     expect(items(two)).toEqual([]);
-    // Also when the other one is only on the vault's list.
+    // Also when the other one is only listed, and was not read.
+    const [first] = project.listed;
+    if (!first) throw new Error('no listing');
+    const listed = [...project.listed, { ...first, path, title: fog.title }];
+    expect(items({ ...project, listed })).toEqual([]);
+    // Or only on the vault's list.
     const places = new Map([[path, fog.title]]);
     expect(byQuestion(project, TODAY, { ...leftOut(), places }).size).toBe(0);
   });

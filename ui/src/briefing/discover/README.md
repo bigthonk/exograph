@@ -78,7 +78,8 @@ holds:
 - just before it is shown, the lines and all links of the three notes are read again. The
   lines are still there and still meet the rules, no contradiction points at them, the route
   is still there, and no direct link has come. A line found to be disputed is not offered as
-  the daily memory either.
+  the daily memory either, nor is a copy of it, and also when the rest of a list of links
+  could not be had.
 
 If a call fails or is refused, there is no connection. The panel looks again when the page
 comes back to the front, when the project is read again and when it cannot be. Until that
@@ -88,12 +89,13 @@ answer is there, what was on the screen stays, unless a choice or the access rul
 
 **Follow-ups** pairs an open question with a later line only when that line replaces the
 question or names it by its id (`[[Fog#^f9931cc35f96]]`). Neither proves an answer, so it is
-called a possible one. A line that copies of a note repeat counts once. If an open
+called a possible one. A line that copies of a note repeat counts once, by a copy that still
+holds if there is one. If an open
 contradiction disputes that line, both are shown as a conflict. A dispute that is over is
 history and hides nothing. Review opens the question in the Inspector. Resume opens the form
 for a line that replaces it, and the person writes and saves that line. In a view of an
 earlier day it opens the Inspector. A dismissed question comes back when another line speaks
-to it, and not when one is gone.
+to it, and not when one is gone or a note with the same line is added.
 
 **Themes and gaps** is the part of `../themes`. It can list the same question for another
 reason: how many separate sources speak to it.
@@ -113,11 +115,16 @@ replaced or disputed since is not offered.
 
 ## What it cannot tell
 
+- In a view of an earlier day, a link from a line without a known day counts as a link of that
+  day. It can make a shared source look too popular and so hide a good connection. It never
+  adds one, and shows nothing from after that day.
 - It chooses from what the briefing read. A contradiction in a note that was not read is not
   seen.
 - A contradiction written since the reading is seen in the links the search for a connection
   goes through. On a day without a recent line there is no such search, and the daily memory
   knows only the disputes the briefing read.
+- Two notes of one title are told apart by the project's list of notes and the vault's. While
+  the vault's is not there, one outside the project is not known.
 - The words of a line that is shown can link to a note that was left out, and name it. What a
   line cites is held against the exclusions, not what it mentions, as in the daily memory.
 - Links are followed within one vault. In one of more than 2000 notes, or with too many links

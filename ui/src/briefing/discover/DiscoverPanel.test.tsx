@@ -34,6 +34,7 @@ import {
   LINE,
   NIGHT_SHIFT,
   PROJECT,
+  RAMP_LAMPS,
   SAILINGS,
   SURVEY,
   TERN,
@@ -128,6 +129,15 @@ async function comeBack() {
   });
   await settle();
 }
+/** The links of the note with the older line, as the last look asks for them. */
+const eastQuay = {
+  vault: VAULT,
+  note: EAST_QUAY,
+  kind: ['relation'],
+  direction: 'both',
+  limit: 100,
+  verbosity: 'concise',
+};
 const change = (how: (state: RediscoveryState) => RediscoveryState) => {
   act(() => {
     updateRediscovery(ALICE, how);
@@ -418,6 +428,123 @@ describe('what a person does with it', () => {
     await comeBack();
     expect(card()).toBeNull();
     expect(screen.queryByText(WORDS.lowWater)).toBeNull();
+  });
+
+  /** With a contradiction in `from`, written since the reading, that points at the older line in `to`. */
+  const against = (links: LinksResult, from: string, to: string) => {
+    const [edge] = links.edges ?? [];
+    if (!edge || !('note' in edge.from)) throw new Error('no link');
+    links.edges?.push({
+      ...edge,
+      name: 'contradicts',
+      from: { ...edge.from, note: from, line_id: 'cccccccccccc' },
+      to: { ...edge.from, note: to, line_id: LINE.lowWater },
+    });
+    return links;
+  };
+  /**
+   * Whether these are the links the last look asks for. The daily memory asks for those that
+   * lead out of its line, and learns of no contradiction in another note.
+   */
+  const isLastLook = ({ route, args }: Parameters<Override>[0]) =>
+    route === 'links' && args['note'] === EAST_QUAY && args['direction'] === 'both';
+  /** Gives the day its line, so that the memory has it to show when there is no connection. */
+  const storeLowWater = () => {
+    updateRediscovery(ALICE, (s) =>
+      rememberShown(s, PROJECT, TODAY, { note: EAST_QUAY, line: LINE.lowWater }),
+    );
+  };
+
+  it('offers no line, also not as a memory, when a copy of it is disputed', async () => {
+    storeLowWater();
+    let disputed = false;
+    show({}, ({ route, args }) =>
+      disputed && route === 'links' && args['note'] === SAILINGS
+        ? against(captured<LinksResult>('links', args), SAILINGS, 'archive/east-quay.md')
+        : undefined,
+    );
+    await found();
+    disputed = true;
+    await comeBack();
+    expect(card()).toBeNull();
+    expect(screen.queryByText(WORDS.lowWater)).toBeNull();
+  });
+
+  it.each<[string, (links: LinksResult, args: Record<string, unknown>) => unknown]>([
+    [
+      'whose second page fails',
+      (links, { cursor }) =>
+        cursor === undefined
+          ? { ...links, more: true, cursor: 'next' }
+          : new ApiError(500, 'internal', 'broken'),
+    ],
+    [
+      'whose second page is cut',
+      (links, { cursor }) =>
+        cursor === undefined
+          ? { ...links, more: true, cursor: 'next' }
+          : { ...links, edges: [], cut: true },
+    ],
+    ['that is cut', (links) => ({ ...links, cut: true })],
+  ])('keeps a dispute from a list of links %s', async (_, broken) => {
+    storeLowWater();
+    let disputed = false;
+    show({}, (call) => {
+      if (!isLastLook(call)) return undefined;
+      const links = captured<LinksResult>('links', eastQuay);
+      return broken(disputed ? against(links, RAMP_LAMPS, EAST_QUAY) : links, call.args);
+    });
+    await settle();
+    // Without a dispute there is no connection either, and the day's line is the memory.
+    expect(card()).toBeNull();
+    expect(memory()).toBeVisible();
+    expect(screen.getByText(WORDS.lowWater)).toBeVisible();
+    disputed = true;
+    await comeBack();
+    expect(card()).toBeNull();
+    expect(screen.queryByText(WORDS.lowWater)).toBeNull();
+  });
+
+  it('waits for what the links say of a dispute when another call has failed', async () => {
+    storeLowWater();
+    let answer: () => void = () => undefined;
+    show({}, (call) => {
+      if (isLastLook(call)) {
+        return new Promise((resolve) => {
+          answer = () => {
+            resolve(against(captured('links', eastQuay), RAMP_LAMPS, EAST_QUAY));
+          };
+        });
+      }
+      return call.route === 'read' && call.args['note'] === SAILINGS
+        ? new ApiError(500, 'internal', 'broken')
+        : undefined;
+    });
+    await settle();
+    expect(screen.queryByText(WORDS.lowWater)).toBeNull();
+    answer();
+    await settle();
+    expect(screen.queryByText(WORDS.lowWater)).toBeNull();
+  });
+
+  it.each<[string, () => unknown]>([
+    ['is on its way', () => new Promise(() => undefined)],
+    ['cannot be had', () => new ApiError(500, 'internal', 'broken')],
+  ])('pairs nothing by the title of two notes while the vault’s list %s', async (_, list) => {
+    const user = userEvent.setup();
+    const { again } = show({}, ({ route, args }) =>
+      route === 'graph' && args['as_of'] ? list() : undefined,
+    );
+    await user.click(button('Follow-ups, themes and gaps'));
+    await user.click(button('Revisit unfinished work'));
+    expect(followup('Who may cancel a sailing in fog?')).toBeDefined();
+    const [first] = project.listed;
+    if (!first) throw new Error('no listing');
+    const other = { ...first, path: 'archive/fog.md', title: 'Fog' };
+    again({ loaded: { ...project, listed: [...project.listed, other] } });
+    await settle();
+    expect(followup('Who may cancel a sailing in fog?')).toBeUndefined();
+    expect(followup('How many lamps does the ramp need?')).toBeUndefined();
   });
 
   it('has no memory of a line with a citation that nobody can place', async () => {
@@ -773,6 +900,78 @@ describe('when access or the project changes', () => {
       expect(seen()).toBe(open);
     },
   );
+
+  it('asks anew for another person, also about a reading that was confirmed before', async () => {
+    const gaps = [{ kind: 'note' as const, note: FOG, title: 'Fog', error: refused() }];
+    const loaded = { ...project, gaps };
+    let session: unknown = TERN.session;
+    const { again } = show({ loaded }, ({ route }) => (route === 'session' ? session : undefined));
+    await settle();
+    expect(seen()).toBe(true);
+    let answer: (value: unknown) => void = () => undefined;
+    session = new Promise((resolve) => (answer = resolve));
+    // The caller has not heard yet: the same reading, and the vaults of the person before.
+    again({ viewer: 'person:bob' });
+    expect(seen()).toBe(false);
+    await settle();
+    expect(seen()).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Follow-ups, themes and gaps' })).toBeNull();
+    answer(sessionOf('person:bob'));
+    await settle();
+    expect(seen()).toBe(true);
+  });
+
+  it.each([
+    ['ends the access', [VAULT], false],
+    ['confirms the access', ['org', VAULT], true],
+  ])('hears that the session %s, whatever is refused late elsewhere', async (_, read, open) => {
+    const org = { ...project, scope: { vault: 'org', folder: null }, notes: [] };
+    let late: (value: unknown) => void = () => undefined;
+    let answer: (value: unknown) => void = () => undefined;
+    let away = false;
+    let sessions = 0;
+    const { again } = show({ readable: ['org', VAULT] }, ({ route, args }) => {
+      if (route === 'session') {
+        if (!away) return undefined;
+        sessions += 1;
+        return new Promise((resolve) => (answer = resolve));
+      }
+      if (route !== 'graph') return undefined;
+      return new Promise((resolve) => {
+        if (args['vault'] === VAULT) late = resolve;
+      });
+    });
+    await settle();
+    away = true;
+    again({ loaded: org });
+    await settle();
+    late(refused());
+    await settle();
+    // Nothing about the other project is asked while this one is on the screen.
+    expect(sessions).toBe(1);
+    answer({ ...TERN.session, vaults: { read, write: [] } });
+    await settle();
+    expect(panel()?.childElementCount !== 0).toBe(open);
+    // What was refused is still in doubt when its project is shown again.
+    again({ loaded: project });
+    expect(seen()).toBe(false);
+  });
+
+  it('confirms the reading on the screen when a call about the one before is refused', async () => {
+    let late: (value: unknown) => void = () => undefined;
+    let first = true;
+    const { again } = show({}, ({ route, args }) => {
+      if (route !== 'graph' || !args['as_of'] || !first) return undefined;
+      return new Promise((resolve) => (late = resolve));
+    });
+    await settle();
+    first = false;
+    const gaps = [{ kind: 'note' as const, note: FOG, title: 'Fog', error: refused() }];
+    again({ loaded: { ...project, gaps } });
+    late(refused());
+    await settle();
+    expect(seen()).toBe(true);
+  });
 
   it('spends no line of a day while nothing of the panel can be seen', async () => {
     let closed = true;

@@ -40,11 +40,11 @@ export interface ConnectionInput {
 export type ConnectionAnswer = (
   { status: 'looking' } | { status: 'none' } | { status: 'found'; connection: Connection }
 ) & {
-  /** Lines found to be disputed since the project was read. */
-  disputed: readonly LineRef[];
+  /** The ids of lines found to be disputed since the project was read. */
+  disputed: readonly string[];
 };
 
-const NONE: readonly LineRef[] = [];
+const NONE: readonly string[] = [];
 
 /** Whether the person's choices, and what was offered lately, let a line be offered. */
 function offerable(
@@ -111,11 +111,11 @@ export function useConnection(input: ConnectionInput): ConnectionAnswer {
       if (signal.aborted || document.visibilityState === 'hidden') return;
       setAnswer({ round, of: [loaded, error, turn], connection });
       if (connection) {
-        setDisputed((before) => before.filter((ref) => !sameRef(ref, connection.older)));
+        setDisputed((before) => before.filter((id) => id !== connection.older.line));
       }
     };
-    const onDisputed = (ref: LineRef) => {
-      setDisputed((before) => (before.some((r) => sameRef(r, ref)) ? before : [...before, ref]));
+    const onDisputed = (line: string) => {
+      setDisputed((before) => (before.includes(line) ? before : [...before, line]));
     };
     findConnection(api, loaded, {
       day,

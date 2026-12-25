@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Graph, LinksResult, NoteLoc, ObsLine, ReadResult } from '../../api/generated';
 import { planRoute } from '../../atlas/discovery';
 import type { Loaded } from '../load';
-import type { LineRef } from '../memory';
 import { rulesOf, type Exclusions } from '../rediscovery/exclusions';
 import { findConnection, type Ask } from './connection';
 import {
@@ -326,6 +325,15 @@ describe('the look before it is shown', () => {
       }
     });
     expect((await found(elsewhere))?.older.note).toBe(NIGHT_SHIFT);
+    // Nor is a line here disputed by what is said of its copy there.
+    const there = linksWith(SAILINGS, 'both', (edges) => {
+      const [edge] = edges;
+      if (!edge || !('note' in edge.from)) throw new Error('no link');
+      const from = { ...edge.from, line_id: 'cccccccccccc' };
+      const to = { ...edge.from, vault: 'org', note: EAST_QUAY, line_id: LINE.lowWater };
+      edges.push({ ...edge, name: 'contradicts', from, to });
+    });
+    expect((await found(there))?.older.note).toBe(EAST_QUAY);
   });
 
   it('sees a direct link, and a route that is gone, since the first look', async () => {
@@ -420,11 +428,11 @@ describe('the look before it is shown', () => {
       }
       return links;
     });
-    const disputed: LineRef[] = [];
-    const onDisputed = (ref: LineRef) => disputed.push(ref);
+    const disputed: string[] = [];
+    const onDisputed = (line: string) => disputed.push(line);
     const connection = await findConnection(client, project, ask({ onDisputed }));
     expect(connection?.older.note).toBe(NIGHT_SHIFT);
-    expect(disputed).toContainEqual({ note: EAST_QUAY, line: LINE.lowWater });
+    expect(disputed).toContain(LINE.lowWater);
   });
 
   it('needs the vault’s whole list', async () => {

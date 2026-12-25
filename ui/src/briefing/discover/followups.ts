@@ -3,23 +3,33 @@
 // it by its id. Likeness of words, age and silence pair nothing.
 
 import { parseLine, textParts } from '../../provenance';
-import { buildFollowups, type Followup, type Reference, type Unfinished } from '../followups';
+import {
+  buildFollowups,
+  type Evidence,
+  type Followup,
+  type Reference,
+  type Unfinished,
+} from '../followups';
 import type { Loaded } from '../load';
 import type { LineRef } from '../memory';
 import { linesOf, type LineAt } from '../rediscovery/candidates';
 import { isLater } from './connection';
 import { isLeftOut, type LeftOut } from './leave-out';
 
-/** One line of several with the same words, which a copy of a note has: the first written. */
-function withoutCopies(lines: readonly LineAt[]): LineAt[] {
-  const written = ({ record }: LineAt) => record.written ?? '~';
-  const sorted = [...lines].sort(
-    (a, b) =>
-      (written(a) < written(b) ? -1 : written(a) > written(b) ? 1 : 0) ||
-      (a.note < b.note ? -1 : a.note > b.note ? 1 : 0),
-  );
+const RANK = { resolution: 0, candidate: 0, unchecked: 1, withdrawn: 2 };
+
+/**
+ * One line of several with the same words, which a copy of a note has. A copy can be over
+ * while another holds, so the ones that hold go first, and then the first written.
+ */
+function withoutCopies(evidence: readonly Evidence[]): Evidence[] {
+  const byDay = (a: Evidence, b: Evidence) =>
+    a.written.localeCompare(b.written) || (a.note < b.note ? -1 : a.note > b.note ? 1 : 0);
   const seen = new Set<string>();
-  return sorted.filter(({ id }) => seen.size !== seen.add(id).size);
+  return [...evidence]
+    .sort((a, b) => RANK[a.role] - RANK[b.role] || byDay(a, b))
+    .filter(({ line }) => seen.size !== seen.add(line).size)
+    .sort(byDay);
 }
 
 /** Lines that ask, dispute, want or agree: none of them answers a question. */
@@ -29,10 +39,11 @@ const NO_ANSWER = new Set(['question', 'contradiction', 'goal', 'endorsed']);
 const mayName = (target: string, { note, title }: LineAt) =>
   target === title || target === note || `${target}.md` === note;
 
-/** The titles that more than one note or source has, as far as is known. */
+/** The titles that more than one note or source has, as far as is known: also unread ones. */
 function sharedTitles(loaded: Loaded, { places }: LeftOut): Set<string> {
   const titles = new Map([
     ...(places ?? []),
+    ...loaded.listed.map(({ path, title }) => [path, title] as const),
     ...loaded.notes.map(({ path, title }) => [path, title] as const),
   ]);
   const seen = new Set<string>();
@@ -62,15 +73,15 @@ const replaces = (
 const disputes = ({ record }: LineAt, { id }: LineAt): boolean =>
   record.pointers.some((p) => p.type === 'contradicts' && p.line_id === id);
 
-const tokenOf = ({ note, line }: { note: string; line: string }) =>
-  `${encodeURIComponent(note)}#${line}`;
-
 /**
  * What a dismissed follow-up is remembered by: the question with the lines that spoke to it
- * then. References only, no words.
+ * then, by their ids: a copy in another note says nothing new. No words are kept.
  */
 export function followupRef({ original, evidence }: Followup): LineRef {
-  return { note: original.note, line: [original.line, ...evidence.map(tokenOf).sort()].join(' ') };
+  return {
+    note: original.note,
+    line: [original.line, ...evidence.map(({ line }) => line).sort()].join(' '),
+  };
 }
 
 /** Whether a dismissal covers a follow-up: no line speaks to the question that did not then. */
@@ -81,7 +92,7 @@ export function isDismissed({ original, evidence }: Followup, dismissed: readonl
       note === original.note &&
       question === original.line &&
       then.length > 0 &&
-      evidence.every((one) => then.includes(tokenOf(one)))
+      evidence.every((one) => then.includes(one.line))
     );
   });
 }
@@ -107,13 +118,12 @@ export function followupsOf(
 
   const work = shown.flatMap((question): Unfinished[] => {
     if (question.record.category !== 'question') return [];
-    const speaking = shown.filter(
+    const answers = shown.filter(
       (at) =>
         !NO_ANSWER.has(at.record.category) &&
         (replaces(at, question, surely) ||
           named(at.raw).some(({ target, id }) => id === question.id && surely(target, question))),
     );
-    const answers = withoutCopies(speaking);
     // Whether two answers exclude each other is not known from them: one position. That a
     // line resolves the question is not either: a replacement can be a withdrawal.
     return answers.length === 0
@@ -138,23 +148,30 @@ export function followupsOf(
       current.some((e) => e.note === at.note && e.line === at.id),
     );
     const against = contradictions.filter((at) => answered.some((answer) => disputes(at, answer)));
-    const withDisputes = (some: readonly LineAt[]): Unfinished => ({
+    const answers = withoutCopies(item.evidence);
+    const withDisputes = (some: readonly Reference[]): Unfinished => ({
       original,
       kind,
       answers: [
-        ...item.evidence.map((ref) => ({ ref, position: 'answer' })),
-        ...some.map((at) => ({ ref: refOf(at), position: 'disputed' })),
+        ...answers.map((ref) => ({ ref, position: 'answer' })),
+        ...some.map((ref) => ({ ref, position: 'disputed' })),
       ],
     });
     const build = (one: Unfinished) =>
       buildFollowups({ project: loaded, asOf: day, work: [one] })[0];
     // A dispute that is over by the day is history. One that holds and may not be shown
     // would leave the answer standing as if nobody disputed it.
-    const all = build(withDisputes(against))?.evidence ?? [];
+    const all = build(withDisputes(against.map(refOf)))?.evidence ?? [];
     const isWithdrawn = (at: LineAt) =>
       all.some((e) => e.note === at.note && e.line === at.id && e.role === 'withdrawn');
     if (against.some((at) => isLeftOut(at, leftOut) && !isWithdrawn(at))) return [];
-    const unfinished = withDisputes(withoutCopies(against.filter((at) => !isLeftOut(at, leftOut))));
+    // How each copy stands was judged above, so only now can one stand for the others.
+    const visible = against.filter((at) => !isLeftOut(at, leftOut));
+    const unfinished = withDisputes(
+      withoutCopies(
+        all.filter((e) => visible.some((at) => at.note === e.note && at.id === e.line)),
+      ),
+    );
     const settled = build(unfinished);
     return settled && !isDismissed(settled, dismissed) ? [unfinished] : [];
   });
