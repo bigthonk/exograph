@@ -65,14 +65,20 @@ private media. Compare the synthetic counts with the [fixture](../../../eval/lau
 
 ```sh
 ATLAS_CAPTURE=1 node --test site/atlas/*.test.mjs
-set +e
-python3 scripts/launch-privacy/preflight.py check site/atlas/tests/manifest.json target/atlas
-echo "Atlas exit $?"
-python3 scripts/launch-privacy/preflight.py check "$here/social.json" "$REHEARSAL/site/social"
-echo "Card exit $?"
-set -e
+atlas=0
+card=0
+python3 scripts/launch-privacy/preflight.py check site/atlas/tests/manifest.json target/atlas || atlas=$?
+python3 scripts/launch-privacy/preflight.py check "$here/social.json" "$REHEARSAL/site/social" || card=$?
+echo "Atlas exit $atlas"
+echo "Card exit $card"
+case "$atlas,$card" in
+  0,0) exit 0 ;;
+  3,0|0,3|3,3) exit 3 ;;
+  *) exit 1 ;;
+esac
 ```
 
-Run both preflights independently. Each returned 3 here, pending human review.
-Only 0 clears a folder. See the [review instructions](../../../scripts/launch-privacy/README.md).
+Both preflights ran and the script ended with 3 here, pending human review.
+Any preflight error makes the last block exit 1. Only 0 clears a folder.
+See the [review instructions](../../../scripts/launch-privacy/README.md).
 Repeat on any changed input. These manual tests do not run in CI.
