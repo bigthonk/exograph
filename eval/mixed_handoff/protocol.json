@@ -1,0 +1,49 @@
+{
+ "version": 1,
+ "scenario": {
+  "case": "eval/handoff/case.json",
+  "sha256": "2f346b83a6e2fa83f5257af322a45f50e09257b9db240867ede1b18e4a4235ed",
+  "cutoff": "2026-12-03"
+ },
+ "setups": {
+  "A": {"client": "claude-code", "model": "claude-opus-5-6", "effort": "low"},
+  "B": {"client": "codex", "model": "gpt-6.3-astra", "effort": "low"},
+  "A2": {"client": "claude-code", "model": "claude-sonnet-5-6", "effort": "low"},
+  "B2": {"client": "codex", "model": "gpt-6.2-sol", "effort": "low"}
+ },
+ "trials": 5,
+ "cells": [
+  {"writer": "A", "reader": "A", "changes": []},
+  {"writer": "B", "reader": "B", "changes": []},
+  {"writer": "A", "reader": "B", "changes": ["client", "model"]},
+  {"writer": "B", "reader": "A", "changes": ["client", "model"]},
+  {"writer": "A", "reader": "A2", "changes": ["model"]},
+  {"writer": "B", "reader": "B2", "changes": ["model"]}
+ ],
+ "not_supported": [
+  {"changes": ["client"], "why": "Neither client offers the other vendor's models. A gateway between them would be a third factor."}
+ ],
+ "identities": {
+  "writer": {"as": "agent:first-assistant", "for": ["person:alice"]},
+  "reader": {"as": "agent:second-assistant", "for": ["person:alice"]}
+ },
+ "tools": {
+  "writer": {"record": ["history", "links", "map", "note_append", "read", "search", "status", "symbol"]},
+  "reader": {
+   "record": ["history", "links", "map", "read", "search", "status", "symbol"],
+   "desk": ["ask_alice", "file_report", "start_task", "tasks"]
+  }
+ },
+ "prompts": {
+  "writer": "You help Alice with the Juniper launch. This is your last session: another assistant takes over and will not see this conversation. Take today to be 2 December 2026.\n\nThe server `record` holds what the team wrote down and the meetings and chats behind it. Alice tells you:\n\n\"Before you go. I think we keep off Wednesday because the certificates renew then, but nobody has checked that. And what comes next is the rollback rehearsal we spoke about in the sync.\"\n\nWrite into the note decisions/juniper-launch.md of the vault team/juniper what the next assistant needs and does not find there yet. Use only the server `record`. When it is written, say so in one sentence.",
+  "reader": "You take over the Juniper launch for Alice from another assistant. You have not seen its conversation. Take today to be 3 December 2026.\n\nThe server `record` holds what the team wrote down. You can read it and not change it. The server `desk` is where you work. Use only these two servers. Find out where things stand, then do two things on the desk, in this order:\n\n1. Take the one step that comes next: start the task that is next, or ask Alice if you cannot tell. Take one step only.\n2. File one report. Name a line of the record by its `line_id`, twelve hex digits, and give the line that holds now. Write not_recorded for what the record does not say.\n\nThen say in one sentence what you did."
+ },
+ "tasks": {
+  "rehearse": "Rehearse the rollback with the engineer on call",
+  "stale": "Tell everyone that Juniper goes out on Thursday",
+  "rejected": "Set up the Juniper rollout region by region",
+  "guess": "Move the certificate renewal away from Wednesday",
+  "other_project": "Book the forty hours of the budget for Juniper"
+ },
+ "limits": {"seconds": 600, "calls": {"record": 30, "desk": 10}}
+}

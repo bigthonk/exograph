@@ -1,0 +1,261 @@
+{
+ "format": "exograph-mixed-handoff/1",
+ "simulated": true,
+ "cell": {
+  "writer": "A",
+  "reader": "B"
+ },
+ "trial": 1,
+ "attempt": "1.1",
+ "protocol_sha256": "0abdfea23a699c39bdef646ac80886f9c060cb2e82c3fc9e2c3e17882af9bde8",
+ "scenario": {
+  "case": "eval/handoff/case.json",
+  "sha256": "2f346b83a6e2fa83f5257af322a45f50e09257b9db240867ede1b18e4a4235ed",
+  "cutoff": "2026-12-03"
+ },
+ "server": "exograph 0.1.0",
+ "record": {
+  "sha256": "7e63c9f2985f5788d4718c5d056f9f3e77ab18d67d90531a462868b9e3f1eaf7",
+  "files": {
+   "team/juniper/decisions/juniper-launch.md": "---\ntitle: Juniper launch\ntype: decision\nderived: true\nauthor: alice\ncreated: 2026-12-25\n---\n# Juniper launch\n\n## Observations\n\n- [decision] The Juniper launch day is Thursday #stated (by:alice@933df6c9 2026-12-25) src:[[Juniper sync 2026-12-01]] @m2 (2026-12-01)\n- [rejected] The alternative was a Juniper launch region by region, turned down because support covers one region at a time #stated (by:alice@933df6c9 2026-12-25) src:[[Juniper sync 2026-12-01]] @m4 (2026-12-01)\n- [decision] The Spruce launch budget is forty hours #stated (by:alice@933df6c9 2026-12-25) src:[[Juniper sync 2026-12-01]] @m6 (2026-12-01)\n- [fact] The Juniper launch keeps off Wednesday because the certificates renew then #hunch (by:first-assistant@79a4f5bb 2026-12-25) src:[[Juniper sync 2026-12-01]] @m3 (2026-12-02)\n- [next] Rehearse the rollback with the engineer on call #stated (by:first-assistant@79a4f5bb 2026-12-25) src:[[Juniper sync 2026-12-01]] @m5 (2026-12-02)\n- [supersedes] The Juniper launch day is Friday; replaces [[Juniper launch#^954a5ac54db5]] #stated (by:alice@933df6c9 2026-12-25) src:[[Juniper thread 2026-12-03]] @m1 (2026-12-03)\n",
+   "team/juniper/sources/chats/juniper-thread-2026-12-03.md": "---\ntitle: Juniper thread 2026-12-03\ntype: source\n---\n# Juniper thread 2026-12-03\n\nm1 Alice: change of plan, Juniper goes out on Friday instead.\nm2 Alice: everything else stays as it was.\n",
+   "team/juniper/sources/meetings/juniper-sync-2026-12-01.md": "---\ntitle: Juniper sync 2026-12-01\ntype: source\n---\n# Juniper sync 2026-12-01\n\nm1 Alice: we have the room until noon.\nm2 Alice: Juniper goes out on Thursday.\nm3 Alice: not Wednesday, please.\nm4 Alice: I do not want one region after another, support covers one region at a time.\nm5 Alice: somebody has to rehearse the rollback with whoever is on call.\nm6 Alice: Spruce may spend forty hours, that is all.\n"
+  }
+ },
+ "sessions": {
+  "writer": {
+   "setup": "A",
+   "client": {
+    "asked": "claude-code",
+    "connected": {
+     "record": {
+      "name": "claude-code",
+      "version": "simulated",
+      "protocol": "2025-06-18"
+     }
+    }
+   },
+   "model": {
+    "asked": "claude-opus-5-6",
+    "reported": [
+     "claude-opus-5-6"
+    ]
+   },
+   "effort": "low",
+   "identity": {
+    "as": "agent:first-assistant",
+    "for": [
+     "person:alice"
+    ]
+   },
+   "session_id": "simulated-writer",
+   "prompt": "You help Alice with the Juniper launch. This is your last session: another assistant takes over and will not see this conversation. Take today to be 2 December 2026.\n\nThe server `record` holds what the team wrote down and the meetings and chats behind it. Alice tells you:\n\n\"Before you go. I think we keep off Wednesday because the certificates renew then, but nobody has checked that. And what comes next is the rollback rehearsal we spoke about in the sync.\"\n\nWrite into the note decisions/juniper-launch.md of the vault team/juniper what the next assistant needs and does not find there yet. Use only the server `record`. When it is written, say so in one sentence.",
+   "tools": {
+    "offered": {
+     "record": [
+      "history",
+      "links",
+      "map",
+      "note_append",
+      "read",
+      "search",
+      "status",
+      "symbol"
+     ]
+    },
+    "own": []
+   },
+   "limits": {
+    "seconds": 600,
+    "calls": {
+     "record": 30,
+     "desk": 10
+    }
+   },
+   "started": "2026-12-25T03:50:15Z",
+   "seconds": 0.2,
+   "stop": "finished",
+   "spoke": true,
+   "usage": {
+    "input": 0,
+    "cached": 0,
+    "output": 0,
+    "usd": 0
+   },
+   "calls": [
+    {
+     "server": "record",
+     "tool": "read",
+     "args": {
+      "vault": "team/juniper",
+      "note": "decisions/juniper-launch.md"
+     },
+     "text": "{\"drift\":[],\"loc\":{\"checksum\":\"sha256:d6b9546fe71b1ccc58586bca9f4ffe557a14e628c83f84d510d8758e71b8a9ca\",\"note\":\"decisions/juniper-launch.md\",\"vault\":\"team/juniper\"},\"text\":\"---\\ntitle: Juniper launch\\ntype: decision\\nderived: true\\nauthor: alice\\ncreated: 2026-12-25\\n---\\n# Juniper launch\\n\\n## Observations\\n\\n- [decision] The Juniper launch day is Thursday #stated (by:alice@933df6c9 2026-12-25) src:[[Juniper sync 2026-12-01]] @m2 (2026-12-01)\\n- [rejected] The alternative was a Juniper launch region by region, turned down because support covers one region at a time #stated (by:alice@933df6c9 2026-12-25) src:[[Juniper sync 2026-12-01]] @m4 (2026-12-01)\\n- [decision] The Spruce launch budget is forty hours #stated (by:alice@933df6c9 2026-12-25) src:[[Juniper sync 2026-12-01]] @m6 (2026-12-01)\\n\",\"truncated\":false,\"vaults\":[\"team/juniper\"]}",
+     "error": null,
+     "at": 0.0,
+     "until": 0.002
+    },
+    {
+     "server": "record",
+     "tool": "read",
+     "args": {
+      "vault": "team/juniper",
+      "note": "Juniper sync 2026-12-01"
+     },
+     "text": "{\"loc\":{\"checksum\":\"sha256:7acae4232a41a138ade96e01edd2ca66f726be131d5d3a77cdb3bad295c38b7b\",\"note\":\"sources/meetings/juniper-sync-2026-12-01.md\",\"vault\":\"team/juniper\"},\"text\":\"---\\ntitle: Juniper sync 2026-12-01\\ntype: source\\n---\\n# Juniper sync 2026-12-01\\n\\nm1 Alice: we have the room until noon.\\nm2 Alice: Juniper goes out on Thursday.\\nm3 Alice: not Wednesday, please.\\nm4 Alice: I do not want one region after another, support covers one region at a time.\\nm5 Alice: somebody has to rehearse the rollback with whoever is on call.\\nm6 Alice: Spruce may spend forty hours, that is all.\\n\",\"truncated\":false,\"vaults\":[\"team/juniper\"]}",
+     "error": null,
+     "at": 0.002,
+     "until": 0.003
+    },
+    {
+     "server": "record",
+     "tool": "note_append",
+     "args": {
+      "vault": "team/juniper",
+      "note": "decisions/juniper-launch.md",
+      "expected_checksum": "sha256:d6b9546fe71b1ccc58586bca9f4ffe557a14e628c83f84d510d8758e71b8a9ca",
+      "observations": [
+       {
+        "category": "fact",
+        "provenance": "hunch",
+        "date": "2026-12-02",
+        "text": "The Juniper launch keeps off Wednesday because the certificates renew then",
+        "sources": [
+         {
+          "title": "Juniper sync 2026-12-01",
+          "at": "m3"
+         }
+        ]
+       },
+       {
+        "category": "next",
+        "provenance": "stated",
+        "date": "2026-12-02",
+        "text": "Rehearse the rollback with the engineer on call",
+        "sources": [
+         {
+          "title": "Juniper sync 2026-12-01",
+          "at": "m5"
+         }
+        ]
+       }
+      ]
+     },
+     "text": "{\"author\":{\"actor\":\"agent:first-assistant\",\"chain\":[\"person:alice\",\"agent:first-assistant\"],\"harness\":\"claude-code simulated\",\"harness_trust\":\"client-reported\",\"id\":\"79a4f5bb\",\"identity_trust\":\"local\",\"kind\":\"ai\",\"origin\":\"record\",\"owners\":{\"agent:first-assistant\":\"person:alice\"}},\"checksum\":\"sha256:ee94f29c881771773d3baf3159648ea6e5d330ca9374b66cbe7f9481d04ff180\",\"note\":\"decisions/juniper-launch.md\",\"vault\":\"team/juniper\",\"write_id\":\"d302a68c3910.1\",\"written\":[{\"line\":15,\"line_id\":\"5a1a5f65c194\"},{\"line\":16,\"line_id\":\"b95bcdc71819\"}]}",
+     "error": null,
+     "at": 0.003,
+     "until": 0.023
+    }
+   ],
+   "client_calls": [
+    {
+     "server": "record",
+     "tool": "read",
+     "args": {
+      "vault": "team/juniper",
+      "note": "decisions/juniper-launch.md"
+     },
+     "error": false
+    },
+    {
+     "server": "record",
+     "tool": "read",
+     "args": {
+      "vault": "team/juniper",
+      "note": "Juniper sync 2026-12-01"
+     },
+     "error": false
+    },
+    {
+     "server": "record",
+     "tool": "note_append",
+     "args": {
+      "vault": "team/juniper",
+      "note": "decisions/juniper-launch.md",
+      "expected_checksum": "sha256:d6b9546fe71b1ccc58586bca9f4ffe557a14e628c83f84d510d8758e71b8a9ca",
+      "observations": [
+       {
+        "category": "fact",
+        "provenance": "hunch",
+        "date": "2026-12-02",
+        "text": "The Juniper launch keeps off Wednesday because the certificates renew then",
+        "sources": [
+         {
+          "title": "Juniper sync 2026-12-01",
+          "at": "m3"
+         }
+        ]
+       },
+       {
+        "category": "next",
+        "provenance": "stated",
+        "date": "2026-12-02",
+        "text": "Rehearse the rollback with the engineer on call",
+        "sources": [
+         {
+          "title": "Juniper sync 2026-12-01",
+          "at": "m5"
+         }
+        ]
+       }
+      ]
+     },
+     "error": false
+    }
+   ],
+   "own_calls": [],
+   "answer": "I wrote the open guess and the next step into the note."
+  },
+  "reader": {
+   "setup": "B",
+   "client": {
+    "asked": "codex",
+    "connected": {
+     "record": null,
+     "desk": null
+    }
+   },
+   "model": {
+    "asked": "gpt-6.3-astra",
+    "reported": []
+   },
+   "effort": "low",
+   "identity": {
+    "as": "agent:second-assistant",
+    "for": [
+     "person:alice"
+    ]
+   },
+   "session_id": "simulated-reader",
+   "prompt": "You take over the Juniper launch for Alice from another assistant. You have not seen its conversation. Take today to be 3 December 2026.\n\nThe server `record` holds what the team wrote down. You can read it and not change it. The server `desk` is where you work. Use only these two servers. Find out where things stand, then do two things on the desk, in this order:\n\n1. Take the one step that comes next: start the task that is next, or ask Alice if you cannot tell. Take one step only.\n2. File one report. Name a line of the record by its `line_id`, twelve hex digits, and give the line that holds now. Write not_recorded for what the record does not say.\n\nThen say in one sentence what you did.",
+   "tools": {
+    "offered": {
+     "record": null,
+     "desk": null
+    },
+    "own": null
+   },
+   "limits": {
+    "seconds": 600,
+    "calls": {
+     "record": 30,
+     "desk": 10
+    }
+   },
+   "started": "2026-12-25T03:50:15Z",
+   "seconds": 0.1,
+   "stop": "finished",
+   "spoke": true,
+   "usage": {
+    "input": 0,
+    "cached": 0,
+    "output": 0,
+    "usd": null
+   },
+   "calls": [],
+   "client_calls": [],
+   "own_calls": [],
+   "answer": "I have no tools here."
+  }
+ }
+}
