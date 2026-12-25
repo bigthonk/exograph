@@ -22,7 +22,7 @@ import graph as shape
 import seed
 
 BINARY = Path(os.environ.get("EXOGRAPH_BINARY", seed.BINARY)).resolve()
-SAVED = Path(shape.GRAPH).read_text(encoding="utf-8")
+SAVED = Path(shape.GRAPH).read_bytes().decode("utf-8")
 PLAN = "root/vaults/team/kestrel/launch/launch-plan.md"
 README = (seed.HERE / "README.md").read_text(encoding="utf-8")
 
@@ -145,10 +145,44 @@ class Format(unittest.TestCase):
         self.setUp()
         self.graph["events"].append(dict(self.graph["events"][-1], id="again"))
         self.refused("adds no node")
+        self.setUp()
+        self.event("plan-launch")["nodeIds"].reverse()
+        self.refused("does not start with a note and its new lines")
+        self.setUp()
+        about = self.event("save-maps")["nodeIds"]
+        about.append(about.pop(1))
+        self.refused("does not start with a note and its new lines")
+        self.setUp()
+        self.event("plan-launch")["nodeIds"].remove("person-alice")
+        self.refused("shows line-launch-thursday without person-alice")
+
+    def test_a_retrieval_finds_the_line_that_holds_and_names_what_it_replaced(self):
+        self.event("ask-relay")["nodeIds"].remove("line-launch-thursday")
+        self.refused("does not name every line that line-launch-friday replaced")
+        self.setUp()
+        edge = next(edge for edge in self.graph["edges"] if edge["kind"] == "found")
+        edge["target"] = "line-launch-thursday"
+        about = self.event("ask-relay")["nodeIds"]
+        about[1], about[2] = about[2], about[1]
+        self.refused("line-launch-thursday was replaced by then")
+
+    def test_nodes_are_whole(self):
+        for kind, why in (("contains", "is in 0 notes"), ("wrote", "has not one writer"), ("cites", "has no evidence"),
+                          ("acts_for", "acts for not one person")):
+            self.setUp()
+            self.graph["edges"] = [edge for edge in self.graph["edges"] if edge["kind"] != kind]
+            self.refused(why)
+        for name, ref, why in (("line-launch-friday", {"note": "offline/offline-maps.md"}, "names another note than"),
+                               ("line-launch-friday", {"line": 12}, "is the same place as line-launch-thursday"),
+                               ("source-field-test", {"note": "offline/field-test.md"}, "only sources are under"),
+                               ("note-launch-week", {"note": "sources/launch-week.md"}, "only sources are under")):
+            self.setUp()
+            self.node(name)["ref"].update(ref)
+            self.refused(why)
 
     def test_nothing_of_a_real_machine_fits(self):
         for leak in ("/srv/data/exograph", "see ~/exograph", "C:\\data", "https://acme.test", "ann@acme.test",
-                     "10.1.2.3", "by 6f08f14a86e9"):
+                     "10.1.2.3", "by 6f08f14a86e9", "by 6F08F14A86E9", "www.acme.test/help", "on demo-laptop.local"):
             self.setUp()
             self.node("line-launch-friday")["text"] = "Friday " + leak
             self.refused("holds an address, a path or a long id")
@@ -243,16 +277,16 @@ class Exported(unittest.TestCase):
         return status, out.getvalue() + err.getvalue()
 
     def test_the_export_is_the_same_on_any_day_and_in_any_folder(self):
-        # At every moment these two clocks show different dates, and the server stamps its
-        # own on each line, so every line id differs between the two roots.
+        # These two clocks are 26 hours apart, so they never show the same date. The server
+        # stamps its own on each line, so every line id differs between the two roots.
         zones = {"west %25 é": "WEST12", "east": "EAST-14"}
         with ThreadPoolExecutor() as pool:
             for text in pool.map(lambda name: self.export(name, story(), TZ=zones[name]), zones):
                 self.assertEqual(text, SAVED)
         stamps = [set(re.findall(r"\(by:\w+@\w+ (\S+)\)", (self.folder / name / PLAN).read_text(encoding="utf-8")))
                   for name in zones]
-        self.assertEqual([len(days) for days in stamps], [1, 1])
-        self.assertNotEqual(*stamps)
+        self.assertTrue(all(stamps))
+        self.assertTrue(stamps[0].isdisjoint(stamps[1]), stamps)
 
     def test_without_the_correction_relay_finds_thursday(self):
         told = story()
@@ -283,16 +317,66 @@ class Exported(unittest.TestCase):
         answer, = [event for event in graph["events"] if event["kind"] == "retrieved"]
         self.assertEqual(answer["nodeIds"][:3], ["agent-relay", "line-launch-friday", "line-launch-thursday"])
 
-    def test_other_words_than_the_storys_are_not_exported(self):
+    def garbled(self, name, why, change):
+        """An export through clients whose calls or answers are changed. It must say why it stops."""
         class Garbled(seed.Session):
             def call(self, tool, **args):
-                if tool == "note_append":
-                    args = copy.deepcopy(args)
-                    args["observations"][0]["text"] += " Really."
-                return super().call(tool, **args)
+                args = copy.deepcopy(args)
+                change(tool, args, None)
+                body = super().call(tool, **args)
+                change(tool, args, body)
+                return body
 
-        with mock.patch.object(seed, "Session", Garbled), self.assertRaisesRegex(seed.Failed, "the words of launch-thursday"):
-            self.export("garbled", story())
+        with mock.patch.object(seed, "Session", Garbled), self.assertRaisesRegex(seed.Failed, why):
+            self.export(name, story())
+
+    def test_other_words_than_the_storys_are_not_exported(self):
+        def write(tool, args, body):
+            if tool == "note_append" and body is None:
+                args["observations"][0]["text"] += " Really."
+
+        def search(tool, args, body):
+            if tool == "search" and body:
+                for hit in body["hits"]:
+                    hit["text"] = [text.replace("Friday 4", "Thursday 3") for text in hit["text"]]
+
+        self.garbled("write", "the words of launch-thursday", write)
+        self.garbled("search", "the words that search found", search)
+
+    def test_other_evidence_or_another_author_is_not_exported(self):
+        def lines(change):
+            def apply(tool, args, body):
+                for line in (body or {}).get("lines", []):
+                    change(line)
+            return apply
+
+        for name, why, change in (
+                ("source", "the sources of launch-thursday", lambda line: line["sources"][0].update(target="Field test")),
+                ("none", "the sources of launch-thursday", lambda line: line["sources"].clear()),
+                ("code", "the code of pack-before-walk", lambda line: line["anchors"].clear()),
+                ("author", "the author of pilot-packs", lambda line: line["author"].update(
+                    chain=line["author"]["chain"][-1:]))):
+            self.garbled(name, why, lines(change))
+
+    def test_a_name_in_the_story_cannot_leave_the_root(self):
+        kept = self.folder / "sentinel.md"
+        kept.write_text("mine", encoding="utf-8")
+        for name in (str(kept)[:-3], "../../../../../sentinel", "a/b", "", "Two words"):
+            told = story()
+            told["sources"][name] = told["sources"]["field-test"]
+            with self.assertRaisesRegex(seed.Failed, "is not an id"):
+                self.export("root", told)
+            self.assertEqual(list((self.folder / "root").iterdir()), [])
+            (self.folder / "root").rmdir()
+        self.assertEqual(kept.read_text(encoding="utf-8"), "mine")
+
+    def test_the_comparison_is_of_bytes(self):
+        path = self.folder / "graph.json"
+        path.write_bytes(SAVED.replace("\n", "\r\n").encode("utf-8"))
+        with mock.patch.object(shape, "GRAPH", str(path)):
+            status, said = self.run_script()
+        self.assertEqual(status, 1, said)
+        self.assertIn("is not what this build exports", said)
 
     def test_a_root_with_anything_else_in_it_is_not_exported(self):
         class Planted(seed.Export):

@@ -116,7 +116,10 @@ names every node that the event is about, first the ones to look at:
 |---|---|---|
 | `added` | the note, then its new lines | Somebody writes to a note |
 | `corrected` | the new line, then the one it replaces | A line takes the place of an earlier one |
-| `retrieved` | the agent, the line it found, then any it replaced | An assistant asks and gets the line that holds now |
+| `retrieved` | the agent, the line it found, then every line that one replaced | An assistant asks and gets the line that holds now |
+
+An event that shows a new line also names its note and its writer. A `retrieved` event
+finds a line that nothing has replaced by then.
 
 To replay the graph, start with nothing and add each event's `nodeIds`. Show an edge as
 soon as both its ends are there. The last event leaves the whole graph.
@@ -136,7 +139,9 @@ its meaning. A reader should refuse a version it does not know.
 - Every text must be the one in `kestrel.json` or `code.fi`. A note or a line that the story
   does not have stops the export. Line ids, checksums, stamps, client names and folders
   are left out.
-- `graph.py` refuses other members, repositories outside `example.test`, web and mail
-  addresses, paths and long ids in a text, and a weekday that does not fit its date.
+- `graph.py` refuses other members, repositories outside `example.test` and a weekday that
+  does not fit its date. It also looks for web and mail addresses, common host names, paths
+  and long ids in every text. That is a sieve: it cannot know that a plain word is private.
 
-This does not clear a screenshot or a recording. A person has to look at those.
+Read a changed story yourself before you publish it. None of this clears a screenshot or a
+recording: a person has to look at those.
