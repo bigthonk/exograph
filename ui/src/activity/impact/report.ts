@@ -18,6 +18,9 @@ export function viewerKey({ caller, vaults }: Session) {
   return JSON.stringify([caller.actor, caller.chain, vaults.read]);
 }
 
+const EXTRA_READS = 10;
+const SOFT = new Set(['not_found', 'ambiguous', 'not_indexed', 'cursor_expired']);
+
 // The detector reads the targets of links. For session reuse the metrics also
 // need the observation lines at their origins, including the writing session.
 export async function loadImpact(api: ApiClient, viewer: Session, signal: AbortSignal) {
@@ -40,37 +43,54 @@ export async function loadImpact(api: ApiClient, viewer: Session, signal: AbortS
   );
   const reads = [...(input.reads ?? [])];
   const seen = new Set(reads.flatMap(({ loc }) => ('note' in loc ? [placeKey(loc)] : [])));
-  let left = 10;
+  const missing = new Set(input.missing);
+  let left = EXTRA_READS;
   for (const { from } of input.links ?? []) {
     if (!('note' in from) || from.cut || !input.readable.includes(from.vault)) continue;
     const { vault, note } = from;
     const key = placeKey({ vault, note });
     if (seen.has(key)) continue;
-    if (left === 0) break;
     seen.add(key);
-    left--;
-    check();
-    try {
-      const read = await api.call(
-        'read',
-        { vault, note, verbosity: 'detailed', max_lines: 2000 },
-        { signal },
-      );
-      if (
-        !('note' in read.loc) ||
-        read.loc.vault !== vault ||
-        read.loc.note !== note ||
-        read.lines?.some(({ loc }) => loc.vault !== vault || loc.note !== note)
-      )
-        throw new AccessChanged();
-      reads.push(read);
-    } catch (error) {
-      if (!(error instanceof ApiError && error.status === 404)) throw error;
+    let span: [number, number] | undefined;
+    for (;;) {
+      if (!left) {
+        missing.add('call-limit');
+        break;
+      }
+      left--;
+      check();
+      try {
+        const read = await api.call(
+          'read',
+          { vault, note, verbosity: 'detailed', max_lines: 2000, ...(span && { lines: span }) },
+          { signal },
+        );
+        if (
+          !('note' in read.loc) ||
+          read.loc.vault !== vault ||
+          read.loc.note !== note ||
+          read.lines?.some(({ loc }) => loc.vault !== vault || loc.note !== note)
+        )
+          throw new AccessChanged();
+        reads.push(read);
+        if (read.cut) missing.add('answer-missing');
+        if (!read.truncated) break;
+        if (!read.next || read.next[0] <= (span?.[0] ?? 1)) {
+          missing.add('answer-missing');
+          break;
+        }
+        span = read.next;
+      } catch (error) {
+        if (!(error instanceof ApiError) || (error.status !== 404 && !SOFT.has(error.code)))
+          throw error;
+        missing.add('answer-missing');
+        break;
+      }
     }
   }
-  if (left < 10) await session();
+  if (left < EXTRA_READS) await session();
   check();
-  return reportOf(input, reads, viewer, until);
+  return reportOf({ ...input, missing: [...missing] }, reads, viewer, until);
 }
 
 export interface RecordDetails {
@@ -181,8 +201,12 @@ function reportOf(input: TransferInput, reads: ReadResult[], viewer: Session, un
     links,
     metrics: measureValue(values),
     hasStamps: cross.length !== transfers.length,
-    readsUnknown: !events?.length,
-    writesUnknown: !writes.length && missing.includes('writes-partial'),
+    readsUnknown:
+      !events?.length || missing.includes('call-limit') || missing.includes('answer-missing'),
+    writesUnknown:
+      missing.includes('writes-partial') ||
+      missing.includes('links-partial') ||
+      missing.includes('call-limit'),
   };
 }
 

@@ -12,6 +12,12 @@ import { placeKey, type ImpactReport } from './report';
 // A two-point detail of the evidence path. The full Atlas keeps its own camera.
 const viewport = { width: 224, height: 70 };
 const camera = { x: 112, y: 35, zoom: 1 };
+const replaced = {
+  none: '',
+  before: 'The line had already been replaced at the time of the read.',
+  after: 'The line has been replaced since the read.',
+  unknown: 'It is unclear whether the line had already been replaced.',
+};
 
 function handoff(t: Transfer, report: ImpactReport): HandoffTransfer | null {
   const source = report.records.get(placeKey(t.source));
@@ -108,6 +114,7 @@ export function TransferRow({ transfer, report }: { transfer: Transfer; report: 
             : read.shown === 'counted'
               ? 'The span sent had to include the line.'
               : 'Only the note is confirmed.'}
+          {transfer.kind === 'read' && ' ' + replaced[transfer.source.replaced]}
         </p>
       )}
       {flight ? (

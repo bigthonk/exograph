@@ -1,11 +1,14 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { ApiError } from '../../api/client';
 import type { LinksArgs, ReadArgs } from '../../api/generated';
+import { SessionProvider } from '../../app/session';
+import { useSession } from '../../app/session-context';
 import { ALICE, fakeApi, signedIn } from '../../compose/testing';
-import { publishMemoryChange } from '../../live/changes';
+import { publishMemoryChange, subscribeMemoryReadings } from '../../live/changes';
 import { MOTION_KEY } from '../../theme/initial';
 import { ThemeProvider } from '../../theme/theme';
 import ActivityPage from '../ActivityPage';
@@ -44,12 +47,19 @@ function Location() {
   );
 }
 
+function Ready() {
+  return useSession().state.status === 'ready' ? <ActivityPage /> : null;
+}
+
 function show(
   data = story([source, receiver], [read, read]),
   path = '/activity?prov=stated',
   viewer = session,
+  failure?: (tool: string, args: unknown) => Error | undefined,
 ) {
   const api = fakeApi((route, args) => {
+    const error = failure?.(route, args);
+    if (error) return error;
     switch (route) {
       case 'activity':
         return { writes: data.writes, more: false };
@@ -73,7 +83,14 @@ function show(
     signedIn(
       <ThemeProvider>
         <Routes>
-          <Route path="/activity" element={<ActivityPage />} />
+          <Route
+            path="/activity"
+            element={
+              <SessionProvider client={api}>
+                <Ready />
+              </SessionProvider>
+            }
+          />
           <Route path="*" element={<Location />} />
         </Routes>
       </ThemeProvider>,
@@ -203,7 +220,8 @@ it('withdraws the animation, addresses and metrics if access changes on refresh'
     points: [{ name: 'endorses', to: IDS.rehearse }],
     category: 'endorsed',
   };
-  const { user, api } = show(story([source, endorsement], [read]), reuse + '&evidence=action');
+  const data = story([source, endorsement], [read]);
+  const { user, api } = show(data, reuse + '&evidence=action');
   await user.click(await screen.findByRole('button', { name: /Show handoff/ }));
   expect(screen.getByText('Linked action')).toBeVisible();
   expect(screen.getByText(/Citations 0/)).toHaveTextContent('Linked actions 1 · Recorded reads 1');
@@ -215,6 +233,66 @@ it('withdraws the animation, addresses and metrics if access changes on refresh'
   expect(document.body).not.toHaveTextContent(source.text);
   expect(screen.queryAllByRole('article')).toHaveLength(0);
   expect(screen.getAllByRole('link')).toHaveLength(1);
+  data.writes = [];
+  data.calls = [];
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText(/No transfers could be verified/)).toBeVisible();
+  expect(document.body).not.toHaveTextContent(source.text);
+});
+
+it('keeps the open handoff and keyboard focus on a same-viewer refresh', async () => {
+  const { user, api } = show(undefined, reuse + '&evidence=citation');
+  await user.click(await screen.findByRole('button', { name: /Show handoff/ }));
+  const button = screen.getByRole('button', { name: /^Source/ });
+  button.focus();
+  const count = api.calls.length;
+  publishMemoryChange('look');
+  await waitFor(
+    () => {
+      expect(api.calls.length).toBe(2 * count);
+    },
+    { timeout: 3000 },
+  );
+  expect(button).toHaveFocus();
+  expect(screen.getByRole('region', { name: 'Handoff evidence' })).toBeVisible();
+});
+
+it('recovers from a network failure and keeps a citation when its note is not indexed', async () => {
+  let offline = true;
+  const { user } = show(undefined, reuse, session, (tool, args) => {
+    if (offline) return new ApiError(0, 'network', 'Offline');
+    if (tool === 'read' && (args as ReadArgs).note === LOG) {
+      return new ApiError(409, 'not_indexed', 'Index pending');
+    }
+    return undefined;
+  });
+  expect(await screen.findByRole('alert')).toHaveTextContent('The server could not be reached');
+  offline = false;
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('list', { name: 'Knowledge transfers' })).toHaveTextContent(
+    'Preview unavailable',
+  );
+  expect(screen.getByRole('article', { name: 'Used by another agent' })).toHaveTextContent(
+    '1 of 1',
+  );
+  await user.click(screen.getByText('What the records can show'));
+  expect(screen.getByText(/A note that was asked for could not be read/)).toBeVisible();
+});
+
+it('marks missing links unknown and fails closed on an out-of-scope response', async () => {
+  const data = story([source, receiver], [read]);
+  show(data, reuse, session, (tool) =>
+    tool === 'links' ? new ApiError(404, 'not_found', 'No links') : undefined,
+  );
+  expect(await screen.findByText(/Citations unknown/)).toHaveTextContent('Linked actions unknown');
+  expect(screen.queryByRole('link', { name: 'Destination in Atlas' })).toBeNull();
+  data.writes = story([{ ...source, vault: 'team/restricted' }]).writes;
+  publishMemoryChange('look');
+  expect(await screen.findByRole('alert', {}, { timeout: 3000 })).toHaveTextContent(
+    /what you may read changed/i,
+  );
+  expect(document.body).not.toHaveTextContent('restricted');
+  expect(document.body).not.toHaveTextContent(source.text);
 });
 
 it('does not follow a hidden source from a visible write or expose its address or totals', async () => {
@@ -232,4 +310,32 @@ it('does not follow a hidden source from a visible write or expose its address o
     'Unavailable',
   );
   expect(JSON.stringify(api.calls)).not.toContain(VAULT);
+});
+
+it('picks up a refresh that arrives while waiting for the session', async () => {
+  const { user, api } = show();
+  await screen.findByRole('list', { name: 'Agent writes' });
+  let finish = () => {};
+  const waiting = new Promise<typeof session>((resolve) => {
+    finish = () => {
+      resolve(session);
+    };
+  });
+  const first = vi.spyOn(api, 'session').mockImplementationOnce(() => waiting);
+  await user.click(screen.getByRole('link', { name: 'Knowledge reuse' }));
+  await waitFor(() => {
+    expect(first).toHaveBeenCalled();
+  });
+  await new Promise<void>((resolve) => {
+    const stop = subscribeMemoryReadings(() => {
+      stop();
+      resolve();
+    });
+    publishMemoryChange('look');
+  });
+  finish();
+  await waitFor(() => {
+    expect(api.calls.filter((c) => c.tool === 'trace')).toHaveLength(4);
+  });
+  expect(await screen.findByRole('list', { name: 'Knowledge transfers' })).toBeVisible();
 });

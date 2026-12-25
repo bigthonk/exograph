@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router';
 
-import { useApi, useReadySession } from '../../app/session-context';
+import { ApiError } from '../../api/client';
+import { useReadySession, useSession } from '../../app/session-context';
 import { Button } from '../../components/Button';
 import { ErrorState, LoadingState } from '../../components/states';
+import { quietFailure } from '../../live/changes';
 import { useMemoryRefresh } from '../../live/useMemoryRefresh';
-import { explainGap, LIMITS } from '../transfers';
+import { AccessChanged, explainGap, LIMITS } from '../transfers';
 import { ValueView } from '../value';
 import { TransferRow } from './TransferRow';
 import { loadImpact, placeKey, viewerKey, type ImpactReport } from './report';
@@ -16,7 +18,8 @@ function Findings({ report }: { report: ImpactReport }) {
   const [params, setParams] = useSearchParams();
   const filter = params.get('evidence');
   const kind = filter === 'citation' || filter === 'read' || filter === 'action' ? filter : '';
-  const [limit, setLimit] = useState(PAGE);
+  const state = useLocation().state as { shown?: number } | null;
+  const limit = state?.shown ?? PAGE;
   const { transfers, gaps } = report;
   const items = transfers.filter((t) => !kind || t.kind === kind);
   const citations = transfers.filter((t) => t.kind === 'citation').length;
@@ -38,7 +41,6 @@ function Findings({ report }: { report: ImpactReport }) {
                 if (event.target.value) next.set('evidence', event.target.value);
                 else next.delete('evidence');
                 setParams(next);
-                setLimit(PAGE);
               }}
             >
               <option value="">All records</option>
@@ -49,9 +51,9 @@ function Findings({ report }: { report: ImpactReport }) {
           </label>
         </div>
         <p className="text-md text-fg">
-          Citations {report.writesUnknown ? 'unknown' : citations} · Linked actions{' '}
-          {report.writesUnknown ? 'unknown' : actions} · Recorded reads{' '}
-          {report.readsUnknown ? 'unknown' : transfers.length - citations - actions}
+          Citations {citations || (report.writesUnknown ? 'unknown' : 0)} · Linked actions{' '}
+          {actions || (report.writesUnknown ? 'unknown' : 0)} · Recorded reads{' '}
+          {transfers.length - citations - actions || (report.readsUnknown ? 'unknown' : 0)}
         </p>
         <p className="text-sm text-fg-muted">
           Partial coverage. A read and a later citation are separate records. Retries count once.
@@ -85,7 +87,7 @@ function Findings({ report }: { report: ImpactReport }) {
             {items.length > limit && (
               <Button
                 onClick={() => {
-                  setLimit(limit + PAGE);
+                  setParams(params, { replace: true, state: { shown: limit + PAGE } });
                 }}
               >
                 Show more transfers
@@ -108,40 +110,60 @@ function Findings({ report }: { report: ImpactReport }) {
   );
 }
 
-function Reading({ reload }: { reload: () => void }) {
-  const api = useApi();
+function Reading() {
+  const { api, retry } = useSession();
   const viewer = useReadySession();
   const [result, setResult] = useState<ImpactReport | Error>();
-  useMemoryRefresh(() => {
-    if (result && !(result instanceof Error)) reload();
-  });
+  const refresh = useRef<() => void>(() => {});
+  const reload = () => {
+    refresh.current();
+  };
+  useMemoryRefresh(reload);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    loadImpact(api, viewer, signal).then(
-      (report) => {
-        if (!signal.aborted) setResult(report);
-      },
-      () => {
-        if (!signal.aborted)
-          setResult(new Error('Could not verify reuse with your current access.'));
-      },
-    );
+    // Keep the current rows mounted on a routine refresh. Coalesce news that
+    // arrives mid-load into one more reading without starving a slow server.
+    let busy = false;
+    let again = false;
+    const pending = () => again && !signal.aborted;
+    async function read() {
+      if (busy) {
+        again = true;
+        return;
+      }
+      busy = true;
+      do {
+        again = false;
+        try {
+          const report = await loadImpact(api, viewer, signal);
+          if (!signal.aborted) setResult(report);
+        } catch (error) {
+          if (signal.aborted) return;
+          quietFailure(error);
+          setResult(error instanceof Error ? error : new Error('Could not load knowledge reuse.'));
+          if (error instanceof AccessChanged || (error instanceof ApiError && error.retryAfter))
+            break;
+        }
+      } while (pending());
+      busy = false;
+    }
+    refresh.current = () => {
+      void read();
+    };
+    void read();
     return () => {
       controller.abort();
     };
   }, [api, viewer]);
   if (!result) return <LoadingState label="Checking knowledge transfers" />;
-  if (result instanceof Error) return <ErrorState error={result} onRetry={reload} />;
+  if (result instanceof Error)
+    return <ErrorState error={result} onRetry={result instanceof AccessChanged ? retry : reload} />;
   return <Findings report={result} />;
 }
 
 export function Impact() {
   const viewer = useReadySession();
-  const [revision, setRevision] = useState(0);
-  const reload = () => {
-    setRevision((r) => r + 1);
-  };
   // Do not retain either side, the animation, or totals across an access change.
-  return <Reading key={viewerKey(viewer) + String(revision)} reload={reload} />;
+  return <Reading key={viewerKey(viewer)} />;
 }
