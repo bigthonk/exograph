@@ -16,6 +16,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 from concurrent.futures import ProcessPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -71,6 +72,7 @@ class Home(unittest.TestCase):
         release = made.install.Release(base / "release", "v9.9.9", "9.9.9")
         release.files.mkdir(parents=True)
         (release.files / "install.sh").write_text("echo local copy\n")
+        self.release = release
         self.home = made.Home(base / "m", {"latest": release})
         made.write_clients(self.home)
 
@@ -155,16 +157,33 @@ class Home(unittest.TestCase):
         served = self.run_("curl", "-fsSL", "https://github.com/bigthonk/exograph/releases/latest/download/install.sh")
         self.assertEqual(served.stdout, "echo local copy\n")
 
+    def test_a_real_client_beside_the_tools(self):
+        """`claude` in the folder that has `git` and `curl` is hidden, and they are not."""
+        folder = self.home.base / "usr-bin"
+        folder.mkdir()
+        for name in ("sh", "git", "curl", "cp", "env"):
+            (folder / name).symlink_to(shutil.which(name))
+        for name in made.REAL:
+            (folder / name).write_text("#!/bin/sh\necho real\n")
+            (folder / name).chmod(0o755)
+        with unittest.mock.patch.dict("os.environ", PATH=str(folder)):
+            path = made.Home(self.home.base / "other", {"latest": self.release}).env["PATH"]
+        self.assertTrue(all(shutil.which(name, path=path) for name in ("sh", "git", "cp")))
+        self.assertIsNone(shutil.which("exograph", path=path))
+        for name in ("claude", "codex"):
+            self.assertNotIn("echo real", pathlib.Path(shutil.which(name, path=path)).read_text())
+
     def test_tree(self):
         """A changed byte, mode, link and name are each a difference."""
         top = self.home.home / "t"
         top.mkdir()
         (top / "a").write_text("a")
+        (top / "a").chmod(0o644)
         (top / "l").symlink_to("a")
         before = made.tree(top)
         for act, undo, names in [
                 (lambda: (top / "a").write_text("b"), lambda: (top / "a").write_text("a"), ["a"]),
-                (lambda: (top / "a").chmod(0o600), lambda: (top / "a").chmod(int(before["a"][1], 8)), ["a"]),
+                (lambda: (top / "a").chmod(0o600), lambda: (top / "a").chmod(0o644), ["a"]),
                 (lambda: (top / "b").mkdir(), lambda: (top / "b").rmdir(), ["b"]),
                 (lambda: ((top / "l").unlink(), (top / "l").write_text("a")),
                  lambda: ((top / "l").unlink(), (top / "l").symlink_to("a")), ["l"])]:
@@ -220,7 +239,7 @@ FAULTS = {
     "doubles a line when a client starts it":
         ('[ "$1" != serve ] || grep -m1 "^- .fact" "$ferry" >> "$ferry"', [], "other answers"),
     "touches a note's mode when a client starts it":
-        ('[ "$1" != serve ] || chmod 640 "$ferry"', [], "changed, and should not have: ['exograph/vaults/person/alice/projects/ferry.md'"),
+        ('[ "$1" != serve ] || chmod u+x "$ferry"', [], "changed, and should not have: ['exograph/vaults/person/alice/projects/ferry.md'"),
     "registers with Codex over what is there":
         ('[ "$1" != init ] || codex mcp add exograph -- "$0" serve > /dev/null', [], "changed, and should not have: ['.codex/config.toml'"),
     "takes the old index away":

@@ -14,7 +14,7 @@ ROOT="${EXOGRAPH_ROOT:-$HOME/exograph}"
 BACKUP="$HOME/exograph-backup"
 ```
 
-Each step stops at the first command that fails, and says which.
+Each step stops at the first command that fails, and says why.
 
 ## 1. Back up
 
@@ -49,7 +49,8 @@ notes that no git commit has yet.
 ```sh
 (
   set -eu
-  curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh
+  installer="$(curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh)"
+  printf '%s\n' "$installer" | sh
   exograph sync
 )
 ```
@@ -120,7 +121,8 @@ as well, do step 4 before this one.
 ```sh
 (
   set -eu
-  test ! -e "$ROOT.set-aside"
+  if [ ! -d "$BACKUP/root/vaults" ]; then echo "There is no backup in $BACKUP" >&2; exit 1; fi
+  if [ -e "$ROOT.set-aside" ]; then echo "Move $ROOT.set-aside away first" >&2; exit 1; fi
   mv "$ROOT" "$ROOT.set-aside"
   mkdir "$ROOT"
   cp -a "$BACKUP/root/." "$ROOT/"

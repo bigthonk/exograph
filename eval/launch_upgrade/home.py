@@ -95,6 +95,18 @@ def differences(before, after):
     return sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
 
 
+REAL = ("claude", "codex", "exograph")
+
+
+def without(folder, copy):
+    """A folder of links to all of `folder` but the real programs: /usr/bin can hold one."""
+    copy.mkdir(parents=True)
+    for name in os.listdir(folder):
+        if name not in REAL:
+            (copy / name).symlink_to(os.path.join(folder, name))
+    return str(copy)
+
+
 class Home(install.Machine):
     """`install.Machine`, with stub clients, and with no real client or exograph on its PATH."""
 
@@ -102,8 +114,11 @@ class Home(install.Machine):
         super().__init__(base)
         self.base, self.stubs = base, base / "stubs"
         clients.install_stubs(self.stubs)
-        system = [d for d in os.environ["PATH"].split(os.pathsep) if os.path.isabs(d)
-                  and not any(os.path.exists(os.path.join(d, x)) for x in ("claude", "codex", "exograph"))]
+        system = []
+        for n, d in enumerate(d for d in os.environ["PATH"].split(os.pathsep) if os.path.isabs(d) and os.path.isdir(d)):
+            if any(os.path.lexists(os.path.join(d, x)) for x in REAL):
+                d = without(d, base / "path" / str(n))
+            system.append(d)
         self.env["PATH"] = os.pathsep.join([str(self.bin.parent), str(self.stubs), *system])
         for name in ("claude", "codex"):
             require(shutil.which(name, path=self.env["PATH"]) == str(self.stubs / name), name, "is not the stub")
@@ -223,7 +238,7 @@ def write_code(home):
 
 
 def write_clients(home):
-    """The clients as they were before Exograph, and one linked into a folder of settings."""
+    """The clients as they were before Exograph."""
     paths = clients.files(home.home)
     for path in paths.values():
         path.parent.mkdir(parents=True, exist_ok=True)

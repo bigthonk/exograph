@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A returning user goes from the published 0.1.0 to a packaged candidate, and back.
 
-    python3 eval/launch_upgrade/run.py --release DIR --name NAME --original DIR [--browser] [--out FILE]
+    python3 eval/launch_upgrade/run.py --release DIR --name NAME --original DIR [--browser DIR] [--out FILE]
 
 README.md says what is checked. All of it happens in a temporary directory, with a home,
 clients and repositories made for it. There is no option that names a home or a memory.
@@ -156,6 +156,9 @@ def check_story(answers, old, first):
     require((counts["notes"], counts["lines"], counts["drifted"]) == (5, 6, 1), "counts:", counts)
 
 
+# The vault in the answer to a write is a known difference, listed in eval/session.py. The
+# contract has `sync_error` (docs/CONTRACT.md, amendment 106), and eval/mcp.py does not yet.
+KNOWN = ("note_append: unknown field 'vault'", "status.repos[0]: unknown field 'sync_error'")
 RETRIED = []        # what `status` said of a sync that failed and was tried again
 
 
@@ -174,8 +177,7 @@ def settle(session, asked):
     if seen:
         RETRIED.append("%s (indexed after %.0f s)" % (seen, time.monotonic() - start))
     answers = made.ask(session, asked)
-    # The vault in the answer to a write is a known difference, listed in eval/session.py.
-    broken = [v for v in session.violations if not v.endswith("note_append: unknown field 'vault'")]
+    broken = [v for v in session.violations if not v.endswith(KNOWN)]
     require(not broken, "answers that the contract does not allow:", broken[:5])
     return answers
 
@@ -208,8 +210,9 @@ class Drill:
 
     def download(self):
         """The second step of the recipe, without its `sync`: what a user has who stops there."""
-        self.home.run("sh", "-c", next(
-            line for line in blocks(RECIPE.read_text(encoding="utf-8"))[2].splitlines() if "curl" in line))
+        step = blocks(RECIPE.read_text(encoding="utf-8"))[2]
+        require(step.count("  exograph sync\n") == 1, "step 2 has no sync to leave out:", step)
+        self.home.run("sh", "-c", step.replace("  exograph sync\n", ""))
         self.runs("new")
 
     # -- 1. the old memory, and the way up --
@@ -455,6 +458,28 @@ class Drill:
             same("after the installer ran again", settle(codex, self.asked), self.answers)
         self.report["stopped installer"] = "0.1.0 still worked; the second run upgraded"
 
+    def failed_sync(self):
+        """The first look at the repository fails once. `status` says why, and the open client
+        gets there by itself. `settle` names it in the report."""
+        self.home.load("installed")
+        config = self.root / "exograph.toml"
+        text = config.read_text(encoding="utf-8")
+        require(text.count("poll_seconds = 30\n") == 1, "poll_seconds of home.py")
+        config.write_text(text.replace("poll_seconds = 30\n", "poll_seconds = 2\n"), encoding="utf-8")
+        git, once = self.home.stubs / "git", self.home.base / "git-failed"
+        git.write_text('#!/bin/sh\ncase "$*" in *ls-remote*) if [ ! -e "%s" ]; then : > "%s"; exit 128; fi ;; esac\nexec "%s" "$@"\n'
+                       % (once, once, shutil.which("git", path=self.home.env["PATH"])), encoding="utf-8")
+        git.chmod(0o755)
+        try:
+            before = len(RETRIED)
+            with self.home.client("codex") as codex:
+                same("after a sync that failed once", settle(codex, self.asked), self.answers)
+        finally:
+            git.unlink()
+        require(once.exists() and len(RETRIED) == before + 1, "status did not say that the sync failed")
+        require("ls-remote" in RETRIED.pop(), "status gives another reason")
+        self.report["a sync that failed once"] = "status said why; the open client tried again"
+
     def stage(self):
         """How far the first index is, from the files on disk."""
         top = self.root / "index/rattle-v1"
@@ -601,24 +626,33 @@ class Drill:
         self.report["back to 0.1.0, everything kept"] = dict(equal_answers=count)
 
     def out_of_order(self):
-        """Steps that are typed twice, too early or with a wrong name stop, and change nothing."""
+        """Steps that are typed twice, too early, offline or with a wrong name stop, say why, and
+        change nothing."""
         self.home.load("old")
         start = tree(self.home.home)
         follow(self.home, 1, ok=False, me="nobody")
         self.unchanged(start, SIDECARS)
-        follow(self.home, 5, ok=False)
-        aside = self.root.with_name("exograph.set-aside")
-        require(clients.notes(aside) == self.written and clients.notes(self.root) == {}, "step 5 without a backup lost notes")
+        require("There is no backup" in follow(self.home, 5, ok=False), "step 5 does not see that there is no backup")
+        follow(self.home, 4, ok=False)
+        self.unchanged(start, SIDECARS)
         self.home.load("backed up")
+        start = tree(self.home.home)
+        curl = self.home.stubs / "curl"
+        kept = curl.read_bytes()
+        curl.write_text("#!/bin/sh\necho 'curl: (6) Could not resolve host' >&2\nexit 6\n", encoding="utf-8")
+        require("resolve host" in follow(self.home, 2, ok=False), "step 2 does not say that the download failed")
+        curl.write_bytes(kept)
+        self.runs("old")
+        self.unchanged(start, SIDECARS)
         require("still the old program" in follow(self.home, 3, ok=False), "step 3 does not see the old program")
         start = tree(self.home.home)
         follow(self.home, 1, ok=False)
         self.unchanged(start, SIDECARS)
         follow(self.home, 5)
         start = tree(self.home.home)
-        follow(self.home, 5, ok=False)
+        require("set-aside away first" in follow(self.home, 5, ok=False), "step 5 twice does not say what is in the way")
         self.unchanged(start, SIDECARS)
-        self.report["recipe out of order"] = "stopped, and nothing was lost"
+        self.report["recipe out of order"] = "stopped, and nothing changed"
 
     def linked_memory(self):
         """The whole recipe on a memory that is kept elsewhere, behind a link."""
@@ -720,7 +754,7 @@ class Drill:
     # an old memory made anew and the recipe followed on it.
     GROUPS = [["every_client", "correct_again", "go_back", "put_back"],
               ["left_open", "pages", "old_init_overwrites", "linked_settings", "repeated_init"],
-              ["stopped_installer", "stopped_writes"], ["out_of_order", "linked_memory"], ["stopped_index"]]
+              ["stopped_installer", "failed_sync", "stopped_writes"], ["out_of_order", "linked_memory"], ["stopped_index"]]
 
     def run(self, phases):
         for phase in ["before", "upgrade", *phases]:

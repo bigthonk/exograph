@@ -40,7 +40,7 @@ It needs Node, `npm ci` in `ui/` and Playwright's `chromium-headless-shell`.
 
 Each group of checks has a home of its own in a temporary folder, and the environment holds
 only `HOME`, `PATH`, `USER`, `TMPDIR` and a git setting. `claude` and `codex` are
-[stand-ins](stub.py), and folders with the real ones are left out of `PATH`. `curl` is one too:
+[stand-ins](stub.py), and the real ones are not on its `PATH`. `curl` is one too:
 it serves the two releases from disk and refuses every other address.
 
 ## What it checks
@@ -55,9 +55,9 @@ an index, and settings the person changed in three of the four clients.
 | Clients | Each starts by its own entry and acts as itself. The lines they write are there once. A client of 0.1.0 that was left open does no harm |
 | Web UI | The same answers, and the map has the notes and links |
 | `init` | Again, for one client, over the person's own entries, over a file with comments, and after an `init` that was killed: no entry changes |
-| Interrupted | The installer; the first index, killed at 12 points; 12 writes, killed around their answer. The next start mends it, with no line lost or doubled |
+| Interrupted | The installer; the first index, killed at 12 points; 12 writes, killed around their answer; a sync that fails once. The next start mends it, with no line lost or doubled |
 | Back (steps 4 and 5) | 0.1.0 reads what the candidate wrote. The backup gives the first day's answers, and the later lines are in the folder set aside |
-| The recipe itself | Steps typed twice, too early or with a wrong name stop, and lose nothing. All five work on a memory behind a link |
+| The recipe itself | Steps typed twice, too early, offline or with a wrong name stop, say why and change nothing. All five work on a memory behind a link |
 
 Two controls run each time: `init` of 0.1.0 does overwrite Codex's entry, and the check must see
 it; and a linked settings file does become a plain file, as the recipe says.
