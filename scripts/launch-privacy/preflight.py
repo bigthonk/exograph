@@ -207,7 +207,7 @@ def data_problems(value, fields, policy):
                 for number, one in enumerate(value, 1):
                     walk(one, f"{path}[]", f"{place}[{number}]", parent)
             else:
-                problems.append((f"field {place}", "a value that is not what the manifest says"))
+                problems.append((f"field {place}" if place else "the top", "a value that is not what the manifest says"))
 
     walk(value, "", "", None)
     return problems
@@ -248,18 +248,17 @@ def asset_problems(name, data, manifest):
     shown = None
     if kind == ".json":
         problems += data_problems(parse(text), manifest.assets[name]["fields"], policy)
-    elif kind == ".vtt":
-        problems += readers.vtt(text, policy.names)
     elif kind == ".css":
         problems += [(f"line {number}", "loads from or sends to another host")
                      for number, line in enumerate(text.split("\n"), 1) if readers.loads(line)]
-    elif kind in (".html", ".svg"):
-        more, shown = readers.page(text) if kind == ".html" else readers.svg(data)
+    elif kind in (".html", ".svg", ".vtt"):
+        more, shown = (readers.page(text) if kind == ".html" else readers.svg(data) if kind == ".svg"
+                       else readers.vtt(text, policy.names))
         problems += more
-        # A name can be cut up by tags. The page still shows it whole.
+        # A name can be cut up by tags and by the times of captions. A viewer still sees it whole.
         known = {rule for _, rule in problems}
         problems += [("the text as shown", rule) for rule in
-                     sorted({rule for _, rule in text_rules.check(shown, policy, "html")} - known)]
+                     sorted({rule for _, rule in text_rules.check(shown, policy, kind[1:])} - known)]
     return problems
 
 

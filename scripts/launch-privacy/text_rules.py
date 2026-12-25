@@ -81,7 +81,7 @@ PRIVATE_HOST = re.compile(
     rf"|{START}ip-\d{{1,3}}-\d{{1,3}}-\d{{1,3}}-\d{{1,3}}{END}|{START}localhost:\d")
 PUBLIC_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}")
 BARE_HOST = re.compile(r"(?i)(?:(?<![a-z0-9@/.-])|(?<=\.\.\.))((?:[a-z0-9-]{1,63}\.){1,9}(?:com|org|net|io|ai|dev|cloud|app|co|uk|de|fr|eu|nl|ch|jp|info|xyz|tech))"
-    r"(?![a-z0-9]|-[a-z0-9])\.?(?::\d+)?([/?#][^\s\"'<>]*)?")
+    r"(?![a-z0-9]|-[a-z0-9])\.?(?::\d+)?([/?#][^\s\"'<>]{0,400})?")
 SHELL_PROMPT = re.compile(r"[\w-]@[\w.-]{1,80}(?::[~/]| ~ )|\[[\w-]+@[\w.-]+ [^\]]+\][$#%]")
 IPV4 = re.compile(rf"{START}(?<!\d\.)(\d{{1,3}}(?:\.\d{{1,3}}){{3}}){END}(?!\.\d)")
 COLONS = re.compile(r"[0-9A-Za-z:]{3,60}")
@@ -140,10 +140,10 @@ def private_address(text):
 
 # --- addresses --------------------------------------------------------------------------
 
-URL = re.compile(r"(?i)([a-z][a-z0-9+.-]{0,30})://([^\s\"'<>`\\)\]}]*)")
+URL = re.compile(r"(?i)([a-z][a-z0-9+.-]{0,30})://([^\s\"'<>`\\)\]},;/?#]*)([^\s\"'<>`\\)\]}]{0,400})")
 # Before a name without a dot, a quote or a bracket tells an address from a comment.
 NO_SCHEME = re.compile(r"(?i)(?<![:/a-z0-9])//((?:[a-z0-9-]{1,63}\.){1,9}[a-z]{2,63}(?![a-z0-9-])|(?<=[\"'`=(]//)[\w.-]+)"
-                       r"\.?(?::\d+)?([/?#][^\s\"'<>]*)?")
+                       r"\.?(?::\d+)?([/?#][^\s\"'<>]{0,400})?")
 NAMESPACES = {"http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink", "http://www.w3.org/1999/xhtml"}
 TOKEN_PARAMETER = re.compile(
     r"(?i)[?&#;]([\w.-]*(?:token|key|secret|sig|signature|passw(?:or)?d|auth|credential|session|"
@@ -151,8 +151,16 @@ TOKEN_PARAMETER = re.compile(
     r"|[?&#;][\w.-]+=(?=[\w.~%+/-]*\d)(?=[\w.~%+/-]*[A-Za-z])[\w.~%+/-]{8,}")
 
 
+def addresses(pattern, text, host):
+    """Every match, also one inside the path of another. Group `host` ends where a path may start."""
+    match = pattern.search(text)
+    while match:
+        yield match
+        match = pattern.search(text, max(match.end(host), match.start() + 1))
+
+
 def address_rules(text, policy):
-    for match in URL.finditer(text):
+    for match in addresses(URL, text, 2):
         if match[0] in NAMESPACES:
             continue
         scheme = match[1].lower()
@@ -163,17 +171,17 @@ def address_rules(text, policy):
             yield "address with a scheme that is not http, https or code"
         try:
             parts = urllib.parse.urlsplit(f"https://{match[2]}")
-            host, path = parts.hostname or "", match[2][len(parts.netloc):]
+            host, path = parts.hostname or "", match[3]
             if parts.username is not None:
                 yield "address with a credential"
         except ValueError:
             host = path = ""
         if not host_allowed(host, path, policy):
             yield "host that the manifest does not list"
-    for match in NO_SCHEME.finditer(text):
+    for match in addresses(NO_SCHEME, text, 1):
         if not host_allowed(match[1], match[2] or "", policy):
             yield "host that the manifest does not list"
-    for match in BARE_HOST.finditer(text):
+    for match in addresses(BARE_HOST, text, 1):
         if not host_allowed(match[1], match[2] or "", policy):
             yield "host that the manifest does not list"
     if TOKEN_PARAMETER.search(text):
@@ -190,11 +198,13 @@ SECRET = re.compile(
     r"|AGE-SECRET-KEY-|arn:aws[\w-]*:)|-----BEGIN[ A-Z0-9]*PRIVATE KEY")
 SECRET_NAME = (r"(?:password|passwd|passphrase|secret|token|api[_-]?key|(?:access|account|private)[_-]?key|"
                r"credentials?|authorization|cookie|session[_-]?id)")
+QUOTED = SECRET_NAME + r"[\"']?\s*[:=]\s*[\"'][^\"']{4,}[\"']"
 ASSIGNED = re.compile(
-    "(?i)" + SECRET_NAME + r"[\"']?\s*[:=]\s*[\"'][^\"']{4,}[\"']"
-    "|" + SECRET_NAME + r"=[^\s\"'<>,;&(.$]{6,}(?!\.?[\w(])"
+    "(?i)" + QUOTED + "|" + SECRET_NAME + r"=[^\s\"'<>,;&(.$]{6,}(?!\.?[\w(])"
     "|" + SECRET_NAME + r"[\"']?\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?=[^\s\"'<>,;(]*\d)[^\s\"'<>,;(]{6,}")
-BEARER = re.compile(r"(?i)authorization[\"']?\s*[:=]\s*[\"']?(?:bearer|basic|digest|token)\s+[\w.~+/=-]{4,}|"
+HEADER = r"authorization[\"']?\s*[:=]\s*[\"']?(?:bearer|basic|digest|token)\s+[\w.~+/=-]{4,}"
+WRAPPED = re.compile(f"(?i){QUOTED}|{HEADER}")  # These may go on in the next line.
+BEARER = re.compile("(?i)" + HEADER + "|"
                     + START + r"(?:bearer|basic)\s+(?=[\w.~+/=-]*\d)[\w.~+/=-]{8,}")
 # Words of a base62 token, of a token for addresses, and of plain base64, which has slashes.
 RUNS = [re.compile(form) for form in (r"[A-Za-z0-9]{20,}", r"[A-Za-z0-9_-]{24,}", r"[A-Za-z0-9+/]{40,}={0,2}")]
@@ -277,8 +287,10 @@ def rules(text, policy, kind):
 def private_words(text, policy):
     if policy.private_terms:
         folded = fold(text)
+        joined = folded.replace(" ", "")
         for number, term in policy.private_terms:
-            if term in folded:
+            # Two words side by side on a page may have no space between them in the file.
+            if term in folded or " " in term and term.replace(" ", "") in joined:
                 yield f"private word (line {number} of your list)"
 
 
@@ -296,10 +308,11 @@ def check(text, policy, kind="txt"):
             continue
         for view in layers:
             found.update((number, rule) for rule in rules(view, policy, kind))
-    # A name of several words may be wrapped, so the operator's words are looked for in the whole too.
+    # What may be wrapped is looked for in the whole too.
     known = {rule for _, rule in found}
     for view in views(text) or ():
-        found.update((0, rule) for rule in private_words(view, policy) if rule not in known)
+        wrapped = [*private_words(view, policy), *(["secret"] if WRAPPED.search(view) else [])]
+        found.update((0, rule) for rule in wrapped if rule not in known)
     return sorted(found)
 
 

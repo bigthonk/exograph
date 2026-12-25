@@ -265,11 +265,11 @@ TIMING = re.compile(r"((?:\d\d+:)?[0-5]\d:[0-5]\d\.\d{3}) --> ((?:\d\d+:)?[0-5]\
 
 
 def vtt(text, names):
-    """Captions with nothing in them that a viewer is not shown."""
+    """(problems, the words a viewer is shown). Anything else in the file is a problem."""
     lines = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if lines[0] != "WEBVTT" or len(lines) < 2 or lines[1]:
         raise Unreadable("not a WebVTT file with a bare WEBVTT header")
-    problems, cues, number = [], 0, 1
+    problems, shown, cues, number = [], [], 0, 1
     while number < len(lines):
         if not lines[number]:
             number += 1
@@ -290,10 +290,11 @@ def vtt(text, names):
                     problems.append((f"line {number + 1}", "identity that the manifest does not list"))
                 elif not voice and not re.fullmatch(r"/?[biu]|/v", tag):
                     problems.append((f"line {number + 1}", "a caption tag that is not on the list"))
+            shown.append(re.sub(r"<[^>]*(?:>|$)", "", lines[number]))
             number += 1
     if not cues:
         raise Unreadable("no captions in the file")
-    return problems
+    return problems, "\n".join(shown)
 
 
 # --- MP4 --------------------------------------------------------------------------------
@@ -408,7 +409,7 @@ class Mp4:
         for kind in ("mvhd", "tkhd", "mdhd"):
             if any(parts[kind][4:20 if parts[kind][0] else 12]):
                 self.wrong(kind, "the time of the recording")
-        if parts["hdlr"][8:12] != b"vide":
+        if parts["hdlr"][8:12] != b"vide" or len(parts["hdlr"]) < 24:
             raise Unreadable("the MP4 track is not a picture")
         if parts["hdlr"][24:].strip(b"\0") not in HANDLERS:
             self.wrong("hdlr", "a track name that is not on the list")

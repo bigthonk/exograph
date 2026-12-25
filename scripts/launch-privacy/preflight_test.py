@@ -232,6 +232,8 @@ PLANTED = [
     ("address with a token", "https://exograph.ai/#token=" + "zorblax"),
     ("address with a token", "https://github.com/a?X-Amz-Signature=" + "zorblax"),
     ("address with a token", "https://exograph.ai/?t=" + "zorblax7"),
+    ("address with a credential", "https://exograph.ai/?u=https://zorblax:hunter@example.com/"),
+    ("address with a scheme that is not http, https or code", "https://exograph.ai/?u=ssh://example.com/zorblax"),
     ("address with a credential", "https://zorblax:hunter@github.com/a"),
     ("host that the manifest does not list", "https://zorblax.com/a"),
     ("host that the manifest does not list", "http://zorblax/a"),
@@ -250,6 +252,14 @@ PLANTED = [
     ("host that the manifest does not list", "github.com:443/zorblax/plans"),
     ("host that the manifest does not list", "github.com./zorblax/plans"),
     ("host that the manifest does not list", "github.com?q=zorblax"),
+    ("host that the manifest does not list", "https://exograph.ai/?next=https://zorblax.com/a"),
+    ("host that the manifest does not list", "https://exograph.ai/?next=https%3A%2F%2Fzorblax.com%2Fa"),
+    ("host that the manifest does not list", "https://github.com/bigthonk/exograph?to=https://github.com/zorblax"),
+    ("host that the manifest does not list", "https://exograph.ai/a,https://zorblax.com/b"),
+    ("host that the manifest does not list", "'//exograph.ai/a,//zorblax.com/b'"),
+    ("host that the manifest does not list", "exograph.ai/demo?next=zorblax.com"),
+    ("host that the manifest does not list", "github.com/bigthonk/exograph,zorblax.com"),
+    ("host that the manifest does not list", "https://example.com,zorblax.com"),
     ("host that the manifest does not list", "//github.com./zorblax/plans"),
     ("host that the manifest does not list", "wiki.zorblax.co.uk"),
     ("host that the manifest does not list", "see wiki.zorblax.com for more"),
@@ -350,6 +360,7 @@ class Text(Bundle):
             ("index.html", "Mina,", "%252Fhome%252Fzorblax"),
             ("index.html", "Mina,", "&#37;2Fhome&#37;2Fzorblax"),
             ("index.html", "Mina,", "/ho<b>me/zor</b>blax"),
+            ("teaser.vtt", "Scout", "/ho<i>me/zorblax</i> Scout"),
             ("card.svg", "Friday</text>", "/ho<tspan>me/zorblax</tspan></text>"),
             ("card.svg", "Friday</text>", "/h&#111;me/zorblax</text>"),
             ("atlas.json", "projects/launch.md", "\\u002fhome\\/zorblax"),
@@ -393,6 +404,12 @@ class Text(Bundle):
             found = sum(text_rules.random_token(form(), text_rules.Policy()) for _ in range(500))
             self.assertGreaterEqual(found, 480)
 
+    def test_a_secret_in_the_next_line_is_found(self):
+        for name, content in (("atlas.js", "const password =\n  '" + "horsebattery';"),
+                              ("notes.md", "Authorization:\n  Basic " + "dXNlcjpwYXNz")):
+            with self.changed(name, content):
+                self.refused(name, "the whole text: secret", "horsebattery", "dXNlcjpwYXNz")
+
     def test_a_known_token_is_allowed_whole_and_only_as_a_token(self):
         commit = hashlib.sha1(b"a").hexdigest()
         self.write("notes.md", f"https://github.com/bigthonk/exograph/commit/{commit}")
@@ -418,7 +435,11 @@ class Text(Bundle):
             ("notes.md", "Made for Zorblax\nIndustries", "the whole text"),
             ("atlas.js", "/* Made for Zorblax\n * Industries */", "the whole text"),
             ("teaser.vtt", CAPTIONS.replace("Scout", "Zorblax\nIndustries. Scout"), "the whole text"),
+            ("teaser.vtt", CAPTIONS.replace("Scout", "<i>Zorb</i>lax <b>Industries</b>. Scout"), "the text as shown"),
+            ("teaser.vtt", CAPTIONS.replace("is Friday.", "is Zorblax").replace("Scout", "Industries."), "the text as shown"),
             ("index.html", sample("index.html").replace("Mina,", "<b>Zorb</b>lax\n<i>Industries</i>"), "the text as shown"),
+            ("index.html", sample("index.html").replace("Mina,", "<b>Zorblax</b><i>Industries</i>"), "the text as shown"),
+            ("transcript.txt", "ZorblaxIndustries", "line 1"),
             ("atlas.json", graph.replace("Mina moves", "Zorblax\\nIndustries moves"), "line 3"),
             ("transcript.txt", "Zorblax \t Industries, zorblax-industries", "line 1"),
         ):
@@ -552,7 +573,7 @@ class Graph(Bundle):
                 self.write("atlas.json", content)
                 self.refused("atlas.json", "cannot be checked")
         self.write("atlas.json", "[]")
-        self.refused("atlas.json", "a value that is not what the manifest says")
+        self.refused("atlas.json", "the top: a value that is not what the manifest says")
 
 
 class Media(Bundle):
@@ -686,6 +707,15 @@ class Media(Bundle):
             with self.subTest(what=what):
                 self.write("teaser.mp4", mp4(**more))
                 self.refused("teaser.mp4", what, "zorblax")
+
+    def test_a_short_handler_is_refused(self):
+        whole = box(b"hdlr", words(0, 0), b"vide", bytes(12), b"VideoHandler", b"\0")
+        movie = mp4()
+        self.assertIn(whole, movie)
+        # The rest of the box goes into one that is all zeros, so that every length still adds up.
+        short = box(b"hdlr", words(0, 0), b"vide")
+        self.write("teaser.mp4", movie.replace(whole, short + box(b"free", bytes(len(whole) - len(short) - 8))))
+        self.refused("teaser.mp4", "the MP4 track is not a picture")
 
     def test_a_frame_lies_in_the_picture_data(self):
         movie = mp4()
