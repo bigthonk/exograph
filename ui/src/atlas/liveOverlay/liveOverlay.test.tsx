@@ -21,15 +21,20 @@ import { ThemeProvider } from '../../theme/theme';
 import { subscribeAtlas, type AtlasSignal } from '../firing';
 import { forgetEvidence } from '../live/evidence';
 import type { Scene } from '../model';
+import { answers } from '../resonance/testing';
 import { NEWS } from '../resonance/words';
 import { LiveOverlay, LiveStory } from '.';
+import { MARK_MS, Markers } from './Markers';
+import { weigh } from './reinforce';
 import {
   CAMERA,
+  CLAIM,
   COPIED,
   mapOf,
   memoryApi,
   NO_FILTERS,
   OTHER,
+  projectOf,
   read,
   READER,
   REINFORCED,
@@ -215,6 +220,30 @@ describe('a claim that a live write reinforces', () => {
     await user.click(claim);
     expect(claim).toHaveAttribute('aria-expanded', 'true');
     expect(claims).toHaveTextContent('It does not show that the claim is true');
+  });
+
+  it('keeps its mark on the map for seconds, and its words longer', async () => {
+    const links = answers(REINFORCED).links;
+    const found = await weigh(
+      memoryApi(REINFORCED).api,
+      CLAIM,
+      { lines: [{ ...CLAIM, note: 'visit.md', line_id: VISIT.id }], links },
+      new AbortController().signal,
+    );
+    if (!found) throw new Error('not judged');
+    const at = performance.now() - MARK_MS + 150;
+    const claim = { ...found, id: 1, at, read: new Date() };
+    render(<Markers rows={[]} claim={claim} project={projectOf(mapOf(NOTES))} />, {
+      wrapper: ThemeProvider,
+    });
+    await frames(30);
+    expect(screen.getByTestId('reinforced-mark')).toBeInTheDocument();
+    const drawn = vi.spyOn(window, 'requestAnimationFrame');
+    await frames(200);
+    expect(screen.queryByTestId('reinforced-mark')).toBeNull();
+    drawn.mockClear();
+    await frames(60);
+    expect(drawn).not.toHaveBeenCalled();
   });
 
   it('is not claimed for a copy, nor on a past day', async () => {

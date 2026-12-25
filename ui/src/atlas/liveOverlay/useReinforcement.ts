@@ -69,10 +69,8 @@ export function useReinforcement(
       });
       if (!found || signal.aborted || readToken() !== token) return;
       const key = lineKey(claim);
-      const was = shown.get(key);
       const news = arrivals(found.before, found.resonance).length > 0;
-      if (!was && !news) return;
-      const mark = news ? { id: (count += 1), at: performance.now() } : was;
+      const mark = news ? { id: (count += 1), at: performance.now() } : shown.get(key);
       if (!mark) return;
       shown.set(key, { ...found, id: mark.id, at: mark.at, read: new Date() });
       const kept = [...shown].sort(([, a], [, b]) => b.id - a.id).slice(0, MAX_CLAIMS);
