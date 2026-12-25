@@ -30,7 +30,7 @@ import { createGraphSound, type GraphSoundEvent } from './sonification';
 
 const sound = createGraphSound({ volume: 0.4 });
 enableButton.onclick = (event) => {
-  void sound.unlock(event); // In React pass event.nativeEvent. False means unavailable.
+  void sound.unlock(event); // In React pass event.nativeEvent. On false, offer another try.
 };
 
 // For example, an append sends { kind: 'observation', replayed: false }.

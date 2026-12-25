@@ -8,8 +8,8 @@ const click = trustedClick(Event.AT_TARGET);
 
 function parameter() {
   return {
-    value: 0,
     setValueAtTime: vi.fn<(value: number, at: number) => void>(),
+    setTargetAtTime: vi.fn<(value: number, at: number, timeConstant: number) => void>(),
     linearRampToValueAtTime: vi.fn<(value: number, at: number) => void>(),
     exponentialRampToValueAtTime: vi.fn<(value: number, at: number) => void>(),
   };
@@ -37,6 +37,7 @@ class FakeAudio {
   resume = vi.fn(() => Promise.resolve());
   close = vi.fn(() => Promise.resolve());
   lastGain!: ReturnType<typeof gain>;
+  firstVoice?: ReturnType<typeof oscillator>;
   lastVoice!: ReturnType<typeof oscillator>;
   createGain() {
     this.lastGain = gain();
@@ -44,6 +45,7 @@ class FakeAudio {
   }
   createOscillator = vi.fn(() => {
     this.lastVoice = oscillator();
+    this.firstVoice ??= this.lastVoice;
     return this.lastVoice;
   });
   onstatechange: (() => void) | null = null;
@@ -166,7 +168,7 @@ it('adds a sparse low layer only by request and respects quiet mode', async () =
   sound.configure({ layers: true, volume: 2 });
   await sound.unlock(click);
   const master = audio.lastGain;
-  expect(master.gain.value).toBe(1);
+  expect(master.gain.setValueAtTime).toHaveBeenCalledWith(1, audio.currentTime);
   send('link', 100);
   flush();
   expect(audio.createOscillator).toHaveBeenCalledTimes(2);
@@ -177,7 +179,7 @@ it('adds a sparse low layer only by request and respects quiet mode', async () =
   sound.stop();
   audio.currentTime += 2;
   sound.configure({ quiet: true });
-  expect(master.gain.value).toBe(0.25);
+  expect(master.gain.setValueAtTime).toHaveBeenLastCalledWith(0.25, audio.currentTime);
   send('link', 100);
   flush();
   expect(audio.createOscillator).toHaveBeenCalledTimes(4);
@@ -348,6 +350,18 @@ it.each([{ quiet: true }, { layers: false }])('cuts an active low layer at %o', 
   flush();
   expect(audio.createOscillator).toHaveBeenCalledTimes(2);
   sound.configure(change);
+  expect(audio.lastVoice.disconnect).toHaveBeenCalledOnce();
+  expect(audio.firstVoice?.disconnect).not.toHaveBeenCalled();
+});
+
+it('smooths volume changes during a cue and stops immediately at zero', async () => {
+  await sound.unlock(click);
+  const master = audio.lastGain;
+  send('resolution');
+  flush();
+  sound.configure({ volume: 0.2 });
+  expect(master.gain.setTargetAtTime).toHaveBeenCalledWith(0.2, audio.currentTime, 0.005);
+  sound.configure({ volume: 0 });
   expect(audio.lastVoice.disconnect).toHaveBeenCalledOnce();
 });
 

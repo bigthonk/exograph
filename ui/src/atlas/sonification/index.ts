@@ -70,9 +70,14 @@ export function createGraphSound(preferences: Partial<SoundPreferences> = {}) {
   function configure(changes: Partial<SoundPreferences>) {
     Object.assign(settings, changes);
     settings.volume = clamp(settings.volume);
-    if (master) master.gain.value = settings.volume * (settings.quiet ? 0.25 : 1);
     if (settings.muted || !settings.volume) stop();
     else if (settings.quiet || !settings.layers) stopLayer?.();
+    if (master && context) {
+      const level = settings.volume * (settings.quiet ? 0.25 : 1);
+      // Smooth slider changes during a cue. With no voices there is no step to hear.
+      if (voices.size) master.gain.setTargetAtTime(level, context.currentTime, 0.005);
+      else master.gain.setValueAtTime(level, context.currentTime);
+    }
   }
 
   /** Call synchronously from a button click, including keyboard activation. */

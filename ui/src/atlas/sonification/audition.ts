@@ -22,7 +22,7 @@ document.addEventListener('input', configure);
 document.querySelector<HTMLButtonElement>('#enable')?.addEventListener('click', (event) => {
   configure();
   void sound.unlock(event).then((ready) => {
-    if (status) status.value = ready ? 'Ready' : 'Audio unavailable';
+    if (status) status.value = ready ? 'Ready' : 'Sound off. Try enabling again.';
     if (cues) cues.disabled = !ready;
     if (burst) burst.disabled = !ready;
   });
