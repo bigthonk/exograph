@@ -4,12 +4,13 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const require = createRequire(new URL('../../ui/package.json', import.meta.url));
 const { chromium } = require('@playwright/test');
 const { default: AxeBuilder } = require('@axe-core/playwright');
 
+const root = process.env.SITE_DIR ? pathToFileURL(process.env.SITE_DIR + '/') : new URL('../', import.meta.url);
 const site = 'https://example.test/';
 const phone = { width: 390, height: 844 };
 const desktop = { width: 1280, height: 800 };
@@ -30,7 +31,7 @@ async function open(t, path, viewport, options = {}) {
   page.setDefaultTimeout(10_000);
   await page.route('**/*', route => {
     const { origin, pathname } = new URL(route.request().url());
-    const file = new URL('..' + pathname + (pathname.endsWith('/') ? 'index.html' : ''), import.meta.url);
+    const file = new URL(pathname.slice(1) + (pathname.endsWith('/') ? 'index.html' : ''), root);
     if (origin + '/' === site && existsSync(file)) return route.fulfill({ path: fileURLToPath(file) });
     errors.push('No file for ' + route.request().url());
     return route.abort();
@@ -72,8 +73,9 @@ for (const colorScheme of ['light', 'dark']) {
   for (const viewport of [phone, desktop]) {
     test(`the opening screen offers each next step, ${viewport.width} ${colorScheme}`, async t => {
       const page = await open(t, '', viewport, { colorScheme });
-      assert.equal((await page.locator('h1').innerText()).replace(/\s+/g, ' '), 'The model is one node.');
-      for (const target of ['#install', evidence, '#mission', '#data', '#limits']) {
+      assert.equal((await page.locator('h1').innerText()).replace(/\s+/g, ' '), 'One memory for every AI you use.');
+      assert.equal(await page.locator('#mission h2').innerText(), 'The model is one node.');
+      for (const target of ['atlas/index.html', 'early-access/index.html', '#install', 'start/index.html', evidence, '#data', '#limits', '#mission']) {
         const link = page.locator(`.pitch a[href="${target}"]`);
         assert.equal(await link.count(), 1, target);
         assert.ok(inside(await link.boundingBox(), viewport), `${target} is off the opening screen`);
@@ -131,7 +133,7 @@ test('a header with two links keeps them beside the name at 390 px', async t => 
 
 test('nothing reaches past the sides of the screen', async t => {
   // Every page shares the style sheet.
-  const pages = ['', 'scenarios/', 'demo/', 'experience/', 'mission/', 'engineering/', 'agents/'];
+  const pages = ['', 'scenarios/', 'demo/', 'experience/', 'mission/', 'engineering/', 'agents/', 'atlas/', 'start/', 'early-access/'];
   await Promise.all(pages.map(async path => {
     const page = await open(t, path, phone);
     await page.locator('details').evaluateAll(all => all.forEach(el => { el.open = true; }));
@@ -199,7 +201,8 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
       };
     });
     const order = ['#main', './', '#mission', '#agents', stories, '#install', '#benchmarks',
-      'https://github.com/bigthonk/exograph', '#mission', '#install', evidence, '#data', '#limits'];
+      'https://github.com/bigthonk/exograph', 'atlas/index.html', 'early-access/index.html',
+      '#install', 'start/index.html', '#data', '#limits', '#mission', evidence];
     for (const href of order) {
       await page.keyboard.press('Tab');
       const now = await focused();
@@ -230,7 +233,8 @@ test('without JavaScript the page still fits and every step is there', async t =
 });
 
 test('the homepage leads to each page beside it', async t => {
-  for (const [folder, section] of [['experience', '.pitch'], ['mission', '#mission'], ['agents', '#agents'], ['engineering', 'main']]) {
+  for (const [folder, section] of [['experience', '.pitch'], ['mission', '#mission'], ['agents', '#agents'], ['engineering', 'main'],
+    ['atlas', '.pitch'], ['start', '.pitch'], ['early-access', '.pitch']]) {
     for (const from of [section, 'footer']) {
       const page = await open(t, '', phone);
       await page.locator(`${from} a[href="${folder}/index.html"]`).click();
@@ -240,7 +244,8 @@ test('the homepage leads to each page beside it', async t => {
   }
 });
 
-test('the removed demo button stays off the homepage', async t => {
+test('Explore the demo opens Atlas and the standalone replay stays unlisted', async t => {
   const page = await open(t, '', phone);
+  assert.equal(await page.getByRole('link', { name: 'Explore the demo' }).getAttribute('href'), 'atlas/index.html');
   assert.equal(await page.locator('a[href*="demo"]').count(), 0);
 });

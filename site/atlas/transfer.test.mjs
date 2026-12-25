@@ -13,10 +13,10 @@ const output = new URL('../target/atlas/', site);
 const files = new Map([
   ['/style.css', 'text/css'],
   ['/favicon.svg', 'image/svg+xml'],
-  ['/atlas/tests/index.html', 'text/html'],
-  ['/atlas/tests/atlas.css', 'text/css'],
-  ['/atlas/tests/atlas.js', 'text/javascript'],
-  ['/atlas/tests/kestrel.js', 'text/javascript'],
+  ['/atlas/index.html', 'text/html'],
+  ['/atlas/atlas.css', 'text/css'],
+  ['/atlas/atlas.js', 'text/javascript'],
+  ['/atlas/kestrel.js', 'text/javascript'],
 ]);
 
 // Serve only the six static resources. Don't allow a request to leave this origin,
@@ -51,7 +51,7 @@ async function load(t, viewport, fault) {
     return route.abort();
   });
   t.after(() => assert.deepEqual(errors, []));
-  await page.goto(origin + '/atlas/tests/index.html');
+  await page.goto(origin + '/atlas/index.html');
   return page;
 }
 
@@ -61,7 +61,7 @@ for (const fault of ['missing', 'incompatible']) {
     await expect(page.locator('#fallback')).toBeVisible();
     await expect(page.locator('#fallback')).toContainText('Friday 4 June');
     await expect(page.getByRole('button')).toHaveCount(0);
-    await expect(page.getByRole('link')).toHaveCount(2);
+    await expect(page.getByRole('link')).toHaveCount(4);
   });
 }
 
@@ -99,7 +99,7 @@ for (const [name, width, height] of [['mobile', 390, 844], ['desktop', 1280, 800
 
 async function capture(page, name) {
   if (process.env.ATLAS_CAPTURE !== '1') return;
-  mkdirSync(new URL('atlas/tests/', output), { recursive: true });
+  mkdirSync(new URL('atlas/', output), { recursive: true });
   for (const path of files.keys()) {
     copyFileSync(new URL(path.slice(1), site), new URL(path.slice(1), output));
   }

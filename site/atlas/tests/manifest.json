@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "hosts": ["exograph.ai/atlas", "exograph.ai/social/card.png"],
   "identities": {
     "person:alice": ["Alice"],
     "person:theo": ["Theo"],
@@ -17,10 +18,10 @@
     "desktop.png": {},
     "style.css": {},
     "favicon.svg": {},
-    "atlas/tests/index.html": {},
-    "atlas/tests/atlas.css": {},
-    "atlas/tests/kestrel.js": {},
-    "atlas/tests/atlas.js": {},
+    "atlas/index.html": {},
+    "atlas/atlas.css": {},
+    "atlas/kestrel.js": {},
+    "atlas/atlas.js": {},
     "graph.json": {
       "fields": {
         "version": "number",

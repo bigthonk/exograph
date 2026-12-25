@@ -1,8 +1,8 @@
 # The project website
 
-The [Exograph homepage](https://exograph.ai/) asks how people, deterministic
-software and AI agents can learn from one another. Exograph today provides
-shared memory for people and agents, locally or in a self-hosted preview.
+The [Exograph homepage](https://exograph.ai/) leads to a fictional Atlas
+handoff. It shows how supported assistants share explicitly recorded notes.
+People can install the software locally or try a self-hosted preview.
 Its fictional release example distinguishes a passing test from a person's approval.
 The three perspectives are readable in sequence without JavaScript. With JavaScript,
 `copy.js` adds the participant controls and command copying. The site is static
@@ -21,6 +21,9 @@ Then open <http://127.0.0.1:8000/>.
 | Route | What it is |
 |---|---|
 | `/` | The landing page: `#install`, `#benchmarks`, `#mission`, `#agents`, `#data` and `#limits` are its deep links |
+| [Atlas](https://exograph.ai/atlas/) | Explore the fictional Kestrel graph, or read the handoff without JavaScript. |
+| [Quickstart](https://exograph.ai/start/) | Record, correct and retrieve a note with one assistant. |
+| [Early access](https://exograph.ai/early-access/) | Read about proposed managed hosting. Submissions are disabled. |
 | [Simulated replay](https://exograph.ai/demo/) | Switch assistants and check a correction in a public sample. The separate [Larkspur demo](../demo/README.md#larkspur-one-week) runs locally. |
 | [Decision stories](https://exograph.ai/scenarios/) | Trace three decisions and check their sources. |
 | [Building Exograph with Exograph](https://exograph.ai/experience/) | Trace one real mistake from the claim to the correction. |
@@ -37,9 +40,9 @@ row below the name at 860 px and stand three to a row at 640 px. Avoid seven, wh
 alone on a phone, and check how three or four wrap. A `nav` elsewhere on a page keeps its own
 layout.
 
-Link to a page from the homepage once it is in `site/`. The second button of the opening
-screen is its one link to evidence: the real story in `experience/`. The three sample stories
-are in the navigation. The layout tests name both, and follow the links to the other pages.
+The opening buttons lead to Atlas and early access. The local install, quickstart
+and real story in `experience/` are also on the first screen. The three sample
+stories are in the navigation. Atlas links to the original replay at `/demo/`.
 
 With Node and the [UI's browser test setup](../ui/e2e/README.md), run the layout tests from
 the repository root:
@@ -55,6 +58,27 @@ contrast, and that axe finds no accessibility fault.
 In light mode they check that the navigation keeps its rows from 320 to 1440 px wide, that no
 text or box of any page is cut off at the sides, that the tables need no sideways scrolling,
 and that each section opens at its heading.
+
+## Check the launch locally
+
+With Node 24 and Python 3, run from the repository root after committing.
+The [Pages export](../docs/launch/pages.md) and hero tests read `HEAD`.
+
+```sh
+(cd ui && npm ci && npx playwright install chromium-headless-shell)
+out=$(mktemp -d)
+python3 scripts/pages/pages.py export HEAD "$out"
+python3 scripts/pages/pages.py check "$out"
+node scripts/discovery/discovery.mjs check "$out"
+tests/public-site/check --local "$out"
+SITE_DIR="$out" SITE_URL="file://$out/index.html" node --test site/layout-tests/*.test.mjs site/evidence-tests/*.test.mjs
+node --test site/design/tests/*.test.mjs site/launch-hero/*.test.mjs site/atlas/*.test.mjs site/start/*.test.mjs site/early-access/*.test.mjs
+```
+
+The design tests use the source specimen, which the export deliberately omits.
+For the portable binary check, follow the [quickstart test](start/README.md#reproduce-the-checks).
+Keep the [still](launch-hero/README.md) until media approval. Before collecting
+any requests, the owner must [approve the destination and test deletion](early-access/README.md#before-it-opens).
 
 ## Checks
 

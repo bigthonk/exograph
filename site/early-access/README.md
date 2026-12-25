@@ -1,13 +1,10 @@
 # Early access: is managed hosting worth building?
 
-The page in [`tests/page/`](tests/page/) says what visitors can use free today, says that managed
+The [early-access page](index.html) says what visitors can use free today, says that managed
 hosting is only an idea, and holds a form for people who would want it. The form asks for an email
 address and, if the visitor likes, what they would use it for and whether they would pay.
 
-**The page is not on the website.** Publishing leaves out folders named `tests`, and a test here
-checks that. [Put it on the website](#put-it-on-the-website) says how it gets there.
-
-**The form is closed.** [`settings.js`](tests/page/settings.js) names no endpoint, so every field
+**The form is closed.** [`settings.js`](settings.js) names no endpoint, so every field
 is disabled, the page says that the form isn't open, and its policy (`connect-src 'none'`) lets it
 connect to nothing. It stays closed when a setting is missing or wrong, when a script does not
 load and when JavaScript is off.
@@ -30,18 +27,6 @@ root:
 ```sh
 node --test site/early-access/*.test.mjs
 ```
-
-## Put it on the website
-
-For [#767](https://github.com/bigthonk/exograph/issues/767), which owns the site's routes. A merge
-to `main` publishes the page once these steps are done, closed or open.
-
-1. `git mv site/early-access/tests/page/* site/early-access/`. The page's links already fit there.
-2. In [`tests/mock.mjs`](tests/mock.mjs), replace each `./page/` with `../`, and in this file
-   `tests/page/` with nothing. Remove the test in `gate.test.mjs` that keeps the page out of the
-   export.
-3. Remove the `robots` line of `index.html` when the site links to the page, and run
-   `node scripts/discovery/discovery.mjs write`.
 
 ## Before it opens
 
@@ -92,7 +77,9 @@ place of storage changes.
 
 One pull request, which the owner approves, does all of these:
 
-- fill in [`settings.js`](tests/page/settings.js), with the day the retry and deletion test passed;
+- update the closed notice on the [homepage](../index.html) and the launch checks with the new status,
+  and restore them if the form closes again;
+- fill in [`settings.js`](settings.js), with the day the retry and deletion test passed;
 - in `index.html`, replace `connect-src 'none'` with `connect-src` and the endpoint's origin,
   such as `connect-src https://interest.example.org`;
 - in `index.html`, replace the paragraph `<p id="kept">` with the one that the failing test
