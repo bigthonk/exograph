@@ -27,7 +27,7 @@ line would hold, not a sentence.
 |---|---|
 | `current` | One line that was stated, or endorsed by a human, holds on that day. |
 | `disputed` | More than one line holds and the record does not say which goes. For example, one contradicts another, both match and neither replaces the other, two lines replace the same one, one endorsement is of two lines, or only one side of a dispute was replaced. All are shown, and the client picks none. |
-| `previous` | Nothing holds on that day, but something did. A change withdrawn before its first day is listed as `withdrawn`. |
+| `previous` | Nothing holds on that day, but something did. A line replaced before its first day never held and is listed as `withdrawn`. One replaced on its first day held on that day only and is listed as `replaced`. Asked for that day, the client gives the replacement: a day is the finest step. |
 | `unknown` | The record does not settle it. `reason` says why: nothing matches, no line that was stated or endorsed by a human holds, a line that counts was replaced only by one that is neither, a line starts later, such a line holds but does not match and is tied to a match by too little (such as an objection, an inference, a planned change or an endorsement that is over), a line has no date, several projects share the name, what was read has bytes that are not UTF-8, or not everything could be read and checked. |
 
 An endorsement is no answer, so these states do not speak of it. One that confirms a

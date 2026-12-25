@@ -1187,7 +1187,7 @@ class Answer:
         """How and when a previous line stopped holding."""
         replaced = self.replaced(line)
         sure = any(self.confirmed(other) for other in self.replacements(line))
-        if sure and line.start and replaced <= line.start:   # it never held
+        if sure and line.start and replaced < line.start:   # it never held; replaced on that day, it did
             return {"how": "withdrawn", "on": replaced}
         ways = [(replaced, "replaced" if sure else "unconfirmed replacement"), (self.ended(line), "ended")]
         day, how = min((way for way in ways if way[0]), key=lambda way: way[0])
