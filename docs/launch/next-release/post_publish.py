@@ -27,6 +27,7 @@ API = "https://api.github.com/repos/" + REPO
 DOWNLOAD = "https://github.com/%s/releases/" % REPO
 RAW = "https://raw.githubusercontent.com/"
 FORMULA = RAW + "bigthonk/homebrew-tap/HEAD/Formula/exograph.rb"
+INSTALL = "curl -fsSL %slatest/download/install.sh | sh" % DOWNLOAD
 CRATE = "https://crates.io/api/v1/crates/exograph"
 TARGETS = ("aarch64-apple-darwin", "aarch64-unknown-linux-musl",
            "x86_64-apple-darwin", "x86_64-unknown-linux-musl")
@@ -75,15 +76,21 @@ def changed(patch, sign):
 
 
 def downloads(formula):
-    """The address and checksum of each archive in a formula, and its version."""
-    return (re.findall(r'^ *version "(.*)"$', formula, re.M),
-            sorted(re.findall(r'^ *url "(.*)"\n *sha256 "(.*)"$', formula, re.M)))
+    """The versions in a formula, and for each kind of machine the addresses and checksums it gets."""
+    found, where = {}, [None, None]
+    for line in formula.splitlines():
+        if on := re.fullmatch(r" *on_(macos|linux|arm|intel) do", line):
+            where = [on[1], None] if on[1] in ("macos", "linux") else [where[0], on[1]]
+        elif given := re.fullmatch(r' *(?:url|sha256) "(.*)"', line):
+            found.setdefault(tuple(where), []).append(given[1])
+    return re.findall(r'^ *version "(.*)"$', formula, re.M), found
 
 
 def expected(tag, digests):
     """What `downloads` finds in the formula of a release with these files."""
-    return ([tag[1:]], sorted((DOWNLOAD + "download/%s/%s" % (tag, n), d)
-                              for n, d in digests.items() if n.endswith(".tar.gz")))
+    names = {t: "exograph-%s-%s.tar.gz" % (tag, t) for t in TARGETS}
+    return [tag[1:]], {("macos" if "apple" in t else "linux", "arm" if "aarch64" in t else "intel"):
+                       [DOWNLOAD + "download/%s/%s" % (tag, n), digests.get(n)] for t, n in names.items()}
 
 
 def checks(tag, revision, sums, notes, patch, crate, get, public=PUBLIC):
@@ -115,8 +122,10 @@ def checks(tag, revision, sums, notes, patch, crate, get, public=PUBLIC):
 
     latest = json.loads(get(API + "/releases/latest"))["tag_name"]
     formula = get(FORMULA).decode()
+    readme = get(RAW + "%s/%s/README.md" % (REPO, tag)).decode().splitlines()
+    commands = [line for line in readme if re.search(r"https?://\S*install\.sh", line)]
+    yield "the tag's README has the usual install command and no other", commands == [INSTALL], "it has %s" % commands
     if stable:
-        readme = set(get(RAW + "%s/%s/README.md" % (REPO, tag)).decode().splitlines())
         lacks = [line for line in changed(patch, "+") if line not in readme]
         stale = [line for line in changed(patch, "-") if line in readme]
         yield ("the tag's README has the patch", not lacks and not stale,
@@ -127,6 +136,9 @@ def checks(tag, revision, sums, notes, patch, crate, get, public=PUBLIC):
         yield "the Homebrew tap has it", downloads(formula) == expected(tag, reviewed), "the formula is another version's"
     else:
         name, files = public["name"], public["files"]
+        gone = [line for line in changed(patch, "-") if line not in readme]
+        yield ("the tag's README does not have the patch", not gone and not any(tag in line for line in readme),
+               "it lacks %d old lines, or names %s" % (len(gone), tag))
         yield "latest is still " + name, latest == name, "latest is " + latest
         yield ("the README's command still gets the installer of " + name,
                sha256(get(DOWNLOAD + "latest/download/install.sh")) == files["install.sh"], "it gets another")

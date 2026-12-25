@@ -132,7 +132,9 @@ Two things stand in the way that this folder can't fix:
 
 Then:
 
-1. Raise the version and make a new candidate from green `main`:
+1. Raise the version in `Cargo.toml` and `Cargo.lock` of `rattle/rust/`, in its
+   `crates/exo_cli/BUILD.bazel` and in `rattle/rt/crates/exo_cli/src/status_plan.rt`. Then make
+   a new candidate from green `main`:
 
    ```sh
    gh workflow run release.yml -R bigthonk/exograph --ref main
@@ -146,7 +148,7 @@ Then:
    install. If the release is held, revert it.
 3. In the same pull request, read the [essays](../../../site/engineering/index.html) against
    the new "Limits" section and change its digest in `site/engineering/essays.test.mjs` to
-   `c3480e404d018c4d204a38bf14a7452b6c8ffaf9d29b9bb34f66d81877f0daab`. That test fails until you do.
+   `f50c569445f91801af9af9a118163bcb37b795f9ed1230caeff7e67f8875d4e4`. That test fails until you do.
 4. These also name 0.1.0 as the current release, or say that Atlas has to be built from source.
    They need their own edits for 0.2.0:
    - `docs/GUIDE.md`: opening, Install, Add your code, Check the clients, Self-hosted
@@ -172,10 +174,11 @@ python3 docs/launch/next-release/post_publish.py v0.2.0 \
 `reviewed/SHA256SUMS` is the one from the tag's own workflow run, saved before publishing. The
 script reads the release, its six files, the tag's README, the tap and crates.io. It needs
 no account and changes nothing. For the prerelease, put `v0.2.0-rc.1` in both places. The
-script then wants the prerelease notes, and 0.1.0 still as the latest release, in the tap and
-behind the usual command, with every file as `evidence.json` recorded it.
+script then wants the prerelease notes, a README without the patch, and 0.1.0 still as the
+latest release, in the tap and behind the usual command, with every file as `evidence.json`
+recorded it.
 
-As a control, against v0.1.0 it passes 11 checks and fails the three that 0.1.0 cannot pass:
+As a control, against v0.1.0 it passes 12 checks and fails the three that 0.1.0 cannot pass:
 it has no commit stamp, these notes or this README patch.
 
 By hand, after 0.2.0:

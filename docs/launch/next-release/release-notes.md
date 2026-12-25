@@ -1,4 +1,4 @@
-Exograph gives your AI assistants a shared memory: Markdown notes on your own computer, with who said what and why. It is **pre-alpha**. This release adds a web UI and is the first one built from the [portable Rust rewrite](https://github.com/bigthonk/exograph/tree/v0.2.0/rattle/rust).
+Exograph gives your AI assistants a shared memory: Markdown notes on your own computer, with who said what and why. It is **pre-alpha**. This release adds a web UI and is the first full release built from the [portable Rust rewrite](https://github.com/bigthonk/exograph/tree/v0.2.0/rattle/rust).
 
 ## New since 0.1.0
 
@@ -25,24 +25,29 @@ macOS or Linux, on 64-bit Intel, AMD or Arm. You also need `git`. There is no Wi
 
 ```sh
 curl -fsSL https://github.com/bigthonk/exograph/releases/download/v0.2.0/install.sh | sh
-~/.local/bin/exograph init
 ```
+
+Once it says `Installed exograph 0.2.0`, run `~/.local/bin/exograph init`. It makes your memory and connects your assistants.
 
 Or `brew install bigthonk/tap/exograph`, then `exograph init`. `cargo install exograph` still builds 0.1.0.
 
-The installer checks the archive it downloads. To check and read the installer first, run this in an empty folder. On macOS, write `shasum -a 256` in place of `sha256sum`.
+The installer checks the archive it downloads. To check and read the installer first, run this in an empty folder. On macOS, write `shasum -a 256` in place of `sha256sum`. If it says `install.sh: OK` and you agree with what you read, run `sh install.sh`.
 
 ```sh
 curl -fsSL -O https://github.com/bigthonk/exograph/releases/download/v0.2.0/install.sh -O https://github.com/bigthonk/exograph/releases/download/v0.2.0/SHA256SUMS
-grep ' install.sh$' SHA256SUMS | sha256sum -c -
-less install.sh
-sh install.sh
+grep ' install.sh$' SHA256SUMS | sha256sum -c - && less install.sh
 ```
 
 ## Upgrade from 0.1.0
 
 1. Quit every assistant that uses Exograph, and any server you started yourself.
-2. Copy your memory: `test ! -e ~/exograph-before-0.2.0 && cp -RLp ~/exograph ~/exograph-before-0.2.0 && echo Copied`. Go on once it says `Copied`. If it says nothing, that folder is there from an earlier try: use another name. Use your own folder if your memory is elsewhere. A Git remote is no substitute, because Exograph does not commit local notes.
+2. Copy your memory to a new folder that only you can open. If your memory is not in `~/exograph`, use its folder in the `cp`. A Git remote is no substitute, because Exograph does not commit local notes.
+
+   ```sh
+   backup="$(mktemp -d ~/exograph-before-0.2.0.XXXXXX)" && cp -RLp ~/exograph "$backup/memory" && echo "Copied to $backup/memory"
+   ```
+
+   Go on once it says `Copied to` and a folder.
 3. Run the `curl … | sh` line above. If you used Homebrew, run `brew update && brew upgrade bigthonk/tap/exograph` instead.
 4. Check that `exograph --version` says 0.2.0 (`~/.local/bin/exograph --version` if the command is not found), then start your assistants again. You don't need to run `init` again.
 
@@ -54,7 +59,7 @@ Your notes and settings are used as they are. Notes can be searched at once, and
 curl -fsSL https://github.com/bigthonk/exograph/releases/download/v0.1.0/install.sh | sh
 ```
 
-0.1.0 reads the notes that 0.2.0 wrote, so you can leave your memory where it is. Putting the copy back also takes away everything written since. The Homebrew tap only has the newest version: run `brew uninstall exograph` first. The installer puts the program in `~/.local/bin`, so change the path in each assistant's settings.
+It says `Installed exograph 0.1.0` when it worked. 0.1.0 reads the notes that 0.2.0 wrote, so you can leave your memory where it is. Putting the copy back also takes away everything written since. The Homebrew tap only has the newest version: run `brew uninstall exograph` first. The installer puts the program in `~/.local/bin`, so change the path in each assistant's settings.
 
 ## Your data
 

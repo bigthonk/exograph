@@ -62,9 +62,9 @@
 -  release. Later ones are built from the rewrite in [rattle/rust/](docs/RATTLE.md), with
 -  the UI inside.
 -- **Audited twice, not yet clean.** The findings still open are listed in
-+- **Check your version.** `exograph ui`, `demo` and `repo` need 0.2.0, the first release
-+  built from the portable Rust rewrite. The crate on crates.io is still 0.1.0. None of the
-+  native proofs applies to a release binary.
++- **Check your version.** `exograph ui`, `demo` and `repo` need 0.2.0, the first full
++  release built from the portable Rust rewrite. The crate on crates.io is still 0.1.0. None
++  of the native proofs applies to a release binary.
 +- **Audited twice, not yet clean.** Both audits read the original implementation. The
 +  findings still open are listed in
    [docs/audits/2026-12-p0-fixes.md](docs/audits/2026-12-p0-fixes.md) and

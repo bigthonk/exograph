@@ -105,14 +105,19 @@ class Drafts(unittest.TestCase):
         self.assertEqual(len(shared(RC)), 4)
         opening = NOTES[RC].replace(RC, STABLE).split("\n\n")
         self.assertTrue(opening.pop(1).startswith("**This is a prerelease of 0.2.0"))
+        opening[0] = opening[0].replace("the first one built", "the first full release built")
         self.assertEqual(opening[:2], NOTES[STABLE].split("\n\n")[:2])
 
     def test_the_installers_are_those_of_the_right_version(self):
-        def versions(tag):
-            return re.findall(r"releases/([^/]+/[^/]+)/(?:install\.sh|SHA256SUMS)", NOTES[tag])
-        self.assertEqual(versions(RC), ["download/" + RC])
+        def commands(tag):
+            return [line.strip() for line in NOTES[tag].splitlines() if "/releases/" in line]
+        at = "https://github.com/bigthonk/exograph/releases/download/%s/%s"
+        self.assertEqual(commands(RC), ['curl -fsSL -o "$trial/install.sh" ' + at % (RC, "install.sh")])
         # The install command, the two files to check by hand, and the way back.
-        self.assertEqual(versions(STABLE), ["download/" + STABLE] * 3 + ["download/v0.1.0"])
+        self.assertEqual(commands(STABLE), [
+            "curl -fsSL %s | sh" % at % (STABLE, "install.sh"),
+            "curl -fsSL -O %s -O %s" % (at % (STABLE, "install.sh"), at % (STABLE, "SHA256SUMS")),
+            "curl -fsSL %s | sh" % at % ("v0.1.0", "install.sh")])
 
     def test_the_prerelease_does_not_send_anyone_to_the_usual_install(self):
         self.assertIn("still give you 0.1.0", NOTES[RC])
@@ -203,6 +208,10 @@ class Reachable(unittest.TestCase):
             "ui/src/recap/player/index.ts": "",
         }
         self.assertEqual(reachable.unopened(before, after), ["ui/src/atlas/shut", "ui/src/recap"])
+        self.assertEqual(reachable.reached({
+            "ui/src/main.tsx": "import(`./a/view`); import(`./b/${name}`); import raw from './c.txt?raw';",
+            "ui/src/a/view.tsx": "", "ui/src/b/view.tsx": "", "ui/src/c.txt": ""}),
+            {"ui/src/main.tsx", "ui/src/a/view.tsx", "ui/src/c.txt"})
         with self.assertRaisesRegex(ValueError, "not there"):
             reachable.reached({"ui/src/main.tsx": "import './gone';"})
 
@@ -218,7 +227,7 @@ def archive(tag, target, revision):
 
 
 class Trial(unittest.TestCase):
-    """The commands of the prerelease notes, run in a made-up home."""
+    """The commands that touch somebody's memory, run in a made-up home."""
 
     # Stand-ins: curl hands out an installer, which installs a program that writes in its memory.
     CURL = """#!/bin/sh
@@ -272,6 +281,22 @@ INSTALLER
         self.assertEqual(r.stdout.splitlines()[0], "Trial folder: %s" % trial)
         return r, trial
 
+    def test_the_backup_is_whole_private_and_new_each_time(self):
+        (command,) = re.findall(r"^ +(backup=.*)$", NOTES[STABLE], re.M)
+        (self.home / "exograph").symlink_to(self.real)
+        before = self.files()
+        for _ in range(2):
+            r = subprocess.run(["bash", "-c", "umask 022; " + command], capture_output=True, text=True,
+                               env={**os.environ, "HOME": str(self.home)})
+            copy = pathlib.Path(r.stdout.strip().removeprefix("Copied to "))
+            self.assertEqual((copy / "vaults/note.md").read_text(), "my note\n", r.stderr)
+            self.assertEqual(copy.parent.stat().st_mode & 0o777, 0o700)
+            self.assertFalse(any(p.is_symlink() for p in copy.rglob("*")))
+        self.assertEqual(len(self.files()), len(before) + 2 * 3)      # one note is in two folders
+        self.real.rename(self.real.with_name("gone"))
+        r = subprocess.run(["bash", "-c", command], capture_output=True, text=True, env={**os.environ, "HOME": str(self.home)})
+        self.assertEqual(r.stdout, "")
+
     def test_it_works_on_a_copy_even_of_linked_folders(self):
         (self.home / "exograph").symlink_to(self.real)
         (self.home / "exograph-rc").mkdir()
@@ -303,9 +328,13 @@ INSTALLER
 
 def formula(tag, files):
     """The lines of packaging/homebrew/formula.sh's text that name a version or a download."""
-    return '  version "%s"\n' % tag[1:] + "".join(
-        '      url "https://github.com/bigthonk/exograph/releases/download/%s/%s"\n      sha256 "%s"\n'
-        % (tag, n, post_publish.sha256(d)) for n, d in files.items() if n.endswith(".tar.gz"))
+    def machine(cpu, target):
+        name = "exograph-%s-%s.tar.gz" % (tag, target)
+        return ('    on_%s do\n      url "https://github.com/bigthonk/exograph/releases/download/%s/%s"\n'
+                '      sha256 "%s"\n    end\n' % (cpu, tag, name, post_publish.sha256(files[name])))
+    return '  version "%s"\n\n' % tag[1:] + "\n".join(
+        "  on_%s do\n%s  end\n" % (os_, machine("arm", "aarch64-" + rest) + machine("intel", "x86_64-" + rest))
+        for os_, rest in (("macos", "apple-darwin"), ("linux", "unknown-linux-musl")))
 
 
 class Published:
@@ -330,7 +359,7 @@ class Published:
         self.old_files["SHA256SUMS"] = "".join("%s  %s\n" % (d, n) for n, d in self.public["files"].items()).encode()
         self.latest = {"tag_name": tag if stable else "v0.1.0"}
         self.latest_script = self.files["install.sh"] if stable else old
-        self.readme = patched_readme().encode() if stable else b"# Exograph\n"
+        self.readme = patched_readme().encode() if stable else (REPO / "README.md").read_bytes()
         self.formula = formula(*((tag, self.files) if stable else ("v0.1.0", self.old_files)))
         self.crate = {"crate": {"max_version": "0.1.0"}}
 
@@ -374,7 +403,7 @@ class PostPublish(unittest.TestCase):
         self.damaged(["the tag is at the reviewed commit"], commit={"sha": "cd" * 20})
         self.damaged(["the notes are the reviewed ones"], release={"body": NOTES[STABLE].replace("pre-alpha", "stable")})
         self.damaged(["the notes are the reviewed ones"], release={"body": None})
-        self.damaged(["the tag's README has the patch"], readme=b"# Exograph\n")
+        self.damaged(["the tag's README has the patch"], readme=(REPO / "README.md").read_bytes())
         old = post_publish.changed(PATCH, "-")[0]
         self.damaged(["the tag's README has the patch"], readme=(patched_readme() + old + "\n").encode())
         self.damaged(["it is the latest release"], latest={"tag_name": "v0.1.0"})
@@ -382,7 +411,8 @@ class PostPublish(unittest.TestCase):
         good = Published()
         a, b = (post_publish.sha256(good.files["exograph-v0.2.0-%s.tar.gz" % t]) for t in post_publish.TARGETS[:2])
         for text in ("", formula("v0.1.0", good.old_files), good.formula.replace('"0.2.0"', '"0.1.0"'),
-                     good.formula.replace(a, "@").replace(b, a).replace("@", b)):
+                     good.formula.replace(a, "@").replace(b, a).replace("@", b),
+                     re.sub(r"on_(arm|intel)", lambda m: "on_intel" if m[1] == "arm" else "on_arm", good.formula)):
             self.damaged(["the Homebrew tap has it"], formula=text)
         self.damaged(["crates.io has 0.1.0, as the notes say"], crate={"crate": {"max_version": "0.2.0"}})
 
@@ -392,6 +422,13 @@ class PostPublish(unittest.TestCase):
         for other in (tag, "v0.0.9"):
             self.damaged(["latest is still v0.1.0"], tag, latest={"tag_name": other})
         good = Published(tag)
+        usual, direct = "releases/latest/download/", "releases/download/%s/" % tag
+        self.damaged(["the tag's README has the usual install command and no other",
+                      "the tag's README does not have the patch"], tag,
+                     readme=good.readme.decode().replace(usual, direct).encode())
+        self.damaged(["the tag's README has the usual install command and no other"], tag,
+                     readme=good.readme.replace(b"bigthonk/exograph/releases/latest", b"other/exograph/releases/latest"))
+        self.damaged(["the tag's README does not have the patch"], tag, readme=patched_readme().encode())
         for script in (good.files["install.sh"], good.latest_script + b"exit 1\n"):
             self.damaged(["the README's command still gets the installer of v0.1.0"], tag, latest_script=script)
         self.damaged(["the notes are the reviewed ones"], tag, release={"body": NOTES[STABLE]})
@@ -401,7 +438,8 @@ class PostPublish(unittest.TestCase):
         a, b = (good.public["files"]["exograph-v0.1.0-%s.tar.gz" % t] for t in post_publish.TARGETS[:2])
         for text in ("", good.formula.replace('"0.1.0"', '"0.0.9"'), good.formula.replace(a, "00"),
                      good.formula.replace(a, "@").replace(b, a).replace("@", b),
-                     good.formula + formula(tag, good.files), formula(tag, good.files)):
+                     good.formula + formula(tag, good.files), formula(tag, good.files),
+                     re.sub(r"on_(arm|intel)", lambda m: "on_intel" if m[1] == "arm" else "on_arm", good.formula)):
             self.damaged(["the Homebrew tap still has v0.1.0"], tag, formula=text)
 
     def test_other_files_are_seen(self):
