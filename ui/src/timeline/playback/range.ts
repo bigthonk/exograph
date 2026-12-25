@@ -47,10 +47,10 @@ export function choicesFor(
   return [one(here), ...folder, ...all, ...others];
 }
 
-/** From the day in view, or the first of `ticks`, to `today`. */
+/** From the day in view, unless it is still to come, or the first of `ticks`, to `today`. */
 export function rangeFor(ticks: readonly string[], day: string | null, today: string) {
   const first = ticks.find((tick) => isDay(tick) && tick <= today);
-  const from = day !== null && isDay(day) && day < today ? day : (first ?? today);
+  const from = day !== null && isDay(day) && day <= today ? day : (first ?? today);
   return { from, to: today };
 }
 

@@ -44,10 +44,21 @@ interface StageEdge {
   way: Way;
 }
 
+/** How much is known of what lies between two days. */
+export type Sure = 'whole' | 'part' | 'missing';
+
+export function sureOf(before: HistoryFrame, after: HistoryFrame): Sure {
+  const states = [before.state, after.state];
+  if (states.includes('missing')) return 'missing';
+  return states.includes('part') ? 'part' : 'whole';
+}
+
 export interface Step {
   frame: HistoryFrame;
   /** Since the step before; null for the first. */
   changes: FrameChanges | null;
+  /** When it is not whole, a change that was not found may still be there. */
+  sure: Sure;
   notes: readonly StageNote[];
   edges: readonly StageEdge[];
   /** Links that nothing dates: they may be younger than the day. */
@@ -141,7 +152,8 @@ export function stageOf({ frames, places }: GraphHistory): Stage {
     }
     const undated = frame.undatedEdges.flatMap((edge) => ends(edge, here) ?? []);
     for (const id of [...came, ...changed]) touched.add(id);
-    return { frame, changes, notes, edges, undated, unplaced };
+    const sure = before ? sureOf(before, frame) : 'whole';
+    return { frame, changes, sure, notes, edges, undated, unplaced };
   });
   return {
     steps,

@@ -32,12 +32,12 @@ export function clientOf(
   return {
     ...client,
     session: () => Promise.resolve({ ...session, vaults: { read: read.filter(open), write: [] } }),
-    get: (route, query, options) => {
+    get: async (route, query, options) => {
       if (route !== 'graph') return client.get(route, query, options);
       const asked: GraphQuery = (query as GraphQuery | undefined) ?? {};
-      return asked.vault === undefined
-        ? (Promise.resolve(overview(vaults, open)) as never)
-        : (server.get('graph', asked, options) as never);
+      if (asked.vault !== undefined) return server.get('graph', asked, options) as never;
+      await server.onCall({ route: 'graph', query: asked });
+      return overview(vaults, open) as never;
     },
     call: ((tool: 'read', args: never, options: never) => {
       client.calls.push({ tool, args });

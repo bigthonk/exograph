@@ -11,7 +11,17 @@ import { MAX_LINKED, about, isEmpty, linkedWith, readEvidence } from './evidence
 import { overviewOf, paint } from './paint';
 import { choicesFor, rangeFor, rangeProblem } from './range';
 import { LAND_MS, STEP_MS, landedAt, pictureAt, stageOf, stepAt } from './stage';
-import { changedNotes, gapsOf, linkText, rangeNotes, skippedText, stepText } from './words';
+import { vaultsOf } from './useHistory';
+import {
+  changedLinks,
+  changedNotes,
+  changesText,
+  gapsOf,
+  linkText,
+  rangeNotes,
+  skippedText,
+  stepText,
+} from './words';
 
 const load = (time: TimeMeaning, vaults: SyntheticVaults = HARBOR_VAULTS, maxFrames = 24) =>
   readerFor(new SyntheticServer(vaults), Object.keys(vaults)).load({
@@ -21,8 +31,7 @@ const load = (time: TimeMeaning, vaults: SyntheticVaults = HARBOR_VAULTS, maxFra
     maxFrames,
   });
 
-const wordsOf = (history: GraphHistory) =>
-  stageOf(history).steps.map(({ frame, changes }) => stepText(frame, changes));
+const wordsOf = (history: GraphHistory) => stageOf(history).steps.map(stepText);
 
 /** A note that counts for one month only. */
 const PASSING: SyntheticVaults = {
@@ -64,7 +73,7 @@ describe('a late correction', () => {
   it('is marked as a replacement once it is there, and says which line stopped', async () => {
     const { steps } = stageOf(await load('knowledge'));
     const step = steps.find(({ frame }) => frame.day === '2026-03-10');
-    expect(step?.changes && changedNotes(step.changes)).toMatchObject([
+    expect(step?.changes && changedNotes(step.changes, step.frame)).toMatchObject([
       {
         node: { title: 'Harbor refunds' },
         tags: ['replacement'],
@@ -188,6 +197,86 @@ describe('the words', () => {
     }
   });
 
+  it('do not take silence for no change', async () => {
+    // Stamps of days still to come: nothing is known of either.
+    const reader = readerFor(new SyntheticServer(HARBOR_VAULTS), [HARBOR], '2026-06-01');
+    const history = await reader.load({
+      scope: { vaults: [HARBOR] },
+      from: '2027-01-01',
+      to: '2027-02-01',
+      time: 'knowledge',
+    });
+    expect(wordsOf(history)).toEqual([
+      '2027-01-01: Not known.',
+      '2027-02-01: Not known. What changed is not known.',
+    ]);
+    const [step] = stageOf(await load('effective')).steps.filter(({ changes }) => changes);
+    const none = { entered: [], ended: [], removed: [], unknown: [], changed: [] };
+    const nothing = { before: '', after: '', ...step?.changes, nodes: none, edges: none };
+    expect(changesText(nothing, 'whole')).toBe('No change');
+    expect(changesText(nothing, 'part')).toBe('No change that is known');
+  });
+
+  it('list a note and a link of the day whose past is not known', async () => {
+    const server = new SyntheticServer(HARBOR_VAULTS);
+    server.onCall = (call) => {
+      if (call.route === 'graph' && call.query.as_of === '2026-02-20') {
+        throw new ApiError(500, 'internal', 'no');
+      }
+    };
+    const history = await readerFor(server, [HARBOR]).load({
+      scope: { vaults: [HARBOR] },
+      from: '2026-02-20',
+      to: '2026-06-01',
+      time: 'effective',
+      maxFrames: 2,
+    });
+    const step = stageOf(history).steps.at(-1);
+    if (!step?.changes) throw new Error('no step');
+    expect(history.frames[0]?.state).toBe('missing');
+    const notes = changedNotes(step.changes, step.frame);
+    expect(notes.map(({ node }) => node.title).sort()).toEqual([
+      'Harbor refunds',
+      'Harbor shipping',
+    ]);
+    for (const { says } of notes) expect(says).toMatch(/Whether it was there before is not known$/);
+    const links = changedLinks(step.changes, step.frame);
+    expect(links).toHaveLength(step.frame.edges.length);
+    expect(links[0]?.says).toBe('not known whether it was there before');
+  });
+
+  it('leave open what a replacement without a day leaves open', async () => {
+    const vaults: SyntheticVaults = {
+      [HARBOR]: [
+        {
+          path: 'a.md',
+          title: 'Quay',
+          lines: [
+            { id: 'one', written: '2026-02-01', date: '2026-02-01' },
+            { id: 'two', supersedes: 'a.md#one', date: '2026-03-01' },
+            { id: 'three', written: '2026-04-01', date: '2026-04-01' },
+          ],
+        },
+      ],
+    };
+    const { frames } = await load('knowledge', vaults);
+    const node = frames.at(-1)?.nodes[0];
+    expect(node).toMatchObject({ lines: 2, applies: 1, unclear: 1 });
+    const { steps } = stageOf(await load('knowledge', vaults));
+    const said = steps.flatMap(({ frame, changes }) =>
+      changes ? changedNotes(changes, frame).map(({ says }) => says) : [],
+    );
+    expect(said.join(' ')).toMatch(/of them applies, not known of 1/);
+    // One that applied and is in doubt now did not surely stop.
+    const [step] = steps.filter(({ changes }) => changes?.nodes.changed.length);
+    const [change] = step?.changes?.nodes.changed ?? [];
+    if (!step?.changes || !change) throw new Error('no change');
+    const before = { ...change.before, applies: 1, unclear: 0, applyingIds: ['one'] };
+    const nodes = { ...step.changes.nodes, changed: [{ ...change, before }] };
+    const [listed] = changedNotes({ ...step.changes, nodes }, step.frame);
+    expect(listed?.says).not.toMatch(/stopped applying/);
+  });
+
   it('name a link by the titles known by then, else by its path', async () => {
     const { frames } = await load('knowledge');
     const edge = frames.at(-1)?.edges.find(({ name }) => name === 'contradicts');
@@ -208,6 +297,10 @@ describe('the range', () => {
     expect(rangeFor([], null, '2026-06-01')).toEqual({ from: '2026-06-01', to: '2026-06-01' });
   });
 
+  it('begins today when today is the day in view', () => {
+    expect(rangeFor(['2026-02-02'], '2026-06-01', '2026-06-01').from).toBe('2026-06-01');
+  });
+
   it('has two real days in order', () => {
     expect(rangeProblem('', '2026-06-01')).toMatch(/Choose/);
     expect(rangeProblem('2026-06-02', '2026-06-01')).toMatch(/after/);
@@ -223,6 +316,30 @@ describe('the range', () => {
     expect(second?.scope).toEqual({ vaults: ['b'], folder: 'plans' });
     expect(choicesFor([], { vault: null, folder: null })).toEqual([]);
   });
+});
+
+it('finds each vault that a history tells of, at the far end of a link too', async () => {
+  const vaults: SyntheticVaults = {
+    [HARBOR]: [
+      {
+        path: 'a.md',
+        lines: [
+          {
+            id: 'a',
+            date: '2026-02-01',
+            links: [{ name: 'uses', vault: 'team/yard', note: 'b.md' }],
+          },
+        ],
+      },
+    ],
+    'team/yard': [{ path: 'b.md', lines: [{ id: 'b', date: '2026-02-01' }] }],
+  };
+  const history = await readerFor(new SyntheticServer(vaults), Object.keys(vaults)).load({
+    scope: { vaults: [HARBOR] },
+    ...YEAR,
+    time: 'effective',
+  });
+  expect([...vaultsOf(history)].sort()).toEqual([HARBOR, 'team/yard']);
 });
 
 describe('the evidence', () => {

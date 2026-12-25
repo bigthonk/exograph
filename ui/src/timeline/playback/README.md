@@ -17,16 +17,17 @@ with [`../history`](../history/README.md), plays them on the clock and the paint
 cards of [`../reflections`](../reflections/README.md). This folder is the adapter between the
 three. It keeps no copy of their rules.
 
-| File                                   | Holds                                                                       |
-| -------------------------------------- | --------------------------------------------------------------------------- |
-| `Timelapse.tsx`, `TimelapseToggle.tsx` | The sheet with its form, and the button. The sheet's code loads when opened |
-| `useTimelapse.ts`                      | Whether it is open, for one history entry                                   |
-| `useHistory.ts`                        | One question at a time: a newer one cancels an older one                    |
-| `range.ts`                             | The scopes and the range it opens with                                      |
-| `stage.ts`, `paint.ts`                 | The picture at any moment, from the frames alone                            |
-| `Player.tsx`, `PlaybackMap.tsx`        | The map, its controls, what changed, and every day in words                 |
-| `words.ts`                             | All that is said of a day                                                   |
-| `evidence.ts`, `EvidenceView.tsx`      | The `read` calls for one note's reversals and predictions, and their cards  |
+| File                              | Holds                                                                      |
+| --------------------------------- | -------------------------------------------------------------------------- |
+| `TimelapseSheet.tsx`              | The button, and the sheet that covers the map from the moment it opens     |
+| `Timelapse.tsx`                   | What stands in the sheet: the form and the days. Loaded when first opened  |
+| `useTimelapse.ts`                 | Whether it is open, for one history entry                                  |
+| `useHistory.ts`                   | One question at a time: a newer one cancels an older one                   |
+| `range.ts`                        | The scopes and the range it opens with                                     |
+| `stage.ts`, `paint.ts`            | The picture at any moment, from the frames alone                           |
+| `Player.tsx`, `PlaybackMap.tsx`   | The map, its controls, what changed, and every day in words                |
+| `words.ts`                        | All that is said of a day                                                  |
+| `evidence.ts`, `EvidenceView.tsx` | The `read` calls for one note's reversals and predictions, and their cards |
 
 ## What it does
 
@@ -44,19 +45,21 @@ three. It keeps no copy of their rules.
 
 ## What stays as it was
 
-The timelapse is no part of the address. It writes no history entry, moves no camera and
-publishes nothing on the live feed. The page under it is inert and its keys rest, so a close
+The timelapse is no part of the address. It writes no history entry and moves no camera, and
+playing makes no call. The page under it is inert and its keys rest, so a close
 gives back the same map, selection, day and comparison. Going to another page or entry
 closes it.
 
 The reads go to the server as the viewer's own. By stamps, and for evidence, they are `read`
-and `links` calls, which the live feed leaves out unless it shows the viewer's own calls.
+and `links` calls. The live feed leaves the viewer's own calls out by default. With those
+turned on, it shows them.
 
 ## Access
 
-Everything is read with the viewer's session, and every open of the sheet reads again. When
-the memory changes, or evidence cannot be read, the session is asked for again: if a vault
-of the range has closed, all of its days leave the screen, and the sheet names that vault.
+Everything is read with the viewer's session, and every open of the sheet reads again. The
+session is asked for with each range, when the memory changes, and when evidence or a note
+linked with it cannot be read. If a vault that the days tell of has closed, all of the days
+leave the screen, and the sheet names that vault.
 `absent` and `places` of a history hold names that no day shows yet. They are never shown.
 
 ## Limits

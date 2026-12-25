@@ -17,12 +17,13 @@ import {
 import { Button } from '../../components/Button';
 import { RecapClock, SPEEDS, type Speed } from '../../recap/player';
 import { useTheme } from '../../theme/theme-context';
-import { compareFrames, type FrameChanges, type GraphHistory } from '../history';
+import { compareFrames, type GraphHistory } from '../history';
 import { linkedWith, type EvidenceNote } from './evidence';
 import { EvidenceView } from './EvidenceView';
 import { PlaybackMap } from './PlaybackMap';
-import { landedAt, pictureAt, stageOf, stepAt, type Stage, type Step } from './stage';
+import { landedAt, pictureAt, stageOf, stepAt, sureOf, type Stage, type Step } from './stage';
 import {
+  changedLinks,
   changedNotes,
   changesText,
   count,
@@ -32,6 +33,8 @@ import {
   skippedText,
   stepText,
   totalsText,
+  type ListedLink,
+  type ListedNote,
 } from './words';
 
 /** Changed notes and links listed before the rest are asked for. */
@@ -86,6 +89,10 @@ export function Player({ history, onDay, today, onEvidence, onFailed, children }
       back.current?.focus();
       back.current = null;
     }
+    // What is open goes with the days it was opened from.
+    return () => {
+      onEvidence(null);
+    };
   }, [opened, close, onEvidence]);
 
   const open = (note: EvidenceNote, day: string, from: HTMLElement) => {
@@ -154,10 +161,10 @@ function Days({
     [clock, steps.length],
   );
   if (!step) return null;
-  const { frame, changes } = step;
+  const { frame } = step;
   const last = steps.length - 1;
   const several = last > 0;
-  const words = stepText(frame, changes);
+  const words = stepText(step);
   return (
     <>
       <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
@@ -302,28 +309,26 @@ function Changed({
 }) {
   const heading = useId();
   const [first, step] = [steps[0], steps[index]];
-  const changes = useMemo<FrameChanges | null>(
-    () =>
-      since === 'first' && first && step && index > 1
-        ? compareFrames(first.frame, step.frame)
-        : (step?.changes ?? null),
-    [since, first, step, index],
-  );
-  const notes = useMemo(
-    () => (changes ? changedNotes(changes) : step ? firstNotes(step.frame) : []),
-    [changes, step],
-  );
+  const { changes, sure } = useMemo<Pick<Step, 'changes' | 'sure'>>(() => {
+    if (since === 'first' && first && step && index > 1) {
+      return {
+        changes: compareFrames(first.frame, step.frame),
+        sure: sureOf(first.frame, step.frame),
+      };
+    }
+    return step ?? { changes: null, sure: 'missing' };
+  }, [since, first, step, index]);
+  const [notes, links] = useMemo((): [ListedNote[], ListedLink[]] => {
+    if (!step) return [[], []];
+    const { frame } = step;
+    return changes
+      ? [changedNotes(changes, frame), changedLinks(changes, frame)]
+      : [firstNotes(frame), frame.edges.map((edge) => ({ edge, says: '' }))];
+  }, [changes, step]);
   if (!step) return null;
   const { frame } = step;
   const skipped = since === 'first' && index > 1 ? null : skippedText(frame, history.time);
   const titles = titlesOf(steps, index);
-  const links = changes
-    ? [
-        ...changes.edges.entered.map((edge) => ({ edge, says: 'came' })),
-        ...changes.edges.ended.map((edge) => ({ edge, says: 'ended' })),
-        ...changes.edges.removed.map((edge) => ({ edge, says: 'removed' })),
-      ]
-    : [];
   return (
     <section
       aria-labelledby={heading}
@@ -351,7 +356,7 @@ function Changed({
       ) : null}
       <p className="text-md text-fg">
         {changes
-          ? `${changesText(changes)}.`
+          ? `${changesText(changes, sure)}.`
           : frame.state === 'missing'
             ? 'The timelapse starts here, with a day that is not known.'
             : frame.nodes.length === 0
@@ -401,16 +406,24 @@ function Changed({
       </Some>
       <Some
         items={links}
-        label="Links that changed"
+        label={changes ? 'Links that changed' : 'Links of the first day'}
         more={(n) => `Show ${count(n, 'more link')}`}
         keyOf={({ edge }) => edge.id}
       >
         {({ edge, says }) => (
           <p className="text-fg-muted">
             {linkText(edge, titles)}
-            {says === 'came' ? '' : `, ${says}`}
+            {says ? `, ${says}` : ''}
           </p>
         )}
+      </Some>
+      <Some
+        items={frame.undatedEdges}
+        label="Links with no date"
+        more={(n) => `Show ${count(n, 'more link')} with no date`}
+        keyOf={({ id }) => id}
+      >
+        {(edge) => <p className="text-fg-muted">{linkText(edge, titles)}, no date</p>}
       </Some>
       {onDay && frame.state !== 'missing' ? (
         <p>
@@ -510,8 +523,8 @@ const EveryDay = memo(function EveryDay({
         Every day in words
       </h2>
       <ol className="flex flex-col gap-3">
-        {steps.map(({ frame, changes }, i) => {
-          const names = changes ? changedNotes(changes).map(({ node }) => node.title) : [];
+        {steps.map(({ frame, changes, sure }, i) => {
+          const names = changes ? changedNotes(changes, frame).map(({ node }) => node.title) : [];
           const rest = names.length - NAMES;
           return (
             <li key={frame.day} className="flex items-start gap-3">
@@ -526,7 +539,7 @@ const EveryDay = memo(function EveryDay({
               </Button>
               <div className="min-w-0 flex-1">
                 <p className="text-fg">
-                  {totalsText(frame)}.{changes ? ` ${changesText(changes)}.` : ''}
+                  {totalsText(frame)}.{changes ? ` ${changesText(changes, sure)}.` : ''}
                 </p>
                 {names.length > 0 ? (
                   <p className="text-fg-muted">

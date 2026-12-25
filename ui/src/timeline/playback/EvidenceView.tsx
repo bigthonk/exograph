@@ -44,7 +44,10 @@ export function EvidenceView({
     const { signal } = controller;
     readEvidence(api, note, linked, signal).then(
       (evidence) => {
-        if (!signal.aborted) setGot({ round, evidence });
+        if (signal.aborted) return;
+        setGot({ round, evidence });
+        // One linked note that cannot be read may be the first sign that the vault closed.
+        if (evidence.failed > 0) onFailed();
       },
       (error: unknown) => {
         if (signal.aborted) return;

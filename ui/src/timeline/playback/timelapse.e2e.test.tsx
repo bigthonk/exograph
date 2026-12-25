@@ -10,7 +10,7 @@ import { ApiError } from '../../api/client';
 import { quietCanvas, recordingContext, renderApp, withPath2D } from '../../atlas/test-helpers';
 import { publishMemoryChange } from '../../live/changes';
 import { SyntheticServer, type SyntheticVaults } from '../history/synthetic';
-import { HARBOR, HARBOR_VAULTS, REFUNDS } from '../history/testing';
+import { HARBOR, HARBOR_VAULTS, REFUNDS, SHIPPING } from '../history/testing';
 import { clientOf, fleet } from './testing';
 // Loaded here, so that no test waits for it.
 import './Timelapse';
@@ -199,6 +199,66 @@ describe('the original viewpoint', () => {
       expect(screen.getByTestId('atlas-as-of')).toHaveTextContent('2026-02-16');
     });
     expect(router.state.location.search).toMatch(/as_of=2026-02-16/);
+    await router.navigate(-1);
+    await waitFor(() => {
+      expect(screen.getByTestId('atlas-as-of')).toHaveTextContent('Now');
+    });
+    expect(router.state.location.search).not.toMatch(/as_of/);
+  });
+
+  it('starts from a date that was just typed, whose map is still on its way', async () => {
+    const { user, server, router } = setup();
+    await waitFor(() => {
+      expect(document.body).toHaveTextContent(/2 notes/);
+    });
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.onCall = () => held;
+    const field = await screen.findByLabelText('Date to view');
+    await user.click(field);
+    fireEvent.change(field, { target: { value: '2026-03-05' } });
+    await user.click(await toggle());
+    expect(await screen.findByLabelText('From')).toHaveValue('2026-03-05');
+    const moves: string[] = [];
+    const stop = router.subscribe(({ location }) => moves.push(location.key));
+    release();
+    await day();
+    await user.keyboard('{Escape}');
+    await closed();
+    stop();
+    // The date is the reader's own, and the timelapse adds nothing to it.
+    expect(moves).toEqual([]);
+    expect(router.state.location.search).toMatch(/as_of=2026-03-05/);
+    await waitFor(() => {
+      expect(screen.getByTestId('atlas-as-of')).toHaveTextContent('2026-03-05');
+    });
+  });
+
+  it('leaves no control under the sheet to the keyboard, a refused date included', async () => {
+    const { user, server } = setup();
+    await waitFor(() => {
+      expect(document.body).toHaveTextContent(/2 notes/);
+    });
+    server.onCall = (call) => {
+      if (call.route === 'graph' && call.query.as_of === '2026-03-05') {
+        throw new ApiError(400, 'invalid_argument', 'not that day', undefined, 'as_of');
+      }
+    };
+    const field = await screen.findByLabelText('Date to view');
+    await user.click(field);
+    fireEvent.change(field, { target: { value: '2026-03-05' } });
+    await user.click(screen.getByRole('button', { name: 'Compare' }));
+    const dismiss = await screen.findByRole('button', { name: 'Dismiss' });
+    await open(user);
+    expect(dismiss.closest('[inert]')).not.toBeNull();
+    const inSheet = await sheet();
+    const main = document.querySelector('main');
+    const free = [...(main?.querySelectorAll('button, input, select, a[href]') ?? [])].filter(
+      (control) => !inSheet.contains(control) && !control.closest('[inert]'),
+    );
+    expect(free).toEqual([]);
   });
 
   it('closes when the reader goes elsewhere', async () => {
@@ -297,16 +357,33 @@ describe('playing', () => {
     await open(user);
     const slider = screen.getByRole('slider', { name: 'Day of the timelapse' });
     const last = Number(slider.getAttribute('max'));
-    for (let i = 0; i < last + 2; i += 1) {
-      await user.click(screen.getByRole('button', { name: 'Next day' }));
-    }
-    expect(screen.getByRole('button', { name: 'Next day' })).toHaveFocus();
+    const [previous, next] = ['Previous day', 'Next day'].map((name) =>
+      screen.getByRole('button', { name }),
+    );
+    screen.getByRole('button', { name: 'Play' }).focus();
+    await user.tab();
+    await user.tab();
+    expect(next).toHaveFocus();
+    await user.keyboard('{Enter}'.repeat(last + 2));
+    expect(next).toHaveFocus();
     expect(slider).toHaveValue(String(last));
     expect(slider).toHaveAttribute('aria-valuetext', expect.stringMatching(/^2026-06-01, 2 notes/));
-    for (let i = 0; i < last + 2; i += 1) {
-      await user.click(screen.getByRole('button', { name: 'Previous day' }));
-    }
+    await user.tab({ shift: true });
+    expect(previous).toHaveFocus();
+    await user.keyboard(' '.repeat(last + 2));
     expect(slider).toHaveValue('0');
+  });
+
+  it('names every link of a day in words, with and without a date', async () => {
+    const { user } = setup();
+    await open(user);
+    await show(user, '2026-06-01', '2026-06-01');
+    const first = within(await screen.findByRole('list', { name: 'Links of the first day' }));
+    expect(first.getAllByRole('listitem').length).toBeGreaterThan(0);
+    const undated = within(screen.getByRole('list', { name: 'Links with no date' }));
+    expect(
+      undated.getByText('Link: Harbor refunds → Harbor shipping (relates to), no date'),
+    ).toBeVisible();
   });
 
   it.each([
@@ -413,6 +490,66 @@ describe('what cannot be shown', () => {
     // The evidence went with them: one Escape closes the sheet.
     await user.keyboard('{Escape}');
     await closed();
+  });
+
+  it('takes them away when a linked note is the first to be refused', async () => {
+    const { user, server } = setup();
+    await open(user);
+    await user.click(screen.getByRole('button', { name: 'Show 2026-02-16' }));
+    server.onCall = (call) => {
+      if (call.route === 'read' && call.args.note === SHIPPING) server.closed.add(HARBOR);
+    };
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    expect(await screen.findByText(/You can no longer read team\/harbor/)).toBeVisible();
+    expect(within(await sheet()).queryByText(/Harbor refunds/)).toBeNull();
+  });
+
+  it('takes a closed vault from the days on screen, whichever question the news came for', async () => {
+    const { user, server, client } = setup(TWO, '/atlas');
+    await open(user);
+    // The first look at the session is answered only after the next range is on screen.
+    const answer = client.session.bind(client);
+    const late: Array<() => void> = [];
+    client.session = () =>
+      new Promise((resolve, reject) => {
+        late.push(() => {
+          answer().then(resolve, reject);
+        });
+      });
+    publishMemoryChange('look');
+    await waitFor(
+      () => {
+        expect(late).toHaveLength(1);
+      },
+      { timeout: 3_000 },
+    );
+    client.session = answer;
+    await show(user, '2026-04-01', '2026-06-01');
+    await day();
+    expect(screen.getByRole('region', { name: 'Every day in words' })).toHaveTextContent('Gate');
+    // It is older than what the server said since, so the server is asked once more.
+    server.closed.add(YARD);
+    late[0]?.();
+    expect(await screen.findByText(/You can no longer read team\/yard/)).toBeVisible();
+    expect(screen.queryByText(/Gate/)).toBeNull();
+  });
+
+  it('shows no day before the server has said what may be read', async () => {
+    const { user, client } = setup();
+    await toggle();
+    let answer: () => void = () => undefined;
+    const session = client.session.bind(client);
+    client.session = () =>
+      new Promise((resolve, reject) => {
+        answer = () => {
+          session().then(resolve, reject);
+        };
+      });
+    await user.click(await toggle());
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(screen.queryByTestId('timelapse-day')).toBeNull();
+    answer();
+    await day();
   });
 
   it('says why a range is none, and asks nothing', async () => {

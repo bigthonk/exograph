@@ -9,7 +9,6 @@ import { Button } from '../components/Button';
 import { AlertIcon } from '../components/icons';
 import { CompareToggle, ComparisonPanel } from '../timeline';
 import { TimelapseSheet, TimelapseToggle, useTimelapse } from '../timeline/playback';
-import { asOfDay } from './day';
 import { tickIndex } from './scrub';
 
 export interface ScrubberProps {
@@ -85,6 +84,7 @@ export function Scrubber(props: ScrubberProps) {
     <div className="relative shrink-0 border-t border-line bg-surface">
       {props.error ? (
         <div
+          inert={timelapse.open}
           role="alert"
           className="flex items-center gap-3 border-b border-danger bg-danger-soft px-4 py-2 text-sm"
         >
@@ -183,7 +183,6 @@ export function Scrubber(props: ScrubberProps) {
       {timelapse.open ? (
         <TimelapseSheet
           ticks={ticks}
-          day={asOf === null ? null : asOfDay(resolved ?? asOf)}
           onDay={(day) => {
             timelapse.stop();
             jump(day);

@@ -1,0 +1,101 @@
+// What the viewer may still read, asked and answered in any order.
+
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { expect, it } from 'vitest';
+
+import type { ApiClient } from '../../api/client';
+import type { Session } from '../../api/generated';
+import { SESSION, fakeClient } from '../../test/fixtures';
+import { SyntheticServer } from '../history/synthetic';
+import { HARBOR, HARBOR_VAULTS } from '../history/testing';
+import type { Ask } from './range';
+import { useHistory } from './useHistory';
+
+const SIGNED: Session = { ...SESSION, vaults: { read: [HARBOR], write: [] } };
+const OPEN = SIGNED;
+const SHUT: Session = { ...SESSION, vaults: { read: [], write: [] } };
+const ask = (from: string): Ask => ({
+  scope: { vaults: [HARBOR] },
+  from,
+  to: '2026-06-01',
+  time: 'effective',
+});
+
+function setup() {
+  const server = new SyntheticServer(HARBOR_VAULTS);
+  const looks: Array<{ answer: (session: Session) => void; fail: () => void }> = [];
+  const api = {
+    ...fakeClient(),
+    get: server.get,
+    call: server.call,
+    session: () =>
+      new Promise<Session>((resolve, reject) => {
+        looks.push({
+          answer: resolve,
+          fail: () => {
+            reject(new Error('no answer'));
+          },
+        });
+      }),
+  } as unknown as ApiClient;
+  const first = ask('2026-02-01');
+  const hook = renderHook(({ of }: { of: Ask }) => useHistory(api, SIGNED, of), {
+    initialProps: { of: first },
+  });
+  return { looks, ...hook };
+}
+type Setup = ReturnType<typeof setup>;
+
+const settle = (looks: Setup['looks'], n: number, session: Session) =>
+  act(async () => {
+    looks[n]?.answer(session);
+    await Promise.resolve();
+  });
+
+/** The first range is on screen. */
+async function shown() {
+  const all = setup();
+  await settle(all.looks, 0, OPEN);
+  await waitFor(() => {
+    expect(all.result.current.history).toBeDefined();
+  });
+  return all;
+}
+
+it('drops the days when an answer to an earlier range tells of a closed vault', async () => {
+  const { looks, result, rerender } = await shown();
+  act(() => {
+    result.current.recheck();
+  });
+  rerender({ of: ask('2026-03-01') });
+  expect(looks).toHaveLength(3);
+  // The later question is answered first, before the vault closes.
+  await settle(looks, 2, OPEN);
+  await waitFor(() => {
+    expect(result.current.history?.frames[0]?.day).toBe('2026-03-01');
+  });
+  await settle(looks, 1, SHUT);
+  // Which of the two is true is for the server to say.
+  expect(looks).toHaveLength(4);
+  expect(result.current.history).toBeDefined();
+  await settle(looks, 3, SHUT);
+  expect(result.current).toMatchObject({ history: undefined, closed: [HARBOR] });
+  // They do not come back by themselves.
+  act(() => {
+    result.current.recheck();
+  });
+  await settle(looks, 4, OPEN);
+  expect(result.current).toMatchObject({ history: undefined, closed: [HARBOR] });
+});
+
+it('keeps the days when the session cannot be asked for', async () => {
+  const { looks, result, rerender } = await shown();
+  rerender({ of: ask('2026-03-01') });
+  await act(async () => {
+    looks[1]?.fail();
+    await Promise.resolve();
+  });
+  await waitFor(() => {
+    expect(result.current.history?.frames[0]?.day).toBe('2026-03-01');
+  });
+});

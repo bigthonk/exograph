@@ -4,7 +4,6 @@
 
 import { noteKey } from '../../atlas/layout';
 import type {
-  Changes,
   FrameChanges,
   Gap,
   GraphHistory,
@@ -14,6 +13,7 @@ import type {
   TimeMeaning,
   VaultCoverage,
 } from '../history';
+import type { Step, Sure } from './stage';
 
 /** The words around the numbers are English, and so are these. */
 const LOCALE = 'en';
@@ -56,7 +56,7 @@ export function totalsText(frame: HistoryFrame): string {
 }
 
 /** What came and went between two days: "1 note came, 2 changed, 1 link ended". */
-export function changesText({ nodes, edges }: FrameChanges): string {
+export function changesText({ nodes, edges }: FrameChanges, sure: Sure): string {
   const parts = [
     tell(nodes.entered.length, 'note', 'came'),
     tell(nodes.changed.length, 'note', 'changed'),
@@ -67,8 +67,9 @@ export function changesText({ nodes, edges }: FrameChanges): string {
     ...links(edges.removed).map((some) => `${some} removed`),
   ].filter(Boolean);
   const doubt = nodes.unknown.length + edges.unknown.length;
+  if (parts.length === 0 && sure === 'missing') return 'What changed is not known';
   const known = parts.length === 0 ? 'No change that is known' : list(parts);
-  if (doubt === 0) return parts.length === 0 ? 'No change' : known;
+  if (doubt === 0) return parts.length === 0 && sure === 'whole' ? 'No change' : known;
   return `${known}. Whether ${count(doubt, 'more note or link', 'more notes or links')} came or went is not known`;
 }
 
@@ -77,8 +78,15 @@ function tell(n: number, one: string, verb: string, many = verb): string {
 }
 
 /** A step for the live region and for the list. */
-export function stepText(frame: HistoryFrame, changes: FrameChanges | null): string {
-  const parts = [`${frame.day}: ${totalsText(frame)}`, ...(changes ? [changesText(changes)] : [])];
+export function stepText({
+  frame,
+  changes,
+  sure,
+}: Pick<Step, 'frame' | 'changes' | 'sure'>): string {
+  const parts = [
+    `${frame.day}: ${totalsText(frame)}`,
+    ...(changes ? [changesText(changes, sure)] : []),
+  ];
   return `${parts.join('. ')}.`;
 }
 
@@ -163,9 +171,11 @@ export interface ListedNote {
   tags: string[];
 }
 
-function holds({ lines, applies, applyingIds }: HistoryNode): string {
+function holds({ lines, applies, unclear, applyingIds }: HistoryNode): string {
   if (applyingIds === null) return count(lines, 'line applies', 'lines apply');
-  return `${count(lines, 'line')} written down, ${applies.toLocaleString(LOCALE)} of them ${applies === 1 ? 'applies' : 'apply'}`;
+  // An end that cannot be placed: neither "applies" nor "does not".
+  const doubt = unclear > 0 ? `, not known of ${unclear.toLocaleString(LOCALE)}` : '';
+  return `${count(lines, 'line')} written down, ${applies.toLocaleString(LOCALE)} of them ${applies === 1 ? 'applies' : 'apply'}${doubt}`;
 }
 
 function changedText(before: HistoryNode, after: HistoryNode): string {
@@ -173,22 +183,26 @@ function changedText(before: HistoryNode, after: HistoryNode): string {
   // Only frames by stamp say which lines apply.
   const kept = new Set(after.applyingIds);
   const over = (before.applyingIds ?? []).filter((id) => !kept.has(id)).length;
-  const ended = over > 0 ? `. ${count(over, 'line')} stopped applying` : '';
+  // One that is in doubt now may be among those that are gone from the list.
+  const ended = over > 0 && after.unclear === 0 ? `. ${count(over, 'line')} stopped applying` : '';
   return was === now ? `${now}, not the same as before${ended}` : `${now}. Before: ${was}${ended}`;
 }
 
-/** The notes of a step. */
-export function changedNotes({
-  nodes,
-}: {
-  nodes: Changes<HistoryNode> & Pick<FrameChanges['nodes'], 'changed'>;
-}): ListedNote[] {
+/** The notes of a step: those that changed, and those of `frame` that may have. */
+export function changedNotes({ nodes }: FrameChanges, frame: HistoryFrame): ListedNote[] {
+  const unsure = new Set(nodes.unknown.flatMap(({ id, side }) => (side === 'before' ? [id] : [])));
   const all = [
     ...nodes.changed.map(({ before, after }) => ({
       node: after,
       says: changedText(before, after),
     })),
     ...nodes.entered.map((node) => ({ node, says: holds(node) })),
+    ...frame.nodes
+      .filter(({ id }) => unsure.has(id))
+      .map((node) => ({
+        node,
+        says: `${holds(node)}. Whether it was there before is not known`,
+      })),
     ...nodes.ended.map((node) => ({
       node,
       says: `No line of it counts any more. Before: ${holds(node)}`,
@@ -211,6 +225,25 @@ function telling(notes: ReadonlyArray<Omit<ListedNote, 'tags'>>): ListedNote[] {
   const all = notes.map((note) => ({ ...note, tags: tagsOf(note.node) }));
   // The order is stable, so within each half the kinds of change stay together.
   return all.sort((a, b) => Number(b.tags.length > 0) - Number(a.tags.length > 0));
+}
+
+export interface ListedLink {
+  edge: HistoryEdge;
+  /** Said after its ends; empty when there is nothing to add. */
+  says: string;
+}
+
+/** The links of a step: those that changed, and those of `frame` that may have. */
+export function changedLinks({ edges }: FrameChanges, frame: HistoryFrame): ListedLink[] {
+  const unsure = new Set(edges.unknown.flatMap(({ id, side }) => (side === 'before' ? [id] : [])));
+  return [
+    ...edges.entered.map((edge) => ({ edge, says: '' })),
+    ...frame.edges
+      .filter(({ id }) => unsure.has(id))
+      .map((edge) => ({ edge, says: 'not known whether it was there before' })),
+    ...edges.ended.map((edge) => ({ edge, says: 'ended' })),
+    ...edges.removed.map((edge) => ({ edge, says: 'removed' })),
+  ];
 }
 
 /** A link by its ends: the titles of the notes in `frame`, else the paths. */
