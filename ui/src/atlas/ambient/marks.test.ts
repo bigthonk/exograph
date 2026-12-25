@@ -143,7 +143,8 @@ describe('the marks of the idle layer', () => {
     expect(labels.length).toBeGreaterThanOrEqual(least);
     const under = ({ x, y, r }: { x: number; y: number; r: number }) => {
       const at = worldToScreen(camera, viewport, x, y);
-      const reach = r * camera.zoom;
+      // The names' halo is half of a 5 px stroke.
+      const reach = r * camera.zoom + 2.5;
       return labels.some(
         (l) =>
           Math.abs(at.x - l.x) < l.width / 2 + reach && Math.abs(at.y - l.y) < l.height / 2 + reach,

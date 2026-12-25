@@ -2,7 +2,7 @@
 // event that ends the quiet, and with nothing left scheduled while it is off.
 
 import { act, render, screen } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { createRef, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { requestFit } from '../firing';
@@ -11,7 +11,14 @@ import type { LiveEvent } from '../../live/types';
 import { recordingContext, withPath2D } from '../test-helpers';
 import { NO_FILTERS } from '../model';
 import { ambientScene, restingInputs } from './fixture';
-import { AmbientCanvas, engineView, IDLE_MS, type AmbientProps, type AmbientView } from '.';
+import {
+  AmbientCanvas,
+  engineView,
+  IDLE_MS,
+  type AmbientHandle,
+  type AmbientProps,
+  type AmbientView,
+} from '.';
 import { FRAME_MS } from './layer';
 
 const scene = ambientScene(['org'], 60);
@@ -24,8 +31,9 @@ let calls: ReturnType<typeof recordingContext>['calls'];
 let visibility: DocumentVisibilityState;
 let fetched: ReturnType<typeof vi.fn>;
 
+const resting = restingInputs(scene);
 const props = (patch: Partial<AmbientProps> = {}): AmbientProps => ({
-  ...restingInputs(scene),
+  ...resting,
   enabled: true,
   view: () => view,
   ...patch,
@@ -163,6 +171,54 @@ describe('the idle layer', () => {
     expect(shown()).toBe(true);
   });
 
+  it('stays off through a press that takes the focus from something', () => {
+    breathing();
+    document.body.dispatchEvent(event('pointerdown', { buttons: 1 }));
+    const button = document.body.appendChild(document.createElement('button'));
+    // As blur() sends it, without jsdom's own timers for a change of focus.
+    button.dispatchEvent(new FocusEvent('blur'));
+    expectOff();
+    // The window itself losing the focus ends it: the release may never be heard.
+    window.dispatchEvent(new Event('blur'));
+    wait(IDLE_MS + 1000);
+    expect(shown()).toBe(true);
+    button.remove();
+  });
+
+  it.each(['pointermove', 'pointerout'])(
+    'stays off after a drag from something highlighted, until a %s',
+    (next) => {
+      view = { ...view, hovered: true };
+      render(<AmbientCanvas {...props()} />);
+      document.body.dispatchEvent(event('pointermove'));
+      document.body.dispatchEvent(event('pointerdown', { buttons: 1 }));
+      // The engine's cursor is a grabbing hand now, and an open one after the release.
+      view = { ...view, hovered: false };
+      document.body.dispatchEvent(event('pointermove', { buttons: 1 }));
+      document.body.dispatchEvent(event('pointerup'));
+      expectOff();
+      document.body.dispatchEvent(event(next));
+      wait(IDLE_MS + 1000);
+      expect(shown()).toBe(true);
+    },
+  );
+
+  it('is off the canvas when the page says the camera moves, and waits anew', () => {
+    const handle = createRef<AmbientHandle>();
+    const page = breathing({ ref: handle });
+    handle.current?.activity();
+    expect(shown()).toBe(false);
+    wait(IDLE_MS - 100);
+    // Just before it would begin again.
+    handle.current?.activity();
+    wait(IDLE_MS - 100);
+    expect(shown()).toBe(false);
+    wait(1000);
+    expect(shown()).toBe(true);
+    page.rerender(<AmbientCanvas {...props({ ref: handle, enabled: false })} />);
+    expect(handle.current).toBeNull();
+  });
+
   it('is not stuck off by a release it never heard', () => {
     breathing();
     document.body.dispatchEvent(event('pointerdown', { buttons: 1 }));
@@ -203,6 +259,7 @@ describe('the idle layer', () => {
     ['the tree moves its focus', { treeFocus: { kind: 'note', key: first } }],
     ['a vault takes the focus', { focusedVault: 'org' }],
     ['a folder opens', { openGroup: 'decisions' }],
+    ['the repositories get other names', { repoName: (id) => id }],
   ])('pauses when %s', (_, patch) => {
     const page = breathing();
     page.rerender(<AmbientCanvas {...props(patch)} />);

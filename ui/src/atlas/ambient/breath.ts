@@ -29,16 +29,34 @@ export interface Breath {
   ground: string;
   /** The notes' ink by phase, in world units; null where a phase has no note. */
   phases: ReadonlyArray<Path2D | null>;
+  /** Zoomed out far enough, some notes lie over others. */
+  overlapping: boolean;
 }
 
-export function makeBreath(marks: readonly Mark[], view: Omit<Breath, 'phases'>): Breath {
+/** Whether any two marks touch: each is held against those that begin before it ends. */
+function overlap(marks: readonly Mark[]): boolean {
+  const sorted = [...marks].sort((a, b) => a.x - a.r - (b.x - b.r));
+  return sorted.some((a, i) => {
+    for (let j = i + 1; j < sorted.length; j++) {
+      const b = sorted[j];
+      if (!b || b.x - b.r > a.x + a.r) return false;
+      if (Math.hypot(a.x - b.x, a.y - b.y) < a.r + b.r) return true;
+    }
+    return false;
+  });
+}
+
+export function makeBreath(
+  marks: readonly Mark[],
+  view: Omit<Breath, 'phases' | 'overlapping'>,
+): Breath {
   const phases = Array.from<Path2D | null>({ length: PHASES }).fill(null);
   for (const { key, x, y, r } of marks) {
     const path = (phases[hashString(key) % PHASES] ??= new Path2D());
     path.moveTo(x + r, y);
     path.arc(x, y, r, 0, Math.PI * 2);
   }
-  return { ...view, phases };
+  return { ...view, phases, overlapping: overlap(marks) };
 }
 
 /** How much of the ground lies over the notes of a phase, `elapsed` ms into a breath. */
@@ -71,6 +89,14 @@ export function paintBreath(ctx: CanvasRenderingContext2D, breath: Breath, elaps
   ctx.fillStyle = breath.ground;
   for (const [phase, path] of breath.phases.entries()) {
     if (!path) continue;
+    if (breath.overlapping) {
+      // Each phase takes the place of what lies under it, so two veils never add up to
+      // more than AMPLITUDE.
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.globalAlpha = 1;
+      ctx.fill(path);
+      ctx.globalCompositeOperation = 'source-over';
+    }
     ctx.globalAlpha = veil(phase, elapsed);
     ctx.fill(path);
   }

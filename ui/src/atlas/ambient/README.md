@@ -10,10 +10,15 @@ Straight after the map's canvas and before the controls, in the same box (in
 `AtlasCanvas.tsx`, where `engine` and `canvasRef` are):
 
 ```tsx
-import { AmbientCanvas, engineView } from './ambient';
+import { AmbientCanvas, engineView, type AmbientHandle } from './ambient';
+
+const ambient = useRef<AmbientHandle>(null);
+// Among the inputs AtlasCanvas gives its engine; it runs before the camera moves:
+//   onCamera: (camera) => { ambient.current?.activity(); inputs.onCamera?.(camera); }
 
 <canvas ref={canvasRef} … />
 <AmbientCanvas
+  ref={ambient}
   {...inputs}
   enabled={idleMotion}
   exporting={exporting}
@@ -28,15 +33,15 @@ import { AmbientCanvas, engineView } from './ambient';
 - `exporting` is for a page that is being made into a picture or a file. A copy of the
   map's own canvas never holds the layer, whatever this says.
 
-The engine needs no change. A move of the camera that nobody pressed, typed or asked for
-over the Atlas's own door (`firing.ts`) is noticed at the layer's next frame, at most a
-tenth of a second later.
+The engine needs no change. `activity()` is for what the layer cannot hear itself: above
+all a camera the page moves without any input. It clears the canvas before it returns. As a
+net under that, the layer compares the camera and the size before each of its own frames.
 
 ## What it promises
 
 |            |                                                                                                                                                                                                                                                                                        |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Geometry   | It only lightens ink the map has drawn, inside its outline and at its place. Names, counts, edges, repositories and hollow notes (no observations) are never painted over.                                                                                                             |
+| Geometry   | It only lightens ink the map has drawn, inside its outline and at its place. Names, counts and hollow notes (no observations) are left out. Where a thin line or a sign crosses a note's ink, that spot lightens with it.                                                              |
 | Meaning    | Nothing travels, grows, rings or takes a colour, as a live call does.                                                                                                                                                                                                                  |
 | Faintness  | At most 22% of the ground's colour: `#222` becomes `#535353`, still over 7 to 1 on white.                                                                                                                                                                                              |
 | Input      | The canvas takes no pointer. Its listeners are passive, on `window`, and leave every event to the page.                                                                                                                                                                                |
@@ -63,7 +68,8 @@ npx vite --port 5180                                # then open the example:
 The example draws 1,200 invented notes with the real engine and asks no server for
 anything. `measure.mjs` builds it for production and checks in Chromium that one moment is
 one picture (also a day later), that a breath begins with the still map, that real input
-finds the layer blank and reaches the map, that a click selects the same note, and that
+finds the layer blank and reaches the map, that a click selects the same note, that the
+veil lies on ink and is never over 22%, also where notes overlap, and that
 nothing is left when the layer is switched off. Then it measures.
 
 One run, 1440 by 900 at one device pixel per pixel, headless Chromium drawing in software
@@ -71,13 +77,14 @@ on a shared Linux server, so compare the rows and not the absolute times:
 
 | Over 20 s, both at once          | Still map  | Idle motion                            |
 | -------------------------------- | ---------- | -------------------------------------- |
-| Frames each second               | 0          | 12.3                                   |
-| Script of one frame              | none       | 0.1 ms (p50), 0.2 ms (p95), 247 frames |
-| Main thread, each second         | 0.05 ms    | 60 ms                                  |
-| Whole browser's CPU, each second | under 1 ms | 107 ms                                 |
+| Frames each second               | 0          | 12.4                                   |
+| Script of one frame              | none       | 0.1 ms (p50), 0.2 ms (p95), 248 frames |
+| Main thread, each second         | 0.03 ms    | 48 ms                                  |
+| Whole browser's CPU, each second | under 1 ms | 93 ms                                  |
 
-Beginning a breath took 10.0 ms, once after each quiet spell. One repaint of the same map
-by its engine took 4.4 ms: the layer never causes one.
+Beginning a breath took 8 ms, once after each quiet spell. One repaint of the same map by
+its engine took 3.9 ms: the layer never causes one. Where notes overlap a frame is painted
+in twice as many fills, which cost up to twice as much in an earlier run.
 
 ## Limits
 
@@ -85,6 +92,8 @@ by its engine took 4.4 ms: the layer never causes one.
   breathe, so nothing moves.
 - With one vault alone, resting the pointer on a folder highlights it, and that keeps the
   layer off. Beside the folders, or off the map, it runs.
+- A trace replay is paused through its steps, which are at most 0.8 s apart
+  (`live/useLiveTrace.ts`). The layer does not know of a replay as such.
 - Letting go of a key is an activity, holding one without repeats (Shift alone) is not.
 - `marks.ts` repeats two sizes of `render.ts`. `marks.test.ts` fails when the map stops
   drawing ink where a mark is.

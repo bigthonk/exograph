@@ -2,11 +2,21 @@
 // box. It is off unless the page turns it on, takes no pointer, and says nothing to
 // assistive technology, as the map's canvas.
 
-import { useLayoutEffect, useRef } from 'react';
+import { useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
 
 import { AmbientLayer, type AmbientInputs } from './layer';
 
+export interface AmbientHandle {
+  /**
+   * Something happened that the layer cannot hear for itself: the map is still when this
+   * returns. The page calls it from the map's `onCamera`, before the engine moves.
+   */
+  activity: () => void;
+}
+
 export interface AmbientProps extends AmbientInputs {
+  /** Null while the layer is off. */
+  ref?: Ref<AmbientHandle>;
   /** The person's choice; off unless they made it. */
   enabled: boolean;
   /** The page is being made into a picture or a file, which holds the still map alone. */
@@ -17,7 +27,7 @@ export function AmbientCanvas({ enabled, exporting = false, ...inputs }: Ambient
   return enabled && !exporting ? <Layer {...inputs} /> : null;
 }
 
-function Layer(inputs: AmbientInputs) {
+function Layer({ ref, ...inputs }: AmbientInputs & { ref?: Ref<AmbientHandle> | undefined }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const layer = useRef<AmbientLayer | null>(null);
   const latest = useRef(inputs);
@@ -36,6 +46,7 @@ function Layer(inputs: AmbientInputs) {
       layer.current = null;
     };
   }, []);
+  useImperativeHandle(ref, () => ({ activity: () => layer.current?.poke() }), []);
 
   return (
     <canvas

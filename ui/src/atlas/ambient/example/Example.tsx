@@ -3,8 +3,16 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import type { Camera } from '../../camera';
 import { AtlasEngine, type EngineInputs } from '../../engine';
-import { AmbientCanvas, breathOf, engineView, fitCanvas, paintBreath } from '..';
+import {
+  AmbientCanvas,
+  breathOf,
+  engineView,
+  fitCanvas,
+  paintBreath,
+  type AmbientHandle,
+} from '..';
 import { ambientScene, restingInputs } from '../fixture';
 
 const params = new URLSearchParams(window.location.search);
@@ -18,6 +26,19 @@ const scene = ambientScene(
   number('vaults') === 3 ? ['org', 'team/platform', 'person/alice'] : ['org'],
 );
 const resting = restingInputs(scene);
+const { bounds } = scene.world;
+/** Where the map starts when a zoom is asked for; else it is fitted. */
+const start: Camera | null =
+  zoom === null
+    ? null
+    : { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2, zoom };
+
+declare global {
+  interface Window {
+    /** The example's engine, for measure.mjs to move the map as a page would. */
+    exampleEngine?: AtlasEngine;
+  }
+}
 const ignore = () => undefined;
 
 export function Example() {
@@ -25,6 +46,7 @@ export function Example() {
   const map = useRef<HTMLCanvasElement>(null);
   const still = useRef<HTMLCanvasElement>(null);
   const engine = useRef<AtlasEngine | null>(null);
+  const ambient = useRef<AmbientHandle>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(false);
 
@@ -40,6 +62,8 @@ export function Example() {
       onFocusNote: ignore,
       onOpenNote: ignore,
       onView: ignore,
+      onCamera: () => ambient.current?.activity(),
+      start,
     }),
     [inputs],
   );
@@ -52,14 +76,17 @@ export function Example() {
     if (!map.current || !box.current) return;
     const created = new AtlasEngine(map.current, box.current, latest.current);
     engine.current = created;
-    if (zoom !== null) created.zoomBy(zoom / created.zoom);
-    if (at !== null && still.current) {
+    window.exampleEngine = created;
+    // One moment, over the map wherever it is fitted: the engine heard of the size first.
+    const moment = new ResizeObserver(() => {
       const view = engineView(created, map.current);
       const breath = view && breathOf(resting, view);
-      const ctx = view && fitCanvas(still.current, view);
-      if (breath && ctx) paintBreath(ctx, breath, at);
-    }
+      const ctx = breath && still.current && fitCanvas(still.current, view);
+      if (ctx && at !== null) paintBreath(ctx, breath, at);
+    });
+    if (at !== null) moment.observe(box.current);
     return () => {
+      moment.disconnect();
       created.dispose();
       engine.current = null;
     };
@@ -93,6 +120,7 @@ export function Example() {
         />
         {at === null ? (
           <AmbientCanvas
+            ref={ambient}
             {...inputs}
             enabled={enabled}
             view={() => engineView(engine.current, map.current)}
@@ -101,6 +129,7 @@ export function Example() {
           <canvas
             ref={still}
             aria-hidden="true"
+            data-testid="atlas-ambient"
             className="pointer-events-none absolute top-0 left-0"
           />
         )}

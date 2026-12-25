@@ -74,6 +74,49 @@ describe('a breath', () => {
     }
   });
 
+  it('knows whether notes overlap', () => {
+    const at = (key: string, x: number, y: number, r = 5) => ({ key, x, y, r });
+    const overlapping = (...some: ReturnType<typeof at>[]) => makeBreath(some, view).overlapping;
+    expect(overlapping()).toBe(false);
+    expect(overlapping(at('a', 0, 0), at('b', 10, 0))).toBe(false);
+    expect(overlapping(at('a', 0, 0), at('b', 0, 11), at('c', 9, 20))).toBe(false);
+    expect(overlapping(at('a', 0, 0), at('b', 9, 0))).toBe(true);
+    // Not next to each other from left to right: b begins between them, far below.
+    expect(overlapping(at('a', 0, 0), at('b', 2, 90), at('c', 6, 6))).toBe(true);
+    expect(overlapping(at('small', 30, 0, 1), at('wide', 0, 0, 40))).toBe(true);
+  });
+
+  it('is no stronger where notes overlap', () => {
+    // The canvas's own arithmetic at a point that every phase covers.
+    let covered = 0;
+    let fills = 0;
+    let most = 0;
+    const ctx = {
+      canvas: { width: 1, height: 1 },
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      setTransform: () => undefined,
+      clearRect: () => {
+        covered = 0;
+      },
+      fill() {
+        fills += 1;
+        covered *= 1 - ctx.globalAlpha;
+        if (ctx.globalCompositeOperation === 'source-over') covered += ctx.globalAlpha;
+        most = Math.max(most, covered);
+      },
+    };
+    const heap = makeBreath(
+      marks.map((m) => ({ ...m, x: 0, y: 0 })),
+      view,
+    );
+    for (let t = 0; t < FADE_IN_MS + PERIOD_MS; t += FRAME_MS)
+      paintBreath(ctx as unknown as CanvasRenderingContext2D, heap, t);
+    expect(fills).toBeGreaterThan(0);
+    expect(most).toBeGreaterThan(0);
+    expect(most).toBeLessThanOrEqual(AMPLITUDE + 1e-12);
+  });
+
   it('never lightens or darkens the whole map at once', () => {
     const mean = (t: number) =>
       Array.from({ length: PHASES }, (_, p) => veil(p, t)).reduce((a, b) => a + b) / PHASES;

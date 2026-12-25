@@ -18,6 +18,8 @@ const PAGE = 'src/atlas/ambient/example/index.html';
 const VIEW = { width: 1440, height: 900 };
 /** How long the still map and the breathing one are compared. */
 const WINDOW_MS = 20_000;
+/** 22% of 255, and one for rounding. */
+const STRONGEST = 57;
 /** `--shots <folder>` also saves the still pictures of the example there. */
 const at = process.argv.indexOf('--shots');
 const shots = at < 0 ? null : resolve(process.argv[at + 1] ?? '.');
@@ -61,6 +63,19 @@ function probe() {
     let most = 0;
     if (data) for (let i = 3; i < data.length; i += 4) most = Math.max(most, data[i]);
     return most;
+  };
+  /** How many of the layer's pixels of `least` or more lie on dark ink of the map: a share. */
+  window.shareOnInk = (least) => {
+    const layer = pixels('atlas-ambient');
+    const map = pixels('atlas-canvas');
+    let all = 0;
+    let dark = 0;
+    for (let i = 0; i < layer.length; i += 4) {
+      if (layer[i + 3] < least) continue;
+      all += 1;
+      if (map[i] < 128) dark += 1;
+    }
+    return dark / all;
   };
   /** A digest of the map's own canvas. */
   window.mapDigest = async () => {
@@ -124,9 +139,18 @@ try {
 
   const checks = await launch();
 
+  const shares = [];
   // One moment is one picture, a period or a day later too; its first is the still map.
   const picture = async (query, name) => {
     const page = await open(checks, query);
+    if (query.includes('at=4500')) {
+      // In place, and never stronger than it says, also where notes overlap.
+      const [veiled, share] = await page.evaluate(() => [window.veiled(), window.shareOnInk(45)]);
+      assert(veiled > 45 && veiled <= STRONGEST, `${query}: a veil of ${veiled} of 255`);
+      // Not all of it: on islands the white outline of one disc can cross another.
+      shares.push(share);
+      assert(share > 0.9, `${query}: only ${share} of the veil lies on ink`);
+    }
     const shot = await page.locator('canvas').first().locator('..').screenshot();
     if (shots && name) writeFileSync(join(shots, name), shot);
     await page.close();
@@ -141,12 +165,18 @@ try {
       picture(`at=${4500 + 9000 * 9600}`),
       picture('zoom=0.9', 'still-close.png'),
       picture('zoom=0.9&at=4500', 'at-4500-close.png'),
+      // Here the dots of neighbours overlap.
+      picture('zoom=0.15&at=4500'),
+      picture('vaults=3&zoom=0.8&at=4500'),
     ]);
     assert(still.equals(zero), 'a breath does not begin with the still map');
     assert(some.equals(again), 'the same moment gave two pictures');
     assert(some.equals(day), 'the picture drifted within a day');
     assert(!some.equals(still), 'the breath cannot be seen');
-    return 'same picture for one moment, twice and a day later; the first is the still map';
+    return [
+      'one moment is one picture, also a day later; the first is the still map',
+      `at four zooms and layouts the veil is never over 22%, and at least ${(Math.min(...shares) * 100).toFixed(1)}% of it lies on ink`,
+    ].join('\n  ');
   };
 
   // Real input reaches the map below the layer, which is blank before the map hears it.
@@ -199,15 +229,56 @@ try {
     return 'a click through the layer selects the note it selects without it';
   };
 
+  // A page moves the map without any input: the layer is blank before the engine moves.
+  const camera = async () => {
+    const page = await open(checks, 'vaults=3&zoom=0.8');
+    await breathe(page);
+    const [before, after] = await page.evaluate(() => {
+      const first = window.veiled();
+      window.exampleEngine.zoomBy(1.25);
+      return [first, window.veiled()];
+    });
+    assert(before > 0);
+    assert.equal(after, 0, 'a zoom by the page found the layer painted');
+    await page.close();
+    return 'a zoom by the page, without input: blank before the map moves';
+  };
+
+  // Released after a drag, the pointer rests on a map that still highlights a note.
+  const drag = async () => {
+    const page = await open(checks, 'vaults=3&zoom=0.8');
+    await page.getByRole('checkbox').press('Space');
+    const map = page.getByTestId('atlas-canvas');
+    const cursor = () => map.evaluate((c) => c.style.cursor);
+    let x = 500;
+    for (; x < 900; x += 15) {
+      await page.mouse.move(x, 450);
+      if ((await cursor()) === 'pointer') break;
+    }
+    assert.equal(await cursor(), 'pointer', 'no note was found to drag from');
+    await page.mouse.down();
+    await page.mouse.move(x + 40, 460, { steps: 4 });
+    await page.mouse.up();
+    assert.equal(await cursor(), 'grab');
+    await page.waitForTimeout(6000);
+    assert.equal(await page.evaluate(() => window.veiled()), 0);
+    await page.close();
+    return 'after a drag from a note: still, for as long as the note is highlighted';
+  };
+
   const reduced = async () => {
-    const page = await open(checks, '', { reducedMotion: 'reduce' });
+    const page = await open(checks);
+    await breathe(page);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForFunction(() => window.veiled() === 0 && !window.probe.pending.size);
     const before = await page.evaluate(() => window.probe.scheduled);
-    await page.getByRole('checkbox').check();
     await page.waitForTimeout(6000);
     assert.equal(await page.evaluate(() => window.probe.scheduled), before);
     assert.equal(await page.evaluate(() => window.veiled()), 0);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.waitForFunction(() => window.veiled() > 30, null, { polling: 100 });
     await page.close();
-    return 'reduced motion: nothing scheduled in 6 s with the switch on';
+    return 'reduced motion asked of the system meanwhile: off, and nothing scheduled in 6 s';
   };
 
   console.log('Checks');
@@ -218,6 +289,8 @@ try {
     input('a wheel zoom', 'wheel', (page) => page.mouse.wheel(0, -120))(),
     input('a key', 'keydown', (page) => page.keyboard.press('Tab'))(),
     click(),
+    camera(),
+    drag(),
     reduced(),
   ]))
     console.log(`  ${line}`);

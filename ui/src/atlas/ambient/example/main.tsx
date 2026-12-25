@@ -11,9 +11,14 @@ import '../../../styles.css';
 import { createRoot } from 'react-dom/client';
 
 import { applyStoredPreferences } from '../../../theme/initial';
+import { ThemeProvider } from '../../../theme/theme';
 import { Example } from './Example';
 
 applyStoredPreferences();
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root');
-createRoot(root).render(<Example />);
+createRoot(root).render(
+  <ThemeProvider>
+    <Example />
+  </ThemeProvider>,
+);

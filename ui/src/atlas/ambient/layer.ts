@@ -57,7 +57,9 @@ function changed(a: AmbientInputs, b: AmbientInputs): boolean {
     a.asOf !== b.asOf ||
     a.treeFocus !== b.treeFocus ||
     a.extraEdges.length !== b.extraEdges.length ||
-    (a.openGroup ?? null) !== (b.openGroup ?? null)
+    (a.openGroup ?? null) !== (b.openGroup ?? null) ||
+    // The names the map writes, which marks keep clear of.
+    a.repoName !== b.repoName
   );
 }
 
@@ -105,6 +107,11 @@ export class AmbientLayer {
   private on: { ctx: CanvasRenderingContext2D; breath: Breath; start: number | null } | null = null;
   private printing = false;
   private readonly pressed = new Set<number>();
+  /**
+   * A press began on something the map highlights. The engine keeps the highlight through
+   * the press and after it, whatever the cursor says, until the pointer next moves.
+   */
+  private kept = false;
   private readonly cleanups: Array<() => void> = [];
 
   constructor(
@@ -140,6 +147,7 @@ export class AmbientLayer {
       document.visibilityState === 'visible' &&
       !this.printing &&
       this.pressed.size === 0 &&
+      !this.kept &&
       !held(this.inputs) &&
       !motionReduced()
     );
@@ -189,8 +197,8 @@ export class AmbientLayer {
     const { on } = this;
     if (!on) return;
     const view = this.inputs.view();
-    // Each of these is announced as it happens; asking again here means that a change
-    // nobody announced is never painted over, whatever moved the map.
+    // Each of these is announced as it happens (the camera by the page: AmbientHandle).
+    // Asked again here, a change that nobody announced lasts one frame at most.
     if (!this.allowed() || !view || view.hovered || !sameView(on.breath, view)) {
       this.poke();
       return;
@@ -209,9 +217,17 @@ export class AmbientLayer {
     };
     const pointer = (event: Event) => {
       const { type, pointerId, buttons } = event as PointerEvent;
-      if (type === 'pointerdown') this.pressed.add(pointerId);
-      // A release outside the window is never heard, but the next move has no button down.
-      else if (type !== 'pointermove' || buttons === 0) this.pressed.delete(pointerId);
+      if (type === 'pointerdown') {
+        // Heard before the engine hears it, so the cursor is still the last move's.
+        if (this.pressed.size === 0) this.kept ||= this.inputs.view()?.hovered ?? false;
+        this.pressed.add(pointerId);
+      } else if (type === 'pointerout') {
+        this.kept = false;
+      } else if (type !== 'pointermove' || buttons === 0) {
+        // A release outside the window is never heard, but the next move has no button down.
+        this.pressed.delete(pointerId);
+        if (type === 'pointermove') this.kept = false;
+      }
       this.poke();
     };
     const add = (target: EventTarget, types: readonly string[], listener: EventListener) => {
@@ -223,9 +239,15 @@ export class AmbientLayer {
         for (const type of types) target.removeEventListener(type, listener, options);
       });
     };
-    add(window, ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'], pointer);
+    add(
+      window,
+      ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerout'],
+      pointer,
+    );
     add(window, ['wheel', 'scroll', 'keydown', 'keyup', 'focusin', 'resize'], poke);
-    add(window, ['blur'], () => {
+    add(window, ['blur'], ({ target }) => {
+      // On the way down, the window also hears an element that loses the focus.
+      if (target instanceof Node) return;
       this.pressed.clear();
       this.poke();
     });

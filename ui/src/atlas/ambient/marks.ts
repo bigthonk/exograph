@@ -35,6 +35,8 @@ export interface Mark {
 const OUTLINE_PX = 1.25;
 /** As render.ts: a note of a closed group is a dot of this radius, at any zoom. */
 const DOT_PX = 1.65;
+/** As render.ts: a name has a halo of half its 5 px stroke around it, here with its soft edge. */
+const HALO_PX = 3;
 
 function labelsOf(plan: FramePlan): Label[] {
   return [
@@ -89,12 +91,13 @@ export function marksOf(inputs: MapInputs, camera: Camera, viewport: Viewport): 
   return marks.filter((mark) => {
     const at = worldToScreen(camera, viewport, mark.x, mark.y);
     const r = mark.r * camera.zoom;
+    const clear = r + HALO_PX;
     if (at.x < -r || at.y < -r || at.x > viewport.width + r || at.y > viewport.height + r)
       return false;
     return !labels.some(
       (label) =>
-        Math.abs(at.x - label.x) < label.width / 2 + r &&
-        Math.abs(at.y - label.y) < label.height / 2 + r,
+        Math.abs(at.x - label.x) < label.width / 2 + clear &&
+        Math.abs(at.y - label.y) < label.height / 2 + clear,
     );
   });
 }
