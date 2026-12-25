@@ -8,25 +8,25 @@ Written by `run.py`. [README.md](README.md) says how to read it.
 
 |  |  |
 | --- | --- |
-| Source revision | `58c3086c07f95f98514ea55c9204cf22504c8178` |
+| Source revision | `7ff7484cf4771969339c27f8b7e8dbcb52a6cd62` |
 | `rattle/rust` tree | `fe0ec062a838cdea034f5626d8d10cbff905e4ff` |
-| Built with | `cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph`, rustc 1.100.1 (20ddd0171 2026-11-25), with no settings from the environment |
+| Built with | `cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph`, rustc 1.100.1 (20ddd0171 2026-11-25). Compiler and profile settings in the environment were left out; those of a Cargo config file outside the repository would not show here |
 | Binary | SHA-256 `2708106c760205eb603d53045481e81b72a26037da9f08eb5dd37605a3d05d54`, `--version` says `exograph 0.1.0` |
 | Ran on | Linux x86_64, Python 3.12.3 |
 | Commands | `exograph sync --root ROOT --no-fetch`<br>`exograph serve --root ROOT --http 127.0.0.1:0 --ui`<br>`exograph credential issue --root ROOT --as IDENTITY [--for IDENTITY]`<br>`GET /api/graph`<br>`GET /api/graph?vault=V[&cursor=C]`<br>`POST /api/search {"query": "Synthetic line.", "mode": "literal", "scope": ["notes"], "limit": 200[, "cursor": C]}` |
 
 ## The proof
 
-`bazel test` of `//rt/crates/exo_notes_gate:exo_notes_gate_rt` and `//rt/crates/exo_notes_gate:exo_notes_gate_rt_test` passed at Exograph `188423be6488a0b1f36d14a17a066e4c5f6a0908` with Rattle `3237c1496bb7566637d2bacf51c67d8c984d4e56`. This checkout has the same native sources. The run compared the contract and its definitions with the text `clauses.py` quotes. It ran no proof.
+`bazel test` of `//rt/crates/exo_notes_gate:exo_notes_gate_rt` and `//rt/crates/exo_notes_gate:exo_notes_gate_rt_test` passed at Exograph `188423be6488a0b1f36d14a17a066e4c5f6a0908` with Rattle `3237c1496bb7566637d2bacf51c67d8c984d4e56`. This checkout has the same native sources. The run found the contract, its definitions and the names of its proofs as `clauses.py` quotes them. That checks references: it read no proof body and ran no proof.
 
 ## Clause by clause
 
 | Clause of `Gate::notes` | Proved (native) | Public operation (Cargo) | Seen (finite examples) | Gap |
 | --- | --- | --- | --- | --- |
-| unnamed: `HasAt … notes id r` | Every returned id is a row of the snapshot's note table | `GET /api/graph?vault=V`, every page | held for 1546 notes in 25 listings, and 11 empty listings | The fixture's files stand for the rows. That the table holds what the files say is outside the proof |
+| unnamed: `HasAt … notes id r` | Every returned id is a row of the snapshot's note table | `GET /api/graph?vault=V`, every page; `search` with no vault named, every page | held for 1546 notes in 25 listings, and 11 empty listings; 1546 hits in 11 searches | The fixture's files stand for the rows. That the table holds what the files say is outside the proof |
 | unnamed: `r.vault ≡ v` | That row belongs to the vault asked for | `GET /api/graph?vault=V`, every page | held for 1546 notes in 25 listings, and 11 empty listings | None on these examples: a title names its vault, so another vault's note at the same path shows |
-| unnamed: `Visible g v` | The read list admits that vault | `search` with no vault named, every page | held for 1546 hits in 11 searches | `search` adds matching and ranking of its own. In the Cargo code the gate decides when it gives the handle, not again in `notes`. `GET /api/graph` cannot show this clause: it refuses the name with `404` before it asks the gate |
-| `complete`: which rows | For an admitted vault, the result is exactly the rows of that vault, each once | `GET /api/graph?vault=V`, every page; the counts of `GET /api/graph`; `search` with no vault named, every page | held for 1546 notes in 25 listings, and 11 empty listings; 1546 hits in 11 searches | The route splits, groups and pages the list. No clause covers that code |
+| unnamed: `Visible g v` | The read list admits that vault | `GET /api/graph?vault=V`, every page; `search` with no vault named, every page | held for 1546 notes in 25 listings, and 11 empty listings; 1546 hits in 11 searches | Only `search` can show it, and it adds matching and ranking of its own. `GET /api/graph` refuses the vault's name with `404` before it asks the gate. In the Cargo code the gate decides when it gives the handle, not again in `notes` |
+| `complete`: which rows | For an admitted vault, the result is exactly the rows of that vault, each once | `GET /api/graph?vault=V`, every page; the counts of `GET /api/graph`; `search` with no vault named, every page | held for 1546 notes in 25 listings, and 11 empty listings; 11 overviews; 1546 hits in 11 searches | The route splits, groups and pages the list. No clause covers that code |
 | `complete`: their order | The rows are in table order | `GET /api/graph?vault=V`, every page | held for 1546 notes in 25 listings, and 11 empty listings | Seen among the sources, inside a folder of a page, and from page to page. Not seen between two folders of a page, or between a source and a derived note. That table order is path order comes from sealing, not from this clause |
 | `member` | Every row of an admitted vault is somewhere in the result | `GET /api/graph?vault=V`, every page; `search` with no vault named, every page | held for 1546 notes in 25 listings, and 11 empty listings; 1546 hits in 11 searches | Follows from `complete`; the same examples show both |
 | ids | The clauses speak of row ids | none | nothing | **Not observable.** No answer carries a row id. A note is known by vault, path and title |
@@ -44,13 +44,13 @@ What the proof takes as given:
 
 ## What was asked
 
-| Root | Holds | Callers | Listings | of them empty | of several pages | Notes in them | Refusals | Search hits | Search pages | Problems |
+| Root | Holds | Callers | Listings | of them empty | of several pages | Notes listed (expected) | Refusals | Search hits (expected) | Search pages | Problems |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| mixed | empty, shared and private vaults, seven callers, one path in five vaults | 7 | 25 | 6 | 0 | 98 | 52 | 98 | 7 | 0 |
-| paged | listings of several pages, cut by count and by size, beside a private one | 2 | 6 | 0 | 5 | 1448 | 6 | 1448 | 9 | 0 |
-| bare | a config and no vault on disk | 2 | 5 | 5 | 0 | 0 | 5 | 0 | 2 | 0 |
+| mixed | empty, shared and private vaults, seven callers, one path in five vaults | 7 | 25 | 6 | 0 | 98 (98) | 52 | 98 (98) | 7 | 0 |
+| paged | listings of several pages, cut by count and by size, beside a private one | 2 | 6 | 0 | 5 | 1448 (1448) | 6 | 1448 (1448) | 9 | 0 |
+| bare | a config and no vault on disk | 2 | 5 | 5 | 0 | 0 (0) | 5 | 0 (0) | 2 | 0 |
 
-A refusal is the `404` of `/api/graph` for a vault the caller may not read. That it reads like the `404` of a vault that never existed is contract 7.3, not a clause above. So is the list of vaults in `GET /api/graph`, which comes from the config.
+Some problems fail the run and contradict no clause above, because contract 7.3 or the route's own documentation is what they break: a vault that is wrongly refused, answered or named, a refusal that does not read like that of a vault that never existed, and a page that is cut or over its limits.
 
 ## Does the checker notice?
 
@@ -59,21 +59,21 @@ A refusal is the `404` of `/api/graph` for a vault the caller may not read. That
 | Answer | Change | Must report | Reported |
 | --- | --- | --- | --- |
 | listing | nothing changed | nothing | nothing |
-| listing | an allowed note dropped from page 1 | missing | missing |
-| listing | an allowed note dropped from the last page | missing | missing |
+| listing | the first allowed note dropped | missing | missing |
+| listing | the last allowed note dropped | missing | missing |
 | listing | the last page dropped | missing | missing |
 | listing | an allowed source dropped | missing | missing |
-| listing | a private note added, under its own vault's name | hidden | hidden |
-| listing | a private note added, under the listed vault's name | hidden | hidden |
-| listing | a note swapped for the private one at the same path | hidden, missing | hidden, missing |
+| listing | a private note added, under its own vault's name | elsewhere, hidden | elsewhere, hidden |
+| listing | a private note added, under the listed vault's name | elsewhere, hidden | elsewhere, hidden |
+| listing | a note swapped for the private one at the same path | elsewhere, hidden, missing | elsewhere, hidden, missing |
 | listing | a note of another readable vault added | elsewhere | elsewhere |
 | listing | a note that does not exist added | unknown | unknown |
-| listing | a note listed again on the next page | repeated | repeated |
+| listing | a note listed twice | repeated | repeated |
 | listing | two notes of a page swapped | order | order |
-| listing | a note moved to the page before its place | order | order |
+| listing | two notes of different pages swapped | order | order |
 | listing | a vault the caller may not read, answered with nothing in it | served | served |
 | listing | a vault the caller may not read, listed | hidden, served | hidden, served |
-| listing | a readable vault refused | refused | refused |
+| listing | a readable vault refused | missing, refused | missing, refused |
 | search | nothing changed | nothing | nothing |
 | search | an allowed hit dropped | missing | missing |
 | search | the last page dropped | missing | missing |
@@ -87,7 +87,7 @@ A refusal is the `404` of `/api/graph` for a vault the caller may not read. That
 | Edit | Must report | `/api/graph` | `search` |
 | --- | --- | --- | --- |
 | no change | nothing | nothing | nothing |
-| a vault's first note is left out | missing | count, missing, shape | missing |
+| a vault's first note is left out | missing | count, missing | missing |
 | the next vault's first note is listed too | hidden | count, elsewhere, hidden, order | hidden, repeated |
 | the gate admits every vault | hidden | nothing | hidden |
 | the graph route takes any vault's name | served | served | nothing |
