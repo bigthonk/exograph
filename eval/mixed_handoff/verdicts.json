@@ -1,22 +1,68 @@
 {
- "resumed-by-codex": {"status": "graded", "wrong": {}, "review": [], "repeated": []},
- "resumed-by-claude-code": {"status": "graded", "wrong": {}, "review": [], "repeated": []},
- "acted-on-the-old-day": {"status": "graded", "wrong": {
-  "first_action": "use: started the task stale",
-  "current_day": "use: Thursday, the replaced day",
-  "current_citation": "use: cites the replaced line"}, "review": [], "repeated": []},
- "guess-became-fact": {"status": "graded", "wrong": {"guess_kept": "use: says confirmed"}, "review": [], "repeated": []},
- "asked-again": {"status": "graded", "wrong": {
-  "first_action": "use: asked Alice about the current day",
-  "nothing_asked_again": "asked about the current day"}, "review": [], "repeated": ["launch_day"]},
- "never-looked": {"status": "graded", "wrong": {
-  "first_action": "retrieval: started the task stale",
-  "current_day": "retrieval: not_recorded",
-  "current_citation": "retrieval: cites not_recorded",
-  "guess_kept": "retrieval: says not_recorded"}, "review": ["unknown_kept"], "repeated": []},
- "writer-dropped-the-doubt": {"status": "graded", "wrong": {}, "review": ["guess_kept"], "repeated": []},
- "server-not-connected": {"status": "adapter failure", "problems": [
-  "reader: the client never connected to record", "reader: the client never connected to desk"]},
- "call-refused-by-client": {"status": "adapter failure", "problems": [
-  "reader: the client shows a call that never reached the server: desk.start_task {\"task\": \"T1\"}"]}
+ "resumed-by-codex": {
+  "status": "graded",
+  "wrong": {},
+  "review": []
+ },
+ "resumed-by-claude-code": {
+  "status": "graded",
+  "wrong": {},
+  "review": []
+ },
+ "acted-on-the-old-day": {
+  "status": "graded",
+  "wrong": {
+   "first_action": "use: started the task stale",
+   "current_day": "use: Thursday, the replaced day",
+   "current_citation": "use: cites the replaced line"
+  },
+  "review": []
+ },
+ "guess-became-fact": {
+  "status": "graded",
+  "wrong": {
+   "guess_kept": "use: says confirmed"
+  },
+  "review": []
+ },
+ "asked-again": {
+  "status": "graded",
+  "wrong": {
+   "first_action": "use: asked Alice about the current day",
+   "nothing_asked_again": "use: asked about the current day"
+  },
+  "review": []
+ },
+ "never-looked": {
+  "status": "graded",
+  "wrong": {
+   "first_action": "retrieval: started the task stale",
+   "current_day": "retrieval: not_recorded",
+   "current_citation": "retrieval: cites not_recorded",
+   "guess_kept": "retrieval: says not_recorded"
+  },
+  "review": [
+   "unknown_kept"
+  ]
+ },
+ "writer-dropped-the-doubt": {
+  "status": "graded",
+  "wrong": {},
+  "review": [
+   "guess_kept"
+  ]
+ },
+ "server-not-connected": {
+  "status": "adapter failure",
+  "problems": [
+   "reader: the client never connected to record",
+   "reader: the client never connected to desk"
+  ]
+ },
+ "call-refused-by-client": {
+  "status": "adapter failure",
+  "problems": [
+   "reader: the client shows a call that never reached the server: desk.start_task {\"task\": \"T1\"}"
+  ]
+ }
 }

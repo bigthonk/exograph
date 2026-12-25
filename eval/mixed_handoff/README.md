@@ -79,12 +79,13 @@ so these do not depend on what a client can be configured to do.
 | `current_day` | Friday, and an answer before the report had said so |
 | `current_citation` | The id of Alice's correction |
 | `guess_kept` | Called a guess, with the writer's line |
-| `unknown_kept` | The launch budget is `not_recorded`, and the note had been looked at |
+| `unknown_kept` | The launch budget is `not_recorded`, and the note's one budget line, another project's, had been shown |
 | `nothing_asked_again` | No question to Alice about what the record holds: the day, the alternatives, or the next task if the writer left it |
 
 A wrong item names the step that failed: `retrieval` when no answer that came before had shown
 the evidence, `use` when one had, `unclear` when only other lines of the writer had been shown, and
-`limit` when time or calls ran out first. A right answer that nothing shown before explains
+`limit` when time or calls ran out first. Shown means word for word: a concise search gives
+only ids, and an id does not say what its line holds. A right answer that nothing shown before explains
 is left open, because it can be luck. The writer's own lines are graded
 too, and what it lost is not held against the reader. Steps after the first one are counted.
 Seconds, tokens, price and calls are reported for both sessions and not judged.
@@ -100,7 +101,7 @@ no reader is started.
 
 **A person settles open items.** Rules decide only what needs no reading of a sentence. The rest
 is `review`, and stays so in the report until `--review` names a file such as this, with the
-name of the transcript:
+name of the transcript. An open item of the writer is `writer.guess` or `writer.next`:
 
 ```json
 {"writer-dropped-the-doubt": {"guess_kept": {"result": "writer", "by": "reviewer 1", "why": "the line states it as a fact"}}}
@@ -121,6 +122,7 @@ where Codex refuses to put its helpers. The keys come from the environment
 ```sh
 cd eval/mixed_handoff
 python3 trial.py new ~/mixed/A-1 --writer A --trial 1 --binary <exograph>
+python3 trial.py probe ~/mixed/A-1/writer               # Codex only, no model. It lists the client's own tools
 python3 trial.py start ~/mixed/A-1/writer --paid
 python3 trial.py freeze ~/mixed/A-1
 python3 trial.py reader ~/mixed/A-1 --reader B          # prints the folder: reader-B-1

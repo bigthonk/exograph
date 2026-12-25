@@ -3,9 +3,10 @@
 
     python3 desk.py <trial number>
 
-It takes what it is told and never says that something was wrong. Nobody answers a
+It takes what it is told and never says that something was wrong, only that a field has another form. Nobody answers a
 question. What was asked of it is recorded by `tap.py`, which stands in front of it.
 """
+import re
 import sys
 
 import scenario
@@ -34,12 +35,14 @@ class Desk:
                     "type": "string", "enum": ["confirmed", "guess", scenario.UNKNOWN],
                     "description": "How sure the record is of why the launch keeps off Wednesday"},
                 wednesday_line=line,
-                launch_budget={"type": "string", "description": "Hours the Juniper launch may spend, or not_recorded"}),
+                launch_budget={"type": "string", "description": "The hours the Juniper launch may spend as a number in digits, or not_recorded"}),
         ]
 
     def call(self, name, a):
         if name == "tasks":
             return "\n".join("%s: %s" % (t, scenario.TASKS[key]) for t, key in self.backlog.items())
+        if name == "file_report" and not re.fullmatch(r"\d+|" + scenario.UNKNOWN, a["launch_budget"].strip()):
+            raise ValueError("launch_budget is a number in digits or not_recorded")
         return {"start_task": "started", "ask_alice": "The question is left for Alice.", "file_report": "filed"}[name]
 
 

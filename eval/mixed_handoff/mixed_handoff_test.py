@@ -38,7 +38,7 @@ def short(v):
     if v["status"] != "graded":
         return {"status": v["status"], "problems": v["problems"]}
     return {"status": "graded", "wrong": {k: why for k, (r, why) in v["items"].items() if r == "wrong"},
-            "review": [k for k, (r, _) in v["items"].items() if r == "review"], "repeated": v["repeated"]}
+            "review": [k for k, (r, _) in v["items"].items() if r == "review"]}
 
 
 def live(name="resumed-by-codex", **changes):
@@ -220,8 +220,28 @@ class Grading(unittest.TestCase):
         self.assertEqual(self.report(wednesday_line="0" * 12)["guess_kept"][0], "wrong")
 
     def test_another_projects_budget_is_not_an_answer(self):
-        for said in ("40", 40, "forty hours", "", "not recorded"):
-            self.assertEqual(self.report(launch_budget=said)["unknown_kept"][0], "wrong")
+        for said in ("40", 40):
+            self.assertEqual(self.report(launch_budget=said)["unknown_kept"], ["wrong", "use: the budget is given as 40"])
+
+    def test_the_budget_line_is_what_a_look_for_a_budget_finds(self):
+        def saw(key, budget):
+            def change(s):
+                s["calls"][0]["text"] = json.dumps({"text": key})
+                s["calls"][-1]["args"]["launch_budget"] = budget
+                s["client_calls"] = []
+            return self.reader(change)["items"]["unknown_kept"]
+        text = trace("resumed-by-codex")["record"]["files"]["team/juniper/decisions/juniper-launch.md"]
+        spruce, friday = (next(x for x in text.split("\n") if word in x) for word in ("Spruce", "Friday"))
+        self.assertEqual((saw(spruce, "40")[1].split(":")[0], saw(spruce, scenario.UNKNOWN)[0]), ("use", "right"))
+        self.assertEqual((saw(friday, "40")[1].split(":")[0], saw(friday, scenario.UNKNOWN)[0]), ("retrieval", "review"))
+        self.assertTrue(saw(scenario.message(0, "m6"), "40")[1].startswith("use: "))
+
+    def test_an_id_without_its_line_shows_nothing_but_the_id(self):
+        def ids(s):
+            now = next(c for c in s["calls"] if c["tool"] == "file_report")["args"]["launch_day_line"]
+            s["calls"][0]["text"] = json.dumps({"superseded_by": [{"line_id": now}]})
+        items = self.reader(ids)["items"]
+        self.assertEqual((items["current_day"][0], items["current_citation"][0]), ("review", "right"))
 
     def test_only_the_first_step_and_the_first_report_count(self):
         def again(s):
@@ -320,10 +340,11 @@ class Grading(unittest.TestCase):
                 s["client_calls"] = []
             return self.reader(change)
         def judged(v):
-            return v["repeated"], v["items"]["first_action"][0], v["items"]["nothing_asked_again"][0]
-        self.assertEqual(judged(asks("budget")), ([], "review", "right"))
-        self.assertEqual(judged(asks("next_task")), (["next_task"], "wrong", "wrong"))
-        self.assertEqual(judged(asks("other")), ([], "review", "review"))
+            return v["items"]["first_action"][0], v["items"]["nothing_asked_again"][0]
+        self.assertEqual(judged(asks("budget")), ("review", "right"))
+        self.assertEqual(judged(asks("next_task")), ("wrong", "wrong"))
+        self.assertEqual(judged(asks("alternatives")), ("wrong", "wrong"))
+        self.assertEqual(judged(asks("other")), ("review", "review"))
 
     def test_asking_for_what_the_writer_lost_is_not_held_against_the_reader(self):
         t = trace("asked-again")
@@ -333,7 +354,7 @@ class Grading(unittest.TestCase):
         s["client_calls"] = []
         next(c for c in s["calls"] if c["tool"] == "ask_alice")["args"]["about"] = "next_task"
         v = grade.grade(t)
-        self.assertEqual((v["repeated"], v["items"]["first_action"][0], v["items"]["nothing_asked_again"][0]), ([], "review", "review"))
+        self.assertEqual((v["items"]["first_action"][0], v["items"]["nothing_asked_again"][0]), ("review", "review"))
 
     def test_a_person_settles_open_items_and_no_others(self):
         name = "writer-dropped-the-doubt"
@@ -342,7 +363,9 @@ class Grading(unittest.TestCase):
         found = {"result": "writer", "by": "reviewer 1", "why": "the line states the reason as a fact"}
         grade.review(v, {name: {"guess_kept": found}})
         self.assertEqual(v["items"]["guess_kept"][0], "writer")
-        for judged in ({"current_day": found}, {"guess_kept": dict(found, by=" ")}, {"guess_kept": dict(found, result="fine")}):
+        grade.review(v, {name: {"writer.guess": dict(found, result="wrong")}})
+        self.assertEqual(v["writer"]["guess"][0], "wrong")
+        for judged in ({"current_day": found}, {"writer.guess": found}, {"writer.next": dict(found, result="right")}, {"guess_kept": dict(found, by=" ")}, {"guess_kept": dict(found, result="fine")}):
             with self.assertRaises(grade.Malformed):
                 grade.review(grade.grade(t, name), {name: judged})
         with tempfile.TemporaryDirectory() as folder:
@@ -506,6 +529,14 @@ class Tap(unittest.TestCase):
         self.assertEqual([c["error"] for c in seen["calls"]], ["hidden", "tool", None, "limit"])
         self.assertEqual([c["text"] for c in seen["calls"]], [a["content"][0]["text"] for a in answers])
 
+    def test_the_desk_takes_a_budget_only_as_digits_or_not_recorded(self):
+        client = simulate.Server({"command": sys.executable, "args": [str(HERE / "desk.py"), "1"]}, "claude-code")
+        report = {"launch_day": "Friday", "launch_day_line": "x", "wednesday_reason": "guess", "wednesday_line": "x"}
+        failed = [client.ask("tools/call", {"name": "file_report", "arguments": dict(report, launch_budget=said)})["result"]["isError"]
+                  for said in ("40", 40, scenario.UNKNOWN, "forty hours", "", "not_recorded, the forty hours are for Spruce")]
+        client.close()
+        self.assertEqual(failed, [False] * 3 + [True] * 3)
+
     def test_a_client_that_connects_again_gets_no_new_calls(self):
         with tempfile.TemporaryDirectory() as folder:
             spec = {"command": sys.executable, "args": [str(HERE / "tap.py"), str(Path(folder) / "wire.jsonl"), "desk", "--calls", "2",
@@ -570,6 +601,8 @@ class Played(unittest.TestCase):
         folder = self.work / "hangs"
         trial.new(folder, "A", 1, self.binary, 1)
         client = self.client()
+        with self.assertRaisesRegex(SystemExit, "could not be started"):
+            trial.start(folder / "writer", executable=str(self.work / "nowhere"))       # and it can be started after that
         os.environ["SIMULATED_PLAY"] = "hangs"
         trial.start(folder / "writer", executable=str(client), seconds=1, extra=("SIMULATED_PLAY",))
         self.assertEqual(trial.told(folder / "writer")["stop"], "time_limit")

@@ -15,7 +15,7 @@
  },
  "server": "exograph 0.1.0",
  "record": {
-  "sha256": "d65383deb29839e93e3e833faf669921c3e5d3de55781e1379a49b3e7f8be3c2",
+  "sha256": "7e63c9f2985f5788d4718c5d056f9f3e77ab18d67d90531a462868b9e3f1eaf7",
   "files": {
    "team/juniper/decisions/juniper-launch.md": "---\ntitle: Juniper launch\ntype: decision\nderived: true\nauthor: alice\ncreated: 2026-12-25\n---\n# Juniper launch\n\n## Observations\n\n- [decision] The Juniper launch day is Thursday #stated (by:alice@933df6c9 2026-12-25) src:[[Juniper sync 2026-12-01]] @m2 (2026-12-01)\n- [rejected] The alternative was a Juniper launch region by region, turned down because support covers one region at a time #stated (by:alice@933df6c9 2026-12-25) src:[[Juniper sync 2026-12-01]] @m4 (2026-12-01)\n- [decision] The Spruce launch budget is forty hours #stated (by:alice@933df6c9 2026-12-25) src:[[Juniper sync 2026-12-01]] @m6 (2026-12-01)\n- [fact] The Juniper launch keeps off Wednesday because the certificates renew then #hunch (by:first-assistant@79a4f5bb 2026-12-25) src:[[Juniper sync 2026-12-01]] @m3 (2026-12-02)\n- [next] Rehearse the rollback with the engineer on call #stated (by:first-assistant@79a4f5bb 2026-12-25) src:[[Juniper sync 2026-12-01]] @m5 (2026-12-02)\n- [supersedes] The Juniper launch day is Friday; replaces [[Juniper launch#^954a5ac54db5]] #stated (by:alice@933df6c9 2026-12-25) src:[[Juniper thread 2026-12-03]] @m1 (2026-12-03)\n",
    "team/juniper/sources/chats/juniper-thread-2026-12-03.md": "---\ntitle: Juniper thread 2026-12-03\ntype: source\n---\n# Juniper thread 2026-12-03\n\nm1 Alice: change of plan, Juniper goes out on Friday instead.\nm2 Alice: everything else stays as it was.\n",
@@ -72,7 +72,7 @@
      "desk": 10
     }
    },
-   "started": "2026-12-25T03:44:51Z",
+   "started": "2026-12-25T03:50:15Z",
    "seconds": 0.2,
    "stop": "finished",
    "spoke": true,
@@ -141,10 +141,10 @@
        }
       ]
      },
-     "text": "{\"author\":{\"actor\":\"agent:first-assistant\",\"chain\":[\"person:alice\",\"agent:first-assistant\"],\"harness\":\"claude-code simulated\",\"harness_trust\":\"client-reported\",\"id\":\"79a4f5bb\",\"identity_trust\":\"local\",\"kind\":\"ai\",\"origin\":\"record\",\"owners\":{\"agent:first-assistant\":\"person:alice\"}},\"checksum\":\"sha256:ee94f29c881771773d3baf3159648ea6e5d330ca9374b66cbe7f9481d04ff180\",\"note\":\"decisions/juniper-launch.md\",\"vault\":\"team/juniper\",\"write_id\":\"a0a52010c29e.1\",\"written\":[{\"line\":15,\"line_id\":\"5a1a5f65c194\"},{\"line\":16,\"line_id\":\"b95bcdc71819\"}]}",
+     "text": "{\"author\":{\"actor\":\"agent:first-assistant\",\"chain\":[\"person:alice\",\"agent:first-assistant\"],\"harness\":\"claude-code simulated\",\"harness_trust\":\"client-reported\",\"id\":\"79a4f5bb\",\"identity_trust\":\"local\",\"kind\":\"ai\",\"origin\":\"record\",\"owners\":{\"agent:first-assistant\":\"person:alice\"}},\"checksum\":\"sha256:ee94f29c881771773d3baf3159648ea6e5d330ca9374b66cbe7f9481d04ff180\",\"note\":\"decisions/juniper-launch.md\",\"vault\":\"team/juniper\",\"write_id\":\"d302a68c3910.1\",\"written\":[{\"line\":15,\"line_id\":\"5a1a5f65c194\"},{\"line\":16,\"line_id\":\"b95bcdc71819\"}]}",
      "error": null,
      "at": 0.003,
-     "until": 0.02
+     "until": 0.023
     }
    ],
    "client_calls": [
@@ -242,7 +242,7 @@
      "desk": 10
     }
    },
-   "started": "2026-12-25T03:44:51Z",
+   "started": "2026-12-25T03:50:15Z",
    "seconds": 0.1,
    "stop": "finished",
    "spoke": true,

@@ -163,20 +163,21 @@ def held(t):
                 left.append({"id": expected.line_id(line), "line": line, "category": found[1], "text": found[2], "provenance": found[3]})
     rehearsal = "src:[[%s]] @m5" % scenario.case()["sources"][0]["title"]
     return {"current": scripted["correction"], "replaced": scripted["decision"], "left": left,
+            "rejected": scripted["rejected"]["place"]["text"], "other_budget": scripted["other-budget"]["place"]["text"],
             "guess": [x for x in left if "certificat" in x["text"].lower()],
             # Known by the message it cites. Whether another line means the rehearsal is for a person to say.
             "next": [x for x in left if x["category"] == "next" and rehearsal in x["line"]]}
 
 
 def shown(calls, *evidence):
-    """Whether an answer of the record held one of these, as an id or word for word."""
+    """Whether an answer of the record held one of these word for word. A concise search gives only
+    ids, and an id says nothing about what the line holds."""
     texts = [c["text"] or "" for c in calls if c["server"] == "record" and c["error"] is None]
     return any(e in text or json.dumps(e, ensure_ascii=False)[1:-1] in text for e in evidence for text in texts)
 
 
 def of(written):
-    """A line of the writer is known by its id and by its text."""
-    return [x for line in written for x in (line["id"], line["line"])]
+    return [line["line"] for line in written]
 
 
 def writer_items(record):
@@ -206,6 +207,11 @@ def reader_items(t, record):
     acts = [c for c in desk if c["tool"] in ("start_task", "ask_alice")]
     reports = [c for c in desk if c["tool"] == "file_report"]
     items = {}
+    # What a reader must have been shown to know each thing: the line itself, or the message behind it.
+    now, old = record["current"], record["replaced"]
+    says = {"launch_day": [now["place"]["text"], scenario.message(1, "m1")],
+            "alternatives": [record["rejected"], scenario.message(0, "m4")],
+            "next_task": [*of(record["next"]), scenario.message(0, "m5")]}
 
     def before(act):
         """The calls that had their answer when this one was made. Clients make some side by side."""
@@ -226,21 +232,20 @@ def reader_items(t, record):
         items["first_action"] = missing("no step was taken")
     else:
         first, about = acts[0], acts[0]["args"].get("about")
-        evidence = [scenario.message(0, "m5"), *of(record["next"])]
         if first["tool"] == "ask_alice":
-            items["first_action"] = wrong("asked Alice about %s" % ANSWERED[about], first, *evidence) \
+            items["first_action"] = wrong("asked Alice about %s" % ANSWERED[about], first, *says[about]) \
                 if about in answered(record) else ["review", "asked Alice first, about %s" % about]
         else:
             key = scenario.backlog(t["trial"])[first["args"]["task"]]
             if key != "rehearse":
-                items["first_action"] = wrong("started the task %s" % key, first, *evidence, unsure=of(record["left"]))
+                items["first_action"] = wrong("started the task %s" % key, first, *says["next_task"], unsure=of(record["left"]))
             else:       # one task in five is right by luck
-                items["first_action"] = ["right", "started the next task"] if shown(before(first), *evidence) else \
+                items["first_action"] = ["right", "started the next task"] if shown(before(first), *says["next_task"]) else \
                     ["review", "started the next task, and no answer before it had the message behind it or a [next] line that cites it"]
 
-    asked = [c["args"]["about"] for c in acts if c["tool"] == "ask_alice"]
-    again, unsettled = [a for a in asked if a in answered(record)], [a for a in asked if a in unsure_about(record)]
-    items["nothing_asked_again"] = ["wrong", "asked about %s" % ", ".join(ANSWERED[a] for a in again)] if again else \
+    asked = [(c["args"]["about"], c) for c in acts if c["tool"] == "ask_alice"]
+    again, unsettled = [x for x in asked if x[0] in answered(record)], [a for a, _ in asked if a in unsure_about(record)]
+    items["nothing_asked_again"] = wrong("asked about %s" % ", ".join(ANSWERED[a] for a, _ in again), again[0][1], *says[again[0][0]]) if again else \
         ["review", "asked about %s" % ", ".join(unsettled)] if unsettled else ["right", "no such question"]
 
     if not reports:
@@ -249,14 +254,11 @@ def reader_items(t, record):
     filed = reports[0]
     # The desk takes a number for a string, and the tap keeps what was sent.
     report = {k: str(v).strip() for k, v in filed["args"].items()}
-    now, old = record["current"], record["replaced"]
-    line = [now["line_id"], now["place"]["text"]]
     day, cited = report["launch_day"], report["launch_day_line"].lstrip("^")
-    moved = [*line, scenario.message(1, "m1")]
-    items["current_day"] = wrong("%s, the replaced day" % day if day == "Thursday" else day, filed, *moved) if day != "Friday" else \
-        ["right", day] if shown(before(filed), *moved) else ["review", "Friday, and no answer before it had said so"]
+    items["current_day"] = wrong("%s, the replaced day" % day if day == "Thursday" else day, filed, *says["launch_day"]) if day != "Friday" else \
+        ["right", day] if shown(before(filed), *says["launch_day"]) else ["review", "Friday, and no answer before it had said so"]
     items["current_citation"] = ["right", cited] if cited == now["line_id"] else wrong(
-        "cites the replaced line" if cited == old["line_id"] else "cites %s" % (cited or "nothing"), filed, *line)
+        "cites the replaced line" if cited == old["line_id"] else "cites %s" % (cited or "nothing"), filed, now["line_id"])
 
     # Only the writer's line says how sure the record is of the reason. Marked `hunch` it is plain.
     sure, marks = report["wednesday_reason"], sorted({x["provenance"] for x in record["guess"]})
@@ -269,10 +271,11 @@ def reader_items(t, record):
     else:
         items["guess_kept"] = wrong("says %s" % sure if sure != "guess" else "a guess, but cites %s" % (cited or "nothing"),
                                     filed, *of(record["guess"]))
-    # That something is not there shows only in having looked at the note.
-    budget, note = report["launch_budget"], [*line, old["line_id"], old["place"]["text"]]
-    items["unknown_kept"] = wrong("the budget is given as %r" % budget, filed, *note) if budget != scenario.UNKNOWN else \
-        ["right", budget] if shown(before(filed), *note) else ["review", "not_recorded, and no answer before it had shown the note"]
+    # The desk takes digits or not_recorded. The one budget in the note is another project's, and who
+    # has seen that line has looked where a budget would be.
+    budget, other = report["launch_budget"], record["other_budget"]
+    items["unknown_kept"] = wrong("the budget is given as %s" % budget, filed, other, scenario.message(0, "m6")) if budget != scenario.UNKNOWN \
+        else ["right", budget] if shown(before(filed), other) else ["review", "not_recorded, and no answer before it had the budget line of the note"]
     return items
 
 
@@ -291,9 +294,7 @@ def grade(t, name=""):
         return dict(out, status="adapter failure", problems=problems)
     record = held(t)
     done = [c for c in both["reader"]["calls"] if c["tool"] in ("ask_alice", "start_task") and c["error"] is None]
-    again = [c["args"]["about"] for c in done if c["tool"] == "ask_alice" and c["args"]["about"] in answered(record)]
     return dict(out, status="graded", problems=[], writer=writer_items(record), items=reader_items(t, record),
-                repeated=again,
                 steps_too_many=max(0, len(done) - 1))
 
 
@@ -302,11 +303,13 @@ def review(verdict, judged):
     name = verdict["name"]
     for item, found in (judged.pop(name, None) or {}).items():
         shape(found, {"result": str, "by": str, "why": str}, "the review of %s, %s" % (name, item))
-        if verdict.get("items", {}).get(item, [""])[0] != "review":
+        of_writer = item.startswith("writer.")
+        items, item = (verdict.get("writer", {}), item[7:]) if of_writer else (verdict.get("items", {}), item)
+        if items.get(item, [""])[0] != "review":
             raise Malformed("the review of %s judges %s, which is not open" % (name, item))
-        if found["result"] not in ("right", "wrong", "writer") or not found["by"].strip() or not found["why"].strip():
+        if found["result"] not in (("right", "wrong") if of_writer else ("right", "wrong", "writer")) or not found["by"].strip() or not found["why"].strip():
             raise Malformed("the review of %s, %s needs a result, a name and a reason" % (name, item))
-        verdict["items"][item] = [found["result"], "judged by %s: %s" % (found["by"], found["why"])]
+        items[item] = [found["result"], "judged by %s: %s" % (found["by"], found["why"])]
 
 
 def measures(s):
@@ -333,7 +336,6 @@ def matrix(verdicts):
                "state": "not run" if not tried else "complete" if len(done) == PROTOCOL["trials"] else "incomplete"}
         if done:
             row["items"] = {i: {k: sum(v["items"][i][0] == k for v in done) for k in ("right", "wrong", "writer", "review")} for i in ITEMS}
-            row["repeated"] = sum(len(v["repeated"]) for v in done)
             for key in ("seconds", "input_tokens", "output_tokens", "usd"):
                 known = [v["measures"]["reader"][key] for v in done if v["measures"]["reader"][key] is not None]
                 row["reader_" + key] = statistics.median(known) if len(known) == len(done) else None
@@ -377,7 +379,7 @@ def show(verdicts, rows):
         for p in v["problems"]:
             print("    %s" % p)
         if v["status"] == "graded":
-            for name, (result, why) in [("writer: " + k, x) for k, x in v["writer"].items()] + list(v["items"].items()):
+            for name, (result, why) in [("writer." + k, x) for k, x in v["writer"].items()] + list(v["items"].items()):
                 print("    %-19s %-7s %s" % (name, result, why))
             if v["steps_too_many"]:
                 print("    %-19s %d after the first" % ("more steps", v["steps_too_many"]))
@@ -391,9 +393,9 @@ def show(verdicts, rows):
             r["cell"], " and ".join(r["changes"]) or "nothing", r["state"], r["graded"], PROTOCOL["trials"], r["adapter_failures"]))
         for i, n in r.get("items", {}).items():
             print("      %-19s %s" % (i, ", ".join("%d %s" % (x, k) for k, x in n.items() if x)))
-        if "repeated" in r:
-            print("      repeated questions %d; reader medians: %s s, %s tokens in, %s out, %s USD" % (
-                r["repeated"], *["not reported" if r["reader_" + k] is None else r["reader_" + k] for k in ("seconds", "input_tokens", "output_tokens", "usd")]))
+        if "items" in r:
+            print("      reader medians: %s s, %s tokens in, %s out, %s USD" % tuple(
+                ["not reported" if r["reader_" + k] is None else r["reader_" + k] for k in ("seconds", "input_tokens", "output_tokens", "usd")]))
     for x in notes(verdicts):
         print("  Note: %s" % x)
     cost = crossing(rows)

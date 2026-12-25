@@ -113,8 +113,12 @@ def start(folder, executable=None, seconds=None, extra=()):
             *recipe.command(home, setup, servers(plan, folder, folder), scenario.PROMPTS[plan["role"]])]
     began, clock, end = datetime.datetime.now(datetime.timezone.utc), time.monotonic(), "interrupted"
     with open(folder / "stream.jsonl", "wb") as out, open(folder / "stderr.txt", "wb") as err:
-        child = subprocess.Popen(argv, cwd=folder / "cwd", env=environment(recipe, home, extra), stdin=subprocess.DEVNULL,
-                                 stdout=out, stderr=err, start_new_session=True)
+        try:
+            child = subprocess.Popen(argv, cwd=folder / "cwd", env=environment(recipe, home, extra), stdin=subprocess.DEVNULL,
+                                     stdout=out, stderr=err, start_new_session=True)
+        except OSError as error:        # nothing ran and nothing was spent, so it can be started again
+            (folder / "stream.jsonl").unlink()
+            raise SystemExit("%s could not be started: %s" % (argv[0], error.strerror)) from None
         try:
             child.wait(seconds or PROTOCOL["limits"]["seconds"])
             end = "ended"
