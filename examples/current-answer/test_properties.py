@@ -1525,7 +1525,7 @@ class Properties(unittest.TestCase):
         ten = Line("fact", "apple", "stated", "ai", "2026-12-05", None, [])
         for day, how in (("2026-12-04", "withdrawn"), ("2026-12-05", "replaced"), ("2026-12-06", "replaced")):
             noon = Line("supersedes", "apple", "stated", "ai", day, None, [ten])
-            for on in (max(day, ten.start), ON):   # the first day on which both have started, and later
+            for on in sorted({day, max(day, ten.start), ON}):   # when it is replaced, when both have started, and later
                 with self.subTest(day=day, on=on):
                     answer = ca.current_answer(Model([ten, noon]), "apple", on, waits=(), settle=0)
                     self.assertEqual((answer["state"], [x["id"] for x in answer["current"]]), ("current", [noon.key]))
