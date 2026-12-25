@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import tokens from '../theme/tokens.css?raw';
 import { fitBounds, type Camera } from './camera';
 import { answerFromWorld, makeFixtureWorld, type FixtureWorld } from './fixture';
-import { noteKey, type Island } from './layout';
+import { layoutGroups, noteKey, type Island } from './layout';
 import { keptInside, lodFor, planFrame, type FrameState, type Label } from './lod';
 import {
   NO_FILTERS,
@@ -546,6 +546,24 @@ describe('a painted frame', () => {
       expect(discs.map((c) => c.fill)).not.toContain(PALETTE.vault[kind]);
   });
 
+  it('names a folder that the filter hides in the muted ink, and not see-through', () => {
+    const [org] = loadedFrom(makeFixtureWorld(['org'], 300));
+    if (!org) throw new Error('no vault');
+    const folders = org.folders.map((f) => ({ path: f.path, notes: f.notes.length }));
+    const scene = buildScene(layoutGroups([{ id: 'org', notes: 300 }], 'org', folders, []), [org]);
+    const camera = fitBounds(scene.world.bounds, viewport);
+    const [shown, ...others] = folders.map((f) => f.path).filter(Boolean);
+    const filters = { ...NO_FILTERS, folder: shown ?? null };
+    const names = paint(scene, camera, state({ filters })).calls.filter(
+      (c) => c.name === 'fillText' && folders.some((f) => f.path === c.args[0]),
+    );
+    const drawn = new Map(names.map((c) => [c.args[0], [c.fill, c.alpha]]));
+    expect(drawn.get(shown)).toEqual([PALETTE.fg, 1]);
+    expect(others.length).toBeGreaterThan(0);
+    for (const path of others)
+      expect([path, drawn.get(path)]).toEqual([path, [PALETTE.fgMuted, 1]]);
+  });
+
   it('draws one disc per visible note when zoomed in', () => {
     const { scene } = sceneOf(1000);
     const island = scene.world.byId.get('org') as Island;
@@ -612,6 +630,7 @@ describe('the palette', () => {
       expect(readPalette(page)).toMatchObject({
         sea: `${theme} map`,
         ground: `${theme} map-ground`,
+        line: `${theme} map-line`,
         fg: `${theme} map-ink`,
         fgMuted: `${theme} map-ink-muted`,
         // As the dots in the list: AtlasTree's `bg-vault-org` and so on.

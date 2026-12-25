@@ -112,8 +112,13 @@ function unreadable(area: Locator, under: number[] | null = null): Promise<strin
       const [r = 0, g = 0, b = 0, a = 0] = ctx.getImageData(0, 0, 1, 1).data;
       return { rgb: [r, g, b], alpha: a / 255 };
     };
-    const over = (top: { rgb: number[]; alpha: number }, below: number[]) =>
-      top.rgb.map((v, i) => v * top.alpha + (below[i] ?? 0) * (1 - top.alpha));
+    type Layer = ReturnType<typeof rgba>;
+    const over = (top: Layer, below: Layer): Layer => {
+      const alpha = top.alpha + below.alpha * (1 - top.alpha);
+      const mix = (v: number, i: number) =>
+        (v * top.alpha + (below.rgb[i] ?? 0) * below.alpha * (1 - top.alpha)) / (alpha || 1);
+      return { rgb: top.rgb.map(mix), alpha };
+    };
     const luminance = (colour: number[]) => {
       const [r = 0, g = 0, b = 0] = colour.map((v) => {
         const c = v / 255;
@@ -129,26 +134,26 @@ function unreadable(area: Locator, under: number[] | null = null): Promise<strin
       const parent = walker.currentNode.parentElement;
       if (!text || !parent?.checkVisibility()) continue;
       texts += 1;
-      const chain: CSSStyleDeclaration[] = [];
-      for (let el: Element | null = parent; el; el = el === box ? null : el.parentElement)
-        chain.unshift(getComputedStyle(el));
-      // From the area down to the text, each layer as see-through as all it is in.
-      let below = base;
-      let opacity = 1;
-      for (const style of chain) {
-        opacity *= Number(style.opacity);
+      const own = getComputedStyle(parent);
+      const svg = parent instanceof SVGElement;
+      // The text and what is behind it, each through the layers from the text to the area.
+      let ink = rgba(svg ? own.fill : own.color);
+      if (svg) ink.alpha *= Number(own.fillOpacity);
+      let back = { rgb: [0, 0, 0], alpha: 0 };
+      for (let el: Element | null = parent; el; el = el === box ? null : el.parentElement) {
+        const style = getComputedStyle(el);
         const layer = rgba(style.backgroundColor);
-        layer.alpha *= opacity;
-        if (below || layer.alpha === 1) below = over(layer, below ?? layer.rgb);
+        [ink, back] = [over(ink, layer), over(back, layer)];
+        ink.alpha *= Number(style.opacity);
+        back.alpha *= Number(style.opacity);
       }
-      if (!below) {
+      if (base)
+        [ink, back] = [ink, back].map((l) => over(l, { rgb: base, alpha: 1 })) as [Layer, Layer];
+      if (back.alpha < 1) {
         out.push(`${text}: nothing behind it`);
         continue;
       }
-      const style = getComputedStyle(parent);
-      const ink = rgba(parent instanceof SVGElement ? style.fill : style.color);
-      ink.alpha *= opacity;
-      const [hi = 0, lo = 0] = [over(ink, below), below].map(luminance).sort((a, b) => b - a);
+      const [hi = 0, lo = 0] = [ink, back].map((l) => luminance(l.rgb)).sort((a, b) => b - a);
       const ratio = (hi + 0.05) / (lo + 0.05);
       if (ratio < 4.5) out.push(`${text}: ${ratio.toFixed(2)}`);
     }
@@ -735,18 +740,22 @@ test.describe('exploring a repository on the Atlas', () => {
             expect.soft(off, `the paper of ${where(what)}`).toBeLessThanOrEqual(2);
           };
           // The theme changes while the map is open: the canvas has to paint itself again.
-          await page.emulateMedia({ colorScheme: theme === 'dark' ? 'light' : 'dark' });
+          const other = theme === 'dark' ? 'light' : 'dark';
+          const canvas = page.getByTestId('atlas-canvas');
+          await page.emulateMedia({ colorScheme: other });
           await open(page, alice);
-          await expect(page.getByTestId('atlas-canvas')).toBeVisible();
+          await expect.poll(() => offPaper(canvas, PAPER[other])).toBeLessThanOrEqual(2);
           await page.emulateMedia({ colorScheme: theme });
           await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          await expect
+            .poll(() => offPaper(canvas, PAPER[theme]), `the paper of ${where('the map')}`)
+            .toBeLessThanOrEqual(2);
           const key = page.getByRole('button', { name: 'Key', exact: true });
           await key.click();
           await expect(page.getByText('Note with observations')).toBeVisible();
           const controls = key.locator('..');
           expect.soft(await unreadable(controls), where('the controls and the key')).toEqual([]);
           await expectAccessible(page, where('the open key'));
-          await expectPaper(page.getByTestId('atlas-canvas'), 'the map');
 
           // On a phone the note's panel covers its subgraph.
           if (width > 1100) {

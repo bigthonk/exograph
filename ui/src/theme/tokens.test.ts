@@ -143,18 +143,23 @@ describe('the components', () => {
       'white|black|gr[ae]y|silver|red|maroon|orange|yellow|gold|lime|green|teal|cyan|aqua|blue|navy|purple|fuchsia|magenta|pink|brown';
     const scales =
       'slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose';
+    const utilities =
+      'bg|text|border|divide|outline|ring|ring-offset|shadow|inset-shadow|fill|stroke|from|via|to|decoration|accent|caret|placeholder';
     const patterns = [
       // A hex, also as a class's arbitrary value: `bg-[#fff]`.
       /(?<=['"`:\s[(,])#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})(?=['"`;,\s\])])/gi,
       /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/gi,
-      // A name as a whole string, or in a declaration of a style sheet.
-      new RegExp(`(?<=['"])(?:${names})(?=['"])`, 'g'),
+      // A name as a whole string or arbitrary value, or in a declaration of a style sheet.
+      new RegExp(`(?<=['"[])(?:${names})(?=['"\\]])`, 'gi'),
       new RegExp(
         `\\b(?:color|background|fill|stroke|outline|border|shadow)[a-z-]*:[^;{}'"]*?(?<![\\w-])(?:${names})(?![\\w-])`,
-        'g',
+        'gi',
       ),
       // Tailwind's own colours. styles.css clears them, so such a class sets nothing.
-      new RegExp(`(?<=[a-z]-)(?:white|black|(?:${scales})-\\d+)(?![\\w-])`, 'g'),
+      new RegExp(
+        `(?<![\\w-])(?:${utilities})-(?:[a-z]{1,2}-)?(?:white|black|(?:${scales})-\\d+)(?![\\w-])`,
+        'g',
+      ),
     ];
     const text = code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     return patterns.flatMap((pattern) => [...text.matchAll(pattern)].map((m) => m[0]));
@@ -173,12 +178,15 @@ describe('the components', () => {
       'className="hover:bg-neutral-100"',
       'className="border-t-neutral-200"',
       'className="bg-[#fff]"',
+      'className="bg-[white]"',
+      '<path fill="WHITE" />',
     ])
       expect([raw, rawColours(raw).length > 0]).toEqual([raw, true]);
     for (const fine of [
       'className="bg-map text-map-ink hover:bg-map-ink/10"',
       'a { background: color-mix(in srgb, var(--map) 65%, transparent); white-space: nowrap; }',
       'fill="transparent"',
+      'className="font-black"',
     ])
       expect([fine, rawColours(fine)]).toEqual([fine, []]);
 
