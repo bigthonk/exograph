@@ -286,8 +286,9 @@ and `windows-sys` and `windows-link` (both MIT OR Apache-2.0 by their manifests)
 | `libc` | 0.2.192 | MIT OR Apache-2.0 | the package's manifest and licence files | through the three above |
 
 Installing a signal handler needs `unsafe` inside the dependency; the workspace's
-`forbid(unsafe_code)` is not affected. `cargo deny` was not run on this workspace: CI runs
-it on the root one only.
+`forbid(unsafe_code)` is not affected. When these crates were added, `cargo deny` was
+not run on the rewrite. CI checked only the root workspace then. Since #839 it checks
+both workspaces against the same `deny.toml`.
 
 ## Transitive licences
 
@@ -366,7 +367,7 @@ upstream repositories' notices are not copied yet.
 - **2026-12-13, audit P0 (H-12): yanked crates and wildcard requirements fail the check.**
   `[advisories]` sets `yanked = "deny"` (cargo-deny's default is `warn`, which let a lock
   holding the yanked serde 1.0.229 pass) and `[bans]` sets `wildcards = "deny"` (the
-  default is `allow`). The package has no path dependencies, so `allow-wildcard-paths` is
+  default is `allow`). The original has no path dependencies, so `allow-wildcard-paths` is
   not needed. With serde at 1.0.230, `cargo deny --locked check` (cargo-deny 0.22.3)
   answers "advisories ok, bans ok, licenses ok, sources ok", with six duplicate-version
   warnings.

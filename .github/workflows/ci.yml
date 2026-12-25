@@ -163,6 +163,14 @@ jobs:
       # Runs `cargo deny check` against deny.toml. This release of the action ships cargo-deny 0.22.2.
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
+      - name: Check the workspace built by release.yml
+        # Report both results even when the original fails its check.
+        if: ${{ !cancelled() }}
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: rattle/rust/Cargo.toml
+          arguments: --all-features --config deny.toml
+
   scripts:
     name: install scripts (shellcheck)
     runs-on: ubuntu-latest
