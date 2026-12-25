@@ -166,42 +166,50 @@ jobs:
       - name: The script
         run: |
           cat > stress.py <<'END'
-          """stress.py EVALDIR DIST ORIGINAL NAME SECONDS: stop_at again and again, four at a time. Shows a stack and the process when a try hangs."""
-          import sys, pathlib, argparse, tempfile, threading, faulthandler, os, time, subprocess, collections
+          """kills.py BINARY SECONDS: stops and kills as run.py does, thousands of times, and says how a lost kill can be mended."""
+          import collections, os, signal, subprocess, sys, tempfile, time
           from concurrent.futures import ProcessPoolExecutor
-          evals, dist, original, name, seconds = sys.argv[1:]
-          sys.path.insert(0, evals + "/launch_upgrade")
-          import run
-          def work(n, base):
-              base = pathlib.Path(base) / str(n); base.mkdir()
-              old, new = run.releases(base, argparse.Namespace(original=pathlib.Path(original), release=pathlib.Path(dist), name=name))
-              d = run.Drill(base / "0", old, new); d.before(); d.upgrade(); d.log.clear() if hasattr(d, "log") else None
-              c, end, k = collections.Counter(), time.monotonic() + float(seconds), 0
-              while time.monotonic() < end:
-                  k += 1; goal = [("facts", 300), ("state", 0), ("vault", 0), ("lock", 0)][k % 4]
-                  d.home.load("installed"); p = d.start_indexing(server=(k // 4) % 2)
-                  def hung():
-                      f = open("logs/hang-%d.txt" % n, "w")
-                      for look in range(3):
-                          f.write("try %d %s %s\n" % (k, goal, d.words()) + subprocess.run(["ps", "-o", "pid,ppid,stat,time,command", "-p", str(p.pid)], capture_output=True, text=True).stdout); time.sleep(1)
-                      f.flush(); faulthandler.dump_traceback(f); f.close()
-                      os._exit(3)
-                  t = threading.Timer(60, hung); t.start()
-                  try: c[str(d.stop_at(goal, p))] += 1
-                  except AssertionError as e: c[str(e)[:200]] += 1
-                  p.kill(); p.wait(); p.stdin.close(); t.cancel()
-              return dict(c), d.log
+          binary, seconds = sys.argv[1], float(sys.argv[2])
+          def gone(p, wait):
+              until = time.monotonic() + wait
+              while time.monotonic() < until:
+                  pid, status = os.waitpid(p.pid, os.WNOHANG)
+                  if pid:
+                      p.returncode = os.waitstatus_to_exitcode(status); return True
+                  time.sleep(0.0005)
+              return False
+          def ps(p): return subprocess.run(["ps", "-o", "stat=", "-p", str(p.pid)], capture_output=True, text=True).stdout.strip()
+          def work(n):
+              c, notes, end, k = collections.Counter(), [], time.monotonic() + seconds, 0
+              with tempfile.TemporaryDirectory() as home:
+                  while time.monotonic() < end:
+                      k += 1; kind = ("yes", "write", "threads")[k % 3]
+                      argv = {"yes": ["yes"], "write": ["sh", "-c", "while :; do echo x > %s/f; done" % home],
+                              "threads": [sys.executable, "-c", "import threading\nfor _ in range(3): threading.Thread(target=lambda: [open('/dev/null').close() for _ in iter(int, 1)]).start()"]}[kind]
+                      p = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                      time.sleep(0.03 if kind == "threads" else 0.002)
+                      for _ in range(1 + k % 7):
+                          os.kill(p.pid, signal.SIGCONT); time.sleep(0.00002)
+                          os.kill(p.pid, signal.SIGSTOP)
+                          while not os.waitpid(p.pid, os.WUNTRACED | os.WNOHANG)[0]: time.sleep(0.00005 if n % 2 else 0)
+                      p.kill()
+                      if gone(p, 2): c[kind + " killed"] += 1; continue
+                      c[kind + " LOST"] += 1; said = [kind, ps(p)]
+                      p.kill(); said.append("again: %s %s" % (gone(p, 1), "" if p.returncode is not None else ps(p)))
+                      if p.returncode is None:
+                          os.kill(p.pid, signal.SIGCONT); p.kill(); said.append("continued, again: %s" % gone(p, 2))
+                      if p.returncode is None: said.append("left as " + ps(p)); p.returncode = 0
+                      notes.append(said)
+              return dict(c), notes[:8]
           if __name__ == "__main__":
-              with tempfile.TemporaryDirectory() as t, ProcessPoolExecutor(4) as pool:
-                  for f in [pool.submit(work, n, str(pathlib.Path(t).resolve())) for n in range(4)]:
-                      try: print(*f.result(), sep="\n")
-                      except Exception as e: print("worker:", type(e).__name__)
+              with ProcessPoolExecutor(6) as pool:
+                  for r in pool.map(work, range(6)): print(*r, sep="\n", flush=True)
           END
       - name: Stress
         run: |
           mkdir logs
           name=$(basename dist/exograph-*-x86_64-apple-darwin.tar.gz -x86_64-apple-darwin.tar.gz)
-          python3 stress.py source/eval dist original "${name#exograph-}" 420 2>&1 | tee logs/stress.txt
+          python3 stress.py x 240 2>&1 | tee logs/stress.txt
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
