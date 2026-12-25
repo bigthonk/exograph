@@ -58,12 +58,12 @@ for (const [width, height, colorScheme] of [
     await expect(detail).toContainText('unconfirmed');
     const scan = await new AxeBuilder({ page }).analyze();
     assert.deepEqual(scan.violations.map(v => [v.id, v.nodes.map(n => n.target)]), []);
-    const overflow = await page.locator('.tools button:visible, .timeline button, #detail, blockquote')
+    const overflow = () => page.locator('.tools button:visible, .timeline button, #detail, blockquote')
       .evaluateAll(elements => elements.filter(el => {
         const rect = el.getBoundingClientRect();
         return rect.left < 0 || rect.right > innerWidth || el.scrollWidth > el.clientWidth;
       }).map(el => el.textContent));
-    assert.deepEqual(overflow, []);
+    assert.deepEqual(await overflow(), []);
     await checkMap(page, 9, 10);
     const projectPosition = () => button('Kestrel').evaluate(b => [b.style.left, b.style.top]);
     const start = await projectPosition();
@@ -73,6 +73,7 @@ for (const [width, height, colorScheme] of [
     await expect(detail).toContainText('Friday replaces Thursday');
     await expect(button('Scout')).toHaveCount(0);
     await expect.poll(() => button('Friday').evaluate(b => b.style.left)).toBe('50%');
+    assert.deepEqual(await overflow(), []);
     await checkMap(page, 5, 10);
     await button('Thursday').press('Enter');
     await expect(detail).toContainText(plan.text);
@@ -95,6 +96,10 @@ for (const [width, height, colorScheme] of [
     await expect(button('Zoom out')).toBeFocused();
     await expect(button('Zoom out')).toBeDisabled();
     await expect(button('100% · Fit atlas')).toHaveText('100%');
+    for (let i = 0; i < 4; i++) await button('Zoom in').press('Enter');
+    await expect(button('Zoom in')).toBeFocused();
+    await expect(button('Zoom in')).toBeDisabled();
+    await button('244% · Fit atlas').click();
     await button('Scout').press('Space');
     await button('Review?').tap();
     await expect(detail).toContainText(guess.text);
@@ -114,7 +119,7 @@ for (const [width, height, colorScheme] of [
   });
 }
 
-test('focus moves through intermediate positions without reduced motion', async t => {
+test('focus and replay animate without reduced motion', async t => {
   const page = await open(t, { reducedMotion: 'no-preference' });
   const friday = page.getByRole('button', { name: 'Friday', exact: true });
   const x = () => friday.evaluate(b => parseFloat(b.style.left));
@@ -126,7 +131,22 @@ test('focus moves through intermediate positions without reduced motion', async 
   await page.clock.runFor(200);
   const middle = await x();
   await page.clock.runFor(300);
-  assert.ok(start < middle && middle < await x());
+  const end = await x();
+  assert.ok(start < middle && middle < end);
+
+  const thursday = page.getByRole('button', { name: 'Thursday', exact: true });
+  const dateX = () => thursday.evaluate(b => parseFloat(b.style.left));
+  await page.getByRole('button', { name: 'Replay' }).press('Enter');
+  await page.clock.runFor(500);
+  const plan = await dateX();
+  await page.clock.runFor(4700);
+  const moving = await dateX();
+  // The simulated clock controls script time, while CSS animations use real time.
+  const scout = page.getByRole('button', { name: 'Scout', exact: true });
+  assert.equal(await scout.evaluate(b => getComputedStyle(b, '::before').animationName), 'appear');
+  await page.clock.runFor(300);
+  const growth = await dateX();
+  assert.ok(growth < moving && moving < plan);
 });
 
 test('step through growth and correction, pause and replay without motion', async t => {

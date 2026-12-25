@@ -11,7 +11,7 @@ project name. The preview starts after the correction. Replay adds Scout’s
 inference, then Alice’s update. Pause or choose a moment to inspect it.
 Select a point by touch or Tab and Enter, then follow any neighbour.
 Escape or **Back to atlas** returns to the original point and zoom.
-Use + and − to zoom, scroll to pan and select the percentage to fit.
+Use the + and − buttons to zoom, scroll to pan and select the percentage to fit.
 The system’s reduced-motion setting skips the flights.
 
 [The local fixture](tests/kestrel.js) groups each event’s new nodes in
