@@ -18,6 +18,8 @@ from tool_client import Session
 BINARY = os.environ.get("EXOGRAPH", "exograph")
 ALICE = ("--as", "person:alice")
 BOB = ("--as", "person:bob")
+INIT = {"protocolVersion": "2025-06-18", "clientInfo": {"name": "test", "version": "1"},
+        "capabilities": {}}
 
 
 def seed(source):
@@ -38,18 +40,22 @@ def seed(source):
                                        cwd=repo, text=True).strip()
 
     git("init", "-q", "-b", "main")
-    for day in ("Monday", "Friday"):
-        (repo / "schedule").write_text(day + "\n", encoding="utf-8")
-        git("add", "schedule")
-        git("commit", "-qm", day)
-        if day == "Monday":
-            pin = git("rev-parse", "HEAD")
+    (repo / "schedule").write_text("Monday\n", encoding="utf-8")
+    (repo / "route").write_text("North\n", encoding="utf-8")
+    git("add", "schedule", "route")
+    git("commit", "--no-gpg-sign", "-qm", "Monday")
+    pin = git("rev-parse", "HEAD")
+    (repo / "schedule").write_text("Friday\n", encoding="utf-8")
+    git("rm", "-q", "route")
+    git("commit", "--no-gpg-sign", "-qam", "Friday")
     git("clone", "-q", "--bare", ".", source / "mirrors/example.test/team/desk.git")
     with (source / "exograph.toml").open("a", encoding="utf-8") as config:
         config.write('\n[[repo]]\nid = "example.test/team/desk"\n'
                      f'url = {json.dumps(str(repo))}\nrefs = ["main"]\n')
     (source / "vaults/org/desk.md").write_text(
         f"# Desk\n\n- [decision] Dispatch on Monday code://example.test/team/desk/schedule#L1@{pin} "
+        "#stated (by:alice 2026-01-01) (2026-01-01)\n"
+        f"- [decision] Deliver north code://example.test/team/desk/route#L1@{pin} "
         "#stated (by:alice 2026-01-01) (2026-01-01)\n", encoding="utf-8")
     (source / "vaults/org/overflow.md").write_text(
         "# Queue\n\n" + "".join(f"- [rule] Queue item {i} #stated (2026-01-01)\n"
@@ -67,18 +73,32 @@ class Resolve(unittest.TestCase):
         cls.root = root.__enter__()
         cls.addClassCleanup(root.__exit__, None, None, None)
 
-    def request(self, *calls, who=ALICE, root=None, binary=BINARY):
-        init = {"protocolVersion": "2025-06-18", "clientInfo": {"name": "test", "version": "1"},
-                "capabilities": {}}
-        frames = [{"id": 0, "method": "initialize", "params": init},
-                  {"method": "notifications/initialized"}, {"id": "list", "method": "tools/list"}]
-        frames.extend({"id": i, "method": "tools/call", "params": params}
-                      for i, params in enumerate(calls, 1))
+    def exchange(self, frames, who=ALICE, root=None, binary=BINARY):
         data = "".join(json.dumps(dict(frame, jsonrpc="2.0")) + "\n" for frame in frames)
         output = subprocess.check_output(
             [sys.executable, HERE / "server.py", "--root", root or self.root, "--binary", binary, *who],
             input=data, text=True, timeout=60)
-        replies = [json.loads(line) for line in output.splitlines()]
+        return [json.loads(line) for line in output.splitlines()]
+
+    def test_handshake(self):
+        frames = [{"id": 0, "method": "ping", "params": {"x": float("nan")}},
+                  {"id": 1, "method": "initialize"},
+                  {"method": "notifications/initialized"},
+                  {"id": 2, "method": "tools/list"},
+                  {"id": 3, "method": "initialize", "params": INIT},
+                  {"id": 4, "method": "tools/list"},
+                  {"method": "notifications/initialized"},
+                  {"id": 5, "method": "tools/list"}]
+        replies = self.exchange(frames)
+        self.assertEqual([r.get("error", {}).get("code") for r in replies],
+                         [-32700, -32602, -32002, None, -32002, None])
+
+    def request(self, *calls, who=ALICE, root=None, binary=BINARY):
+        frames = [{"id": 0, "method": "initialize", "params": INIT},
+                  {"method": "notifications/initialized"}, {"id": "list", "method": "tools/list"}]
+        frames.extend({"id": i, "method": "tools/call", "params": params}
+                      for i, params in enumerate(calls, 1))
+        replies = self.exchange(frames, who, root, binary)
         self.assertEqual([r["id"] for r in replies], [0, "list", *range(1, len(calls) + 1)])
         self.assertTrue(all(r["jsonrpc"] == "2.0" for r in replies))
         self.assertIn("tools", replies[0]["result"]["capabilities"])
@@ -137,6 +157,10 @@ class Resolve(unittest.TestCase):
         self.assertEqual(a["state"], "current")
         self.assertEqual(a["current"][0]["anchors"][0]["drift"], "changed")
         self.assertIn("does not revoke", a["guidance"])
+        a = self.ask("deliver north", day="2026-12-10")
+        self.assertEqual(a["state"], "current")
+        self.assertEqual(a["current"][0]["anchors"][0]["drift"], "gone")
+        self.assertNotIn("readable", a["summary"])
         a = self.ask("September outage", day="2026-12-10")
         self.assertEqual(a["state"], "unknown")
         self.assertEqual(a["unconfirmed"][0]["provenance"], "inferred")
@@ -161,11 +185,17 @@ class Resolve(unittest.TestCase):
         self.assertEqual(a["previous"][0]["to"], "2026-11-15")
 
     def test_visibility(self):
+        shared = self.ask("support rota", who=BOB, day="2026-12-10")
+        self.assertEqual(shared["state"], "current")
+        self.assertIn("Thursday", shared["current"][0]["quote"])
+        absent = self.ask("cobalt", who=BOB, day="2026-12-10", vault="person/nobody")
         a = self.ask("cobalt", day="2026-12-10")
         self.assertIn("winter", a["current"][0]["quote"])
         for scope in ({}, {"vault": "person/alice"}, {"project": "Ledger"}):
             b = self.ask("cobalt", who=BOB, day="2026-12-10", **scope)
             self.assertEqual(b["state"], "unknown")
+            if "vault" in scope:
+                self.assertEqual(b, absent)
             for hidden in ("winter", "ledger.md", "person/alice", a["current"][0]["checksum"]):
                 self.assertNotIn(hidden, json.dumps(b))
 
