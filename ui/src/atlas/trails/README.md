@@ -5,7 +5,7 @@ search found, which note was read, which links were followed, and what a write r
 its evidence. It shows recorded calls. It knows nothing of an assistant's reasoning, and
 does not guess at it.
 
-Nothing in the app mounts it yet. That is a separate task.
+`../liveOverlay/` mounts it on the Atlas while Live is on.
 
 ## Use it
 
@@ -13,7 +13,7 @@ Nothing in the app mounts it yet. That is a separate task.
 import { TrailOverlay, TrailText, linkedBy, sceneProject, useTrails } from './trails';
 
 const { reducedMotion } = useTheme();
-const { steps, clear } = useTrails(live, api); // in place of useLiveFiring(live, api)
+const { steps, clear } = useTrails(live, api);
 const project = useMemo(
   () => sceneProject(scene, engine, filters, focusedVault),
   [scene, engine, filters, focusedVault],
@@ -26,8 +26,9 @@ const linked = useMemo(() => linkedBy(scene.edges, asOf), [scene, asOf]);
 <TrailText steps={steps} project={project} linked={linked} onClear={() => clear()} />;
 ```
 
-- **Use it in place of `useLiveFiring`, not beside it.** Each counts the pulses of a region
-  for itself, so both together would paint every call twice, past the limit.
+- **Mount it once, and do not `fire` the same calls into the engine** (`../firing.ts`). Each
+  counts the pulses of a region for itself, so both together would paint every call twice,
+  past the limit.
 - `engine` is an `AtlasEngine`: `project` and `zoom` are read again for every frame, so
   marks follow the camera. A place that is not on the map must be `missing`, not its
   vault's centre.

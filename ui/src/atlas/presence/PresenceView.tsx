@@ -2,6 +2,7 @@ import { useCallback, useRef } from 'react';
 
 import { Button } from '../../components/Button';
 import type { StreamStatus } from '../../live/types';
+import { useRepositoryNames } from '../code/names';
 import type { FiringPlace } from '../firing';
 import type { AgentTarget, PresenceRow } from './presence';
 
@@ -53,8 +54,8 @@ export function PresenceOverlay({
   );
 }
 
-function location({ vault, note, repo }: FiringPlace) {
-  return note && vault ? `${vault} / ${note}` : (repo ?? vault);
+function location({ vault, note, repo }: FiringPlace, repoName: (id: string) => string) {
+  return note && vault ? `${vault} / ${note}` : repo === undefined ? vault : repoName(repo);
 }
 
 const empty: Record<StreamStatus, string> = {
@@ -74,6 +75,7 @@ export function PresenceList({
   rows: readonly PresenceRow[];
   onFollow?: FollowAgent;
 }) {
+  const { of } = useRepositoryNames();
   const region = useRef<HTMLElement>(null);
   // A focused Follow button may disappear even while someone is using the list.
   const keepFocus = useCallback((button: HTMLButtonElement | null) => {
@@ -101,7 +103,7 @@ export function PresenceList({
               <Badge number={badge} />
               <div className="min-w-0 flex-1 wrap-anywhere">
                 <strong>{actor}</strong> · {calls} {calls === 1 ? 'call' : 'calls'}
-                <p>{location(target)}</p>
+                <p>{location(target, of)}</p>
                 {chain.length > 1 && (
                   <p className="text-fg-muted">
                     For {chain[0]}

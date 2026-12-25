@@ -52,8 +52,8 @@ const LINE = {
   provenance: 'stated',
   unsourced: 'planning call',
 };
-const LINE_ROW = `${EXISTING.title}, 2 lines, ${VAULT}`;
-const THIRD_ROW = `${EXISTING.title}, 3 lines, ${VAULT}`;
+const rowOf = (lines: number) => `${EXISTING.title}, ${lines} lines, ${VAULT}`;
+const LINE_ROW = rowOf(2);
 
 /** The different places of some circles on the map. */
 function places(circles: Circle[]): string[] {
@@ -78,11 +78,16 @@ async function deliveredAt(view: Recorder, { lines: [line] }: Written): Promise<
   return frames.find(({ data }) => line !== undefined && data.includes(line))?.at ?? null;
 }
 
-/** When the map first painted a pulse for a write, on a map that was at rest before it. */
-async function pulsedAt(atlas: Recorder, written: Written): Promise<number | null> {
+/**
+ * When the map first moved for a write, on a map that was at rest before it: a pulse round a
+ * note that it had, or the growth of one that is new.
+ */
+async function animatedAt(atlas: Recorder, written: Written): Promise<number | null> {
   const delivered = await deliveredAt(atlas, written);
   if (delivered === null) return null;
-  return (await atlas.read(delivered)).pulses[0]?.at ?? null;
+  const { pulses, growth } = await atlas.read(delivered);
+  const first = Math.min(...[pulses[0], growth[0]].map((mark) => mark?.at ?? Infinity));
+  return Number.isFinite(first) ? first : null;
 }
 
 /** Waits until both views hold the write, and reports the waits of each, measured apart. */
@@ -93,7 +98,7 @@ async function arrived(views: Views, written: Written, want: Expected) {
     sent: written.sentAt,
     indexed: written.indexedAt,
     shown: await view.seenAt(name),
-    animated: await pulsedAt(views.atlas, written),
+    animated: await animatedAt(views.atlas, written),
   });
   const onActivity = await seen(views.activity, want.text);
   const onMap = await seen(views.atlas, want.row);
@@ -256,55 +261,63 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         await route.abort();
         withheld += 1;
       });
-      await watchFor(views, { text: LINKED_TEXT, row: LINKED_ROW });
-      const first = await memory.append(LINKED);
-      await expect.poll(() => pulsedAt(atlas, first), SHOWN).not.toBeNull();
+      const line = { text: LINE.text, row: LINE_ROW };
+      const first_checksum = await memory.checksum(EXISTING.note);
+      await watchFor(views, line);
+      const first = await memory.append({
+        note: EXISTING.note,
+        expected_checksum: first_checksum,
+        observations: [LINE],
+      });
+      await expect.poll(() => animatedAt(atlas, first), SHOWN).not.toBeNull();
       await expect.poll(() => withheld, SHOWN).toBeGreaterThan(0);
       const painted: Sighting = {
         sent: first.sentAt,
         indexed: first.indexedAt,
-        shown: await atlas.seenAt(LINKED_ROW),
-        animated: await pulsedAt(atlas, first),
+        shown: await atlas.seenAt(line.row),
+        animated: await animatedAt(atlas, first),
       };
       expect(verdict(painted)).toBe('data missing');
       // Activity reads another route, and has it.
-      await expect.poll(() => views.activity.seenAt(LINKED_TEXT), SHOWN).not.toBeNull();
-      // A later reading after the same write brings the note by itself.
+      await expect.poll(() => views.activity.seenAt(line.text), SHOWN).not.toBeNull();
+      // A later reading after the same write brings the line by itself.
       await atlas.page.unroute(/\/api\/graph/);
-      await expect.poll(() => atlas.seenAt(LINKED_ROW), SHOWN).not.toBeNull();
+      await expect.poll(() => atlas.seenAt(line.row), SHOWN).not.toBeNull();
 
-      // The other way round: with Live firing off, a line joins its note and nothing moves.
+      // The other way round: with Live firing off, another line joins and nothing moves.
       const toggle = atlas.page.getByRole('button', { name: 'Live firing', exact: true });
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-pressed', 'false');
       const expected_checksum = await memory.checksum(EXISTING.note);
       await atRest(memory, atlas);
-      const line = { text: LINE.text, row: LINE_ROW };
-      await watchFor(views, line);
+      const next = { text: 'The larkfeather quote is kept for a year', row: rowOf(3) };
+      await watchFor(views, next);
       const second = await memory.append({
         note: EXISTING.note,
         expected_checksum,
-        observations: [LINE],
+        observations: [{ ...LINE, text: next.text }],
       });
-      expect(verdict(await arrived(views, second, line))).toBe('animation missing');
+      expect(verdict(await arrived(views, second, next))).toBe('animation missing');
       // The event did come, and nothing moves for it to the end of the readings that follow it.
       expect(await deliveredAt(atlas, second)).not.toBeNull();
       await readingsOver(memory, views);
       const after = await atlas.read(second.sentAt);
       expect([after.pulses, after.growth]).toEqual([[], []]);
 
-      // Nor is a pulse seen on a map that is see-through while it is painted, though the canvas
+      // Nor is a pulse seen on a map that is see-through while it is painted, though the map
       // holds it.
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-pressed', 'true');
       const checksum = await memory.checksum(EXISTING.note);
       await atRest(memory, atlas);
       const clear = async (opacity: string) => {
-        await atlas.page.locator('canvas').evaluate((canvas, value) => {
-          canvas.style.opacity = value;
+        const map = atlas.page.locator('canvas, [data-testid="trail-overlay"]');
+        await map.evaluateAll((layers: Array<HTMLElement | SVGElement>, value) => {
+          for (const layer of layers) layer.style.opacity = value;
         }, opacity);
+        await expect(map).toHaveCount(2);
       };
-      const more = { text: 'The larkfeather quote came in writing', row: THIRD_ROW };
+      const more = { text: 'The larkfeather quote came in writing', row: rowOf(4) };
       await watchFor(views, more);
       await clear('0');
       const third = await memory.append({
@@ -313,6 +326,7 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         observations: [{ ...LINE, text: more.text }],
       });
       expect(verdict(await arrived(views, third, more))).toBe('animation missing');
+      await expect(atlas.page.locator('[data-testid="trail-overlay"] g')).toHaveCount(0, SHOWN);
       await atRest(memory, atlas);
       await clear('');
       expect((await atlas.read(third.sentAt)).pulses).toEqual([]);
@@ -351,7 +365,7 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       await expect.poll(() => atlas.seenAt(LINKED_ROW), SHOWN).not.toBeNull();
       await expect.poll(() => activity.seenAt(LINKED_TEXT), SHOWN).not.toBeNull();
       await expect(lost(atlas.page)).toBeHidden(SHOWN);
-      expect(await pulsedAt(atlas, written)).not.toBeNull();
+      expect(await animatedAt(atlas, written)).not.toBeNull();
       await expect(appendSteps(atlas.page)).toHaveCount(1);
       await atRest(memory, atlas);
 
@@ -443,6 +457,13 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       });
 
       const drawer = atlas.page.locator('[data-trace-drawer]');
+      // The drawer lies over the lower part of the map: the notes are dragged clear of it.
+      const map = await atlas.page.locator('canvas').boundingBox();
+      if (!map) throw new Error('no map');
+      await atlas.page.mouse.move(map.x + map.width - 60, map.y + 240);
+      await atlas.page.mouse.down();
+      await atlas.page.mouse.move(map.x + map.width - 60, map.y + 50, { steps: 5 });
+      await atlas.page.mouse.up();
       for (let i = 0; i < 2; i += 1) {
         const started = Date.now();
         await atlas.page.getByRole('button', { name: 'Replay this session' }).click();

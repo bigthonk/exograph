@@ -16,7 +16,7 @@ import {
   type Viewport,
 } from './camera';
 import { subscribeLiveEvents } from '../live/bus';
-import { additions, preview, drawGrowth, type Growth } from './growth';
+import { additions, drawGrowth, type Additions, type Growth } from './growth';
 import { subscribeAtlas, type AtlasPulse, type FiringPlace } from './firing';
 import { noteKey, type VaultKind, type ShelfCell } from './layout';
 import { lodFor, planFrame, type Lod } from './lod';
@@ -80,6 +80,11 @@ export interface EngineInputs {
   onFocusNote: (vault: string, path: string) => void;
   onOpenNote: (key: string) => void;
   onView: (view: ViewInfo) => void;
+  /**
+   * While Live is on: hears what growth is about to draw, and answers which of the links
+   * Live has drawn already, so that none is drawn twice.
+   */
+  onGrowth?: (changes: Additions) => ReadonlySet<SceneEdge>;
   /** Where to start, in place of a first fit: the overview a search took the place of. */
   start?: Camera | null;
   /** Each place the camera is sent to, once someone or something has moved it. */
@@ -158,13 +163,6 @@ export class AtlasEngine {
   } | null = null;
   private growth: Growth | null = null;
   private writers = new Map<string, { actor: string; time: number }>();
-  previewGrowth() {
-    const changes = preview(this.inputs, this.camera, this.viewport);
-    if (!changes.notes.length) return false;
-    this.growth = { ...changes, start: performance.now(), preview: true };
-    this.schedule();
-    return true;
-  }
   private restTimer = 0;
   private pulses: Array<{ pulse: LivePulse; start: number; duration: number }> = [];
   /**
@@ -266,7 +264,8 @@ export class AtlasEngine {
           }),
         );
         const author = actors.size === 1 ? [...actors][0] : undefined;
-        this.growth = { ...changes, start, preview: false, ...(author ? { author } : {}) };
+        const told = inputs.onGrowth?.(changes);
+        this.growth = { ...changes, start, told, ...(author ? { author } : {}) };
       }
     }
     const before = this.inputs.scene.world;

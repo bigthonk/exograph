@@ -68,26 +68,14 @@ export function additions(before: MapState, next: MapState) {
   return { notes, edges };
 }
 
-export function preview(s: MapState, c: Camera, v: Viewport) {
-  const inside = (p: Point) =>
-    Math.abs(p.x - c.x) * c.zoom < v.width * 0.46 && Math.abs(p.y - c.y) * c.zoom < v.height * 0.39;
-  const edges = s.scene.edges.filter(
-    (e) => e.toNote && inside(e.from) && inside(e.toNote) && eligible(s, e),
-  );
-  const degree = new Map<PlacedNote, number>();
-  for (const e of edges) degree.set(e.from, (degree.get(e.from) ?? 0) + 1);
-  const origin =
-    [...degree].sort((a, b) => b[1] - a[1])[0]?.[0] ??
-    [...s.scene.notes.values()].find((n) => inside(n) && passes(s.filters, n, s.focusedVault));
-  return {
-    notes: origin ? [origin] : [],
-    edges: edges.filter((e) => e.from === origin).slice(0, 4),
-  };
-}
-export type Growth = ReturnType<typeof additions> & {
+export type Additions = ReturnType<typeof additions>;
+/** How many new links, and how many new notes, are drawn. The label counts them all. */
+export const GROWN_AT_ONCE = 8;
+export type Growth = Additions & {
   start: number;
-  preview: boolean;
   author?: string;
+  /** Links that Live has drawn already (liveOverlay/): counted, and not drawn again. */
+  told?: ReadonlySet<SceneEdge> | undefined;
 };
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 const ease = (v: number) => v * v * (3 - 2 * v);
@@ -136,7 +124,8 @@ export function drawGrowth(
     dot(p, radius, ink);
     ctx.restore();
   }
-  for (const [i, e] of g.edges.slice(0, 8).entries()) {
+  const links = g.edges.filter((e) => !g.told?.has(e)).slice(0, GROWN_AT_ONCE);
+  for (const [i, e] of links.entries()) {
     const end = edgeEnd(e);
     if (!end) continue;
     const a = screen(e.from),
@@ -166,14 +155,14 @@ export function drawGrowth(
     }
     bloom(b, delay + 665);
   }
-  for (const [i, n] of g.notes.slice(0, 8).entries()) bloom(screen(n), i * 85);
+  for (const [i, n] of g.notes.slice(0, GROWN_AT_ONCE).entries()) bloom(screen(n), i * 85);
   const counts = [
     g.notes.length ? `+${g.notes.length} ${g.notes.length === 1 ? 'note' : 'notes'}` : '',
     g.edges.length ? `+${g.edges.length} ${g.edges.length === 1 ? 'link' : 'links'}` : '',
   ]
     .filter(Boolean)
     .join('   ');
-  const summary = [g.preview ? 'Preview' : g.author, counts].filter(Boolean).join('   ·   ');
+  const summary = [g.author, counts].filter(Boolean).join('   ·   ');
   ctx.font = '500 12px system-ui';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';

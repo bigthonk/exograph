@@ -100,6 +100,7 @@ export function TrailOverlay({
   const painter = useRef<TrailPainter | null>(null);
 
   useEffect(() => {
+    let stopped = false;
     let cancel: () => void = () => undefined;
     const paint = () => {
       painter.current ??= new TrailPainter();
@@ -108,10 +109,12 @@ export function TrailOverlay({
       flushSync(() => {
         setMarks(frame.marks.length > 0 ? frame.marks : NOTHING);
       });
-      if (frame.active) cancel = clock.onFrame(paint);
+      // flushSync may have run the cleanup below, and the next effect with newer steps.
+      if (frame.active && !stopped) cancel = clock.onFrame(paint);
     };
     cancel = clock.onFrame(paint);
     return () => {
+      stopped = true;
       cancel();
     };
   }, [steps, project, linked, still, clock]);
