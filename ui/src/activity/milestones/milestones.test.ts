@@ -24,7 +24,9 @@ function history(notes: NoteRecord[], extra: Partial<History> = {}): History {
 }
 
 function of(kind: Kind, from: History, options: Partial<Options> = {}) {
-  return milestonesOf(from, { ...OPTIONS, ...options }).milestones.find((m) => m.kind === kind);
+  // Of the years and sizes, the highest: it comes last.
+  const { milestones } = milestonesOf(from, { ...OPTIONS, ...options });
+  return milestones.findLast((m) => m.kind === kind);
 }
 
 const NO_HANDOFFS = 'Handoffs between agents were not looked at.';
@@ -33,7 +35,9 @@ describe('the example project', () => {
   it('gives dated records, oldest first, each with its lines and its bounds', () => {
     const { milestones, limits } = milestonesOf(HARBOR, OPTIONS);
     expect(milestones.map((m) => [m.id, m.day])).toEqual([
+      ['years:1', '2024-03-06'],
       ['conflict', '2025-02-12'],
+      ['years:2', '2025-03-06'],
       ['years:3', '2026-03-06'],
       ['connection', '2026-06-01'],
       ['handoff', '2026-06-01'],
@@ -165,8 +169,8 @@ describe('first verified handoff', () => {
       title: 'First verified handoff with a recorded day',
       complete: true,
     });
-    // A later one could not have been first, whatever it lacks.
-    const after = { ...other, at: '2026-06-02T10:00:00Z' };
+    // One an hour later could not have been first, whatever it lacks.
+    const after = { ...other, at: '2026-06-01T11:00:00Z' };
     for (const more of [[], [undated]]) {
       const from = history([...notes, ...more], { handoffs: all(good, after) });
       expect(of('handoff', from)?.title).toBe('First verified handoff on record');
@@ -286,9 +290,12 @@ describe('first connection across distant periods', () => {
     expect(links(link(['new.md', 'gone'], ['old.md', 'o']))?.title).toContain('on record');
     expect(links(link(['late.md', 'l'], ['far.md', 'f']))?.complete).toBe(true);
     // A line under Relations carries no stamp.
-    expect(links(link(['new.md'], ['old.md']))?.title).toBe(
-      'First connection across distant periods with a recorded day',
-    );
+    for (const far of ['old.md', 'far.md']) {
+      expect(links(link(['new.md'], [far]))).toMatchObject({
+        title: 'First connection across distant periods with a recorded day',
+        complete: true,
+      });
+    }
   });
 
   it('is between two notes, and needs the far one to be readable', () => {
@@ -309,8 +316,8 @@ describe('first connection across distant periods', () => {
 
 describe('first resolved conflict', () => {
   const claim = (extra = {}) => line('c', '2026-01-05', extra);
-  const objection = (extra = {}) =>
-    line('x', '2026-02-05', {
+  const objection = (extra = {}, day = '2026-02-05') =>
+    line('x', day, {
       category: 'contradiction',
       pointers: [pointer('contradicts', 'n', 'c')],
       ...extra,
@@ -395,19 +402,34 @@ describe('first resolved conflict', () => {
     expect(to('d/n.md')?.evidence[0]?.note).toBe('d/n.md');
   });
 
-  it('is not a first while another was settled on a day no record gives', () => {
-    const lines = [claim(by('s')), objection(by('s')), typed(end())];
-    expect(conflict(...lines)).toBeUndefined();
-    expect(milestonesOf(whole(...lines), OPTIONS).limits.join(' ')).toContain(
+  it('is not a first while an older one was settled on a day no record gives', () => {
+    const lines = (day?: string) => [claim(by('s')), objection(by('s'), day), typed(end())];
+    expect(conflict(...lines())).toBeUndefined();
+    expect(milestonesOf(whole(...lines()), OPTIONS).limits.join(' ')).toContain(
       'settled by a line with no server record',
     );
-    const other = { links: all(...(HARBOR.links?.records ?? []), ...against.records) };
-    const both = { ...HARBOR, ...other, notes: all(...HARBOR.notes.records, note('n.md', lines)) };
-    expect(of('conflict', both)).toMatchObject({
+    const links = all(...(HARBOR.links?.records ?? []), ...against.records);
+    const beside = (day: string) =>
+      of('conflict', {
+        ...HARBOR,
+        links,
+        notes: all(...HARBOR.notes.records, note('n.md', lines(day))),
+      });
+    expect(beside('2025-01-05')).toMatchObject({
       title: 'First resolved conflict with a recorded day',
       complete: true,
     });
-    expect(of('conflict', both)?.bounds).toContain('one of them may have come first');
+    expect(beside('2025-01-05')?.bounds).toContain('one of them may have come first');
+    // Raised after the first was settled, it cannot have come before it.
+    expect(beside('2025-02-13')?.title).toBe('First resolved conflict on record');
+  });
+
+  it('is dated by what settled it, also when a step before that has no recorded day', () => {
+    const step = typed(line('m', '2026-02-20', by('s')));
+    expect(conflict(claim(by('m')), objection(by('s')), step, end())).toMatchObject({
+      title: 'First resolved conflict on record',
+      day: '2026-03-05',
+    });
   });
 
   it('keeps an undated settlement beside a dated one of the same dispute', () => {
@@ -423,43 +445,57 @@ describe('first resolved conflict', () => {
     expect(conflict(...settled, copied)?.title).toBe('First resolved conflict on record');
   });
 
-  it('counts what a dispute outside the folder could still settle inside it', () => {
-    const at = (path: string) => ({
-      ...HARBOR,
-      scope: { ...HARBOR.scope, folder: 'decisions' },
-      notes: all(
-        ...HARBOR.notes.records,
-        note('research/x.md', [objection(replacedBy(path, 's'))]),
-        note(path, [end()]),
-      ),
-      links: all(
-        ...(HARBOR.links?.records ?? []),
-        link(['research/x.md', 'x'], ['far.md', 'c'], { name: 'contradicts' }),
-      ),
-    });
-    expect(of('conflict', at('decisions/s.md'))?.complete).toBe(false);
-    // Settled outside, it is no milestone of the folder, whatever is missing.
-    expect(of('conflict', at('research/s.md'))?.complete).toBe(true);
-    // What replaced it was not read, so it may lie in the folder.
-    const lost = at('research/s.md');
-    const notes = all(...lost.notes.records.filter((n) => n.path !== 'research/s.md'));
-    expect(of('conflict', { ...lost, notes })?.complete).toBe(false);
+  it('belongs to the folder its objection is in, wherever it was settled', () => {
+    const settled = replacedBy('b/s.md', 's');
+    const notes = all(
+      note('a/x.md', [objection(settled)]),
+      note('b/s.md', [end()]),
+      note('c/n.md', [claim(settled)]),
+    );
+    const links = all(link(['a/x.md', 'x'], ['c/n.md', 'c'], { name: 'contradicts' }));
+    const from = (folder: string) =>
+      of('conflict', { scope: { vault: VAULT, folder }, notes, links });
+    expect(from('a')?.day).toBe('2026-03-05');
+    expect(from('b')).toBeUndefined();
+    expect(from('c')).toBeUndefined();
   });
 
-  it('is only the earliest found while a line that bears on another was not read', () => {
-    const elsewhere = note('d/h.md', [objection(replacedBy('d/h.md', 's')), end()]);
+  it('is only the earliest found while a line that bears on an older one was not read', () => {
     const edge = link(['d/h.md', 'x'], ['far/n.md', 'c'], { name: 'contradicts' });
-    const from = (...links: ReturnType<typeof link>[]) => ({
+    const from = (links: ReturnType<typeof link>[], extra: object, day = '2025-01-05') => ({
       ...HARBOR,
-      notes: all(...HARBOR.notes.records, elsewhere),
+      notes: all(...HARBOR.notes.records, note('d/h.md', [objection(extra, day), end()])),
       links: all(...(HARBOR.links?.records ?? []), ...links),
     });
-    for (const part of [from(edge), from()]) {
+    const settled = replacedBy('d/h.md', 's');
+    // The line objected to, the link that says which it is, or the rest of a line cut short.
+    for (const part of [from([edge], settled), from([], settled), from([edge], { cut: true })]) {
       expect(of('conflict', part)).toMatchObject({ complete: false });
       expect(milestonesOf(part, OPTIONS).limits.join(' ')).toContain('were not read');
     }
-    const far = { ...from(edge), notes: all(...from().notes.records, note('far/n.md', [claim()])) };
+    const whole = from([edge], settled);
+    const far = { ...whole, notes: all(...whole.notes.records, note('far/n.md', [claim()])) };
     expect(of('conflict', far)).toMatchObject({ complete: true });
+    expect(of('conflict', from([edge], settled, '2025-02-13'))).toMatchObject({ complete: true });
+  });
+
+  it('is not taken as whole when a line outside the folder was cut short', () => {
+    const scope = { vault: VAULT, folder: 'a' };
+    const links = all(link(['a/x.md', 'x'], ['c/n.md', 'c'], { name: 'contradicts' }));
+    const from = (extra: object) =>
+      milestonesOf(
+        {
+          scope,
+          links,
+          notes: all(
+            note('a/x.md', [objection(replacedBy('a/x.md', 's')), end()]),
+            note('c/n.md', [claim(extra)]),
+          ),
+        },
+        OPTIONS,
+      ).limits.join(' ');
+    expect(from({ cut: true })).toContain('were not read');
+    expect(from({})).not.toContain('were not read');
   });
 });
 
@@ -521,7 +557,7 @@ describe('size landmarks', () => {
 describe('what was not read', () => {
   it('makes a first the earliest found so far', () => {
     const part = milestonesOf({ ...HARBOR, notes: { ...HARBOR.notes, complete: false } }, OPTIONS);
-    expect(part.milestones.map((m) => m.complete)).toEqual([false, false, false, false]);
+    expect(part.milestones.map((m) => m.complete)).toEqual(Array(6).fill(false));
     expect(part.milestones.map((m) => m.title).join()).not.toContain('First');
     expect(part.milestones[0]?.bounds).toContain('Not everything here was read');
   });
@@ -624,7 +660,7 @@ describe('time and scope', () => {
   it('keeps to a folder, and dates its links from the notes outside', () => {
     const scope = { vault: VAULT, folder: 'decisions' };
     const ids = milestonesOf({ ...HARBOR, scope }, OPTIONS).milestones.map((m) => m.id);
-    expect(ids).toEqual(['conflict', 'years:3', 'connection', 'handoff']);
+    expect(ids).toEqual(['years:1', 'conflict', 'years:2', 'years:3', 'connection', 'handoff']);
     const research = { vault: VAULT, folder: 'research' };
     expect(milestonesOf({ ...HARBOR, scope: research }, OPTIONS).milestones).toEqual([]);
   });

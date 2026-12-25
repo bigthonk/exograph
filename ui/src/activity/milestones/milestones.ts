@@ -78,6 +78,8 @@ function boundsText(
 }
 
 interface First {
+  /** The day, or the instant where one is known: they order the candidates of a kind. */
+  when: string;
   day: string;
   key: string;
   explanation: string;
@@ -86,11 +88,11 @@ interface First {
 
 /**
  * A record that may be a first and cannot be judged: a day it needs is not recorded, or a note
- * the viewer reads was not given. `day` is when it would count, if that much is known.
+ * the viewer reads was not given. `when` is the earliest it could count, if that is known.
  */
 interface Doubt {
   doubt: 'undated' | 'unread';
-  day?: string | undefined;
+  when?: string | undefined;
 }
 
 /** What a record comes to: a dated candidate, a doubt, or nothing to count. */
@@ -108,12 +110,14 @@ function firstOf(
   wholly: boolean,
   since: ReadonlyArray<[string, string | undefined]>,
 ): Milestone[] {
-  const [first] = candidates.filter(isFirst).sort(byDay);
+  const [first] = candidates
+    .filter(isFirst)
+    .sort((a, b) => byDay({ day: a.when, key: a.key }, { day: b.when, key: b.key }));
   if (!first) return [];
   // One that could only count later takes nothing from this one.
   const rivals = candidates
     .filter(isDoubt)
-    .filter((c) => c.day === undefined || c.day <= first.day)
+    .filter((c) => c.when === undefined || c.when <= first.when)
     .map((c) => c.doubt);
   const complete = wholly && !rivals.includes('unread');
   const undated = rivals.includes('undated');
@@ -151,8 +155,8 @@ function handoffFirst(index: Index, history: History, handoff: Handoff, now: Dat
     return undefined;
   }
   if (!ends.every((end) => index.readable.includes(end.vault))) return undefined;
-  const day = utcDay(new Date(at));
-  if (ends.some((end) => isUnread(index, end))) return { doubt: 'unread', day };
+  const when = new Date(at).toISOString();
+  if (ends.some((end) => isUnread(index, end))) return { doubt: 'unread', when };
   const source = index.lines.get(refKey(handoff.source));
   const destination = index.lines.get(refKey(handoff.destination));
   if (!source || !destination || source.key === destination.key) return undefined;
@@ -161,7 +165,7 @@ function handoffFirst(index: Index, history: History, handoff: Handoff, now: Dat
   if (from === to || source.record.author.actor !== from) return undefined;
   if (destination.record.author.actor !== to) return undefined;
   if (!isNamed(source.record.author) || !isNamed(destination.record.author)) return undefined;
-  if (source.day === undefined || destination.day === undefined) return { doubt: 'undated', day };
+  if (source.day === undefined || destination.day === undefined) return { doubt: 'undated', when };
   // Neither line may be younger than the use, and a citation is made by writing the line.
   // A stamp is a day in the server's zone, which is from 12 hours behind UTC to 14 ahead.
   const least = utcDay(new Date(at - 12 * HOUR));
@@ -173,14 +177,9 @@ function handoffFirst(index: Index, history: History, handoff: Handoff, now: Dat
   const how =
     handoff.evidence === 'citation' ? 'cited it in a line of their own' : 'acted on it by name';
   return {
-    day,
-    // By the instant first: several can fall on one day.
-    key: JSON.stringify([
-      new Date(at).toISOString(),
-      source.key,
-      destination.key,
-      handoff.evidence,
-    ]),
+    when,
+    day: utcDay(new Date(at)),
+    key: JSON.stringify([source.key, destination.key, handoff.evidence]),
     explanation: `${identityName(from)} wrote a line, and ${identityName(to)} ${how}.`,
     evidence: [evidence(source, 'Written first'), evidence(destination, 'Built on it')],
   };
@@ -216,16 +215,17 @@ function connectionFirst(index: Index, history: History, link: Link): Candidate 
   if (ref && !near) return undefined;
   // An archive that comes with its own links connects nothing by arriving.
   if (near && isBackfill(near)) return undefined;
-  if (isUnread(index, to)) return { doubt: 'unread', day: near?.day };
   if (near?.day === undefined) return { doubt: 'undated' };
+  if (isUnread(index, to)) return { doubt: 'unread', when: near.day };
   const far = farEnd(index, to, near.day);
-  if (far === 'undated') return { doubt: 'undated', day: near.day };
+  if (far === 'undated') return { doubt: 'undated', when: near.day };
   if (!far || far.day > addDays(near.day, -DISTANT_DAYS)) return undefined;
   const target =
     to.line_id === undefined
       ? `links to another note, whose last line before then was written down on ${far.day}`
       : `links to a line in another note, written down on ${far.day}`;
   return {
+    when: near.day,
     day: near.day,
     // A link to the line comes before one to its whole note, whichever was read first.
     key: JSON.stringify([near.key, far.key, to.line_id === undefined]),
@@ -240,26 +240,27 @@ function connectionFirst(index: Index, history: History, link: Link): Candidate 
   };
 }
 
+/** A conflict is of the scope its objection was raised in, wherever it was settled. */
 function conflictFirsts(history: History, dispute: Dispute): Candidate[] {
-  const here = (line: Line) => inScope(history.scope, line.ref.vault, line.ref.note);
   const { objection, settlements, unread } = dispute;
-  const found = settlements
-    .filter(({ by }) => here(by))
-    .map(({ claim, by, day }): Candidate => {
-      if (day === null) return { doubt: 'undated' };
-      return {
-        day,
-        key: JSON.stringify([by.key, objection.key, claim.key]),
-        explanation: 'One line was objected to by another, and a stated line then replaced both.',
-        evidence: [
-          evidence(claim, 'The line in question'),
-          evidence(objection, 'The objection'),
-          evidence(by, 'What settled it'),
-        ],
-      };
-    });
-  const more = unread === 'any' || unread?.some(here) === true;
-  return more ? [...found, { doubt: 'unread' }] : found;
+  if (!inScope(history.scope, objection.ref.vault, objection.ref.note)) return [];
+  // What settles an objection is written after it.
+  const when = objection.day;
+  const found = settlements.map(({ claim, by, day }): Candidate => {
+    if (day === undefined) return { doubt: 'undated', when };
+    return {
+      when: day,
+      day,
+      key: JSON.stringify([by.key, objection.key, claim.key]),
+      explanation: 'One line was objected to by another, and a stated line then replaced both.',
+      evidence: [
+        evidence(claim, 'The line in question'),
+        evidence(objection, 'The objection'),
+        evidence(by, 'What settled it'),
+      ],
+    };
+  });
+  return unread ? [...found, { doubt: 'unread', when }] : found;
 }
 
 // ---- years and sizes ----
@@ -267,24 +268,21 @@ function conflictFirsts(history: History, dispute: Dispute): Candidate[] {
 function years(index: Index, own: readonly Dated[], bounds: string): Milestone[] {
   const oldest = own.at(0);
   if (!oldest) return [];
-  const level = fullYears(oldest.day, index.today);
-  if (level < 1) return [];
+  const levels = Array.from({ length: fullYears(oldest.day, index.today) }, (_, i) => i + 1);
   const active = new Set(own.map((line) => line.day.slice(0, 4))).size;
   const last = [index.today, ...own.map((line) => line.day)].reduce((a, b) => (a > b ? a : b));
   const spanned = Number(last.slice(0, 4)) - Number(oldest.day.slice(0, 4)) + 1;
-  return [
-    {
-      id: `years:${String(level)}`,
-      kind: 'years',
-      level,
-      day: addYears(oldest.day, level),
-      title: `${plural(level, 'year')} of history kept`,
-      explanation: `The oldest line still here with a server record was written down on ${oldest.day}. Lines still here come from ${String(active)} of the ${plural(spanned, 'calendar year')} since. Quiet years count neither for nor against.`,
-      bounds,
-      complete: index.complete,
-      evidence: [evidence(oldest, 'The oldest line')],
-    },
-  ];
+  return levels.map((level) => ({
+    id: `years:${String(level)}`,
+    kind: 'years',
+    level,
+    day: addYears(oldest.day, level),
+    title: `${plural(level, 'year')} of history kept`,
+    explanation: `The oldest line still here with a server record was written down on ${oldest.day}. Lines still here come from ${String(active)} of the ${plural(spanned, 'calendar year')} since. Quiet years count neither for nor against.`,
+    bounds,
+    complete: index.complete,
+    evidence: [evidence(oldest, 'The oldest line')],
+  }));
 }
 
 function size(
@@ -298,22 +296,24 @@ function size(
     const note = noteKey(line.ref);
     if (!isBackfill(line) && !firsts.has(note)) firsts.set(note, line);
   }
-  const level = Math.max(0, ...sizes.filter((n) => Number.isInteger(n) && n <= firsts.size));
-  const reached = [...firsts.values()][level - 1];
-  if (!reached) return [];
-  return [
-    {
-      id: `size:${String(level)}`,
-      kind: 'size',
-      level,
-      day: reached.day,
-      title: `${plural(level, 'note')} kept`,
-      explanation: `Counting the notes still here by the day each got its first new line, number ${String(level)} came on ${reached.day}. A line about something 30 days or more before it was written down is material brought in, not a new line. Lines with no server record are not counted.`,
-      bounds,
-      complete: index.complete,
-      evidence: [evidence(reached, `First new line of note ${String(level)}`)],
-    },
-  ];
+  const reached = [...firsts.values()];
+  return [...new Set(sizes)].flatMap((level) => {
+    const line = reached[level - 1];
+    if (!line) return [];
+    return [
+      {
+        id: `size:${String(level)}`,
+        kind: 'size',
+        level,
+        day: line.day,
+        title: `${plural(level, 'note')} kept`,
+        explanation: `Counting the notes still here by the day each got its first new line, number ${String(level)} came on ${line.day}. A line about something 30 days or more before it was written down is material brought in, not a new line. Lines with no server record are not counted.`,
+        bounds,
+        complete: index.complete,
+        evidence: [evidence(line, `First new line of note ${String(level)}`)],
+      },
+    ];
+  });
 }
 
 // ---- the report ----

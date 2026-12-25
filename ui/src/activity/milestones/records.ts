@@ -152,11 +152,11 @@ export function isBackfill(line: Line): boolean {
 
 // ---- disputes ----
 
-/** A line that replaced both sides of a dispute, with the day it had, null when unknown. */
+/** A line that replaced both sides of a dispute, and from when: undefined when not recorded. */
 export interface Settlement {
   claim: Line;
   by: Line;
-  day: string | null;
+  day: string | undefined;
 }
 
 /** An objection, and what became of it and of one line it objects to. */
@@ -165,26 +165,18 @@ export interface Dispute {
   state: 'open' | 'settled' | 'unknown';
   /** Each on its own. What later replaced a settlement settles nothing anew. */
   settlements: Settlement[];
-  /**
-   * What a line that was not given could still add: a settlement by one of these lines, or by
-   * any line at all. Absent when nothing is missing.
-   */
-  unread?: Line[] | 'any';
+  /** A line that was not given could add a settlement. */
+  unread: boolean;
 }
 
-const later = (a: string | null, b: string | null) =>
-  a === null || b === null ? null : a > b ? a : b;
-
 /**
- * The stated lines that replaced `line`, directly or through one another, each with the day
- * from which it had. A guess and a change still to come replace nothing. A line that was
- * itself replaced before it started settled nothing either, but what replaced it can.
+ * The stated lines that replaced `line`, directly or through one another. A guess and a change
+ * still to come replace nothing. A line that was itself replaced before it started settled
+ * nothing either, but what replaced it can. `unread` when a step was not given, or was cut
+ * short.
  */
-function replacements(
-  index: Index,
-  line: Line,
-): { found: Map<string, string | null>; unread: boolean } {
-  const found = new Map<string, string | null>();
+function replacements(index: Index, line: Line): { found: Set<string>; unread: boolean } {
+  const found = new Set<string>();
   const never = new Set<string>();
   let unread = false;
   const startOf = (loc: NoteLoc) => {
@@ -192,29 +184,29 @@ function replacements(
     const at = ref && index.lines.get(refKey(ref));
     return at && (at.record.valid?.from ?? null);
   };
-  const queue: Array<{ line: Line; day: string | null }> = [{ line, day: '' }];
+  const queue = [line];
   for (let next = queue.shift(); next; next = queue.shift()) {
-    for (const loc of next.line.record.superseded_by ?? []) {
+    if (next.record.cut) unread = true;
+    for (const loc of next.record.superseded_by ?? []) {
       const ref = refOf(loc);
       const by = ref && index.lines.get(refKey(ref));
       if (!by) unread = true;
       if (!by || by.key === line.key || by.record.provenance !== 'stated') continue;
-      const from = by.record.valid?.from;
-      const passed = neverApplied({ ...by.record, raw: by.raw, startOf });
-      if (passed) never.add(by.key);
-      else if (from !== undefined && from > index.today) continue;
-      const day = passed
-        ? next.day
-        : later(next.day, by.day === undefined ? null : later(by.day, from ?? ''));
-      const known = found.get(by.key);
-      // Two ways to the same line: the earlier known day counts.
-      if (known !== undefined && (day === null || (known !== null && known <= day))) continue;
-      found.set(by.key, day);
-      queue.push({ line: by, day });
+      if (found.has(by.key)) continue;
+      if (neverApplied({ ...by.record, raw: by.raw, startOf })) never.add(by.key);
+      else if ((by.record.valid?.from ?? '') > index.today) continue;
+      found.add(by.key);
+      queue.push(by);
     }
   }
   for (const key of never) found.delete(key);
   return { found, unread };
+}
+
+/** From when a line replaced others: the day it was written, or took effect if later. */
+function dayOf({ day, record }: Line): string | undefined {
+  const from = record.valid?.from ?? '';
+  return day !== undefined && from > day ? from : day;
 }
 
 /**
@@ -224,16 +216,14 @@ function replacements(
  */
 export function disputes(index: Index): Dispute[] {
   return [...index.lines.values()].flatMap((objection): Dispute[] => {
-    const { category, pointers, superseded_by: by = [] } = objection.record;
+    const { category, pointers } = objection.record;
     if (category !== 'contradiction') return [];
     const mine = replacements(index, objection);
     // Nothing replaced the objection, so nothing replaced both sides.
-    if (by.length === 0 || (mine.found.size === 0 && !mine.unread)) {
-      return [{ objection, state: 'open', settlements: [] }];
+    if (mine.found.size === 0 && !mine.unread) {
+      return [{ objection, state: 'open', settlements: [], unread: false }];
     }
-    const lineOf = (key: string) => index.lines.get(key) ?? [];
-    const unread = mine.unread ? 'any' : [...mine.found.keys()].flatMap(lineOf);
-    const unknown: Dispute = { objection, state: 'unknown', settlements: [], unread };
+    const unknown: Dispute = { objection, state: 'unknown', settlements: [], unread: true };
 
     const named = pointers.filter((p) => p.type === 'contradicts' && p.resolved);
     const claims = new Map(
@@ -246,22 +236,18 @@ export function disputes(index: Index): Dispute[] {
         const claim = index.lines.get(refKey(ref));
         if (!claim) return unknown;
         const theirs = replacements(index, claim);
-        const both = [...mine.found].flatMap(([key, day]) => {
-          const other = theirs.found.get(key);
-          if (other === undefined) return [];
-          return [lineOf(key)].flat().map((line) => ({ claim, by: line, day: later(day, other) }));
+        const both = [...mine.found].flatMap((key): Settlement[] => {
+          const by = index.lines.get(key);
+          return by && theirs.found.has(key) ? [{ claim, by, day: dayOf(by) }] : [];
         });
-        const followed = new Set(
-          both.flatMap(({ by }) => [...replacements(index, by).found.keys()]),
-        );
-        const settlements = both.filter(({ by }) => !followed.has(by.key));
+        const followed = new Set(both.flatMap(({ by }) => [...replacements(index, by).found]));
         // Something not read on one side can lead to what is known, or not, on the other.
-        const more = theirs.unread || (mine.unread && theirs.found.size > 0);
+        const unread = theirs.unread || (mine.unread && theirs.found.size > 0);
         return {
           objection,
-          state: both.length > 0 ? 'settled' : more ? 'unknown' : 'open',
-          settlements,
-          ...(more ? { unread } : {}),
+          state: both.length > 0 ? 'settled' : unread ? 'unknown' : 'open',
+          settlements: both.filter(({ by }) => !followed.has(by.key)),
+          unread,
         };
       });
     // Which line a pointer means is in the links. An id alone can be a line of two notes, so

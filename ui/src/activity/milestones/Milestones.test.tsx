@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Example } from './Example';
 import { all, handoff, HARBOR, line, note, NOW, SESSION, VAULT } from './fixture';
 import { Milestones, type MilestonesProps } from './index';
-import { readMemory, resetMemory, STORAGE_KEY, viewerKey } from './memory';
+import { readMemory, resetMemory, STORAGE_KEY, updateMemory, viewerKey } from './memory';
 
 const HANDOFF = 'First verified handoff on record';
 const CONNECTION = 'First connection across distant periods on record';
@@ -183,6 +183,21 @@ describe('a milestone nobody asked for', () => {
     expect(card()).toHaveTextContent(HANDOFF);
   });
 
+  it('can show an earlier year again, which does not bring back a later one', async () => {
+    updateMemory(viewerKey(SESSION), (m) => ({
+      ...m,
+      shown: { '["team/harbor",null]': { connection: 0, handoff: 0, conflict: 0, years: 3 } },
+    }));
+    const first = visit();
+    expect(card()).toBeNull();
+    await open();
+    await userEvent.click(button('Show again: 1 year of history kept'));
+    expect(card()).toHaveTextContent('1 year of history kept');
+    first.unmount();
+    visit();
+    expect(card()).toBeNull();
+  });
+
   it('is not shown again when its date moves or its level falls', () => {
     for (let i = 0; i < 4; i += 1) visit().unmount();
     const late = note('z.md', [line('z', '2023-01-02')]);
@@ -211,7 +226,7 @@ describe('the choices', () => {
     expect(box).not.toBeChecked();
     expect(
       within(screen.getByRole('list', { name: 'Milestones on record' })).getAllByRole('button'),
-    ).toHaveLength(4);
+    ).toHaveLength(6);
     await userEvent.click(box);
     expect(card()).toBeNull();
     second.unmount();

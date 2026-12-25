@@ -56,10 +56,13 @@ function onVisibility(listener: () => void) {
 
 /** The first milestone the viewer was never shown; not one that more reading may change. */
 function dueOf(milestones: readonly Milestone[], fresh: (m: Milestone) => boolean) {
-  return milestones
-    .filter((m) => m.complete && fresh(m))
-    .sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind))
-    .at(0);
+  return (
+    milestones
+      .filter((m) => m.complete && fresh(m))
+      // The highest level of a kind stands for those below it.
+      .sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || b.level - a.level)
+      .at(0)
+  );
 }
 
 export function Milestones({ session, history, topics = NO_TOPICS, now }: MilestonesProps) {

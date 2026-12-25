@@ -49,13 +49,13 @@ facts as plain data, without React.
 
 ## What each milestone claims
 
-| Id           | Claim                                                                                                                                                          | Its day                                             |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `handoff`    | One actor's line cites a line of another actor, or a later act of theirs names it. Both lines are here to open. A read alone does not count.                   | The UTC day of the use                              |
-| `connection` | A line links to a line in another note, written down at least 180 days before it. A link to a whole note takes the last line written there before the link.    | The later line's                                    |
-| `conflict`   | A `[contradiction]` and the line it objects to were both replaced by one stated line, as `examples/context-export` settles a dispute. A guess settles nothing. | When that line was written, or took effect if later |
-| `years:<n>`  | The oldest line still here is `n` whole years old. Quiet years take nothing away.                                                                              | The anniversary                                     |
-| `size:<n>`   | `n` notes hold a line that was new when written. Only for a viewer who ticked the box.                                                                         | When note `n` got its first such line               |
+| Id           | Claim                                                                                                                                                                                          | Its day                                             |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `handoff`    | One actor's line cites a line of another actor, or a later act of theirs names it. Both lines are here to open. A read alone does not count.                                                   | The UTC day of the use                              |
+| `connection` | A line links to a line in another note, written down at least 180 days before it. A link to a whole note takes the last line written there before the link.                                    | The later line's                                    |
+| `conflict`   | A `[contradiction]` of the scope and the line it objects to were both replaced by one stated line, here or elsewhere, as `examples/context-export` settles a dispute. A guess settles nothing. | When that line was written, or took effect if later |
+| `years:<n>`  | The oldest line still here is `n` whole years old. Quiet years take nothing away.                                                                                                              | The anniversary                                     |
+| `size:<n>`   | `n` notes hold a line that was new when written. Only for a viewer who ticked the box.                                                                                                         | When note `n` got its first such line               |
 
 **On record, never first ever.** Each milestone says how far it reaches. When something that bears on
 it and could be earlier was not read, a first is titled "Earliest ... found so far" and gets no card.
@@ -85,7 +85,7 @@ Three measures side by side, each with its explanation and its lines, and no tot
 ## Once for each viewer and scope
 
 A visit shows at most one card. A milestone counts as shown when its card is on a visible page, and
-does not come back by itself, dismissed or not. The list keeps all of them and shows any again. **Stop
+does not come back by itself, dismissed or not. The list keeps every one reached, each year and size too, and shows any again. **Stop
 showing milestones** ends the cards for that viewer in every scope.
 
 The browser remembers this under `exograph.milestones`: the viewer's identity, the vault and the
