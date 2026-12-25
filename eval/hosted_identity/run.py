@@ -1,0 +1,953 @@
+#!/usr/bin/env python3
+"""Who reaches what on a hosted Exograph, and when does a credential stop working?
+
+    python3 eval/hosted_identity/run.py --binary rattle/rust/target/debug/exograph
+                                        [--rounds 5] [--out report.json] [--keep DIR]
+
+Starts four servers of its own on loopback ports, each over a synthetic root in a temporary
+directory, and drives them with the credential commands and over HTTP. README.md says what
+is checked. Python standard library, git and an Exograph binary; no network, no account.
+
+Prints the access matrix as it was observed and the times measured, then PASS or FAIL.
+Exits 1 on any problem. No token is ever printed.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import client  # noqa: E402
+import fixture  # noqa: E402
+import judge  # noqa: E402
+import secrets_scan  # noqa: E402
+from fixture import ABSENT_WORD, CALLERS, VAULTS  # noqa: E402
+from host import Host  # noqa: E402
+
+PATIENCE = 60          # seconds for the index to follow a write
+LIFETIME = 8           # seconds the credential lives that is left to expire
+DENIED_WITHIN = 20     # seconds: a silent stream is checked every 15 (contract 7.8, row 100)
+HOLD = 2               # seconds a request's body is held back after the revocation
+WRONG_TRIES = 10       # wrong tokens for one id before 429 (contract 7.4)
+SESSIONS = 32          # open sessions of one line of credentials (contract 7.4)
+SHOWN = 40             # problems printed
+
+# Where this build is known to differ from the contract, and where that is written down.
+KNOWN = {
+    "open session": "an MCP session keeps the vaults it had when it was opened, for reads and writes, after "
+                    "exograph.toml takes its caller out of a team. Contract 7.4 has [people] and [agents] read "
+                    "again for every request (rattle/rust/crates/exo_tools/NOTES.md, 12)",
+}
+
+
+class Run:
+    """What the scenes on one service share: the service, one credential and session per
+    caller, and what they found."""
+
+    def __init__(self, host, rounds):
+        self.host, self.rounds = host, rounds
+        self.credentials, self.sessions = {}, {}
+        self.problems, self.checks, self.cells = [], {}, {}
+        self.times, self.seen, self.gaps = {}, {}, []
+        self.lock = threading.Lock()
+
+    def check(self, name, problems):
+        """Counts a check, and keeps what it found."""
+        with self.lock:
+            self.checks[name] = self.checks.get(name, 0) + 1
+            self.problems += ["%s: %s" % (name, p) for p in problems]
+
+    def expect(self, name, label, got, want):
+        self.check(name, [] if got == want else ["%s: %r, not %r" % (label, got, want)])
+
+    def gap(self, key, as_contract):
+        """Something the contract asks for and this build is known not to do. An entry
+        of `KNOWN` that no longer holds is a problem, so that the list cannot go stale."""
+        self.checks["known gaps"] = self.checks.get("known gaps", 0) + 1
+        if as_contract:
+            self.problems.append("known gaps: %r no longer happens: take it out of KNOWN, and expect "
+                                 "what the contract says" % key)
+        elif key not in self.gaps:
+            self.gaps.append(key)
+
+    def open(self, credential):
+        return client.Session(self.host.address, credential.token).open()
+
+    def get(self, credential, path):
+        return client.request(self.host.address, "GET", path, credential.token)
+
+
+def must(session, tool, args):
+    """The body of a call that has to work for the rest to mean anything."""
+    ok, body = session.call(tool, args)
+    if not ok:
+        raise RuntimeError("%s by %s failed: %s" % (tool, session.token.label, body))
+    return body
+
+
+def line(text, category="decision", **more):
+    return dict({"category": category, "text": text, "provenance": "inferred",
+                 "unsourced": "synthetic fixture"}, **more)
+
+
+def until(label, test):
+    """Asks until `test()` gives something, for as long as a slow index may take."""
+    end = time.monotonic() + PATIENCE
+    while time.monotonic() < end:
+        found = test()
+        if found:
+            return found
+        time.sleep(0.05)
+    raise RuntimeError("%s: not within %d s" % (label, PATIENCE))
+
+
+def vaults_of(locations):
+    return {loc["vault"] for loc in locations if "note" in loc}
+
+
+# ---- 1. credentials, notes and what each caller is told ----
+
+def connect(run):
+    """One credential per caller, and an open session with each."""
+    host = run.host
+    for caller, chain in CALLERS.items():
+        if len(chain) < 3:
+            run.credentials[caller] = host.issue(caller, chain)
+    # The longest chain is made as an agent makes it: by exchange.
+    answer, made = host.exchange("relay for alice", run.credentials["assistant for alice"], "relay")
+    if made is None:
+        raise RuntimeError("the exchange failed: %r" % answer)
+    run.credentials["relay for alice"] = made
+    for caller in CALLERS:
+        run.sessions[caller] = run.open(run.credentials[caller])
+
+
+def seed(run):
+    """One note per vault, written over HTTP by somebody who may."""
+    host = run.host
+    anchor = "code://%s/%s#greet@%s" % (fixture.REPO, fixture.CODE, host.commit)
+    run.line_ids = {}
+    for vault, (word, writer) in VAULTS.items():
+        body = must(run.sessions[writer], "note_append", {
+            "vault": vault, "note": fixture.path_of(word), "title": fixture.title_of(word),
+            "observations": [line("The %s %s covers %s" % (word, fixture.SHARED_WORD, anchor))]})
+        run.check("author", judge.author_problems("the note of " + vault, writer, body["author"]))
+        run.line_ids[vault] = body["written"][0]["line_id"]
+    for vault, (word, writer) in VAULTS.items():
+        until("the note of %s in the index" % vault, lambda: must(
+            run.sessions[writer], "search", {"query": word, "scope": ["notes"], "vault": [vault]})["hits"])
+    # The assistant, as itself, reads a vault that its owner cannot, and writes what
+    # everyone may read. What it was served is on record.
+    agent = run.sessions["assistant"]
+    for vault in ("org", "team/review"):
+        must(agent, "read", {"vault": vault, "note": fixture.path_of(VAULTS[vault][0])})
+    hits = must(agent, "search", {"query": fixture.SHARED_WORD, "scope": ["notes"]})["hits"]
+    run.expect("control", "vaults the assistant searched", vaults_of(h["loc"] for h in hits),
+               fixture.readable("assistant"))
+    must(agent, "note_append", {"vault": "org", "note": fixture.HANDOFF, "title": "Handoff",
+                                "observations": [line("The handoff is complete")]})
+    until("the handoff in the index", lambda: must(
+        agent, "links", {"vault": "org", "note": fixture.HANDOFF, "kind": ["evidence"]})["edges"])
+    # Everyone may read org's files and its history. They count what else the assistant
+    # was served, and do not name it (contract 7.5).
+    held = b"\n".join(data for _, data in secrets_scan.files(host.note_file("org", "."))).decode("utf-8", "replace")
+    run.expect("surface", "words of other vaults in the files of org",
+               [word for vault, (word, _) in VAULTS.items() if vault != "org" and word in held.lower()], [])
+    run.expect("surface", "notes held back in the write log of org", re.findall(r'"redacted": ?(\d+)', held), ["2"])
+
+
+def reported(run):
+    """Who the server says is calling, over MCP and over the UI's API."""
+    for caller, chain in CALLERS.items():
+        server = must(run.sessions[caller], "status", {"verbosity": "detailed"})["server"]
+        api = run.get(run.credentials[caller], "/api/session").json()
+        reads, writes = set(server["vaults"]), set(server["write_vaults"])
+        run.expect("identity", caller, (server["chain"], server["identity_trust"]), (chain, "credential"))
+        run.expect("identity", caller + ", /api/session",
+                   (api["caller"]["chain"], api["caller"]["identity_trust"],
+                    set(api["vaults"]["read"]), set(api["vaults"]["write"])),
+                   (chain, "credential", reads, writes))
+        run.check("identity", judge.set_problems(caller + ": vaults", reads | writes, fixture.readable(caller)))
+        for vault in VAULTS:
+            run.cells[caller, vault] = {
+                "reported": "rw" if vault in writes else "r" if vault in reads else "-"}
+
+
+# ---- 2. nothing of a restricted note in answers to open questions ----
+
+def surfaces(run, caller, readable, session=None):
+    """Every kind of answer that could name a note, asked without naming one. Yields the
+    label, the text, the vaults it names and the vaults it should name (or None)."""
+    session, credential = session or run.sessions[caller], run.credentials[caller]
+    code = {"repo": fixture.REPO, "path": fixture.CODE}
+
+    def tool(name, args, locations=None, want=readable):
+        body = must(session, name, args)
+        return (name, json.dumps(body), locations and vaults_of(locations(body)), want)
+
+    everything = {"query": fixture.SHARED_WORD, "limit": 200, "verbosity": "detailed"}
+    yield tool("search", everything, lambda b: [h["loc"] for h in b["hits"]])
+    yield tool("search", dict(everything, scope=["notes"], group_by="path"))
+    yield tool("search", {"query": fixture.CODE_WORD, "scope": ["code", "commits", "diffs", "notes"],
+                          "verbosity": "detailed"})
+    yield tool("read", dict(code, verbosity="detailed"), lambda b: b["cited_by"])
+    yield tool("map", {"node": fixture.REPO, "budget_tokens": 20000, "verbosity": "detailed"},
+               lambda b: b["notes"])
+    yield tool("symbol", {"op": "outline", "repo": [fixture.REPO], "path": fixture.CODE, "verbosity": "detailed"})
+    yield tool("links", dict(code, limit=200, verbosity="detailed"),
+               lambda b: [e["from"] for e in b["edges"] if e["kind"] == "anchor"])
+    yield tool("status", {"verbosity": "detailed"})
+    if "org" in readable:
+        handoff = {"vault": "org", "note": fixture.HANDOFF, "verbosity": "detailed"}
+        yield tool("read", handoff)
+        yield tool("links", dict(handoff, limit=200),
+                   lambda b: [e["to"] for e in b["edges"] if e["kind"] == "evidence"],
+                   {"org", "team/review", "agent/assistant"} & readable)
+
+    def api(path, vaults=None, want=readable):
+        answer = run.get(credential, path)
+        if answer.status != 200:
+            raise RuntimeError("%s for %s: %r" % (path, caller, answer))
+        return path, answer.body, vaults and vaults(answer.json()), want
+
+    yield api("/api/activity?limit=200", lambda b: {w["vault"] for w in b["writes"]},
+              {v for v in readable if fixture.is_ai(VAULTS[v][1])})
+    yield api("/api/graph", lambda b: {v["id"] for v in b["vaults"]})
+    for vault in sorted(readable):
+        yield api("/api/graph?vault=" + vault, lambda b: {v["id"] for v in b["vaults"]}, {vault})
+    yield api("/api/review?limit=200")
+
+
+def activity(run, caller, readable):
+    """The live activity, paged back and streamed: the same calls, cut the same way."""
+    credential = run.credentials[caller]
+    trace = run.get(credential, "/api/trace?own=1&limit=1000")
+    events = trace.json()["events"]
+    stream = client.Stream(run.host.address, "/api/events?own=1&from=oldest", credential.token)
+    try:
+        newest = events[0]["seq"]
+        stream.wait(lambda event, data: event == "call" and json.loads(data)["seq"] == newest, PATIENCE)
+        streamed = [json.loads(data) for _, event, data in stream.events if event == "call"]
+    finally:
+        stream.close()
+    run.check("surface", judge.words_problems("trace", caller, trace.body, readable))
+    run.check("surface", judge.words_problems("events", caller, json.dumps(streamed), readable))
+    run.expect("surface", "%s: the stream and the trace" % caller, streamed, events[::-1])
+    run.check("surface", judge.set_problems("callers whose calls %s sees" % caller, [
+        " > ".join(e["chain"]) for e in events], [" > ".join(c) for c in fixture.seen_by(caller)]))
+    return events
+
+
+def surface(run):
+    for caller in CALLERS:
+        readable = fixture.readable(caller)
+        for label, text, named, want in surfaces(run, caller, readable):
+            run.check("surface", judge.words_problems(label, caller, text))
+            if named is not None:
+                run.check("surface", judge.set_problems("%s for %s names" % (label, caller), named, want))
+        # Counts are answers too.
+        notes = len(readable) + ("org" in readable)
+        counted = must(run.sessions[caller], "status", {})["vault"]
+        run.expect("surface", "%s: notes and lines counted" % caller,
+                   (counted["notes"], counted["lines"]), (notes, notes))
+    events = {caller: activity(run, caller, fixture.readable(caller)) for caller in CALLERS}
+    owned(run, events)
+
+
+def owned(run, events):
+    """Alice may see that her assistant made calls as itself, and nothing of the places
+    in those calls that she cannot read. The assistant sees them whole."""
+    def calls(viewer, tool):
+        return [e for e in events[viewer] if e["chain"] == ["agent:assistant"] and e["tool"] == tool
+                and e.get("client") == " ".join(client.CLIENT)]
+    # The oldest two reads and the oldest search are those of `seed`.
+    whole, cut = calls("assistant", "read")[::-1][:2], calls("alice", "read")[::-1][:2]
+    run.expect("surface", "the reads, by seq", [e["seq"] for e in cut], [e["seq"] for e in whole])
+    run.expect("surface", "places of the assistant's reads as it sees them",
+               [e.get("subject", {}).get("vault") for e in whole], ["org", "team/review"])
+    run.expect("surface", "places of the assistant's reads as Alice sees them",
+               [e.get("subject", {}).get("vault") for e in cut], ["org", None])
+    run.expect("surface", "words of the assistant's reads as Alice sees them",
+               ["args_summary" in e for e in cut], [True, False])
+    whole = [e for e in calls("assistant", "search") if e.get("args_summary") == fixture.SHARED_WORD][-1]
+    cut, = [e for e in calls("alice", "search") if e["seq"] == whole["seq"]]
+    run.expect("surface", "the assistant's search as it sees it",
+               (whole["counts"], vaults_of(whole["touched"])), ({"hits": 3}, fixture.readable("assistant")))
+    run.expect("surface", "the assistant's search as Alice sees it",
+               (cut["counts"], "args_summary" in cut, vaults_of(cut["touched"])),
+               ({"hits": 2}, False, {"org", "agent/assistant"}))
+
+
+def indexed_code(run):
+    """Not a boundary: whoever has a working credential reads all indexed code."""
+    readers = []
+    for caller in CALLERS:
+        session = run.sessions[caller]
+        hits = [must(session, "search", {"query": word, "scope": [scope]})["hits"]
+                for word, scope in ((fixture.CODE_WORD, "code"), (fixture.COMMIT_WORD, "commits"))]
+        text = must(session, "read", {"repo": fixture.REPO, "path": fixture.CODE})["text"]
+        if all(hits) and text == fixture.SOURCE:
+            readers.append(caller)
+    run.expect("indexed code", "callers who read all of it", readers, list(CALLERS))
+    run.seen["callers who read all indexed code"] = "%d of %d" % (len(readers), len(CALLERS))
+
+
+# ---- 3. the reviewer leaves a team while connected ----
+
+def leave_team(run):
+    """The same session and token, before and after `exograph.toml` changes."""
+    host, session, credential = run.host, run.sessions["reviewer"], run.credentials["reviewer"]
+    word = VAULTS["team/review"][0]
+    question = {"vault": "team/review", "note": fixture.path_of(word)}
+    stream = client.Stream(host.address, "/api/events?own=1", credential.token)
+    try:
+        run.expect("membership", "a read before", session.call("read", question)[0], True)
+        agents = dict(fixture.AGENTS, reviewer=dict(fixture.AGENTS["reviewer"], teams=["platform"]))
+        host.configure(agents=agents)
+        # A session opened from now on has the new reach, and so has every /api route.
+        fresh = run.open(credential)
+        late = {"vault": "team/review", "title": "Late", "observations": [line("Too late")]}
+        for label, one, note in (("a new session", fresh, "late-new.md"), ("the open session", session, "late-open.md")):
+            read, write = one.call("read", question), one.call("note_append", dict(late, note=note))
+            codes = [None if ok else body["error"]["code"] for ok, body in (read, write)]
+            run.expect("membership", "%s: a note written" % label,
+                       os.path.exists(host.note_file("team/review", note)), write[0])
+            if one is fresh:
+                run.expect("membership", label + " reads and writes", codes, ["not_found", "refused"])
+            else:
+                run.check("membership", [] if codes in (["not_found", "refused"], [None, None])
+                          else ["%s: %s" % (label, codes)])
+                run.gap("open session", codes == ["not_found", "refused"])
+        left = fixture.readable("reviewer") - {"team/review"}
+        for label, text, named, want in surfaces(run, "reviewer", left, fresh):
+            run.check("membership", judge.words_problems(label, "reviewer", text, left))
+            if named is not None:
+                run.check("membership", judge.set_problems("%s for the reviewer names" % label, named, want))
+        # Its own earlier calls into that vault are cut too. The refused ones say in the
+        # caller's own words which vault was asked for, so they are not looked at.
+        trace = run.get(credential, "/api/trace?own=1&limit=1000").json()["events"]
+        run.check("membership", judge.words_problems(
+            "trace", "reviewer", json.dumps([e for e in trace if e["ok"]]), left))
+        newest = trace[0]["seq"]
+        run.expect("membership", "the open stream still runs", stream.wait(
+            lambda event, data: event == "call" and json.loads(data)["seq"] >= newest, PATIENCE) is not None, True)
+        after = [json.loads(d) for _, event, d in stream.events if event == "call"][1:]
+        run.check("membership", judge.words_problems(
+            "events", "reviewer", json.dumps([e for e in after if e["ok"]]), left))
+    finally:
+        stream.close()
+        host.configure()
+    fresh.end()
+    run.expect("membership", "a read once back in the team", session.call("read", question)[0], True)
+
+
+# ---- 4. asking for a restricted note by name ----
+
+def questions(run, caller, word, vault):
+    """Direct questions about the note of `vault`. The same questions about a note and a
+    vault that do not exist are the measure of the answers."""
+    session, credential = run.sessions[caller], run.credentials[caller]
+    path, title = fixture.path_of(word), fixture.title_of(word)
+    for tool, args in (
+            ("read", {"vault": vault, "note": path}),
+            ("read", {"note": path}),
+            ("read", {"note": title}),
+            ("links", {"vault": vault, "note": path}),
+            ("links", {"note": title}),
+            ("search", {"query": word, "scope": ["notes"]}),
+            ("search", {"query": word, "scope": ["notes"], "mode": "literal", "group_by": "path"}),
+            ("search", {"query": "%s %s" % (word, fixture.SHARED_WORD), "scope": ["notes"]}),
+            ("search", {"query": fixture.SHARED_WORD, "scope": ["notes"], "vault": [vault]})):
+        yield "%s %s" % (tool, ", ".join(sorted(args))), session.call(tool, args)
+    for path in ("/api/activity?vault=", "/api/graph?vault="):
+        answer = run.get(credential, path + vault)
+        yield path, (answer.status, answer.json())
+
+
+def by_name(run):
+    """Every caller about every vault. The callers ask side by side, as they would."""
+    def ask(caller):
+        about_nothing = {}
+        for vault, (word, _) in VAULTS.items():
+            nowhere, hidden = fixture.absent_vault(vault), fixture.cell(caller, vault) == "-"
+            if nowhere not in about_nothing:
+                about_nothing[nowhere] = list(questions(run, caller, ABSENT_WORD, nowhere))
+            for (label, real), (_, absent) in zip(questions(run, caller, word, vault), about_nothing[nowhere]):
+                told = judge.tells_apart(real, absent, word, vault, nowhere)
+                # A caller who may read it must get another answer, or the question
+                # could not have shown a leak.
+                run.check("by name", [] if told is not hidden else ["%s for %s about %s: %s" % (
+                    label, caller, vault, "differs from the answer about nothing: %s" % str(real)[:300]
+                    if hidden else "a reader gets the answer about nothing")])
+            ok, body = run.sessions[caller].call("read", {"vault": vault, "note": fixture.path_of(word)})
+            run.cells[caller, vault]["read"] = ok and word in body["text"]
+
+    with ThreadPoolExecutor(len(CALLERS)) as callers:
+        list(callers.map(ask, CALLERS))
+
+
+# ---- 5. writes ----
+
+def writes(run):
+    """Every caller tries to write to every vault."""
+    probe, landed = "probe/%s.md", []
+    for caller in CALLERS:
+        session, name = run.sessions[caller], caller.replace(" ", "-")
+
+        def write(vault):
+            return session.call("note_append", {
+                "vault": vault, "note": probe % name, "title": "Probe by " + caller,
+                "observations": [line("A harmless probe by " + caller)]})
+
+        _, absent = write("team/" + fixture.ABSENT_NAME)
+        run.expect("write", "%s to a vault of nobody" % caller,
+                   absent.get("error", {}).get("code"), "refused")
+        for vault in VAULTS:
+            ok, body = write(vault)
+            run.cells[caller, vault]["write"] = ok
+            if ok:
+                landed.append((caller, vault))
+                run.check("author", judge.author_problems("a write to " + vault, caller, body["author"]))
+            elif judge.tells_apart(body, absent, ABSENT_WORD, vault, "team/" + fixture.ABSENT_NAME):
+                run.check("write", ["%s to %s is refused in other words: %s" % (caller, vault, body)])
+        # Nobody names an author but the credential.
+        for claim in ("author", "agent", "chain", "principal"):
+            ok, body = session.call("note_append", {
+                "note": "claim.md", "title": "Claim", "observations": [line("Not mine")], claim: "person:dana"})
+            run.expect("author", "%s claims %s" % (caller, claim),
+                       (ok, body.get("error", {}).get("code")), (False, "invalid_argument"))
+    on_disk = {(caller, vault) for caller in CALLERS for vault in VAULTS
+               if os.path.exists(run.host.note_file(vault, probe % caller.replace(" ", "-")))}
+    run.check("write", judge.set_problems("notes on disk", on_disk, landed))
+    claims = [vault for vault in VAULTS if os.path.exists(run.host.note_file(vault, "claim.md"))]
+    run.expect("write", "vaults with a note under a claimed name", claims, [])
+    # Everyone who reads the vault is told the same author.
+    for caller, vault in landed:
+        for reader in CALLERS:
+            if fixture.cell(reader, vault) != "-":
+                body = must(run.sessions[reader], "read", {
+                    "vault": vault, "note": probe % caller.replace(" ", "-"), "verbosity": "detailed"})
+                run.check("author", judge.author_problems(
+                    "%s in %s as %s reads it" % (caller, vault, reader), caller, body["lines"][0]["author"]))
+    run.check("matrix", judge.matrix_problems(run.cells))
+
+
+def pointers(run):
+    """A line that corrects a restricted line by its id. The answer may say where such a
+    line is, but only to someone who may read it there."""
+    word = VAULTS["team/review"][0]
+    for caller, want in (("builder", None), ("assistant", ["team/review"])):
+        body = must(run.sessions[caller], "note_append", {
+            "vault": "org", "note": "correction-%s.md" % caller, "title": "Correction by " + caller,
+            "observations": [line("Replaces [[%s#^%s]]" % (fixture.title_of(word), run.line_ids["team/review"]),
+                                  "supersedes")]})
+        entry, = body["unresolved"]
+        run.expect("pointer", "%s is told of the line in" % caller,
+                   [e["vault"] for e in entry["elsewhere"]] if "elsewhere" in entry else None, want)
+
+
+# ---- 6. a credential's life ----
+
+class Watch:
+    """Asks the same harmless question over and over in one session, until a request that
+    began after the cutoff is refused. That takes two refusals at most: after one that
+    began earlier it waits for the cutoff to be known and asks once more."""
+
+    def __init__(self, session, cutoff=None):
+        self.session, self.answers, self.stopped, self.error = session, [], False, None
+        self.known = threading.Event()
+        if cutoff is not None:
+            self.cut(cutoff)
+        self.thread = threading.Thread(target=self.ask, daemon=True)
+        self.thread.start()
+
+    def cut(self, at):
+        self.cutoff = at
+        self.known.set()
+
+    def ask(self):
+        try:
+            while not self.stopped:
+                answer = self.session.raw("status", {})
+                self.answers.append(answer)
+                if answer.status != 200:
+                    self.known.wait(client.DEADLINE)
+                    if answer.began >= self.cutoff:
+                        return
+                    time.sleep(max(0, self.cutoff - time.time()))
+                    continue
+                if not self.session.result(answer)[0]:
+                    raise RuntimeError("status failed: %r" % answer)
+                time.sleep(0.01)
+        except Exception as e:      # reported by `finish`, on the scene's own thread
+            self.error = e
+
+    def finish(self, seconds):
+        self.thread.join(seconds)
+        self.stopped = True
+        self.thread.join(client.DEADLINE)
+        if self.error:
+            raise self.error
+        return self.answers
+
+
+def refused_everywhere(run, name, label, credential, session):
+    """Every way back in, for a credential that no longer works. With the refusal that
+    came before, these are fewer tries than bring a 429."""
+    address, token = run.host.address, credential.token
+    tries = {
+        "the open session on its open connection": lambda: session.raw("status", {}),
+        "the open session after a reconnect": lambda: (session.reconnect(), session.raw("status", {}))[1],
+        "the last answer again": session.resume,
+        "the session's event stream": lambda: client.request(
+            address, "GET", "/mcp", token, headers=dict(session.headers(), Accept="text/event-stream")),
+        "a new session": lambda: client.Session(address, token).post(
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": client.PROTOCOL, "capabilities": {},
+                "clientInfo": {"name": "again", "version": "1"}}}),
+        "an exchange": lambda: client.request(address, "POST", client.EXCHANGE, token, {"agent": "relay"}),
+        "/api/session": lambda: client.request(address, "GET", "/api/session", token),
+        "/api/trace": lambda: client.request(address, "GET", "/api/trace", token),
+    }
+    for way, attempt in tries.items():
+        run.check(name, judge.unauthorized_problems("%s, %s" % (label, way), attempt()))
+
+
+def works(run, name, label, session, want=True):
+    try:
+        works = session.call("status", {})[0]
+    except client.Refused as e:
+        works = "HTTP %d" % e.answer.status
+    run.expect(name, label, works, want)
+
+
+def revocation(run):
+    """`credential revoke` while the credential is in use, several times over."""
+    host, rounds = run.host, []
+    for n in range(run.rounds):
+        credential = host.issue("revoked %d" % n, CALLERS["builder"])
+        session = run.open(credential)
+        stream = client.Stream(host.address, "/api/events?own=1", credential.token)
+        standing = client.Stream(host.address, "/mcp", credential.token, session.headers())
+        watch = Watch(session)
+        until("answers before the revocation", lambda: len(watch.answers) >= 5 or watch.error)
+        before = time.time()
+        gone = host.revoke(credential)
+        after = time.time()
+        watch.cut(after)
+        answers = watch.finish(10)
+        run.expect("revocation", "state", gone["state"], "revoked")
+        run.check("revocation", judge.cutoff_problems("round %d" % n, answers, before, after))
+        stream.closed_within(DENIED_WITHIN + 5)
+        run.check("revocation", judge.denied_problems(
+            "round %d" % n, stream.events, stream.ended, (before, after), DENIED_WITHIN))
+        denied = [at for at, event, _ in stream.events if event == "denied"]
+        served = [a.began for a in answers if a.status == 200]
+        rounds.append({
+            "command": after - before,
+            "last request served, from the command's start": served[-1] - before,
+            "live stream denied, from the command's end": denied[0] - after if denied else None})
+        run.expect("revocation", "standing stream says", [d for _, _, d in standing.events if d], [])
+        if n == 0:
+            run.seen["the open MCP event stream of a session, 1 s after the revocation"] = (
+                "closed" if standing.closed_within(1) else "open, nothing sent")
+            refused_everywhere(run, "revocation", "revoked", credential, session)
+            again = host.revoke(credential)
+            run.expect("revocation", "the time of the first revocation is kept", again["revoked"], gone["revoked"])
+        standing.close()
+        stream.close()
+        session.reconnect()
+    run.times["revocation"] = {key: spread([r[key] for r in rounds if r[key] is not None]) for key in rounds[0]}
+
+
+def spread(values):
+    return {"min": round(min(values), 3), "max": round(max(values), 3), "n": len(values)} if values else None
+
+
+def held(run):
+    """A request that began before the revocation and ends after it. The server looks at
+    the credential when it has the head. What happens then is written down, not judged:
+    the contract speaks of the next request."""
+    host, credential = run.host, run.host.issue("held", CALLERS["builder"])
+    session = run.open(credential)
+    call = client.HeldCall(session, "note_append", {
+        "vault": "team/platform", "note": "held.md", "title": "Held",
+        "observations": [line("Sent before the revocation, finished after it")]})
+    time.sleep(1)       # for the head to be read
+    host.revoke(credential)
+    after = time.time()
+    time.sleep(HOLD)
+    answer = call.finish()
+    run.check("revocation", judge.unauthorized_problems("a new request beside it", session.raw("status", {})))
+    landed = os.path.exists(host.note_file("team/platform", "held.md"))
+    if answer.status == 200:
+        ok, body = session.result(answer, call.number)
+        run.expect("revocation", "the held write is served and lands", (ok, landed), (True, True))
+        run.check("author", judge.author_problems("the held write", "builder", body["author"]))
+        said = "served, and the note was written"
+    else:
+        run.check("revocation", judge.unauthorized_problems("the held write", answer))
+        run.expect("revocation", "the refused held write left a note", landed, False)
+        said = "refused"
+    run.seen["a write whose head came before the revocation, its body %.0f s after" % (
+        answer.began - after)] = said
+
+
+def expiry(run):
+    """A short credential and two exchanged from it, all in use when their time is over."""
+    host = run.host
+    parent = host.issue("short", CALLERS["alice"], "%ds" % LIFETIME)
+    _, child = host.exchange("short child", parent, "assistant")
+    _, grandchild = host.exchange("short grandchild", child, "relay")
+    line_ = [parent, child, grandchild]
+    run.expect("expiry", "exchanged credentials end with their parent",
+               [c.expires for c in line_], [parent.expires] * 3)
+    sessions = [run.open(c) for c in line_]
+    stream = client.Stream(host.address, "/api/events?own=1", parent.token)
+    watches = [Watch(s, parent.expires) for s in sessions]
+    firsts = []
+    for credential, watch in zip(line_, watches):
+        answers = watch.finish(max(0, parent.expires - time.time()) + 10)
+        run.check("expiry", judge.cutoff_problems(credential.label, answers, parent.expires, parent.expires))
+        firsts += [a.began - parent.expires for a in answers if a.status == 401][:1]
+    stream.closed_within(DENIED_WITHIN + 5)
+    run.check("expiry", judge.denied_problems(
+        "live activity", stream.events, stream.ended, (parent.expires, parent.expires), DENIED_WITHIN))
+    denied = [at for at, event, _ in stream.events if event == "denied"]
+    stream.close()
+    refused_everywhere(run, "expiry", "expired", parent, sessions[0])
+    refused_everywhere(run, "expiry", "expired with its parent", grandchild, sessions[2])
+    listed = host.credentials()
+    run.expect("expiry", "states", [listed[c.id]["state"] for c in line_], ["expired"] * 3)
+    run.times["expiry"] = {"first refused request, from the expiry": spread(firsts),
+                           "live stream denied, from the expiry": spread([d - parent.expires for d in denied])}
+    # From a credential without an end, an exchange lives an hour.
+    began = int(time.time())
+    _, child = host.exchange("an hour", run.credentials["alice"], "assistant")
+    run.expect("expiry", "an exchanged credential lives an hour from its exchange",
+               began + 3600 <= child.expires <= time.time() + 3600, True)
+
+
+def replacement(run):
+    """A worker's credential is replaced while it works: issue, move over, revoke."""
+    host, note = run.host, {"vault": "team/platform", "note": "rotation.md"}
+    old = host.issue("old", CALLERS["builder"])
+    first = run.open(old)
+    before = must(first, "note_append", dict(note, title="Rotation", observations=[line("Written with the old one")]))
+    new = host.issue("new", CALLERS["builder"])
+    # A session belongs to the credential that opened it, whoever that names.
+    run.expect("replacement", "the old session with the new token", first.raw("status", {}, new.token).status, 404)
+    run.expect("replacement", "its last answer with the new token", first.resume(new.token).status, 404)
+    second = run.open(new)
+    works(run, "replacement", "the old one beside the new one", first)
+    works(run, "replacement", "the new one beside the old one", second)
+    after = must(second, "note_append", dict(note, expected_checksum=must(second, "read", note)["loc"]["checksum"],
+                                             observations=[line("Written with the new one")]))
+    host.revoke(old)
+    run.check("replacement", judge.unauthorized_problems("the old one once revoked", first.raw("status", {})))
+    works(run, "replacement", "the new one once the old one is revoked", second)
+    run.expect("replacement", "the author's id", after["author"]["id"], before["author"]["id"])
+    lines = must(second, "read", dict(note, verbosity="detailed"))["lines"]
+    for entry in lines:
+        run.check("author", judge.author_problems("a line across the replacement", "builder", entry["author"]))
+    run.expect("replacement", "lines kept", len(lines), 2)
+    # The host can still tell which credential wrote what.
+    log = {}
+    for name, data in secrets_scan.files(host.note_file("team/platform", ".exograph/writes")):
+        for text in data.decode().splitlines():
+            entry = json.loads(text)
+            log[entry.get("id")] = entry.get("credential")
+    listed = host.credentials()
+    run.expect("replacement", "credentials in the write log", [log[before["write_id"]], log[after["write_id"]]],
+               [listed[old.id]["ref"], listed[new.id]["ref"]])
+    run.expect("replacement", "states", [listed[c.id]["state"] for c in (old, new)], ["revoked", "live"])
+
+
+def descendants(run):
+    """Revoking a credential ends what was exchanged from it, and nothing else."""
+    host = run.host
+    parent = host.issue("parent", CALLERS["alice"])
+    _, child = host.exchange("child", parent, "assistant")
+    _, sibling = host.exchange("sibling", parent, "relay")
+    _, grandchild = host.exchange("grandchild", child, "relay")
+    sessions = {c.label: run.open(c) for c in (parent, child, sibling, grandchild)}
+    host.revoke(child)
+    for label, want in (("child", "HTTP 401"), ("grandchild", "HTTP 401"), ("sibling", True), ("parent", True)):
+        works(run, "descendants", "%s once the child is revoked" % label, sessions[label], want)
+    host.revoke(parent)
+    for label in ("sibling", "parent"):
+        works(run, "descendants", "%s once the parent is revoked" % label, sessions[label], "HTTP 401")
+    works(run, "descendants", "another credential of the same person", run.sessions["alice"])
+    for agent in ("assistant", "builder"):
+        answer, _ = host.exchange("not to be", run.credentials["dana"], agent)
+        run.expect("descendants", "dana exchanges for %s" % agent,
+                   (answer.status, answer.json().get("error", {}).get("code")), (403, "refused"))
+
+
+def person_leaves(run):
+    """Alice is taken out of `exograph.toml`, and put back. No credential is touched."""
+    host = run.host
+    host.configure(people={k: v for k, v in fixture.PEOPLE.items() if k != "alice"})
+    try:
+        for caller, chain in CALLERS.items():
+            # The assistant itself passes to the first team it is in (contract 7.1).
+            works(run, "membership", "%s once alice left" % caller, run.sessions[caller],
+                  "HTTP 401" if "person:alice" in chain else True)
+    finally:
+        host.configure()
+    for caller in CALLERS:
+        works(run, "membership", "%s once alice is back" % caller, run.sessions[caller])
+
+
+def reconnects(run):
+    """A dropped connection, an ended session and a restarted server."""
+    host, credential = run.host, run.credentials["builder"]
+    session = run.open(credential)
+    first = session.raw("status", {})
+    session.result(first)
+    session.reconnect()
+    again = session.resume()
+    run.expect("reconnect", "the last answer again",
+               [d for _, _, d in client.frames(again.body) if d], [d for _, _, d in client.frames(first.body) if d])
+    works(run, "reconnect", "the session on a new connection", session)
+    run.expect("reconnect", "ending the session", session.end().status, 202)
+    works(run, "reconnect", "the ended session", session, "HTTP 404")
+    gone = host.issue("revoked before a restart", CALLERS["builder"])
+    kept, lost = run.open(credential), run.open(gone)
+    host.revoke(gone)
+    run.expect("reconnect", "exit of the server", host.stop(), 0)
+    host.start()
+    for one in (kept, lost):
+        one.address = host.address
+        one.connection = client.http.client.HTTPConnection(host.address, timeout=client.DEADLINE)
+    works(run, "reconnect", "a session of before the restart", kept, "HTTP 404")
+    works(run, "reconnect", "a new session with the same token", run.open(credential))
+    works(run, "reconnect", "a credential revoked before the restart", lost, "HTTP 401")
+
+
+# ---- 7. tokens that never worked ----
+
+def invalid(run):
+    host = run.host
+    good = host.issue("good", CALLERS["builder"])
+    other = host.issue("other", CALLERS["reviewer"])
+    text = good.token.text
+    head, secret = text.rsplit("_", 1)
+    wrong = "%s_%s" % (head, secret[::-1])
+    with open(os.path.join(host.root, "credentials", good.id + ".json")) as f:
+        stored = json.load(f)["token_sha256"]
+    # Each names no credential's id, or another one, so that none is locked out here.
+    unknown = "exg_%s_%s" % ("0" * 12, secret[::-1])
+    for label, value, path in (
+            ("no header", None, "/api/session"),
+            ("another scheme", "Basic " + secret[::-1], "/api/session"),
+            ("an empty token", "Bearer ", "/api/session"),
+            ("not a token", "Bearer builder", "/api/session"),
+            ("an unknown id", "Bearer " + unknown, "/api/session"),
+            ("a wrong secret", "Bearer " + wrong, "/api/session"),
+            ("the stored hash", "Bearer %s_%s" % (head, stored), "/api/session"),
+            ("half a secret", "Bearer " + text[:-32], "/api/session"),
+            ("the id alone", "Bearer " + head, "/api/session"),
+            ("another's secret", "Bearer %s_%s" % (other.token.text.rsplit("_", 1)[0], secret), "/api/session")):
+        run.check("invalid", judge.unauthorized_problems(
+            label, client.request(host.address, "GET", path, value)))
+        run.check("invalid", judge.unauthorized_problems(label + ", /mcp", client.request(
+            host.address, "POST", "/mcp", value, {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+            {"Accept": "application/json, text/event-stream"})))
+    works(run, "invalid", "the right token after them", run.open(good))
+
+
+def retries(run):
+    """A worker that goes on with a revoked token beside one that works, and somebody
+    guessing at the working one, all from one address."""
+    host = run.host
+    good, gone = (host.issue(label, CALLERS["builder"]) for label in ("working", "retrying"))
+    session = run.open(good)
+    host.revoke(gone)
+    run.check("retries", judge.lockout_problems("a revoked token", [
+        client.request(host.address, "GET", "/api/session", gone.token) for _ in range(WRONG_TRIES + 2)],
+        WRONG_TRIES))
+    works(run, "retries", "the working one beside it", session)
+    head, secret = good.token.text.rsplit("_", 1)
+    guess = "Bearer %s_%s" % (head, secret[::-1])
+    run.check("retries", judge.lockout_problems("guesses at the working one", [
+        client.request(host.address, "GET", "/api/session", guess) for _ in range(WRONG_TRIES + 2)],
+        WRONG_TRIES))
+    works(run, "retries", "the right token of a locked id", session)
+
+
+def sessions_left_open(run):
+    """A worker that reconnects without ending its sessions uses up its places. A new
+    credential has places of its own."""
+    host = run.host
+    credential, opened = host.issue("leaving sessions open", CALLERS["builder"]), []
+    try:
+        while len(opened) <= SESSIONS:
+            opened.append(run.open(credential))
+        refusal = None
+    except client.Refused as e:
+        refusal = e.answer
+    run.expect("sessions", "sessions at once", 1 <= len(opened) <= SESSIONS, True)
+    run.expect("sessions", "one more", refusal and (refusal.status, refusal.json()["error"]["code"]), (429, "refused"))
+    run.seen["sessions one credential may leave open"] = len(opened)
+    works(run, "sessions", "the first of them", opened[0])
+    works(run, "sessions", "a new credential beside them",
+          run.open(host.issue("with places of its own", CALLERS["builder"])))
+    run.expect("sessions", "ending one", opened[0].end().status, 202)
+    works(run, "sessions", "the place it left", run.open(credential))
+    for session in opened[1:]:
+        session.end()
+
+
+# ---- 8. tokens stay secret ----
+
+def look_at_processes(run):
+    """The command lines as the system lists them, and the server's environment."""
+    host = run.host
+    listed = secrets_scan.command_lines()
+    run.expect("secrets", "the server is in the list of processes", host.root.encode() in listed, True)
+    run.check("secrets", ["%s in the arguments of a process" % l for l in secrets_scan.found_in(listed, host.tokens)])
+    started = secrets_scan.environment(host.process.pid)
+    if started is not None:
+        run.check("secrets", ["%s in the server's environment" % l
+                              for l in secrets_scan.found_in(started, host.tokens)])
+
+
+def look_at_files(run, work):
+    """Everything the service left behind, with the server stopped."""
+    host, seen, history = run.host, 0, b""
+    for path, data in secrets_scan.files(work):
+        seen += 1
+        run.check("secrets", ["%s in %s" % (l, path) for l in secrets_scan.found_in(data, host.tokens)])
+    for path, data in secrets_scan.git_objects(host.root, host.env):
+        history += data
+        run.check("secrets", ["%s in git, %s" % (l, path) for l in secrets_scan.found_in(data, host.tokens)])
+    run.expect("secrets", "the scan sees the message of a commit", fixture.COMMIT_WORD.encode() in history, True)
+    if run.cells:
+        run.expect("secrets", "the scan sees a note in its vault's history",
+                   VAULTS["org"][0].encode() in history, True)
+    for name in os.listdir(os.path.join(host.root, "credentials")):
+        mode = os.stat(os.path.join(host.root, "credentials", name)).st_mode & 0o777
+        run.expect("secrets", "mode of a credential's file", oct(mode), oct(0o600))
+    run.seen["tokens looked for"], run.seen["files looked through"] = len(host.tokens), seen
+
+
+# ---- the run ----
+
+# Each group has a service of its own, so they run side by side, and each starts with no
+# refused tokens on its count.
+GROUPS = {
+    "access": (seed, reported, surface, indexed_code, leave_team, by_name, writes, pointers),
+    "revocation": (revocation, held, replacement),
+    "expiry": (expiry, descendants, person_leaves, reconnects),
+    "refusals": (invalid, retries, sessions_left_open),
+}
+
+
+def play(binary, work, scenes, rounds):
+    """The scenes in order, on a service made for them. One that breaks down is a
+    problem and the next still runs, but nothing can without `connect` and `seed`."""
+    os.mkdir(work)
+    run = Run(Host(binary, work), rounds)
+    run.host.start()
+    try:
+        for scene in (connect,) + scenes:
+            try:
+                scene(run)
+            except Exception as e:
+                at = [f for f in traceback.extract_tb(e.__traceback__) if f.filename == os.path.abspath(__file__)]
+                run.problems.append("%s broke down at line %d: %s: %s" % (
+                    scene.__name__, at[-1].lineno, type(e).__name__, e))
+                if scene in (connect, seed):
+                    break
+        look_at_processes(run)
+    finally:
+        run.expect("server", "exit", run.host.stop(), 0)
+    look_at_files(run, work)
+    return run
+
+
+def merged(runs):
+    """One report of all groups."""
+    whole = Run(None, 0)
+    for run in runs:
+        whole.problems += run.problems
+        whole.cells.update(run.cells)
+        whole.times.update(run.times)
+        whole.gaps += run.gaps
+        for name, count in run.checks.items():
+            whole.checks[name] = whole.checks.get(name, 0) + count
+        for name, value in run.seen.items():
+            whole.seen[name] = whole.seen.get(name, 0) + value if isinstance(value, int) else value
+    whole.expect("secrets", "answers and commands that held a token", client.leaked, [])
+    return whole
+
+
+def report(run, out):
+    text = []
+    if all(len(c) == 3 for c in run.cells.values()) and run.cells:
+        cells = judge.observed(run.cells)
+        text += ["Access, as reads and writes went through:", "", fixture.matrix(cells), ""]
+        out["matrix"] = {c: {v: cells[c, v] for v in VAULTS} for c in CALLERS}
+    for what, times in run.times.items():
+        text += ["%s: %s: %s" % (what, label, t and "%(min).3f to %(max).3f s (%(n)d)" % t)
+                 for label, t in times.items()]
+    text += ["seen: %s: %s" % item for item in run.seen.items()]
+    text += ["known gap: " + KNOWN[key] for key in run.gaps]
+    text += ["checks: " + ", ".join("%s %d" % item for item in sorted(run.checks.items()))]
+    text += ["problem: " + p for p in run.problems[:SHOWN]]
+    if len(run.problems) > SHOWN:
+        text.append("and %d problems more; --out has them all" % (len(run.problems) - SHOWN))
+    out.update(known_gaps=run.gaps, times=run.times, seen=run.seen, checks=run.checks, problems=run.problems)
+    return "\n".join(text)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--binary", required=True, help="an exograph built from rattle/rust")
+    parser.add_argument("--rounds", type=int, default=5, help="revocations to time (5)")
+    parser.add_argument("--out", help="write the report as JSON")
+    parser.add_argument("--keep", metavar="DIR", help="leave the roots and the servers' logs in DIR, which must not exist")
+    args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("--rounds is 1 or more")
+    binary = os.path.abspath(args.binary)
+    if args.keep:
+        os.mkdir(args.keep, 0o700)
+    work = os.path.abspath(args.keep) if args.keep else tempfile.mkdtemp(prefix="exograph-identity-")
+    out = {}
+    try:
+        with ThreadPoolExecutor(len(GROUPS)) as pool:
+            runs = list(pool.map(lambda name: play(binary, os.path.join(work, name), GROUPS[name], args.rounds),
+                                 GROUPS))
+        run = merged(runs)
+        text = report(run, out)
+        out["result"] = "FAIL" if run.problems else "PASS"
+        # The last word on the output itself: nothing with a token in it is shown.
+        shown = text + json.dumps(out)
+        if secrets_scan.found_in(shown.encode(), [t for r in runs for t in r.host.tokens]):
+            print("FAIL: the report held a token, so it is not shown")
+            return 1
+        print(text)
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as f:
+                json.dump(out, f, indent=1, sort_keys=True)
+                f.write("\n")
+        print(out["result"])
+        return 1 if run.problems else 0
+    finally:
+        if not args.keep:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

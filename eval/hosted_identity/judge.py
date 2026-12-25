@@ -1,0 +1,169 @@
+"""What the answers must be. Nothing here talks to a server, so that
+`hosted_identity_test.py` can hand every rule a wrong answer and see it refused.
+
+Each function returns a list of problems, empty when all is well.
+"""
+
+import json
+import re
+
+import fixture
+
+UNAUTHORIZED = {"error": {"code": "refused", "message": "unauthorized"}}
+FLOOR = 0.1        # seconds a 401 takes at least (contract 7.4)
+
+
+# ---- the access matrix ----
+
+def matrix_problems(cells):
+    """`cells[caller, vault]` holds what was seen three ways: `reported` by the server
+    ("rw", "r" or "-"), and whether a `read` and a `write` that were tried went through."""
+    problems = []
+    for caller in fixture.CALLERS:
+        for vault in fixture.VAULTS:
+            want, seen = fixture.cell(caller, vault), cells.get((caller, vault))
+            where = "%s, %s" % (caller, vault)
+            if seen is None:
+                problems.append("%s: not tried" % where)
+                continue
+            if seen["reported"] != want:
+                problems.append("%s: the server reports %r, not %r" % (where, seen["reported"], want))
+            for act, allowed in (("read", want != "-"), ("write", want == "rw")):
+                if seen[act] is not allowed:
+                    problems.append("%s: a %s %s" % (where, act, "went through" if seen[act] else "was refused"))
+    return problems
+
+
+def observed(cells):
+    """The cells as the matrix prints them, from the reads and writes alone."""
+    return {key: "rw" if c["read"] and c["write"] else "r" if c["read"] else "w" if c["write"] else "-"
+            for key, c in cells.items()}
+
+
+def author_problems(label, caller, author):
+    """The author of a line that `caller` wrote (contract 7.5)."""
+    chain = fixture.CALLERS[caller]
+    want = {"actor": chain[-1], "chain": chain, "owners": fixture.owners(caller),
+            "kind": "ai" if fixture.is_ai(caller) else "human", "identity_trust": "credential",
+            "origin": "record"}
+    return ["%s: author.%s is %r, not %r" % (label, key, author.get(key), value)
+            for key, value in want.items() if author.get(key) != value]
+
+
+# ---- what must not surface ----
+
+def words_problems(label, caller, text, readable=None):
+    """`text`, an answer to a question that named no vault and no canary, holds nothing
+    of a vault that `caller` does not read: not its word, and not its name."""
+    readable = fixture.readable(caller) if readable is None else readable
+    folded, problems = text.lower(), []
+    for vault, (word, _) in fixture.VAULTS.items():
+        if vault in readable:
+            continue
+        if word in folded:
+            problems.append("%s: %s was given the word of %s" % (label, caller, vault))
+        # `org` is a common part of words. Its canary has to do.
+        if vault != "org" and re.search(re.escape(vault) + r"(?![a-z0-9-])", folded):
+            problems.append("%s: %s was told of %s" % (label, caller, vault))
+    return problems
+
+
+def set_problems(label, got, want):
+    got, want = set(got), set(want)
+    if got == want:
+        return []
+    return ["%s: missing %s, not expected %s" % (label, sorted(want - got), sorted(got - want))]
+
+
+def neutral(body, word, vault):
+    """An answer with the names that were asked for taken out."""
+    text = json.dumps(body, sort_keys=True)
+    for name in (word, word.capitalize()):
+        text = text.replace(name, "<word>")
+    return re.sub(r"(?<![\w/-])%s(?![\w/-])" % re.escape(vault), "<vault>", text)
+
+
+def tells_apart(real, absent, word, vault, absent_vault):
+    """Whether the answer about something hidden can be told from the answer about
+    something that does not exist, once the names in the questions are taken out."""
+    return neutral(real, word, vault) != neutral(absent, fixture.ABSENT_WORD, absent_vault)
+
+
+# ---- when a credential stops working ----
+
+def unauthorized_problems(label, answer):
+    """The one answer of contract 7.4 to a token that is not good."""
+    problems = []
+    if answer.status != 401:
+        return ["%s: HTTP %d, not 401" % (label, answer.status)]
+    if answer.headers.get("www-authenticate") != "Bearer":
+        problems.append("%s: 401 without WWW-Authenticate: Bearer" % label)
+    try:
+        body = answer.json()
+    except ValueError:
+        body = answer.body
+    if body != UNAUTHORIZED:
+        problems.append("%s: the 401 says %s" % (label, str(body)[:200]))
+    # The clocks at both ends differ by less than this.
+    if answer.ended - answer.began < FLOOR - 0.005:
+        problems.append("%s: refused after %.0f ms, sooner than 100 ms" % (
+            label, 1000 * (answer.ended - answer.began)))
+    return problems
+
+
+def cutoff_problems(label, probes, before, after):
+    """`probes` are answers in the order they were asked for. Those that ended by
+    `before` must have been served, and those that began at `after` or later refused.
+    In between either is right, but a credential that was refused never works again."""
+    problems, refused = [], False
+    served = [p for p in probes if p.ended <= before]
+    late = [p for p in probes if p.began >= after]
+    if not served:
+        problems.append("%s: no request ended before the cutoff, so nothing shows it worked" % label)
+    if not late:
+        problems.append("%s: no request began after the cutoff" % label)
+    for p in probes:
+        if p.status not in (200, 401):
+            problems.append("%s: HTTP %d" % (label, p.status))
+        elif p.status == 200 and p.began >= after:
+            problems.append("%s: served %.3f s after the cutoff" % (label, p.began - after))
+        elif p.status == 401 and p.ended <= before:
+            problems.append("%s: refused %.3f s before the cutoff" % (label, before - p.ended))
+        elif p.status == 200 and refused:
+            problems.append("%s: served again after a refusal" % label)
+        refused = refused or p.status == 401
+    return problems
+
+
+def denied_problems(label, events, ended, cutoff, limit):
+    """A live activity stream after its credential stopped working at `cutoff`: the
+    server says `denied` within `limit` seconds, sends no call after that and ends."""
+    denied = [at for at, event, _ in events if event == "denied"]
+    if not denied:
+        return ["%s: the stream was never told `denied`" % label]
+    problems = []
+    if denied[0] < cutoff[0]:
+        problems.append("%s: denied %.3f s before the cutoff" % (label, cutoff[0] - denied[0]))
+    if denied[0] - cutoff[1] > limit:
+        problems.append("%s: denied only %.1f s after the cutoff" % (label, denied[0] - cutoff[1]))
+    if events[-1][1] != "denied" or len(denied) != 1:
+        problems.append("%s: the stream went on after `denied`" % label)
+    if ended is None:
+        problems.append("%s: the stream stayed open after `denied`" % label)
+    return problems
+
+
+def lockout_problems(label, answers, allowed):
+    """Wrong tokens for one credential id from one address: `allowed` times 401, and 429
+    with a time to wait from then on."""
+    problems = []
+    if len(answers) <= allowed:
+        problems.append("%s: only %d tries" % (label, len(answers)))
+    for n, answer in enumerate(answers, 1):
+        if n <= allowed:
+            problems += unauthorized_problems("%s, try %d" % (label, n), answer)
+            continue
+        wait = answer.headers.get("retry-after", "")
+        if answer.status != 429 or not wait.isdigit() or not 1 <= int(wait) <= 60:
+            problems.append("%s, try %d: HTTP %d, Retry-After %r" % (label, n, answer.status, wait))
+    return problems

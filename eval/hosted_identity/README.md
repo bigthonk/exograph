@@ -1,0 +1,149 @@
+# Who reaches what on a hosted server, and until when?
+
+A builder, a reviewer, a person, their assistant and a stranger each hold a credential of
+one hosted Exograph. This evaluation starts that service, lets each of them try everything,
+and ends their credentials while they work. Its data is invented. It needs no model, no key,
+no account and no network but the loopback address.
+
+## Run it
+
+From the repository root, on Linux or macOS, with Python 3.9 or later and git:
+
+```sh
+cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+python3 eval/hosted_identity/run.py --binary rattle/rust/target/debug/exograph
+python3 eval/hosted_identity/hosted_identity_test.py    # the rules themselves, no server
+```
+
+It takes about 15 seconds. It prints the matrix as it was observed, the times it measured
+and `PASS` or `FAIL`, and a failure exits 1. `--out report.json` writes all of it,
+`--rounds 30` times more revocations, and `--keep DIR` leaves the roots and the servers'
+logs for you to look at. CI does not run it.
+
+## The access matrix
+
+`rw` reads and writes, `r` only reads, and `-` gets the answer of a vault that does not exist.
+
+| Credential | `org` | `team/platform` | `team/review` | `team/research` | `person/alice` | `person/dana` | `agent/builder` | `agent/reviewer` | `agent/assistant` | `agent/relay` |
+|---|---|---|---|---|---|---|---|---|---|---|
+| builder | rw | rw | - | - | - | - | rw | - | - | - |
+| reviewer | rw | rw | rw | - | - | - | - | rw | - | - |
+| alice | rw | rw | - | - | rw | - | r | r | r | r |
+| assistant for alice | rw | rw | - | - | rw | - | - | - | - | - |
+| relay for alice | - | rw | - | - | - | - | - | - | - | - |
+| assistant | rw | - | rw | - | - | - | - | - | rw | - |
+| relay | rw | - | - | - | - | - | - | - | - | rw |
+| dana | rw | - | - | rw | - | rw | - | - | - | - |
+
+Every cell is tried: a `read` of the note there and a `note_append` to the vault. What
+`status` and `/api/session` report has to agree. The table is written out by hand in
+`fixture.py`, from [contract](../../docs/CONTRACT.md) 7.1 and 7.3. Rows worth a second look:
+
+- **builder** and **reviewer** belong to one team. Only the reviewer is also in `review`,
+  and neither reads the other's own vault.
+- **alice** reads the vaults of agents that she or her team owns, and cannot write to them.
+  So what an agent keeps to itself is open to every person of the team that owns it.
+- **assistant for alice** has a `ceiling` without `agent`, so it reaches less than she does.
+  **relay for alice** is a third link in that chain, made by exchange. Its ceiling is `team`.
+- **assistant** acts as itself, in a team that Alice is not in. She owns it and sees that it
+  made calls, but not where in that team's vault.
+- **dana** is the stranger: `org`, her own team and herself.
+
+**Code is no part of this.** Whoever holds any working credential reads all indexed code,
+commits and diffs of the root. All eight do, Dana included. Repositories for different
+audiences need different roots.
+
+## What is checked
+
+- **Restricted notes stay out of sight.** Each vault holds one note with a word of its own,
+  and all of them cite the same line of code. `search`, `links`, `read`, `map`, `symbol`,
+  `status` and the UI's activity, graph, review, trace and event routes are asked open
+  questions. No answer may hold the word or the name of a vault out of reach, and those
+  that name notes must name every vault within it. Counts must fit too.
+- **Asking by name tells nothing.** The answer about a restricted note must equal the answer
+  about a note that does not exist, but for the names in the question. A refused write
+  and a correction that points at a restricted line are held to the same. For a caller who
+  may read the note the answers must differ, or the question could not have shown a leak.
+- **Authors.** Each line has the writer's whole chain, owners and `identity_trust:
+  credential`, for every reader. An `author`, `agent`, `chain` or `principal` argument is refused.
+- **Credentials end.** Expiry, revocation and replacement, for the credential itself and
+  for those exchanged from it: in an open session, on an open connection, after a
+  reconnect, asking for the last answer again, opening a session, exchanging, and at `/api`.
+- **Sessions.** One outlives a dropped connection. It does not outlive `DELETE` or a restart
+  of the server, and another credential cannot use it, even one for the same agent.
+- **Bad tokens** all get one answer, no sooner than 100 ms. The eleventh wrong try for an id
+  within a minute gets `429`, and the right token still works beside it.
+- **Tokens stay secret.** The run looks for every token it was given, whole or its secret
+  half, in the servers' logs, the root with the unpacked history of its vaults, the list of
+  processes, the servers' environment (on Linux), every other answer and its own report.
+
+## When a credential stops working
+
+Measured on one Linux machine, a debug build and 30 revocations of a credential in use.
+What must hold is in the last column. The times are only what this machine did.
+
+| Event | Observed | Judged |
+|---|---|---|
+| `credential revoke`, start to end | 8 to 26 ms | |
+| Requests after the command has ended | none served | none may be |
+| Requests while it runs | the last one served began 14 ms after the start | either answer, and never served again after a refusal |
+| Requests after `expires` | none served | none may be, and none refused before |
+| Exchanged credentials | end with their parent, at once | the same |
+| Open `/api/events` stream | `denied` within 1.1 s, then closed | within 20 s, and no call after it |
+| Open MCP event stream (`GET /mcp`) | still open a second later, with nothing sent | nothing may be sent |
+| A write whose head came before the revocation and whose body came 2 s after | served, and the note was written | written down, not judged |
+
+The last row is worth knowing. The server looks at a credential when it has a request's
+head, and it sets no time limit on the body. Contract 7.4 promises a refusal from the
+*next* request on, so a request already begun can still land. A proxy that takes in whole
+requests, with a time limit, before it passes them on closes that window.
+
+**Known gap: open session.** An MCP session keeps the vaults it had when it was opened. When
+`exograph.toml` takes an agent or a person out of a team, a session that is already open goes
+on reading and writing that team's vault. Contract 7.4 has `[people]` and `[agents]` read
+again for every request, and the difference is noted in
+[exo_tools](../../rattle/rust/crates/exo_tools/NOTES.md) (12). New sessions and `/api` follow
+the file at once, and so does the refusal of someone who is taken out of the file altogether.
+The run prints the gap and passes. Once the server is fixed the run fails until the entry
+is taken out of `KNOWN` in `run.py`.
+
+So after narrowing someone's teams, **revoke their credentials and issue new ones, or
+restart the server**. Either ends the open sessions.
+
+## Replacing a worker's credential
+
+The order the run checks, with no gap in service:
+
+1. `exograph credential issue` for the same chain. Both credentials work.
+2. Move the worker over. It has to open a new session: the old one answers `404` to the new token.
+3. `exograph credential revoke` the old one. Whatever was exchanged from it ends as well.
+
+Lines written before and after have the same author. The write log tells the credentials
+apart by their `ref`, as `exograph credential list` prints it.
+
+A worker that reconnects without ending its sessions can use up its places: 32 for a
+credential and those exchanged from it. A new credential has places of its own.
+
+## Check your own server
+
+`exograph credential list --root <root>` says who holds what and until when, without tokens.
+To see what one credential reaches, ask as its holder. This needs `--ui`; without it, call
+the `status` tool. The token goes in unseen and is in no command line:
+
+```sh
+read -rs TOKEN      # paste the token, then Enter
+printf 'Authorization: Bearer %s' "$TOKEN" | curl -s -H @- https://memory.example.org/api/session
+unset TOKEN
+```
+
+`vaults.read` and `vaults.write` are that credential's row of your matrix. After a
+revocation the same command has to say `unauthorized`.
+
+## What it does not show
+
+- TLS, a proxy, and callers from several addresses.
+- Whether the time an answer takes tells a restricted note from none.
+- Tokens in process arguments between the looks. The run lists the processes once for each
+  of its four servers, and checks every command that it starts itself.
+- Several writers at once, or a server that is killed.
+- The pages of the UI. Only the routes they call are asked.
