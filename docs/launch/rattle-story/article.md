@@ -46,12 +46,12 @@ pub fn notes(&self, vault: VVault) -> Vec<VNote>
     ensures { specs.all (λ x. specs.NoteOf self.now x.id vault.v) result }
 ```
 
-In words, everything in the result is a note of this vault, and the caller may
-read this vault. That’s worth proving. It’s the clause that stops a listing
+In words, every note in the result belongs to this vault, and it is a vault the
+caller may read. That’s worth proving. It’s the clause that stops a listing
 from leaking somebody else’s note.
 
-It also says nothing about a note that is missing. Every item of an empty list
-satisfies any condition you like.
+But it only speaks about the notes that come back. When none do, it promises
+nothing, neither that the vault is empty nor that the caller may read it.
 
 ## Did we miss anything?
 
@@ -73,8 +73,9 @@ pub fn notes(&self, vault: VVault) -> Vec<VNote>
 ```
 
 `complete` says that for a vault the caller may read, the result is exactly the
-list of matching rows, in table order. `member` puts the same promise in the
-form a caller wants. Name any note of this vault and it is in the result.
+list of matching rows, in table order. `member` is a weaker consequence that
+callers can use directly. Any note of a vault you may read is in the result. It
+says nothing about order or repeats, which `complete` settles.
 
 [`notes_from`](https://github.com/bigthonk/exograph/blob/c6a0cb7d1b5d4e003fa97a8317cde922213b3c93/rattle/rt/crates/exo_notes_gate/specs/Lib.antt#L107-L112)
 is the specification. It is four lines long. A person has to read those four
@@ -153,7 +154,7 @@ of what is proved.
 **The proof covers the last row and stops there.** It doesn’t carry over to the
 binary you can download or to anything Cargo builds. The code isn’t even the
 same. Native Rattle scans the note table. The portable version
-[returns a precomputed range](https://github.com/bigthonk/exograph/blob/c6a0cb7d1b5d4e003fa97a8317cde922213b3c93/rattle/rust/crates/exo_notes/src/gate.rs#L525-L536).
+[builds its result from a precomputed range](https://github.com/bigthonk/exograph/blob/c6a0cb7d1b5d4e003fa97a8317cde922213b3c93/rattle/rust/crates/exo_notes/src/gate.rs#L525-L536).
 We give both the same inputs and compare their answers. When they disagree we
 have something to investigate. When they agree we have learned about those
 inputs.
@@ -204,7 +205,9 @@ user’s report, and it speaks only for Exograph.
 ## Run it yourself
 
 On x86-64 Linux with a [bootstrapped Rattle checkout](https://github.com/bigthonk/exograph/blob/c6a0cb7d1b5d4e003fa97a8317cde922213b3c93/rattle/TOOLCHAIN.md),
-one script builds all six cells of the table above from a full Exograph clone.
+[one script](reproduce.sh) builds all six cells of the table above. Run it from
+a full clone of Exograph’s `main` branch. The script is newer than the two
+revisions it checks out and tests.
 
 ```sh
 bash docs/launch/rattle-story/reproduce.sh "$RATTLE_CHECKOUT"

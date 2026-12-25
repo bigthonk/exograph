@@ -6,7 +6,7 @@ once in portable Rust and once in [Rattle](https://github.com/anthropics/rattle)
 a Rust-like language with contracts and a proof assistant called AnTT.
 
 Our earlier contract for listing a vault said that every returned note belongs to
-that vault and that the caller may read it. We deleted the `push` from the loop,
+that vault, and that it is a vault the caller may read. We deleted the `push` from the loop,
 so the function always returned an empty `Vec`. The proof passed, as it should.
 The contract never mentioned missing notes.
 
@@ -23,7 +23,8 @@ rows of the snapshot, in order.
 **What it doesn’t cover.** The proof is about one function and one sealed
 snapshot. Search is a separate question, and still open. It applies to the native
 Rattle code only, so neither the 0.1.0 release nor the Cargo-built rewrite
-inherits it. Those rely on tests, and the tests did catch the empty list.
+inherits it. Those rely on tests. The native code has tests as well, which
+compare it with the portable version, and they did catch the empty list.
 
 **What it costs.** Proved builds need x86-64 Linux with AVX2 and a compiler that
 takes hours to bootstrap. We want people to build with plain Cargo on a laptop,

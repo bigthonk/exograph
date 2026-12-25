@@ -45,8 +45,15 @@ is about the note listing.
      sentence on speed after [#571](https://github.com/bigthonk/exograph/issues/571)
      publishes a measurement. The article is complete without it.
    - `{{ARTICLE_URL}}` in the two short texts is the article’s final address.
-5. **Remove the draft line** under the article’s title. Outside this repository,
-   point the `listing.rs` link at a permanent GitHub address.
+5. **Remove the draft line** under the article’s title.
+6. **Pin the relative links.** Outside this repository the article’s links to
+   `listing.rs`, `proof-report.json` and `reproduce.sh` need a permanent address.
+   Use the last commit on `main` that changed this folder. The two revisions the
+   article cites are older and don’t have these files.
+
+   ```sh
+   echo "https://github.com/bigthonk/exograph/blob/$(git log -1 --format=%H origin/main -- docs/launch/rattle-story)/docs/launch/rattle-story/"
+   ```
 
 Links into the code name a commit, so they survive the moves planned in
 [#352](https://github.com/bigthonk/exograph/issues/352).

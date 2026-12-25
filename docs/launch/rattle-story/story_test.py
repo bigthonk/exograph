@@ -9,7 +9,10 @@ no Rattle. reproduce.sh runs the proofs themselves.
 
 import hashlib
 import json
+import os
 import re
+import shlex
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -46,6 +49,24 @@ def listing(text):
     return text[start:text.index("\n    }\n", start)]
 
 
+# Stands in for Bazel: judges the listing in the worktree by the contract beside it.
+BAZEL = """#!/usr/bin/env python3
+import os, sys
+text = open("../" + os.environ["GATE"], encoding="utf-8").read()
+start = text.index("    pub fn notes(&self, vault: VVault)")
+listing = text[start:text.index("\\n    }\\n", start)]
+complete = "ensures complete {" in listing
+whole = "out.push(" in listing and "out.is_empty()" not in listing
+with open(os.environ["CALLS"], "a", encoding="utf-8") as calls:
+    print(complete, whole, sys.argv[-1], file=calls)
+if os.environ["MODE"] == "accepts all" or whole or not complete:
+    sys.exit(0)
+if os.environ["MODE"] == "breaks":
+    sys.exit("error: could not download a file")
+sys.exit("    goal loop-i-preserved, line 480 : gate-impl-Gate-notes.loop-i { this-call")
+"""
+
+
 def slug(heading):
     return re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
 
@@ -67,7 +88,7 @@ class Sources(unittest.TestCase):
             self.assertIn(f"{REPO}/blob/{revision}/{path}#L{start}-L{end}", ARTICLE)
 
     def test_links_into_the_repository_exist_at_a_pinned_revision(self):
-        links = [link for text in (*PROSE.values(), README) for link in re.findall(re.escape(REPO) + r"/(?:blob|tree)/[^)\s]+", text)]
+        links = [link for text in (*PROSE.values(), README) for link in re.findall(re.escape(REPO) + r"/(?:blob|tree)/[^)\s$]+", text)]
         self.assertTrue(links)
         for link in links:
             kind, revision, path = re.fullmatch(re.escape(REPO) + r"/(blob|tree)/(\w+)/?(.*)", link).groups()
@@ -137,7 +158,52 @@ class Experiment(unittest.TestCase):
                    for i, contract in enumerate(("earlier", "current")) for name in expected]
         self.assertIn("```text\n" + "\n".join(printed) + "\n```", README)
         self.assertIn("goal loop-i-preserved, line 480 : gate-impl-Gate-notes.loop-i", ARTICLE)
-        self.assertIn("goal loop-i-preserved, line 480 : gate-impl-Gate-notes.loop-i", SCRIPT)
+        self.assertIn("goal='goal loop-i-preserved, line 480 : gate-impl-Gate-notes.loop-i'", SCRIPT)
+
+    def run_script(self, mode):
+        """Run reproduce.sh in a clone, with stand-ins for Bazel and the Rattle checkout."""
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder).resolve()
+            clone, rattle, tools = folder / "clone", folder / "compiler", folder / "tools"
+            git("clone", "--quiet", "--shared", "--no-checkout", str(ROOT), str(clone))
+            shutil.copytree(HERE, clone / HERE.relative_to(ROOT))
+            (rattle / "rattle/build").mkdir(parents=True)
+            tools.mkdir()
+            programs = {
+                rattle / "rattle/build/rattle": "#!/bin/sh\n",
+                tools / "bazel": BAZEL,
+                # Only the questions about the compiler's checkout get a made-up answer.
+                tools / "git": f'#!/bin/sh\ncase "$1 $2 $3" in\n"-C {rattle} rev-parse") echo {RATTLE};;\n'
+                               f'"-C {rattle} diff") ;;\n*) exec {shlex.quote(shutil.which("git"))} "$@";;\nesac\n',
+            }
+            for path, text in programs.items():
+                path.write_text(text, encoding="utf-8")
+                path.chmod(0o755)
+            calls = folder / "calls"
+            calls.touch()
+            (folder / "tmp").mkdir()
+            env = dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", GATE=GATE, CALLS=str(calls),
+                       MODE=mode, TMPDIR=str(folder / "tmp"), BAZEL_FLAGS="")
+            done = subprocess.run(["bash", "docs/launch/rattle-story/reproduce.sh", str(rattle)], cwd=clone, env=env,
+                                  capture_output=True, encoding="utf-8")
+            self.assertEqual(list((folder / "tmp").iterdir()), [], "the script leaves files behind")
+            self.assertEqual(len(git("worktree", "list", cwd=clone).splitlines()), 1)
+            return done, calls.read_text(encoding="utf-8").splitlines()
+
+    def test_the_script_makes_the_six_builds_and_prints_the_guides_output(self):
+        done, calls = self.run_script("judges")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(f"```text\n{done.stdout}```", README)
+        target = "//rt/crates/exo_notes_gate:exo_notes_gate_rt"
+        self.assertEqual(calls, [f"{complete} {whole} {target}" for complete in (False, True) for whole in (True, False, False)])
+
+    def test_the_script_fails_on_any_other_outcome(self):
+        for mode in ("accepts all", "breaks"):
+            with self.subTest(mode):
+                done, _ = self.run_script(mode)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertNotIn("rejected at", done.stdout)
+                self.assertIn("current contract, always-empty: expected rejected", done.stderr)
 
     def test_the_example_prints_what_the_article_shows(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -162,20 +228,29 @@ class Report(unittest.TestCase):
     def test_it_says_what_the_article_says(self):
         self.assertIn("All 37 native crates build", ARTICLE)
         self.assertIn("all 74 test targets", ARTICLE)
-        self.assertEqual(REPORT["verdict"]["result"], "passed with exceptions")
+        self.assertIn("unproved test modules in\nfour crates of the portable version", ARTICLE)
         self.assertEqual(REPORT["scope"], {"patterns": ["//..."], "exclude": []})
+        self.assertEqual(REPORT["verdict"]["result"], "passed with exceptions")
+        # Nothing else may keep the run from "all clear".
+        self.assertEqual([reason.split(":")[0] for reason in REPORT["verdict"]["reasons"]], [
+            "proving is off for 8 targets",
+            "4 crates leave test modules unproved",
+            "4 tests run on a harness whose proving is not fully on",
+        ])
         targets = {target["label"]: target for target in REPORT["targets"]}
-        native = [t for label, t in targets.items() if label.startswith("//rt/crates/") and t["role"] == "crate"]
-        self.assertEqual(len(native), 37)
-        for target in native:
-            self.assertEqual(target["build"], "built", target["label"])
-            self.assertTrue(target["proving"]["proved"], target["label"])
-            self.assertEqual(target["proving"]["unproved_modules"], [], target["label"])
-            self.assertEqual(target["proving"]["axioms"], [], target["label"])
-        self.assertEqual(targets["//rt/crates/exograph:exograph_rt"]["rule"], "_binary")
-        unproved = {label for label, t in targets.items()
-                    if t["role"] == "crate" and (t["proving"]["unproved_modules"] or t["proving"]["unproved_test_modules"])}
+        crates = {label: target for label, target in targets.items() if target["role"] == "crate"}
+        for label, target in crates.items():
+            self.assertEqual(target["build"], "built", label)
+            self.assertTrue(target["proving"]["proved"], label)
+            self.assertEqual(target["proving"]["unproved_modules"], [], label)
+            self.assertEqual(target["proving"]["axioms"], [], label)
+        self.assertEqual(sum(label.startswith("//rt/crates/") for label in crates), 37)
+        unproved = {label for label, target in crates.items() if target["proving"]["unproved_test_modules"]}
         self.assertEqual(unproved, {f"//rust/crates/{n}:{n}" for n in ("exo_config", "exo_graph", "exo_notes", "exo_syntax")})
+        off = {label.split(":")[0] for label, t in targets.items() if t["role"] == "harness" and not t["proving"]["proved"]}
+        self.assertEqual(off, {label.split(":")[0] for label in unproved})
+        # `_binary` is the rule whose build ends in a verdict for the whole program.
+        self.assertEqual(targets["//rt/crates/exograph:exograph_rt"]["rule"], "_binary")
         tests = [t for t in REPORT["targets"] if t["role"] == "test"]
         self.assertEqual((len(tests), {t["test"] for t in tests}), (74, {"passed"}))
 
@@ -202,6 +277,14 @@ class Wording(unittest.TestCase):
             self.assertEqual(re.findall(r"\{\{(\w+)\}\}", PROSE[name]), ["ARTICLE_URL"], name)
             self.assertNotIn("SLOT", PROSE[name])
         self.assertNotRegex(ARTICLE + COMMUNITY + LINKEDIN, r"@@|TODO|TBD")
+
+    def test_the_guide_names_every_link_to_pin(self):
+        relative = {link for link in re.findall(r"\]\(([^)]+)\)", ARTICLE) if not link.startswith("https://")}
+        self.assertEqual(relative, {"listing.rs", "proof-report.json", "reproduce.sh"})
+        step = README[README.index("**Pin the relative links.**"):README.index("Links into the code name a commit")]
+        for link in relative:
+            self.assertTrue((HERE / link).is_file(), link)
+            self.assertIn(f"`{link}`", step)
 
     def test_linkedin_is_short_plain_text(self):
         self.assertLessEqual(len(LINKEDIN), 3000)
