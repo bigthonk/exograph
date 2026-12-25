@@ -218,10 +218,10 @@ export function AmbientDisplay({
     }
     if (event.key === 'Escape') {
       event.preventDefault();
-      // The cover stays: taking it off, or closing to the page behind it, is a choice.
-      if (event.repeat || state.covered) return;
+      if (event.repeat) return;
       if (document.fullscreenElement === root.current) toggleFull();
-      else onExit();
+      // The cover stays: taking it off, or closing to the page behind it, is a choice.
+      else if (!state.covered) onExit();
       return;
     }
     if (state.covered || !characterKeys || event.repeat || !isCharacterKey(event)) return;

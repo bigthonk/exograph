@@ -8,6 +8,9 @@ import type { DisplayActivity, DisplayFrame, DisplayNode } from './types';
 /** The most a frame may cost to draw. The Atlas holds as many notes (DESIGN, section 12). */
 export const MAX_NODES = 2000;
 export const MAX_LINKS = 8000;
+/** How far into a frame to look for them. */
+const NODES_READ = MAX_NODES * 5;
+const LINKS_READ = MAX_LINKS * 5;
 /** A canvas never holds more pixels than a 4K screen has. */
 export const MAX_PIXELS = 3840 * 2160;
 /** A few notes are not blown up to fill the screen. */
@@ -35,7 +38,7 @@ export function linkOf(picture: Picture, a: string, b: string) {
 export function compose(frame: DisplayFrame): Picture {
   const dots = new Map<string, Dot>();
   const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-  for (const { id, x, y, r } of frame.nodes) {
+  for (const { id, x, y, r } of frame.nodes.slice(0, NODES_READ)) {
     if (dots.size >= MAX_NODES) break;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !(r > 0 && r < Infinity)) continue;
     dots.set(id, { x, y, r });
@@ -45,7 +48,7 @@ export function compose(frame: DisplayFrame): Picture {
     bounds.maxY = Math.max(bounds.maxY, y + r);
   }
   const links = new Map<string, readonly [Dot, Dot]>();
-  for (const { from, to } of frame.links) {
+  for (const { from, to } of frame.links.slice(0, LINKS_READ)) {
     if (links.size >= MAX_LINKS) break;
     const a = dots.get(from);
     const b = dots.get(to);

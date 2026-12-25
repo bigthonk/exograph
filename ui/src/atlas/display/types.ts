@@ -20,7 +20,10 @@ export interface DisplayLink {
   to: string;
 }
 
-/** The whole picture at one moment. Each frame replaces the one before it. */
+/**
+ * The whole picture at one moment. Each frame replaces the one before it. It is read a little
+ * later, or on Resume, so it must not change after it was sent.
+ */
 export interface DisplayFrame {
   nodes: readonly DisplayNode[];
   links: readonly DisplayLink[];

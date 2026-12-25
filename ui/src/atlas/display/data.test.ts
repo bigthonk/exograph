@@ -4,7 +4,7 @@ import { pulseFor } from '../live/pulse';
 import { syntheticScene } from './example/synthetic';
 import { activityFromPulse, frameFromScene } from './from-atlas';
 import { illustration } from './illustration';
-import { compose, fit, MAX_PIXELS, paintPicture, pixelScale } from './paint';
+import { compose, fit, MAX_LINKS, MAX_PIXELS, paintPicture, pixelScale } from './paint';
 import { paperCanvases } from './testing';
 import { renderWallpaper, saveWallpaper } from './wallpaper';
 
@@ -82,6 +82,26 @@ describe('a picture', () => {
     });
     expect([...picture.dots.keys()]).toEqual(['a', 'b']);
     expect(picture.links.size).toBe(1);
+  });
+
+  it('reads only so far into a frame', () => {
+    const nodes = Array.from({ length: 10_000 }, (_, i) => ({ id: String(i), x: i, y: 0, r: 1 }));
+    // Every link is between notes past those drawn, so none of them counts as one.
+    const links = Array.from({ length: 100_000 }, () => ({ from: '9998', to: '9999' }));
+    let read = 0;
+    const counted = links.map((link) => ({
+      get from() {
+        read += 1;
+        return link.from;
+      },
+      to: link.to,
+    }));
+    const picture = compose({ nodes, links: counted });
+    expect(picture.links.size).toBe(0);
+    expect(read).toBe(MAX_LINKS * 5);
+    const broken = nodes.map((n) => ({ ...n, r: Number.NaN }));
+    const late = { id: 'late', x: 0, y: 0, r: 1 };
+    expect(compose({ nodes: [...broken, late], links: [] }).dots.size).toBe(0);
   });
 
   it('leaves nothing of the last one, whatever the ground lets through', () => {

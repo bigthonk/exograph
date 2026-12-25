@@ -43,6 +43,8 @@ export const STILL_MS = 2000;
 const FRAME_MS = 50;
 /** Calls shown in any one second; the rest of a burst is dropped, not queued. */
 export const PULSES_PER_SECOND = 3;
+/** Calls looked at for one picture. Most of a burst may be on notes the graph has not got. */
+export const CALLS_PER_TICK = 50;
 /** Notes one call may light: a search can hit very many. */
 const NODES_PER_PULSE = 8;
 /** How far into a call's list of notes to look for them. */
@@ -114,6 +116,8 @@ export class DisplayEngine {
 
   private source: PrivateSource | null = null;
   private sound: DisplaySound | null = null;
+  /** The press that turned sound on, while it is on. */
+  private sounding: symbol | null = null;
   /** The open private view. A sink that belongs to another one is dead. */
   private session: AbortController | null = null;
 
@@ -121,11 +125,13 @@ export class DisplayEngine {
   private picture: Picture | null = null;
   /** The newest frame and when it came. Only a tick works it out, and only the newest. */
   private next: { frame: DisplayFrame; at: number } | null = null;
-  /** Calls that wait for the next tick, and so for the newest frame. */
-  private waiting: DisplayActivity[] = [];
+  /** Calls for the next tick: on the picture there is, or `late`, on the frame in `next`. */
+  private waiting: Array<{ call: DisplayActivity; late: boolean }> = [];
   /** The size or the colours changed while the page was hidden. */
   private stale = false;
   private pulses: Array<{ kind: DisplayActivity['kind']; runs: Run[]; start: number }> = [];
+  /** Whether the upper canvas has anything on it. */
+  private marked = false;
   private recent: number[] = [];
   private beat: () => DisplayActivity = illustrationBeats();
 
@@ -232,6 +238,8 @@ export class DisplayEngine {
     const sink: DisplaySink = {
       frame: (frame) => {
         if (!open()) return;
+        // A call on a frame that is never drawn is not a call on this one.
+        this.waiting = this.waiting.filter((w) => !w.late);
         this.next = { frame, at: Date.now() };
         this.settle();
       },
@@ -302,9 +310,12 @@ export class DisplayEngine {
       return;
     }
     if (!sound || !session) return;
+    const press = Symbol('sound');
+    this.sounding = press;
     this.set({ sound: true });
+    // Only this press: by the time it fails, sound may be off, or on again through another.
     const refused = () => {
-      if (this.session === session && this.sound === sound) this.silence();
+      if (this.sounding === press) this.silence();
     };
     try {
       void Promise.resolve(sound.start()).catch(refused);
@@ -314,6 +325,7 @@ export class DisplayEngine {
   }
 
   private silence() {
+    this.sounding = null;
     if (this.state.sound) this.set({ sound: false });
     try {
       this.sound?.stop();
@@ -386,10 +398,13 @@ export class DisplayEngine {
 
   private tick(now: number) {
     this.lastTick = now;
-    const { next, session } = this;
+    const { next, session, waiting } = this;
+    this.waiting = [];
+    // A call belongs to the picture it came to, so one from before the frame goes first.
+    for (const { call, late } of waiting) if (!late) this.accept(call, now);
     if (next && session) {
-      const picture = compose(next.frame);
       this.next = null;
+      const picture = compose(next.frame);
       this.picture = picture;
       this.pulses = this.pulses.flatMap(({ kind, runs, start }) => {
         const kept = shownIn(picture, runs);
@@ -398,22 +413,20 @@ export class DisplayEngine {
       this.paintStill();
       this.set({ notes: { drawn: picture.dots.size, total: picture.total, at: next.at } });
     }
-    const calls = this.waiting;
-    this.waiting = [];
-    for (const call of calls) this.accept(call, now);
+    for (const { call, late } of waiting) if (late) this.accept(call, now);
     const still = motionReduced();
     const lasts = still ? STILL_MS : PULSE_MS;
     this.pulses = this.pulses.filter((p) => now - p.start < lasts);
-    this.paintMoving(now);
+    if (this.pulses.length > 0 || this.marked) this.paintMoving(now);
     const first = this.pulses[0];
     // With motion reduced, nothing changes until the oldest outline is due to go.
     if (first) this.wake(still ? first.start + STILL_MS - now : 0);
   }
 
   /** Takes a call for the next tick, or drops it when that one has enough. */
-  private pulse(activity: DisplayActivity) {
-    if (!this.running || this.waiting.length >= PULSES_PER_SECOND) return;
-    this.waiting.push(activity);
+  private pulse(call: DisplayActivity) {
+    if (!this.running || this.waiting.length >= CALLS_PER_TICK) return;
+    this.waiting.push({ call, late: this.next !== null });
     this.wake();
   }
 
@@ -479,6 +492,7 @@ export class DisplayEngine {
     if (!ctx || this.view.width === 0) return;
     this.ink ??= readInk();
     const still = motionReduced();
+    this.marked = this.pulses.length > 0;
     paintPulses(
       ctx,
       this.picture,

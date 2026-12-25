@@ -65,7 +65,7 @@ the event `example:next-viewer` on `window` signs somebody else in.
 | "Show my graph"                      | The source is opened. The label counts the notes and names none                            |
 | The window loses the focus           | The graph is replaced by the illustration in the same task, and the source is closed       |
 | The tab is hidden                    | The same, and no frame or timer runs until it is back                                      |
-| Cover, or `c`                        | A blank screen, over a closed private view. Escape does not lift it                        |
+| Cover, or `c`                        | A blank screen, over a closed private view. Escape leaves full screen but does not lift it |
 | `denied`, sign-out or another viewer | The graph is replaced by the illustration, and the label says why                          |
 | `lost`                               | The last picture stays, marked "disconnected, as of" its time, until the source reports in |
 | Pause, or `p`                        | Nothing moves, and sound goes off. The newest frame shows on Resume                        |
@@ -105,19 +105,20 @@ The limits of that:
 
 ## What it costs
 
-At most 2,000 notes and 8,000 links are drawn. The label says when notes are left out. It
-does not say so of links. A canvas holds at most as many pixels as a 4K screen. At most three calls a second
-show, and the rest of a burst is dropped. Pulses are drawn 20 times a second, and between
-pulses nothing runs.
+At most 2,000 notes and 8,000 links are drawn, and at most the first 10,000 and 40,000 of a
+frame are read. The label says when notes are left out. It does not say so of links. A
+canvas holds at most as many pixels as a 4K screen. At most three calls a second show, and
+the rest of a burst is dropped. Pulses are drawn 20 times a second. Without one, nothing is
+painted.
 
 One run of `check.mjs`, 40 seconds a row, at 1920 by 1080 in headless Chromium on a shared
 Linux server without a GPU:
 
 | Left alone                              | Frames a second | Main thread | Heap after a collection |
 | --------------------------------------- | --------------- | ----------- | ----------------------- |
-| Illustration, a pulse each 6 s          | 7.1             | 3.1%        | +96 KiB                 |
-| Private, 260 notes and a call each 2.5s | 15.6            | 6.6%        | +84 KiB                 |
-| Hidden                                  | 0               | 0.14%       | +8 KiB                  |
+| Illustration, a pulse each 6 s          | 6.6             | 2.3%        | +103 KiB                |
+| Private, 260 notes and a call each 2.5s | 15.0            | 4.9%        | +109 KiB                |
+| Hidden                                  | 0               | 0.09%       | 0 KiB                   |
 | Reduced motion                          | 0               | 0.02%       | +59 KiB                 |
 
 ## Check it

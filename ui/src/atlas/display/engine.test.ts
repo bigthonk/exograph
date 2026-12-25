@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  CALLS_PER_TICK,
   BEAT_MS,
   DisplayEngine,
   PULSE_MS,
@@ -258,9 +259,10 @@ describe('activity', () => {
     const sound: DisplaySound = { start: vi.fn(), play: vi.fn(), stop: vi.fn() };
     engine.setSound(sound);
     engine.toggleSound();
+    const { paints } = moving();
     last.sink.activity({ kind: 'read', nodes: ['somebody-elses'] });
-    vi.advanceTimersByTime(100);
-    expect(moving().arcs).toHaveLength(0);
+    vi.advanceTimersByTime(PULSE_MS);
+    expect(moving().paints).toBe(paints);
     expect(vi.getTimerCount()).toBe(0);
     expect(sound.play).not.toHaveBeenCalled();
   });
@@ -334,6 +336,50 @@ describe('activity', () => {
     vi.advanceTimersByTime(100);
     // Its nodes are gone through once and counted once.
     expect(read).toBe(2);
+  });
+
+  it.each<[string, typeof FRAME]>([
+    ['link', { ...FRAME, links: [] }],
+    ['origin', { ...FRAME, nodes: FRAME.nodes.slice(1) }],
+  ])('is not given a %s by a frame right behind it', (_, less) => {
+    const { last } = openPrivate();
+    last.sink.frame(less);
+    vi.advanceTimersByTime(100);
+    last.sink.activity({ kind: 'traverse', from: 'secret-0', nodes: ['secret-1'] });
+    last.sink.frame(FRAME);
+    vi.advanceTimersByTime(100);
+    expect(moving().arcs).toHaveLength(1);
+    expect(moving().curves).toHaveLength(0);
+  });
+
+  it('shows no note that only a frame behind the call has, and any that one before it has', () => {
+    const { last } = openPrivate();
+    const sound: DisplaySound = { start: vi.fn(), play: vi.fn(), stop: vi.fn() };
+    engine.setSound(sound);
+    engine.toggleSound();
+    const more = { ...FRAME, nodes: [...FRAME.nodes, { id: 'new', x: 500, y: 0, r: 10 }] };
+    const call = () => {
+      last.sink.activity({ kind: 'write', nodes: ['new'] });
+    };
+    call();
+    last.sink.frame(more);
+    vi.advanceTimersByTime(100);
+    expect(moving().arcs).toHaveLength(0);
+    last.sink.frame(FRAME);
+    vi.advanceTimersByTime(100);
+    // On a frame that another took the place of before it was drawn.
+    last.sink.frame(more);
+    call();
+    last.sink.frame({ ...more });
+    vi.advanceTimersByTime(100);
+    expect(moving().arcs).toHaveLength(0);
+    expect(sound.play).not.toHaveBeenCalled();
+
+    last.sink.frame({ ...more });
+    call();
+    vi.advanceTimersByTime(100);
+    expect(moving().arcs).toHaveLength(1);
+    expect(sound.play).toHaveBeenCalledTimes(1);
   });
 
   it('does not take to a link that came, or came back, after the call', () => {
@@ -415,6 +461,26 @@ describe('sound', () => {
     page.focus();
     engine.showPrivate();
     expect(engine.getState().sound).toBe(false);
+  });
+
+  it('is not turned off by an earlier press that fails late', async () => {
+    let fail = () => {};
+    const first = new Promise<void>((_, reject) => {
+      fail = () => {
+        reject(new Error('no audio'));
+      };
+    });
+    const sound = quiet();
+    sound.start.mockReturnValueOnce(first);
+    engine.setSound(sound);
+    openPrivate();
+    engine.toggleSound();
+    engine.toggleSound();
+    engine.toggleSound();
+    fail();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.getState().sound).toBe(true);
+    expect(sound.stop).toHaveBeenCalledTimes(1);
   });
 
   it('is cut off by a pause, and stays off after it', () => {
@@ -552,7 +618,15 @@ describe('a long session', () => {
     };
     for (let i = 0; i < 1000; i++) last.sink.activity(call);
     vi.advanceTimersByTime(1000);
-    expect(read).toBe(PULSES_PER_SECOND);
+    expect(read).toBe(CALLS_PER_TICK);
+  });
+
+  it('shows a call that comes behind some on notes it has not got', () => {
+    const { last } = openPrivate();
+    for (let i = 0; i < 20; i++) last.sink.activity({ kind: 'read', nodes: ['somebody-elses'] });
+    last.sink.activity({ kind: 'read', nodes: ['secret-0'] });
+    vi.advanceTimersByTime(100);
+    expect(moving().arcs).toHaveLength(1);
   });
 
   it('draws at most the limit of a very large graph and counts the rest', () => {

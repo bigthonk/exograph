@@ -272,12 +272,15 @@ const scenarios = {
     }
     check('closed and opened 30 times: as many listeners', (await count()) === listeners, String(listeners)); // prettier-ignore
     check('after that: the same illustration', (await pixels(page)) === invented);
-    // Loading takes the page's own files and the development server's socket. Nothing calls
-    // an API, then or later.
+    // Loading takes the page's own files, and the one socket of the development server's own
+    // client. Nothing calls an API, then or later.
     const files = /^\/(src|node_modules|@vite|@react-refresh|@id|favicon\.svg)(\/|$)/;
     const own = ({ url, type }) => {
-      const { host, pathname } = new URL(url);
-      return host === new URL(origin).host && (type === 'websocket' || files.test(pathname));
+      const { host, pathname, search } = new URL(url);
+      if (host !== new URL(origin).host) return false;
+      return type === 'websocket'
+        ? /^\/\?token=[\w-]+$/.test(pathname + search)
+        : files.test(pathname);
     };
     const strange = [
       ...asked.slice(0, loaded).filter((r) => !own(r)),

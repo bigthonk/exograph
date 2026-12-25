@@ -351,6 +351,20 @@ describe('full screen', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('is left by an Escape under the cover, which stays', async () => {
+    fakeFullscreen(() => Promise.resolve());
+    open();
+    await act(async () => {
+      press('Full screen');
+      await Promise.resolve();
+    });
+    key('c');
+    key('Escape');
+    expect(document.fullscreenElement).toBeNull();
+    key('Escape');
+    expect(screen.getByText('Display covered')).toBeVisible();
+  });
+
   it.each<[string, () => void]>([
     ['refuses', () => void fakeFullscreen(() => Promise.reject(new TypeError('denied')))],
     ['has no full screen', () => undefined],
