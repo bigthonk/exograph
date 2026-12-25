@@ -1,0 +1,77 @@
+/* Loaded after the shared type, buttons, colour schemes and focus rings in style.css. */
+.launch-hero {
+  overflow-wrap: anywhere;
+  padding-block-start: clamp(1.5rem, 4vw, 4rem);
+}
+
+.launch-hero .launch-intro,
+.launch-hero .launch-story {
+  display: grid;
+  align-items: center;
+  gap: var(--space-5, 2rem);
+}
+
+.launch-hero h1,
+.launch-hero h2 {
+  text-wrap: balance;
+}
+
+.launch-hero h1 em {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.launch-hero .lead {
+  max-width: 45ch;
+}
+
+.launch-hero .button {
+  justify-content: center;
+  text-align: center;
+}
+
+.launch-hero figure {
+  margin: 0;
+}
+
+.launch-hero [data-poster] img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-large, 14px);
+  border: var(--rule, 1px solid var(--line));
+}
+
+.launch-hero figcaption {
+  margin-top: var(--space-1, .5rem);
+}
+
+.launch-hero .launch-story {
+  margin-top: var(--space-6, 3rem);
+  padding-block: var(--space-5, 2rem);
+  border-top: var(--rule, 1px solid var(--line));
+  gap: var(--space-3, 1rem);
+}
+
+.launch-hero .launch-story + .launch-story,
+.launch-hero .launch-story p {
+  margin-top: 0;
+}
+
+@media (min-width: 56rem) {
+  .launch-hero .launch-intro,
+  .launch-hero .launch-story {
+    grid-template-columns: 1fr 1fr;
+    column-gap: 5%;
+  }
+}
+
+@media (max-width: 34rem) {
+  .launch-hero .actions {
+    margin-top: var(--space-4, 1.5rem);
+  }
+
+  .launch-hero .button {
+    flex: 1 1 auto;
+  }
+}
