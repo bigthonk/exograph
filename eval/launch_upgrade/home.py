@@ -277,13 +277,15 @@ def fill(home):
     write_clients(home)
     home.run("exograph", "init", "--name", "alice")
     customise(home)
-    with (home.root / "exograph.toml").open("a", encoding="utf-8") as f:
-        f.write(CONFIG % (CODE, home.home / "timetable"))
     # The first thing told to a client. Exograph makes the vault, a git repository, for it.
     with home.client("claude-code") as claude:
         claude.get("note_append", note="projects/kestrel.md", title="Kestrel",
                    observations=[{"category": "fact", "text": "Kestrel launches on Thursday 2027-06-03",
                                   "provenance": "stated", "unsourced": "Alice, in the first prompt"}])
+    # The repository comes after that session: 0.1.0 would begin to clone it, and the next `sync`
+    # would find a clone that the closing session had left half made.
+    with (home.root / "exograph.toml").open("a", encoding="utf-8") as f:
+        f.write(CONFIG % (CODE, home.home / "timetable"))
     vault = home.root / "vaults" / VAULT
     for path, text in ((PLAN, HAND), (MEETING, SOURCE)):
         (vault / path).parent.mkdir(parents=True, exist_ok=True)
