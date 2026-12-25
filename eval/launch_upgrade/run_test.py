@@ -206,6 +206,77 @@ class Answers(unittest.TestCase):
             run.same("nothing", {}, {})
 
 
+# A first index in small: the files that Drill.stage looks at, one after the other.
+INDEX = """#!/bin/sh
+new="$HOME/exograph/index/rattle-v1"; repo="$new/repos/%s"
+mkdir -p "$repo/facts"; touch "$new/sync.lock"
+for n in 1 2 3 4 5 6 7 8 9; do touch "$repo/facts/$n"; %%s; done
+mkdir -p "$repo/refs/r"; %%s; touch "$repo/state"; %%s; mkdir -p "$new/vault"; %%s; touch "$new/vault/index" "$new/vault/stamp"
+""" % run.CODE
+
+
+class Stopping(unittest.TestCase):
+    """stop_at, on a program that is a shell script."""
+    setUp = Home.setUp
+
+    def stop(self, goal, facts=":", refs=":", state=":", vault=":", command="sync"):
+        drill = object.__new__(run.Drill)
+        drill.home, drill.root = self.home, self.home.root
+        shutil.rmtree(self.home.root, ignore_errors=True)
+        self.home.bin.parent.mkdir(parents=True, exist_ok=True)
+        self.home.bin.write_text(INDEX % (facts, refs, state, vault))
+        self.home.bin.chmod(0o755)
+        process = drill.start_indexing(server=False)
+        process.args = [process.args[0], command]
+        try:
+            return drill.stop_at(goal, process), drill.stage()
+        finally:
+            process.kill()
+            process.wait()
+            process.stdin.close()
+
+    def test_each_point(self):
+        """Killed there, by a program that goes no further by itself."""
+        wait = "exec sleep 9"
+        for goal, held, found in [
+                (("facts", 3), dict(facts='[ "$n" != 3 ] || ' + wait), (3, [])),
+                (("facts", 9), dict(facts='[ "$n" != 9 ] || ' + wait), (9, [])),
+                (("refs", 0), dict(refs=wait), (9, [])), (("state", 0), dict(state=wait), (9, ["state"])),
+                (("vault", 0), dict(vault=wait), (9, ["state"])), (("lock", 0), dict(facts=wait), (1, []))]:
+            with self.subTest(goal):
+                stopped, (facts, parts) = self.stop(goal, **held)
+                self.assertTrue(stopped)
+                self.assertEqual(parts, found[1])
+                self.assertTrue(facts <= 1 if goal[0] == "lock" else facts == found[0], facts)
+
+    def test_a_turn_that_goes_past(self):
+        """The whole index in one turn is another try, not a fault."""
+        sleep, stamp = run.time.sleep, self.home.root / "index/rattle-v1/vault/stamp"
+
+        def late(seconds):
+            while not stamp.exists():
+                sleep(0.01)
+            sleep(0.1)
+        with unittest.mock.patch.object(run.time, "sleep", late):
+            for goal in [("facts", 3), ("facts", 9), ("refs", 0), ("state", 0), ("vault", 0), ("lock", 0)]:
+                stopped, (_, parts) = self.stop(goal)
+                self.assertEqual((stopped, "stamp" in parts), (False, True))
+            with self.assertRaisesRegex(AssertionError, "ended by itself with 0 at 9 files, state, notes, stamp, on"):
+                self.stop(("vault", 0), command="serve")        # and a server does not end
+
+    def test_a_fault_is_no_other_try(self):
+        """The program that fails, ends early or stands still."""
+        for damage, words in [
+                (dict(refs="exit 3"), "ended by itself with 3 at 9 files, on the way to ('vault', 0)"),
+                (dict(state="exit 0"), "ended by itself with 0 at 9 files, state, on"),
+                (dict(state="kill -9 $$"), "ended by itself with -9 at 9 files, state, on"),
+                (dict(state="sleep 9"), "still, after 2 seconds, at 9 files, state, on")]:
+            with self.subTest(words), unittest.mock.patch.object(run, "DEADLINE", 2):
+                with self.assertRaises(AssertionError) as caught:
+                    self.stop(("vault", 0), **damage)
+                self.assertIn(words, str(caught.exception))
+
+
 class Recipe(unittest.TestCase):
     text = run.RECIPE.read_text(encoding="utf-8")
 
