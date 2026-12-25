@@ -118,7 +118,16 @@ function unasked(body: unknown, args: object): string {
 
 /** Walks every view as a person would, typing alice's words into the palette. */
 async function walkEveryView(page: Page) {
-  for (const name of ['Atlas', 'Search', 'Inspector', 'Activity', 'Review', 'Status', 'Setup']) {
+  for (const name of [
+    'Atlas',
+    'Briefing',
+    'Search',
+    'Inspector',
+    'Activity',
+    'Review',
+    'Status',
+    'Setup',
+  ]) {
     await page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name }).click();
     await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
     await page.waitForTimeout(600);

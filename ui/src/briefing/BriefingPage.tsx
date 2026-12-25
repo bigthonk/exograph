@@ -1,13 +1,13 @@
-// The briefing: what needs a person's attention in one project since their last visit.
-// A read-only digest of four groups (changes, unreviewed inferences, open questions,
-// stale evidence), the lines they pinned, and a way on from each item to its evidence
-// and to the Atlas. It always says what it covers (Coverage.tsx), and it keeps a line's
-// write time apart from the days it applies on (time.ts). It writes nothing to a vault.
+// The briefing: what changed in the whole memory while a person was away (the recap,
+// ../recap/morning), then what needs their attention in one project since their last visit.
+// The project's part is a read-only digest of four groups (changes, unreviewed inferences,
+// open questions, stale evidence), the lines they pinned, and a way on from each item to its
+// evidence and to the Atlas. It always says what it covers (Coverage.tsx), and it keeps a
+// line's write time apart from the days it applies on (time.ts). It writes nothing to a vault.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
-import { useReadySession } from '../app/session-context';
 import { NO_CODE } from '../atlas/code/place';
 import { atlasSearch } from '../atlas/url';
 import { Button } from '../components/Button';
@@ -15,6 +15,13 @@ import { Page } from '../components/Page';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { LINK, LineText, currentDay } from '../provenance';
+import {
+  MorningRecap,
+  forgetSeen,
+  useMorning,
+  viewerOf,
+  type DiscoveryCard,
+} from '../recap/morning';
 import { Coverage } from './Coverage';
 import { buildDigest, isPinned, isSeen, markOf, type Digest, type Item } from './digest';
 import { BriefingIcon } from './icon';
@@ -87,9 +94,18 @@ function projectAtlasHref(scope: Scope): string {
   })}`;
 }
 
-function Chooser({ vaults, refused }: { vaults: readonly string[]; refused: boolean }) {
+function Chooser({
+  vaults,
+  refused,
+  recap,
+}: {
+  vaults: readonly string[];
+  refused: boolean;
+  recap: ReactNode;
+}) {
   return (
-    <Page title="Briefing" description="What needs your attention in one project.">
+    <Page title="Briefing" description="What changed, and what needs your attention.">
+      {recap}
       {refused ? (
         <p
           role="alert"
@@ -236,8 +252,14 @@ function GroupSection({
   );
 }
 
-export default function BriefingPage() {
-  const session = useReadySession();
+export default function BriefingPage({
+  discovery: Discovery,
+}: {
+  /** An optional card of the project, shown under the recap (#702). */
+  discovery?: DiscoveryCard;
+} = {}) {
+  const morning = useMorning();
+  const { session } = morning;
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const location = readBriefingLocation(params);
@@ -349,7 +371,8 @@ export default function BriefingPage() {
     },
   });
 
-  if (!scope) return <Chooser vaults={readable} refused={refused} />;
+  const recap = <MorningRecap morning={morning} />;
+  if (!scope) return <Chooser vaults={readable} refused={refused} recap={recap} />;
 
   const go = (next: Scope, day: string | null, replace = false) => {
     void navigate(briefingHref(next, day), { replace });
@@ -399,6 +422,16 @@ export default function BriefingPage() {
         </Link>
       }
     >
+      {recap}
+      {Discovery ? (
+        <Discovery
+          session={session}
+          scope={scope}
+          loaded={loaded}
+          error={project.error}
+          window={morning.reading?.window ?? null}
+        />
+      ) : null}
       <div ref={body}>
         <form
           aria-label="Project and window"
@@ -509,9 +542,10 @@ export default function BriefingPage() {
                   The day of your last visit to each project, {String(pinCount)}{' '}
                   {pinCount === 1 ? 'pin' : 'pins'} and {String(seenCount)} seen{' '}
                   {seenCount === 1 ? 'mark' : 'marks'} for this vault, and the item you last opened:
-                  as vault, note path and line id, for {actor}. No note text and no token. The
-                  server keeps none of it, and another browser starts from yesterday. It stays here
-                  after you sign out, until you forget it.
+                  as vault, note path and line id, for {actor}. Beside them, what the last recap you
+                  marked as seen is compared with. No note text and no token. The server keeps none
+                  of it, and another browser starts from yesterday. It stays here after you sign
+                  out, until you forget it.
                   {kept
                     ? ''
                     : ' This browser refused to store it, so it lasts only as long as this page.'}
@@ -521,6 +555,7 @@ export default function BriefingPage() {
                     onClick={() => {
                       setForgotten(true);
                       forget();
+                      forgetSeen(viewerOf(session));
                       // The project stays on the page: its address says which, now that
                       // nothing remembers it.
                       go(scope, asked, true);

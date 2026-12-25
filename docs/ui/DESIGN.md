@@ -68,13 +68,13 @@ read. The composers are hidden. Live follows the chain rule in section
 |---|---|---|
 | `/` | Redirects to `/atlas` | M1 |
 | `/atlas` | Brain Atlas, with the time-travel scrubber | M2 |
+| `/briefing` | What changed while the person was away, and a daily briefing of one project (section 8.9) | Experience (#415, #695) |
 | `/search` | Faceted search | M2 |
 | `/inspect` | Line-level provenance inspector | M2 |
 | `/activity` | Agent Activity | M3, live in M4 |
 | `/review` | Review Inbox | M3 |
 | `/status` | Identity, vaults, index freshness | M1 |
 | `/setup` | Connect one assistant and check its saved note | Activation (#376) |
-| `/briefing` | Daily briefing of one project (section 8.9) | Experience (#415); the shell registers it |
 
 Query strings are part of the view and are restored by Back:
 
@@ -479,7 +479,7 @@ width as a split of note and lineage.
 Measurements:
 
 - Sidebar width 240px from 768px viewport width up. Below that the sidebar
-  hides and a tab bar of the seven views sits under the top bar. The bar scrolls
+  hides and a tab bar of the eight views sits under the top bar. The bar scrolls
   sideways, and the current view's tab is brought into sight. A side past which
   tabs are out of sight fades over its last 24px; the current tab stops 32px
   short of that side, clear of the fade.
@@ -490,7 +490,7 @@ Measurements:
   handle.
 - Scrubber 48px, always visible on Atlas and Inspector.
 
-The sidebar lists the seven views in the order of section 2, each with its
+The sidebar lists the eight views in the order of section 2, each with its
 icon and title. The current view uses `--accent-soft`, `--accent-soft-fg`, a 2px
 `--accent` bar on the leading edge, and weight 600. Colour is not the
 only cue. The foot of the sidebar holds one sentence: "Every line
@@ -525,7 +525,7 @@ The palette is a modal dialog, 560px wide, 12vh from the top, `--radius-xl`,
 Empty query, in order:
 
 - Recent notes the person opened this session (at most 5).
-- Go to: the seven views.
+- Go to: the eight views.
 - Actions: Add a memory, Correct a memory, New observation, New note, Toggle live
   firing, Open trace drawer.
 - Theme: light, dark, system.
@@ -1517,7 +1517,10 @@ button waits that long. When it lands the focus goes to Resume.
 | Status | The counts. |
 
 The Briefing is not read again by itself: a reading of a project is many
-calls and settles the day of the last visit. Its Read again control stays.
+calls and settles the day of the last visit, and a new reading of the recap
+could restart a replay. Their Read again controls stay. At each of these
+moments the page asks only which vaults the person may read now. When that
+changed, what it showed of the old ones goes at once and it reads again.
 
 If the event stream drops, the drawer says "Live connection lost" and
 retries with backoff of 1s, 2s, 4s, up to 15s. The atlas stays usable.
@@ -1590,8 +1593,35 @@ again without repeating the write. A verified line opens in Inspector.
 
 ### 8.9 Briefing
 
-What needs attention in one project since the person's last visit. A project
-is a vault or one folder of it. The page only reads.
+First what changed in the whole memory while the person was away, then what
+needs attention in one project since their last visit. The page only reads.
+The Atlas stays Home: the Briefing is the view beside it.
+
+**While you were away.** The recap covers every vault the person reads, from
+the last recap they marked as seen to now. A first one covers 24 hours. It
+shows four counts: new notes, observations, new connections and contributors.
+A count that could not be made says "Unknown", never 0, and a sentence says
+why: a first visit has no earlier listing to compare with, the readable vaults
+changed, or the reading was cut short. "Nothing changed while you were away" needs a complete reading and a
+recap to compare with. Observations and contributors come from agent writes
+alone. A new note or connection is the difference of two listings, so the page
+gives it no time and no author. A write that was indexed after the last recap,
+though made before it, is listed as late and not counted.
+
+- "Watch your brain grow" plays the changes on the map (at most 15 seconds).
+  Then the button says "Replay", and "Skip the replay" closes it. With motion
+  reduced it opens on the outcome and goes from burst to burst when asked.
+- Each line, new note and new connection has "Inspect source", which opens the
+  Inspector on it.
+- "Mark as seen" alone moves the start of the next recap. Opening the page,
+  watching, leaving in the middle and a reload do not. An incomplete reading
+  cannot be marked as seen.
+
+Under it is a place for an optional discovery card (`DiscoveryCard`), empty
+until one is mounted.
+
+**The project.** What needs attention in one project since the person's last
+visit. A project is a vault or one folder of it.
 
 Four groups, each a list of lines:
 
@@ -1633,8 +1663,8 @@ With no remembered visit it starts yesterday. `since` in the address overrides
 it.
 
 **Coverage is stated.** The page reads the project's notes whole, within
-budgets, because no route selects by write time. Whatever it did not read (a
-budget, a failed call, a shortened answer, a queue longer than it reads) is
+budgets, because no route selects a person's lines by write time. Whatever it
+did not read (a budget, a failed call, a shortened answer, a queue longer than it reads) is
 listed in a Coverage box that says "Incomplete." The groups that could be short
 show "N or more" and never an empty state. The box also lists what the API
 cannot tell at all. "Read every note" lifts the note budget.
@@ -1650,8 +1680,11 @@ was in its own life, so a line seen while it "starts later" is listed again when
 it takes effect, and the mark holds while only the window moves. These,
 the day of the last visit and the last item opened are kept in the browser's
 `localStorage`, per signed-in identity, as references only: vault ids, note
-paths, line ids and days. No note text and no token is stored. The page says
-what it keeps and has a button that removes it.
+paths, line ids and days. No note text and no token is stored. The last recap
+marked as seen is an entry of its own, `exograph.recap:` and the viewer: its
+time, the readable vaults, and the note paths, links and recent write ids that
+the next one is compared with. The page says what it keeps and has a button that
+removes it.
 
 The visit day moves on once Changes was read whole. After a reading that was
 short of changes, or that failed, the start of its window is kept, and no later
@@ -2150,7 +2183,7 @@ Searched:
 | Trace drawer and replay | Section 8.6: drawer fields match the event schema; replay redraws recorded events. |
 | Time-travel `as_of` | Section 8.1: scrubber, valid time, writes off while not Now. |
 | Agent Activity and Review Inbox | Section 8.5 and the routes in section 16. |
-| Disposable index loses no vault data | The page stores theme, motion and shortcut preferences, explicit local bookmarks, and the briefing's references (section 8.9), none of them vault data. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
+| Disposable index loses no vault data | The page stores theme, motion and shortcut preferences, explicit local bookmarks, and the references of the briefing and its recap (section 8.9), none of them vault data. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
 | Keyboard, focus, contrast, reduced motion, empty/loading/error | Sections 3.6, 6, 7, 9, 10 and 11. |
 | Atlas at 1,000+ notes, Cmd+K, provenance inspector | Sections 5, 8.1, 8.2 and 8.3. |
 
@@ -2169,7 +2202,7 @@ to the HTTP status of that error code.
 | `DELETE /api/session/<id>` | composer cancel | empty success |
 | `POST /api/<tool>` | every view | the MCP tool result |
 | `GET /api/graph` | Atlas, Briefing | readable vaults, folders, notes, sources, reefs, edges, ticks |
-| `GET /api/activity` | Activity | AI writes from the catalog `write` table, newest first |
+| `GET /api/activity` | Activity, Briefing | AI writes from the catalog `write` table, newest first |
 | `GET /api/review` | Review, Briefing | defects, drifted lines, unreviewed inferences |
 | `POST /api/review/draft` | Review | a correction draft for one line |
 | `POST /api/review/accept` | Review | accept one inbox item |

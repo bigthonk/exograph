@@ -1,0 +1,67 @@
+/* Keep the ring around a wrapped link or summary in view when tabbing. */
+html {
+  scroll-padding-block: var(--space-3, 1rem);
+}
+.band {
+  max-width: var(--width-page, 900px);
+}
+main.band {
+  padding-block: var(--space-6, 3rem);
+}
+h1 {
+  font-size: var(--text-title, clamp(2.3rem, 6vw, 3.6rem));
+}
+h2 {
+  font-size: var(--text-heading, clamp(1.7rem, 3.6vw, 2.3rem));
+}
+h2 span {
+  font: var(--text-lead, 1.15rem) var(--mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  color: var(--muted);
+  letter-spacing: normal;
+  margin-right: var(--space-1, .5rem);
+  vertical-align: middle;
+}
+section {
+  border-top: var(--rule, 1px solid var(--line));
+  padding-block: var(--space-5, 2rem);
+}
+.plan, .dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4, 1.5rem);
+}
+.plan {
+  margin-block: var(--space-4, 1.5rem) var(--space-5, 2rem);
+}
+.plan p {
+  flex: 1 1 40ch;
+  margin: 0;
+}
+.dates {
+  padding: var(--space-3, 1rem);
+  border: var(--rule, 1px solid var(--line));
+  border-radius: var(--radius, 10px);
+  font-family: var(--mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  gap: var(--space-2, .75rem);
+}
+.dates span:first-child {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+details {
+  margin-top: var(--space-4, 1.5rem);
+  border: var(--rule, 1px solid var(--line));
+  border-radius: var(--radius, 10px);
+  padding: var(--space-3, 1rem);
+}
+blockquote, .answer {
+  margin: var(--space-4, 1.5rem) 0 0;
+  padding: var(--space-4, 1.5rem);
+  border-radius: var(--radius, 10px);
+  background: var(--code);
+}
+.answer {
+  background: var(--action);
+  color: var(--on-action);
+}
