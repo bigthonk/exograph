@@ -75,7 +75,7 @@ function connect(edge) {
 }
 
 // Like the portable Atlas SelectionGraph, move from the current positions to a
-// central point with its direct neighbours on either side. Keep the same DOM
+// central point with its direct neighbours around it. Keep the same DOM
 // buttons for touch, focus and keyboard access throughout the flight.
 function layout(neighbours) {
   const stage = step === 0 ? plan : overview;

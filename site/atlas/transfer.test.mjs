@@ -90,7 +90,7 @@ for (const [name, width, height] of [['mobile', 390, 844], ['desktop', 1280, 800
         if (name === 'desktop') await capture(page, name);
       }
       if (action === 'Back to atlas') await expect(page.locator('#counts')).toBeVisible();
-      if (action === 'Handoff') await expect(page.locator('#summary')).toContainText('Relay');
+      if (action === 'Handoff') await expect(page.locator('#summary')).toContainText('in a new session');
       if (action === 'Growth') await expect(page.locator('#counts')).toHaveText('29 nodes · 45 links');
     }
     t.diagnostic(JSON.stringify({ bytes, milliseconds: timings }));

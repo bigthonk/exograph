@@ -276,6 +276,12 @@ test('step through growth and correction, pause and replay without motion', asyn
   await checkMap(page, 29, 45);
 });
 
+async function checkInstall(page) {
+  // The original demo also has an #install, on the link itself.
+  await expect(page).toHaveURL(new URL('../../index.html#install', atlas).href);
+  await expect(page.locator('section#install')).toBeInViewport();
+}
+
 test('the correction and links remain readable without scripts', async t => {
   const page = await open(t, { javaScriptEnabled: false });
   for (const text of ['Thursday 3 June', 'Friday 4 June', 'rollout call', 'Alice', 'Relay', 'inference']) {
@@ -283,7 +289,7 @@ test('the correction and links remain readable without scripts', async t => {
   }
   await expect(page.getByRole('button')).toHaveCount(0);
   await page.getByRole('link', { name: 'Install Exograph' }).click();
-  await expect(page.locator('#install')).toBeInViewport();
+  await checkInstall(page);
 });
 
 test('follow both routes to installation from the offline explorer', async t => {
@@ -291,7 +297,7 @@ test('follow both routes to installation from the offline explorer', async t => 
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Zoom out' })).toBeFocused();
   await page.getByRole('link', { name: 'Install Exograph' }).press('Enter');
-  await expect(page.locator('#install')).toBeInViewport();
+  await checkInstall(page);
   await page.goBack();
   const demo = page.getByRole('link', { name: 'Try the original demo' });
   await expect(demo).toHaveCSS('text-decoration-line', 'underline');
@@ -300,5 +306,5 @@ test('follow both routes to installation from the offline explorer', async t => 
   await page.locator('#next').click();
   await page.locator('#fresh').click();
   await page.locator('#install').click();
-  await expect(page.locator('#install')).toBeInViewport();
+  await checkInstall(page);
 });

@@ -5,7 +5,7 @@ or vault is needed. The explorer uses the [fictional Kestrel graph](../../demo/a
 Scout and Relay are simulated clients.
 
 **Which day did Alice choose, why, and what did her second assistant find?**
-This is the [offline handoff question](../../eval/memory.md) with Kestrel’s
+This adapts the [offline handoff question](../../eval/memory.md) with Kestrel’s
 own evidence. Start with the finished graph or choose **Replay**.
 
 1. Choose **Plan**, then **Correction**. Select **Friday** and follow
