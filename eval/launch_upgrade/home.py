@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "eval"), str(REPO / "packaging")]
@@ -67,6 +68,18 @@ CODEX = 'model = "tide-1"\n\n# Mine.\n[mcp_servers.tides]\ncommand = "tides"\n'
 def require(ok, *said):
     if not ok:
         raise AssertionError(" ".join(str(s) for s in said))
+
+
+def kill(process):
+    """Kills the process and waits until it is gone. macOS now and then loses a signal: of those sent
+    in a row on macOS Intel, 53 of 33,500 stops and 11 of 8,500 kills. The same signal works again."""
+    until = time.monotonic() + DEADLINE
+    while True:
+        process.kill()
+        try:
+            return process.wait(1)
+        except subprocess.TimeoutExpired:
+            require(time.monotonic() < until, "the program cannot be killed")
 
 
 def digest(path):
@@ -212,8 +225,7 @@ class Session(mcp.Server):
         self.proc.stdin.flush()
 
     def kill(self):
-        self.proc.kill()
-        self.proc.wait()
+        kill(self.proc)
 
     def end(self):
         if self.proc.poll() is None:
