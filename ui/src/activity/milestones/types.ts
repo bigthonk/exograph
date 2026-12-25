@@ -44,7 +44,7 @@ export interface Handoff {
   /** Both as the lines' own authors name them (`Author.actor`). */
   from: string;
   to: string;
-  /** When the receiver used it, RFC 3339: for a citation, when they wrote the line. */
+  /** When the receiver used it, RFC 3339 to the millisecond: for a citation, the write. */
   at: string;
   evidence: 'read' | 'citation' | 'action';
   source: LineRef;
@@ -56,15 +56,17 @@ export interface History {
   /** A vault, or a folder of it. */
   scope: Scope;
   /**
-   * The notes of the scope, each once. Notes outside it may be there too: a link's other
-   * end is dated from them, and they count for nothing else.
+   * The notes of the scope, each once. The notes outside it that a link, a handoff or a
+   * correction names belong here too: they count for nothing else, and while one of them is
+   * missing, what it bears on is reported as not read.
    */
   notes: Feed<NoteRecord>;
-  /** Edges of `links`, kind `relation`. */
+  /**
+   * The edges of `links`, kind `relation`, for the notes of the scope. They say exactly which
+   * line or source each pointer means, which its text does not: names can be shared.
+   */
   links?: Feed<Link>;
   handoffs?: Feed<Handoff>;
-  /** The vaults' source notes (`GET /api/graph`), so that a title and a path count once. */
-  sources?: ReadonlyArray<{ vault: string; path: string; title: string }>;
 }
 
 export interface Options {
@@ -96,7 +98,7 @@ export interface Milestone {
   explanation: string;
   /** How far the claim reaches. */
   bounds: string;
-  /** Whether all of the available history was read. */
+  /** Whether all of the available history that bears on it was read. */
   complete: boolean;
   evidence: Evidence[];
 }

@@ -76,10 +76,14 @@ const loc = (path: string, id?: string, vault = VAULT) => ({
 });
 
 /** `[path, line]` to `[path, line]`; a path alone is the whole note. */
-export function link(from: [string, string?], to: [string, string?], vault = VAULT): Link {
+export function link(
+  from: [string, string?],
+  to: [string, string?],
+  { name = 'mentions', vault = VAULT } = {},
+): Link {
   return {
     kind: 'relation',
-    name: 'mentions',
+    name,
     depth: 1,
     from: loc(...from),
     to: loc(to[0], to[1], vault),
@@ -148,9 +152,13 @@ export const HARBOR: History = {
     ]),
     note(TIDES, [line('t1', '2026-05-20', { by: 'scout' })]),
   ),
-  links: all(link([REFUNDS, 'r2'], [COURIER, 'c1'])),
+  links: all(
+    link([REFUNDS, 'r2'], [COURIER, 'c1']),
+    link([COURIER, 'c2'], [COURIER, 'c1'], { name: 'contradicts' }),
+    link([COURIER, 'c1'], ['sources/swift.md'], { name: 'src' }),
+    link([COURIER, 'c3'], ['sources/swift.md'], { name: 'src' }),
+  ),
   handoffs: all(handoff([TIDES, 't1'], [REFUNDS, 'r2'], '2026-06-01T15:30:00Z')),
-  sources: [{ vault: VAULT, path: 'sources/swift.md', title: 'Call with Swift' }],
 };
 
 export const TOPICS: Topic[] = [

@@ -17,17 +17,22 @@ import {
   indexOf,
   isBackfill,
   isDated,
+  isNote,
+  isUnread,
   noteKey,
   utcDay,
   type Dated,
+  type Dispute,
   type Index,
   type Line,
 } from './records';
 import {
   refKey,
+  refOf,
   type Evidence,
   type Handoff,
   type History,
+  type Kind,
   type Milestone,
   type Options,
   type Report,
@@ -55,12 +60,22 @@ function fullYears(from: string, to: string): number {
   return addYears(from, years) <= to ? years : years - 1;
 }
 
-/** What the claim does not cover, in words. */
-function boundsText(complete: boolean, since: string | undefined, what: string): string {
-  const reach = since === undefined ? '' : ` ${what} reach back to ${since} and no further.`;
-  return complete
-    ? `This covers the notes you can read here now. Lines edited or removed since are not counted, so earlier ones may have existed.${reach}`
-    : `Not everything here was read, so something earlier may be missing.${reach}`;
+/** What the claim does not cover, in words. `since` is where each record begins. */
+function boundsText(
+  complete: boolean,
+  since: ReadonlyArray<[string, string | undefined]>,
+  undated = false,
+): string {
+  const said = [
+    complete
+      ? 'This covers the notes you can read here now. Lines edited or removed since are not counted, so earlier ones may have existed.'
+      : 'Not everything here was read, so something earlier may be missing.',
+  ];
+  if (undated) said.push('Others have no recorded day, and one of them may have come first.');
+  for (const [what, day] of since) {
+    if (day !== undefined) said.push(`${what} reach back to ${day} and no further.`);
+  }
+  return said.join(' ');
 }
 
 interface First {
@@ -70,24 +85,36 @@ interface First {
   evidence: Evidence[];
 }
 
+/**
+ * What a record comes to: a dated candidate; one that happened on a day nothing gives; one
+ * that rests on a note the viewer reads and was not given; or nothing to count.
+ */
+type Candidate = First | 'undated' | 'unread' | undefined;
+
 function firstOf(
   kind: 'handoff' | 'connection' | 'conflict',
   name: string,
-  candidates: First[],
-  complete: boolean,
-  bounds: string,
+  candidates: Candidate[],
+  wholly: boolean,
+  since: ReadonlyArray<[string, string | undefined]>,
 ): Milestone[] {
-  const first = candidates.sort(byDay).at(0);
+  const [first] = candidates.filter((c) => typeof c === 'object').sort(byDay);
   if (!first) return [];
+  const complete = wholly && !candidates.includes('unread');
+  const undated = candidates.includes('undated');
   return [
     {
       id: kind,
       kind,
       level: 0,
       day: first.day,
-      title: complete ? `First ${name} on record` : `Earliest ${name} found so far`,
+      title: !complete
+        ? `Earliest ${name} found so far`
+        : undated
+          ? `First ${name} with a recorded day`
+          : `First ${name} on record`,
       explanation: first.explanation,
-      bounds,
+      bounds: boundsText(complete, since, undated),
       complete,
       evidence: first.evidence,
     },
@@ -101,46 +128,49 @@ function firstOf(
  * another actor, and both lines are here to be opened and say who wrote them. A read alone
  * shows that something was served, not that it was used.
  */
-function handoffFirst(index: Index, history: History, handoff: Handoff, now: Date): First[] {
+function handoffFirst(index: Index, history: History, handoff: Handoff, now: Date): Candidate {
   const at = Date.parse(handoff.at);
-  if (handoff.evidence === 'read' || Number.isNaN(at) || at > now.getTime()) return [];
+  if (handoff.evidence === 'read' || Number.isNaN(at) || at > now.getTime()) return undefined;
+  const ends = [handoff.source, handoff.destination];
+  if (!inScope(history.scope, handoff.destination.vault, handoff.destination.note)) {
+    return undefined;
+  }
+  if (!ends.every((end) => index.readable.includes(end.vault))) return undefined;
+  if (ends.some((end) => isUnread(index, end))) return 'unread';
   const source = index.lines.get(refKey(handoff.source));
   const destination = index.lines.get(refKey(handoff.destination));
-  if (!source || !destination || source.key === destination.key) return [];
-  if (!inScope(history.scope, destination.ref.vault, destination.ref.note)) return [];
+  if (!source || !destination || source.key === destination.key) return undefined;
   // What the detector says must be what the lines say of themselves.
   const { from, to } = handoff;
-  if (from === to || source.record.author.actor !== from) return [];
-  if (destination.record.author.actor !== to) return [];
-  if (!isNamed(source.record.author) || !isNamed(destination.record.author)) return [];
+  if (from === to || source.record.author.actor !== from) return undefined;
+  if (destination.record.author.actor !== to) return undefined;
+  if (!isNamed(source.record.author) || !isNamed(destination.record.author)) return undefined;
   const day = utcDay(new Date(at));
   // Neither line may be younger than the use, and a citation is made by writing the line.
   // A stamp is a day in the server's zone, which can be one off the UTC day.
   const [least, most] = [addDays(day, -1), addDays(day, 1)];
-  if (source.day === undefined || source.day > most) return [];
-  if (destination.day === undefined || destination.day > most) return [];
-  if (handoff.evidence === 'citation' && destination.day < least) return [];
+  if (source.day === undefined || destination.day === undefined) return 'undated';
+  if (source.day > most || destination.day > most) return undefined;
+  if (handoff.evidence === 'citation') {
+    if (destination.day < least || destination.day < source.day) return undefined;
+  }
   const how =
     handoff.evidence === 'citation' ? 'cited it in a line of their own' : 'acted on it by name';
-  return [
-    {
-      day,
-      // By the instant first: several can fall on one day.
-      key: JSON.stringify([
-        new Date(at).toISOString(),
-        source.key,
-        destination.key,
-        handoff.evidence,
-      ]),
-      explanation: `${identityName(from)} wrote a line, and ${identityName(to)} ${how}.`,
-      evidence: [evidence(source, 'Written first'), evidence(destination, 'Built on it')],
-    },
-  ];
+  return {
+    day,
+    // By the instant first: several can fall on one day.
+    key: JSON.stringify([
+      new Date(at).toISOString(),
+      source.key,
+      destination.key,
+      handoff.evidence,
+    ]),
+    explanation: `${identityName(from)} wrote a line, and ${identityName(to)} ${how}.`,
+    evidence: [evidence(source, 'Written first'), evidence(destination, 'Built on it')],
+  };
 }
 
 // ---- first connection across distant periods ----
-
-const isNote = (end: Link['to']): end is NoteLoc => 'note' in end;
 
 /**
  * The line a link's far end stands for. A link to a whole note stands for the last line
@@ -153,37 +183,59 @@ function farEnd(index: Index, to: NoteLoc, before: string): Line | undefined {
   return index.dated.get(noteKey(to))?.findLast((line) => line.day <= before);
 }
 
-function connectionFirst(index: Index, history: History, link: Link): First[] {
+function connectionFirst(index: Index, history: History, link: Link): Candidate {
   const { from, to } = link;
-  if (link.kind !== 'relation' || !isNote(from) || !isNote(to)) return [];
-  if (from.line_id === undefined || (from.vault === to.vault && from.note === to.note)) return [];
-  if (!inScope(history.scope, from.vault, from.note)) return [];
-  const near = index.lines.get(refKey({ vault: from.vault, note: from.note, line: from.line_id }));
-  if (near?.day === undefined) return [];
+  if (link.kind !== 'relation' || !isNote(from) || !isNote(to)) return undefined;
+  // A source is what a line rests on, not a line of this memory.
+  if (noteKey(from) === noteKey(to) || to.note.startsWith('sources/')) return undefined;
+  if (!inScope(history.scope, from.vault, from.note)) return undefined;
+  if (![from, to].every((end) => index.readable.includes(end.vault))) return undefined;
+  if (isUnread(index, from) || isUnread(index, to)) return 'unread';
+  const ref = refOf(from);
+  const near = ref && index.lines.get(refKey(ref));
+  if (near?.day === undefined) return 'undated';
+  // An archive that comes with its own links connects nothing by arriving.
+  if (isBackfill(near)) return undefined;
   const far = farEnd(index, to, near.day);
-  if (far?.day === undefined || far.day > addDays(near.day, -DISTANT_DAYS)) return [];
-  return [
-    {
-      day: near.day,
-      key: JSON.stringify([near.key, far.key]),
-      explanation: `A line written down on ${near.day} links to one in another note, written down on ${far.day}. Both days come from the server’s own record of the writes.`,
-      evidence: [evidence(near, 'The later line'), evidence(far, 'The earlier line')],
-    },
-  ];
+  if (far?.day === undefined) return 'undated';
+  if (far.day > addDays(near.day, -DISTANT_DAYS)) return undefined;
+  const target =
+    to.line_id === undefined
+      ? `links to another note, whose last line before then was written down on ${far.day}`
+      : `links to a line in another note, written down on ${far.day}`;
+  return {
+    day: near.day,
+    key: JSON.stringify([near.key, far.key]),
+    explanation: `A line written down on ${near.day} ${target}. Both days come from the server’s own record of the writes.`,
+    evidence: [
+      evidence(near, 'The later line'),
+      evidence(
+        far,
+        to.line_id === undefined ? 'The last line before it in that note' : 'The earlier line',
+      ),
+    ],
+  };
 }
 
-/** Whether a link between notes the viewer reads has an end no record dates. */
-function isUndated(index: Index, history: History, { kind, from, to }: Link): boolean {
-  if (kind !== 'relation' || !isNote(from) || !isNote(to)) return false;
-  if (!inScope(history.scope, from.vault, from.note)) return false;
-  const read = [from, to].every((end) => index.notes.has(noteKey(end)));
-  const ends = [from, to].map((end) =>
-    end.line_id === undefined
-      ? end === to && index.dated.has(noteKey(end))
-      : index.lines.get(refKey({ vault: end.vault, note: end.note, line: end.line_id }))?.day !==
-        undefined,
-  );
-  return read && ends.includes(false);
+function conflictFirsts(history: History, dispute: Dispute): Candidate[] {
+  const here = (line: Line) => inScope(history.scope, line.ref.vault, line.ref.note);
+  const found: Candidate[] = dispute.unread && here(dispute.objection) ? ['unread'] : [];
+  if (dispute.state !== 'settled' || !here(dispute.by)) return found;
+  const { claim, objection, by, day } = dispute;
+  if (day === null) return [...found, 'undated'];
+  return [
+    ...found,
+    {
+      day,
+      key: JSON.stringify([by.key, objection.key, claim.key]),
+      explanation: 'One line was objected to by another, and a stated line then replaced both.',
+      evidence: [
+        evidence(claim, 'The line in question'),
+        evidence(objection, 'The objection'),
+        evidence(by, 'What settled it'),
+      ],
+    },
+  ];
 }
 
 // ---- years and sizes ----
@@ -232,7 +284,7 @@ function size(
       level,
       day: reached.day,
       title: `${plural(level, 'note')} kept`,
-      explanation: `Counting the notes still here by the day each got its first new line, number ${String(level)} came on ${reached.day}. A line about something a month or more older than its writing is material brought in, not a new line. Lines with no server record are not counted.`,
+      explanation: `Counting the notes still here by the day each got its first new line, number ${String(level)} came on ${reached.day}. A line about something 30 days or more before it was written down is material brought in, not a new line. Lines with no server record are not counted.`,
       bounds,
       complete: index.complete,
       evidence: [evidence(reached, `First new line of note ${String(level)}`)],
@@ -242,13 +294,21 @@ function size(
 
 // ---- the report ----
 
+const UNDATED = {
+  handoff:
+    'Some handoffs rest on a line with no server record of when it was written down, so they are not placed in time.',
+  connection:
+    'Some links between notes have a line at one end with no server record of when it was written down, so they are not placed in time.',
+  conflict: 'Some conflicts were settled by a line with no server record of when it was written.',
+};
+
 export function milestonesOf(history: History, options: Options): Report {
   const index = indexOf(history, options);
   const { notes, links, handoffs, scope } = history;
   const all = [...index.lines.values()].filter((l) => inScope(scope, l.ref.vault, l.ref.note));
   const own = all.filter(isDated).sort(byDay);
   const limits: string[] = [];
-  const bounds = boundsText(index.complete, notes.since, 'The notes read');
+  const notesFrom: [string, string | undefined] = ['The notes read', notes.since];
 
   const undated = all.length - own.length;
   if (undated > 0) {
@@ -259,80 +319,47 @@ export function milestonesOf(history: History, options: Options): Report {
   if (!index.complete) limits.push('Not all of the notes here were read.');
 
   const milestones: Milestone[] = [];
+  const unread = new Set<Kind>();
+  const add = (
+    kind: 'handoff' | 'connection' | 'conflict',
+    name: string,
+    candidates: Candidate[],
+    feed: { complete: boolean; since?: string },
+    what: string,
+  ) => {
+    if (candidates.includes('unread')) unread.add(kind);
+    if (candidates.includes('undated')) limits.push(UNDATED[kind]);
+    milestones.push(
+      ...firstOf(kind, name, candidates, index.complete && feed.complete, [
+        notesFrom,
+        [what, feed.since],
+      ]),
+    );
+  };
 
   if (handoffs === undefined) {
     limits.push('Handoffs between agents were not looked at.');
   } else {
-    const complete = index.complete && handoffs.complete;
     if (!handoffs.complete) limits.push('Not all of the handoff records were read.');
-    milestones.push(
-      ...firstOf(
-        'handoff',
-        'verified handoff',
-        handoffs.records.flatMap((h) => handoffFirst(index, history, h, options.now)),
-        complete,
-        boundsText(complete, handoffs.since, 'The handoff records'),
-      ),
-    );
+    const found = handoffs.records.map((h) => handoffFirst(index, history, h, options.now));
+    add('handoff', 'verified handoff', found, handoffs, 'The handoff records');
   }
 
   if (links === undefined) {
-    limits.push('Links between notes were not looked at.');
-  } else {
-    const complete = index.complete && links.complete;
-    if (!links.complete) limits.push('Not all of the links between notes were read.');
-    if (links.records.some((link) => isUndated(index, history, link))) {
-      limits.push(
-        'Some links between notes have a line at one end with no server record of when it was written down, so they cannot be placed in time.',
-      );
-    }
-    milestones.push(
-      ...firstOf(
-        'connection',
-        'connection across distant periods',
-        links.records.flatMap((link) => connectionFirst(index, history, link)),
-        complete,
-        boundsText(complete, links.since, 'The links read'),
-      ),
-    );
-  }
-
-  const settled = disputes(index).flatMap(({ claim, objection, settled: end }) =>
-    end && inScope(scope, end.by.ref.vault, end.by.ref.note) ? [{ claim, objection, ...end }] : [],
-  );
-  const unknown = settled.filter(({ day }) => day === null).length;
-  if (unknown > 0) {
     limits.push(
-      `${plural(unknown, 'settled conflict has', 'settled conflicts have')} no server record of when it was settled.`,
+      'Links between notes were not looked at, and connections and resolved conflicts are found through them.',
     );
+  } else {
+    if (!links.complete) limits.push('Not all of the links between notes were read.');
+    const connections = links.records.map((link) => connectionFirst(index, history, link));
+    add('connection', 'connection across distant periods', connections, links, 'The links read');
+    const conflicts = disputes(index).flatMap((dispute) => conflictFirsts(history, dispute));
+    add('conflict', 'resolved conflict', conflicts, links, 'The links read');
   }
-  milestones.push(
-    ...firstOf(
-      'conflict',
-      'resolved conflict',
-      settled.flatMap(({ claim, objection, by, day }) =>
-        day === null
-          ? []
-          : [
-              {
-                day,
-                key: JSON.stringify([by.key, objection.key, claim.key]),
-                explanation:
-                  'One line was objected to by another, and a stated line then replaced both.',
-                evidence: [
-                  evidence(claim, 'The line in question'),
-                  evidence(objection, 'The objection'),
-                  evidence(by, 'What settled it'),
-                ],
-              },
-            ],
-      ),
-      index.complete,
-      unknown > 0 ? `${bounds} Some conflicts here were settled on a day no record gives.` : bounds,
-    ),
-    ...years(index, own, bounds),
-    ...size(index, own, options.sizes ?? [], bounds),
-  );
+  if (unread.size > 0) limits.push('Some notes that these records name were not read.');
+
+  const bounds = boundsText(index.complete, [notesFrom]);
+  milestones.push(...years(index, own, bounds), ...size(index, own, options.sizes ?? [], bounds));
 
   return {
     milestones: milestones.sort((a, b) => byDay({ ...a, key: a.id }, { ...b, key: b.id })),

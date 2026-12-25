@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { folderTopics, topicDepth } from './depth';
 import {
   all,
+  link,
   HARBOR,
   line,
   note,
@@ -50,18 +51,22 @@ describe('the example topics', () => {
 
 describe('breadth', () => {
   it('counts a source once, however often and by whatever name it is cited', () => {
-    const sources = [{ vault: VAULT, path: 'sources/call.md', title: 'The call' }];
-    const names = ['The call', 'sources/call.md', 'sources/call', 'call'];
+    const names = ['The call', 'sources/call.md', 'call'];
     const lines = names.map((name, i) =>
       line(`l${String(i)}`, '2026-01-01', { sources: [cite(name)] }),
     );
-    const known = depthOf([note('n.md', lines)], { sources })?.breadth;
+    const edges = lines.map(({ loc }) =>
+      link(['n.md', loc.line_id ?? ''], ['sources/call.md'], { name: 'src' }),
+    );
+    const known = depthOf([note('n.md', lines)], { links: all(...edges) })?.breadth;
     expect(known).toMatchObject({ value: 1 });
     expect(known?.explanation).toContain('A source counts once');
-    // Without the list of sources nobody can tell, and that is said.
-    expect(depthOf([note('n.md', lines)])?.breadth.explanation).toContain(
-      'one cited by two names counts twice',
-    );
+    // Without all of the links nobody can tell, and that is said.
+    for (const extra of [{}, { links: { records: edges.slice(1), complete: false } }]) {
+      const part = depthOf([note('n.md', lines)], extra)?.breadth;
+      expect(part).toMatchObject({ value: 3 });
+      expect(part?.explanation).toContain('one cited by two names counts twice');
+    }
   });
 
   it('counts a code file once, and none that is gone or not here', () => {
@@ -123,11 +128,14 @@ describe('open questions', () => {
       ...extra,
     });
 
+  const against = (...ids: string[]) =>
+    all(...ids.map((id) => link(['n.md', 'x'], ['n.md', id], { name: 'contradicts' })));
+  const end = line('s', '2026-03-05', { category: 'supersedes' });
+  const both = replacedBy('n.md', 's');
+
   it('counts an objection until one stated line replaced both sides', () => {
     const count = (...lines: ReturnType<typeof line>[]) =>
-      depthOf([note('n.md', lines)])?.questions.value;
-    const end = line('s', '2026-03-05', { category: 'supersedes' });
-    const both = replacedBy('n.md', 's');
+      depthOf([note('n.md', lines)], { links: against('c') })?.questions.value;
     expect(count(line('c', '2026-01-05'), objection())).toBe(1);
     expect(count(line('c', '2026-01-05'), objection(both), end)).toBe(1);
     expect(count(line('c', '2026-01-05', both), objection(both), end)).toBe(0);
@@ -136,7 +144,51 @@ describe('open questions', () => {
       pointers: [pointer('contradicts', 'n', 'c'), pointer('contradicts', 'n', 'd')],
       ...both,
     });
-    expect(count(line('c', '2026-01-05', both), line('d', '2026-01-05'), two, end)).toBe(1);
+    const lines = [line('c', '2026-01-05', both), line('d', '2026-01-05'), two, end];
+    const twice = depthOf([note('n.md', lines)], { links: against('c', 'd') });
+    expect(twice?.questions).toMatchObject({ value: 1, summary: '1 open question' });
+  });
+
+  it('does not take a replaced objection for settled when a side was not read', () => {
+    const of = (lines: ReturnType<typeof line>[], extra: Partial<History> = {}) =>
+      depthOf([note('n.md', lines)], extra)?.questions;
+    const unchecked = {
+      value: null,
+      summary: 'None found, 1 not checked',
+      evidence: [{ line: 'x' }],
+    };
+    // The line objected to is missing; the links are; what replaced both is.
+    expect(of([objection(both), end], { links: against('c') })).toMatchObject(unchecked);
+    expect(of([line('c', '2026-01-05', both), objection(both), end])).toMatchObject(unchecked);
+    expect(
+      of([line('c', '2026-01-05', both), objection(both)], { links: against('c') }),
+    ).toMatchObject(unchecked);
+    // What replaced both would be missing from both: here one side was read to its end.
+    const half = {
+      superseded_by: [...both.superseded_by, ...replacedBy('n.md', 'z').superseded_by],
+    };
+    for (const [ofClaim, ofObjection] of [
+      [{}, half],
+      [half, replacedBy('n.md', 'g')],
+    ]) {
+      const guess = line('g', '2026-03-05', { provenance: 'inferred' });
+      const other = line('s', '2026-03-05', { provenance: 'inferred' });
+      const lines = [line('c', '2026-01-05', ofClaim), objection(ofObjection), guess, other];
+      expect(of(lines, { links: against('c') })?.summary).toBe('1 open question');
+    }
+    // Open on one line and not checked on another: open, once.
+    const two = objection({ ...both, pointers: [] });
+    const partly = { links: against('c', 'gone') };
+    expect(of([line('c', '2026-01-05'), two, end], partly)?.summary).toBe('1 open question');
+    // Beside an open one it is told apart from it.
+    const asked = line('q', '2026-01-05', { category: 'question' });
+    expect(of([objection(both), end, asked], { links: against('c') })).toMatchObject({
+      value: 1,
+      summary: '1 open question, 1 not checked',
+    });
+    // One that objected to no line that is there is over once it is replaced.
+    const lost = objection({ ...both, pointers: [] });
+    expect(of([lost, end])).toMatchObject({ value: 0, summary: 'None on record' });
   });
 
   it('says none on record only when everything was read', () => {
@@ -164,6 +216,21 @@ describe('topics', () => {
       ['org', 'a', ['a/z.md']],
       [VAULT, 'a', ['a/x.md', 'a/b/y.md']],
     ]);
+  });
+
+  it('count no objection of another topic, and no source out of reach', () => {
+    const open = line('x', '2026-02-05', { category: 'contradiction' });
+    const cited = line('b', '2026-02-05', { sources: [cite('The call')] });
+    const notes = all(note('a.md', [open]), note('b.md', [cited]));
+    const links = all(
+      link(['b.md', 'b'], ['sources/call.md'], { name: 'src', vault: 'person/bob' }),
+    );
+    const topic = { id: 'b', label: 'b', vault: VAULT, notes: ['b.md'] };
+    const history = { scope: { vault: VAULT, folder: null }, notes, links };
+    expect(topicDepth([topic], history, OPTIONS)[0]).toMatchObject({
+      breadth: { value: 0 },
+      questions: { value: 0 },
+    });
   });
 
   it('keep to the scope, whatever other notes were given', () => {

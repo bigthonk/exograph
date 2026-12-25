@@ -2,9 +2,18 @@
 // how long it was written down, and what is still open. They are never added into a score,
 // and none of them is a count of notes: ten notes that cite one source rest on one source.
 
-import { describeAnchor, isSuperseded } from '../../provenance';
+import { describeAnchor } from '../../provenance';
 import { inScope } from '../../briefing/scope';
-import { byDay, byPath, disputes, holds, indexOf, isDated, named, type Line } from './records';
+import {
+  byDay,
+  disputes,
+  holds,
+  indexOf,
+  isDated,
+  type Dispute,
+  type Index,
+  type Line,
+} from './records';
 import type { History, Measure, NoteRecord, Options, Topic, TopicDepth } from './types';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${String(n)} ${n === 1 ? one : many}`;
@@ -24,31 +33,24 @@ export function folderTopics(notes: readonly NoteRecord[]): Topic[] {
   return [...topics.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
-function breadth(lines: Line[], history: History, part: string): Measure {
+function breadth(lines: Line[], index: Index, exact: boolean, part: string): Measure {
   const sources = new Set<string>();
   const code = new Set<string>();
   const backed: Line[] = [];
-  const listed = [...(history.sources ?? [])].sort(byPath);
   for (const line of lines) {
-    const cited = line.record.sources.filter((source) => source.resolved);
+    const written = line.record.sources.filter((source) => source.resolved);
+    // The link names the source by its path; the line, by any of its names.
+    const cited = exact ? (index.cites.get(line.key) ?? []) : written.map((s) => s.target);
     // An anchor into code that is gone, or not here to compare, supports nothing today.
     const anchors = line.record.anchors.filter((a) => a.drift === 'none' || a.drift === 'changed');
-    for (const { target } of cited) {
-      // A source can be cited by title in one line and by path in the next.
-      const [known] = named(
-        listed.filter((source) => source.vault === line.ref.vault),
-        target,
-      );
-      sources.add(known?.path ?? target);
-    }
+    for (const source of cited) sources.add(source);
     for (const { anchor } of anchors) code.add(describeAnchor(anchor)?.place ?? anchor);
     if (cited.length + anchors.length > 0) backed.push(line);
   }
   const value = sources.size + code.size;
-  const names =
-    history.sources === undefined
-      ? 'The list of sources was not looked at, so one cited by two names counts twice.'
-      : 'A source counts once, however often and by whatever name it is cited.';
+  const names = exact
+    ? 'A source counts once, however often and by whatever name it is cited.'
+    : 'The links to the sources were not all read, so one cited by two names counts twice.';
   return {
     value,
     summary: `${plural(sources.size, 'source')} and ${plural(code.size, 'code file')}${part}`,
@@ -82,15 +84,32 @@ function continuity(lines: Line[], part: string): Measure {
   };
 }
 
-function questions(lines: Line[], open: Line[], part: string): Measure {
+/**
+ * An objection is open, closed, or replaced in a way that cannot be checked: the line it
+ * objects to, or what replaced one of the two, was not read.
+ */
+function questions(lines: Line[], found: readonly Dispute[], part: string): Measure {
   const asked = lines.filter((line) => line.record.category === 'question');
-  const count = asked.length + open.length;
+  const inState = (state: Dispute['state']) =>
+    new Set(found.filter((d) => d.state === state).map((d) => d.objection));
+  const open = inState('open');
+  const unchecked = [...inState('unknown')].filter((line) => !open.has(line));
+  const count = asked.length + open.size;
+  const known =
+    count > 0
+      ? `${plural(count, 'open question')}${part}`
+      : unchecked.length > 0
+        ? `None found${part}`
+        : `None${part || ' on record'}`;
+  const doubt =
+    unchecked.length === 0
+      ? ''
+      : ` ${plural(unchecked.length, 'more objection was', 'more objections were')} replaced, but the lines that would show whether that settled the matter were not read.`;
   return {
-    value: count,
-    summary:
-      count === 0 ? `None${part || ' on record'}` : `${plural(count, 'open question')}${part}`,
-    explanation: `${plural(asked.length, 'question')} that nothing has replaced, and ${plural(open.length, 'objection')} not settled by a stated line that replaced both sides. Only what somebody wrote down as a question or an objection is counted.`,
-    evidence: [...asked, ...open].map((line) => line.ref),
+    value: count === 0 && unchecked.length > 0 ? null : count,
+    summary: unchecked.length > 0 ? `${known}, ${String(unchecked.length)} not checked` : known,
+    explanation: `${plural(asked.length, 'question')} that nothing has replaced, and ${plural(open.size, 'objection')} not settled by a stated line that replaced both sides.${doubt} Only what somebody wrote down as a question or an objection is counted.`,
+    evidence: [...asked, ...open, ...unchecked].map((line) => line.ref),
   };
 }
 
@@ -101,8 +120,7 @@ export function topicDepth(
 ): TopicDepth[] {
   const index = indexOf(history, options);
   const found = disputes(index);
-  const paired = new Set(found.map(({ objection }) => objection.key));
-  const unsettled = new Set(found.flatMap((d) => (d.settled ? [] : [d.objection.key])));
+  const exact = history.links?.complete === true;
   // Not "at least": what was not read may settle a question as well as add one.
   const part = index.complete ? '' : ' in what was read';
   return topics.flatMap((topic) => {
@@ -114,19 +132,18 @@ export function topicDepth(
     // Nothing of it is here to read: said by leaving it out, not by a row of zeros.
     if (lines.length === 0) return [];
     const standing = lines.filter((line) => holds(index, line));
-    // An objection whose line was found is open until settled, also when it was reworded.
-    const open = lines.filter(
-      (line) =>
-        line.record.category === 'contradiction' &&
-        (paired.has(line.key) ? unsettled.has(line.key) : !isSuperseded(line.record)),
-    );
+    const own = new Set(lines.map((line) => line.key));
     return [
       {
         id: topic.id,
         label: topic.label,
-        breadth: breadth(standing, history, part),
+        breadth: breadth(standing, index, exact, part),
         continuity: continuity(lines, part),
-        questions: questions(standing, open, part),
+        questions: questions(
+          standing,
+          found.filter((d) => own.has(d.objection.key)),
+          part,
+        ),
       },
     ];
   });

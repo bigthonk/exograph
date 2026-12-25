@@ -19,14 +19,15 @@ export interface MilestonesProps {
   /** What was read. Keep the object while nothing changed: the report is made from it. */
   history: History;
   topics?: readonly Topic[];
-  /** The time of the visit; the time of the first render when absent. */
-  now?: Date;
+  /** When the history was read. Later than anything in it: what lies ahead is left out. */
+  now: Date;
 }
 
 /** What this visit to one scope shows. */
 interface Visit {
   key: string;
-  card: string | null;
+  /** The card's milestone and the lines behind it when it was opened. */
+  card: { id: string; evidence: string } | null;
   /** The visit had its one card that nobody asked for. */
   greeted: boolean;
   /** How many times the viewer asked for a card; 0 while they have not. */
@@ -41,6 +42,8 @@ const visitTo = (key: string): Visit => ({
   asked: 0,
   notice: '',
 });
+
+const cardOf = ({ id, evidence }: Milestone) => ({ id, evidence: JSON.stringify(evidence) });
 
 const NO_TOPICS: readonly Topic[] = [];
 
@@ -60,8 +63,6 @@ function dueOf(milestones: readonly Milestone[], fresh: (m: Milestone) => boolea
 }
 
 export function Milestones({ session, history, topics = NO_TOPICS, now }: MilestonesProps) {
-  const [opened] = useState(() => new Date());
-  const at = now ?? opened;
   const viewer = viewerKey(session);
   const { scope } = history;
   const memory = useMilestoneMemory(viewer);
@@ -70,12 +71,12 @@ export function Milestones({ session, history, topics = NO_TOPICS, now }: Milest
   const readable = session.vaults.read;
 
   const report = useMemo(
-    () => milestonesOf(history, { readable, now: at, sizes: memory.sizes ? SIZES : [] }),
-    [history, readable, at, memory.sizes],
+    () => milestonesOf(history, { readable, now, sizes: memory.sizes ? SIZES : [] }),
+    [history, readable, now, memory.sizes],
   );
   const depth = useMemo(
-    () => topicDepth(topics, history, { readable, now: at }),
-    [topics, history, readable, at],
+    () => topicDepth(topics, history, { readable, now }),
+    [topics, history, readable, now],
   );
 
   const key = JSON.stringify([viewer, scopeKey(scope)]);
@@ -83,19 +84,21 @@ export function Milestones({ session, history, topics = NO_TOPICS, now }: Milest
   let visit = stored.key === key ? stored : visitTo(key);
   if (visible && !memory.off && !visit.greeted && visit.card === null) {
     const due = dueOf(report.milestones, (m) => isNew(memory, scope, m));
-    if (due) visit = { ...visit, card: due.id, greeted: true };
+    if (due) visit = { ...visit, card: cardOf(due), greeted: true };
   }
-  // Looked up each time. A card leaves for good when its evidence is out of reach, and one
-  // nobody asked for also when the history is no longer whole.
+  // Looked up each time. A card leaves for good when the lines behind it are out of reach or
+  // are others now, and one nobody asked for also when the history is no longer whole.
+  const held = visit.card;
   const card = report.milestones.find(
-    (m) => m.id === visit.card && (m.complete || visit.asked > 0),
+    (m) =>
+      m.id === held?.id && cardOf(m).evidence === held.evidence && (m.complete || visit.asked > 0),
   );
   if (visit.card !== null && !card) visit = { ...visit, card: null };
   if (visit !== stored) setVisit(visit);
 
   useEffect(() => {
-    if (card?.complete) updateMemory(viewer, (m) => withShown(m, scope, card));
-  }, [card, viewer, scope]);
+    if (visible && card?.complete) updateMemory(viewer, (m) => withShown(m, scope, card));
+  }, [visible, card, viewer, scope]);
 
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -117,7 +120,7 @@ export function Milestones({ session, history, topics = NO_TOPICS, now }: Milest
     opener.current = button;
     setVisit({
       ...visit,
-      card: milestone.id,
+      card: cardOf(milestone),
       greeted: true,
       asked: visit.asked + 1,
       notice: '',

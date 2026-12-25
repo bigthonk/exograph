@@ -19,7 +19,7 @@ nothing and writes no note.
 ```tsx
 import { folderTopics, Milestones, type History } from './milestones';
 
-function ProjectMilestones({ loaded }: { loaded: Loaded }) {
+function ProjectMilestones({ loaded, links, readAt }: Props) {
   const session = useReadySession();
   // Keep the object while nothing changed: the report is made from it.
   const history = useMemo<History>(
@@ -27,16 +27,23 @@ function ProjectMilestones({ loaded }: { loaded: Loaded }) {
       scope: loaded.scope,
       // `Loaded` of src/briefing/load.ts. Complete only when it left no gap.
       notes: { records: loaded.notes, complete: loaded.gaps.length === 0 },
+      // The `relation` edges of `links` for each of those notes, paged to the end.
+      links: { records: links, complete: true },
     }),
-    [loaded],
+    [loaded, links],
   );
   const topics = useMemo(() => folderTopics(loaded.notes), [loaded]);
-  return <Milestones session={session} history={history} topics={topics} />;
+  return <Milestones session={session} history={history} topics={topics} now={readAt} />;
 }
 ```
 
-`links` (edges of the `links` tool, kind `relation`), `handoffs` (from the detector of #677) and
-`sources` (from `GET /api/graph`) are optional. What is left out is reported as not looked at.
+- `now` is when the history was read. Anything later is left out.
+- `links` says exactly which line or source a pointer means. Without it there are no connections and
+  no resolved conflicts, and the view says so.
+- `handoffs` comes from the detector of #677. Left out, it is reported as not looked at.
+- For a folder, also give the notes outside it that its links, handoffs and corrections name. While one
+  is missing, the milestones it could change stay provisional.
+
 `Example.tsx` renders the view on invented records. `milestonesOf` and `topicDepth` give the same
 facts as plain data, without React.
 
@@ -50,17 +57,19 @@ facts as plain data, without React.
 | `years:<n>`  | The oldest line still here is `n` whole years old. Quiet years take nothing away.                                                                              | The anniversary                                     |
 | `size:<n>`   | `n` notes hold a line that was new when written. Only for a viewer who ticked the box.                                                                         | When note `n` got its first such line               |
 
-**On record, never first ever.** Each milestone says how far it reaches. When a feed was not read
-to its end, a first is titled "Earliest ... found so far" and is not shown as a card. `since` says
-where a record itself begins, such as an event log started in spring.
+**On record, never first ever.** Each milestone says how far it reaches. When something that bears on
+it was not read, a first is titled "Earliest ... found so far" and gets no card. When another
+candidate has no day the server recorded, it is the "First ... with a recorded day". `since` says where
+a record itself begins, such as an event log started in spring.
 
 **Imports are not history.** Only a line with a `write_id` has a day, the day of its stamp: the
 server wrote that stamp and logged the write. An observation date or an effective date never makes a
 line older, so an archive of 2019 imported today counts from today. A stamp typed by hand, or copied
-in with a file, dates nothing, and the view says how many lines that leaves out. Those two dates are
-used in two places only. A line about something 30 days or more before it was written down is taken
-for material brought in, and does not count towards a size. A replacement settles a conflict on the
-day it takes effect, if that is after it was written, and never if it was itself replaced before then.
+in with a file, dates nothing, and the view says how many lines that leaves out. The milestones use
+those two dates for two things only. A line about something 30 days or more before it was written down
+is taken for material brought in: it makes no connection and does not count towards a size. A
+replacement settles a conflict on the day it takes effect, if that is after it was written, and never
+if it was itself replaced before then.
 
 ## What a topic shows
 
@@ -69,7 +78,8 @@ Three measures side by side, each with its explanation and its lines, and no tot
 - **What it rests on.** Different sources and code files cited by the lines that still hold.
 - **Over how long.** Months in which the server recorded a line that is still here. Not known,
   rather than zero, when no record says.
-- **Still open.** Questions nothing has replaced, and objections not settled.
+- **Still open.** Questions nothing has replaced, and objections not settled. An objection that was
+  replaced while the line it objects to was not read is listed as not checked.
 
 ## Once for each viewer and scope
 
@@ -79,10 +89,13 @@ showing milestones** ends the cards for that viewer in every scope.
 
 The browser remembers this under `exograph.milestones`: the viewer's identity, the vault and the
 folder's path, the kinds shown with their level, and the two choices. It keeps no note's path, line,
-date or text. A milestone is remembered by kind and level, so a backfill or a lost source that moves its
-date does not show it again. Two pages open side by side can each show the same card, if both chose it
-at once. A card nobody asked for leaves the page when the history is no longer whole or its evidence is
-out of reach, so give the view a new `history` only once it has been read to its end.
+date or text. A milestone is remembered by kind and level, so a backfill or a lost source that moves
+its date does not show it again. Two pages open side by side can each show the same card, if both
+chose it at once.
+
+A card leaves the page when the lines behind it go out of reach or change. One nobody asked for also
+leaves when the history is no longer whole, so give the view a new `history` only once it has been read
+to its end.
 
 There is no streak, target, ranking or score, and nothing here is offered to agents. A size landmark
 is off until the viewer asks, and is shown to that viewer alone.
@@ -97,5 +110,5 @@ is off until the viewer asks, and is shown to that viewer alone.
 - Two things on one day are told apart by the hour only for handoffs. Stamps are days.
 - Whether a use was observed is the detector's to say. A handoff is only checked against its two lines:
   both are readable, their authors are the two named and differ, and their days fit the time given.
-- Without `sources`, one source cited by its title and by its path counts twice. The view says so.
+- Without all of the links, one source cited by its title and by its path counts twice. The view says so.
 - Two sources that copy each other count as two.

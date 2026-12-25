@@ -12,7 +12,7 @@
 // day, so the two can differ by one. A stamp of tomorrow is therefore taken, one further
 // ahead is not, and nothing depends on the viewer's time zone.
 
-import type { NoteLoc, ObsLine } from '../../api/generated';
+import type { Link, NoteLoc, ObsLine } from '../../api/generated';
 import { addDays, daysOf, isDay } from '../../briefing/time';
 import { inScope } from '../../briefing/scope';
 import { standing } from '../../provenance';
@@ -28,18 +28,17 @@ export interface Line {
   day: string | undefined;
 }
 
-interface NoteName {
-  vault: string;
-  path: string;
-  title: string;
-}
-
 export type Dated = Line & { day: string };
 
 export interface Index {
   lines: ReadonlyMap<string, Line>;
   /** Every note the viewer reads that was given, by `noteKey`. */
-  notes: ReadonlyMap<string, NoteName>;
+  notes: ReadonlySet<string>;
+  /** By a line's key: the lines it objects to, and the paths of the sources it cites. */
+  objects: ReadonlyMap<string, readonly LineRef[]>;
+  cites: ReadonlyMap<string, readonly string[]>;
+  /** The vaults the viewer reads. */
+  readable: readonly string[];
   /** The dated lines of each note, oldest first, by `noteKey`. */
   dated: ReadonlyMap<string, readonly Dated[]>;
   /** The UTC day of `now`. */
@@ -47,37 +46,6 @@ export interface Index {
   /** Every note was read, and no line of the scope lost a part to the server's size cap. */
   complete: boolean;
 }
-
-/**
- * The notes a link's name can mean, as the server looks them up (`Resolver::candidates`,
- * src/vault/index.rs): by path, by path without `.md`, by title, then by file name, and
- * then without what follows a `#`. `notes` are of one vault, in path order.
- */
-export function named<T extends { path: string; title: string }>(
-  notes: readonly T[],
-  target: string,
-): T[] {
-  const attempt = (name: string): T[] => {
-    const ways: Array<(note: T) => boolean> = [
-      (note) => note.path === name,
-      (note) => note.path === `${name}.md`,
-      (note) => note.title === name,
-      (note) => note.path.replace(/^.*\//, '').replace(/\.md$/, '') === name,
-    ];
-    for (const way of ways) {
-      const found = notes.filter(way);
-      if (found.length > 0) return found;
-    }
-    return [];
-  };
-  const name = target.trim().replace(/^\.\//, '').replace(/^\//, '');
-  const found = attempt(name);
-  const hash = name.indexOf('#');
-  return found.length > 0 || hash < 1 ? found : attempt(name.slice(0, hash).trim());
-}
-
-export const byPath = (a: { path: string }, b: { path: string }) =>
-  a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 
 /** The UTC day of an instant, so that every viewer sees the same one. */
 export function utcDay(at: Date): string {
@@ -101,12 +69,11 @@ export function noteKey(at: { vault: string; note: string }): string {
 export function indexOf(history: History, { readable, now }: Options): Index {
   const today = utcDay(now);
   const lines = new Map<string, Line>();
-  const notes = new Map<string, NoteName>();
+  const notes = new Set<string>();
   let whole = true;
   for (const note of history.notes.records) {
     if (!readable.includes(note.vault)) continue;
-    const { vault, path, title } = note;
-    notes.set(noteKey({ vault, note: path }), { vault, path, title });
+    notes.add(noteKey({ vault: note.vault, note: note.path }));
     for (const record of note.lines) {
       const ref = refOf({ ...record.loc, vault: note.vault, note: note.path });
       if (!ref) continue;
@@ -133,7 +100,26 @@ export function indexOf(history: History, { readable, now }: Options): Index {
     if (own) own.push(line);
     else dated.set(key, [line]);
   }
-  return { lines, notes, dated, today, complete: history.notes.complete && whole };
+  const objects = new Map<string, LineRef[]>();
+  const cites = new Map<string, string[]>();
+  for (const { name, from, to } of history.links?.records ?? []) {
+    if (!isNote(from) || !isNote(to)) continue;
+    const near = refOf(from);
+    const far = refOf(to);
+    if (!near || !readable.includes(to.vault)) continue;
+    const key = refKey(near);
+    if (name === 'contradicts' && far) objects.set(key, [...(objects.get(key) ?? []), far]);
+    if (name === 'src') cites.set(key, [...(cites.get(key) ?? []), to.note]);
+  }
+  const complete = history.notes.complete && whole;
+  return { lines, notes, dated, objects, cites, readable, today, complete };
+}
+
+export const isNote = (end: Link['to']): end is NoteLoc => 'note' in end;
+
+/** Whether a note of a vault the viewer reads was not given. */
+export function isUnread(index: Index, at: { vault: string; note: string }): boolean {
+  return !index.notes.has(noteKey(at));
 }
 
 /** Oldest first, then by place, so the order the records came in decides nothing. */
@@ -153,8 +139,8 @@ export function holds(index: Index, line: Line): boolean {
 }
 
 /**
- * Whether a line tells of something at least a month older than its own stamp: material
- * brought in, not written as it happened.
+ * Whether a line tells of something 30 days or more before its own stamp: material brought
+ * in, not written as it happened.
  */
 export function isBackfill(line: Line): boolean {
   const about = line.record.date === undefined ? undefined : daysOf(line.record.date);
@@ -163,12 +149,16 @@ export function isBackfill(line: Line): boolean {
 
 // ---- disputes ----
 
-export interface Dispute {
-  claim: Line;
+/** An objection, and what became of it and of one line it objects to. */
+export type Dispute = {
   objection: Line;
-  /** The line that replaced both, and from when; `day` is null when no server record says. */
-  settled?: { by: Line; day: string | null };
-}
+  /** A line that bears on it was not given, so an earlier end, or any, may be missing. */
+  unread: boolean;
+} & (
+  | { state: 'open' | 'unknown' }
+  /** `by` replaced both; `day` is from when, null when no server record says. */
+  | { state: 'settled'; claim: Line; by: Line; day: string | null }
+);
 
 const later = (a: string | null, b: string | null) =>
   a === null || b === null ? null : a > b ? a : b;
@@ -178,9 +168,13 @@ const later = (a: string | null, b: string | null) =>
  * from which it had. A guess and a change still to come replace nothing. A line that was
  * itself replaced before it started settled nothing either, but what replaced it can.
  */
-function replacements(index: Index, line: Line): Map<string, string | null> {
+function replacements(
+  index: Index,
+  line: Line,
+): { found: Map<string, string | null>; unread: boolean } {
   const found = new Map<string, string | null>();
   const never = new Set<string>();
+  let unread = false;
   const startOf = (loc: NoteLoc) => {
     const ref = refOf(loc);
     const at = ref && index.lines.get(refKey(ref));
@@ -191,6 +185,7 @@ function replacements(index: Index, line: Line): Map<string, string | null> {
     for (const loc of next.line.record.superseded_by ?? []) {
       const ref = refOf(loc);
       const by = ref && index.lines.get(refKey(ref));
+      if (!by) unread = true;
       if (!by || by.key === line.key || by.record.provenance !== 'stated') continue;
       const from = by.record.valid?.from;
       const passed = neverApplied({ ...by.record, raw: by.raw, startOf });
@@ -207,42 +202,46 @@ function replacements(index: Index, line: Line): Map<string, string | null> {
     }
   }
   for (const key of never) found.delete(key);
-  return found;
+  return { found, unread };
 }
 
 /**
- * Every `[contradiction]` line and the line it objects to. As in the context export
- * (examples/context-export), a dispute is settled by one stated line that replaced both
- * sides. A line that replaced only one of them leaves it open.
+ * What became of every `[contradiction]` line, once for each line it objects to. As in the
+ * context export (examples/context-export), a dispute is settled by one stated line that
+ * replaced both sides. A line that replaced only one of them leaves it open.
  */
 export function disputes(index: Index): Dispute[] {
-  const notes = [...index.notes.values()].sort(byPath);
-  return [...index.lines.values()].flatMap((objection) => {
-    if (objection.record.category !== 'contradiction') return [];
-    const { vault } = objection.ref;
-    const near = notes.filter((note) => note.vault === vault);
-    return objection.record.pointers.flatMap((pointer): Dispute[] => {
-      if (pointer.type !== 'contradicts' || !pointer.resolved) return [];
-      // Of the notes the name can mean, the first that holds the line, as the server does.
-      const [claim] = named(near, pointer.target).flatMap(
-        ({ path }) => index.lines.get(refKey({ vault, note: path, line: pointer.line_id })) ?? [],
-      );
-      if (!claim || claim.key === objection.key) return [];
-      const ofClaim = replacements(index, claim);
-      const [settled] = [...replacements(index, objection)]
+  return [...index.lines.values()].flatMap((objection): Dispute[] => {
+    const { category, pointers, superseded_by: by = [] } = objection.record;
+    if (category !== 'contradiction') return [];
+    // Nothing replaced the objection, so nothing replaced both sides.
+    if (by.length === 0) return [{ objection, state: 'open', unread: false }];
+    const named = pointers.filter((p) => p.type === 'contradicts' && p.resolved);
+    const claims = (index.objects.get(objection.key) ?? []).filter(
+      (ref) => refKey(ref) !== objection.key,
+    );
+    const mine = replacements(index, objection);
+    const found = claims.map((ref): Dispute => {
+      const claim = index.lines.get(refKey(ref));
+      if (!claim) return { objection, state: 'unknown', unread: true };
+      const theirs = replacements(index, claim);
+      // A line not read can have replaced both sides only if both have such a line.
+      const unread = mine.unread && theirs.unread;
+      const [end] = [...mine.found]
         .flatMap(([key, day]) => {
-          const by = index.lines.get(key);
-          const other = ofClaim.get(key);
-          return by && other !== undefined ? [{ by, key, day: later(day, other) }] : [];
+          const line = index.lines.get(key);
+          const other = theirs.found.get(key);
+          return line && other !== undefined ? [{ line, key, day: later(day, other) }] : [];
         })
         .sort((a, b) =>
           byDay({ key: a.key, day: a.day ?? '~' }, { key: b.key, day: b.day ?? '~' }),
         );
-      return [
-        settled
-          ? { claim, objection, settled: { by: settled.by, day: settled.day } }
-          : { claim, objection },
-      ];
+      if (!end) return { objection, state: unread ? 'unknown' : 'open', unread };
+      return { objection, state: 'settled', claim, by: end.line, day: end.day, unread };
     });
+    // A pointer with no edge: the links that say which line it means were not given.
+    return named.every((p) => claims.some((ref) => ref.line === p.line_id))
+      ? found
+      : [...found, { objection, state: 'unknown', unread: true }];
   });
 }

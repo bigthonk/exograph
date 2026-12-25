@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { Example } from './Example';
-import { all, HARBOR, line, note, NOW, SESSION, VAULT } from './fixture';
+import { all, handoff, HARBOR, line, note, NOW, SESSION, VAULT } from './fixture';
 import { Milestones, type MilestonesProps } from './index';
 import { readMemory, resetMemory, STORAGE_KEY, viewerKey } from './memory';
 
@@ -138,6 +138,51 @@ describe('a milestone nobody asked for', () => {
     }
   });
 
+  it('gives no place to another one when its lines go out of reach', () => {
+    const theirs = 'team/pier';
+    const early = {
+      ...handoff(['Rope.md', 'p'], ['decisions/Refunds.md', 'r2'], '2026-06-01T08:00:00Z'),
+      source: { vault: theirs, note: 'Rope.md', line: 'p' },
+    };
+    const history = {
+      ...HARBOR,
+      notes: all(
+        ...HARBOR.notes.records,
+        note('Rope.md', [line('p', '2026-05-01', { by: 'scout' })], theirs),
+      ),
+      handoffs: all(early, ...(HARBOR.handoffs?.records ?? [])),
+    };
+    const wide = { ...SESSION, vaults: { read: [VAULT, theirs], write: [] } };
+    const { rerender } = visit({ session: wide, history });
+    expect(card()).toHaveTextContent('Rope.md');
+    rerender(view({ history }));
+    expect(card()).toBeNull();
+  });
+
+  it('is not spent by a tab in the background that finishes reading', async () => {
+    const part = { ...HARBOR, notes: { ...HARBOR.notes, complete: false } };
+    const { rerender } = visit({ history: part });
+    await open();
+    await userEvent.click(button('Show: Earliest verified handoff found so far'));
+    setVisibility('hidden');
+    rerender(view());
+    expect(card()).toHaveTextContent(HANDOFF);
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+    setVisibility('visible');
+    expect(readMemory(viewerKey(SESSION)).shown).toEqual({
+      '["team/harbor",null]': { handoff: 0 },
+    });
+  });
+
+  it('counts what happened since the last visit once it is read', () => {
+    const before = new Date('2026-06-01T15:00:00Z');
+    const { rerender } = visit({ now: before });
+    expect(card()).toHaveTextContent(CONNECTION);
+    const scope = { vault: VAULT, folder: 'decisions' };
+    rerender(view({ history: { ...HARBOR, scope }, now: new Date('2026-06-01T16:00:00Z') }));
+    expect(card()).toHaveTextContent(HANDOFF);
+  });
+
   it('is not shown again when its date moves or its level falls', () => {
     for (let i = 0; i < 4; i += 1) visit().unmount();
     const late = note('z.md', [line('z', '2023-01-02')]);
@@ -218,7 +263,7 @@ describe('the list', () => {
     visit({ history: { scope: HARBOR.scope, notes: all() } });
     await open();
     expect(screen.getByText('Nothing to mark in what was read here.')).toBeInTheDocument();
-    expect(screen.getByText('Links between notes were not looked at.')).toBeInTheDocument();
+    expect(screen.getByText(/Links between notes were not looked at/)).toBeInTheDocument();
   });
 
   it('shows the depth of each topic, with an explanation and lines for each measure', async () => {
