@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { requestFit } from '../firing';
 import { publishLiveEvent } from '../../live/bus';
+import { LOOK_READING_MS, publishMemoryChange } from '../../live/changes';
 import type { LiveEvent } from '../../live/types';
 import { recordingContext, withPath2D } from '../test-helpers';
 import { NO_FILTERS } from '../model';
@@ -128,12 +129,12 @@ describe('the idle layer', () => {
 
   const event = (type: string, init: object = {}) => {
     const made = new Event(type, { bubbles: true, cancelable: true });
-    return Object.assign(made, { pointerId: 1, buttons: 0 }, init);
+    return Object.assign(made, { pointerId: 1, buttons: 0, code: '' }, init);
   };
   it.each([
     ['a pointer move', () => document.body.dispatchEvent(event('pointermove'))],
     ['a wheel or pinch', () => document.body.dispatchEvent(event('wheel'))],
-    ['a key', () => document.body.dispatchEvent(event('keydown'))],
+    ['a key', () => document.body.dispatchEvent(event('keyup'))],
     ['a scroll', () => document.body.dispatchEvent(event('scroll'))],
     ['a focus', () => document.body.dispatchEvent(event('focusin'))],
     ['a new window size', () => window.dispatchEvent(new Event('resize'))],
@@ -150,6 +151,13 @@ describe('the idle layer', () => {
     expect(shown()).toBe(true);
   });
 
+  it('is off the canvas when the views read again after a write the trace leaves out', () => {
+    breathing();
+    publishMemoryChange('write');
+    wait(LOOK_READING_MS);
+    expect(shown()).toBe(false);
+  });
+
   it('leaves every event to the page', () => {
     breathing();
     const heard = vi.fn();
@@ -161,6 +169,37 @@ describe('the idle layer', () => {
       expect(sent.defaultPrevented).toBe(false);
     }
     expect(heard).toHaveBeenCalledTimes(types.length);
+  });
+
+  it('stays off while a key is held down, also one that does not repeat', () => {
+    breathing();
+    const key = (type: string, code: string) => document.body.dispatchEvent(event(type, { code }));
+    key('keydown', 'ShiftLeft');
+    expectOff();
+    key('keydown', 'KeyA');
+    key('keyup', 'ShiftLeft');
+    expectOff();
+    key('keyup', 'KeyA');
+    const again = () => {
+      wait(IDLE_MS + 1000);
+      expect(shown()).toBe(true);
+    };
+    again();
+    // A Mac never tells of the release of C here.
+    for (const [type, code] of [
+      ['keydown', 'MetaLeft'],
+      ['keydown', 'KeyC'],
+      ['keyup', 'MetaLeft'],
+    ] as const)
+      key(type, code);
+    again();
+    // Nor of Caps Lock's until it is switched off.
+    key('keydown', 'CapsLock');
+    again();
+    // Another window took the focus, and with it the release.
+    key('keydown', 'AltLeft');
+    window.dispatchEvent(new Event('blur'));
+    again();
   });
 
   it('stays off while a pointer is held down, however still', () => {

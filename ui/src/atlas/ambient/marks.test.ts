@@ -15,20 +15,29 @@ const viewport = { width: 1440, height: 860 };
 const one = ambientScene();
 const three = ambientScene(['org', 'team/platform', 'person/alice']);
 
-/** Every circle the map fills in its ink, as "x,y" and the largest radius there. */
+/**
+ * Every circle the map fills in its ink, as "x,y" and the largest radius there that is left
+ * of the ink once its outline is drawn over its edge.
+ */
 function filledDiscs(inputs: MapInputs, camera: Camera): Map<string, number> {
   const { ctx, calls } = recordingContext();
-  const fills: Array<{ path: RecordingPath; color: unknown }> = [];
+  const palette = readPalette();
+  const fills: Array<{ path: RecordingPath; color: unknown; outline: number }> = [];
   const spied = new Proxy(ctx, {
     get(target, prop) {
       const value: unknown = Reflect.get(target, prop);
+      if (prop === 'stroke')
+        return (path?: unknown) => {
+          const outlined = fills.find((f) => f.path === path);
+          if (outlined && target.strokeStyle === palette.land) outlined.outline = target.lineWidth;
+        };
       if (prop !== 'fill') return value;
       return (path?: unknown) => {
-        if (path instanceof RecordingPath) fills.push({ path, color: target.fillStyle });
+        if (path instanceof RecordingPath)
+          fills.push({ path, color: target.fillStyle, outline: 0 });
       };
     },
   });
-  const palette = readPalette();
   drawFrame(spied, {
     plan: planFrame(inputs.scene, camera, viewport, {
       ...inputs,
@@ -54,13 +63,13 @@ function filledDiscs(inputs: MapInputs, camera: Camera): Map<string, number> {
   });
   expect(calls.length).toBeGreaterThan(0);
   const discs = new Map<string, number>();
-  for (const { path, color } of fills) {
+  for (const { path, color, outline } of fills) {
     if (color === palette.land) continue;
     for (const { op, args } of path.ops) {
       if (op !== 'arc') continue;
       const [x = 0, y = 0, r = 0] = args;
       const place = `${String(x)},${String(y)}`;
-      discs.set(place, Math.max(r, discs.get(place) ?? 0));
+      discs.set(place, Math.max(r - outline / 2, discs.get(place) ?? 0));
     }
   }
   return discs;
@@ -106,9 +115,8 @@ describe('the marks of the idle layer', () => {
     for (const mark of marks) {
       const note = scene.notes.get(mark.key);
       expect([mark.x, mark.y]).toEqual([note?.x, note?.y]);
-      expect(mark.r).toBeLessThanOrEqual(
-        discs.get(`${String(mark.x)},${String(mark.y)}`) ?? Number.NaN,
-      );
+      const ink = discs.get(`${String(mark.x)},${String(mark.y)}`) ?? Number.NaN;
+      expect(mark.r).toBeLessThanOrEqual(ink + 1e-9);
     }
     expect(new Set(marks.map((m) => m.key)).size).toBe(marks.length);
   });

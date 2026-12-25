@@ -250,17 +250,27 @@ try {
 
   // Another size of the map alone: the picture of a moment follows, the live layer is blank.
   const resize = async () => {
-    const shrink = () =>
+    const narrower = () =>
       document
         .querySelector('[data-testid="atlas-canvas"]')
         .parentElement.style.setProperty('margin-right', '300px');
     const [moment, live] = await Promise.all([open(checks, 'at=4500'), open(checks)]);
     const { width } = await moment.getByTestId('atlas-canvas').boundingBox();
     // Neither a drag nor a wheel can part the picture from its map.
+    const camera = () =>
+      moment.evaluate(async () => {
+        for (let i = 0; i < 3; i++) await new Promise((done) => requestAnimationFrame(done));
+        const { zoom } = window.exampleEngine;
+        return { zoom, ...window.exampleEngine.project({ x: 0, y: 0 }) };
+      });
+    const before = await camera();
     await moment.mouse.move(700, 450);
+    await moment.mouse.down();
+    await moment.mouse.move(800, 500, { steps: 3 });
+    await moment.mouse.up();
     await moment.mouse.wheel(0, -400);
-    assert.equal(await moment.evaluate(() => window.probe.pending.size), 0);
-    await moment.evaluate(shrink);
+    assert.deepEqual(await camera(), before, 'the map moved under the picture of a moment');
+    await moment.evaluate(narrower);
     await moment.waitForFunction(
       (before) =>
         document.querySelector('[data-testid="atlas-canvas"]').width < before &&
@@ -270,10 +280,15 @@ try {
     const share = await moment.evaluate(() => window.shareOnInk(45));
     assert(share > 0.9, `after a resize only ${share} of the veil lies on ink`);
     await breathe(live);
-    await live.evaluate(shrink);
-    // The next frame painted, and before the layer's own next one is due.
+    // Read in the frame that brings the new size, before the browser paints it: an observer
+    // made now hears of it after the layer's.
+    await live.evaluate(narrower);
     const left = await live.evaluate(
-      () => new Promise((done) => requestAnimationFrame(() => done(window.veiled()))),
+      () =>
+        new Promise((done) => {
+          const box = document.querySelector('[data-testid="atlas-canvas"]').parentElement;
+          new ResizeObserver(() => done(window.veiled())).observe(box);
+        }),
     );
     assert.equal(left, 0, 'the map got another size under the layer');
     await Promise.all([moment.close(), live.close()]);

@@ -43,16 +43,16 @@ net under that, the layer compares the camera and the size before each of its ow
 
 ## What it promises
 
-|            |                                                                                                                                                                                                                                                                                                                                                    |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Geometry   | It only lightens ink the map has drawn, inside its outline and at its place. Names, counts and hollow notes (no observations) are left out. Where a thin line or a sign crosses a note's ink, that spot lightens with it.                                                                                                                          |
-| Meaning    | Nothing travels, grows, rings or takes a colour, as a live call does.                                                                                                                                                                                                                                                                              |
-| Faintness  | At most 22% of the ground's colour: `#222` becomes `#535353`, still over 7 to 1 on white.                                                                                                                                                                                                                                                          |
-| Input      | The canvas takes no pointer. Its listeners are passive, on `window`, and leave every event to the page.                                                                                                                                                                                                                                            |
-| Pause      | Pointer, wheel, key, scroll, focus, resize, a new size of the map, a live or replayed call, new notes or repository data, a filter, folder or vault clear the canvas inside that event. It stays off while a pointer is down or over something the map highlights, through a replay, and while a note, neighbourhood, source or past day is shown. |
-| Off        | Hidden tab, reduced motion (the Motion switch, or the system's where the page has resolved none) and printing: no timer and no frame.                                                                                                                                                                                                              |
-| Scheduling | One timer or one frame at a time, about 12 frames a second. None after it is switched off or unmounted. It asks the server for nothing.                                                                                                                                                                                                            |
-| Drift      | A frame depends on the marks and the time since the breath began, never on the frame before.                                                                                                                                                                                                                                                       |
+|            |                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Geometry   | It only lightens ink the map has drawn, inside its outline and at its place. Names, counts and hollow notes (no observations) are left out. Where a thin line or a sign crosses a note's ink, that spot lightens with it.                                                                                                                                                                             |
+| Meaning    | Nothing travels, grows, rings or takes a colour, as a live call does.                                                                                                                                                                                                                                                                                                                                 |
+| Faintness  | At most 22% of the ground's colour: `#222` becomes `#535353`, still over 7 to 1 on white.                                                                                                                                                                                                                                                                                                             |
+| Input      | The canvas takes no pointer. Its listeners are passive, on `window`, and leave every event to the page.                                                                                                                                                                                                                                                                                               |
+| Pause      | Pointer, wheel, key, scroll, focus, resize, a new size of the map, a live or replayed call, a reading after a write, new notes or repository data, a filter, folder or vault clear the canvas inside that event. It stays off while a pointer or a key is down, while a pointer is over something the map highlights, through a replay, and while a note, neighbourhood, source or past day is shown. |
+| Off        | Hidden tab, reduced motion (the Motion switch, or the system's where the page has resolved none) and printing: no timer and no frame.                                                                                                                                                                                                                                                                 |
+| Scheduling | One timer or one frame at a time, about 12 frames a second. None after it is switched off or unmounted. It asks the server for nothing.                                                                                                                                                                                                                                                               |
+| Drift      | A frame depends on the marks and the time since the breath began, never on the frame before.                                                                                                                                                                                                                                                                                                          |
 
 `marks.ts` says which notes may breathe, `breath.ts` how, `layer.ts` when.
 
@@ -84,11 +84,11 @@ on a shared Linux server, so compare the rows and not the absolute times:
 | -------------------------------- | ---------- | -------------------------------------- |
 | Frames each second               | 0          | 12.3                                   |
 | Script of one frame              | none       | 0.1 ms (p50), 0.2 ms (p95), 247 frames |
-| Main thread, each second         | 0.04 ms    | 63 ms                                  |
-| Whole browser's CPU, each second | under 1 ms | 107 ms                                 |
+| Main thread, each second         | 0.03 ms    | 65 ms                                  |
+| Whole browser's CPU, each second | under 1 ms | 106 ms                                 |
 
-Beginning a breath took 10 ms, once after each quiet spell. One repaint of the same map by
-its engine took 3.1 ms: the layer never causes one. Where notes overlap a frame is painted
+Beginning a breath took 9 ms, once after each quiet spell. One repaint of the same map by
+its engine took 3.9 ms: the layer never causes one. Where notes overlap a frame is painted
 in twice as many fills, which cost up to twice as much in an earlier run.
 
 ## Limits
@@ -97,7 +97,8 @@ in twice as many fills, which cost up to twice as much in an earlier run.
   breathe, so nothing moves.
 - With one vault alone, resting the pointer on a folder highlights it, and that keeps the
   layer off. Beside the folders, or off the map, it runs.
-- Letting go of a key is an activity, holding one without repeats (Shift alone) is not.
+- A key or button held since before the layer was switched on is not known of until it
+  moves, repeats or is let go.
 - `marks.ts` repeats two sizes of `render.ts`. `marks.test.ts` fails when the map stops
   drawing ink where a mark is.
 - The numbers are of one machine without a graphics card, on invented notes. Battery use

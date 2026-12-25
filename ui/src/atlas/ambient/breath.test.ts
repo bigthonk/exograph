@@ -118,6 +118,13 @@ describe('a breath', () => {
   });
 
   it('never lightens or darkens the whole map at once', () => {
+    // The notes are spread over every phase, none with more than twice its share.
+    const { phases } = makeBreath(marks, view);
+    const sizes = phases.map((p) => (p as unknown as RecordingPath | null)?.count('arc') ?? 0);
+    expect(sizes.reduce((a, b) => a + b)).toBe(marks.length);
+    expect(Math.min(...sizes)).toBeGreaterThan(0);
+    expect(Math.max(...sizes)).toBeLessThan((2 * marks.length) / PHASES);
+    // And the phases balance.
     const mean = (t: number) =>
       Array.from({ length: PHASES }, (_, p) => veil(p, t)).reduce((a, b) => a + b) / PHASES;
     for (let t = FADE_IN_MS; t < FADE_IN_MS + PERIOD_MS; t += 100)

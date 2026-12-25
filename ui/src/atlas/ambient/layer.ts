@@ -9,6 +9,7 @@
 // Any activity takes the picture off the canvas inside the event that brought it.
 
 import { subscribeLiveEvents } from '../../live/bus';
+import { subscribeMemoryReadings } from '../../live/changes';
 import { REDUCE } from '../../theme/initial';
 import { subscribeAtlas } from '../firing';
 import { readPalette } from '../render';
@@ -123,6 +124,8 @@ export class AmbientLayer {
    * pointer moves without a button down or leaves.
    */
   private readonly highlighting = new Set<number>();
+  /** The keys held down, by their place on the keyboard: not every one repeats. */
+  private readonly keys = new Set<string>();
   private readonly cleanups: Array<() => void> = [];
 
   constructor(
@@ -158,6 +161,7 @@ export class AmbientLayer {
       document.visibilityState === 'visible' &&
       !this.printing &&
       this.pressed.size === 0 &&
+      this.keys.size === 0 &&
       this.highlighting.size === 0 &&
       !held(this.inputs) &&
       !motionReduced()
@@ -244,6 +248,15 @@ export class AmbientLayer {
       }
       this.poke();
     };
+    const key = (event: Event) => {
+      const { type, code } = event as KeyboardEvent;
+      // A Mac says nothing of a key released while Command is down, so Command takes all
+      // with it, and reports Caps Lock as held for as long as it is on.
+      if (type === 'keyup' && code.startsWith('Meta')) this.keys.clear();
+      else if (type === 'keyup') this.keys.delete(code);
+      else if (code && code !== 'CapsLock') this.keys.add(code);
+      this.poke();
+    };
     const add = (target: EventTarget, types: readonly string[], listener: EventListener) => {
       // Heard on the way down, before the page; passive, so the page's own listeners get
       // every event as if this one were not there.
@@ -258,11 +271,13 @@ export class AmbientLayer {
       ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerout'],
       pointer,
     );
-    add(window, ['wheel', 'scroll', 'keydown', 'keyup', 'focusin', 'resize'], poke);
+    add(window, ['keydown', 'keyup'], key);
+    add(window, ['wheel', 'scroll', 'focusin', 'resize'], poke);
     add(window, ['blur'], ({ target }) => {
       // On the way down, the window also hears an element that loses the focus.
       if (target instanceof Node) return;
       this.pressed.clear();
+      this.keys.clear();
       this.poke();
     });
     add(document, ['visibilitychange'], poke);
@@ -288,9 +303,11 @@ export class AmbientLayer {
       () => {
         root.disconnect();
       },
-      // Calls the server reports, and what other views ask of the map. Both only pass on
-      // what the page receives anyway; neither asks the server for anything.
+      // Calls the server reports, the moments the views read a changed memory again (also
+      // for a write of a session the trace leaves out), and what other views ask of the
+      // map. All pass on what the page receives anyway; none asks the server for anything.
       subscribeLiveEvents(poke),
+      subscribeMemoryReadings(poke),
       subscribeAtlas(poke),
     );
   }
