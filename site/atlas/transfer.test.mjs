@@ -100,7 +100,9 @@ for (const [name, width, height] of [['mobile', 390, 844], ['desktop', 1280, 800
 async function capture(page, name) {
   if (process.env.ATLAS_CAPTURE !== '1') return;
   mkdirSync(new URL('atlas/', output), { recursive: true });
-  for (const path of files.keys()) {
+  // Include the homepage still in the privacy review, outside the explorer's transfer count.
+  mkdirSync(new URL('launch-hero/', output), { recursive: true });
+  for (const path of [...files.keys(), '/launch-hero/atlas.svg']) {
     copyFileSync(new URL(path.slice(1), site), new URL(path.slice(1), output));
   }
   copyFileSync(new URL('../demo/atlas-sample/graph.json', site), new URL('graph.json', output));

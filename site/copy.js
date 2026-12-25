@@ -18,7 +18,8 @@ for (const link of document.querySelectorAll('a[href="#markdown"]')) {
   link.addEventListener("click", openMarkdown);
 }
 
-// Copy a command without making a request.
+// Adds a Copy button to each command. Without this script the commands are still there to
+// select. It reads the page and writes the clipboard; it makes no request.
 for (const pre of document.querySelectorAll("#install pre")) {
   if (!navigator.clipboard) break;
   const command = pre.textContent.trim();

@@ -31,8 +31,8 @@ Sizes are in `rem`, so that a reader's own text size counts. Headings have a `vw
 grow less than the text around them. An `h1` without a size of its own leaves the scale on
 narrow screens: it is `8vw` from 540 to 860 px wide, which does not grow with the reader's text
 size, and `clamp(2.4rem, 10.6vw, 4rem)` below that. Those are layout rules, further down in
-`style.css`. The smallest notes on the homepage, under the first buttons and the figures, are
-`.86rem`.
+`style.css`. The notes under the first buttons and the captions for the release example
+and shared note are `.86rem`. The Atlas still uses the regular `.94rem` caption.
 
 ## Space, widths and edges
 

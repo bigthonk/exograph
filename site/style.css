@@ -324,6 +324,9 @@ h1 em {
   background: var(--action);
   border: 1px solid var(--action);
 }
+.button span {
+  font-size: 1.3em;
+}
 .quiet {
   color: var(--ink);
   border-color: var(--line);
@@ -779,7 +782,6 @@ caption {
 @media (max-width: 480px) {
   .thread ol { grid-template-columns: 1fr; }
   .button { padding-inline: 12px; font-size: .91rem; }
-  .launch-hero { padding-block: 28px 36px; }
   .pitch .actions { gap: 10px; margin-top: 22px; }
   .pitch .button { flex: auto; justify-content: center; }
   nav { font-size: .84rem; gap: 0 14px; }
@@ -828,7 +830,6 @@ caption {
 @media (min-width: 540px) and (max-width: 860px) {
   h1 { font-size: 8vw; }
   .intro { max-width: 60ch; margin-top: 16px; }
-  .launch-hero { gap: 24px; padding-top: 32px; }
   .launch-hero .actions { margin-top: 18px; }
 }
 

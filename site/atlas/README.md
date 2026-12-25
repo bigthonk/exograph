@@ -47,8 +47,8 @@ The cold-load tests report Chromium’s navigation and resource `transferSize`
 sum (uncompressed HTTP, estimated header cost). Each time runs from a
 scripted click to the second animation frame with reduced motion. These
 single local measurements vary with load. Capture writes the six assets,
-the source graph and full-page PNGs at 390 and 1280 pixels to `target/atlas/`.
+the homepage still, the source graph and full-page PNGs at 390 and 1280 pixels to `target/atlas/`.
 Without a human review, preflight status 3 means the automated checks
-passed and the screenshots and icon still need a person. Follow the
+passed and the screenshots, still and icon need a person. Follow the
 [privacy checklist](../../scripts/launch-privacy/README.md) with a private
 word list and human review before publication.

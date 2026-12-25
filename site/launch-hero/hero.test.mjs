@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { check, pages } from '../../scripts/discovery/discovery.mjs';
 import { serve } from '../../tests/public-site/serve.mjs';
 
@@ -131,18 +132,30 @@ for (const javaScriptEnabled of [true, false]) {
     const follow = name => page.getByRole('link', { name, exact: true }).first().press('Enter');
     await follow('Explore the demo');
     await expect(page.locator(javaScriptEnabled ? '#atlas' : '#fallback')).toBeVisible();
+    await expect(page.locator('main')).toContainText('Release 0.1.0 doesn’t include Atlas');
     await follow('Quickstart');
     await expect(page.locator('h1')).toHaveText('Your first memory handoff');
     await follow('Exograph');
     await follow('Install Exograph');
     await expect(page.locator('#install h2')).toBeInViewport();
+    await expect(page.locator('#install h2 + .lead')).toContainText('For Atlas, build the candidate');
     await follow('Early access');
     await expect(page.locator('#closed')).toBeVisible();
     await expect(page.locator('#email')).toBeDisabled();
     await expect(page.locator('#send')).toBeDisabled();
     await expect(page.locator('meta[http-equiv]')).toHaveAttribute('content', /connect-src 'none'/);
+    await follow('Install');
+    await expect(page.locator('#install h2')).toBeInViewport();
   });
 }
+
+test('early access links back to the homepage from disk', async t => {
+  const page = await browser.newPage({ offline: true, javaScriptEnabled: false, reducedMotion: 'reduce' });
+  t.after(() => page.close());
+  await page.goto(pathToFileURL(join(out, 'early-access/index.html')).href);
+  await page.getByRole('link', { name: 'Install Exograph' }).press('Enter');
+  await expect(page.locator('#install h2')).toBeInViewport();
+});
 
 test('the shared preview image decodes at the advertised dimensions', async t => {
   const page = await open(t, { width: 1280, height: 800 }, {});

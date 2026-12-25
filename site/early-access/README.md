@@ -77,8 +77,8 @@ place of storage changes.
 
 One pull request, which the owner approves, does all of these:
 
-- update the closed notice on the [homepage](../index.html) and the launch checks with the new status,
-  and restore them if the form closes again;
+- update the closed notice on the [homepage](../index.html), the [route table](../README.md#routes) and
+  the launch checks with the new status, and restore them if the form closes again;
 - fill in [`settings.js`](settings.js), with the day the retry and deletion test passed;
 - in `index.html`, replace `connect-src 'none'` with `connect-src` and the endpoint's origin,
   such as `connect-src https://interest.example.org`;
