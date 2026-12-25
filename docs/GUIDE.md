@@ -74,9 +74,15 @@ that writes to a file, such as `~/.zshrc`, takes effect in a new terminal; a bar
 lasts only for the current one, so add it to your shell's startup file too. Every
 `exograph` command below needs it.
 
+Run `init` only if the program says `exograph 0.2.0`:
+
 ```sh
-exograph init
+exograph --version | grep -Fx 'exograph 0.2.0' && exograph init
 ```
+
+If it prints another version, you have 0.1.0, from cargo or from an older download.
+Don't run `init` on its own then: 0.1.0 replaces a server named `exograph` that Codex
+already has ([Check the clients](#check-the-clients)). Install 0.2.0 first.
 
 That is the whole setup for one person. `init` makes your memory in `~/exograph`: an
 `exograph.toml` with you as its one person (named after your login name; `--name`
