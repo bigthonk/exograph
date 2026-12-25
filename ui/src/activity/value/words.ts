@@ -2,7 +2,7 @@
 // incomplete, unavailable or left something out.
 
 import { timeOf } from './records';
-import type { FeedName, Gap, Miss, Reason, Role, ValueId } from './types';
+import type { FeedName, Gap, Miss, Reason, Role, Unread, ValueId } from './types';
 
 interface Words {
   title: string;
@@ -83,6 +83,13 @@ const GAPS: Record<Gap, string> = {
   failed: 'could not all be read',
 };
 
+const UNREAD: Record<Unread['why'], (feed: string) => string> = {
+  'not-asked': (feed) => `No ${feed} were read.`,
+  unsupported: (feed) => `This server does not give the ${feed}.`,
+  failed: (feed) => `The ${feed} could not be read.`,
+  empty: (feed) => `The server holds no ${feed}. Older ones may have been deleted.`,
+};
+
 const DATE: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'medium' };
 
 /** A time in the reader's own zone. A day, or what is no time, stays as it is. */
@@ -97,11 +104,7 @@ export function reasonText(reason: Reason): string {
     case 'window':
       return 'The window needs a start and a later end.';
     case 'unread':
-      return reason.why === 'unsupported'
-        ? `This server does not give the ${FEEDS[reason.feed]}.`
-        : reason.why === 'failed'
-          ? `The ${FEEDS[reason.feed]} could not be read.`
-          : `No ${FEEDS[reason.feed]} were read.`;
+      return UNREAD[reason.why](FEEDS[reason.feed]);
     case 'gap':
       return `The ${FEEDS[reason.feed]} ${GAPS[reason.gap]}.`;
     case 'starts':
@@ -142,6 +145,7 @@ export const MISSES: Record<Miss, string> = {
 export const ROLES: Record<Role, string> = {
   memory: 'Memory',
   'used-in': 'Used in',
+  served: 'Served before writing',
   claim: 'Claim',
   endorsement: 'Endorsed by',
   origin: 'New origin',

@@ -327,6 +327,32 @@ describe('independent origins', () => {
     expect(misses(input, 'reinforced')).toEqual(['same-origin']);
   });
 
+  it('notices a code link that was not read, though another was read twice', () => {
+    const commit = 'a'.repeat(40);
+    const code = (path: string) => ({ repo: 'example.test/quay', path, commit });
+    const drift = (path: string) => ({
+      anchor: `code://example.test/quay/${path}@${commit}`,
+      line: 1,
+      drift: 'none' as const,
+      basis: 'blob' as const,
+    });
+    const input = inputOf({
+      lines: [
+        written(TIDE, `${S1}.1`, '2026-02-20T10:00:00Z', {
+          anchors: [drift('tide.rs'), drift('gauge.rs')],
+        }),
+        written(ENDORSED, `${S2}.1`, '2026-03-04T10:00:00Z', { anchors: [drift('gauge.rs')] }),
+      ],
+      links: [
+        anchor(TIDE, code('tide.rs')),
+        anchor(TIDE, code('tide.rs')),
+        anchor(ENDORSED, code('gauge.rs')),
+        link('relation', ENDORSED, TIDE, 'endorses'),
+      ],
+    });
+    expect(misses(input, 'reinforced')).toEqual(['origin-unknown']);
+  });
+
   it('leaves out an endorsement or a claim that was replaced', () => {
     for (const replaced of [ENDORSED, TIDE]) {
       const input = harbor({
@@ -397,6 +423,120 @@ describe('disputes', () => {
     } as ValueInput;
     expect(short(input, 'settled')).toBe('partial 0/0 +1');
     expect(misses(input, 'settled')).toEqual(['time-unknown']);
+  });
+});
+
+describe('records that leave something open', () => {
+  const other = at('notes/other.md', '888888888888');
+  const lateDay = { ...HARBOR.lines, at: '2026-03-10T00:00:00Z' } as Snapshot<ObsLine>;
+
+  it('does not call a dispute settled while another contradiction was not read', () => {
+    const input = harbor({
+      links: (links) => [...links, link('relation', other, FEE, 'contradicts')],
+    });
+    expect(short(input, 'settled')).toBe('partial 0/0 +1');
+    expect(misses(input, 'settled')).toEqual(['line-missing']);
+  });
+
+  it('does not count a claim while another endorsement was not read', () => {
+    const input = harbor({
+      links: (links) => [...links, link('relation', other, TIDE, 'endorses')],
+    });
+    expect(short(input, 'reinforced')).toBe('partial 0/0 +1');
+  });
+
+  it('says so when a claim or an endorsement may have been replaced', () => {
+    for (const { line_id } of [TIDE, ENDORSED]) {
+      const input = harbor({
+        lines: (lines) =>
+          lines.map((obs) =>
+            obs.loc.line_id === line_id ? { ...obs, superseded_by: [loc(other)] } : obs,
+          ),
+      });
+      expect(short(input, 'reinforced')).toBe('partial 0/0 +1');
+    }
+  });
+
+  /** HARBOR read a day late, with a person's endorsement of that day from `Pilot log`. */
+  function endorsedAgain(day: string): ValueInput {
+    const again = byPerson(
+      written(other, `${S3}.1`, `${day}T12:00:00Z`, {
+        category: 'endorsed',
+        ...cites('Pilot log'),
+      }),
+    );
+    const input = harbor({
+      links: (links) => [
+        ...links,
+        link('relation', other, TIDE, 'endorses'),
+        link('relation', other, { vault: VAULT, note: 'sources/pilot-log.md' }, 'src'),
+      ],
+    });
+    return { ...input, lines: { ...lateDay, records: [...lateDay.records, again] } };
+  }
+
+  it('does not take an endorsement from the window’s last day for an earlier one', () => {
+    expect(short(endorsedAgain('2026-03-09'), 'reinforced')).toBe('complete 1/1');
+  });
+
+  it('leaves a claim open when the window’s first day decides who came first', () => {
+    // Before the window, it had brought the origin already. In it, it brings it now.
+    expect(short(endorsedAgain('2026-03-02'), 'reinforced')).toBe('partial 0/0 +1');
+  });
+
+  it('counts a memory a session named, or may have named, over one that did not', () => {
+    const user = at('b.md', 'b00000000001');
+    const passer = at('c.md', 'c00000000001');
+    const memory = { vault: VAULT, note: BERTH.note };
+    const input = (day: string) =>
+      inputOf({
+        lines: [
+          written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z'),
+          byPerson(written(user, `${S3}.1`, `${day}T10:00:00Z`)),
+          written(passer, `${S2}.1`, '2026-03-04T10:00:00Z'),
+        ],
+        links: [
+          link('evidence', passer, memory),
+          link('evidence', user, memory),
+          link('relation', user, BERTH, 'mentions'),
+        ],
+      });
+    expect(short(input('2026-03-04'), 'reused')).toBe('complete 1/1');
+    expect(short(input('2026-03-02'), 'reused')).toBe('partial 0/0 +1');
+  });
+
+  it('passes over a note neither served nor used, whatever its times', () => {
+    const theirs = at('fees.md', 'f00000000001');
+    const mine = at('fees.md', 'f00000000002');
+    const plan = at('plan.md', 'b00000000001');
+    const input = inputOf({
+      lines: [
+        byPerson(written(theirs, `${S1}.1`, '2026-03-04T10:00:00Z')),
+        written(mine, `${S2}.1`, '2026-03-04T10:00:00Z'),
+        written(plan, `${S2}.2`, '2026-03-04T11:00:00Z'),
+      ],
+      links: [link('relation', plan, mine, 'mentions')],
+    });
+    expect(short(input, 'reused')).toBe('complete 0/0');
+  });
+
+  it('keeps the exact time of a line that is there twice', () => {
+    const first = written(BERTH, `${S1}.1`, '2026-03-04T08:00:00Z');
+    const again = byPerson(written(BERTH, `${S3}.1`, '2026-03-04T20:00:00Z'));
+    const input = inputOf({
+      lines: [first, again, written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z')],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('relation', PLAN, BERTH, 'mentions'),
+      ],
+    });
+    expect(short(input, 'reused')).toBe('complete 1/1');
+  });
+
+  it('does not let a write made after the relations were read vouch for one', () => {
+    const relations = { ...HARBOR.relations, at: '2026-03-04T00:00:00Z' };
+    const input = { ...HARBOR, relations } as ValueInput;
+    expect(short(input, 'connected')).toBe('partial 0/1');
   });
 });
 

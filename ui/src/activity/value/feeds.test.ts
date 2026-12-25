@@ -20,7 +20,7 @@ describe('callsFrom', () => {
 
   it('says when older pages were left, and knows nothing without a call', () => {
     expect(callsFrom([{ events: [NEW], older: 'x-2' }], UNTIL)).toMatchObject({ gaps: ['more'] });
-    expect(callsFrom([{ events: [] }], UNTIL)).toEqual({ state: 'unread', why: 'not-asked' });
+    expect(callsFrom([{ events: [] }], UNTIL)).toEqual({ state: 'unread', why: 'empty' });
   });
 
   it('forgets the pages of an event file that is gone', () => {

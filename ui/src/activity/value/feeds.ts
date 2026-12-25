@@ -21,7 +21,7 @@ export function callsFrom(pages: readonly TracePage[], readAt: string): Span<Liv
   }
   const records = [...calls.values()].sort((a, b) => a.seq - b.seq);
   const oldest = records[0];
-  if (!oldest) return { state: 'unread', why: 'not-asked' };
+  if (!oldest) return { state: 'unread', why: pages.length > 0 ? 'empty' : 'not-asked' };
   const gaps: Gap[] = pages.at(-1)?.older === undefined ? [] : ['more'];
   return { state: 'read', records, since: oldest.t, until: readAt, gaps };
 }

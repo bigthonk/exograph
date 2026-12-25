@@ -35,8 +35,11 @@ export type Gap =
 /** A kind of record that was not read at all. */
 export interface Unread {
   state: 'unread';
-  /** `unsupported`: the server has no such route. `failed`: the call failed or was refused. */
-  why: 'not-asked' | 'unsupported' | 'failed';
+  /**
+   * `unsupported`: the server has no such route. `failed`: the call failed or was refused.
+   * `empty`: the server holds none, and does not say whether it deleted any.
+   */
+  why: 'not-asked' | 'unsupported' | 'failed' | 'empty';
 }
 
 /** Records of things that happened, and the time they cover: after `since`, up to `until`. */
@@ -188,6 +191,7 @@ export type Cited =
 export type Role =
   | 'memory'
   | 'used-in'
+  | 'served'
   | 'claim'
   | 'endorsement'
   | 'origin'

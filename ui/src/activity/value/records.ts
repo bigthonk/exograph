@@ -218,9 +218,10 @@ export function linesOf(input: ValueInput): Lines {
         session: sessionOf(obs.write_id),
         when,
       };
-      // The same words written again to a note share an id: the first writing stands.
+      // The same words written again to a note share an id: the first writing stands, by
+      // the latest moment each can have been made.
       const known = byKey.get(line.key);
-      if (!known || when.from < known.when.from) byKey.set(line.key, line);
+      if (!known || when.to < known.when.to) byKey.set(line.key, line);
     }
     for (const line of byKey.values()) {
       const key = noteKey(line.place);
@@ -270,7 +271,7 @@ function placeOf(loc: NoteLoc): PlaceRef {
 export function edgesOf(input: ValueInput): Edges {
   const relations = new Map<string, Map<string, { name: string; to: PlaceRef }>>();
   const served = new Map<string, Set<string>>();
-  const code = new Map<string, Array<CodeLoc | CommitLoc>>();
+  const code = new Map<string, Map<string, CodeLoc | CommitLoc>>();
   const between = new Map<string, Map<string, { from: PlaceRef; to: PlaceRef }>>();
   if (input.links.state === 'read') {
     const can = reads(input);
@@ -294,16 +295,15 @@ export function edgesOf(input: ValueInput): Edges {
           }
         }
       } else if (link.kind === 'anchor' && isCode(link.to)) {
-        const list = code.get(key) ?? [];
-        list.push(link.to);
-        code.set(key, list);
+        const map = code.get(key) ?? new Map<string, CodeLoc | CommitLoc>();
+        code.set(key, map.set(JSON.stringify(link.to), link.to));
       }
     }
   }
   return {
     relations: (line) => [...(relations.get(line.key)?.values() ?? [])],
     served: (line) => served.get(line.key) ?? new Set(),
-    code: (line) => code.get(line.key) ?? [],
+    code: (line) => [...(code.get(line.key)?.values() ?? [])],
     between: (name) => [...(between.get(name)?.values() ?? [])],
   };
 }

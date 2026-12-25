@@ -19,7 +19,7 @@ export const CITED = 6;
 
 function PlaceLink({ place, wordsOf }: { place: PlaceRef; wordsOf?: WordsOf | undefined }) {
   const { vault, note, line_id } = place;
-  const words = wordsOf?.(place);
+  const words = wordsOf?.(place) || undefined;
   const where = `${note}${line_id === undefined ? '' : `, line ${line_id}`} in ${vault}`;
   return (
     <>

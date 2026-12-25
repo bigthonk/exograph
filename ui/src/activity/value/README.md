@@ -36,7 +36,9 @@ sessions or lines show it. There is no total and no score.
   origin, and a claim with one of these is not counted.
 - **Not counted** lists the rest of the denominator, with the reason for each.
 - **Not settled by the records** lists what is in neither number, because a time is known
-  only to the day or a line was not read. The value is then marked incomplete.
+  only to the day or a line was not read. A claim with an endorsement that was not read,
+  or a dispute with a contradiction that was not read, is here too. The value is then
+  marked incomplete.
 
 ## What to give it
 
